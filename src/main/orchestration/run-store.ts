@@ -22568,6 +22568,7 @@ async function runPiWorkerSession({
         run.executionMode === "direct" && !run.automationId
           ? {
               finalReportPath: paths.finalReportJson,
+              ...(task.workflowCall ? { workflow: true } : {}),
             }
           : undefined,
       // Frozen contract with resources/pi-cora/worker.ts: parallel-batch

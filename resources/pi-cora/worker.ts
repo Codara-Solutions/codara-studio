@@ -16,6 +16,7 @@ import { CORA_BROWSER_WORKFLOW, CORA_ENGINEERING_RULES, CORA_REPLY_LANGUAGE, cor
 import { studioBrowserOnlyDecision } from "./studio-browser-policy";
 import { barePythonHint, pythonAvailability } from "./python-guard";
 import { toolPromptSnippet } from "./tool-families";
+import { loadUserRulesSection } from "./user-rules";
 import { createRepeatedCallGuard } from "./repeat-guard";
 import { activePeerCommsContext, registerWorkerPeerComms } from "./worker-peer-comms";
 import {
@@ -131,6 +132,7 @@ function directTaskSystemPrompt(
   systemPrompt: string,
   mcpSuffix: string,
   processRule: string | null,
+  userRules: string,
 ): string {
   return `${systemPrompt}
 
@@ -167,7 +169,7 @@ You are Cora, handling one user request directly.
 - For a genuinely long task, keep only objective, confirmed facts, next steps,
   blockers, and pending checks in scratchpad. Skip it for ordinary short work.
 - When finished, call submit_result exactly once. It writes Cora's durable
-  result; do not create final-report.json yourself.${mcpSuffix}`;
+  result; do not create final-report.json yourself.${mcpSuffix}${userRules ? `\n\n${userRules}` : ""}`;
 }
 
 // A workflow agent's caller is a script, not a person: no chat voice, no
@@ -397,6 +399,13 @@ export default function coraPiWorkerExtension(pi: ExtensionAPI) {
     !fence.has("codara_terminal_create") &&
     (!directTask || process.env.CODARA_PI_DIRECT_STUDIO_TOOLS === "1");
   const processRule = terminalTools ? coraProcessRule(!fence.has("codara_terminal_servers")) : null;
+  // A direct chat is the user's own chat with no manager, so it follows the
+  // rules the manager follows. Studio names the file only for a direct chat
+  // (isDirectChatLaunch); read once per process, as the manager does, so the
+  // cached system prompt never changes mid-chat.
+  const userRules = directTask && !workflowTask && !untrustedPullRequest
+    ? loadUserRulesSection(process.env, "direct-chat")
+    : "";
   let mcp: McpBridgeHandle | null = null;
 
   // Studio renews the Claude login; this process never spends its refresh token.
@@ -438,7 +447,7 @@ Security contract:
       : workflowTask
       ? workflowTaskSystemPrompt(systemPrompt, mcp?.promptSuffix() ?? "", processRule)
       : directTask
-      ? directTaskSystemPrompt(systemPrompt, mcp?.promptSuffix() ?? "", processRule)
+      ? directTaskSystemPrompt(systemPrompt, mcp?.promptSuffix() ?? "", processRule, userRules)
       : `${systemPrompt}
 
 You are a Cora engineering worker running inside Codara Studio's Pi

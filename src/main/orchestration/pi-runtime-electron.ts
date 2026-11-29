@@ -813,6 +813,9 @@ export interface CreateCodaraPiWorkerLaunchOptions {
    * handoff protocol. Loom automations deliberately keep their own contract. */
   directTask?: {
     finalReportPath: string;
+    /** A workflow agent: on the direct lane, but a script called it, not the
+     *  user, so it launches like a delegated worker. */
+    workflow?: boolean;
   };
   /** Absolute path of the run's peer-comms mailbox dir. Set only for workers
    * in a parallel batch; stamped into the worker env as CODARA_PI_PEER_DIR. */
@@ -836,6 +839,21 @@ export interface CreateCodaraPiWorkerLaunchOptions {
      * write-containment veto. Ignored without an edits/readonly access. */
     writeAllowDirs?: string[];
   };
+}
+
+/**
+ * A direct chat is the user talking to one Pi worker with no manager in
+ * between, so it gets what the manager would have had: the user's global
+ * rules and the manager's MCP servers. A worker a manager delegated to, a
+ * workflow agent, a loom worker and an imported pull request do not.
+ */
+export function isDirectChatLaunch(
+  options: Pick<CreateCodaraPiWorkerLaunchOptions, "directTask" | "automation" | "projectPolicyMode">,
+): boolean {
+  return Boolean(options.directTask)
+    && !options.directTask?.workflow
+    && !options.automation
+    && options.projectPolicyMode !== "untrusted-pull-request";
 }
 
 /**
@@ -899,13 +917,14 @@ export async function createCodaraPiWorkerLaunchPlan(
     .slice(0, 200)
     .replace(/[^A-Za-z0-9]+$/g, "");
   if (!sessionId) throw new Error("Pi worker session id is invalid");
+  const directChat = isDirectChatLaunch(options);
   // Per session, not per run: parallel workers of one run must not share a
   // roster file that another attempt is rewriting.
   const mcp =
     untrustedPullRequest
       ? null
       : await writePiMcpBridgeConfig({
-          audience: "worker",
+          audience: directChat ? "cora" : "worker",
           sessionId,
           cwd: options.cwd,
           mcpConfigDir: paths.mcpConfigDir,
@@ -957,6 +976,10 @@ export async function createCodaraPiWorkerLaunchPlan(
       plan.env.CODARA_PI_DIRECT_TASK = "1";
       plan.env.CODARA_PI_FINAL_REPORT = resolve(options.directTask.finalReportPath);
       plan.env.CODARA_PI_DIRECT_STUDIO_TOOLS = "1";
+    }
+    if (directChat) {
+      const rulesPath = userAgentRulesPath();
+      if (rulesPath) plan.env.CODARA_PI_USER_RULES_PATH = rulesPath;
     }
     // Automation (loom) workers. The plain "talk" plan gives the bridge the
     // bare studio roster; a loom worker instead needs the WORKER roster and
