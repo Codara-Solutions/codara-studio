@@ -1,12 +1,28 @@
 #!/usr/bin/env node
-// test-runner: serial (a full production Vite build of the renderer, about 2 GB)
+// test-runner: serial (a full production Vite build of the renderer, about 3 GB)
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
+import v8 from "node:v8";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
-import { loadConfigFromFile } from "electron-vite";
-import { build as viteBuild } from "vite";
+
+// The build outgrew the 2 GB heap node picks inside a memory-capped scope or
+// on a small runner (mermaid 12 bundles ELK), so rerun with the same heap
+// `npm run build` asks for. Checked before vite and electron-vite load.
+const HEAP_MB = 4096;
+if (v8.getHeapStatistics().heap_size_limit < (HEAP_MB - 64) * 1024 * 1024) {
+  const child = spawnSync(
+    process.execPath,
+    [`--max-old-space-size=${HEAP_MB}`, fileURLToPath(import.meta.url), ...process.argv.slice(2)],
+    { stdio: "inherit" },
+  );
+  process.exit(child.status ?? 1);
+}
+
+const { loadConfigFromFile } = await import("electron-vite");
+const { build: viteBuild } = await import("vite");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // The measured post-split static JS closure is ~2.30 MB raw. Keep a small,

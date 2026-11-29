@@ -47,7 +47,7 @@ How `scripts/run-all-tests.cjs` works:
     with nothing else running. Today that is `test-cora-harness.mjs` (its
     timing checks), `test-app-exit-electron.cjs` (Chromium's exit time on a
     loaded macOS runner), `test-renderer-chunks.mjs` (a
-    production Vite build, about 2 GB) and `test-workflow-sandbox.cjs` (its
+    production Vite build, about 3 GB) and `test-workflow-sandbox.cjs` (its
     heap-limit case grows QuickJS's WebAssembly memory to 2 GB) and
     `test-clipboard-files.cjs` (the real macOS pasteboard through
     osascript, with the app's 3 s limit per call) and
