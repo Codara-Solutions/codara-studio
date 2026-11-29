@@ -25,7 +25,7 @@
   ],
   "private": true,
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "main": "out/main/index.js",
   "bin": {
@@ -40,7 +40,7 @@
     "cora": "node cli/cora.cjs",
     "test:cora-cli": "node scripts/test-cora-cli.cjs",
     "test:overlay-performance": "node scripts/test-overlay-performance.cjs",
-    "build": "electron-vite build",
+    "build": "node --max-old-space-size=4096 node_modules/electron-vite/bin/electron-vite.js build",
     "test:renderer-chunks": "node scripts/test-renderer-chunks.mjs",
     "test:preview-webview": "node scripts/test-browser-pane-webview-liveness.cjs && node scripts/test-preview-navigation.cjs && node scripts/test-browser-storage-boundary.cjs",
     "prestart": "node scripts/stamp-dev-electron-icon.cjs",
@@ -218,7 +218,7 @@
     "electron-updater": "^6.8.11",
     "highlight.js": "^11.12.0",
     "html-to-image": "1.11.13",
-    "mermaid": "^11.17.2",
+    "mermaid": "^12.4.0",
     "node-pty": "^1.0.0",
     "parse5": "7.3.0",
     "pdfjs-dist": "^6.5.438",
@@ -250,16 +250,28 @@
     "@types/react-dom": "^18.3.0",
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.18.2",
-    "@vitejs/plugin-react": "^4.3.1",
+    "@vitejs/plugin-react": "^5.2.0",
     "electron": "43.8.6",
     "electron-builder": "^26.18.0",
-    "electron-vite": "^2.3.0",
+    "electron-vite": "^5.0.0",
     "husky": "^9.1.7",
     "js-yaml": "4.3.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "typescript": "^5.5.0",
-    "vite": "^5.4.0"
+    "vite": "^7.3.8"
+  },
+  "overrides": {
+    "pptx-preview": {
+      "echarts": "^6.1.0",
+      "uuid": "^14.0.0"
+    },
+    "app-builder-lib": {
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.9"
+    },
+    "@electron/universal": {
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.9"
+    }
   },
   "build": {
     "appId": "com.codara.app",

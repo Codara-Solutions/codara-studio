@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { execFileSync } from "node:child_process";
-import { defineConfig, externalizeDepsPlugin } from "electron-vite";
+import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import { build as esbuild } from "esbuild";
 import type { Plugin } from "vite";
@@ -77,19 +77,22 @@ function studioCspPlugin(): Plugin {
 
 export default defineConfig(({ command }) => ({
   main: {
-    // electron-updater is BUNDLED (not externalized): electron-builder's
-    // module collector mis-walks this hoisted npm tree and shipped an asar
-    // missing half of electron-updater's dependency closure (debug, js-yaml,
-    // sax, ...), which broke every update check in the packaged app with
-    // "Cannot find module 'debug'". Bundling it into the main chunk removes
-    // the runtime dependency on asar node_modules resolution entirely.
-    plugins: [externalizeDepsPlugin({ exclude: ["electron-updater"] }), threadWorkersPlugin()],
+    plugins: [threadWorkersPlugin()],
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
       },
     },
     build: {
+      // Externalizes every key of package.json `dependencies`
+      // (scripts/test-declared-deps.cjs relies on that rule).
+      // electron-updater is BUNDLED (not externalized): electron-builder's
+      // module collector mis-walks this hoisted npm tree and shipped an asar
+      // missing half of electron-updater's dependency closure (debug, js-yaml,
+      // sax, ...), which broke every update check in the packaged app with
+      // "Cannot find module 'debug'". Bundling it into the main chunk removes
+      // the runtime dependency on asar node_modules resolution entirely.
+      externalizeDeps: { exclude: ["electron-updater"] },
       minify: "esbuild",
       // For scripts/measure-spawns.cjs: the spawn census names source lines.
       sourcemap: process.env.CODARA_MAIN_SOURCEMAP === "1",
@@ -99,13 +102,13 @@ export default defineConfig(({ command }) => ({
     },
   },
   preload: {
-    plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
       },
     },
     build: {
+      externalizeDeps: true,
       minify: "esbuild",
       rollupOptions: {
         input: {
@@ -212,9 +215,9 @@ export default defineConfig(({ command }) => ({
             // pptx-preview + the echarts stack it renders slide charts with,
             // only reachable from the lazy PptxPreview chunk. jszip is shared
             // with docx-vendor rather than duplicated (opening a deck pulls
-            // that chunk too, which is just the zip reader). uuid is
-            // deliberately NOT pinned here: mermaid imports it as well, and
-            // pinning it would drag all of echarts into the mermaid chunk.
+            // that chunk too, which is just the zip reader). uuid is not
+            // pinned here: pptx-preview is its only user since mermaid 12, so
+            // rollup already puts it in this chunk without a rule.
             if (
               id.includes("pptx-preview") ||
               /[\\/]node_modules[\\/](echarts|zrender|lodash)[\\/]/.test(id)

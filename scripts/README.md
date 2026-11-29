@@ -47,7 +47,7 @@ How `scripts/run-all-tests.cjs` works:
     with nothing else running. Today that is `test-cora-harness.mjs` (its
     timing checks), `test-app-exit-electron.cjs` (Chromium's exit time on a
     loaded macOS runner), `test-renderer-chunks.mjs` (a
-    production Vite build, about 2 GB) and `test-workflow-sandbox.cjs` (its
+    production Vite build, about 3 GB) and `test-workflow-sandbox.cjs` (its
     heap-limit case grows QuickJS's WebAssembly memory to 2 GB) and
     `test-clipboard-files.cjs` (the real macOS pasteboard through
     osascript, with the app's 3 s limit per call) and
@@ -146,7 +146,7 @@ Most suites need only `npm install`. These are the exceptions:
 
 | Need | Suites | Notes |
 |---|---|---|
-| A build in `out/` | `test-agent-socket.cjs`, `test-app-exit-electron.cjs` | Launches `out/main/index.js` under Electron with a temporary home. Run `npm run build` (which is `electron-vite build`) first. Without a build the app never writes its handshake file and the suite fails. |
+| A build in `out/` | `test-agent-socket.cjs`, `test-app-exit-electron.cjs` | Launches `out/main/index.js` under Electron with a temporary home. Run `npm run build` (which runs `electron-vite build` with a 4 GB heap) first. Without a build the app never writes its handshake file and the suite fails. |
 | The Electron binary | `test-agent-socket.cjs`, `test-trusted-sender.cjs` | Both boot a headless Electron from `node_modules`. |
 | `dbus-daemon`, `libnotify4`, `python3-gi`, Xvfb (Linux) | `test-notify-linux-click.cjs` | Runs a private bus with a fake notification server. Prints SKIP without them, and fails on CI. |
 | Playwright's Chromium | `test-chat-surface-routing.cjs`, `test-csv-preview-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
@@ -717,6 +717,7 @@ None of these are in the registry.
 | `inspect-run.cjs` | `npm run inspect-run -- <run-id>` | Writes a markdown dump of one run: `run.json`, events, manager calls, worker prompts, logs and reports. Use it to debug a run. |
 | `dev-commit-message-preview.cjs` | By hand | Runs the real commit message pipeline against a repository. |
 | `release.cjs`, `publish-release.cjs` | `npm run release:mac\|win\|all` | The manual release, built from a clean worktree. Needs the untracked `.env.releases`. |
+| `check-packaged-app.cjs` | `.github/workflows/release.yml`, after both platforms are packaged; by hand with `node scripts/check-packaged-app.cjs dist` after `npm run package:linux` | Reads each `app.asar` under the folder and fails when a package that `out/main` or `out/preload` requires, or one of its own dependencies, is not inside it, which would ship an app that dies with "Cannot find module". Checked by `test-check-packaged-app`. |
 | `ci-version.cjs`, `release-github.cjs`, `release-bundle.cjs`, `publish-release-bundle.cjs`, `release-storage.cjs`, `notify-release.cjs` | `.github/workflows/release.yml` | The steps of the nightly release: pick the version, save the build bundle, tag, publish, announce. |
 | `check-pr-hygiene.cjs` | `.github/workflows/pr-hygiene.yml`, on every pull request | Warns above 800 changed lines, fails above 2,000 without the `large-pr` label, and fails when the branch carries already merged pull requests. Run it locally with `node scripts/check-pr-hygiene.cjs --base origin/main`. Checked by `test-pr-hygiene`. |
 | `setup-release-app.cjs` | Once, by an organization owner | Creates the GitHub App that tags releases. |

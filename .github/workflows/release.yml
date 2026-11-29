@@ -134,6 +134,8 @@ jobs:
           npm run package:mac
       - name: Build Windows
         run: npm run package:win
+      - name: Check | both packages hold every module the app loads
+        run: node scripts/check-packaged-app.cjs dist --min 2
       - name: Seal both platforms for publication and recovery
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}

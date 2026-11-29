@@ -243,7 +243,8 @@ function MermaidDiagram({ source }: { source: string }) {
     }
     let cancelled = false;
     void import("mermaid").then(async ({ default: mermaid }) => {
-      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark" });
+      // layout and look keep mermaid 11's defaults (see markdown-preview/mermaid.ts).
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "dark", layout: "dagre", look: "classic" });
       try {
         const rendered = await mermaid.render(id, source);
         if (!cancelled) {
