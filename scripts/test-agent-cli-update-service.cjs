@@ -143,7 +143,7 @@ function world(overrides = {}) {
     },
     liveSessions: async (tool) => live(tool),
     exists: async (file) => (overrides.exists ? overrides.exists(file) : true),
-    pi: async () => ({ version: "1.5.3", pinnedVersion: "1.5.2", source: "user" }),
+    pi: async () => ({ version: "1.7.1", pinnedVersion: "1.7.0", source: "user" }),
     autoUpdate: () => auto,
     // The file on disk: what was saved last, else the starting state.
     loadState: async () => JSON.parse(JSON.stringify(saved ?? overrides.state ?? { failed: {}, notOffered: {} })),
@@ -213,7 +213,7 @@ async function fakeService(m) {
     assert.equal(grok.manualCommand, "brew upgrade grok");
     const pi = tool(first, "pi");
     assert.equal(pi.installMethod, "pinned");
-    assert.equal(pi.pinnedVersion, "1.5.2");
+    assert.equal(pi.pinnedVersion, "1.7.0");
     assert.equal(pi.updateAvailable, false, "Pi is never offered an update");
     assert.match(pi.message, /tested with Pi 1\.5\.2/);
     await service.settled();
@@ -1238,7 +1238,7 @@ esac`;
       liveSessions: async () => 0,
       exists: inspectDeps.exists,
       ...(withRelink ? { relink: m.relinkLauncher } : {}),
-      pi: async () => ({ version: null, pinnedVersion: "1.5.2", source: null }),
+      pi: async () => ({ version: null, pinnedVersion: "1.7.0", source: null }),
       autoUpdate: () => true,
       loadState: async () => ({ failed: {}, notOffered: {} }),
       saveState: async () => {},
