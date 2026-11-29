@@ -6,11 +6,19 @@ that defines it (types are in `src/shared/types.ts` unless noted).
 
 ## Cora and runs
 
-- **Cora.** The built-in orchestrating agent. You describe work in a Cora
-  chat; Cora plans it, hands pieces to workers, checks the results and asks
-  you only when it must. Cora runs on the Pi coding agent with Codara's
-  extension in `resources/pi-cora/`. The `cora` CLI drives it from a terminal
-  (see [cli.md](./cli.md)).
+- **Cora.** The built-in agent chat. A focused request is a direct chat; for
+  broader work Cora's manager plans it, hands pieces to workers, checks the
+  results and asks you only when it must. Cora runs on the Pi coding agent
+  with Codara's extension in `resources/pi-cora/`. The `cora` CLI drives it
+  from a terminal (see [cli.md](./cli.md)).
+- **Direct chat.** A Cora chat with no manager: one Pi worker does each turn
+  and answers you itself, drawn as Cora's own turn (DESIGN.md, "Direct
+  chats"). It gets what the manager would: your global agent rules, the
+  project's instruction files for its folder and the manager's MCP servers.
+  The chat moves to the manager in place when a message needs it
+  (`direct-execution.ts`, `run.executionMode`).
+- **Manager.** The Pi process that plans a managed Cora chat and delegates
+  to workers (`resources/pi-cora/index.ts`).
 - **Run.** One Cora chat and everything it did: messages, steps, workers,
   board and whiteboard. Stored in `~/.codarastudio/runs/<id>/run.json`
   (`RunState`). Its status is one of idle, planning, running, reviewing,
