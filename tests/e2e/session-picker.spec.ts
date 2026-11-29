@@ -314,7 +314,7 @@ test("a worker row lists that agent's sessions, Enter starts new, and Down then 
 
     // Only Claude's sessions, nothing selected, and the default says what Enter does.
     await addTab.click();
-    await page.getByText("Claude worker", { exact: true }).click();
+    await page.getByText("Claude agent", { exact: true }).click();
     const picker = page.getByRole("dialog", { name: "Claude sessions" });
     await expect(picker).toBeVisible();
     await expect(picker.getByRole("combobox")).toBeFocused();
@@ -333,7 +333,7 @@ test("a worker row lists that agent's sessions, Enter starts new, and Down then 
 
     // Down then Up comes back to New session, and Enter starts one.
     await addTab.click();
-    await page.getByText("Claude worker", { exact: true }).click();
+    await page.getByText("Claude agent", { exact: true }).click();
     await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press("ArrowDown");
     await expect(row(picker, IDS.rollout)).toHaveAttribute("aria-selected", "true");
@@ -349,7 +349,7 @@ test("a worker row lists that agent's sessions, Enter starts new, and Down then 
 
     // Down then Enter resumes the session it landed on.
     await addTab.click();
-    await page.getByText("Claude worker", { exact: true }).click();
+    await page.getByText("Claude agent", { exact: true }).click();
     await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press("ArrowDown");
     await expect(row(picker, IDS.rollout)).toHaveAttribute("aria-selected", "true");
@@ -383,7 +383,7 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
 
     const openFromPane = async () => {
       await page.getByTitle("Add pane…").first().dispatchEvent("click");
-      await page.getByRole("menu", { name: "Add terminal pane" }).getByText("Claude worker", { exact: true }).click();
+      await page.getByRole("menu", { name: "Add terminal pane" }).getByText("Claude agent", { exact: true }).click();
       await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
       // Keys pressed before the box has focus go to the terminal instead.
       await expect(picker.getByRole("combobox")).toBeFocused();
@@ -433,7 +433,7 @@ test("a worker row starts at once when session search is off", async () => {
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
     await page.getByRole("button", { name: "New tab" }).first().click();
-    await page.getByText("Claude worker", { exact: true }).click();
+    await page.getByText("Claude agent", { exact: true }).click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(1);
     await expect(page.getByTestId("session-picker")).toHaveCount(0);
   } finally {
@@ -455,7 +455,7 @@ test("the picker opens from the + menu and its chord", async () => {
 
     const addTab = page.getByRole("button", { name: "New tab" }).first();
     await addTab.click();
-    await page.getByText("Claude worker", { exact: true }).click();
+    await page.getByText("Claude agent", { exact: true }).click();
     await page.getByTestId("session-picker-new").click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBeGreaterThan(0);
     const started = await launchCommands(app);
@@ -861,12 +861,12 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
       await addTab.click();
       const menuRow = page.getByTestId("antigravity-worker-row");
       await expect(menuRow).toHaveAttribute("data-installed", "true", { timeout: 20_000 });
-      await menuRow.getByRole("button", { name: /Antigravity worker/ }).click();
+      await menuRow.getByRole("button", { name: /Antigravity agent/ }).click();
     };
 
     // Pi: its own sessions under New session, and Enter starts a new one.
     await addTab.click();
-    await page.getByText("Pi worker", { exact: true }).click();
+    await page.getByText("Pi agent", { exact: true }).click();
     const pi = page.getByRole("dialog", { name: "Pi sessions" });
     await expect(row(pi, PI, "pi")).toBeVisible({ timeout: 30_000 });
     await expect(row(pi, IDS.rollout)).toHaveCount(0);
@@ -929,7 +929,7 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
 
     // With only Pi's chip on, it does not.
     await addTab.click();
-    await page.getByText("Pi worker", { exact: true }).click();
+    await page.getByText("Pi agent", { exact: true }).click();
     await expect(row(pi, PI, "pi")).toBeVisible({ timeout: 30_000 });
     await pi.getByRole("combobox").fill("zeppelin");
     await expect(pi.getByText(/No sessions match/)).toBeVisible({ timeout: 30_000 });

@@ -89,7 +89,6 @@ export type CommandGroup =
   | "View"
   | "Tabs"
   | "Terminal"
-  | "Workers"
   | "Agent";
 
 export type Command = {
@@ -118,7 +117,6 @@ export const COMMAND_GROUPS: CommandGroup[] = [
   "View",
   "Tabs",
   "Terminal",
-  "Workers",
   "Agent",
 ];
 
@@ -479,59 +477,59 @@ export const COMMANDS: Command[] = [
     group: "Tabs",
     defaultChords: [],
   },
-  // CLI worker spawners. No default chord — the chord-space we'd want
+  // Agent pane spawners. No default chord — the chord-space we'd want
   // (Mod+Shift+C/Mod+Alt+C/…) all collide with built-in or browser
   // bindings. Users bind their own from Settings → Keybindings.
-  // "New ... worker pane" starts a new session at once. The "... worker
+  // "New ... agent pane" starts a new session at once. The "... agent
   // sessions" variants show that agent's past sessions first, as its row in the
   // + menus does. Split on purpose: a binding made for an instant session must
   // not grow a dialog in front of it.
   {
     id: "worker.newClaude",
-    label: "New Claude worker pane",
-    group: "Workers",
+    label: "New Claude agent pane",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.newCodex",
-    label: "New Codex worker pane",
-    group: "Workers",
+    label: "New Codex agent pane",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.newGrok",
-    label: "New Grok worker pane",
-    group: "Workers",
+    label: "New Grok agent pane",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.newPi",
-    label: "New Pi worker pane",
-    group: "Workers",
+    label: "New Pi agent pane",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.claudeSessions",
-    label: "Open Claude worker sessions…",
-    group: "Workers",
+    label: "Open Claude agent sessions…",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.codexSessions",
-    label: "Open Codex worker sessions…",
-    group: "Workers",
+    label: "Open Codex agent sessions…",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.grokSessions",
-    label: "Open Grok worker sessions…",
-    group: "Workers",
+    label: "Open Grok agent sessions…",
+    group: "Agent",
     defaultChords: [],
   },
   {
     id: "worker.piSessions",
-    label: "Open Pi worker sessions…",
-    group: "Workers",
+    label: "Open Pi agent sessions…",
+    group: "Agent",
     defaultChords: [],
   },
   // Model / reasoning-effort chords. They act on whatever the active tab is:

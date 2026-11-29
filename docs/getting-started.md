@@ -91,7 +91,7 @@ Once the guide is done, try these in your workspace:
 1. **A terminal.** Press Cmd+T (Ctrl+T on Windows and Linux) and run
    `claude`, `codex`, `grok` or `pi` as you normally would.
 2. **An agent pane.** Open the **+** menu in the tab bar and pick
-   **Claude worker**, **Codex worker**, **Grok worker** or **Pi worker**.
+   **Claude agent**, **Codex agent**, **Grok agent** or **Pi agent**.
    A new session starts right away in its own tab. To pick up an earlier
    one, open **Sessions** at the top of the rail, search for it and click
    it (see [Agent session search](agent-session-search.md)).
