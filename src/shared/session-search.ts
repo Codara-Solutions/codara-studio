@@ -312,12 +312,22 @@ export function buildFtsMatch(query: string, mode: "all" | "any" = "all"): strin
   return quoted.join(mode === "all" ? " " : " OR ");
 }
 
-/** A word as the index stores it: lower case, accents removed (unicode61, remove_diacritics 2). */
+/**
+ * A word as the index stores it (unicode61, remove_diacritics 2): lower
+ * case, accents removed from Latin letters only, a final sigma as any other.
+ */
 export function foldSessionTerm(term: string): string {
-  return term.normalize("NFD").replace(/\p{M}+/gu, "").toLowerCase();
+  return term
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
+    .replace(/ς/g, "σ");
 }
 
 const CORRECTION_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+const CYRILLIC_LETTERS = "абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ";
+const GREEK_LETTERS = "αβγδεζηθικλμνξοπρστυφχψω";
 
 /**
  * Every word one edit away from `term`: a letter dropped, added, changed, or
@@ -327,7 +337,8 @@ const CORRECTION_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 export function sessionTermNeighbours(term: string): string[] {
   const chars = Array.from(term);
   if (chars.length < 3 || chars.length > 40 || /^\p{N}+$/u.test(term)) return [];
-  const letters = Array.from(new Set([...CORRECTION_ALPHABET, ...chars]));
+  const script = /\p{Script=Cyrillic}/u.test(term) ? CYRILLIC_LETTERS : /\p{Script=Greek}/u.test(term) ? GREEK_LETTERS : "";
+  const letters = Array.from(new Set([...CORRECTION_ALPHABET, ...script, ...chars]));
   const out = new Set<string>();
   for (let i = 0; i <= chars.length; i += 1) {
     const head = chars.slice(0, i).join("");

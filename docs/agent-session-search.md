@@ -29,10 +29,12 @@ Words match whole (the last one as the start of a word), so a typo used to
 find nothing. When a search finds nothing, each word the index has never
 seen is replaced by the indexed word one letter away (dropped, added,
 changed or two swapped) that the most messages hold, and the search runs
-again; the list then says **Showing results for deploy**. Words of one or
-two letters and numbers are never replaced, a search that finds something is
-never changed, and only after a corrected search also finds nothing does it
-fall back to sessions holding any of the words. The candidates come from the
+again (when that word is not in the chosen folders, the next closest gets a
+turn); the list then says **Showing results for deploy**. Words of one or
+two letters and numbers are never replaced, and a search that finds
+something is never changed. Only when the corrected words find nothing
+together, or a word has no close match, does it fall back to sessions
+holding any of the corrected words. The candidates come from the
 index's own word list (FTS5's `fts5vocab`), so it works offline. The
 `codara_session_search` tool does the same and its result names each
 replaced word.

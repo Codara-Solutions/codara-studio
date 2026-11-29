@@ -64,6 +64,8 @@ const SLICE_MESSAGES = 400;
 const RUN_JSON_MAX_BYTES = 16 * 1024 * 1024;
 const SUMMARY_MAX_BYTES = 512 * 1024;
 const CODEX_INDEX_MAX_BYTES = 8 * 1024 * 1024;
+/** Closest words a misspelled word may become, tried in turn until one finds sessions. */
+const CORRECTION_ATTEMPTS = 4;
 /** Candidate sessions ranked before recency reorders them. */
 const CANDIDATE_SESSIONS = 300;
 // Session ids end up in a resume command typed into a shell, so only these
@@ -987,14 +989,25 @@ export class SessionIndex {
     let unknownWords: string[] = [];
     if (candidates.length === 0) {
       // A word the index has never seen is most likely a typo: try the
-      // closest real words before falling back to any word.
+      // closest real words before falling back to any word. A closer word
+      // can be missing from this scope, so the next ones get a turn.
       const fix = this.correctQuery(input.query);
-      unknownWords = fix.unknown;
-      const fixed = fix.correction ? buildFtsMatch(fix.correction.query) : null;
-      const found = fixed ? this.rankedSessions(fixed, filter) : [];
-      if (found.length > 0) {
-        candidates = found;
-        correction = fix.correction;
+      // Outside "every folder", which words exist elsewhere is not this caller's to learn.
+      if (input.scopeKeys === null) unknownWords = fix.unknown;
+      if (fix.unknown.length === 0) {
+        for (const attempt of fix.attempts) {
+          const found = this.rankedSessions(buildFtsMatch(attempt.query) as string, filter);
+          if (found.length > 0) {
+            candidates = found;
+            correction = attempt;
+            break;
+          }
+        }
+      }
+      if (candidates.length === 0 && fix.attempts.length > 0) {
+        const any = buildFtsMatch(fix.attempts[0].query, "any") as string;
+        candidates = this.rankedSessions(any, filter);
+        if (candidates.length > 0) correction = fix.attempts[0];
       }
     }
     if (candidates.length === 0) {
@@ -1030,36 +1043,44 @@ export class SessionIndex {
   }
 
   /**
-   * Each typed word the index holds no word for (the last one as a prefix)
-   * becomes the indexed word one edit away that the most rows hold. Unknown
-   * lists the words with no such neighbour.
+   * Each typed word FTS5 finds nowhere (the last one as a prefix) becomes an
+   * indexed word one edit away, the one the most rows hold first. Attempt n
+   * takes each word's n-th such neighbour, or its last. Unknown lists the
+   * words with no neighbour.
    */
-  private correctQuery(query: string): { correction: SessionSearchCorrection | null; unknown: string[] } {
+  private correctQuery(query: string): { attempts: SessionSearchCorrection[]; unknown: string[] } {
     const terms = sessionQueryTerms(query);
-    const replaced: SessionSearchCorrection["replaced"] = [];
     const unknown: string[] = [];
-    const words = terms.map((term, index) => {
-      const folded = foldSessionTerm(term);
-      const known =
-        index === terms.length - 1
-          ? this.stmt("SELECT 1 FROM temp.messages_vocab WHERE term >= ? AND term < ? LIMIT 1").get(folded, `${folded}\u{10FFFF}`)
-          : this.stmt("SELECT 1 FROM temp.messages_vocab WHERE term = ?").get(folded);
-      if (known) return term;
-      const neighbours = sessionTermNeighbours(folded);
-      const best = neighbours.length
+    const choices = terms.map((term, index) => {
+      // FTS5 itself decides whether a word exists, so it is folded exactly as the index folds it.
+      // A term is letters and digits only, so quoting it needs no escaping.
+      const match = index === terms.length - 1 ? `"${term}"*` : `"${term}"`;
+      if (this.stmt("SELECT 1 FROM messages_fts WHERE messages_fts MATCH ? LIMIT 1").get(match)) return null;
+      const neighbours = sessionTermNeighbours(foldSessionTerm(term));
+      const near = neighbours.length
         ? this.stmt(
-            "SELECT term FROM temp.messages_vocab WHERE term IN (SELECT value FROM json_each(?)) ORDER BY doc DESC, term LIMIT 1",
-          ).get(JSON.stringify(neighbours))
-        : undefined;
-      const closest = strOrNull(best?.term);
-      if (!closest) {
-        unknown.push(term);
-        return term;
-      }
-      replaced.push({ from: term, to: closest });
-      return closest;
+            `SELECT term FROM temp.messages_vocab WHERE term IN (SELECT value FROM json_each(?)) ORDER BY doc DESC, term LIMIT ${CORRECTION_ATTEMPTS}`,
+          )
+            .all(JSON.stringify(neighbours))
+            .map((row) => String(row.term))
+        : [];
+      if (near.length === 0) unknown.push(term);
+      return near;
     });
-    return { correction: replaced.length > 0 ? { query: words.join(" "), replaced } : null, unknown };
+    const rounds = Math.max(0, ...choices.map((near) => near?.length ?? 0));
+    const attempts: SessionSearchCorrection[] = [];
+    for (let round = 0; round < rounds; round += 1) {
+      const replaced: SessionSearchCorrection["replaced"] = [];
+      const words = terms.map((term, index) => {
+        const near = choices[index];
+        if (!near || near.length === 0) return term;
+        const to = near[Math.min(round, near.length - 1)];
+        replaced.push({ from: term, to });
+        return to;
+      });
+      attempts.push({ query: words.join(" "), replaced });
+    }
+    return { attempts, unknown };
   }
 
   /** For each session on a page: its best match in its name, in what you said and in what the agent said. */

@@ -98,12 +98,13 @@ async function main() {
       zebraOnly: writeSession(root, "d", [["Zebra stripes on the button", "Styled."]]),
       parser: writeSession(root, "e", [["Rewrite the config parser", "The parser is rewritten."]]),
       parsec: writeSession(root, "f", [["One parsec is far", "Indeed."]]),
+      yogurt: writeSession(root, "g", [["Купи йогурт", "Куплю."]]),
     };
     const index = await m.SessionIndex.open(path.join(work, "index", "sessions.sqlite"), "linux");
     try {
       await index.sync([{ agent: "claude", dir: root }], new Set(["claude"]), { checkpoint: async () => undefined });
-      const search = (query) =>
-        index.search({ query, agents: ["claude"], scopeKeys: null, limit: 20, offset: 0, now: Date.now(), snippetTokens: 10 });
+      const search = (query, extra = {}) =>
+        index.search({ query, agents: ["claude"], scopeKeys: null, limit: 20, offset: 0, now: Date.now(), snippetTokens: 10, ...extra });
       const sessions = (result) => result.hits.map((hit) => hit.sessionId).sort();
       const deploySessions = [ids.deployA, ids.deployB].sort();
 
@@ -139,6 +140,37 @@ async function main() {
         const result = search("parsex");
         assert.deepEqual(result.correction?.replaced, [{ from: "parsex", to: "parser" }]);
         assert.deepEqual(sessions(result), [ids.zebraParser, ids.parser].sort());
+      });
+
+      check("a closer word missing from the scope gives the next one its turn", () => {
+        const result = search("parsex", { scopeKeys: [m.sessionCwdKey("/work/f", "linux")] });
+        assert.deepEqual(sessions(result), [ids.parsec]);
+        assert.deepEqual(result.correction?.replaced, [{ from: "parsex", to: "parsec" }]);
+      });
+
+      check("a word with no close match keeps the correction of the others, matching any word", () => {
+        const result = search("depoly qqxzvw");
+        assert.deepEqual(sessions(result), deploySessions);
+        assert.deepEqual(result.correction, { query: "deploy qqxzvw", replaced: [{ from: "depoly", to: "deploy" }] });
+        assert.deepEqual(result.unknownWords, ["qqxzvw"]);
+      });
+
+      check("only a search of every folder says which words the index lacks", () => {
+        const scoped = search("qqxzvw", { scopeKeys: [m.sessionCwdKey("/work/a", "linux")] });
+        assert.deepEqual(scoped.hits, []);
+        assert.deepEqual(scoped.unknownWords, []);
+      });
+
+      check("words outside Latin script are folded as the index folds them", () => {
+        const result = search("йогрут");
+        assert.deepEqual(sessions(result), [ids.yogurt]);
+        assert.deepEqual(result.correction?.replaced, [{ from: "йогрут", to: "йогурт" }]);
+        const known = search("йогурт");
+        assert.equal(known.correction, null);
+        assert.deepEqual(known.unknownWords, []);
+        assert.equal(m.foldSessionTerm("Йогурт"), "йогурт");
+        assert.equal(m.foldSessionTerm("ΛΌΓΟΣ"), "λόγοσ");
+        assert.ok(m.sessionTermNeighbours("йогрт").includes("йогурт"), "a missing Cyrillic letter is offered");
       });
 
       check("a search that already has results is never changed", () => {
