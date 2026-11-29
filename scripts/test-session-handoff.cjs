@@ -246,7 +246,7 @@ async function run(m, work, home) {
     for (const [runtime, from, shape] of cases) {
       const launch = m.sessionContinueLaunch({ runtime, cwd: "/work/alpha", notePath, from }, "now");
       assert.match(launch.command, shape, runtime);
-      assert.ok(launch.command.endsWith(`${notePath} first. It is the conversation so far with ${from === "codex" ? "Codex" : "Claude"}, from the session the user chose to continue here. Then continue from where it stopped.'`));
+      assert.ok(launch.command.endsWith(`${notePath}. It is the conversation so far with ${from === "codex" ? "Codex" : "Claude"}, from the session the user chose to continue here. Then say in a few lines where it stopped and wait for the next message from the user.'`));
       if (runtime === "claude" || runtime === "grok") {
         assert.equal(launch.pointer.runtime, runtime);
         assert.equal(launch.pointer.cwd, "/work/alpha");
@@ -263,6 +263,10 @@ async function run(m, work, home) {
     }
     assert.equal(m.sessionContinueLaunch({ runtime: "codex", cwd: "/w", notePath, from: "codex" }, "now"), null, "not into the same agent");
     assert.equal(m.sessionContinueLaunch({ runtime: "antigravity", cwd: "/w", notePath, from: "claude" }, "now"), null);
+    assert.equal(m.continueShellRefusal("pi", "cmd") !== null, true, "cmd does not read single quotes");
+    assert.equal(m.continueShellRefusal("codex", "cmd"), null, "main quotes Codex's line for cmd");
+    assert.equal(m.continueShellRefusal("claude", "wsl") !== null, true, "WSL cannot open the note's Windows path");
+    assert.equal(m.continueShellRefusal("pi", "pwsh"), null);
     for (const bad of ["/tmp/it's/n.md", "/tmp/a\nb.md", "/tmp/n.txt"]) {
       assert.equal(m.sessionContinueLaunch({ runtime: "codex", cwd: "/w", notePath: bad, from: "claude" }, "now"), null, bad);
     }

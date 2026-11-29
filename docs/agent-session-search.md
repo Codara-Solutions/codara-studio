@@ -102,13 +102,11 @@ home (folder 0700, file 0600), never anything in the agents' homes or
 transcripts. Notes older than a week are removed when the next one is written.
 
 A new tab opens in the session's folder with the other agent, started fresh
-the way the + menu starts it, with one first prompt: "Read the handoff note
-<path> first...". The prompt is the CLI's own initial-prompt argument, after
-`--` (`claude`, `codex`, `grok` and `pi` all take one). Claude, Codex and Grok
-lines are parsed by main, which quotes the prompt again for the pane's shell;
-Pi's is typed into the shell in single quotes. The note's text is never part
-of a command line. A Codara home whose path holds a quote cannot be named in
-one argument everywhere, and the menu then says so instead of starting.
+as the + menu starts it, whose first prompt (the CLI's own prompt argument,
+after `--`) tells it to read the note and wait for you. Only the note's path
+is on the command line, never its text. Continue in Pi refuses a Command
+Prompt shell (Pi's line is typed in single quotes), and every target refuses
+WSL, which cannot open the note's Windows path.
 
 ### Cora rows
 

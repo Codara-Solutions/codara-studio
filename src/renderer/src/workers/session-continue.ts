@@ -21,7 +21,18 @@ export function handoffPrompt(notePath: string, from: SessionHandoffTarget): str
   if (!/\.md$/.test(notePath) || /[\u0000-\u001f\u007f-\u009f'‘’‚‛]/.test(notePath)) {
     return null;
   }
-  return `Read the handoff note ${notePath} first. It is the conversation so far with ${SESSION_SEARCH_AGENT_LABEL[from]}, from the session the user chose to continue here. Then continue from where it stopped.`;
+  return `Read the handoff note ${notePath}. It is the conversation so far with ${SESSION_SEARCH_AGENT_LABEL[from]}, from the session the user chose to continue here. Then say in a few lines where it stopped and wait for the next message from the user.`;
+}
+
+/**
+ * Why the new tab's shell cannot run the launch, or null. A WSL shell cannot
+ * open the note's Windows path, and Pi's line, typed as written, needs a
+ * shell that reads single quotes as quotes, which Command Prompt does not.
+ */
+export function continueShellRefusal(target: SessionHandoffTarget, family: string | null | undefined): string | null {
+  if (family === "wsl") return "Continue in another agent needs a terminal shell other than WSL.";
+  if (target === "pi" && family === "cmd") return "Continue in Pi needs PowerShell or bash as the terminal shell, not Command Prompt.";
+  return null;
 }
 
 export function sessionContinueLaunch(

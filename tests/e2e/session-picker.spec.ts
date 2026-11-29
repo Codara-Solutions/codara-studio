@@ -721,7 +721,7 @@ test("Continue in another agent starts it on a handoff note in Codara's own fold
     await expect(picker).toHaveCount(0);
     const started = async () => (await launchCommands(app!)).find((line) => line.startsWith("codex --yolo -- 'Read the handoff note "));
     await expect.poll(started, { timeout: 30_000 }).toBeTruthy();
-    const notePath = /Read the handoff note (\S+\.md) first/.exec((await started())!)![1];
+    const notePath = /Read the handoff note (\S+\.md)\. /.exec((await started())!)![1];
     expect(notePath.startsWith(join(fixture.userDataDir, "session-handoffs"))).toBe(true);
     const note = await readFile(notePath, "utf8");
     expect(note).toContain("an earlier Claude session here, in Codex");

@@ -220,7 +220,7 @@ import {
   sessionResumeLaunch,
   workspaceForSessionFolder,
 } from "./workers/session-resume";
-import { sessionContinueLaunch } from "./workers/session-continue";
+import { continueShellRefusal, sessionContinueLaunch } from "./workers/session-continue";
 import type { SessionHandoffTarget } from "@shared/session-handoff";
 import { publishAntigravityLayouts } from "./workers/antigravity-panes";
 import { agentBrandColor, agentBrandRuntime } from "./lib/agent-brand";
@@ -5350,11 +5350,16 @@ export default function App() {
     },
     [resumeAgentSession],
   );
+  const terminalShellRef = useRef<ShellInfo | null>(null);
   // Continue in another agent: main writes the handoff note, and the new
   // agent starts on it in a new tab of the session's workspace.
   const continueSearchedSession = useCallback(
     async (hit: SessionSearchHit, target: SessionHandoffTarget): Promise<string | null> => {
-      if (hit.agent === "cora" || hit.agent === "antigravity" || hit.agent === target) return "Codara cannot continue this session there.";
+      if (hit.agent === "cora" || hit.agent === "antigravity" || hit.agent === target || !isSafeSessionId(hit.sessionId)) {
+        return "Codara cannot continue this session there.";
+      }
+      const refusal = continueShellRefusal(target, terminalShellRef.current?.family);
+      if (refusal) return refusal;
       const answer = await window.spark.sessionSearch.handoff(hit.key, target).catch((err: unknown) => ({
         error: err instanceof Error ? err.message : String(err),
       }));
@@ -7192,6 +7197,7 @@ export default function App() {
   // Restore consumes a one-shot startup command. Mounting with a temporary
   // shell would spend that command before the terminal launch profile arrives.
   const terminalShell = terminalShellResolved ? integratedShell ?? defaultShell : null;
+  terminalShellRef.current = terminalShell;
 
   return (
     <SelectionRoutingProvider value={routingApi}>
