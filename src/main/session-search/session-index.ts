@@ -22,14 +22,18 @@ import { basename, dirname, join, sep } from "node:path";
 
 import {
   buildFtsMatch,
+  foldSessionTerm,
   isSessionSearchAgent,
   sessionCwdKey,
+  sessionQueryTerms,
+  sessionTermNeighbours,
   SNIPPET_MARK_END,
   SNIPPET_MARK_START,
   type SessionLabels,
   type SessionMatchKind,
   type SessionPreview,
   type SessionSearchAgent,
+  type SessionSearchCorrection,
   type SessionSearchHit,
   type SessionSearchMatch,
   type SessionTranscript,
@@ -154,6 +158,13 @@ export interface IndexSearchInput {
   snippetTokens: number;
   /** With an empty query, pinned sessions lead the list. */
   pinnedFirst?: boolean;
+}
+
+export interface IndexSearchResult {
+  hits: Omit<SessionSearchHit, "cwdExists">[];
+  hasMore: boolean;
+  correction?: SessionSearchCorrection | null;
+  unknownWords?: string[];
 }
 
 /** Where a session's transcript is, for Reveal transcript. */
@@ -332,6 +343,9 @@ export class SessionIndex {
         text,
         tokenize = 'unicode61 remove_diacritics 2'
       );
+      -- The index's own words and how many rows hold each, for "did you
+      -- mean". In temp, so it is never part of the file's schema.
+      CREATE VIRTUAL TABLE IF NOT EXISTS temp.messages_vocab USING fts5vocab (main, messages_fts, row);
     `);
     this.db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)").run(String(SCHEMA_VERSION));
   }
@@ -953,7 +967,7 @@ export class SessionIndex {
    * word when none matches all), best match first, recent ones lifted. With
    * no query: the most recent sessions.
    */
-  search(input: IndexSearchInput): { hits: Omit<SessionSearchHit, "cwdExists">[]; hasMore: boolean } {
+  search(input: IndexSearchInput): IndexSearchResult {
     const filter = this.filterClause(input);
     const match = buildFtsMatch(input.query);
     if (!match) {
@@ -969,6 +983,20 @@ export class SessionIndex {
       };
     }
     let candidates = this.rankedSessions(match, filter);
+    let correction: SessionSearchCorrection | null = null;
+    let unknownWords: string[] = [];
+    if (candidates.length === 0) {
+      // A word the index has never seen is most likely a typo: try the
+      // closest real words before falling back to any word.
+      const fix = this.correctQuery(input.query);
+      unknownWords = fix.unknown;
+      const fixed = fix.correction ? buildFtsMatch(fix.correction.query) : null;
+      const found = fixed ? this.rankedSessions(fixed, filter) : [];
+      if (found.length > 0) {
+        candidates = found;
+        correction = fix.correction;
+      }
+    }
     if (candidates.length === 0) {
       const any = buildFtsMatch(input.query, "any");
       if (any && any !== match) candidates = this.rankedSessions(any, filter);
@@ -996,7 +1024,42 @@ export class SessionIndex {
         return this.toHit(row, matches, said?.snippet ?? null, said ? (said.kind as "user" | "assistant") : null);
       }),
       hasMore: scored.length > input.offset + input.limit,
+      correction,
+      unknownWords,
     };
+  }
+
+  /**
+   * Each typed word the index holds no word for (the last one as a prefix)
+   * becomes the indexed word one edit away that the most rows hold. Unknown
+   * lists the words with no such neighbour.
+   */
+  private correctQuery(query: string): { correction: SessionSearchCorrection | null; unknown: string[] } {
+    const terms = sessionQueryTerms(query);
+    const replaced: SessionSearchCorrection["replaced"] = [];
+    const unknown: string[] = [];
+    const words = terms.map((term, index) => {
+      const folded = foldSessionTerm(term);
+      const known =
+        index === terms.length - 1
+          ? this.stmt("SELECT 1 FROM temp.messages_vocab WHERE term >= ? AND term < ? LIMIT 1").get(folded, `${folded}\u{10FFFF}`)
+          : this.stmt("SELECT 1 FROM temp.messages_vocab WHERE term = ?").get(folded);
+      if (known) return term;
+      const neighbours = sessionTermNeighbours(folded);
+      const best = neighbours.length
+        ? this.stmt(
+            "SELECT term FROM temp.messages_vocab WHERE term IN (SELECT value FROM json_each(?)) ORDER BY doc DESC, term LIMIT 1",
+          ).get(JSON.stringify(neighbours))
+        : undefined;
+      const closest = strOrNull(best?.term);
+      if (!closest) {
+        unknown.push(term);
+        return term;
+      }
+      replaced.push({ from: term, to: closest });
+      return closest;
+    });
+    return { correction: replaced.length > 0 ? { query: words.join(" "), replaced } : null, unknown };
   }
 
   /** For each session on a page: its best match in its name, in what you said and in what the agent said. */

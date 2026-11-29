@@ -156,6 +156,7 @@ export default function SessionPicker({
   );
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
+  const [correctedQuery, setCorrectedQuery] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -273,6 +274,7 @@ export default function SessionPicker({
         const found = result.hits.filter((hit) => !deletedRef.current.has(hit.key));
         setHits((current) => (offset === 0 ? found : [...current, ...found]));
         if (offset === 0) {
+          setCorrectedQuery(result.correction?.query ?? null);
           const sameAnswer = hitsAnswerRef.current === answerKey;
           setSelectedKey((current) =>
             sameAnswer && (found.some((hit) => hit.key === current) || (offer !== null && current === null))
@@ -832,6 +834,12 @@ export default function SessionPicker({
                 <span className="sp-new__title">New session</span>
                 <span className="sp-new__where">{folderName(offer.cwd)}</span>
               </button>
+            ) : null}
+
+            {correctedQuery && hits.length > 0 ? (
+              <p className="sp-correction" data-testid="session-picker-correction">
+                Showing results for <strong>{correctedQuery}</strong>
+              </p>
             ) : null}
 
             <div
