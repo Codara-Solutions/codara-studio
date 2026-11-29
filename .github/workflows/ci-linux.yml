@@ -77,6 +77,8 @@ jobs:
           tests/e2e/browser-page-backdrop.spec.ts
           tests/e2e/cora-direct-chat.spec.ts
           tests/e2e/close-agent-confirm.spec.ts
+          tests/e2e/pptx-file-preview.spec.ts
+          tests/e2e/markdown-mermaid-math.spec.ts
       # Agent hibernation's quick cases (tagged @ci, about a minute): an idle
       # Claude sleeps although its status line repaints, a working one and
       # one with unsent text do not, the sleep frees its whole tree, and the

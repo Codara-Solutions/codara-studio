@@ -12,11 +12,14 @@ import { fileURLToPath } from "node:url";
 // on a small runner (mermaid 12 bundles ELK), so rerun with the same heap
 // `npm run build` asks for. Checked before vite and electron-vite load.
 const HEAP_MB = 4096;
-if (v8.getHeapStatistics().heap_size_limit < (HEAP_MB - 64) * 1024 * 1024) {
+if (
+  !process.env.CODARA_RENDERER_CHUNKS_REEXEC &&
+  v8.getHeapStatistics().heap_size_limit < (HEAP_MB - 64) * 1024 * 1024
+) {
   const child = spawnSync(
     process.execPath,
     [`--max-old-space-size=${HEAP_MB}`, fileURLToPath(import.meta.url), ...process.argv.slice(2)],
-    { stdio: "inherit" },
+    { stdio: "inherit", env: { ...process.env, CODARA_RENDERER_CHUNKS_REEXEC: "1" } },
   );
   process.exit(child.status ?? 1);
 }
