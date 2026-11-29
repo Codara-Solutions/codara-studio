@@ -18,6 +18,11 @@ export function loadMermaid(): Promise<MermaidModule["default"]> {
         // don't need a custom theme block; the surrounding .spark-mermaid
         // container provides the background tint.
         theme: "dark",
+        // Mermaid 12 defaults to ELK layout and the "neo" look; these keep
+        // the dagre layout and classic shapes diagrams had before, and keep
+        // the ELK chunk from loading unless a diagram asks for it.
+        layout: "dagre",
+        look: "classic",
         securityLevel: "strict",
         // The renderer measures fonts against document.body; bumping a few
         // defaults makes diagrams legible against the editor pane's scale.
