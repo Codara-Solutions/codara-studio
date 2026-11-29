@@ -604,7 +604,8 @@ ${mcp?.promptSuffix() ?? ""}`,
   if (peerComms && !untrustedPullRequest) registerWorkerPeerComms(pi, peerComms);
 
   // Worker MCP scoping is decided by the launcher, which writes a roster
-  // filtered to the servers the user assigned to Pi workers. isWorkerSafeBridgeTool
+  // filtered to the servers the user assigned to Pi workers, or to the Cora
+  // manager for a direct chat (isDirectChatLaunch). isWorkerSafeBridgeTool
   // above stays about Codara's own in-process studio roster.
   const mcpConfig = untrustedPullRequest ? null : activeMcpBridgeConfig();
   if (mcpConfig) {
