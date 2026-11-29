@@ -265,6 +265,12 @@
     "pptx-preview": {
       "echarts": "^6.1.0",
       "uuid": "^14.0.0"
+    },
+    "app-builder-lib": {
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.9"
+    },
+    "@electron/universal": {
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.9"
     }
   },
   "build": {
