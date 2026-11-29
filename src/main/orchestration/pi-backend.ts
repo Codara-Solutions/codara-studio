@@ -108,6 +108,16 @@ const PI_SESSION_IDLE_MS = 10 * 60 * 1000;
 const PI_MAX_LIVE_SESSIONS = 4;
 /** How long an interrupt may take to leave Pi idle before the process is replaced. */
 const PI_INTERRUPT_SETTLE_MS = 3 * 1000;
+/**
+ * A codara_wait_for_workers call returns within a second of its workers
+ * settling (the socket polls every 500 ms). One still in flight this long
+ * after they settled lost its result on the way back, and the turn would sit
+ * silent until the long-poll ceiling. Checked every STUCK_WAIT_CHECK_MS.
+ */
+const STUCK_WAIT_GRACE_MS = 20 * 1000;
+const STUCK_WAIT_CHECK_MS = 5 * 1000;
+/** Stuck waits one turn recovers from before the normal liveness rules take over. */
+const MAX_STUCK_WAIT_RECOVERIES = 2;
 /** Stderr kept for Technical details; the user-facing text never carries it. */
 const PI_DIAGNOSTIC_TAIL_CHARS = 2_000;
 
@@ -591,18 +601,21 @@ class PiRuntimeFailure extends Error {}
  * Resolve when the turn settles; reject when it goes QUIET (see
  * PI_TURN_IDLE_TIMEOUT_MS), blows the absolute ceiling, or the runtime dies.
  * A turn parked inside a long-poll orchestration tool is never idle, however
- * long it waits.
+ * long it waits, unless `stuckWait` finds the wait's workers already settled:
+ * then it resolves with their ids so the turn can stop the wait.
  */
 async function waitForSettled(
   settled: Promise<void>,
   liveness: PiTurnLiveness,
   runtimeFailed: Promise<never>,
-): Promise<void> {
+  stuckWait?: () => Promise<string[] | null>,
+): Promise<{ stuckWorkerTaskIds: string[] } | null> {
   let poll: ReturnType<typeof setInterval> | null = null;
+  let waitPoll: ReturnType<typeof setInterval> | null = null;
   const startedAt = Date.now();
   try {
-    await Promise.race([
-      settled,
+    return await Promise.race([
+      settled.then(() => null),
       runtimeFailed,
       new Promise<never>((_, reject) => {
         poll = setInterval(() => {
@@ -616,10 +629,48 @@ async function waitForSettled(
         }, PI_TURN_IDLE_CHECK_MS);
         poll.unref();
       }),
+      ...(stuckWait
+        ? [new Promise<{ stuckWorkerTaskIds: string[] }>((resolve) => {
+            let checking = false;
+            waitPoll = setInterval(() => {
+              if (checking) return;
+              checking = true;
+              void stuckWait()
+                .then((ids) => { if (ids) resolve({ stuckWorkerTaskIds: ids }); }, () => undefined)
+                .finally(() => { checking = false; });
+            }, STUCK_WAIT_CHECK_MS);
+            waitPoll.unref();
+          })]
+        : []),
     ]);
   } finally {
     if (poll) clearInterval(poll);
+    if (waitPoll) clearInterval(waitPoll);
   }
+}
+
+/** The worker task ids of a codara_wait_for_workers call, or null for any other tool. */
+function workerWaitTaskIds(toolName: string, args: unknown): string[] | null {
+  const bare = toolName.includes("__") ? toolName.slice(toolName.lastIndexOf("__") + 2) : toolName;
+  if (bare !== "codara_wait_for_workers") return null;
+  const ids = asRecord(args)?.worker_task_ids;
+  if (!Array.isArray(ids)) return null;
+  const valid = ids.filter((id): id is string => typeof id === "string" && id.length > 0);
+  return valid.length > 0 ? valid : null;
+}
+
+/** Pi refused a prompt because its session is still streaming a run. */
+function isPiBusyRefusal(error: unknown): boolean {
+  return (error as { code?: unknown })?.code === "REMOTE_ERROR" &&
+    error instanceof Error &&
+    /already processing/i.test(error.message);
+}
+
+function stuckWaitReprompt(workerTaskIds: readonly string[]): string {
+  return [
+    `Your codara_wait_for_workers call for ${workerTaskIds.join(", ")} never returned, but those workers have finished, so Studio stopped the call.`,
+    "Do not wait for them again. Read their results with codara_get_worker_status, which returns each final report, then continue the task.",
+  ].join(" ");
 }
 
 const EMPTY_FINAL_REPROMPT = [
@@ -628,10 +679,40 @@ const EMPTY_FINAL_REPROMPT = [
   "Do not call tools unless that is required to correct a failed check.",
 ].join(" ");
 
+/** A turn whose prompt Pi refused as busy: its process was stopped, and the
+ *  turn starts again on a fresh one unless a Stop came in meanwhile. */
+interface BusyProcessReplaced {
+  busyProcessReplaced: true;
+  generation: number | undefined;
+  interrupted: ManagerCallResult;
+}
+
 async function requestPiDecision(
   input: ManagerRequestInput,
   onStream?: ChatStreamHandler,
 ): Promise<ManagerCallResult> {
+  const first = await requestPiDecisionOnce(input, onStream);
+  if (!("busyProcessReplaced" in first)) return first;
+  if (GENERATIONS.get(input.run.id) !== first.generation) return first.interrupted;
+  const second = await requestPiDecisionOnce(input, onStream);
+  if (!("busyProcessReplaced" in second)) return second;
+  const detail = "Cora's runtime was still busy with an earlier run, even after a restart.";
+  onStream?.({ kind: "error", message: detail });
+  return {
+    decision: buildTalkReplyDecision(detail),
+    durationMs: 0,
+    model: input.chat.model,
+    notice: detail,
+    failureCause: "runtime",
+    replaySafe: true,
+    turnFailed: true,
+  };
+}
+
+async function requestPiDecisionOnce(
+  input: ManagerRequestInput,
+  onStream?: ChatStreamHandler,
+): Promise<ManagerCallResult | BusyProcessReplaced> {
   const startedAt = Date.now();
   const runId = input.run.id;
   let session: PiBackendSession | undefined;
@@ -640,6 +721,7 @@ async function requestPiDecision(
   let unsubscribe: (() => void) | undefined;
   let unsubscribeFailure: (() => void) | undefined;
   let compaction: PiManagerCompaction | undefined;
+  let promptAccepted = false;
   let settle: () => void = () => undefined;
   const releaseTurn = (): void => settle();
   const executes = input.chat.mode === "auto" || input.chat.mode === "execute";
@@ -725,10 +807,31 @@ async function requestPiDecision(
       lastEventAt: Date.now(),
       inFlightTools: new Map(),
     };
+    // In-flight codara_wait_for_workers calls, by tool call id.
+    const workerWaits = new Map<string, { workerTaskIds: string[]; settledSince?: number }>();
+    const workersFinished = input.workersFinished;
+    const stuckWait = workersFinished
+      ? async (): Promise<string[] | null> => {
+          for (const [toolCallId, wait] of workerWaits) {
+            if (!liveness.inFlightTools.has(toolCallId)) {
+              workerWaits.delete(toolCallId);
+              continue;
+            }
+            if (!(await workersFinished(wait.workerTaskIds).catch(() => false))) {
+              wait.settledSince = undefined;
+              continue;
+            }
+            wait.settledSince ??= Date.now();
+            if (Date.now() - wait.settledSince >= STUCK_WAIT_GRACE_MS) return wait.workerTaskIds;
+          }
+          return null;
+        }
+      : undefined;
     let agentSettledSeen = false;
     const armSettlement = (): Promise<void> => {
       liveness.lastEventAt = Date.now();
       liveness.inFlightTools.clear();
+      workerWaits.clear();
       agentSettledSeen = false;
       return new Promise<void>((resolve) => { settle = resolve; });
     };
@@ -774,6 +877,8 @@ async function requestPiDecision(
           startedAt: Date.now(),
           longPoll: isLongPollToolName(event.toolName),
         });
+        const waitedFor = workerWaitTaskIds(event.toolName, event.args);
+        if (waitedFor) workerWaits.set(event.toolCallId, { workerTaskIds: waitedFor });
       }
       if (event.type === "tool_execution_update" && typeof event.toolCallId === "string") {
         const tool = liveness.inFlightTools.get(event.toolCallId);
@@ -781,6 +886,7 @@ async function requestPiDecision(
       }
       if (event.type === "tool_execution_end" && typeof event.toolCallId === "string") {
         liveness.inFlightTools.delete(event.toolCallId);
+        workerWaits.delete(event.toolCallId);
       }
       accumulator.consume(event);
       // A settlement a mid-turn pause produced is not the end of the turn: the
@@ -813,11 +919,39 @@ async function requestPiDecision(
     };
 
     await prompt(input.prompt);
+    promptAccepted = true;
     if (session.interrupted || GENERATIONS.get(runId) !== generation) {
       return interruptedResult();
     }
     await input.onPromptAccepted?.();
-    await waitForSettled(settled, liveness, runtimeFailed);
+    let stuck = await waitForSettled(settled, liveness, runtimeFailed, stuckWait);
+    // A wait whose workers settled but whose result never came back: stop the
+    // call (the extension lets an aborted wait go at once) and tell Cora to
+    // read the results, so the turn goes on instead of sitting silent.
+    for (let recoveries = 1; stuck; recoveries += 1) {
+      if (session.interrupted || GENERATIONS.get(runId) !== generation) {
+        return interruptedResult();
+      }
+      onStream?.({
+        kind: "system_note",
+        message: "Cora's wait for its workers did not return after they finished, so Cora is reading their results now.",
+      });
+      const stopped = await abortWithin(activeSession.client, PI_INTERRUPT_SETTLE_MS);
+      if (session.interrupted || GENERATIONS.get(runId) !== generation) {
+        return interruptedResult();
+      }
+      if (!stopped) {
+        throw new PiRuntimeFailure("Cora's wait for its workers never returned after they finished, and its runtime did not stop the call.");
+      }
+      settled = armSettlement();
+      await prompt(stuckWaitReprompt(stuck.stuckWorkerTaskIds));
+      stuck = await waitForSettled(
+        settled,
+        liveness,
+        runtimeFailed,
+        recoveries < MAX_STUCK_WAIT_RECOVERIES ? stuckWait : undefined,
+      );
+    }
     if (session.interrupted || GENERATIONS.get(runId) !== generation) {
       return interruptedResult();
     }
@@ -971,6 +1105,18 @@ async function requestPiDecision(
       (session.interrupted || (generation !== undefined && GENERATIONS.get(runId) !== generation))
     ) {
       return interruptedResult();
+    }
+    // Pi refused the prompt as busy although this session runs no turn of
+    // ours: the process is still in a run Studio did not start or could not
+    // end. Nothing of this turn reached Pi, so it starts again on a fresh
+    // process instead of failing the chat with Pi's own words.
+    if (session && !promptAccepted && isPiBusyRefusal(error)) {
+      await stopSession(runId, session);
+      onStream?.({
+        kind: "system_note",
+        message: "Cora's runtime was still busy with an earlier run; starting a fresh one for this message.",
+      });
+      return { busyProcessReplaced: true, generation: GENERATIONS.get(runId), interrupted: interruptedResult() };
     }
     const runtimeCrashed =
       error instanceof PiRuntimeFailure || session?.client.state().phase === "failed";
