@@ -27,10 +27,14 @@ place to run several of them side by side, across projects and accounts.
 - **Agent CLIs in panes.** The **+** menu opens a Claude Code, Codex, Grok,
   Pi or Antigravity (`agy`) pane in one click. Codara notices when one of them
   finishes a turn or needs you, even in a background workspace.
-- **Cora, the orchestrator.** Describe the work in a Cora chat. Cora plans it,
-  hands pieces to Claude, Codex, Grok or Pi workers in their own panes,
-  checks the results, and asks you only when it must. Every chat has a kanban
-  board and a whiteboard that you and Cora both edit.
+- **Cora, a chat with Pi that can also orchestrate.** A focused request (a
+  question, a small fix) is a direct chat: one Pi agent does each turn and
+  answers you itself, with your global agent rules, the project's
+  instruction files and the MCP servers you chose for Cora. Broader
+  work goes to Cora's manager, which plans it, hands pieces to Claude, Codex,
+  Grok or Pi workers in their own panes, checks the results, and asks you
+  only when it must. Every chat has a kanban board and a whiteboard that you
+  and Cora both edit.
 - **A browser agents can use.** A real Chromium tab that Claude Code, Codex,
   Grok and Cora drive through Codara's MCP tools: navigate, click, type, take
   screenshots, read the console and network.

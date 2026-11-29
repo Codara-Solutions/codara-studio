@@ -332,7 +332,12 @@ and puts the first skill in front, where Pi expands it
 (`resources/pi-cora/skill-commands.ts`). The user's global agent rules
 (`~/.claude/CLAUDE.md`, else `~/.codex/AGENTS.md`; `user-agent-rules.ts`)
 ride the manager's system prompt (`resources/pi-cora/user-rules.ts`), read
-once per process; imported pull requests get neither.
+once per process. A direct chat gets the same file, appended to its worker's
+prompt (`resources/pi-cora/worker.ts`), and the Cora manager's MCP servers
+rather than the Pi worker list (`isDirectChatLaunch` in
+`pi-runtime-electron.ts`). A worker the manager delegates to, a workflow
+agent and a loom worker get neither; imported pull requests get no rules
+and no skills.
 
 **Manager and workers.** Each chat has one manager Pi process, loaded with
 `resources/pi-cora/index.ts`. It is reused from turn to turn until a
@@ -366,7 +371,9 @@ caller ends.
 **Direct lane.** A chat's first message goes through `shouldUseDirectExecution`
 (`direct-execution.ts`). A bounded request (a question, a focused fix) runs as
 one direct worker that answers you itself, without a manager turn or a
-verifier. Broad, parallel, plan-shaped or Studio-surface requests (whiteboard,
+verifier. That worker is the chat, so it knows what the manager would: the
+user's global rules, the project's instruction files (Pi loads them for the
+working folder) and the manager's MCP servers. Broad, parallel, plan-shaped or Studio-surface requests (whiteboard,
 board, scheduling) start the manager instead, and a direct chat switches to
 the manager in place when a follow-up needs it. In Auto mode the manager also
 makes small, low-risk edits (one to three files) itself and spawns workers
