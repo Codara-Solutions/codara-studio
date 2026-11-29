@@ -201,26 +201,27 @@ Run a quick command opens the palette of your saved commands (see
 [Quick commands](#quick-commands)): type to filter, Enter runs the selected
 one, Shift+Enter edits it.
 
-### Workers
+### Agent panes
 
-"New ... worker pane" starts a fresh session right away. "Open ... worker
+"New ... agent pane" starts a fresh session right away. "Open ... agent
 sessions" shows that agent's past sessions first, as its row in a + menu does,
 and Enter there starts a fresh one. To resume any earlier session, open the
 session picker (**Resume a session...** in the tab strip's + menu, Mod+Shift+H,
 or the history button beside the rail's switch, which opens it on the current
 workspace), or type in the jump palette and pick "Search agent sessions" (see
-[Agent session search](agent-session-search.md)). The worker actions below have
-no default chord.
+[Agent session search](agent-session-search.md)). The agent pane actions below
+have no default chord. Settings lists them in the Agent group.
 
 | Action | Default | Command id |
 |---|---|---|
-| New Claude worker pane | (unbound) | `worker.newClaude` |
-| New Codex worker pane | (unbound) | `worker.newCodex` |
-| New Grok worker pane | (unbound) | `worker.newGrok` |
-| New Pi worker pane | (unbound) | `worker.newPi` |
-| Open Claude worker sessions… | (unbound) | `worker.claudeSessions` |
-| Open Codex worker sessions… | (unbound) | `worker.codexSessions` |
-| Open Grok worker sessions… | (unbound) | `worker.grokSessions` |
+| New Claude agent pane | (unbound) | `worker.newClaude` |
+| New Codex agent pane | (unbound) | `worker.newCodex` |
+| New Grok agent pane | (unbound) | `worker.newGrok` |
+| New Pi agent pane | (unbound) | `worker.newPi` |
+| Open Claude agent sessions… | (unbound) | `worker.claudeSessions` |
+| Open Codex agent sessions… | (unbound) | `worker.codexSessions` |
+| Open Grok agent sessions… | (unbound) | `worker.grokSessions` |
+| Open Pi agent sessions… | (unbound) | `worker.piSessions` |
 
 ### Agent
 

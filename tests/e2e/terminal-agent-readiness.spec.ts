@@ -68,7 +68,7 @@ async function openSession(
     // in a new tab.
     await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
     const picker = page.locator(".spark-tabbar-picker");
-    const workerLabel = runtime === "claude" ? "Claude worker" : "Codex worker";
+    const workerLabel = runtime === "claude" ? "Claude agent" : "Codex agent";
     await picker.getByRole("button", { name: workerLabel }).dispatchEvent("click");
     await page.getByTestId("session-picker-new").click();
     return;
