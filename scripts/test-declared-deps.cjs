@@ -2,7 +2,7 @@
 //
 //   node scripts/test-declared-deps.cjs
 //
-// electron.vite.config.ts builds main and preload with externalizeDepsPlugin(),
+// electron.vite.config.ts builds main and preload with `build.externalizeDeps`,
 // whose rule is exactly `Object.keys(pkg.dependencies)`: a package listed there
 // stays an external `require("pkg")` and is resolved from node_modules at
 // runtime; anything else is INLINED into out/main/chunks by rollup.
@@ -32,7 +32,7 @@ const { builtinModules } = require("node:module");
 const ROOT = path.resolve(__dirname, "..");
 const ts = require(path.join(ROOT, "node_modules", "typescript"));
 
-// The two bundles built with externalizeDepsPlugin().
+// The two bundles built with `build.externalizeDeps`.
 const SCANNED = ["src/main", "src/preload"];
 const SOURCE_EXT = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 // Build-time path aliases, not packages (see electron.vite.config.ts).
@@ -158,8 +158,9 @@ const viteConfig = fs.readFileSync(path.join(ROOT, "electron.vite.config.ts"), "
 // closure in the packaged asar); what matters is that both builds still
 // externalize by `dependencies`.
 check(
-  (viteConfig.match(/externalizeDepsPlugin\((?:\)|\{)/g) || []).length >= 2,
-  "main and preload are both built with externalizeDepsPlugin()",
+  (viteConfig.match(/externalizeDeps:\s*(?:true|\{)/g) || []).length >= 2 &&
+    !/externalizeDeps:\s*false/.test(viteConfig),
+  "main and preload both set build.externalizeDeps (and nothing turns it off)",
 );
 
 console.log(`  info: scanned ${scannedFiles} files under ${SCANNED.join(", ")}`);
