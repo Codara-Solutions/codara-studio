@@ -123,13 +123,17 @@ function responsesView(body) {
   // Pi 1.x declares Codex tools in the input, as `additional_tools` items, so
   // a tool added mid-conversation keeps the cached prefix; older Pi sent `tools`.
   const tools = [...(body.tools ?? [])];
+  // Pi 1.6+ sends the system prompt as a leading developer item instead of
+  // `instructions`, which GPT-6.2 places after the input and so never caches.
+  const system = [String(body.instructions ?? "")];
   for (const item of body.input ?? []) {
     if (item.type === "additional_tools") tools.push(...(item.tools ?? []));
+    else if (item.role === "developer" || item.role === "system") system.push(textOf(item.content));
     else if (item.type === "function_call_output") events.push({ kind: "result", text: textOf(item.output) });
     else if (item.type === "function_call") events.push({ kind: "call", name: item.name });
     else if (item.role === "user") events.push({ kind: "user", text: textOf(item.content) });
   }
-  return { model: body.model, tools: tools.map((tool) => tool.name), system: String(body.instructions ?? ""), events };
+  return { model: body.model, tools: tools.map((tool) => tool.name), system: system.join("\n"), events };
 }
 
 const findTool = (tools, name) => tools.find((tool) => tool.toLowerCase() === name) ?? null;
@@ -334,6 +338,10 @@ async function handleModel(req, res, flavour) {
     apiKey: req.headers["x-api-key"] ?? null,
     thinking: body.thinking ?? body.reasoning ?? null,
     outputConfig: body.output_config ?? null,
+    instructions: body.instructions ?? null,
+    // [role, index] of each prompt item in order, tool declarations left out.
+    promptOrder: (body.input ?? []).flatMap((item, index) =>
+      item.type !== "additional_tools" && ["developer", "system", "user"].includes(item.role) ? [[item.role, index]] : []),
     events: view.events.map(({ kind, name, text }) => ({ kind, name, chars: text?.length ?? 0, text })),
     reply: step,
     summary: view.system.includes("context summarization assistant"),

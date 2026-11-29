@@ -84,7 +84,7 @@ function run(m) {
   const differs = m.agentCliMark(pi("1.7.1"));
   assert.equal(differs.label, "Pi 1.7.1", "a Pi that is not the pinned one is not called pinned");
   assert.equal(differs.tone, "warn");
-  assert.match(differs.title, /tested with 1\.5\.2/);
+  assert.match(differs.title, /tested with 1\.7\.0/);
 
   // Version lines: before the first check nothing is "not installed".
   const missing = status({ installed: false, version: null });

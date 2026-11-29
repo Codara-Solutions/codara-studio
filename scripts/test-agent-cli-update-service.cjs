@@ -215,7 +215,7 @@ async function fakeService(m) {
     assert.equal(pi.installMethod, "pinned");
     assert.equal(pi.pinnedVersion, "1.7.0");
     assert.equal(pi.updateAvailable, false, "Pi is never offered an update");
-    assert.match(pi.message, /tested with Pi 1\.5\.2/);
+    assert.match(pi.message, /tested with Pi 1\.7\.0/);
     await service.settled();
     const after = service.snapshot();
     assert.equal(tool(after, "claude").phase, "updated");
