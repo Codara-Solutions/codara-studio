@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 // The session picker in a temp HOME holding made-up sessions: it opens from
-// the + menu and its chord, a worker row shows that agent's history, one box
+// the + menu and its chord, an agent row shows that agent's history, one box
 // finds a session by name or by what either side said and says which, a new
 // name survives a restart and shows in the rail, and resume, fork, split, pin
 // and delete do what they say. SESSION_PICKER_SHOTS names a folder to keep
@@ -300,7 +300,7 @@ async function showAll(picker: Locator) {
   await expect(picker.locator("[data-session-row]")).toHaveCount(5, { timeout: 30_000 });
 }
 
-test("a worker row lists that agent's sessions, Enter starts new, and Down then Enter resumes", async () => {
+test("an agent row lists that agent's sessions, Enter starts new, and Down then Enter resumes", async () => {
   test.setTimeout(150_000);
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
@@ -421,7 +421,7 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
   }
 });
 
-test("a worker row starts at once when session search is off", async () => {
+test("an agent row starts at once when session search is off", async () => {
   test.setTimeout(90_000);
   const fixture = await prepareFixture();
   await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({ sessionSearch: { enabled: false } }), "utf8");

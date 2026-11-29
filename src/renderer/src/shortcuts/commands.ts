@@ -477,7 +477,7 @@ export const COMMANDS: Command[] = [
     group: "Tabs",
     defaultChords: [],
   },
-  // Agent pane spawners. No default chord — the chord-space we'd want
+  // Agent pane spawners. No default chord: the chord-space we'd want
   // (Mod+Shift+C/Mod+Alt+C/…) all collide with built-in or browser
   // bindings. Users bind their own from Settings → Keybindings.
   // "New ... agent pane" starts a new session at once. The "... agent

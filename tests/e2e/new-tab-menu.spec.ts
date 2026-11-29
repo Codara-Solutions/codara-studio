@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The tab strip's + menu offers the agents a user opens as tabs under AGENTS,
-// one "<Name> agent" row each, and the status bar counts them as AGENTS.
+// one "<Name> agent" row each, and the status bar labels its count of running
+// agents (Cora's workers included) AGENTS.
 // "Worker" is Cora's word for the sub-agents of a run and never shows here.
 // SPARK_NEW_TAB_MENU_SHOTS=<dir> keeps the screenshot.
 
