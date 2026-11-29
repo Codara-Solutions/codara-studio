@@ -153,3 +153,19 @@ export async function shouldUseDirectExecution(
   if (needsManagerFeatures(prompt)) return false;
   return true;
 }
+
+/**
+ * The `directTask` launch option for one Pi worker of a run: set for a direct
+ * run that is not an automation, and marked `workflow` for a workflow agent.
+ * The launcher (isDirectChatLaunch) gives a direct chat the manager's rules
+ * and MCP servers; a workflow agent dropped from this mark would get them
+ * too, so the mark lives here, next to the test that pins it.
+ */
+export function piWorkerDirectTaskOption(
+  run: { executionMode?: string; automationId?: string | null },
+  task: { workflowCall?: unknown },
+  finalReportPath: string,
+): { finalReportPath: string; workflow?: true } | undefined {
+  if (run.executionMode !== "direct" || run.automationId) return undefined;
+  return task.workflowCall ? { finalReportPath, workflow: true } : { finalReportPath };
+}

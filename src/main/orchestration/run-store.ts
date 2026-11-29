@@ -130,7 +130,7 @@ import {
 } from "@shared/context-compaction";
 import { normalizeCoraExecutionPolicy } from "@shared/cora-execution-policy";
 import { effectiveRunExecutionPolicy } from "./execution-policy";
-import { followUpNeedsManager, runsSkill, shouldUseDirectExecution } from "./direct-execution";
+import { followUpNeedsManager, piWorkerDirectTaskOption, runsSkill, shouldUseDirectExecution } from "./direct-execution";
 import {
   resolveProjectPolicyMode,
   runProjectPolicyMode,
@@ -22564,13 +22564,7 @@ async function runPiWorkerSession({
       // context headroom; piWorkerResumeSessionId re-fences verifiers and
       // restricts the resume to the task's FIRST attempt.
       resumeSessionId: piWorkerResumeSessionId(run, task, attemptId),
-      directTask:
-        run.executionMode === "direct" && !run.automationId
-          ? {
-              finalReportPath: paths.finalReportJson,
-              ...(task.workflowCall ? { workflow: true } : {}),
-            }
-          : undefined,
+      directTask: piWorkerDirectTaskOption(run, task, paths.finalReportJson),
       // Frozen contract with resources/pi-cora/worker.ts: parallel-batch
       // workers get CODARA_PI_PEER_DIR + CODARA_PI_SELF_ID to reach the
       // run's mailbox natively. Same gate as the prompt-side guidance.

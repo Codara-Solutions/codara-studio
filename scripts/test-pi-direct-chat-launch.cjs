@@ -18,6 +18,8 @@
 //   4. The worker extension puts the rules in a direct chat's system prompt,
 //      framed for a lane without subagents, and nowhere else; the manager's
 //      framing is unchanged.
+//   5. Run-store marks each kind of run the way the launcher reads it
+//      (piWorkerDirectTaskOption): a workflow agent is never a direct chat.
 
 const assert = require("node:assert/strict");
 const esbuild = require("esbuild");
@@ -281,6 +283,21 @@ async function main() {
     await promptFor({ ...chatEnv, CODARA_PI_WORKFLOW: "1", CODARA_PI_USER_RULES_PATH: RULES_FILE }),
     /user-rules/,
   );
+
+  // 5. What run-store hands the launcher for each kind of run.
+  const direct5 = await bundleExtensionModule(path.join(ROOT, "src", "main", "orchestration", "direct-execution.ts"));
+  const option = (run, task = {}) => direct5.piWorkerDirectTaskOption(run, task, "/attempt/final-report.json");
+  assert.deepEqual(option({ executionMode: "direct" }), { finalReportPath: "/attempt/final-report.json" }, "a direct chat");
+  assert.equal(option({ executionMode: "managed" }), undefined, "a worker the manager delegated to");
+  assert.equal(option({}), undefined, "a run with no mode is managed");
+  assert.equal(option({ executionMode: "direct", automationId: "auto-1" }), undefined, "a loom run");
+  assert.deepEqual(
+    option({ executionMode: "direct" }, { workflowCall: { key: "k" } }),
+    { finalReportPath: "/attempt/final-report.json", workflow: true },
+    "a workflow agent is marked, so it launches like a delegated worker",
+  );
+  const runStoreSource = fs.readFileSync(path.join(ROOT, "src", "main", "orchestration", "run-store.ts"), "utf8");
+  assert.match(runStoreSource, /directTask: piWorkerDirectTaskOption\(run, task, paths\.finalReportJson\),/);
 
   // The manager's framing is byte for byte what it was.
   const rules = await bundleExtensionModule(path.join(ROOT, "resources", "pi-cora", "user-rules.ts"));

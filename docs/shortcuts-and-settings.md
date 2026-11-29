@@ -1092,7 +1092,9 @@ to your user config there; a name that already exists is left alone.
 ### What reaches Cora
 
 Servers switched on for Cora or for Pi workers are handed to Pi when a
-session starts, up to 16 per session. An open Cora chat picks up servers you
+session starts, up to 16 per session. A direct chat (one Pi agent answering
+each turn, no manager) uses the servers switched on for Cora; the Workers
+switch is for the workers Cora's manager starts. An open Cora chat picks up servers you
 add, change or remove on your next message, without a restart. A server that
 signs in through Claude's OAuth login cannot be used from Cora; give it an
 `Authorization` header instead.
