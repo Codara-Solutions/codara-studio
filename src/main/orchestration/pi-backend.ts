@@ -1116,7 +1116,9 @@ async function requestPiDecisionOnce(
         kind: "system_note",
         message: "Cora's runtime was still busy with an earlier run; starting a fresh one for this message.",
       });
-      return { busyProcessReplaced: true, generation: GENERATIONS.get(runId), interrupted: interruptedResult() };
+      // The turn's own generation, read before the stop: a Stop or Send now
+      // during the stop moves it on, and the retry must then not start.
+      return { busyProcessReplaced: true, generation, interrupted: interruptedResult() };
     }
     const runtimeCrashed =
       error instanceof PiRuntimeFailure || session?.client.state().phase === "failed";

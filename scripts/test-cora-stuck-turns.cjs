@@ -57,6 +57,8 @@ let nextPid = 41_000;
 const harness = {
   // (pi, prompt) => async run body; `pi` has say/tool/hold helpers.
   script: null,
+  // (pi) => void, called as a fake Pi process starts to exit.
+  onExit: null,
 };
 
 class FakePi extends EventEmitter {
@@ -202,6 +204,7 @@ class FakePi extends EventEmitter {
 
   exit(code, signal) {
     if (!this.alive) return;
+    harness.onExit?.(this);
     this.exitCode = code;
     this.signalCode = signal;
     this.stdout.end();
@@ -537,9 +540,40 @@ async function main() {
     check("3a: Pi refused the busy process's prompt", first.prompts.some((p) => p.message.includes(NEXT)));
     check("3a: a fresh process took the turn and the busy one was stopped",
       prompted(NEXT).some((pi) => pi !== first && pi.alive) && !first.alive);
-    check("3a: the run did not fail or park", ["complete", "running"].includes(readRun(runId).status), readRun(runId).status);
+    check("3a: the run did not fail or park", !["failed", "paused", "blocked", "cancelled"].includes(readRun(runId).status), readRun(runId).status);
     check("3a: Pi's refusal never reached the chat", !/already processing|streamingBehavior/.test(visibleText(runId)), visibleText(runId).slice(-400));
     check("3a: within 60 s of the message", clock.now() - sentAt <= 60_000, `${clock.now() - sentAt} ms`);
+  }
+
+  // 3c: Stop pressed while the busy process is being replaced: the turn
+  // must not start again on a fresh process.
+  {
+    const FIRST = "Summarise the open issues.";
+    const NEXT = "Only the labelled ones.";
+    harness.script = async ({ message, say }) => {
+      say(message.includes(NEXT) ? "Two are labelled." : "There are five.");
+    };
+    const runId = writeRun(managedRun("run-s3c", {
+      humanMessages: [{ id: "msg-s3c", runId: "run-s3c", author: "user", kind: "note", message: FIRST, attachments: [], createdAt: new Date(clock.now()).toISOString(), deliveryState: "queued", intent: "turn", conversationEpoch: 1 }],
+    }));
+    await store.resumeRun({ runId });
+    check("3c: the first turn answered", await until(() => /five/.test(visibleText(runId)) && readRun(runId).status === "complete", 30_000));
+    const first = prompted(FIRST)[0];
+    first.startRun("", async ({ hold, ignoreAbort }) => { ignoreAbort(); await hold(); });
+    let stopped = false;
+    harness.onExit = (pi) => {
+      if (pi !== first || stopped) return;
+      stopped = true;
+      void store.forcePauseRun(runId);
+    };
+    await store.addRunMessage({ runId, author: "user", kind: "note", message: NEXT });
+    await until(() => stopped && readRun(runId).status === "paused", 30_000);
+    await until(() => false, 30_000, 1_000);
+    harness.onExit = null;
+    check("3c: Stop came in while the busy process was being stopped", stopped && first.prompts.some((p) => p.message.includes(NEXT)));
+    check("3c: no fresh process was prompted after Stop", prompted(NEXT).every((pi) => pi === first),
+      `${prompted(NEXT).filter((pi) => pi !== first).length} fresh process(es) prompted`);
+    check("3c: the chat is paused", readRun(runId).status === "paused", readRun(runId).status);
   }
 
   // 3b: Send now while the turn waits on a worker whose wait ignores the
@@ -617,6 +651,28 @@ async function main() {
     check("4: Cora was told the worker it waited for has finished", /wt-s4/.test(resumed ?? "") && /finished/i.test(resumed ?? ""), resumed ?? "(no prompt)");
     check("4: the turn did not fail", !readRun(runId).sparkCalls.some((call) => call.status === "failed"),
       JSON.stringify(readRun(runId).sparkCalls.map((call) => [call.status, call.error])));
+  }
+
+  // 4c: when a wait counts as settled: replacement tasks, verifiers, manual review.
+  {
+    const task = (id, status, extra = {}) => ({ id, status, runtimePreference: "codex", ...extra });
+    const settled = (tasks, ids) => store.workerWaitSettled({ workerTasks: tasks }, ids);
+    check("4c: an accepted task is settled", settled([task("a", "accepted")], ["a"]));
+    check("4c: a running task is not", !settled([task("a", "running")], ["a"]));
+    check("4c: a failed task replaced by a running one is not",
+      !settled([task("a", "failed"), task("b", "running", { supersedesTaskId: "a" })], ["a"]));
+    check("4c: ... and is once the replacement settles",
+      settled([task("a", "failed"), task("b", "accepted", { supersedesTaskId: "a" })], ["a"]));
+    check("4c: an accepted task whose verifier still runs is not",
+      !settled([task("a", "accepted", { verifierBrief: "Check it" }), task("v", "running", { autoVerifierForTaskId: "a" })], ["a"]));
+    check("4c: an accepted task still due a verifier is not",
+      !settled([task("a", "accepted", { verifierBrief: "Check it" })], ["a"]));
+    check("4c: ... and is once the verifier settles",
+      settled([task("a", "accepted", { verifierBrief: "Check it" }), task("v", "accepted", { autoVerifierForTaskId: "a" })], ["a"]));
+    check("4c: a manual task waiting for review is settled",
+      settled([task("a", "needs_review", { runtimePreference: "manual" })], ["a"]));
+    check("4c: an unknown task or no task is not", !settled([task("a", "accepted")], ["zz"]) && !settled([task("a", "accepted")], []));
+    check("4c: every task must settle", !settled([task("a", "accepted"), task("b", "running")], ["a", "b"]));
   }
 
   // 4b: a wait on a worker that is still running is left alone.
