@@ -108,10 +108,20 @@ const OTHER_HOMES: Array<[RegExp, string]> = [
 const OPAQUE = /\b(?=[A-Za-z0-9_]*[0-9])(?=[A-Za-z0-9_]*[A-Za-z])[A-Za-z0-9_]{32,}\b/g;
 const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-export function redactText(text: string, ctx: RedactionContext): string {
+/**
+ * Only the credential rules: token shapes and named secrets. For text that
+ * stays on this computer but moves to another program (a session handoff
+ * note), where emails, paths and long ids are what the reader needs.
+ */
+export function redactCredentials(text: string): string {
   let out = String(text);
   for (const shape of TOKEN_SHAPES) out = out.replace(shape, REDACTED);
   for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
+  return out;
+}
+
+export function redactText(text: string, ctx: RedactionContext): string {
+  let out = redactCredentials(text);
   out = out.replace(EMAIL, REDACTED_EMAIL);
   for (const pattern of homePatterns(ctx)) out = out.replace(pattern, "~");
   for (const [pattern, replacement] of OTHER_HOMES) out = out.replace(pattern, replacement);

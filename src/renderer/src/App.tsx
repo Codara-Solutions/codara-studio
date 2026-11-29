@@ -220,6 +220,8 @@ import {
   sessionResumeLaunch,
   workspaceForSessionFolder,
 } from "./workers/session-resume";
+import { sessionContinueLaunch } from "./workers/session-continue";
+import type { SessionHandoffTarget } from "@shared/session-handoff";
 import { publishAntigravityLayouts } from "./workers/antigravity-panes";
 import { agentBrandColor, agentBrandRuntime } from "./lib/agent-brand";
 import { applyWorkspaceAccent } from "./lib/workspace-accent";
@@ -5236,7 +5238,10 @@ export default function App() {
   const pendingSessionResumeRef = useRef<(AgentSessionResumeRequest & { workspaceId: string }) | null>(null);
 
   const launchSessionResume = useCallback((request: AgentSessionResumeRequest) => {
-    const launch = (request.fork ? sessionForkLaunch : sessionResumeLaunch)(request, new Date().toISOString());
+    const capturedAt = new Date().toISOString();
+    const launch = request.handoff
+      ? sessionContinueLaunch({ runtime: request.runtime, cwd: request.cwd, ...request.handoff }, capturedAt)
+      : (request.fork ? sessionForkLaunch : sessionResumeLaunch)(request, capturedAt);
     if (!launch) return;
     const title = request.title ?? (request.runtime === "antigravity" ? "Antigravity" : undefined);
     tabsRef.current.newTerminalTab(request.cwd, launch.command, {
@@ -5345,6 +5350,28 @@ export default function App() {
     },
     [resumeAgentSession],
   );
+  // Continue in another agent: main writes the handoff note, and the new
+  // agent starts on it in a new tab of the session's workspace.
+  const continueSearchedSession = useCallback(
+    async (hit: SessionSearchHit, target: SessionHandoffTarget): Promise<string | null> => {
+      if (hit.agent === "cora" || hit.agent === "antigravity" || hit.agent === target) return "Codara cannot continue this session there.";
+      const answer = await window.spark.sessionSearch.handoff(hit.key, target).catch((err: unknown) => ({
+        error: err instanceof Error ? err.message : String(err),
+      }));
+      if ("error" in answer) return answer.error;
+      if (!sessionContinueLaunch({ runtime: target, cwd: answer.cwd, notePath: answer.notePath, from: hit.agent }, "")) {
+        return "The handoff note's path cannot be passed to the agent as one argument.";
+      }
+      void resumeAgentSession({
+        runtime: target,
+        cwd: answer.cwd,
+        sessionId: hit.sessionId,
+        handoff: { notePath: answer.notePath, from: hit.agent },
+      });
+      return null;
+    },
+    [resumeAgentSession],
+  );
   const handleNewWorkerPaneRef = useRef(handleNewWorkerPane);
   handleNewWorkerPaneRef.current = handleNewWorkerPane;
   const canSplitSearchedSession = useCallback(
@@ -5395,6 +5422,7 @@ export default function App() {
       workspaceCwd: sessionSearchCwd,
       openSession: openSearchedSession,
       forkSession: forkSearchedSession,
+      continueSession: continueSearchedSession,
       splitSession: splitSearchedSession,
       canSplitSession: canSplitSearchedSession,
       isSessionOpen: isSearchedSessionOpen,
@@ -5403,6 +5431,7 @@ export default function App() {
     sessionSearchCwd,
     openSearchedSession,
     forkSearchedSession,
+    continueSearchedSession,
     splitSearchedSession,
     canSplitSearchedSession,
     isSearchedSessionOpen,

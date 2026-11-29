@@ -43,7 +43,9 @@ import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "../preferences-store";
 import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-tools/session-search";
 import { antigravityCliDir } from "./antigravity-summaries";
-import type { IndexSessionRecord, IndexStats, SessionSourceRoot } from "./session-index";
+import { isSessionHandoffTarget, canHandOffFrom, type SessionHandoffResult } from "@shared/session-handoff";
+import { buildHandoffNote, HANDOFF_BUDGET_CHARS, HANDOFF_DIR, HANDOFF_MESSAGE_CHARS, writeHandoffNote } from "./handoff-note";
+import type { IndexHandoffSource, IndexSessionRecord, IndexStats, SessionSourceRoot } from "./session-index";
 import { isSessionLabelKey, SessionLabelStore } from "./session-labels";
 import type { IndexPace, SessionIndexJob, SessionIndexMessage } from "./session-index-worker";
 
@@ -769,6 +771,39 @@ export async function setSessionLabel(key: unknown, patch: unknown): Promise<Ses
   return label;
 }
 
+/**
+ * Continue in another agent: writes the session's handoff note in Codara's
+ * own folder and answers where it is and the folder to start in. The text
+ * leaves for another provider only when the person clicks, and the note is
+ * read by that agent, never typed into a shell.
+ */
+export async function sessionHandoff(key: unknown, target: unknown): Promise<SessionHandoffResult> {
+  if (!isSessionHandoffTarget(target)) return { error: "Codara cannot start that agent." };
+  if (typeof key !== "string" || key.length > 300 || !preferences().enabled) {
+    return { error: "Agent session search is off, so Codara has no text to hand over." };
+  }
+  await ensureOpen();
+  const source = await call<IndexHandoffSource | null>({
+    type: "handoff",
+    key,
+    budget: HANDOFF_BUDGET_CHARS,
+    clipChars: HANDOFF_MESSAGE_CHARS,
+  });
+  if (!source || !canHandOffFrom(source.agent) || source.agent === target) {
+    return { error: "Codara does not hold this session's conversation." };
+  }
+  if (!source.cwd || !(await folderExists(source.cwd, new Map()))) {
+    return { error: "This session's folder is gone, so there is nowhere to continue it." };
+  }
+  const transcriptPath = await verifiedTranscriptPath(source);
+  const note = buildHandoffNote({ ...source, transcriptPath }, target);
+  try {
+    return { notePath: await writeHandoffNote(join(codaraHome(), HANDOFF_DIR), note), cwd: source.cwd };
+  } catch (err) {
+    return { error: `Could not write the handoff note: ${messageOf(err)}` };
+  }
+}
+
 export async function revealSessionTranscript(key: unknown): Promise<boolean> {
   const record = await sessionRecord(key);
   if (!record) return false;
@@ -875,6 +910,7 @@ export function registerSessionSearchIpc(handle: IpcHandle): void {
   handle("sessionSearch:preview", (_event, key: unknown) => sessionPreview(key));
   handle("sessionSearch:set-label", (_event, key: unknown, patch: unknown) => setSessionLabel(key, patch));
   handle("sessionSearch:reveal", (_event, key: unknown) => revealSessionTranscript(key));
+  handle("sessionSearch:handoff", (_event, key: unknown, target: unknown) => sessionHandoff(key, target));
   handle("sessionSearch:rebuild", () => rebuildSessionIndex());
   handle("sessionSearch:delete", () => deleteSessionIndex());
   handle("sessionSearch:dismiss-intro", () => dismissSessionSearchIntro());

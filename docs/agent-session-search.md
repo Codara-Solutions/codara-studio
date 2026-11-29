@@ -67,7 +67,7 @@ grouped as Pinned, Today, Yesterday, This week and Older.
 |---|---|
 | Up, Down, Page Up, Page Down | Move through the list |
 | Enter | Resume, or go to its tab if it is running, or read it if its folder is gone |
-| Alt+Enter | Fork: a new session from this one's history (Claude, Codex, Grok) |
+| Alt+Enter | Fork: a new session from this one's history (Claude, Codex, Grok, Pi) |
 | F2 | Rename; Enter saves, Escape cancels |
 | Escape | Clears the box, then closes |
 
@@ -78,6 +78,37 @@ Claude, Codex and Grok sessions not running in a pane it removes the same files
 as Settings, Sessions. A session that list does not have (an archived Codex
 session, one in another account's home) says it can't be deleted from here
 before asking anything. Cora runs have their own rule, below.
+
+### Continue in another agent
+
+The **...** menu of a Claude, Codex, Grok or Pi session whose folder is still
+here also offers **Continue in Claude**, **Continue in Codex**, **Continue in
+Grok** and **Continue in Pi** (every agent but its own). Antigravity rows have
+only a title and a preview, and Cora runs are not terminal sessions, so they
+offer none. The conversation goes to the other agent's provider only on that
+click.
+
+Codara writes a handoff note from what the index holds: the session's title,
+folder and branch, what you and the agent said in order, and the path of the
+original transcript so the new agent can read more. Tool calls and their
+output are not carried; the files they changed are on disk. The note keeps the
+first thing you said and the latest messages, up to 60,000 characters (8,000
+per message), and says how many messages it left out. Strings shaped like
+credentials are replaced with `[redacted]` (the credential rules of the
+diagnostics export, `redactCredentials` in `src/main/diagnostics/redact.ts`).
+
+The note is a file of Codara's own, `session-handoffs/<id>.md` in the Codara
+home (folder 0700, file 0600), never anything in the agents' homes or
+transcripts. Notes older than a week are removed when the next one is written.
+
+A new tab opens in the session's folder with the other agent, started fresh
+the way the + menu starts it, with one first prompt: "Read the handoff note
+<path> first...". The prompt is the CLI's own initial-prompt argument, after
+`--` (`claude`, `codex`, `grok` and `pi` all take one). Claude, Codex and Grok
+lines are parsed by main, which quotes the prompt again for the pane's shell;
+Pi's is typed into the shell in single quotes. The note's text is never part
+of a command line. A Codara home whose path holds a quote cannot be named in
+one argument everywhere, and the menu then says so instead of starting.
 
 ### Cora rows
 

@@ -61,6 +61,11 @@ export interface AgentSessionResumeRequest {
   fork?: boolean;
   /** The tab's name, when the session has one the person gave it. */
   title?: string;
+  /**
+   * Continue in another agent: `runtime` starts fresh on this note main
+   * wrote, and `sessionId` is the session it continues, of agent `from`.
+   */
+  handoff?: { notePath: string; from: "claude" | "codex" | "grok" | "pi" };
 }
 
 // Fresh Claude launch with a Codara-minted session id. Forcing `--session-id`
@@ -142,7 +147,8 @@ export function workerSessionsRuntime(command: string | undefined | null): Agent
 
 // Forks keep the source transcript as it is. Claude and Grok take the new id
 // up front; Codex mints its own, which disk discovery finds as for a fresh
-// launch. Null for Pi, whose fork is not verified.
+// launch, and Pi too (`pi --fork <id>` copies the session into the current
+// folder; pi-session-tracker.ts attributes the new id to the pane).
 export function buildAgentForkCommand(
   runtime: AgentSessionRuntime,
   sessionId: string,
@@ -152,6 +158,7 @@ export function buildAgentForkCommand(
     const launch = runtime === "claude" ? CLAUDE_LAUNCH_COMMAND : GROK_LAUNCH_COMMAND;
     return { command: `${launch} --resume ${sessionId} --fork-session --session-id ${forkId}`, sessionId: forkId };
   }
+  if (runtime === "pi") return { command: `${PI_LAUNCH_COMMAND} --fork ${sessionId}`, sessionId: null };
   return runtime === "codex" ? { command: `codex fork ${sessionId} --yolo`, sessionId: null } : null;
 }
 
