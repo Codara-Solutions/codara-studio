@@ -167,7 +167,7 @@ export function antigravityWakeRefusal(
   held: boolean | "missing" | null,
 ): string | null {
   if (!sessionId || !isSafeSessionId(sessionId) || sessionId === ANTIGRAVITY_CONTINUE_SESSION_ID) {
-    return "Codara does not know which Antigravity conversation this tab had. Close the tab and reopen the conversation from + > Antigravity worker.";
+    return "Codara does not know which Antigravity conversation this tab had. Close the tab and reopen the conversation from + > Antigravity agent.";
   }
   if (namedElsewhere.includes(sessionId)) return "Another tab has this Antigravity conversation. Close that tab, then try again.";
   if (held === true) return "Antigravity has this conversation open in another terminal. Close it there, then try again.";

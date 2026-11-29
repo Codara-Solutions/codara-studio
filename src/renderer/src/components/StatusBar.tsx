@@ -83,7 +83,7 @@ function StatusBar({ workspace, gitStatus, defaultShell, platform, workerCount }
     { l: "OS", v: platform || "—", mono: true },
   ];
   const right = [
-    { l: "WORKERS", v: String(workerCount).padStart(2, "0") },
+    { l: "AGENTS", v: String(workerCount).padStart(2, "0") },
   ];
   return (
     <div

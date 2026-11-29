@@ -26,7 +26,7 @@ export function AgentToolsSection() {
   return (
     <SettingsSection
       title="Agent tools"
-      description="The command-line tools your workers run. Codara looks for new versions when it starts and once a day."
+      description="The command-line tools your agents run. Codara looks for new versions when it starts and once a day."
       actions={
         <button
           type="button"
