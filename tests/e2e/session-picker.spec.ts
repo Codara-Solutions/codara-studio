@@ -700,6 +700,39 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
   }
 });
 
+test("Continue in another agent starts it on a handoff note in Codara's own folder", async () => {
+  test.setTimeout(120_000);
+  const fixture = await prepareFixture();
+  let app: ElectronApplication | null = null;
+  try {
+    const launched = await launch(fixture);
+    app = launched.app;
+    const { page } = launched;
+    await page.waitForTimeout(500);
+    await recordLaunchCommands(app);
+    const picker = await openWithChord(page);
+    await showAll(picker);
+    await row(picker, IDS.rollout).click();
+    await picker.getByRole("button", { name: "More actions" }).click();
+    const menu = page.getByRole("menu", { name: "Session actions" });
+    await expect(menu.getByRole("menuitem", { name: /^Continue in / })).toHaveText(["Continue in Codex", "Continue in Grok", "Continue in Pi"]);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "continue-menu.png") });
+    await menu.getByRole("menuitem", { name: "Continue in Codex" }).click();
+    await expect(picker).toHaveCount(0);
+    const started = async () => (await launchCommands(app!)).find((line) => line.startsWith("codex --yolo -- 'Read the handoff note "));
+    await expect.poll(started, { timeout: 30_000 }).toBeTruthy();
+    const notePath = /Read the handoff note (\S+\.md) first/.exec((await started())!)![1];
+    expect(notePath.startsWith(join(fixture.userDataDir, "session-handoffs"))).toBe(true);
+    const note = await readFile(notePath, "utf8");
+    expect(note).toContain("an earlier Claude session here, in Codex");
+    expect(note).toContain("> Plan the checkout rollout for the sample shop");
+    if (process.platform !== "win32") expect((await stat(notePath)).mode & 0o777).toBe(0o600);
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
 test("moving on while delete checks a session never aims the confirm at the wrong one", async () => {
   test.setTimeout(120_000);
   const fixture = await prepareFixture();
