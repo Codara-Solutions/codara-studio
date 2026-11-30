@@ -168,6 +168,28 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another", { timeout: 20_000 });
     });
 
+    await test.step("a diff tab in front keeps the panel on the last terminal pane's repository", async () => {
+      await writeFile(join(beta, "beta-more.txt"), "more in beta\n");
+      // The first pane in tab order goes back to alpha; a later one works in beta and is in front.
+      await request("terminal.create", { cwd: beta, title: "second" });
+      await hook(pane, alpha);
+      await front("agent");
+      await expect(line).toHaveAccessibleName("Repository shown: alpha on main. Pick another", { timeout: 20_000 });
+      await front("second");
+      await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another", { timeout: 20_000 });
+      // A new file in the repository shown arrives by itself: its folder is watched.
+      // (Main keeps a git status for 2 s; the write lands after the switch's own read has aged out.)
+      await page.waitForTimeout(2_500);
+      await writeFile(join(beta, "beta-late.txt"), "later in beta\n");
+      await expect(row(page, "beta-late.txt")).toBeVisible({ timeout: 20_000 });
+      await row(page, "beta-more.txt").click({ timeout: 20_000 });
+      await expect(page.getByRole("tab", { name: /beta-more\.txt/ }).first()).toBeVisible({ timeout: 20_000 });
+      // Two panel reads later (one every 4 s), still beta, though the first pane in tab order works in alpha.
+      await page.waitForTimeout(9_000);
+      await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another");
+      await expect(row(page, "beta-more.txt")).toBeVisible();
+    });
+
     await test.step("a workspace that is a repository keeps showing itself, with a hint", async () => {
       await page.locator('[data-workspace-id="ws-alpha"]').dispatchEvent("click");
       await expect(row(page, "alpha-notes.txt")).toBeVisible({ timeout: 20_000 });

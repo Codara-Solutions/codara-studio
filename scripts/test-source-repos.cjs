@@ -141,6 +141,35 @@ async function main() {
     }
 
     {
+      // A workspace folder on a network or cloud file system is not walked.
+      const io = { readdir: (dir) => fs.promises.readdir(dir, { withFileTypes: true }), device: async () => 1, remote: async () => true };
+      assert.deepEqual((await lib.scanRepos(work, { io })).repos, []);
+    }
+
+    {
+      // A folder that never answers holds one read, however often the panel asks.
+      const stuck = path.join(work, "clients");
+      let stuckReads = 0;
+      const io = {
+        readdir: (dir) => {
+          if (dir !== stuck) return fs.promises.readdir(dir, { withFileTypes: true });
+          stuckReads += 1;
+          return new Promise(() => {});
+        },
+        device: async () => 1,
+        remote: async () => false,
+      };
+      const root = fs.realpathSync(work);
+      const first = lib.cachedScan(root, { io, timeLimitMs: 150 });
+      const second = lib.cachedScan(root, { io, timeLimitMs: 150 });
+      const [a, b] = await Promise.all([first, second]);
+      assert.equal(a.truncated, true);
+      assert.deepEqual(a, b);
+      await lib.cachedScan(root, { io, timeLimitMs: 150 });
+      assert.equal(stuckReads, 1, "one stuck read, not one per ask");
+    }
+
+    {
       // A pick deeper than the scan looks is kept while it is a repository root.
       const deep = path.join(work, "a", "b", "c", "too-deep");
       assert.equal((await lib.sourceRepoScan(work, [], deep)).picked, deep);

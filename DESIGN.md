@@ -612,13 +612,18 @@ parent folder read "Not a Git repository" and an agent's repository never showed
 - When the active pane works in another repository than the one shown, one line says
   so with Show it. The pick is remembered per workspace (picking the workspace again,
   or Follow the active pane, forgets it).
+- The active pane is the terminal pane in front, else the one last in front: opening a
+  diff, chat or editor tab never moves the panel. A repository shown that is not the
+  workspace folder gets its own file watch, so its new files refresh the panel as the
+  workspace's do.
 - Where a pane works: its Claude agent's last hook, else the terminal's foreground
   process (Linux), else the pane's own record (OSC 7, or where it started). Nothing
   reads the screen or asks a model.
 - The scan (`source-repos.ts`) reads files only, no git and no network: three folders
   deep, skipping hidden, dependency and build folders, never following a symbolic
-  link or entering another mount (a network or cloud drive), at most 40 repositories
-  and 1.5 s even when a folder never answers, one scan per folder at a time, cached
+  link or entering another mount (a network or cloud drive; a workspace folder on one
+  is not scanned at all), at most 40 repositories and 1.5 s even when a folder never
+  answers, one walk per folder at a time (a stuck one blocks the next), cached
   for 30 s, and only for an open workspace folder. A pane's repository is the nearest
   folder upward with a `.git`, as git finds it. A pick the scan no longer lists holds
   while it is still a repository.

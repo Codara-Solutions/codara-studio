@@ -42,6 +42,9 @@ interface ScanState {
 // "Not a Git repository" while the next read runs.
 const lastScans = new Map<string, ScanState>();
 
+// The terminal pane last in front, per workspace.
+const lastActivePane = new Map<string, string>();
+
 export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[], activeTabId: string | null): SourceRepo {
   const local = workspace && !workspace.remote && !isRemotePath(workspace.cwd) ? workspace : null;
   const leaves = useMemo(() => {
@@ -68,11 +71,20 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
     if (!local) return undefined;
     let cancelled = false;
     const ids = leaves.map((leaf) => leaf.paneId);
+    // One read at a time: a slow folder never stacks a second one behind it.
+    let reading = false;
     const read = async () => {
-      if (document.hidden) return;
-      const workCwds = ids.length > 0 ? await window.spark.pty.workCwds(ids).catch(() => ({}) as Record<string, string | null>) : {};
-      const cwds = leaves.map((leaf) => workCwds[leaf.paneId] ?? leaf.cwd).filter((cwd): cwd is string => Boolean(cwd));
-      const next = await window.spark.git.sourceRepos(local.cwd, cwds, readPick(local.id)).catch(() => EMPTY_SCAN);
+      if (document.hidden || reading) return;
+      reading = true;
+      let workCwds: Record<string, string | null> = {};
+      let next: SourceRepoScan;
+      try {
+        workCwds = ids.length > 0 ? await window.spark.pty.workCwds(ids).catch(() => ({}) as Record<string, string | null>) : {};
+        const cwds = leaves.map((leaf) => workCwds[leaf.paneId] ?? leaf.cwd).filter((cwd): cwd is string => Boolean(cwd));
+        next = await window.spark.git.sourceRepos(local.cwd, cwds, readPick(local.id)).catch(() => EMPTY_SCAN);
+      } finally {
+        reading = false;
+      }
       if (cancelled) return;
       const key = JSON.stringify([local.cwd, next, workCwds]);
       setScan((prev) => {
@@ -101,7 +113,13 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
   const facts = useMemo((): Omit<SourceRepoFacts, "picked"> | null => {
     if (!local || !scan || scan.cwd !== local.cwd) return null;
     const panes = leaves.map((leaf) => ({ paneId: leaf.paneId, cwd: scan.workCwds[leaf.paneId] ?? leaf.cwd }));
-    return { workspaceCwd: local.cwd, scan: scan.scan, panes, activePaneId: leaves.find((leaf) => leaf.active)?.paneId ?? null };
+    // A diff, chat or editor tab in front keeps the last terminal pane that
+    // was: opening a change from the panel must not move the panel.
+    const front = leaves.find((leaf) => leaf.active)?.paneId ?? null;
+    if (front) lastActivePane.set(local.id, front);
+    const remembered = lastActivePane.get(local.id) ?? null;
+    const activePaneId = front ?? (leaves.some((leaf) => leaf.paneId === remembered) ? remembered : null);
+    return { workspaceCwd: local.cwd, scan: scan.scan, panes, activePaneId };
   }, [local, scan, leaves]);
 
   const view = useMemo(

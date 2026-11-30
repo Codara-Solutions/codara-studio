@@ -120,7 +120,7 @@ import CrossWorkspacePrompt from "./components/cross-workspace/CrossWorkspacePro
 import TabActionPrompt from "./components/tab-actions/TabActionPrompt";
 import SshManagerDialog from "./components/remote/SshManagerDialog";
 import HostKeyPrompt from "./components/remote/HostKeyPrompt";
-import { makeRemotePath, type RemoteHostConfig } from "@shared/remote";
+import { isRemotePath, makeRemotePath, type RemoteHostConfig } from "@shared/remote";
 import {
   useTabs,
   isDraftChatTabId,
@@ -915,6 +915,20 @@ export default function App() {
   const sourceRepo = useSourceRepo(activeWorkspace, paneTabs, tabs.activeId);
   const gitCwd = sourceRepo.shown ?? activeWorkspace?.cwd ?? null;
   const sharedGit = useSharedGitStatus(gitCwd);
+  // A repository other than the workspace folder (DESIGN.md, "Parent folders
+  // and agents elsewhere") has no Explorer tree watching it: watch its folder
+  // so a new or changed file there refreshes the panel as the workspace's do.
+  const extraFolderKey = (activeWorkspace?.extraFolders ?? []).join("\0");
+  useEffect(() => {
+    const root = gitCwd;
+    if (!root || !activeWorkspace || root === activeWorkspace.cwd || isRemotePath(root)) return undefined;
+    if (extraFolderKey.split("\0").includes(root)) return undefined;
+    void window.spark.fs.addWatchRoot(root).catch(() => undefined);
+    return () => {
+      void window.spark.fs.removeWatchRoot(root).catch(() => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gitCwd, activeWorkspace?.cwd, extraFolderKey]);
 
   // Branch subtitle for every rail row. The per-row cache is slow on its own,
   // so the shared status (fs-watched, 10s poll) acts as its trigger: whenever
@@ -4729,8 +4743,15 @@ export default function App() {
     if (!cwd || !absolutePath) return;
     const base = cwd.replace(/[\\/]+$/, "");
     let rel = absolutePath;
-    if (absolutePath.toLowerCase().startsWith(base.toLowerCase())) {
+    const lower = absolutePath.toLowerCase();
+    const baseLower = base.toLowerCase();
+    if (lower.startsWith(`${baseLower}/`) || lower.startsWith(`${baseLower}\\`)) {
       rel = absolutePath.slice(base.length).replace(/^[\\/]+/, "");
+    } else if (/^([\\/]|[A-Za-z]:[\\/])/.test(absolutePath)) {
+      // A file outside the repository Source Control shows (a sibling such as
+      // beta-gateway next to beta, or the workspace repository while a nested
+      // one is shown): no diff of it here.
+      return;
     }
     tabsRef.current.openDiffTab(rel.replace(/\\/g, "/"), false, fromChat ? { fromChat: true } : undefined);
   }, []);

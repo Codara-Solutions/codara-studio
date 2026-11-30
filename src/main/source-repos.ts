@@ -39,6 +39,8 @@ export interface ScanIo {
   readdir(dir: string): Promise<import("node:fs").Dirent[]>;
   /** The device a folder is on: a folder on another one (a network or cloud mount) is not entered. */
   device(dir: string): Promise<number>;
+  /** True for a folder on a network or cloud file system. */
+  remote?(dir: string): Promise<boolean>;
 }
 
 const realIo: ScanIo = {
@@ -60,16 +62,42 @@ export interface ScanResult {
  * answers: the scan then returns what it has.
  */
 export async function scanRepos(root: string, options: ScanOptions = {}): Promise<ScanResult> {
+  return startScan(root, options).result;
+}
+
+/** The scan answered at its time limit, and the walk itself, which may outlive it on a folder that never answers. */
+function startScan(root: string, options: ScanOptions = {}): { result: Promise<ScanResult>; walked: Promise<unknown> } {
   const timeLimitMs = options.timeLimitMs ?? 1_500;
   const found: ScanResult = { repos: [], truncated: false };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<ScanResult>((resolve) => {
     timer = setTimeout(() => resolve({ repos: [...found.repos], truncated: true }), timeLimitMs);
   });
+  const walked = walk(root, options, timeLimitMs, found);
+  const result = Promise.race([walked, late]).finally(() => clearTimeout(timer));
+  return { result, walked: walked.catch(() => undefined) };
+}
+
+// Linux file system types that live across a network or in a user-space
+// driver (cloud drives mounted with FUSE): never walked.
+const REMOTE_FS_TYPES = new Set([
+  0x6969, // NFS
+  0x517b, // SMB
+  0xff534d42, // CIFS
+  0xfe534d42, // SMB2
+  0x65735546, // FUSE
+  0x01021997, // 9P
+  0x5346414f, // AFS
+  0x73757245, // CODA
+  0x564c, // NCP
+]);
+
+async function remoteFolder(dir: string): Promise<boolean> {
+  if (process.platform !== "linux") return false;
   try {
-    return await Promise.race([walk(root, options, timeLimitMs, found), late]);
-  } finally {
-    clearTimeout(timer);
+    return REMOTE_FS_TYPES.has((await fs.statfs(dir)).type >>> 0);
+  } catch {
+    return false;
   }
 }
 
@@ -82,6 +110,8 @@ async function walk(root: string, options: ScanOptions, timeLimitMs: number, fou
   const { repos } = found;
   let rootDevice: number;
   try {
+    // A workspace folder on a network or cloud mount is not walked at all.
+    if (await (io.remote ?? remoteFolder)(root)) return found;
     rootDevice = await io.device(root);
   } catch {
     return found;
@@ -131,24 +161,26 @@ export async function repoRootOf(dir: string): Promise<string | null> {
 }
 
 const SCAN_TTL_MS = 30_000;
-// Finished scans, kept a while; a scan still running is shared, so a folder
-// that hangs holds at most one read at a time.
+// Finished answers, kept a while. A walk still running (a folder that never
+// answers keeps it running past the time limit) blocks a new one for the same
+// folder, so a hung folder holds at most one file system thread.
 const scans = new Map<string, { at: number; result: ScanResult }>();
 const running = new Map<string, Promise<ScanResult>>();
 
-function cachedScan(root: string): Promise<ScanResult> {
+export function cachedScan(root: string, options?: ScanOptions): Promise<ScanResult> {
   const hit = scans.get(root);
   if (hit && Date.now() - hit.at < SCAN_TTL_MS) return Promise.resolve(hit.result);
   const pending = running.get(root);
-  if (pending) return pending;
-  const result = scanRepos(root).then((value) => {
-    running.delete(root);
+  if (pending) return hit ? Promise.resolve(hit.result) : pending;
+  const { result, walked } = startScan(root, options);
+  const answered = result.then((value) => {
     scans.set(root, { at: Date.now(), result: value });
     if (scans.size > 32) scans.delete(scans.keys().next().value as string);
     return value;
   });
-  running.set(root, result);
-  return result;
+  running.set(root, answered);
+  void walked.finally(() => running.delete(root));
+  return answered;
 }
 
 export async function sourceRepoScan(
