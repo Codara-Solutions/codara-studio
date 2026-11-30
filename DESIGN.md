@@ -682,8 +682,9 @@ none of its code.
   in the Tab order and the accessibility tree.
 - Shown on `:hover` of its row, on a `:focus-visible` inside the row (not
   `:focus-within`: a mouse click that leaves focus on a row must not pin it),
-  while its menu is open (`aria-expanded`), and while renaming, where it is
-  the Done check.
+  while its menu or the status or icon picker it opens is open
+  (`aria-expanded`, `data-pinned`), and while renaming, where it is the Done
+  check.
 - Counts and badges at a row's right edge ("2", "1/3") stay visible always.
 - On a device with no hover (`@media (hover: none)`) it is always visible.
   The fade is 100 ms; with reduced motion there is none.
