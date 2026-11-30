@@ -303,6 +303,7 @@ export function shouldArmQuitBackstop(input: QuitBackstopInput): boolean {
 // different start time means the pid was reused by another process.
 export const QUIT_BACKSTOP_SCRIPT = `pid=$1; log=$2; limit=$3; why=$4; waited=0
 started=$(ps -o lstart= -p "$pid" 2>/dev/null)
+[ -n "$started" ] || exit 0
 while kill -0 "$pid" 2>/dev/null; do
   state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')
   case "$state" in Z*) exit 0 ;; esac

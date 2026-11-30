@@ -271,6 +271,14 @@ async function main() {
     const quickResult = await quickExit;
     await new Promise((resolve) => setTimeout(resolve, 1_500));
     check("a process that exits on its own is left alone and nothing is logged", quickResult.code === 0 && !fs.existsSync(quickLog) && !mod.isProcessAlive(quickWatcher), `${JSON.stringify(quickResult)} log=${fs.existsSync(quickLog)} watcher alive=${mod.isProcessAlive(quickWatcher)}`);
+    // Without `ps` the watcher cannot tell a reused pid from the original, so it must give up, not kill.
+    const blind = spawn(process.execPath, ["-e", "setTimeout(() => {}, 4000)"], { stdio: "ignore" });
+    const blindLog = path.join(logDir, "blind.log");
+    const blindWatcher = spawn("/bin/sh", ["-c", mod.QUIT_BACKSTOP_SCRIPT, "codara-quit-backstop", String(blind.pid), blindLog, "1", "test backstop"], { stdio: "ignore", env: { PATH: path.join(logDir, "no-such-bin") } });
+    const blindCode = await new Promise((resolve) => blindWatcher.once("exit", (code) => resolve(code)));
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    check("a watcher that cannot read the start time gives up and kills nothing", blindCode === 0 && mod.isProcessAlive(blind.pid) && !fs.existsSync(blindLog), `code=${blindCode} alive=${mod.isProcessAlive(blind.pid)} log=${fs.existsSync(blindLog)}`);
+    blind.kill("SIGKILL");
     fs.rmSync(logDir, { recursive: true, force: true });
   }
 
