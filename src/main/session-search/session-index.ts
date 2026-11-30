@@ -58,9 +58,10 @@ import {
   type TranscriptState,
 } from "./transcript-parsers";
 
-const SCHEMA_VERSION = 3;
-/** Schema 2 lacks only sessions.kept_at and kept_bytes, which are added in place. */
-const SCHEMA_ADDS_KEPT = "2";
+// Kept copies added two columns, not a new schema: an older build opening the
+// file reads columns by name and would otherwise delete it, kept copies too.
+const SCHEMA_VERSION = 2;
+const KEPT_COLUMNS = ["kept_at", "kept_bytes"] as const;
 /** Set in the same transaction as a Forget's deletes, cleared once the file is rewritten. */
 const VACUUM_PENDING = "vacuumPending";
 /** The size of a session's message text, counted once when it becomes a kept copy. */
@@ -268,29 +269,31 @@ export class SessionIndex {
   }
 
   /**
-   * Opens (or creates) the index. Schema 2 gains its one new column in place;
-   * a file from any other schema is replaced by a new one holding its kept
-   * copies.
+   * Opens (or creates) the index. A schema 2 file without the kept columns
+   * gains them in place; a file from any other schema is replaced by a new
+   * one holding its kept copies.
    */
   static async open(dbPath: string, platform: string = process.platform, options: SyncOptions = {}): Promise<SessionIndex> {
     await fs.mkdir(dirname(dbPath), { recursive: true, mode: 0o700 });
     const { DatabaseSync } = loadSqlite();
     let db = new DatabaseSync(dbPath);
     const schema = SessionIndex.schemaOf(db);
-    if (schema === SCHEMA_ADDS_KEPT) {
-      // One transaction, so a crash leaves schema 2 as it was, never half of 3.
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        db.exec("ALTER TABLE sessions ADD COLUMN kept_at INTEGER");
-        db.exec("ALTER TABLE sessions ADD COLUMN kept_bytes INTEGER");
-        db.prepare("UPDATE meta SET value = ? WHERE key = 'schema'").run(String(SCHEMA_VERSION));
-        db.exec("COMMIT");
-      } catch (err) {
-        db.exec("ROLLBACK");
-        db.close();
-        throw err;
+    if (schema === String(SCHEMA_VERSION)) {
+      const has = new Set(db.prepare("PRAGMA table_info(sessions)").all().map((row) => String(row.name)));
+      const missing = has.size > 0 ? KEPT_COLUMNS.filter((name) => !has.has(name)) : [];
+      if (missing.length > 0) {
+        // One transaction: a crash leaves the file as it was, never half done.
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          for (const name of missing) db.exec(`ALTER TABLE sessions ADD COLUMN ${name} INTEGER`);
+          db.exec("COMMIT");
+        } catch (err) {
+          db.exec("ROLLBACK");
+          db.close();
+          throw err;
+        }
       }
-    } else if (schema !== String(SCHEMA_VERSION)) {
+    } else {
       db.close();
       await SessionIndex.replaceKeepingKept(dbPath, platform, options);
       db = new DatabaseSync(dbPath);
@@ -367,7 +370,8 @@ export class SessionIndex {
       const gone: number[] = [];
       if (keepRemoved) {
         const bySession = new Map<number, string[]>();
-        for (const row of this.db.prepare("SELECT session_row, path FROM old.files").all()) {
+        // Antigravity's entries are rows of one database, not files to look for.
+        for (const row of this.db.prepare("SELECT session_row, path FROM old.files WHERE agent != 'antigravity'").all()) {
           const list = bySession.get(num(row.session_row)) ?? [];
           list.push(String(row.path));
           bySession.set(num(row.session_row), list);
@@ -1114,20 +1118,20 @@ export class SessionIndex {
   forget(key: string): boolean {
     const parsed = parseSessionKey(key);
     if (!parsed) return false;
-    return this.eraseKept("agent = ? AND session_id = ?", [parsed.agent, parsed.sessionId]) > 0;
+    return this.eraseKept("agent = ? AND session_id = ?", [parsed.agent, parsed.sessionId]).length > 0;
   }
 
-  /** Removes every kept copy for good. */
-  forgetKept(): number {
+  /** Removes every kept copy for good; the keys it removed, so their names go too. */
+  forgetKept(): string[] {
     return this.eraseKept("1", []);
   }
 
-  private eraseKept(where: string, params: SqlValue[]): number {
-    const rows = this.db.prepare(`SELECT id FROM sessions WHERE kept_at IS NOT NULL AND ${where}`).all(...params);
+  private eraseKept(where: string, params: SqlValue[]): string[] {
+    const rows = this.db.prepare(`SELECT id, agent, session_id FROM sessions WHERE kept_at IS NOT NULL AND ${where}`).all(...params);
     // A Forget whose rewrite failed is finished by the next one, whatever it finds.
     if (rows.length === 0) {
       if (this.meta(VACUUM_PENDING) === "1") this.rewriteWithoutFreed();
-      return 0;
+      return [];
     }
     // A deleted row leaves its bytes in free space, and FTS5 keeps a deleted
     // row's words in old segments until they merge. Merged segments, a
@@ -1145,7 +1149,7 @@ export class SessionIndex {
       throw err;
     }
     this.rewriteWithoutFreed();
-    return rows.length;
+    return rows.map((row) => `${String(row.agent)}:${String(row.session_id)}`);
   }
 
   /** Rewrites the file without its free pages and empties the WAL; open() retries one that failed. */

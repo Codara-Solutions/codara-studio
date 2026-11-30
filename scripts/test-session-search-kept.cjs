@@ -256,8 +256,8 @@ async function main() {
       rebuilt.close();
     });
 
-    await check("On the index thread, jobs sent during Rebuild wait for the new file", async () => {
-      const { index, files, dbPath, roots } = await setup();
+    await check("On the index thread, jobs sent during Rebuild wait for the new file, and a drop stops a pass first", async () => {
+      const { index, ids, files, dbPath, roots } = await setup();
       fs.rmSync(files.otter);
       index.close();
       const worker = await startWorker(work);
@@ -275,6 +275,18 @@ async function main() {
         assert.equal(found.hits[0]?.kept, true);
         assert.equal(reopened.keptSessions, 1);
         assert.equal(after.hits[0]?.kept, true);
+        // A delete in Codara during a pass: the pass stops, the session is gone and never kept.
+        await worker.call({ type: "sync", roots, agents: ["claude"], pace: "interactive", keepRemoved: true });
+        fs.rmSync(files.lynx);
+        const [passed, dropped] = await Promise.allSettled([
+          worker.call({ type: "sync", roots, agents: ["claude"], pace: "background", keepRemoved: true }),
+          worker.call({ type: "drop", key: `claude:${ids.lynx}` }),
+        ]);
+        assert.equal(dropped.value, true);
+        assert.ok(passed.status === "rejected" || passed.status === "fulfilled");
+        await worker.call({ type: "sync", roots, agents: ["claude"], pace: "interactive", keepRemoved: true });
+        const lynx = await worker.call({ type: "search", input: { ...input, query: "lynxwing" } });
+        assert.deepEqual(lynx.hits, [], "a deleted session is not kept");
         await worker.call({ type: "close" });
       } finally {
         await worker.stop();
@@ -332,8 +344,25 @@ async function main() {
       assert.equal(search(migrated, "otterfjord").length, 1);
       migrated.close();
       db = new DatabaseSync(dbPath);
-      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema'").get().value, "3");
+      // Still schema 2, so an older build keeps the file (and its kept copies).
+      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema'").get().value, "2");
+      const columns = db.prepare("PRAGMA table_info(sessions)").all().map((row) => row.name);
+      assert.ok(columns.includes("kept_at") && columns.includes("kept_bytes"));
       db.close();
+    });
+
+    await check("Rebuild with keeping on never takes Antigravity's database rows for deleted files", async () => {
+      const { index, dbPath } = await setup();
+      index.close();
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(dbPath);
+      db.exec("INSERT INTO sessions (agent, session_id, message_count, title) VALUES ('antigravity', 'agy-1', 1, 'Agy talk')");
+      db.exec(
+        `INSERT INTO files (path, agent, session_row, size, mtime, ino, offset, state, skipped)
+         SELECT '/tmp/fake-home/agy/state.db#agy-1', 'antigravity', id, 0, 0, 0, 0, '{}', 0 FROM sessions WHERE session_id = 'agy-1'`,
+      );
+      db.close();
+      assert.equal(await m.SessionIndex.replaceKeepingKept(dbPath, "linux", { keepRemoved: true }), 0);
     });
 
     await check("Forget removes a kept copy for good, leaves live sessions alone, and Forget all empties the rest", async () => {
@@ -349,7 +378,7 @@ async function main() {
       const onDisk = Buffer.concat(["", "-wal"].map((suffix) => (fs.existsSync(dbPath + suffix) ? fs.readFileSync(dbPath + suffix) : Buffer.alloc(0))));
       assert.equal(onDisk.includes(Buffer.from("otterfjord")), false, "the word is nowhere in the file or its WAL");
       assert.equal(onDisk.includes(Buffer.from("lynxwing")), true, "the other kept copy is still there");
-      assert.equal(index.forgetKept(), 1);
+      assert.deepEqual(index.forgetKept(), [`claude:${ids.lynx}`], "the keys forgotten, so their names go too");
       assert.equal(index.stats().keptSessions, 0);
       assert.deepEqual(search(index, "lynxwing"), []);
       index.close();

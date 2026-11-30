@@ -162,6 +162,10 @@ function startThread(): void {
       case "forget-kept":
         return requireIndex().forgetKept();
       case "drop":
+        // A pass mid-way through that session would write it again with the
+        // row ids it holds: it stops and rolls back first.
+        if (pacer) pacer.aborted = true;
+        await running?.catch(() => undefined);
         return requireIndex().drop(job.key);
       case "rebuild": {
         // Kept copies cannot be read again from disk, so they move to the new file.

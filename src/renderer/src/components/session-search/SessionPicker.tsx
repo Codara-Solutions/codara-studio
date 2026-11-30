@@ -720,7 +720,7 @@ export default function SessionPicker({
       setNote("Kept copy forgotten");
       bumpSessionLabels();
     } catch {
-      setNote("Could not forget this kept copy");
+      setNote("Could not finish forgetting this kept copy. Try again.");
     } finally {
       setBusy(false);
       setForgetting(null);

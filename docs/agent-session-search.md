@@ -215,10 +215,13 @@ copied, and subagent threads were never indexed). A kept copy:
 - turns back into a normal session if its transcript comes back.
 
 Sessions the index still holds when you turn the setting on are kept too,
-even if their files were deleted before. A session in several files (Codex
+even if their files were deleted before (a pass with the setting off has
+already dropped those it saw gone). A session in several files (Codex
 segments) is kept once its last file is gone; a file removed before that
-takes its part of the text with it, as before. A folder Codara could not
-read this time drops nothing. The live sessions of an agent you take out of
+takes its part of the text with it, as before. A pass drops nothing from a
+folder Codara could not read this time. A Rebuild with the setting on cannot
+tell such a folder from a deleted one, so it keeps those sessions as kept
+copies until their transcripts can be read again. The live sessions of an agent you take out of
 **Agents to include** leave the index; its kept copies stay, unsearched,
 until you forget them. A session you delete in Codara leaves the index at
 once and is never kept: keeping is only for transcripts an agent tool

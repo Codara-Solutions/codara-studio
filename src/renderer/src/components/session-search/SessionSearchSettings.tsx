@@ -72,7 +72,9 @@ export default function SessionSearchSettings() {
     try {
       publishSessionSearchStatus(await window.spark.sessionSearch.forgetKept());
     } catch {
-      setKeptError("Could not forget the kept sessions. They are still in the index; try again.");
+      // Rows may be gone with the file not yet rewritten: say only that it did not finish.
+      setKeptError("Could not finish forgetting the kept sessions. Try again.");
+      void window.spark.sessionSearch.status(true).then(publishSessionSearchStatus, () => undefined);
     }
   };
   const forgetKept = () => act(forgetKeptNow);

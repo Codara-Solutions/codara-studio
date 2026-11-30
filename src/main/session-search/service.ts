@@ -530,6 +530,8 @@ function runPass(pace: IndexPace): Promise<void> {
     setStatus({ phase: "indexing", pausedReason: null, filesTotal: 0, filesDone: 0, error: null });
     try {
       await ensureOpen();
+      // A delete the index missed is applied before a pass can keep it.
+      await flushDrops();
       const roots = await resolveSessionRoots();
       // Read when the pass starts: a session turned into a kept copy is never
       // decided on by a setting that changed under it.
@@ -604,6 +606,13 @@ function onPreferencesChanged(previous: SessionSearchPreferences, next: SessionS
     void refreshSourcesFound();
     scheduleTick(FIRST_BUILD_DELAY_MS);
     return;
+  }
+  if (previous.keepRemoved && !next.keepRemoved && pass) {
+    // A pass that started with keeping on must not keep anything more.
+    void stopPass().then(() => {
+      passWanted = true;
+      scheduleTick(2_000);
+    });
   }
   if (next.enabled && previous.agents.join() !== next.agents.join()) {
     // Agents taken out are dropped by the next pass; agents added are read.
@@ -842,13 +851,36 @@ export async function forgetKeptSession(key: unknown): Promise<SessionSearchStat
  */
 async function dropDeletedSession(agent: string, sessionId: string): Promise<void> {
   const key = `${agent}:${sessionId}`;
-  if (!isSessionLabelKey(key) || !(await indexFileExists())) return;
+  if (!isSessionLabelKey(key)) return;
+  pendingDrops.add(key);
+  if (!(await indexFileExists())) {
+    pendingDrops.delete(key);
+    return;
+  }
+  // A pass reading that session would write it again with the row ids it
+  // already holds, so it stops first and starts over afterwards.
+  const wasRunning = pass !== null;
+  await stopPass();
   try {
     await ensureOpen();
-    await call<boolean>({ type: "drop", key });
+    await flushDrops();
     applyStats(await call<IndexStats>({ type: "stats" }));
   } catch {
-    // The index cannot open now; a pass with keeping off still drops it.
+    // Still pending: the next pass applies it before it reads anything.
+  }
+  if (wasRunning && preferences().enabled) {
+    passWanted = true;
+    scheduleTick(2_000);
+  }
+}
+
+/** Sessions deleted in Codara that the index has not dropped yet. */
+const pendingDrops = new Set<string>();
+
+async function flushDrops(): Promise<void> {
+  for (const key of [...pendingDrops]) {
+    await call<boolean>({ type: "drop", key });
+    pendingDrops.delete(key);
   }
 }
 
@@ -863,7 +895,10 @@ export async function forgetKeptSessions(): Promise<SessionSearchStatus> {
   if (!(await indexFileExists())) return sessionSearchStatus();
   await stopPass();
   await ensureOpen();
-  await call<number>({ type: "forget-kept" });
+  const forgotten = await call<string[]>({ type: "forget-kept" });
+  // Their names and pins go with them, as with a single Forget.
+  for (const key of forgotten) await sessionLabelStore().update(key, { name: null, pinned: false }).catch(() => undefined);
+  if (forgotten.length > 0) await sendLabels().catch(() => undefined);
   applyStats(await call<IndexStats>({ type: "stats" }));
   return sessionSearchStatus();
 }
@@ -887,7 +922,17 @@ export async function deleteSessionIndex(): Promise<SessionSearchStatus> {
   await removeIndexFiles();
   lastPassAt = 0;
   statsLoaded = false;
-  setStatus({ sessions: 0, messages: 0, indexBytes: 0, firstBuild: true, lastSyncAt: null, filesDone: 0, filesTotal: 0 });
+  setStatus({
+    sessions: 0,
+    messages: 0,
+    indexBytes: 0,
+    keptSessions: 0,
+    keptBytes: 0,
+    firstBuild: true,
+    lastSyncAt: null,
+    filesDone: 0,
+    filesTotal: 0,
+  });
   await setPreferences({ ...preferences(), enabled: false });
   return sessionSearchStatus();
 }
