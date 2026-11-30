@@ -169,6 +169,96 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Finished as a summary: a quiet count, then one line per subject. Each
+   line is one line of text, cut with an ellipsis, so five of them take
+   about the height two report rows took. */
+.catch-up__count {
+  margin: 0;
+  padding: 0 8px 3px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catch-up__row.is-line > .catch-up__open {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.catch-up__row.is-line > .catch-up__open > .catch-up__mark {
+  margin-top: 0;
+}
+
+.catch-up__line > * {
+  line-height: 16px;
+}
+
+.catch-up__row.is-more .catch-up__line-text {
+  color: var(--muted);
+}
+
+.catch-up__line {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.catch-up__line-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catch-up__tag,
+.catch-up__time {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.catch-up__state,
+.catch-up__updates {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.catch-up__state {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink-dim);
+}
+
+/* The earlier reports inside an open line, a step darker than it. */
+.catch-up__rows.is-earlier {
+  margin-left: -18px;
+}
+
+.catch-up__detail .catch-up__row.is-open > .catch-up__open,
+.catch-up__detail .catch-up__detail,
+.catch-up__detail .catch-up__open:hover {
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
+.catch-up__detail .catch-up__detail {
+  padding-left: 18px;
+}
+
 /* An open row: its headline in full, in the normal ink, then the rest as
    lists and short paragraphs. The scroll above holds a tall one, so the
    section keeps the height it was dragged to. */
