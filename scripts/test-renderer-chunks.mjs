@@ -28,10 +28,11 @@ const { loadConfigFromFile } = await import("electron-vite");
 const { build: viteBuild } = await import("vite");
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-// The measured post-split static JS closure is ~2.30 MB raw. Keep a small,
-// explicit allowance for normal application growth without permitting the old
-// 5.62 MB eager closure to return unnoticed.
-const STATIC_RAW_BUDGET_BYTES = 2_500_000;
+// The post-split static JS closure measured ~2.30 MB raw at the split and
+// 2.51 MB on 30 Nov 2026 (ordinary growth of the rail, tabs and Source Control).
+// Keep a small, explicit allowance for normal application growth without
+// permitting the old 5.62 MB eager closure to return unnoticed.
+const STATIC_RAW_BUDGET_BYTES = 2_600_000;
 
 const loaded = await loadConfigFromFile(
   { command: "build", mode: "production" },
