@@ -172,19 +172,6 @@ async function launch(
       SPARK_ALLOW_MULTI: "1",
     },
   });
-  // Never the real browser or the real clipboard.
-  await app.evaluate(({ ipcMain, shell }) => {
-    const state = globalThis as typeof globalThis & { __nlinks?: { system: string[]; clipboard: string[] } };
-    const recorded = { system: [] as string[], clipboard: [] as string[] };
-    state.__nlinks = recorded;
-    shell.openExternal = async (url: string) => {
-      recorded.system.push(url);
-    };
-    ipcMain.removeHandler("clipboard:writeText");
-    ipcMain.handle("clipboard:writeText", (_event, text: string) => {
-      recorded.clipboard.push(text);
-    });
-  });
   const page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
   if (opts.size) {
@@ -199,6 +186,21 @@ async function launch(
   const ready = () =>
     expect(page.getByRole("button", { name: "New tab", exact: true })).toBeAttached({ timeout: 30_000 });
   await ready();
+  // Never the real browser or the real clipboard. Only once the app is up: replacing the clipboard handler before the
+  // main process has registered its own makes that registration throw, and the app then never opens a window (seen
+  // on a slow runner, where this ran 0.3 s after the launch).
+  await app.evaluate(({ ipcMain, shell }) => {
+    const state = globalThis as typeof globalThis & { __nlinks?: { system: string[]; clipboard: string[] } };
+    const recorded = { system: [] as string[], clipboard: [] as string[] };
+    state.__nlinks = recorded;
+    shell.openExternal = async (url: string) => {
+      recorded.system.push(url);
+    };
+    ipcMain.removeHandler("clipboard:writeText");
+    ipcMain.handle("clipboard:writeText", (_event, text: string) => {
+      recorded.clipboard.push(text);
+    });
+  });
   await page.addInitScript((saved) => {
     for (const [workspaceId, layout] of Object.entries(saved)) {
       localStorage.setItem(`spark.tabs:${workspaceId}`, JSON.stringify(layout));
