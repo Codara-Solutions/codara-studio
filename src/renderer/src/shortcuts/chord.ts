@@ -151,33 +151,46 @@ export function chordFromStorage(serialized: string): Chord | null {
 
 // Chip array for cheat sheet / settings UI. Mac uses Apple's canonical
 // glyph order (⌃⌥⇧⌘); other platforms read left-to-right Ctrl+Alt+Shift+Win.
-const NAMED_KEY_DISPLAY: Record<string, string> = {
-  Tab: IS_MAC ? "⇥" : "Tab",
-  Enter: IS_MAC ? "↵" : "Enter",
-  Escape: "Esc",
-  Backspace: IS_MAC ? "⌫" : "Backspace",
-  Delete: IS_MAC ? "⌦" : "Del",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  Space: "Space",
-  PageUp: "PgUp",
-  PageDown: "PgDn",
-  Home: "Home",
-  End: "End",
-};
+// The `mac` argument exists so tests can render both platforms in one process.
+function namedKeyDisplay(key: string, mac: boolean): string | undefined {
+  switch (key) {
+    case "Tab":
+      return mac ? "⇥" : "Tab";
+    case "Enter":
+      return mac ? "↵" : "Enter";
+    case "Escape":
+      return "Esc";
+    case "Backspace":
+      return mac ? "⌫" : "Backspace";
+    case "Delete":
+      return mac ? "⌦" : "Del";
+    case "ArrowUp":
+      return "↑";
+    case "ArrowDown":
+      return "↓";
+    case "ArrowLeft":
+      return "←";
+    case "ArrowRight":
+      return "→";
+    case "PageUp":
+      return "PgUp";
+    case "PageDown":
+      return "PgDn";
+    default:
+      return undefined;
+  }
+}
 
-export function displayKey(key: string): string {
-  const named = NAMED_KEY_DISPLAY[key];
+export function displayKey(key: string, mac: boolean = IS_MAC): string {
+  const named = namedKeyDisplay(key, mac);
   if (named) return named;
   if (key.length === 1) return key.toUpperCase();
   return key;
 }
 
-export function chordToDisplay(chord: Chord): string[] {
+export function chordToDisplay(chord: Chord, mac: boolean = IS_MAC): string[] {
   const parts: string[] = [];
-  if (IS_MAC) {
+  if (mac) {
     if (chord.ctrl) parts.push("⌃");
     if (chord.alt) parts.push("⌥");
     if (chord.shift) parts.push("⇧");
@@ -188,8 +201,20 @@ export function chordToDisplay(chord: Chord): string[] {
     if (chord.shift) parts.push("Shift");
     if (chord.meta) parts.push("Win");
   }
-  parts.push(displayKey(chord.key));
+  parts.push(displayKey(chord.key, mac));
   return parts;
+}
+
+// The chord in the form `aria-keyshortcuts` expects ("Control+Shift+H"):
+// modifier names and key values from the UI Events spec, never glyphs.
+export function chordToAria(chord: Chord): string {
+  const parts: string[] = [];
+  if (chord.ctrl) parts.push("Control");
+  if (chord.alt) parts.push("Alt");
+  if (chord.shift) parts.push("Shift");
+  if (chord.meta) parts.push("Meta");
+  parts.push(chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
+  return parts.join("+");
 }
 
 // Single-string hint for inline affordances (menu rows, button tooltips):

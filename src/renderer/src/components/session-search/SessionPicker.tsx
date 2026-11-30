@@ -34,6 +34,8 @@ import {
 import { SnippetText, TermsText } from "./SessionHighlight";
 import SessionTranscriptDialog from "./SessionTranscriptDialog";
 import { copySessionId, revealSessionTranscript } from "./session-actions";
+import { sessionHandoffTargets } from "@shared/session-handoff";
+import { continueMenuLabel } from "../../workers/session-continue";
 import {
   SESSION_SCOPES,
   SESSION_AGENTS_KEY,
@@ -73,7 +75,8 @@ const MENU_Z_INDEX = 130;
 // transcript: there is no file to resume, fork, reveal or delete.
 const deletesTranscript = (hit: SessionSearchHit) =>
   !hit.kept && (hit.agent === "claude" || hit.agent === "codex" || hit.agent === "grok");
-const canFork = (hit: SessionSearchHit) => deletesTranscript(hit) && hit.cwdExists;
+const canFork = (hit: SessionSearchHit) =>
+  !hit.kept && (deletesTranscript(hit) || hit.agent === "pi") && hit.cwdExists;
 const keptNotice = (hit: SessionSearchHit) =>
   `Kept copy: ${SESSION_SEARCH_AGENT_LABEL[hit.agent]} removed this session's file, so it can be read here but not resumed.`;
 const isGone = (hit: SessionSearchHit) => hit.agent !== "cora" && !hit.cwdExists;
@@ -1280,6 +1283,13 @@ export default function SessionPicker({
               ...(summaryOnly(selected.agent) || selected.kept
                 ? []
                 : [{ label: "Reveal transcript", run: () => void revealSessionTranscript(selected.key).then(setNote) }]),
+              // The conversation goes to another provider only on this click, so each entry names it.
+              // A kept copy is read here and nowhere else: it is not offered to another agent.
+              ...(host.continueSession && !selected.kept ? sessionHandoffTargets(selected) : []).map((target) => ({
+                label: continueMenuLabel(target),
+                run: () =>
+                  void host.continueSession?.(selected, target).then((why) => (why ? setNote(why) : finish(() => undefined))),
+              })),
             ].map((item) => (
               <button
                 key={item.label}

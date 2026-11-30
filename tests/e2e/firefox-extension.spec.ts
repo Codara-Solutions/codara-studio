@@ -242,7 +242,7 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
     }
     const settings = codara.getByRole("dialog", { name: "Settings" });
     await expect(async () => {
-      await codara.getByTitle("Settings").first().click({ force: true });
+      await codara.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       await expect(settings).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await settings.getByRole("button", { name: "Browser", exact: true }).click();
@@ -525,7 +525,7 @@ test("the Firefox extension pairs, shares a tab with agents, and reads, acts on 
     await codara.waitForTimeout(3_000);
     await expect(notice).toBeHidden();
     await expect(async () => {
-      if (!(await settings.isVisible())) await codara.getByTitle("Settings").first().click({ force: true });
+      if (!(await settings.isVisible())) await codara.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       await expect(settings).toBeVisible({ timeout: 2_000 });
     }).toPass({ timeout: 20_000 });
     await settings.getByRole("button", { name: "Browser", exact: true }).click();

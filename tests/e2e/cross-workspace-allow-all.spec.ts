@@ -54,7 +54,7 @@ test("one switch allows terminals in any workspace and keeps the saved pairs", a
     });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByTitle("Settings").first().click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible();
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();

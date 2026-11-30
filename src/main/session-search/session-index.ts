@@ -43,6 +43,7 @@ import {
   type SessionTranscript,
   type SessionTranscriptMessage,
 } from "@shared/session-search";
+import { redactCredentials } from "../diagnostics/redact";
 import { ROLLOUT_FILENAME_UUID_RE } from "../orchestration/codex-sessions";
 import { ANTIGRAVITY_SUMMARY_DB, readAntigravitySummaries, type AntigravityConversation } from "./antigravity-summaries";
 import { endsWithNewlineAt, readJsonlLines } from "./jsonl-reader";
@@ -196,6 +197,22 @@ export interface IndexSessionRecord {
   agent: SessionSearchAgent;
   sessionId: string;
   transcriptPath: string | null;
+}
+
+/** What a handoff note is built from (handoff-note.ts). */
+export interface IndexHandoffSource {
+  agent: SessionSearchAgent;
+  sessionId: string;
+  title: string;
+  cwd: string | null;
+  branch: string | null;
+  transcriptPath: string | null;
+  /** Every message the index holds for the session. */
+  total: number;
+  /** The first thing the user said, unless it is among `recent`. */
+  first: SessionTranscriptMessage | null;
+  /** The latest messages that fit the budget, oldest first. */
+  recent: SessionTranscriptMessage[];
 }
 
 type Row = Record<string, unknown>;
@@ -1518,6 +1535,81 @@ export class SessionIndex {
       };
     });
     return { key, messages, total };
+  }
+
+  /**
+   * The first user message and the latest messages whose text fits `budget`
+   * characters (the newest one always, cut to `clipChars`), each message's
+   * parts joined and its credentials masked. Read newest first and stopped at the budget, so a long
+   * session never sits in memory whole.
+   */
+  handoff(key: string, budget: number, clipChars: number): IndexHandoffSource | null {
+    const parsed = parseSessionKey(key);
+    if (!parsed) return null;
+    const session = this.stmt("SELECT * FROM sessions WHERE agent = ? AND session_id = ?").get(parsed.agent, parsed.sessionId);
+    if (!session) return null;
+    const sessionRow = num(session.id);
+    const total = num(
+      this.stmt("SELECT COUNT(*) AS n FROM messages WHERE session_row = ? AND part = 0").get(sessionRow)?.n,
+    );
+    // Masked whole, then cut: a cut first would drop a private key's END line
+    // or shorten a token below its shape, and the rest would go out as is.
+    const clip = (text: string) => {
+      const masked = redactCredentials(text);
+      return masked.length > clipChars ? masked.slice(0, clipChars) : masked;
+    };
+    type Read = SessionTranscriptMessage & { id: number };
+
+    let first: Read | null = null;
+    for (const row of this.stmt(`
+      SELECT m.id AS id, m.role AS role, m.part AS part, m.ts AS ts, f.text AS text
+      FROM messages m JOIN messages_fts f ON f.rowid = m.id
+      WHERE m.session_row = ? AND m.part >= 0
+      ORDER BY COALESCE(m.ts, 0), m.id
+    `).iterate(sessionRow)) {
+      const text = String(row.text ?? "");
+      if (num(row.part) > 0) {
+        if (first) first.text = `${first.text} ${text}`;
+        continue;
+      }
+      if (first) break;
+      if (row.role === "user") first = { id: num(row.id), role: "user", text, at: numOrNull(row.ts) };
+    }
+    if (first) first.text = clip(first.text);
+
+    const recent: Read[] = [];
+    let used = 0;
+    let pieces: string[] = [];
+    for (const row of this.stmt(`
+      SELECT m.id AS id, m.role AS role, m.part AS part, m.ts AS ts, f.text AS text
+      FROM messages m JOIN messages_fts f ON f.rowid = m.id
+      WHERE m.session_row = ? AND m.part >= 0
+      ORDER BY COALESCE(m.ts, 0) DESC, m.id DESC
+    `).iterate(sessionRow)) {
+      // Newest first, so a split message's later parts come before its start.
+      pieces.unshift(String(row.text ?? ""));
+      if (num(row.part) > 0) continue;
+      const id = num(row.id);
+      if (id === first?.id) break;
+      const text = clip(pieces.join(" "));
+      pieces = [];
+      if (recent.length > 0 && used + text.length > budget) break;
+      used += text.length;
+      recent.unshift({ id, role: row.role === "user" ? "user" : "assistant", text, at: numOrNull(row.ts) });
+    }
+
+    const strip = ({ id: _id, ...message }: Read): SessionTranscriptMessage => message;
+    return {
+      agent: parsed.agent,
+      sessionId: parsed.sessionId,
+      title: strOrNull(session.custom_name) ?? strOrNull(session.title) ?? strOrNull(session.first_prompt) ?? "Untitled session",
+      cwd: strOrNull(session.cwd),
+      branch: strOrNull(session.branch),
+      transcriptPath: strOrNull(session.transcript),
+      total,
+      first: first ? strip(first) : null,
+      recent: recent.map(strip),
+    };
   }
 
   /**

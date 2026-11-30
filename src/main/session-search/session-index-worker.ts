@@ -30,6 +30,7 @@ export type SessionIndexJob =
   | { id: number; type: "session"; key: string }
   | { id: number; type: "transcript"; key: string; limit: number }
   | { id: number; type: "preview"; key: string; limit: number; clipChars: number }
+  | { id: number; type: "handoff"; key: string; budget: number; clipChars: number }
   | { id: number; type: "labels"; labels: SessionLabels }
   | { id: number; type: "forget"; key: string }
   | { id: number; type: "forget-kept" }
@@ -153,6 +154,8 @@ function startThread(): void {
         return requireIndex().transcript(job.key, job.limit);
       case "preview":
         return requireIndex().preview(job.key, job.limit, job.clipChars);
+      case "handoff":
+        return requireIndex().handoff(job.key, job.budget, job.clipChars);
       case "labels":
         labels = job.labels;
         requireIndex().applyLabels(labels);

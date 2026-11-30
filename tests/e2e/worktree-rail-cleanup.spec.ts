@@ -464,7 +464,7 @@ test("Clean up stops a program left running in a merged worktree, after naming i
         await expect(notice).toContainText("Drafted copy: It has uncommitted work (notes.txt). Commit it, or use Delete to review it.");
       };
       await resize(720, 480);
-      await page.getByTitle("Toggle workspaces").click();
+      await page.getByRole("button", { name: "Toggle workspaces", exact: true }).click();
       await ask();
       await shots(page, "rail-clean-up-stop-confirm", 720);
       await confirm.getByRole("button", { name: "Cancel" }).click();

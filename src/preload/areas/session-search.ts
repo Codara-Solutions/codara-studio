@@ -10,6 +10,7 @@ import type {
   SessionSearchStatus,
   SessionTranscript,
 } from "@shared/session-search";
+import type { SessionHandoffResult, SessionHandoffTarget } from "@shared/session-handoff";
 import { subscribe } from "../subscribe";
 
 export const sessionSearchApi = {
@@ -25,6 +26,9 @@ export const sessionSearchApi = {
   setLabel: (key: string, patch: { name?: string | null; pinned?: boolean }): Promise<SessionLabel | null> =>
     ipcRenderer.invoke("sessionSearch:set-label", key, patch),
   reveal: (key: string): Promise<boolean> => ipcRenderer.invoke("sessionSearch:reveal", key),
+  /** Writes the session's handoff note for `target` (Continue in...). */
+  handoff: (key: string, target: SessionHandoffTarget): Promise<SessionHandoffResult> =>
+    ipcRenderer.invoke("sessionSearch:handoff", key, target),
   rebuild: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:rebuild"),
   /** Removes one kept copy's text for good. */
   forget: (key: string): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:forget", key),

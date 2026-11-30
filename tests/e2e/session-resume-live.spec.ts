@@ -107,7 +107,7 @@ test("settings switch persists restoreAgentSessions to disk", async () => {
     app = await launchApp(userDataDir);
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByTitle("Settings").first().click();
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.locator("nav").getByRole("button", { name: "Sessions", exact: true }).click();
 

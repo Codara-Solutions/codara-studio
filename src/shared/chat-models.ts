@@ -73,7 +73,7 @@ const PI_MODELS: ChatModelOption[] = [
     effortLevels,
   })),
   // Curated so the picker offers GPT-6.2 even before (or without) the live
-  // catalog, which Pi 1.5.2's bundled data predates. Efforts are the ones
+  // catalog, which Pi's bundled data before 1.6 predates. Efforts are the ones
   // OpenAI's Codex model list serves for both (low to max; Studio has no
   // "ultra"), and the API rejects "none":
   // https://developers.openai.com/api/docs/guides/reasoning

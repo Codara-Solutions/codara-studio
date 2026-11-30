@@ -131,7 +131,7 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
 });
 
 async function openSettings(page: Page): Promise<Locator> {
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   return dialog;

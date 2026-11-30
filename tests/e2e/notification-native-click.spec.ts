@@ -400,7 +400,7 @@ test("clicking a system notification lands on its target for every target type",
 
     await test.step("the notification center's own rows take the same route", async () => {
       await goHome(page);
-      await page.locator('button[title="Notifications"]').click();
+      await page.locator('button.nc-bell').click();
       const panel = page.getByRole("dialog", { name: "Notifications" });
       await expect(panel).toBeVisible();
       await panel.locator(".nc-row", { hasText: "Codex needs you" }).locator(".nc-open").click();

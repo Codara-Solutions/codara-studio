@@ -70,7 +70,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await page.waitForLoadState("domcontentloaded");
       await expect.poll(() => fake((c) => Boolean(c)), { timeout: 20_000 }).toBe(true);
 
-      await page.getByTitle("Settings").first().click({ force: true });
+      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       const dialog = page.getByRole("dialog", { name: "Settings" });
       await expect(dialog).toBeVisible();
       await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
@@ -81,7 +81,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       // 1. Up to date, Pi pinned.
       await expect(row("Claude Code")).toContainText("v2.1.327 · native installer");
       await expect(row("Claude Code")).toContainText("Up to date.");
-      await expect(row("Pi")).toContainText("v1.5.2 · pinned to 1.5.2");
+      await expect(row("Pi")).toContainText("v1.7.0 · pinned to 1.7.0");
       await expect(row("Pi")).toContainText("never updates it");
       await expect(row("Pi").getByRole("button")).toHaveCount(0);
       await expect(section.getByRole("switch", { name: "Update automatically" })).not.toBeChecked();
@@ -161,7 +161,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(page.getByTestId("agent-cli-mark-codex")).toHaveCount(0);
       await page.getByRole("button", { name: "New tab" }).first().click();
       await expect(page.locator(".spark-tabbar-picker")).toBeHidden();
-      await page.getByTitle("Settings").first().click({ force: true });
+      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       await expect(dialog).toBeVisible();
       await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
       await section.scrollIntoViewIfNeeded();
@@ -215,7 +215,7 @@ async function capturePicker(page: Page, dir: string, theme: string, name: strin
     await page.getByRole("button", { name: "New tab" }).first().click();
     const picker = page.locator(".spark-tabbar-picker");
     await expect(picker).toBeVisible();
-    await expect(page.getByTestId("agent-cli-mark-pi")).toHaveText("Pinned 1.5.2");
+    await expect(page.getByTestId("agent-cli-mark-pi")).toHaveText("Pinned 1.7.0");
     for (const [id, text] of Object.entries(marks)) {
       if (text === null) await expect(page.getByTestId(`agent-cli-mark-${id}`)).toHaveCount(0);
       else await expect(page.getByTestId(`agent-cli-mark-${id}`)).toHaveText(text);
@@ -225,7 +225,7 @@ async function capturePicker(page: Page, dir: string, theme: string, name: strin
     await expect(picker).toBeHidden();
   }
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   await expect(dialog).toBeVisible();
   await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
   await dialog.locator('section[data-setting-anchor="Agent tools"]').scrollIntoViewIfNeeded();

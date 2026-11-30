@@ -62,6 +62,7 @@ export const PREFERENCE_TOGGLES = {
   quickOpenAnywhere: defaultOn("quickOpenAnywhere"),
   restoreAgentSessions: defaultOff("restoreAgentSessions"),
   restoreTerminalOutput: defaultOn("restoreTerminalOutput"),
+  catchUpPanel: defaultOff("catchUpPanel"),
   agentHibernationSoonerWhenLow: defaultOn("agentHibernationSoonerWhenLow"),
   machinesEnabled: defaultOn("machinesEnabled"),
   keepAgentsInYourChrome: defaultOn("keepAgentsInYourChrome"),

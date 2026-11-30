@@ -1,0 +1,53 @@
+/* The shared tooltip (Tooltip.tsx): a small raised label with the command's
+   keys as key caps. It never takes the pointer, so a click always reaches the
+   control under it. */
+.spark-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(360px, calc(100vw - 12px));
+  padding: 4px 6px 4px 8px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-control);
+  background: var(--panel-2);
+  box-shadow: var(--lift-hi), var(--shadow-1);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  animation: spark-fade-in var(--motion-fast) var(--ease-out) both;
+}
+
+.spark-tip__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.spark-tip__keys {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 3px;
+}
+
+.spark-tip .spark-kbd {
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  font-size: 9.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spark-tip {
+    animation: none;
+  }
+}

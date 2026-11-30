@@ -127,7 +127,7 @@ function mcpClient(home: string): {
 }
 
 async function openFromSettings(page: Page): Promise<void> {
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toBeVisible();
   await settings.locator("nav").getByRole("button", { name: "About", exact: true }).click({ force: true });

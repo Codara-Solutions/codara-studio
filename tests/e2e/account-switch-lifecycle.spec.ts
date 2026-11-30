@@ -120,7 +120,7 @@ test("accounts switch in one click, offer the System login, and remove for good"
       });
     });
     const requests = () => app.evaluate(() => (globalThis as FixtureGlobal).accountFixture.requests);
-    await page.getByTitle("Settings").click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     const row = (text: string) => dialog.locator(".st-acct", { hasText: text });
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });

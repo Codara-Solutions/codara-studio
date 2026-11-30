@@ -155,7 +155,7 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     await page.evaluate(() => window.spark.preferences.set("terminalLinkMenu", true));
 
     // The OSC 52 setting off, saved from the Terminal page.
-    await page.getByTitle("Settings").first().click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
     await expect(settings).toBeVisible();
     await settings

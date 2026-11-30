@@ -45,7 +45,7 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
 
     // The Electron window is visible under Wayland, where the real desktop
     // pointer can keep Playwright's stability check oscillating by a pixel.
-    await page.getByTitle("New…").click({ force: true });
+    await page.getByRole("button", { name: "New…", exact: true }).click({ force: true });
     await page.getByRole("menuitem", { name: "New folder", exact: true }).click({ force: true });
     const folderName = page.getByLabel("Workspace folder name");
     await expect(folderName).toBeVisible();
@@ -63,7 +63,7 @@ test("workspace folders persist, collapse, move workspaces, and delete without d
     const activeNeutralPixel = await renderedBackgroundPixel(page.locator('[data-workspace-id="ws-alpha"]'));
     expect(activeNeutralPixel.r).toBeLessThanOrEqual(activeNeutralPixel.b);
 
-    await page.getByTitle("New…").click({ force: true });
+    await page.getByRole("button", { name: "New…", exact: true }).click({ force: true });
     await page.getByRole("menuitem", { name: "New folder", exact: true }).click({ force: true });
     await page.getByLabel("Workspace folder name").fill("Archive");
     await page.getByLabel("Workspace folder name").press("Enter");

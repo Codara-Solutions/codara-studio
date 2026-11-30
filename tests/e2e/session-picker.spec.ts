@@ -751,7 +751,7 @@ test("a session the agent removed stays as a kept copy: found, marked, read, nev
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
     await expect(picker).toHaveCount(0);
-    await page.getByTitle("Settings").first().click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.locator("nav").getByRole("button", { name: "Sessions", exact: true }).click({ force: true });
     await expect(settings.getByTestId("session-search-kept")).toContainText("1 kept session", { timeout: 15_000 });
@@ -782,6 +782,39 @@ test("a session the agent removed stays as a kept copy: found, marked, read, nev
     await picker.getByRole("combobox").fill("");
     await picker.getByRole("combobox").fill("contrast");
     await expect(picker.getByText("No sessions match")).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("Continue in another agent starts it on a handoff note in Codara's own folder", async () => {
+  test.setTimeout(120_000);
+  const fixture = await prepareFixture();
+  let app: ElectronApplication | null = null;
+  try {
+    const launched = await launch(fixture);
+    app = launched.app;
+    const { page } = launched;
+    await page.waitForTimeout(500);
+    await recordLaunchCommands(app);
+    const picker = await openWithChord(page);
+    await showAll(picker);
+    await row(picker, IDS.rollout).click();
+    await picker.getByRole("button", { name: "More actions" }).click();
+    const menu = page.getByRole("menu", { name: "Session actions" });
+    await expect(menu.getByRole("menuitem", { name: /^Continue in / })).toHaveText(["Continue in Codex", "Continue in Grok", "Continue in Pi"]);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "continue-menu.png") });
+    await menu.getByRole("menuitem", { name: "Continue in Codex" }).click();
+    await expect(picker).toHaveCount(0);
+    const started = async () => (await launchCommands(app!)).find((line) => line.startsWith("codex --yolo -- 'Read the handoff note "));
+    await expect.poll(started, { timeout: 30_000 }).toBeTruthy();
+    const notePath = /Read the handoff note (\S+\.md)\. /.exec((await started())!)![1];
+    expect(notePath.startsWith(join(fixture.userDataDir, "session-handoffs"))).toBe(true);
+    const note = await readFile(notePath, "utf8");
+    expect(note).toContain("an earlier Claude session here, in Codex");
+    expect(note).toContain("> Plan the checkout rollout for the sample shop");
+    if (process.platform !== "win32") expect((await stat(notePath)).mode & 0o777).toBe(0o600);
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
