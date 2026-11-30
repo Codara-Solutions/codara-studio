@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import type { SourceRepoChoice } from "@shared/source-repo";
+import { repoLineVisible, type SourceRepoChoice } from "@shared/source-repo";
 import type { SourceRepo } from "../../git/useSourceRepo";
 
 // The quiet line under Source Control's header that names the repository the
@@ -18,7 +18,7 @@ const KIND_NOTE: Record<SourceRepoChoice["kind"], string> = {
 };
 
 export function sourceRepoLineVisible(repo: SourceRepo, workspaceCwd: string | null): boolean {
-  return repo.choices.length > 1 || (repo.shown !== null && repo.shown !== workspaceCwd && repo.choices.length > 0);
+  return repoLineVisible(repo, workspaceCwd);
 }
 
 export default function SourceRepoLine({
@@ -32,34 +32,62 @@ export default function SourceRepoLine({
 }): React.ReactElement | null {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) triggerRef.current?.focus();
+  };
   useEffect(() => {
     if (!open) return undefined;
-    const close = (event: MouseEvent) => {
+    const onDown = (event: MouseEvent) => {
       if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", onKey);
-    };
+    document.addEventListener("mousedown", onDown);
+    // Keyboard users land on the repository shown.
+    const items = menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']");
+    const checked = menuRef.current?.querySelector<HTMLElement>("[aria-checked='true']");
+    (checked ?? items?.[0])?.focus();
+    return () => document.removeEventListener("mousedown", onDown);
   }, [open]);
+  const onMenuKey = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const move = (to: number) => items[(to + items.length) % items.length]?.focus();
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      close(event.key === "Escape");
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      move(at + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      move(at - 1);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      move(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      move(items.length - 1);
+    }
+  };
 
   const visible = sourceRepoLineVisible(repo, workspaceCwd);
   if (!visible && !repo.elsewhere) return null;
   const name = repo.shown ? folderName(repo.shown) : null;
   const following = !repo.choices.some((choice) => choice.kind === "workspace") && repo.picked;
   const pick = (path: string | null) => {
-    setOpen(false);
+    close(true);
     repo.pick(path);
   };
   return (
     <div ref={wrapRef} className="scm-repo" data-testid="scm-repo">
       {visible ? (
         <button
+          ref={triggerRef}
           type="button"
           className="scm-repo-line"
           data-testid="scm-repo-line"
@@ -68,6 +96,12 @@ export default function SourceRepoLine({
           aria-label={name ? `Repository shown: ${name}${branch ? ` on ${branch}` : ""}. Pick another` : "Pick a repository to show"}
           title={repo.shown ?? undefined}
           onClick={() => setOpen((value) => !value)}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" && !open) {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
         >
           <span className="scm-repo-name">{name ?? "No repository shown"}</span>
           {name && branch ? <span className="scm-repo-branch">{branch}</span> : null}
@@ -75,12 +109,13 @@ export default function SourceRepoLine({
         </button>
       ) : null}
       {open ? (
-        <div role="menu" aria-label="Repositories" className="spark-menu scm-repo-menu">
+        <div ref={menuRef} role="menu" aria-label="Repositories" className="spark-menu scm-repo-menu" onKeyDown={onMenuKey}>
           {repo.choices.map((choice) => (
             <button
               key={choice.path}
               type="button"
               role="menuitemradio"
+              tabIndex={-1}
               aria-checked={choice.path === repo.shown}
               className={choice.path === repo.shown ? "spark-menu-item is-active" : "spark-menu-item"}
               title={choice.path}
@@ -91,9 +126,14 @@ export default function SourceRepoLine({
             </button>
           ))}
           {following ? (
-            <button type="button" role="menuitem" className="spark-menu-item" onClick={() => pick(null)}>
+            <button type="button" role="menuitem" tabIndex={-1} className="spark-menu-item" onClick={() => pick(null)}>
               Follow the active pane
             </button>
+          ) : null}
+          {repo.truncated ? (
+            <div role="none" className="scm-repo-note scm-repo-partial">
+              Not every folder was searched.
+            </div>
           ) : null}
         </div>
       ) : null}

@@ -115,6 +115,39 @@ async function main() {
     }
 
     {
+      // Another mount (a network or cloud drive) is not entered.
+      const mounted = path.join(work, "beta");
+      const io = {
+        readdir: (dir) => fs.promises.readdir(dir, { withFileTypes: true }),
+        device: async (dir) => (dir === mounted ? 99 : 1),
+      };
+      const { repos } = await lib.scanRepos(work, { io });
+      assert.ok(!repos.includes(mounted), "a folder on another device is skipped");
+      assert.ok(repos.includes(path.join(work, "alpha")));
+    }
+
+    {
+      // A folder that never answers: the time limit still returns what was found.
+      const stuck = path.join(work, "clients");
+      const io = {
+        readdir: (dir) => (dir === stuck ? new Promise(() => {}) : fs.promises.readdir(dir, { withFileTypes: true })),
+        device: async () => 1,
+      };
+      const started = Date.now();
+      const { repos, truncated } = await lib.scanRepos(work, { io, timeLimitMs: 200 });
+      assert.ok(Date.now() - started < 1_000, "returns at the time limit");
+      assert.equal(truncated, true);
+      assert.ok(repos.includes(path.join(work, "alpha")), "keeps what it found before the stuck folder");
+    }
+
+    {
+      // A pick deeper than the scan looks is kept while it is a repository root.
+      const deep = path.join(work, "a", "b", "c", "too-deep");
+      assert.equal((await lib.sourceRepoScan(work, [], deep)).picked, deep);
+      assert.equal((await lib.sourceRepoScan(work, [], path.join(work, "a"))).picked, null);
+    }
+
+    {
       assert.equal(await lib.repoRootOf(path.join(work, "alpha", "src", "deep")), path.join(work, "alpha"));
       assert.equal(await lib.repoRootOf(path.join(work, "linked-worktree")), path.join(work, "linked-worktree"));
       const scan = await lib.sourceRepoScan(work, [path.join(work, "beta"), "relative/path"]);
@@ -192,7 +225,8 @@ async function main() {
     ]);
     // Every pane inside it: one choice, no hint, nothing changes.
     const single = lib.chooseSourceRepo({ ...facts, panes: [facts.panes[0]], activePaneId: "p1" });
-    assert.deepEqual(single, { shown: A, picked: false, choices: [{ path: A, kind: "workspace" }], elsewhere: null });
+    assert.deepEqual(single, { shown: A, picked: false, choices: [{ path: A, kind: "workspace" }], elsewhere: null, truncated: false });
+    assert.equal(lib.repoLineVisible(single, A), false);
     // Picking the worktree holds; picking the workspace again clears the pick.
     assert.equal(lib.pickToRemember(facts, T), T);
     assert.equal(lib.chooseSourceRepo({ ...facts, picked: T }).shown, T);
@@ -214,6 +248,71 @@ async function main() {
     assert.equal(view.shown, sub);
     assert.equal(view.elsewhere, null);
     assert.equal(view.choices.length, 1);
+  }
+
+  {
+    // In a folder that is not a repository, a pane's repository outside it is
+    // offered, never followed by itself: git does not run there unasked.
+    const facts = {
+      workspaceCwd: W,
+      scan: scanOf(null, { [A]: A, [T]: T }),
+      panes: [
+        { paneId: "p1", cwd: T },
+        { paneId: "p2", cwd: A },
+      ],
+      activePaneId: "p1",
+      picked: null,
+    };
+    const view = lib.chooseSourceRepo(facts);
+    assert.equal(view.shown, A, "the first pane inside the folder, not the active one outside");
+    assert.equal(view.elsewhere, T);
+    const alone = lib.chooseSourceRepo({ ...facts, panes: [facts.panes[0]] });
+    assert.equal(alone.shown, null);
+    assert.equal(alone.elsewhere, T);
+    assert.ok(alone.choices.some((choice) => choice.path === T));
+    // A sibling folder that shares the name's start is outside too.
+    const sibling = "/tmp/fake-home/work-old/repo";
+    const next = lib.chooseSourceRepo({ ...facts, scan: scanOf(null, { [sibling]: sibling }), panes: [{ paneId: "p1", cwd: sibling }] });
+    assert.equal(next.shown, null);
+    // The user picks it: then it shows.
+    assert.equal(lib.chooseSourceRepo({ ...facts, picked: T }).shown, T);
+  }
+
+  {
+    // A pick the scan no longer lists (cut short) holds while main says it is a repository.
+    const deep = `${W}/a/b/c/d/deep`;
+    const facts = { workspaceCwd: W, scan: { ...scanOf(null, {}), truncated: true, picked: deep }, panes: [], activePaneId: null, picked: deep };
+    const view = lib.chooseSourceRepo(facts);
+    assert.equal(view.shown, deep);
+    assert.equal(view.truncated, true);
+    assert.equal(lib.chooseSourceRepo({ ...facts, scan: { ...facts.scan, picked: null } }).shown, null);
+  }
+
+  {
+    // The header line: absent for one repository with its panes inside, even with
+    // submodules or nested clones found inside it.
+    const withNested = lib.chooseSourceRepo({
+      workspaceCwd: A,
+      scan: scanOf(A, { [A]: A }, [`${A}/vendor-lib`, `${A}/docs/site`]),
+      panes: [{ paneId: "p1", cwd: A }],
+      activePaneId: "p1",
+      picked: null,
+    });
+    assert.equal(withNested.choices.length, 3);
+    assert.equal(lib.repoLineVisible(withNested, A), false);
+    // A pane in a nested one: the line and the hint show.
+    const nestedPane = lib.chooseSourceRepo({
+      workspaceCwd: A,
+      scan: scanOf(A, { [`${A}/docs/site`]: `${A}/docs/site` }, [`${A}/docs/site`]),
+      panes: [{ paneId: "p1", cwd: `${A}/docs/site` }],
+      activePaneId: "p1",
+      picked: null,
+    });
+    assert.equal(nestedPane.elsewhere, `${A}/docs/site`);
+    assert.equal(lib.repoLineVisible(nestedPane, A), true);
+    // A parent folder with two repositories: the line shows.
+    const parent = lib.chooseSourceRepo({ workspaceCwd: W, scan: scanOf(null, {}), panes: [], activePaneId: null, picked: null });
+    assert.equal(lib.repoLineVisible(parent, W), true);
   }
 
   console.log("source repos: ok");

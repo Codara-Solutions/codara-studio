@@ -10,6 +10,10 @@ export interface SourceRepoScan {
   found: string[];
   /** The repository root each pane folder sits in, null for none. */
   panes: Record<string, string | null>;
+  /** The scan stopped at its cap or time limit: the list may miss some. */
+  truncated?: boolean;
+  /** The user's pick, when it is still a repository root (listed by the scan or not). */
+  picked?: string | null;
 }
 
 export interface SourceRepoFacts {
@@ -38,10 +42,31 @@ export interface SourceRepoView {
   choices: SourceRepoChoice[];
   /** The active pane's repository when Source Control shows another one. */
   elsewhere: string | null;
+  /** The scan inside the workspace folder stopped early: the choices may miss some. */
+  truncated: boolean;
 }
 
 function trim(path: string): string {
   return path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
+}
+
+/** True when `target` is `root` or below it, on either separator. */
+export function isInside(root: string, target: string): boolean {
+  const base = trim(root).replace(/\\/g, "/");
+  const path = trim(target).replace(/\\/g, "/");
+  return path === base || path.startsWith(base.endsWith("/") ? base : `${base}/`);
+}
+
+/**
+ * Whether the header line shows. In a workspace that is a repository,
+ * repositories found inside it (submodules, nested clones) do not count, so
+ * one repository with its panes inside looks as before.
+ */
+export function repoLineVisible(view: SourceRepoView, workspaceCwd: string | null): boolean {
+  const hasWorkspace = view.choices.some((choice) => choice.kind === "workspace");
+  const counted = hasWorkspace ? view.choices.filter((choice) => choice.kind !== "found") : view.choices;
+  if (counted.length > 1 || view.elsewhere) return true;
+  return Boolean(view.shown && workspaceCwd && trim(view.shown) !== trim(workspaceCwd) && view.choices.length > 0);
 }
 
 export function chooseSourceRepo(facts: SourceRepoFacts): SourceRepoView {
@@ -63,20 +88,26 @@ export function chooseSourceRepo(facts: SourceRepoFacts): SourceRepoView {
     if (repo) add(trim(repo), "pane");
   }
   for (const repo of scan.found) add(trim(repo), "found");
+  if (scan.picked && facts.picked && trim(scan.picked) === trim(facts.picked)) add(trim(scan.picked), "found");
 
   const keyOf = (path: string) => (workspaceRepo && trim(path) === trim(facts.workspaceCwd) ? workspaceRepo : trim(path));
   const active = facts.panes.find((pane) => pane.paneId === facts.activePaneId);
   const activeRepo = active ? repoOf(active.cwd) : null;
   const pick = facts.picked ? choices.find((choice) => keyOf(choice.path) === trim(facts.picked ?? "")) : undefined;
+  // Followed by itself only inside the workspace folder, which the user
+  // opened: a repository elsewhere (a clone in /tmp, a worktree on another
+  // disk, a test fixture a command passed through) is offered, never read
+  // unasked.
+  const followable = (repo: string) => isInside(facts.workspaceCwd, repo);
 
   let shown: string | null = null;
   if (pick) shown = pick.path;
   else if (workspaceRepo) shown = facts.workspaceCwd;
-  else if (activeRepo) shown = trim(activeRepo);
-  else shown = choices.find((choice) => choice.kind === "pane")?.path ?? null;
+  else if (activeRepo && followable(activeRepo)) shown = trim(activeRepo);
+  else shown = choices.find((choice) => choice.kind === "pane" && followable(choice.path))?.path ?? null;
 
   const elsewhere = activeRepo && (!shown || keyOf(shown) !== trim(activeRepo)) ? trim(activeRepo) : null;
-  return { shown, picked: Boolean(pick), choices, elsewhere };
+  return { shown, picked: Boolean(pick), choices, elsewhere, truncated: Boolean(scan.truncated) };
 }
 
 /** The pick to remember when the user chooses `path`: null when the rules would show it anyway. */

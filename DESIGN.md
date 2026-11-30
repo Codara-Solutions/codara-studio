@@ -595,13 +595,20 @@ parent folder read "Not a Git repository" and an agent's repository never showed
 
 - Source Control shows one repository at a time and every action (stage, commit,
   discard, lanes, the Pull request tab, diff tabs) runs in it. In a folder that is not
-  a repository it is the active pane's, else the first pane's that is in one. In a
-  folder that is a repository it stays the workspace's unless the user picks another.
+  a repository it is the active pane's, else the first pane's that is in one, but only
+  a repository inside the workspace folder is followed by itself: one elsewhere (a
+  clone in /tmp, a worktree on another disk) is offered and runs git only once picked.
+  In a folder that is a repository it stays the workspace's unless the user picks
+  another. A diff tab starts over when the repository shown changes, so nothing armed
+  in one repository (a discard waiting for its second click) acts in another.
 - A quiet line under the header names it, folder and branch, and opens the picker:
   the workspace (when it is a repository), the repositories the panes are in, and the
   repositories found inside the workspace folder. The line shows only when there is a
-  choice or the repository is not the workspace's, so a single repository with its
-  panes inside looks as before. The commit box says "commit to alpha" then.
+  choice or the repository is not the workspace's; in a workspace that is a repository,
+  repositories found inside it (submodules, nested clones) do not count, so a single
+  repository with its panes inside looks as before. The commit box says "commit to
+  alpha" then. The menu works from the keyboard (arrows, Enter, Escape back to the
+  line) and says when the scan stopped early.
 - When the active pane works in another repository than the one shown, one line says
   so with Show it. The pick is remembered per workspace (picking the workspace again,
   or Follow the active pane, forgets it).
@@ -610,8 +617,11 @@ parent folder read "Not a Git repository" and an agent's repository never showed
   reads the screen or asks a model.
 - The scan (`source-repos.ts`) reads files only, no git and no network: three folders
   deep, skipping hidden, dependency and build folders, never following a symbolic
-  link, at most 40 repositories and 1.5 s, cached for 30 s. A pane's repository is the
-  nearest folder upward with a `.git`, as git finds it.
+  link or entering another mount (a network or cloud drive), at most 40 repositories
+  and 1.5 s even when a folder never answers, one scan per folder at a time, cached
+  for 30 s, and only for an open workspace folder. A pane's repository is the nearest
+  folder upward with a `.git`, as git finds it. A pick the scan no longer lists holds
+  while it is still a repository.
 - Explorer decorations follow the repository shown when it sits inside the tree.
 
 ## Worktrees in the rail (2026-10)

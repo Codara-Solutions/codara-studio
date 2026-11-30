@@ -9,7 +9,7 @@ import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
 import { buildIntegratedShellLaunch } from "./shell-init";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
-import { assertAllowedReadPathResolved, grantReadFile, grantResolvedFile, setAllowedRoots } from "./fs-sandbox";
+import { assertAllowedReadPathResolved, grantReadFile, grantResolvedFile, isInsideWorkspaceRoot, setAllowedRoots } from "./fs-sandbox";
 import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
 import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
@@ -2286,13 +2286,20 @@ export function registerIpc(): void {
 
   // The repositories Source Control may show for a workspace: file reads
   // only, inside the workspace folder and upward from the panes' folders.
-  handle("git:sourceRepos", async (_e, workspaceCwd: unknown, paneCwds: unknown): Promise<SourceRepoScan> => {
-    if (typeof workspaceCwd !== "string" || !isAbsolute(workspaceCwd) || isRemotePath(workspaceCwd)) {
+  handle("git:sourceRepos", async (_e, workspaceCwd: unknown, paneCwds: unknown, picked: unknown): Promise<SourceRepoScan> => {
+    // Only an open workspace folder is scanned.
+    if (
+      typeof workspaceCwd !== "string" ||
+      !isAbsolute(workspaceCwd) ||
+      isRemotePath(workspaceCwd) ||
+      !isInsideWorkspaceRoot(workspaceCwd)
+    ) {
       return { workspaceRepo: null, found: [], panes: {} };
     }
     const cwds = Array.isArray(paneCwds) ? paneCwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length <= 16_384) : [];
+    const pick = typeof picked === "string" && picked.length <= 16_384 ? picked : null;
     const { sourceRepoScan } = await import("./source-repos");
-    return sourceRepoScan(workspaceCwd, cwds);
+    return sourceRepoScan(workspaceCwd, cwds, pick);
   });
 
   handle("git:laneChanges", async (_e, cwds: unknown): Promise<Record<string, LaneChanges>> => {

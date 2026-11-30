@@ -31,6 +31,17 @@ export interface SourceRepo extends SourceRepoView {
 
 const EMPTY_SCAN: SourceRepoScan = { workspaceRepo: null, found: [], panes: {} };
 
+interface ScanState {
+  cwd: string;
+  key: string;
+  scan: SourceRepoScan;
+  workCwds: Record<string, string | null>;
+}
+
+// The last answer per workspace folder, so switching back does not flash
+// "Not a Git repository" while the next read runs.
+const lastScans = new Map<string, ScanState>();
+
 export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[], activeTabId: string | null): SourceRepo {
   const local = workspace && !workspace.remote && !isRemotePath(workspace.cwd) ? workspace : null;
   const leaves = useMemo(() => {
@@ -45,12 +56,9 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
   }, [tabs, activeTabId]);
   const leavesKey = leaves.map((leaf) => `${leaf.paneId}=${leaf.cwd ?? ""}`).join("\n");
 
-  const [scan, setScan] = useState<{
-    cwd: string;
-    key: string;
-    scan: SourceRepoScan;
-    workCwds: Record<string, string | null>;
-  } | null>(null);
+  const [latest, setScan] = useState<ScanState | null>(null);
+  // Back in a workspace, its last answer shows until the next one lands.
+  const scan = local ? (latest?.cwd === local.cwd ? latest : (lastScans.get(local.cwd) ?? null)) : null;
   const [picked, setPicked] = useState<string | null>(null);
   useEffect(() => setPicked(local ? readPick(local.id) : null), [local?.id]);
 
@@ -64,10 +72,17 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
       if (document.hidden) return;
       const workCwds = ids.length > 0 ? await window.spark.pty.workCwds(ids).catch(() => ({}) as Record<string, string | null>) : {};
       const cwds = leaves.map((leaf) => workCwds[leaf.paneId] ?? leaf.cwd).filter((cwd): cwd is string => Boolean(cwd));
-      const next = await window.spark.git.sourceRepos(local.cwd, cwds).catch(() => EMPTY_SCAN);
+      const next = await window.spark.git.sourceRepos(local.cwd, cwds, readPick(local.id)).catch(() => EMPTY_SCAN);
       if (cancelled) return;
       const key = JSON.stringify([local.cwd, next, workCwds]);
-      setScan((prev) => (prev?.key === key ? prev : { cwd: local.cwd, key, scan: next, workCwds }));
+      setScan((prev) => {
+        if (prev?.key === key) return prev;
+        const state = { cwd: local.cwd, key, scan: next, workCwds };
+        lastScans.delete(local.cwd);
+        if (lastScans.size >= 16) lastScans.delete(lastScans.keys().next().value as string);
+        lastScans.set(local.cwd, state);
+        return state;
+      });
     };
     void read();
     const timer = window.setInterval(() => {
@@ -91,7 +106,7 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
 
   const view = useMemo(
     (): SourceRepoView =>
-      facts ? chooseSourceRepo({ ...facts, picked }) : { shown: workspace?.cwd ?? null, picked: false, choices: [], elsewhere: null },
+      facts ? chooseSourceRepo({ ...facts, picked }) : { shown: workspace?.cwd ?? null, picked: false, choices: [], elsewhere: null, truncated: false },
     [facts, picked, workspace?.cwd],
   );
 

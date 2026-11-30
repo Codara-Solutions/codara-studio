@@ -244,6 +244,11 @@
   font-size: 10.5px;
 }
 
+.scm-repo-partial {
+  margin: 0;
+  padding: 4px 8px 2px;
+}
+
 .scm-repo-hint {
   display: flex;
   align-items: center;

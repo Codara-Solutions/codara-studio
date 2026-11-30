@@ -1043,8 +1043,8 @@ const api = {
     laneCollisions: (cwds: string[]): Promise<LaneCollisions> => ipcRenderer.invoke("git:laneCollisions", cwds),
     // The repositories Source Control may show: the workspace's, the ones
     // inside it, and the ones these pane folders are in.
-    sourceRepos: (workspaceCwd: string, paneCwds: string[]): Promise<SourceRepoScan> =>
-      ipcRenderer.invoke("git:sourceRepos", workspaceCwd, paneCwds),
+    sourceRepos: (workspaceCwd: string, paneCwds: string[], picked: string | null = null): Promise<SourceRepoScan> =>
+      ipcRenderer.invoke("git:sourceRepos", workspaceCwd, paneCwds, picked),
 
     // Partial staging + conflict resolution
     applyPatch: (

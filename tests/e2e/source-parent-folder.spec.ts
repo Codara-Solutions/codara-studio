@@ -128,7 +128,16 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await line.click();
       await expect(menu.getByRole("menuitemradio")).toHaveText([/^alpha\s*a pane works here$/, /^beta\s*in this folder$/]);
       await shot(page, "after-picker");
-      await menu.getByRole("menuitemradio", { name: /^beta/ }).click();
+      // Escape closes it and gives focus back; the keyboard alone picks beta.
+      await expect(menu.getByRole("menuitemradio", { name: /^alpha/ })).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(menu).toHaveCount(0);
+      await expect(line).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(menu.getByRole("menuitemradio", { name: /^alpha/ })).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(menu.getByRole("menuitemradio", { name: /^beta/ })).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another", { timeout: 20_000 });
       await expect(row(page, "beta-notes.txt")).toBeVisible({ timeout: 20_000 });
       await expect(row(page, "alpha-notes.txt")).toHaveCount(0);

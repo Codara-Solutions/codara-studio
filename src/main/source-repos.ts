@@ -31,7 +31,20 @@ export interface ScanOptions {
   /** Stop after this long, in milliseconds. */
   timeLimitMs?: number;
   now?: () => number;
+  /** The file system calls, replaceable in tests. */
+  io?: ScanIo;
 }
+
+export interface ScanIo {
+  readdir(dir: string): Promise<import("node:fs").Dirent[]>;
+  /** The device a folder is on: a folder on another one (a network or cloud mount) is not entered. */
+  device(dir: string): Promise<number>;
+}
+
+const realIo: ScanIo = {
+  readdir: (dir) => fs.readdir(dir, { withFileTypes: true }),
+  device: async (dir) => (await fs.lstat(dir)).dev,
+};
 
 export interface ScanResult {
   repos: string[];
@@ -42,14 +55,37 @@ export interface ScanResult {
 /**
  * Repository roots inside `root`, breadth first: a few levels deep, skipping
  * hidden, dependency and build folders, never following a symbolic link (so
- * never leaving `root`), and not looking inside a repository it found.
+ * never leaving `root`), never entering another mount, and not looking inside
+ * a repository it found. The time limit holds even when a folder never
+ * answers: the scan then returns what it has.
  */
 export async function scanRepos(root: string, options: ScanOptions = {}): Promise<ScanResult> {
+  const timeLimitMs = options.timeLimitMs ?? 1_500;
+  const found: ScanResult = { repos: [], truncated: false };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<ScanResult>((resolve) => {
+    timer = setTimeout(() => resolve({ repos: [...found.repos], truncated: true }), timeLimitMs);
+  });
+  try {
+    return await Promise.race([walk(root, options, timeLimitMs, found), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function walk(root: string, options: ScanOptions, timeLimitMs: number, found: ScanResult): Promise<ScanResult> {
   const maxDepth = options.maxDepth ?? 3;
   const cap = options.cap ?? 40;
   const now = options.now ?? Date.now;
-  const deadline = now() + (options.timeLimitMs ?? 1_500);
-  const repos: string[] = [];
+  const io = options.io ?? realIo;
+  const deadline = now() + timeLimitMs;
+  const { repos } = found;
+  let rootDevice: number;
+  try {
+    rootDevice = await io.device(root);
+  } catch {
+    return found;
+  }
   let queue: string[] = [root];
   for (let depth = 0; depth <= maxDepth && queue.length > 0; depth++) {
     const next: string[] = [];
@@ -57,7 +93,8 @@ export async function scanRepos(root: string, options: ScanOptions = {}): Promis
       if (now() > deadline) return { repos, truncated: true };
       let entries: import("node:fs").Dirent[];
       try {
-        entries = await fs.readdir(dir, { withFileTypes: true });
+        if (depth > 0 && (await io.device(dir)) !== rootDevice) continue;
+        entries = await io.readdir(dir);
       } catch {
         continue;
       }
@@ -94,23 +131,53 @@ export async function repoRootOf(dir: string): Promise<string | null> {
 }
 
 const SCAN_TTL_MS = 30_000;
-const scans = new Map<string, { at: number; result: Promise<ScanResult> }>();
+// Finished scans, kept a while; a scan still running is shared, so a folder
+// that hangs holds at most one read at a time.
+const scans = new Map<string, { at: number; result: ScanResult }>();
+const running = new Map<string, Promise<ScanResult>>();
 
 function cachedScan(root: string): Promise<ScanResult> {
   const hit = scans.get(root);
-  if (hit && Date.now() - hit.at < SCAN_TTL_MS) return hit.result;
-  const result = scanRepos(root);
-  scans.set(root, { at: Date.now(), result });
-  if (scans.size > 32) scans.delete(scans.keys().next().value as string);
+  if (hit && Date.now() - hit.at < SCAN_TTL_MS) return Promise.resolve(hit.result);
+  const pending = running.get(root);
+  if (pending) return pending;
+  const result = scanRepos(root).then((value) => {
+    running.delete(root);
+    scans.set(root, { at: Date.now(), result: value });
+    if (scans.size > 32) scans.delete(scans.keys().next().value as string);
+    return value;
+  });
+  running.set(root, result);
   return result;
 }
 
-export async function sourceRepoScan(workspaceCwd: string, paneCwds: readonly string[]): Promise<SourceRepoScan> {
+export async function sourceRepoScan(
+  workspaceCwd: string,
+  paneCwds: readonly string[],
+  picked: string | null = null,
+): Promise<SourceRepoScan> {
   const wanted = [...new Set(paneCwds.filter((cwd) => typeof cwd === "string" && path.isAbsolute(cwd)))].slice(0, 64);
-  const [workspaceRepo, scan, roots] = await Promise.all([
+  const [workspaceRepo, scan, roots, pickedRepo] = await Promise.all([
     repoRootOf(workspaceCwd),
     cachedScan(path.resolve(workspaceCwd)),
     Promise.all(wanted.map(async (cwd) => [cwd, await repoRootOf(cwd)] as const)),
+    // A pick the scan did not list (cut short, or a repository a pane left) holds while it is one.
+    picked && path.isAbsolute(picked) ? isRepoRoot(picked) : Promise.resolve(false),
   ]);
-  return { workspaceRepo, found: scan.repos, panes: Object.fromEntries(roots) };
+  return {
+    workspaceRepo,
+    found: scan.repos,
+    panes: Object.fromEntries(roots),
+    truncated: scan.truncated,
+    picked: pickedRepo && picked ? picked : null,
+  };
+}
+
+async function isRepoRoot(dir: string): Promise<boolean> {
+  try {
+    await fs.lstat(path.join(dir, ".git"));
+    return true;
+  } catch {
+    return false;
+  }
 }
