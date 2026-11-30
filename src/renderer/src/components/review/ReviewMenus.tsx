@@ -51,7 +51,7 @@ export default function ReviewMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const filterRef = useRef<HTMLInputElement | null>(null);
   const [filter, setFilter] = useState("");
-  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const [position, setPosition] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
 
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
@@ -74,7 +74,14 @@ export default function ReviewMenu({
     const rect = anchor.getBoundingClientRect();
     const left = Math.min(Math.max(8, align === "start" ? rect.left : rect.right - width), window.innerWidth - width - 8);
     const below = window.innerHeight - rect.bottom;
-    setPosition(below > 280 || below > rect.top ? { left, top: rect.bottom + 4 } : { left, bottom: window.innerHeight - rect.top + 4 });
+    // Never taller than the room on its side: rows past the window's edge
+    // could not be reached, by mouse or by the arrow keys.
+    const cap = Math.min(420, window.innerHeight * 0.7);
+    setPosition(
+      below > 280 || below > rect.top
+        ? { left, top: rect.bottom + 4, maxHeight: Math.min(cap, below - 12) }
+        : { left, bottom: window.innerHeight - rect.top + 4, maxHeight: Math.min(cap, rect.top - 12) },
+    );
   }, [align, anchor, width]);
 
   useEffect(() => {
@@ -86,7 +93,11 @@ export default function ReviewMenu({
   // A long list scrolls inside the menu; the arrow keys must not walk off it.
   const activeRowId = enabled[activeIndex]?.id;
   useEffect(() => {
-    menuRef.current?.querySelector<HTMLElement>(".rv-menu__row.is-active")?.scrollIntoView({ block: "nearest" });
+    const row = menuRef.current?.querySelector<HTMLElement>(".rv-menu__row.is-active");
+    // The first row of a group brings its heading along.
+    const heading = row?.previousElementSibling;
+    if (heading instanceof HTMLElement && heading.classList.contains("rv-menu__group")) heading.scrollIntoView({ block: "nearest" });
+    row?.scrollIntoView({ block: "nearest" });
   }, [activeRowId, position]);
 
   useEffect(
@@ -153,7 +164,7 @@ export default function ReviewMenu({
       aria-label={label}
       data-testid={testId}
       className="spark-menu rv-menu"
-      style={{ left: position.left, top: position.top, bottom: position.bottom, width }}
+      style={{ left: position.left, top: position.top, bottom: position.bottom, maxHeight: position.maxHeight, width }}
       onKeyDown={onKeyDown}
     >
       {filterPlaceholder ? (
@@ -166,31 +177,34 @@ export default function ReviewMenu({
           onChange={(event) => setFilter(event.target.value)}
         />
       ) : null}
-      {sections.map((section, index) => (
-        <div key={section.title ?? `loose-${index}`} role="group" aria-label={section.title ?? undefined}>
-          {section.title ? <div className="spark-eyebrow rv-menu__group">{section.title}</div> : null}
-          {section.rows.map((row) => (
-            <button
-              key={row.id}
-              type="button"
-              role="option"
-              aria-selected={row.id === selectedId}
-              className={`spark-menu-item rv-menu__row${row.id === activeId ? " is-active" : ""}`}
-              disabled={row.disabled}
-              title={row.disabledReason ?? row.label}
-              onMouseEnter={() => {
-                const at = enabled.findIndex((candidate) => candidate.id === row.id);
-                if (at >= 0) setActiveIndex(at);
-              }}
-              onClick={() => onChoose(row.id)}
-            >
-              <span>{row.label}</span>
-              {row.sublabel ? <span className="rv-menu__sub">{row.sublabel}</span> : <span />}
-            </button>
-          ))}
-        </div>
-      ))}
-      {ordered.length === 0 ? <div className="rv-notes__empty">Nothing matches.</div> : null}
+      {/* Only the rows scroll: the filter stays in view while the arrow keys walk a long list. */}
+      <div className="rv-menu__list">
+        {sections.map((section, index) => (
+          <div key={section.title ?? `loose-${index}`} role="group" aria-label={section.title ?? undefined}>
+            {section.title ? <div className="spark-eyebrow rv-menu__group">{section.title}</div> : null}
+            {section.rows.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                role="option"
+                aria-selected={row.id === selectedId}
+                className={`spark-menu-item rv-menu__row${row.id === activeId ? " is-active" : ""}`}
+                disabled={row.disabled}
+                title={row.disabledReason ?? row.label}
+                onMouseEnter={() => {
+                  const at = enabled.findIndex((candidate) => candidate.id === row.id);
+                  if (at >= 0) setActiveIndex(at);
+                }}
+                onClick={() => onChoose(row.id)}
+              >
+                <span>{row.label}</span>
+                {row.sublabel ? <span className="rv-menu__sub">{row.sublabel}</span> : <span />}
+              </button>
+            ))}
+          </div>
+        ))}
+        {ordered.length === 0 ? <div className="rv-notes__empty">Nothing matches.</div> : null}
+      </div>
     </div>,
     document.body,
   );

@@ -38,7 +38,7 @@ export const ORPHAN_WORKTREES_GROUP = "other-worktrees";
 /**
  * Rows: every workspace with a stored time, plus those just added from the
  * menu (`added`, still at Default until a time is picked), projects first,
- * then worktrees under their project in rail order, then stored times whose
+ * then worktrees under their project, in the saved order, then stored times whose
  * workspace is gone. The menu offers every workspace that is not a row, in
  * the same order.
  */

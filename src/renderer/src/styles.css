@@ -8638,6 +8638,9 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   min-height: 44px;
   padding: 6px 0;
 }
+.st-sub-rows:focus {
+  outline: none;
+}
 .st-sub-rows > .st-row + .st-sub-rows__end {
   margin-top: 8px;
 }

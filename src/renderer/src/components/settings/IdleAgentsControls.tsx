@@ -117,9 +117,11 @@ export function WorkspaceIdleTimes({
   const [justAdded, setJustAdded] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
+  const blockRef = useRef<HTMLDivElement | null>(null);
   const [focusAdd, setFocusAdd] = useState(0);
   useEffect(() => {
-    if (focusAdd) addRef.current?.focus();
+    // With every workspace listed there is no add button: the block keeps the keyboard.
+    if (focusAdd) (addRef.current ?? blockRef.current)?.focus();
   }, [focusAdd]);
 
   useEffect(() => {
@@ -170,18 +172,18 @@ export function WorkspaceIdleTimes({
   if (workspaces === null) return null;
   const { rows, addable, groups } = idleWorkspaceLayout(workspaces, exceptions, added);
   return (
-    <div className="st-sub-rows" data-setting="agent-hibernation-workspaces">
+    <div ref={blockRef} tabIndex={-1} className="st-sub-rows" data-setting="agent-hibernation-workspaces">
       {rows.map((row) =>
         row.name === null ? (
           <SettingRow
             key={row.id}
             title="Removed workspace"
-            desc={`No longer in Codara. Its stored time: ${row.minutes === 0 ? "Never" : `after ${formatIdleMinutes(row.minutes ?? minutes)}`}.`}
+            desc={`No longer in Codara (id ${row.id}). Its stored time: ${row.minutes === 0 ? "Never" : `after ${formatIdleMinutes(row.minutes ?? minutes)}`}.`}
             control={
               <button
                 type="button"
                 className="spark-icon-btn st-icon-btn"
-                aria-label="Remove the time of a removed workspace"
+                aria-label={`Remove the time of removed workspace ${row.id}`}
                 title="Remove"
                 data-idle-workspace-remove={row.id}
                 onClick={() => remove(row.id)}

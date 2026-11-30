@@ -61,7 +61,7 @@ async function main() {
       const layout = idleWorkspaceLayout(WORKSPACES, {});
       assert.deepEqual(layout.rows, []);
       assert.equal(layout.addable.length, WORKSPACES.length);
-      // Projects first, ungrouped, in rail order.
+      // Projects first, ungrouped, in the saved order.
       assert.deepEqual(
         layout.addable.slice(0, 3).map((choice) => [choice.id, choice.group]),
         [
@@ -70,7 +70,7 @@ async function main() {
           ["meadow", undefined],
         ],
       );
-      // Then each project's worktrees under it, in rail order, then the orphan.
+      // Then each project's worktrees under it, in the saved order, then the orphan.
       const worktreeIds = layout.addable.slice(3).map((choice) => choice.id);
       assert.deepEqual(worktreeIds.slice(0, 20), ["wt-orbit-1", ...Array.from({ length: 19 }, (_, i) => `wt-orbit-${i + 2}`)]);
       assert.deepEqual(worktreeIds.slice(20, 30), Array.from({ length: 10 }, (_, i) => `wt-harbor-${i + 1}`));

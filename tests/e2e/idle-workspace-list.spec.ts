@@ -126,6 +126,13 @@ const rowTitles = (block: Locator) => block.locator(".st-row__title").allTextCon
 const menu = (page: Page) => page.getByTestId("idle-workspace-menu");
 const trigger = (block: Locator, name: string) => block.getByRole("button", { name, exact: true });
 
+async function expectMenuInsideWindow(page: Page) {
+  const box = (await menu(page).boundingBox())!;
+  const height = await page.evaluate(() => window.innerHeight);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(height);
+}
+
 test("idle agents per workspace lists only workspaces with their own time", async () => {
   test.setTimeout(120_000);
   const before = { "ws-harbor": 0, [worktreeId("orbit", 3)]: 60, "ws-gone": 15 };
@@ -142,16 +149,14 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     await expect(block.getByText("Worktree of Orbit", { exact: true })).toBeVisible();
     await expect(trigger(block, "Harbor")).toHaveText(/Never/);
     await expect(trigger(block, "orbit-task-3")).toHaveText(/After 1 hour/);
-    await expect(block.getByText("No longer in Codara. Its stored time: after 15 min.")).toBeVisible();
+    await expect(block.getByText("No longer in Codara (id ws-gone). Its stored time: after 15 min.")).toBeVisible();
 
     // Thirty-three workspaces, three rows: the block is its rows and one button.
     const rowHeight = (await block.locator(".st-row").first().boundingBox())!.height;
     const blockHeight = (await block.boundingBox())!.height;
     expect(blockHeight).toBeLessThan(rowHeight * 3 + 60);
 
-    // The menu offers the other 31, scrolls inside itself, and opening it does
-    // not make the page longer.
-    const pageHeight = await content.evaluate((node) => node.scrollHeight);
+    // The menu offers the other 31 and scrolls inside itself, within the window.
     await block.getByRole("button", { name: "Add a workspace" }).click();
     await expect(menu(page)).toBeVisible();
     await expect(menu(page).getByRole("option")).toHaveCount(TOTAL - 2);
@@ -162,9 +167,28 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     for (const title of ["Worktrees of Orbit", "Worktrees of Harbor", "Worktrees of Meadow"]) {
       await expect(menu(page).getByText(title, { exact: true })).toBeVisible();
     }
-    expect(await menu(page).evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-    expect(await content.evaluate((node) => node.scrollHeight)).toBe(pageHeight);
+    expect(await menu(page).locator(".rv-menu__list").evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
     await expect(page.getByRole("textbox", { name: "Filter workspaces" })).toBeFocused();
+    await expectMenuInsideWindow(page);
+    // Up from the first row is the last: it scrolls into view, the filter stays.
+    await page.keyboard.press("ArrowUp");
+    const last = menu(page).getByRole("option").last();
+    await expect(last).toHaveClass(/is-active/);
+    await expect(last).toBeInViewport({ ratio: 0.9 });
+    await expect(page.getByRole("textbox", { name: "Filter workspaces" })).toBeInViewport({ ratio: 0.9 });
+    await page.keyboard.press("Escape");
+
+    // With the button lower on the page, where the menu opens downward with
+    // less room than its full height, it is still inside the window.
+    await content.evaluate((node) => {
+      const button = node.querySelector<HTMLElement>("[data-idle-workspace-add]")!;
+      node.scrollTop += button.getBoundingClientRect().bottom - (window.innerHeight - 320);
+    });
+    const addBottom = await block.getByRole("button", { name: "Add a workspace" }).evaluate((node) => window.innerHeight - node.getBoundingClientRect().bottom);
+    expect(Math.abs(addBottom - 320)).toBeLessThan(4);
+    await block.getByRole("button", { name: "Add a workspace" }).click();
+    await expect(menu(page)).toBeVisible();
+    await expectMenuInsideWindow(page);
 
     // Escape closes the menu, not Settings.
     await page.keyboard.press("Escape");
@@ -179,7 +203,8 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     await expect(menu(page)).toHaveCount(0);
     await expect(trigger(block, "meadow-task-5")).toBeFocused();
     await expect(trigger(block, "meadow-task-5")).toHaveAttribute("aria-expanded", "true");
-    // Still at Default: nothing stored yet.
+    // Still at Default: nothing stored yet, nor a moment later.
+    await page.waitForTimeout(500);
     expect(await storedTimes(fixture)).toEqual(before);
     await block.getByRole("option", { name: "Never", exact: true }).click();
     await expect.poll(() => storedTimes(fixture)).toEqual({ ...before, [worktreeId("meadow", 5)]: 0 });
@@ -244,11 +269,12 @@ test("idle agents per workspace lists only workspaces with their own time", asyn
     await expect(dialog).toBeVisible();
     await block.getByRole("button", { name: "Remove Orbit" }).click();
     await expect(trigger(block, "Orbit")).toHaveCount(0);
+    await page.waitForTimeout(500);
 
     // The gone workspace's time stayed through every change; it goes only
     // when removed.
     expect(await storedTimes(fixture)).toEqual({ "ws-gone": 15 });
-    await block.getByRole("button", { name: "Remove the time of a removed workspace" }).click();
+    await block.getByRole("button", { name: "Remove the time of removed workspace ws-gone" }).click();
     await expect.poll(() => storedTimes(fixture)).toEqual({});
 
     // Nothing set: the explanation and the button, no rows.
