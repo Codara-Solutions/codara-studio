@@ -170,7 +170,7 @@ export function WorkspaceIdleTimes({
   if (workspaces === null) return null;
   const { rows, addable, groups } = idleWorkspaceLayout(workspaces, exceptions, added);
   return (
-    <div data-setting="agent-hibernation-workspaces">
+    <div className="st-sub-rows" data-setting="agent-hibernation-workspaces">
       {rows.map((row) =>
         row.name === null ? (
           <SettingRow
