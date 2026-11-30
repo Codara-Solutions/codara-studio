@@ -215,15 +215,15 @@ export function formatPushNotification(
 
 const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
 
-// The page that shows what a push alert is about: the commits of one
-// branch's range (the one commit when the branch is new), or the
-// repository's activity when several branches moved. Null when a commit id
-// is not one, so a malformed event never builds a link.
 // The repository's activity page: every push, for a row that folds several.
 export function repoActivityLink(repo: RepoRef): string {
   return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/activity`;
 }
 
+// The page that shows what a push alert is about: the commits of one
+// branch's range (the one commit when the branch is new), or the
+// repository's activity when several branches moved. Null when a commit id
+// is not one, so a malformed event never builds a link.
 export function pushLink(
   repo: RepoRef,
   ranges: ReadonlyArray<{ before: string; head: string }>,

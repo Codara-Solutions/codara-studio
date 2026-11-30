@@ -207,6 +207,13 @@ export default function NotificationCenter({
   const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null);
   const linkMenuRef = useRef(linkMenu);
   linkMenuRef.current = linkMenu;
+  // A newer event for the same source replaced the row: its menu would open
+  // the old page and read a row that is gone, so it closes instead.
+  useEffect(() => {
+    if (!linkMenu || center.entries.some((e) => e.id === linkMenu.entryId)) return;
+    setLinkMenu(null);
+    listRef.current?.focus({ preventScroll: true });
+  }, [linkMenu, center.entries]);
   const [now, setNow] = useState(() => Date.now());
   // Inline answers sent while the panel is open, by entry id. Cleared on
   // close; the epoch drops a reply that lands after the panel closed.

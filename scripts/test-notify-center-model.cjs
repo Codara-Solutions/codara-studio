@@ -330,6 +330,17 @@ test("a row folding pushes with different links opens the page for all of them",
   assert.equal(list.length, 1);
   assert.equal(list[0].count, 3);
   assert.equal(list[0].url, activity);
+  // A later push without a page of its own still folds into the whole range.
+  M.insertEntry(list, push({ foldUrl: activity, createdAt: iso(NOW + MIN) }), { read: false }, NOW + MIN);
+  assert.equal(list[0].url, activity);
+  // Coalescing an old history of pushes with different pages does the same.
+  const old = M.sanitizeEntries([
+    row({ ...push({ url: same, foldUrl: activity }), id: "o1", createdAt: iso(NOW - 40 * MIN) }),
+    row({ ...push({ url: "https://github.com/acme/api/commit/eeeeeee", foldUrl: activity }), id: "o2", createdAt: iso(NOW - 30 * MIN) }),
+  ]);
+  assert.equal(M.coalesceEntries(old), true);
+  assert.equal(old.length, 1);
+  assert.equal(old[0].url, activity);
 });
 
 test("coalescing an old history folds a chatty bot into one row", () => {

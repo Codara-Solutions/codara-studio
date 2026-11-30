@@ -385,6 +385,30 @@ test("a notification with a link opens it like a terminal link", async () => {
       expect((await recorded(app)).system).toHaveLength(3);
       expect((await recorded(app)).clipboard).toEqual([ci]);
     });
+
+    await test.step("a newer push folds in under the open menu: the row opens the activity page", async () => {
+      await openPanel(page);
+      await pressRow(row(page, "push-1"));
+      await expect(menu(page)).toContainText("/compare/1111111...2222222");
+      await request("app.notify", {
+        kind: "git.teammate-push",
+        sourceKey: "github-push:acme/orbit-web",
+        title: "release-bot pushed to orbit-web",
+        body: "1 commit to docs · Fix a typo",
+        workspaceId: "ws-web",
+        panel: "git",
+        url: `${origin}/acme/orbit-web/compare/2222222...3333333`,
+        foldUrl: `${origin}/acme/orbit-web/activity`,
+      });
+      await expect(row(page, "push-1")).toHaveCount(0);
+      // The menu offered the replaced row's page, so it closes; focus stays in
+      // the panel.
+      await expect(menu(page)).toHaveCount(0);
+      await expect(page.locator(".nc-list")).toBeFocused();
+      await pressRow(panel(page).locator('.nc-row[data-link="true"]', { hasText: "release-bot pushed" }));
+      await expect(menu(page)).toContainText(`${origin}/acme/orbit-web/activity`);
+      await page.keyboard.press("Escape");
+    });
   } finally {
     await app.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
