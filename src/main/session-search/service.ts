@@ -306,6 +306,7 @@ function control(message: { type: "pace"; pace: IndexPace } | { type: "pause"; p
 
 async function ensureOpen(): Promise<void> {
   if (deletingIndex) throw new Error("The session index is being deleted.");
+  if (quitting) throw new Error("Codara is quitting.");
   if (!opened) {
     const attempt = call<IndexStats>({
       type: "open",
@@ -673,6 +674,8 @@ export async function stopSessionSearch(): Promise<void> {
     };
     await Promise.race([apply().catch(() => undefined), new Promise<void>((done) => setTimeout(done, 1_000).unref())]);
   }
+  // A drop step that ran out of time must not open the index again.
+  quitting = true;
   await stopWorker();
 }
 
@@ -829,7 +832,7 @@ export async function revealSessionTranscript(key: unknown): Promise<boolean> {
 }
 
 export async function rebuildSessionIndex(): Promise<SessionSearchStatus> {
-  if (!preferences().enabled) return sessionSearchStatus();
+  if (!preferences().enabled || deletingIndex) return sessionSearchStatus();
   await stopPass();
   // Everything but the kept copies, which no transcript can give back.
   // Anything that needs the index meanwhile waits for the new file.
@@ -921,6 +924,8 @@ async function applyDropsNow(): Promise<void> {
 
 /** Set while Delete index runs, so nothing opens (and so creates) the file again. */
 let deletingIndex = false;
+/** Set once quitting has applied what it could; nothing opens the index after it. */
+let quitting = false;
 
 /**
  * Stops the running pass, does `between`, and starts it again at the pace it
