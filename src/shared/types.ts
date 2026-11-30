@@ -1234,7 +1234,7 @@ export type PiSubscriptionAuthEvent =
 // extend this interface — additive only, every key has a default.
 export type ThemeMode = "dark" | "light";
 
-// Curated set: four dark workbench palettes plus four light ones. Dark first,
+// Curated set: five dark workbench palettes plus four light ones. Dark first,
 // then light, so the settings picker reads as two clean groups. Every id maps
 // to a `:root[data-theme="…"]` block in styles.css and a swatch in
 // SettingsDialog's APP_THEME_META.
@@ -1243,6 +1243,7 @@ export type ThemePref =
   | "catppuccin-mocha"
   | "dracula"
   | "one-dark"
+  | "graphite"
   | "codara-daylight"
   | "github-light"
   | "rose-pine-dawn"
@@ -1253,6 +1254,7 @@ export const APP_THEME_IDS: readonly ThemePref[] = [
   "catppuccin-mocha",
   "dracula",
   "one-dark",
+  "graphite",
   "codara-daylight",
   "github-light",
   "rose-pine-dawn",
@@ -1264,6 +1266,7 @@ export const APP_THEME_MODE: Readonly<Record<ThemePref, ThemeMode>> = {
   "catppuccin-mocha": "dark",
   dracula: "dark",
   "one-dark": "dark",
+  graphite: "dark",
   "codara-daylight": "light",
   "github-light": "light",
   "rose-pine-dawn": "light",

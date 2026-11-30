@@ -8,7 +8,7 @@
   display: flex;
   gap: 2px;
   padding: 0 8px;
-  border-bottom: 1px solid var(--rule-soft);
+  border-bottom: 1px solid transparent;
   overflow-x: auto;
   scrollbar-width: none;
 }

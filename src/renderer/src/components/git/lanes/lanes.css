@@ -3,8 +3,35 @@
   padding-bottom: 8px;
 }
 
+/* Each lane is one soft card (DESIGN.md, "Soft depth, edge to edge"). The
+   card is painted 4px in from the panel's edges behind the lane, so the
+   lane's text keeps today's width and position; the old 1px line under a
+   lane stays as a transparent seam between two cards. Hover and press tint
+   the card, not a full-width band. */
 .lane {
-  border-bottom: 1px solid var(--rule-soft);
+  position: relative;
+  isolation: isolate;
+  border-bottom: 1px solid transparent;
+}
+
+.lane::before {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  z-index: -1;
+  border-radius: var(--radius-surface);
+  background: var(--group-surface);
+  box-shadow: var(--group-shadow);
+  pointer-events: none;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.lane:has(> .lane-row:hover)::before {
+  background: color-mix(in oklab, var(--ink) 7%, var(--panel));
+}
+
+.lane:has(> .lane-row:active)::before {
+  background: color-mix(in oklab, var(--ink) 12%, var(--panel));
 }
 
 .lane.is-faded {
@@ -27,17 +54,10 @@
   transition: background var(--motion-fast) var(--ease-out);
 }
 
-.lane-row:hover {
-  background: var(--hover);
-}
-
-.lane-row:active {
-  background: var(--press);
-}
-
 .lane-row:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
+  border-radius: var(--radius-surface);
 }
 
 .lane-row.is-own {
@@ -350,7 +370,7 @@
 
 .lane-new {
   padding: 7px 8px;
-  border-bottom: 1px solid var(--rule-soft);
+  border-bottom: 1px solid transparent;
 }
 
 .lane-new .lane-action {
@@ -363,7 +383,7 @@
   flex-wrap: wrap;
   gap: 5px;
   padding: 5px 8px;
-  border-bottom: 1px solid var(--rule-soft);
+  border-bottom: 1px solid transparent;
 }
 
 .lane-dialog-scrim {

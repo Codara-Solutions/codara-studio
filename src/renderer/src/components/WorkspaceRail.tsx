@@ -1574,13 +1574,15 @@ function WorkspaceFolder({
         marginBottom: 8,
         padding: 4,
         borderRadius: "var(--radius-surface, 10px)",
+        // A folder is one soft surface, not an outlined box (DESIGN.md, "Soft
+        // depth, edge to edge"); the border keeps its 1px for the landing edge.
         border: landing
           ? `1px solid color-mix(in oklab, ${accent} 54%, var(--rule))`
-          : "1px solid color-mix(in oklab, var(--rule) 72%, transparent)",
+          : "1px solid transparent",
         background: landing
           ? `color-mix(in oklab, ${accent} 12%, var(--panel))`
-          : "var(--panel-raised, var(--panel))",
-        boxShadow: landing ? `0 0 18px color-mix(in oklab, ${accent} 18%, transparent)` : "var(--lift-hi)",
+          : "var(--group-surface)",
+        boxShadow: landing ? `0 0 18px color-mix(in oklab, ${accent} 18%, transparent)` : "var(--group-shadow)",
         opacity: dragging ? 0.46 : 1,
         // Compositor-only slide while a top-level reorder is previewing.
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),

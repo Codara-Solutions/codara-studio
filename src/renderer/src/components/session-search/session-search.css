@@ -106,7 +106,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-dialog);
   color: var(--ink);
 }
 
@@ -336,7 +336,9 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-right: 1px solid var(--rule-soft);
+  /* The list is a step of surface beside the conversation, not a line. */
+  border-right: 1px solid transparent;
+  background: color-mix(in oklab, var(--ink) 3%, transparent);
 }
 
 .sp-controls {
