@@ -305,6 +305,7 @@ function control(message: { type: "pace"; pace: IndexPace } | { type: "pause"; p
 }
 
 async function ensureOpen(): Promise<void> {
+  if (deletingIndex) throw new Error("The session index is being deleted.");
   if (!opened) {
     const attempt = call<IndexStats>({
       type: "open",
@@ -515,6 +516,11 @@ function watchPause(): void {
 }
 
 function runPass(pace: IndexPace): Promise<void> {
+  if (pass?.stopped) {
+    // A pass that is stopping does no more work; the one asked for follows it.
+    passWanted = true;
+    return pass.promise;
+  }
   if (pass) {
     if (pace === "interactive" && pass.pace !== "interactive") {
       pass.pace = "interactive";
@@ -535,7 +541,10 @@ function runPass(pace: IndexPace): Promise<void> {
       // A delete the index missed is applied before a pass can keep it.
       await flushDrops();
       const roots = await resolveSessionRoots();
-      if (current.stopped) return;
+      if (current.stopped) {
+        setStatus({ phase: "idle", pausedReason: null });
+        return;
+      }
       // Read when the pass starts: a session turned into a kept copy is never
       // decided on by a setting that changed under it.
       await call({ type: "sync", roots, agents: prefs.agents, pace: current.pace, keepRemoved: preferences().keepRemoved });
@@ -611,6 +620,10 @@ function onPreferencesChanged(previous: SessionSearchPreferences, next: SessionS
     scheduleTick(FIRST_BUILD_DELAY_MS);
     return;
   }
+  if (!previous.keepRemoved && next.keepRemoved && pendingDrops.size > 0) {
+    // Deletes from while keeping was off land before any pass can keep them.
+    void applyDropsNow();
+  }
   if (previous.keepRemoved && !next.keepRemoved && pass) {
     // A pass that started with keeping on must not keep anything more.
     void restartPass();
@@ -652,12 +665,13 @@ export async function stopSessionSearch(): Promise<void> {
   // Drops still waiting are applied before quitting, briefly: a deleted
   // session must not come back as a kept copy at the next launch.
   if (pendingDrops.size > 0 && (await indexFileExists())) {
-    await stopPass();
+    // Bounded as a whole, the stop included: quitting never waits on a pass.
     const apply = async () => {
+      await stopPass();
       await ensureOpen();
       await flushDrops();
     };
-    await Promise.race([apply().catch(() => undefined), new Promise<void>((done) => setTimeout(done, 2_000).unref())]);
+    await Promise.race([apply().catch(() => undefined), new Promise<void>((done) => setTimeout(done, 1_000).unref())]);
   }
   await stopWorker();
 }
@@ -882,12 +896,20 @@ async function dropDeletedSession(agent: string, sessionId: string): Promise<voi
   pendingDrops.add(key);
   // With keeping off nothing changes: a pass drops a session whose transcript
   // is gone, and the next one applies the drop before it reads anything.
-  if (!preferences().keepRemoved || !(await indexFileExists())) return;
-  // A pass reading that session would write it again with the row ids it
-  // already holds, so it stops first and starts over at the same pace.
+  if (!preferences().keepRemoved) return;
+  await applyDropsNow();
+}
+
+/**
+ * Stops a pass that could keep a session deleted meanwhile, drops what is
+ * waiting, and starts the pass again: a pass reading that session would
+ * write it back with the row ids it already holds.
+ */
+async function applyDropsNow(): Promise<void> {
+  if (deletingIndex || !(await indexFileExists())) return;
   await restartPass(async () => {
     // Delete index may have removed the file meanwhile; nothing to drop then.
-    if (!(await indexFileExists())) {
+    if (deletingIndex || !(await indexFileExists())) {
       pendingDrops.clear();
       return;
     }
@@ -896,6 +918,9 @@ async function dropDeletedSession(agent: string, sessionId: string): Promise<voi
     applyStats(await call<IndexStats>({ type: "stats" }));
   }).catch(() => undefined);
 }
+
+/** Set while Delete index runs, so nothing opens (and so creates) the file again. */
+let deletingIndex = false;
 
 /**
  * Stops the running pass, does `between`, and starts it again at the pace it
@@ -907,7 +932,7 @@ async function restartPass(between: () => Promise<void> = async () => undefined)
   try {
     await between();
   } finally {
-    if (pace && preferences().enabled) void runPass(pace);
+    if (pace && preferences().enabled && !deletingIndex) void runPass(pace);
   }
 }
 
@@ -955,8 +980,18 @@ async function setPreferences(next: SessionSearchPreferences): Promise<void> {
 
 /** Deletes the index and turns search off, so nothing rebuilds it. */
 export async function deleteSessionIndex(): Promise<SessionSearchStatus> {
+  deletingIndex = true;
+  try {
+    return await deleteIndexNow();
+  } finally {
+    deletingIndex = false;
+  }
+}
+
+async function deleteIndexNow(): Promise<SessionSearchStatus> {
   await stopPass();
   await stopWorker();
+  pendingDrops.clear();
   await removeIndexFiles();
   lastPassAt = 0;
   statsLoaded = false;
