@@ -153,6 +153,7 @@ function LaneRow({
   defaultOpen,
   faded = false,
   collision,
+  head,
   children,
 }: {
   lane: SourceLane;
@@ -161,6 +162,8 @@ function LaneRow({
   defaultOpen: boolean;
   faded?: boolean;
   collision?: string;
+  /** Shown with the row on the lanes surface while the lane is open. */
+  head?: React.ReactNode;
   children: React.ReactNode;
 }): React.ReactElement {
   const open = useRailFold(foldKey, defaultOpen);
@@ -174,44 +177,50 @@ function LaneRow({
   }, [open]);
   return (
     <div ref={rootRef} className={faded ? "lane is-faded" : "lane"} data-testid="source-lane" data-lane-branch={name} data-own={lane.own || undefined}>
-      <button
-        type="button"
-        className={lane.own ? "lane-row is-own" : "lane-row"}
-        aria-expanded={open}
-        title={lane.own ? `${name}, this checkout` : name}
-        onClick={() => setRailFold(foldKey, !open)}
-      >
-        <span className="lane-line">
-          <span className="lane-chevron">
-            <Chevron open={open} />
-          </span>
-          <span className="lane-branch">{name}</span>
-          {entry?.watching ? (
-            <PullRequestMark entry={entry} hideMerged />
-          ) : (
-            <span className="lane-tag">{lane.own ? "this checkout" : "no PR"}</span>
-          )}
-        </span>
-        <span className="lane-line lane-line-2">
-          <span className="lane-agent">
-            <WorktreeAgentLine
-              agents={lane.agents}
-              merged={lane.merged}
-              pullRequest={lane.pullRequest?.number ?? null}
-              baseBranch={lane.changes?.base ?? undefined}
-              active={false}
-            />
-          </span>
-          {hasLaneSize(lane.changes) ? (
-            <span aria-hidden="true" className="lane-stat lane-size-spacer">
-              <LaneSizeFace changes={lane.changes} />
+      {/* The part of the lane that sits on the lanes surface (lanes.css). */}
+      <div className="lane-head">
+        <button
+          type="button"
+          className={lane.own ? "lane-row is-own edge-mark" : "lane-row"}
+          // Nothing of this lane follows the row on the lanes surface.
+          data-ends={!collision && !(open && (lane.own ? head : children)) ? "" : undefined}
+          aria-expanded={open}
+          title={lane.own ? `${name}, this checkout` : name}
+          onClick={() => setRailFold(foldKey, !open)}
+        >
+          <span className="lane-line">
+            <span className="lane-chevron">
+              <Chevron open={open} />
             </span>
-          ) : null}
-        </span>
-      </button>
-      {/* Over its spacer, outside the row's button: a control inside a button is not reachable. */}
-      {hasLaneSize(lane.changes) ? <LaneSize changes={lane.changes} /> : null}
-      {collision ? <div className="lane-collision" data-testid="source-lane-collision">{collision}</div> : null}
+            <span className="lane-branch">{name}</span>
+            {entry?.watching ? (
+              <PullRequestMark entry={entry} hideMerged />
+            ) : (
+              <span className="lane-tag">{lane.own ? "this checkout" : "no PR"}</span>
+            )}
+          </span>
+          <span className="lane-line lane-line-2">
+            <span className="lane-agent">
+              <WorktreeAgentLine
+                agents={lane.agents}
+                merged={lane.merged}
+                pullRequest={lane.pullRequest?.number ?? null}
+                baseBranch={lane.changes?.base ?? undefined}
+                active={false}
+              />
+            </span>
+            {hasLaneSize(lane.changes) ? (
+              <span aria-hidden="true" className="lane-stat lane-size-spacer">
+                <LaneSizeFace changes={lane.changes} />
+              </span>
+            ) : null}
+          </span>
+        </button>
+        {/* Over its spacer, outside the row's button: a control inside a button is not reachable. */}
+        {hasLaneSize(lane.changes) ? <LaneSize changes={lane.changes} /> : null}
+        {collision ? <div className="lane-collision" data-testid="source-lane-collision">{collision}</div> : null}
+        {open && head}
+      </div>
       {open && children}
     </div>
   );
@@ -316,12 +325,20 @@ export default function SourceLanesList({
         </LaneRow>
       ))}
       {lanes.own && (
-        <LaneRow lane={lanes.own} entry={entryOf(lanes.own)} foldKey={`lane-own:${projectKey}`} defaultOpen collision={collisions[lanes.own.path]}>
-          {(lanes.own.changes?.fileCount ?? 0) > 0 && lanes.own.workspaceId ? (
-            <div className="lane-own-actions">
-              <LaneReviewButton lane={lanes.own} />
-            </div>
-          ) : null}
+        <LaneRow
+          lane={lanes.own}
+          entry={entryOf(lanes.own)}
+          foldKey={`lane-own:${projectKey}`}
+          defaultOpen
+          collision={collisions[lanes.own.path]}
+          head={
+            (lanes.own.changes?.fileCount ?? 0) > 0 && lanes.own.workspaceId ? (
+              <div className="lane-own-actions">
+                <LaneReviewButton lane={lanes.own} />
+              </div>
+            ) : null
+          }
+        >
           {ownDetail}
         </LaneRow>
       )}

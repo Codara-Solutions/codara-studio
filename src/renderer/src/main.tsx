@@ -19,8 +19,6 @@ import "@fontsource/jetbrains-mono/700.css";
 import "@fontsource/jetbrains-mono/800.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
-// TEMPORARY (look pick): delete with the file once a variant is built.
-import "./look-variants.temp.css";
 
 registerPreviewRpcHandler();
 registerTerminalRpcHandler();

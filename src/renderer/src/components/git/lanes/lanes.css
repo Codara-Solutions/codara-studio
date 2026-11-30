@@ -3,50 +3,66 @@
   padding-bottom: 8px;
 }
 
-/* Each lane is one soft card (DESIGN.md, "Soft depth, edge to edge"). The
-   card is painted 4px in from the panel's edges behind the lane, so the
-   lane's text keeps today's width and position; the old 1px line under a
-   lane stays as a transparent seam between two cards. Hover and press tint
-   the card, not a full-width band, and every row inside sits 4px in too
-   (with 4px less padding), so no band or ring sticks out past the card. */
+/* All lanes are plain rows on ONE surface (DESIGN.md, "Soft depth, edge to
+   edge"), never a card per row. Each lane paints its own slice of that
+   surface 4px in from the panel's edges, so the text keeps today's place:
+   the first slice rounds the top, the last rounds the bottom, and the 1px
+   that used to be the line under a lane carries a hairline inside the
+   surface. The slice is the whole lane, except on this checkout's lane,
+   whose branch line, commit box and changes come after the surface: there
+   only the lane's head (row and Review button) is on it. Shadows are
+   clipped at the seams so only the surface's outside casts one. */
 .lane {
   position: relative;
   isolation: isolate;
   border-bottom: 1px solid transparent;
 }
 
-.lane::before {
+.lane-head {
+  position: relative;
+  isolation: isolate;
+}
+
+.lane-list > .lane {
+  --lane-top: 0px;
+  --lane-bottom: 0px;
+  --lane-seam: -1px;
+  --lane-hair: var(--group-hair);
+  --lane-clip-top: 0px;
+  --lane-clip-bottom: 0px;
+}
+
+.lane-list > .lane:not(.lane ~ .lane) {
+  --lane-top: var(--radius-surface);
+  --lane-clip-top: -8px;
+}
+
+.lane-list > .lane:not(:has(~ .lane)) {
+  --lane-bottom: var(--radius-surface);
+  --lane-seam: 0px;
+  --lane-hair: transparent;
+  --lane-clip-bottom: -8px;
+}
+
+.lane-list > .lane:not([data-own])::before,
+.lane-list > .lane[data-own] > .lane-head::before {
   content: "";
   position: absolute;
-  inset: 0 4px;
+  inset: 0 4px var(--lane-seam);
   z-index: -1;
-  border-radius: var(--radius-surface);
+  border-radius: var(--lane-top) var(--lane-top) var(--lane-bottom) var(--lane-bottom);
   background: var(--group-surface);
-  box-shadow: var(--group-shadow);
+  box-shadow: inset 0 -1px 0 var(--lane-hair), var(--group-shadow);
+  clip-path: inset(var(--lane-clip-top) -8px var(--lane-clip-bottom) -8px);
   pointer-events: none;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-
-/* The lane on this checkout: the accent edge runs down the card's own left
-   side. */
-.lane:has(> .lane-row.is-own)::before {
-  box-shadow: var(--group-shadow), inset 2px 0 0 var(--accent-edge);
-}
-
-/* The theme's own hover and press tints, laid over the card. */
-.lane:has(> .lane-row:hover)::before,
-.lane:has(.lane-size:hover)::before {
-  background: linear-gradient(var(--hover), var(--hover)), var(--group-surface);
-}
-
-.lane:has(> .lane-row:active)::before {
-  background: linear-gradient(var(--press), var(--press)), var(--group-surface);
 }
 
 .lane.is-faded {
   opacity: 0.72;
 }
 
+/* 6px in, and a chevron cell 2px narrower than the 10px it had, so the
+   branch keeps its place and the checkout's marker has room beside it. */
 .lane-row {
   appearance: none;
   display: flex;
@@ -54,8 +70,9 @@
   gap: 1px;
   width: calc(100% - 8px);
   margin: 0 4px;
-  padding: 5px 4px 6px;
+  padding: 5px 4px 6px 6px;
   border: 0;
+  border-radius: var(--lane-top, 0px) var(--lane-top, 0px) 0 0;
   background: transparent;
   color: var(--ink-dim);
   font-family: var(--font-sans);
@@ -64,12 +81,34 @@
   transition: background var(--motion-fast) var(--ease-out);
 }
 
+/* A row that ends the surface rounds its hover band with it. */
+.lane-row[data-ends] {
+  border-bottom-left-radius: var(--lane-bottom, 0px);
+  border-bottom-right-radius: var(--lane-bottom, 0px);
+}
+
+.lane-row:hover,
+.lane:has(.lane-size:hover) .lane-row {
+  background: var(--hover);
+}
+
+.lane-row:active {
+  background: var(--press);
+}
+
 .lane-row:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-  border-radius: var(--radius-surface);
 }
 
+/* This checkout's lane: a short bar beside its text (.edge-mark in
+   styles.css), inset from the surface's edge and the row's top and bottom,
+   so it never follows a rounded corner. */
+.lane-row.is-own {
+  position: relative;
+  --mark-left: 3px;
+  --mark-color: var(--accent);
+}
 
 .lane-line {
   display: flex;
@@ -87,11 +126,11 @@
 }
 
 .lane-line-2 {
-  padding-left: 15px;
+  padding-left: 13px;
 }
 
 .lane-chevron {
-  flex: 0 0 10px;
+  flex: 0 0 8px;
   display: inline-flex;
   justify-content: center;
   color: var(--muted);
@@ -132,10 +171,7 @@
 /* The size sits over a hidden copy of itself in the row (SourceLanesList.tsx):
    the copy keeps the agent line from running under it, and the real one stays
    outside the row's button so it can take focus. 21px is the row's top padding,
-   first line and gap. */
-.lane {
-  position: relative;
-}
+   first line and gap, from the top of .lane-head. */
 
 .lane-size-spacer {
   visibility: hidden;
@@ -385,7 +421,8 @@
   display: flex;
   flex-wrap: wrap;
   gap: 5px;
-  padding: 5px 8px;
+  margin: 0 4px;
+  padding: 5px 4px;
   border-bottom: 1px solid transparent;
 }
 

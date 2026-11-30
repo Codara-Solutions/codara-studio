@@ -1579,13 +1579,12 @@ function WorkspaceFolder({
         marginBottom: 8,
         padding: 4,
         borderRadius: "var(--radius-surface, 10px)",
-        // A folder is one soft surface, not an outlined box (DESIGN.md, "Soft
-        // depth, edge to edge"); the border keeps its 1px for the landing edge.
+        // A folder is one soft surface a step lighter than the rail, not an
+        // outlined box (DESIGN.md, "Soft depth, edge to edge"); the border
+        // keeps its 1px, transparent, for the landing edge.
         border: landing
           ? `1px solid color-mix(in oklab, ${accent} 54%, var(--rule))`
-          : "1px solid var(--group-edge)",
-        // The folder's own colour, for a surface tinted by it.
-        ["--folder-accent" as string]: accent,
+          : "1px solid transparent",
         background: landing
           ? `color-mix(in oklab, ${accent} 12%, var(--panel))`
           : "var(--group-surface)",

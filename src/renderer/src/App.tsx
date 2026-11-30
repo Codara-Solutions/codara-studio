@@ -7795,10 +7795,10 @@ function AwayDigestCard({
       }}
     >
       <div
-        className="spark-toast"
+        className="spark-toast edge-mark"
         role="status"
         style={{
-          ["--toast-status" as string]: "inset 3px 0 0 var(--accent)",
+          position: "relative",
           display: "flex",
           flexDirection: "column",
           gap: 10,

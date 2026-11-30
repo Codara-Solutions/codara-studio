@@ -369,7 +369,7 @@ function ToastCard({
 
   return (
     <div
-      className="spark-fade-in spark-toast"
+      className="spark-fade-in spark-toast edge-mark"
       // Only a genuine failure (danger) is an assertive "alert"; a needs-you /
       // success toast is the calmer "status" live region so a question doesn't
       // shout like an error to assistive tech.
@@ -411,13 +411,13 @@ function ToastCard({
         // drop), and an inline shadow here would replace it wholesale — which
         // is exactly why this card stayed on plain blur while every other
         // floating surface went glass. Only the TONE travels inline, as the
-        // status stripe layer the class composes into that stack.
+        // colour of the status bar (.edge-mark) beside the content.
         //
         // .spark-fade-in owns transform (the entrance translate), so the hover
         // lift is a shadow swap (data-lifted) rather than a transform, or it
         // would fight the running entrance animation. Older cards recede
         // (deck depth) via opacity below, for the same reason.
-        ["--toast-status" as string]: `inset 3px 0 0 ${toneVar}`,
+        ["--mark-color" as string]: toneVar,
         // Deck recede only after the entrance finishes (see `entered`), so the
         // fade-in's final opacity:1 keyframe never overrides it.
         opacity: !entered || depth === 0 ? 1 : depth === 1 ? 0.92 : 0.82,

@@ -11,8 +11,9 @@ import { delimiter, join } from "node:path";
 //      terminal's rows and columns never drop under what main showed, and
 //      Graphite can be picked in Settings, survives a restart and goes back.
 //   2. with LOOK_SHOTS=<dir> (and LOOK_SET=<name>, LOOK_THEME=<theme id>), the
-//      three screens and two close-ups the owner compares, plus every text
-//      whose contrast against its surface is under 4.5:1.
+//      screens, close-ups and states the owner compares, plus every text
+//      whose contrast against its surface is under 4.5:1. LOOK_QUICK=1 stops
+//      after the window and the two 2x close-ups.
 
 const WIDTH = 2000;
 const HEIGHT = 1126;
@@ -264,10 +265,6 @@ async function launch(fixture: Fixture, args: string[] = []): Promise<{ app: Ele
   }, { width: WIDTH, height: HEIGHT });
   await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([WIDTH, HEIGHT]);
   await expect(page.locator('[data-workspace-id="wt-billing"]')).toBeVisible({ timeout: 30_000 });
-  // TEMPORARY (look pick): LOOK_VARIANT=v1|v2|v3 switches the rail and Source
-  // Control variants in look-variants.temp.css. Goes with that file.
-  const variant = process.env.LOOK_VARIANT;
-  if (variant) await page.evaluate((v) => document.documentElement.setAttribute("data-look-variant", v), variant);
   return { app, page };
 }
 
@@ -437,9 +434,11 @@ async function lowContrast(page: Page, scope = "body") {
       for (const node of chain.reverse()) {
         const bg = rgba(getComputedStyle(node).backgroundColor);
         if (bg[3] > 0) color = over(bg, color);
-        // A lane's card is painted behind its content by a pseudo-element.
+        // The lanes and commit surfaces are painted behind their content by a
+        // pseudo-element.
         const card = getComputedStyle(node, "::before");
-        if (node.classList.contains("lane") && card.content !== "none" && card.display !== "none") {
+        const painted = ["lane", "lane-head", "scm-own-commit"].some((name) => node.classList.contains(name));
+        if (painted && card.content !== "none" && card.display !== "none") {
           const fill = rgba(card.backgroundColor);
           if (fill[3] > 0) color = over(fill, color);
         }
@@ -478,18 +477,62 @@ async function lowContrast(page: Page, scope = "body") {
   }, scope);
 }
 
-test("look pictures: three screens and two close-ups", async () => {
+type Clip = { x: number; y: number; width: number; height: number };
+
+// The box around the given elements, padded, in CSS pixels.
+async function around(page: Page, selectors: string[], pad = 8, fullWidth = false): Promise<Clip | null> {
+  return page.evaluate(
+    ({ selectors, pad, fullWidth }) => {
+      const rects = selectors
+        .map((selector) => document.querySelector<HTMLElement>(selector)?.getBoundingClientRect())
+        .filter((r): r is DOMRect => Boolean(r && r.height > 0));
+      if (rects.length === 0) return null;
+      const panel = document.querySelector<HTMLElement>('[data-responsive-panel="left"]')?.getBoundingClientRect();
+      const left = fullWidth && panel ? panel.left : Math.min(...rects.map((r) => r.left)) - pad;
+      const right = fullWidth && panel ? panel.right + 2 : Math.max(...rects.map((r) => r.right)) + pad;
+      const top = Math.min(...rects.map((r) => r.top)) - pad;
+      const bottom = Math.max(...rects.map((r) => r.bottom)) + pad;
+      return { x: Math.max(0, Math.floor(left)), y: Math.max(0, Math.floor(top)), width: Math.ceil(right - left), height: Math.ceil(bottom - top) };
+    },
+    { selectors, pad, fullWidth },
+  );
+}
+
+// Moves this checkout's lane among the lanes ("first" or "middle"), or back
+// where it was ("back"). Only for pictures: in the app the checkout's lane
+// comes after the others, so the marker is checked in every row position.
+async function moveOwnLane(page: Page, where: "first" | "middle" | "back") {
+  await page.evaluate((where) => {
+    const own = document.querySelector<HTMLElement>('[data-testid="source-lane"][data-own]');
+    const list = own?.parentElement;
+    if (!own || !list) return;
+    const w = window as unknown as { __ownNext?: Node | null };
+    if (!("__ownNext" in w)) w.__ownNext = own.nextSibling;
+    const others = Array.from(list.querySelectorAll<HTMLElement>(':scope > [data-testid="source-lane"]:not([data-own])'));
+    if (where === "first") list.insertBefore(own, others[0] ?? null);
+    else if (where === "middle") list.insertBefore(own, others[others.length - 1] ?? null);
+    else list.insertBefore(own, w.__ownNext ?? null);
+  }, where);
+  await page.waitForTimeout(200);
+}
+
+// The pictures the owner compares (DESIGN.md, "Soft depth, edge to edge"):
+// the window, Settings and the session picker at 1x; the rail and Source
+// Control at 2x; this checkout's lane as the last, a middle and the first row
+// of the lanes surface at 4x, and hover and press on a lane row and a rail
+// row; then Source Control showing a repository line and its picker. Each set
+// also writes every text under 4.5:1 to <set>-contrast.json.
+test("look pictures: screens, close-ups and states", async () => {
   const dir = process.env.LOOK_SHOTS;
   test.skip(!dir, "set LOOK_SHOTS=<dir> to render the pictures");
   test.skip(process.platform !== "linux", "rendered on the Linux virtual display");
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   const set = process.env.LOOK_SET ?? "new";
   await mkdir(dir!, { recursive: true });
   const fixture = await prepare(process.env.LOOK_THEME ?? "dracula");
   let app: ElectronApplication | null = null;
   try {
     let page: Page;
-    // Drawn at 2x so the close-ups are sharp; the full screens are saved at 1x.
     ({ app, page } = await launch(fixture, ["--force-device-scale-factor=2"]));
     const input = await terminalInput(page);
     await input.pressSequentially(`"${process.execPath}" "${fixture.claude}"`, { delay: 2 });
@@ -497,38 +540,122 @@ test("look pictures: three screens and two close-ups", async () => {
     await expect(page.locator('[data-workspace-id="wt-billing"]').getByTestId("worktree-agent-line")).toHaveAttribute("data-state", "working", {
       timeout: 20_000,
     });
+    // A window drawn in the background only advances a transition when it
+    // draws a frame, so a capture would show where it starts: the pictures
+    // show each hover and press as it settles. (Inline style tags are blocked
+    // by the app's content policy; the motion tokens are not.)
+    await page.evaluate(() => {
+      for (const token of ["--motion-fast", "--motion"]) document.documentElement.style.setProperty(token, "0s");
+    });
     await page.mouse.move(WIDTH / 2, 6);
     await page.waitForTimeout(1500);
-    const shot = (name: string, clip?: { x: number; y: number; width: number; height: number }) =>
-      page.screenshot({ path: join(dir!, `${set}-${name}.png`), ...(clip ? { clip, scale: "device" as const } : { scale: "css" as const }) });
+    const cdp = await page.context().newCDPSession(page);
+    // 4x: the window draws at 2x and the capture doubles it again. The test
+    // window is drawn in the background, where a hover or press changes the
+    // style but is not repainted until something else is: the capture pins
+    // each hovered or pressed fill, as the style computes it, for its frame.
+    const shot4 = async (name: string, clip: Clip | null) => {
+      if (!clip) return;
+      await page.evaluate(() => {
+        for (const el of Array.from(document.querySelectorAll<HTMLElement>(":hover, :active"))) {
+          const fill = getComputedStyle(el).backgroundColor;
+          if (fill !== "rgba(0, 0, 0, 0)") {
+            el.dataset.pinnedFill = el.style.backgroundColor;
+            el.style.backgroundColor = fill;
+          }
+        }
+      });
+      const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 2 } });
+      await writeFile(join(dir!, `${set}-${name}.png`), Buffer.from(data, "base64"));
+      await page.evaluate(() => {
+        for (const el of Array.from(document.querySelectorAll<HTMLElement>("[data-pinned-fill]"))) {
+          el.style.backgroundColor = el.dataset.pinnedFill ?? "";
+          delete el.dataset.pinnedFill;
+        }
+      });
+    };
+    const shot = async (name: string, clip?: Clip | null) => {
+      if (clip === null) return;
+      await page.screenshot({ path: join(dir!, `${set}-${name}.png`), ...(clip ? { clip, scale: "device" as const } : { scale: "css" as const }) });
+    };
 
     const report: Record<string, unknown> = { set, theme: (await rootTokens(page)).theme, rail: await railRows(page) };
     await shot("1-main");
     report.main = await lowContrast(page);
-    const scm = await page.evaluate(() => {
-      const left = document.querySelector<HTMLElement>('[data-responsive-panel="left"]');
-      const r = left?.getBoundingClientRect();
-      return { width: Math.round((r?.right ?? 270) + 10) };
+    const panelWidth = await page.evaluate(() => {
+      const r = document.querySelector<HTMLElement>('[data-responsive-panel="left"]')?.getBoundingClientRect();
+      return Math.min(Math.round((r?.right ?? 270) + 10), 420);
     });
-    await shot("crop-rail", { x: 0, y: 0, width: Math.min(scm.width, 420), height: 630 });
-    const scmBox = await page.evaluate(() => {
+    await shot("crop-rail", { x: 0, y: 0, width: panelWidth, height: 630 });
+    const scmTop = await page.evaluate(() => {
       const head = Array.from(document.querySelectorAll<HTMLElement>("button[aria-expanded]")).find((b) => /source cont/i.test(b.textContent ?? ""));
-      const top = head?.getBoundingClientRect().top ?? 600;
-      return { top: Math.max(0, Math.floor(top) - 4) };
+      return Math.max(0, Math.floor(head?.getBoundingClientRect().top ?? 600) - 4);
     });
-    await shot("crop-scm", { x: 0, y: scmBox.top, width: Math.min(scm.width, 420), height: HEIGHT - 24 - scmBox.top });
+    const scmClip = { x: 0, y: scmTop, width: panelWidth, height: HEIGHT - 24 - scmTop };
+    await shot("crop-scm", scmClip);
     if (process.env.LOOK_QUICK) {
       await writeFile(join(dir!, `${set}-contrast.json`), JSON.stringify(report, null, 1));
       return;
     }
-    await shot("crop-top-left", { x: 0, y: 0, width: 760, height: 80 });
-    await shot("crop-top-right", { x: WIDTH - 760, y: 0, width: 760, height: 80 });
 
-    const settings = await openAppearance(page);
+    // 4x: this checkout's lane as the last row of the lanes surface (where
+    // the old stripe bent around the corner), with the row above it.
+    const lanes = '[data-testid="source-lane"]';
+    const own = `${lanes}[data-own]`;
+    const ownRow = `${own} .lane-row`;
+    const lastOther = `${lanes}:not([data-own]):nth-last-child(1 of ${lanes}:not([data-own]))`;
+    const ownHead = `${own} :is(.lane-head, .lane-row)`;
+    const ownActions = `${own} .lane-own-actions`;
+    await shot4("x4-own-last", await around(page, [lastOther, ownHead, ownActions], 6, true));
+    await page.hover(ownRow);
+    await page.waitForTimeout(250);
+    await shot4("x4-own-hover", await around(page, [lastOther, ownHead, ownActions], 6, true));
+
+    // Hover and press on a lane row in the middle of the surface.
+    const middleRow = `${lanes}[data-lane-branch="fix/login-redirect"] .lane-row`;
+    const allLanes = [`${lanes}:not([data-own])`, ownHead, ownActions];
+    await page.hover(middleRow);
+    await page.waitForTimeout(250);
+    await shot4("x4-lane-hover", await around(page, [...allLanes, lastOther], 6, true));
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+    await shot4("x4-lane-press", await around(page, [...allLanes, lastOther], 6, true));
+    // Released off the row, so nothing unfolds.
+    await page.mouse.move(WIDTH / 2, 6);
+    await page.mouse.up();
+
+    // Folded, the checkout's lane is one row and the commit box goes to the
+    // top: then it can be shown as a middle and as the first row.
+    await page.locator(ownRow).click();
+    await page.mouse.move(WIDTH / 2, 6);
+    await page.waitForTimeout(400);
+    await shot("crop-scm-folded", scmClip);
+    await moveOwnLane(page, "middle");
+    await shot4("x4-own-middle", await around(page, [`${lanes}:not([data-own])`, ownHead], 6, true));
+    await moveOwnLane(page, "first");
+    await shot4("x4-own-first", await around(page, [`${lanes}:not([data-own])`, ownHead], 6, true));
+    await moveOwnLane(page, "back");
+    await page.locator(ownRow).click();
+    await page.mouse.move(WIDTH / 2, 6);
+    await page.waitForTimeout(400);
+
+    // Hover and press on a rail row inside a folder, beside the selected one.
+    const railRow = '[data-workspace-id="wt-login"]';
+    const folder = await around(page, ['[data-workspace-id="ws-orbit"]', '[data-workspace-id="wt-deps"]'], 10, false);
+    const railClip = folder ? { ...folder, x: 0, width: panelWidth } : null;
+    await page.hover(railRow);
+    await page.waitForTimeout(300);
+    await shot4("x4-rail-hover", railClip);
+    await page.mouse.down();
+    await page.waitForTimeout(150);
+    await shot4("x4-rail-press", railClip);
+    await page.mouse.move(WIDTH / 2, 6);
+    await page.mouse.up();
+
+    await openAppearance(page);
     await page.waitForTimeout(600);
     await shot("2-settings");
     report.settings = await lowContrast(page, ".settings-dialog-surface");
-    void settings;
     await closeSettings(page);
 
     await page.locator("body").click({ position: { x: WIDTH / 2, y: 2 } }).catch(() => undefined);
@@ -541,6 +668,30 @@ test("look pictures: three screens and two close-ups", async () => {
     await shot("3-picker");
     report.picker = await lowContrast(page, "[data-testid=session-picker]");
     await page.keyboard.press("Escape");
+
+    // The pane moves to another project: Source Control names the repository
+    // it shows in a line under its header, with a picker.
+    const shell = await terminalInput(page);
+    await shell.press("Control+C");
+    await shell.pressSequentially(`cd '${join(fixture.root, "projects", "harbor-api")}'`, { delay: 2 });
+    await shell.press("Enter");
+    const repoLine = page.getByTestId("scm-repo");
+    await expect(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(repoLine).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 }).catch(() => undefined);
+    report.repoLine = await repoLine.isVisible();
+    if (report.repoLine) {
+      await page.mouse.move(WIDTH / 2, 6);
+      await page.waitForTimeout(400);
+      await shot("crop-scm-repo", scmClip);
+      await repoLine.locator(".scm-repo-line").click();
+      await expect(page.getByRole("menu", { name: "Repositories" })).toBeVisible();
+      await page.waitForTimeout(300);
+      await shot("crop-scm-repo-menu", scmClip);
+      report.repoMenu = await lowContrast(page, "[data-testid=scm-repo]");
+      await page.keyboard.press("Escape");
+    }
     await writeFile(join(dir!, `${set}-contrast.json`), JSON.stringify(report, null, 1));
   } finally {
     await app?.close().catch(() => undefined);

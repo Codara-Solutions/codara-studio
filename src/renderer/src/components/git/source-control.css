@@ -191,7 +191,8 @@
   position: relative;
   flex: 0 0 auto;
   padding: 2px 8px 4px;
-  border-bottom: 1px solid var(--rule-soft);
+  /* A step of depth, not a line: the 1px stays, transparent. */
+  border-bottom: 1px solid transparent;
 }
 
 .scm-repo-line {
@@ -203,7 +204,7 @@
   height: 22px;
   padding: 0 6px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-dim);
   font-family: var(--font-sans);
@@ -270,7 +271,7 @@
   white-space: nowrap;
   padding: 1px 6px;
   border: 1px solid var(--rule-strong);
-  border-radius: 5px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-dim);
   font-family: var(--font-sans);
@@ -280,4 +281,25 @@
 
 .scm-repo-show:hover {
   background: var(--hover);
+}
+
+/* The checkout's branch line, message box and commit button: the second and
+   last surface of the panel (DESIGN.md, "Soft depth, edge to edge"). Drawn
+   4px in from the panel's edges like the lanes surface, and 5px down inside
+   the box's own top space, which parts it from the lanes above without
+   adding room. */
+.scm-own-commit {
+  position: relative;
+  isolation: isolate;
+}
+
+.scm-own-commit::before {
+  content: "";
+  position: absolute;
+  inset: 5px 4px 0;
+  z-index: -1;
+  border-radius: var(--radius-surface);
+  background: var(--group-surface);
+  box-shadow: var(--group-shadow);
+  pointer-events: none;
 }

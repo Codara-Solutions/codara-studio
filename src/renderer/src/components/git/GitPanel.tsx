@@ -762,36 +762,36 @@ export default function GitPanel({
                     actions={laneActions}
                     ownDetail={
                       <>
-                        {/* The branch line and the commit box read as one
-                            group (DESIGN.md, "Soft depth, edge to edge"). */}
+                        {/* The branch line and the commit box share one
+                            surface (DESIGN.md, "Soft depth, edge to edge"). */}
                         <div className="scm-own-commit">
-                        <BranchMenu
-                          cwd={cwd}
-                          onChanged={handleGitChanged}
-                          refreshKey={gitVersion}
-                          disabled={disabled}
-                          note={
-                            <GitSyncNote
-                              upstream={status.upstream}
-                              ahead={status.ahead}
-                              behind={status.behind}
-                              detached={status.detached}
-                            />
-                          }
-                          trailing={
-                            <GitSyncButtons
-                              busy={busy}
-                              upstream={status.upstream}
-                              ahead={status.ahead}
-                              behind={status.behind}
-                              onPush={handlePush}
-                              onPull={handlePull}
-                              onFetch={handleFetch}
-                            />
-                          }
-                        />
+                          <BranchMenu
+                            cwd={cwd}
+                            onChanged={handleGitChanged}
+                            refreshKey={gitVersion}
+                            disabled={disabled}
+                            note={
+                              <GitSyncNote
+                                upstream={status.upstream}
+                                ahead={status.ahead}
+                                behind={status.behind}
+                                detached={status.detached}
+                              />
+                            }
+                            trailing={
+                              <GitSyncButtons
+                                busy={busy}
+                                upstream={status.upstream}
+                                ahead={status.ahead}
+                                behind={status.behind}
+                                onPush={handlePush}
+                                onPull={handlePull}
+                                onFetch={handleFetch}
+                              />
+                            }
+                          />
 
-                        {commitInLane ? commitBox : null}
+                          {commitInLane ? commitBox : null}
                         </div>
 
                         {stagedCount > 0 && (

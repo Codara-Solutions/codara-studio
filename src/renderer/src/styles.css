@@ -171,24 +171,30 @@
      surface or a soft shadow, never by a line or by empty space. None of
      these take room: a surface is a fill, an edge is a transparent border
      that keeps its old 1px, a lift is a shadow.
-       --group-surface : the fill of a group (a rail folder, a lane), one
-                         step away from the panel it sits on. The step goes
-                         away from the ink (a softly sunk well on dark
-                         palettes, a paper card on light ones), so text in a
-                         group never reads fainter than it did on the panel.
-       --group-shadow  : the group's soft inner edge.
+       --group-surface : the fill of a group (a rail folder, the Source
+                         Control lanes, the commit box), one step LIGHTER
+                         than the panel it sits on: mixed toward the ink on
+                         dark palettes, toward white on light ones, never
+                         toward black. No outline.
+       --group-shadow  : the group's very soft drop.
+       --group-hair    : the hairline between two rows of one group.
+       --group-veil    : the same step on a see-through surface (the
+                         session picker's list on glass).
        --raise-shadow  : the soft drop under a raised chip (the active tab).
        --pane-focus-edge: the focused pane's outline, half-strength accent,
-                         no glow. */
-  --group-surface: color-mix(in oklab, var(--panel) 80%, #000);
-  --group-shadow: inset 0 1px 2px oklch(0 0 0 / 0.2);
-  /* A group's outline, where a look draws one; none by default. */
-  --group-edge: transparent;
-  /* The same step for a group on a see-through surface (the session
-     picker's list on glass): a veil that also goes away from the ink. */
-  --group-veil: oklch(0 0 0 / 0.14);
+                         no glow.
+       --mark-*        : the marker of the current row (the checkout's lane,
+                         a toast's status): a short straight bar with round
+                         ends, inset from the edge and from the top and
+                         bottom, so it never bends around a rounded corner. */
+  --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
+  --group-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
+  --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
+  --group-veil: color-mix(in oklab, var(--ink) 4%, transparent);
   --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
   --pane-focus-edge: color-mix(in oklch, var(--accent) 45%, transparent);
+  --mark-width: 3px;
+  --mark-inset: 7px;
 
   /* The active-tab top seam highlight — ink-based so it stays in-key on light
      paper (a white inset smudges on bright surfaces). Re-tinted under each
@@ -331,6 +337,28 @@
   --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
 }
 
+/* On a dark palette a group is a step lighter than the panel, so the
+   faintest grey tier would read fainter there than on the bare panel: inside
+   a group it takes a lighter value that clears 4.5:1. */
+:root:not([data-theme-mode="light"]) :is(.spark-workspace-folder, .lane, .scm-own-commit) {
+  --muted-2: color-mix(in oklab, var(--muted) 55%, var(--ink));
+}
+
+/* The current row's marker (--mark-*): a bar beside the content, never a
+   stripe along the edge, which on a rounded surface follows the corner and
+   reads as a fin. The host is positioned and sets --mark-color. */
+.edge-mark::after {
+  content: "";
+  position: absolute;
+  top: var(--mark-inset);
+  bottom: var(--mark-inset);
+  left: var(--mark-left, 3px);
+  width: var(--mark-width);
+  border-radius: 999px;
+  background: var(--mark-color, var(--accent));
+  pointer-events: none;
+}
+
 /* Deep group tones for bright paper: each keeps at least 3.5:1 against the
    light panels. The group label mixes in ink to reach 4.5:1 as text. */
 :root[data-theme-mode="light"] {
@@ -449,10 +477,10 @@
   --shadow-1: 0 8px 22px rgb(0 0 0 / 0.5);
   --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
 
-  /* The rails are near black, so a sunk well would not show: groups rise
-     one grey step instead, which the muted tiers above still clear. */
+  /* The rails are near black, where a drop barely shows: a group's step is a
+     little larger and a faint top highlight carries its edge. */
   --group-surface: color-mix(in oklab, var(--ink) 4.5%, var(--panel));
-  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04);
+  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.5);
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
@@ -2283,7 +2311,9 @@ a { color: inherit; }
   background: var(--panel-2);
   border: 1px solid var(--rule);
 }
-.automation-result.is-failed { box-shadow: inset 3px 0 0 var(--danger); }
+/* A bar beside the text (.edge-mark), not a stripe around the corner. */
+.automation-result { position: relative; }
+.automation-result.is-failed { --mark-color: var(--danger); --mark-inset: 12px; }
 .automation-result__headline {
   font-size: 12.5px;
   font-weight: 600;
@@ -4940,16 +4970,17 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
    no sheen and no fresnel edge, which read as a flat card sitting right beside
    the fully-glass "While you were away" digest. The stack lives here rather
    than inline on the card because the glass recipe IS a box-shadow stack: an
-   inline shadow carrying the status stripe would clobber it. The card passes
-   its tone in through --toast-status instead, so this owns the whole stack. */
+   inline shadow would clobber it. The status is a bar beside the content
+   (.edge-mark, its tone in --mark-color), not an inset stripe, which would
+   bend around the rounded corners. */
 .spark-toast {
-  --toast-status: inset 3px 0 0 var(--accent);
+  --mark-inset: 12px;
   border: 1px solid var(--rule);
   background: var(--notify-surface, var(--panel-2));
-  box-shadow: var(--toast-status), var(--shadow-1);
+  box-shadow: var(--shadow-1);
 }
 .spark-toast[data-lifted="true"] {
-  box-shadow: var(--toast-status), var(--shadow-2);
+  box-shadow: var(--shadow-2);
 }
 @media not (prefers-reduced-transparency: reduce) {
   html:not([data-glass="off"]) {
@@ -4996,7 +5027,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     backdrop-filter: var(--glass-lens) blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
     border-color: var(--glass-border);
     box-shadow:
-      var(--toast-status),
       var(--glass-edge-hi),
       var(--glass-edge-lo),
       var(--glass-bloom),
@@ -5004,7 +5034,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   }
   html:not([data-glass="off"]) .spark-toast[data-lifted="true"] {
     box-shadow:
-      var(--toast-status),
       var(--glass-edge-hi),
       var(--glass-edge-lo),
       var(--glass-bloom),
