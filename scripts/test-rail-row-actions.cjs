@@ -112,7 +112,7 @@ const handlers = Object.fromEntries([
 ].map((name) => [name, noop]));
 createRoot(document.getElementById("root")).render(
   <ThemeContext.Provider value={theme}>
-    <div style={{ width: 272, height: 600, display: "flex", flexDirection: "column" }}>
+    <div style={{ height: 600, display: "flex" }}>
       <WorkspaceRail {...props} {...handlers} />
     </div>
   </ThemeContext.Provider>,
@@ -191,9 +191,9 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto("file://" + path.join(directory, "index.html"));
-    await page.waitForSelector(more(ROWS.worktree.row), { timeout: 10_000 });
+    await page.waitForSelector(ROWS.worktree.row, { timeout: 10_000 });
     await rest(page);
-    const clip = { x: 0, y: 0, width: 272, height: 420 };
+    const clip = { x: 0, y: 0, width: 272, height: 470 };
     if (shots) {
       await readButtons(page);
       await page.screenshot({ path: path.join(shots, "rail-rest.png"), clip });
