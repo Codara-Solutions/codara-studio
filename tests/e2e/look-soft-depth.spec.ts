@@ -264,6 +264,10 @@ async function launch(fixture: Fixture, args: string[] = []): Promise<{ app: Ele
   }, { width: WIDTH, height: HEIGHT });
   await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([WIDTH, HEIGHT]);
   await expect(page.locator('[data-workspace-id="wt-billing"]')).toBeVisible({ timeout: 30_000 });
+  // TEMPORARY (look pick): LOOK_VARIANT=v1|v2|v3 switches the rail and Source
+  // Control variants in look-variants.temp.css. Goes with that file.
+  const variant = process.env.LOOK_VARIANT;
+  if (variant) await page.evaluate((v) => document.documentElement.setAttribute("data-look-variant", v), variant);
   return { app, page };
 }
 
@@ -435,7 +439,7 @@ async function lowContrast(page: Page, scope = "body") {
         if (bg[3] > 0) color = over(bg, color);
         // A lane's card is painted behind its content by a pseudo-element.
         const card = getComputedStyle(node, "::before");
-        if (node.classList.contains("lane") && card.content !== "none") {
+        if (node.classList.contains("lane") && card.content !== "none" && card.display !== "none") {
           const fill = rgba(card.backgroundColor);
           if (fill[3] > 0) color = over(fill, color);
         }
@@ -507,6 +511,16 @@ test("look pictures: three screens and two close-ups", async () => {
       return { width: Math.round((r?.right ?? 270) + 10) };
     });
     await shot("crop-rail", { x: 0, y: 0, width: Math.min(scm.width, 420), height: 630 });
+    const scmBox = await page.evaluate(() => {
+      const head = Array.from(document.querySelectorAll<HTMLElement>("button[aria-expanded]")).find((b) => /source cont/i.test(b.textContent ?? ""));
+      const top = head?.getBoundingClientRect().top ?? 600;
+      return { top: Math.max(0, Math.floor(top) - 4) };
+    });
+    await shot("crop-scm", { x: 0, y: scmBox.top, width: Math.min(scm.width, 420), height: HEIGHT - 24 - scmBox.top });
+    if (process.env.LOOK_QUICK) {
+      await writeFile(join(dir!, `${set}-contrast.json`), JSON.stringify(report, null, 1));
+      return;
+    }
     await shot("crop-top-left", { x: 0, y: 0, width: 760, height: 80 });
     await shot("crop-top-right", { x: WIDTH - 760, y: 0, width: 760, height: 80 });
 

@@ -1578,7 +1578,9 @@ function WorkspaceFolder({
         // depth, edge to edge"); the border keeps its 1px for the landing edge.
         border: landing
           ? `1px solid color-mix(in oklab, ${accent} 54%, var(--rule))`
-          : "1px solid transparent",
+          : "1px solid var(--group-edge)",
+        // The folder's own colour, for a surface tinted by it.
+        ["--folder-accent" as string]: accent,
         background: landing
           ? `color-mix(in oklab, ${accent} 12%, var(--panel))`
           : "var(--group-surface)",

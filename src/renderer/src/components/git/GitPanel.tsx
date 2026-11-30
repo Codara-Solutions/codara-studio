@@ -728,6 +728,9 @@ export default function GitPanel({
                     actions={laneActions}
                     ownDetail={
                       <>
+                        {/* The branch line and the commit box read as one
+                            group (DESIGN.md, "Soft depth, edge to edge"). */}
+                        <div className="scm-own-commit">
                         <BranchMenu
                           cwd={cwd}
                           onChanged={handleGitChanged}
@@ -755,6 +758,7 @@ export default function GitPanel({
                         />
 
                         {commitInLane ? commitBox : null}
+                        </div>
 
                         {stagedCount > 0 && (
                           <ChangeSection
