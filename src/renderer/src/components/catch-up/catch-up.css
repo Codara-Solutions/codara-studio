@@ -268,10 +268,15 @@
 }
 
 .catch-up__where {
-  margin: 10px 0 0;
+  margin: 0;
   color: var(--muted);
   font-size: 11px;
   line-height: 15px;
+}
+
+/* Space above the where line only when the row has more to show above it. */
+.catch-up__detail > * + .catch-up__where {
+  margin-top: 10px;
 }
 
 .catch-up__actions {
