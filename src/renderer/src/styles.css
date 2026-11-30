@@ -339,8 +339,10 @@
 
 /* On a dark palette a group is a step lighter than the panel, so the
    faintest grey tier would read fainter there than on the bare panel: inside
-   a group it takes a lighter value that clears 4.5:1. */
-:root:not([data-theme-mode="light"]) :is(.spark-workspace-folder, .lane, .scm-own-commit) {
+   a group it takes a lighter value that clears 4.5:1. Only the parts on a
+   surface: the checkout lane's details (Changes, History) sit on the panel. */
+:root:not([data-theme-mode="light"])
+  :is(.spark-workspace-folder, .lane:not([data-own]), .lane[data-own] > .lane-head, .scm-own-commit) {
   --muted-2: color-mix(in oklab, var(--muted) 55%, var(--ink));
 }
 
