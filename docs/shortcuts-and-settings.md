@@ -979,7 +979,10 @@ Explorer's file tree. For the agents of the workspace in view it lists:
 - **Needs you**: what they asked you that is still open. A question asked
   again is one row that says how many times and since when.
 - **Finished**: what they reported done since you last pressed **Got it**.
-- **Running**: one quiet line for each thing a report says still runs.
+- **Running**: one quiet line for each thing a report says still runs, and,
+  while an agent is mid-turn, one line with its own status note (else the task
+  you gave it) and how long it has worked. A prompt it raises mid-turn shows
+  under Needs you. These live lines change at most once a minute per agent.
 
 The header counts the questions you have not seen yet. Click a row to open
 that agent's pane. **Got it** marks what is on screen as read: finished items
@@ -988,7 +991,7 @@ them or you answer in that pane.
 
 It is read from each agent's own end-of-turn message (headings such as
 **Changed**, **Still running** and **Need from you**, or a `Still waiting:`
-line), with no model call. It changes only when a turn ends; while your
+line), with no model call. The reports change only when a turn ends; while your
 pointer or the keyboard is in it, what came after waits behind "N newer ·
 show". Claude Code and Codex panes take part. What it holds is kept in
 `catch-up.json` in Codara's folder, so it is still there after a restart.
