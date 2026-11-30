@@ -316,6 +316,22 @@ test("a folded row links to its latest event", () => {
   assert.equal(list[0].url, undefined);
 });
 
+test("a row folding pushes with different links opens the page for all of them", () => {
+  const list = [];
+  const activity = "https://github.com/acme/api/activity";
+  const sanitized = M.sanitizeEntries([row({ ...push({ foldUrl: activity }), id: "p0" }), row({ ...push({ foldUrl: "javascript:alert(1)" }), id: "p1" })]);
+  assert.equal(sanitized.find((e) => e.id === "p0").foldUrl, activity);
+  assert.equal(sanitized.find((e) => e.id === "p1").foldUrl, undefined);
+  const same = "https://github.com/acme/api/compare/aaaaaaa...bbbbbbb";
+  M.insertEntry(list, push({ url: same, foldUrl: activity, createdAt: iso(NOW - 9 * MIN) }), { read: false }, NOW - 9 * MIN);
+  M.insertEntry(list, push({ url: same, foldUrl: activity, createdAt: iso(NOW - 8 * MIN) }), { read: false }, NOW - 8 * MIN);
+  assert.equal(list[0].url, same, "the same push twice keeps its own page");
+  M.insertEntry(list, push({ url: "https://github.com/acme/api/compare/ccccccc...ddddddd", foldUrl: activity, createdAt: iso(NOW) }), { read: false }, NOW);
+  assert.equal(list.length, 1);
+  assert.equal(list[0].count, 3);
+  assert.equal(list[0].url, activity);
+});
+
 test("coalescing an old history folds a chatty bot into one row", () => {
   const raw = [];
   for (let i = 0; i < 43; i += 1) raw.push(row({ ...push({}), createdAt: iso(NOW - (43 - i) * 30 * MIN) }));

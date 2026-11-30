@@ -431,6 +431,7 @@ test("a published push carries the link to its range", async ({ mod }) => {
   await h.pass();
   assert.equal(h.published.length, 1);
   assert.equal(h.published[0].url, "https://github.com/o/n/compare/aaaaaaa...bbbbbbb");
+  assert.equal(h.published[0].foldUrl, "https://github.com/o/n/activity");
   mod.stopGitHubPushWatch();
 });
 

@@ -111,6 +111,9 @@ export function publish(input: PublishInput): void {
   const url = notificationLink(event.url);
   if (url) event.url = url;
   else delete event.url;
+  const foldUrl = notificationLink(event.foldUrl);
+  if (foldUrl) event.foldUrl = foldUrl;
+  else delete event.foldUrl;
   const watching = watchingTarget(input);
   const dnd = getPreferenceCached("notificationsDnd") === true;
   const muted = isEventMuted(event);

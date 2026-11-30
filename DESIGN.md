@@ -1275,6 +1275,9 @@ setting in codara studio is".
 - The producer sets `url` on the event when it knows the page; publish and
   the history load keep only http and https (`notificationLink`). A row
   without one goes to its pane, run or workspace as before.
+- A row that folds events with different links opens the event's `foldUrl`
+  (pushes: the repository's activity page), else its newest event's page.
+  In a stack each row opens its own.
 - A row with a link shows a 10px external-link mark beside its time and an
   Open link tool among its hover tools. Neither changes the row's height.
 - Opening the page reads the row and closes the panel; Copy link leaves

@@ -105,7 +105,9 @@ function questionRunId(entry: NotificationCenterEntry): string | null {
 
 function focusRow(list: HTMLElement | null, entryId: string): void {
   const row = list?.querySelector<HTMLElement>(`[data-entry-id="${CSS.escape(entryId)}"]`);
-  row?.focus({ preventScroll: true });
+  // A newer event for the same source replaces the row under an open menu:
+  // focus stays in the panel instead of dropping to the page.
+  (row ?? list)?.focus({ preventScroll: true });
 }
 
 export interface NotificationCenterProps {

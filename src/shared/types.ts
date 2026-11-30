@@ -2060,6 +2060,10 @@ export interface NotifyEvent {
   // the failing checks). The center opens it like a terminal link. Only an
   // http or https address is kept (notificationLink in notify-center.ts).
   url?: string;
+  // The page for several of them at once, used when this row folds in an
+  // earlier event with another link (two pushes to one repository: its
+  // activity page rather than only the newest push).
+  foldUrl?: string;
 }
 
 // A NotifyEvent as persisted in the notification center's ring buffer.

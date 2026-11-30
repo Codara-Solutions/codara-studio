@@ -219,13 +219,18 @@ const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
 // branch's range (the one commit when the branch is new), or the
 // repository's activity when several branches moved. Null when a commit id
 // is not one, so a malformed event never builds a link.
+// The repository's activity page: every push, for a row that folds several.
+export function repoActivityLink(repo: RepoRef): string {
+  return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/activity`;
+}
+
 export function pushLink(
   repo: RepoRef,
   ranges: ReadonlyArray<{ before: string; head: string }>,
 ): string | null {
   const base = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
   if (ranges.length === 0) return null;
-  if (ranges.length > 1) return `${base}/activity`;
+  if (ranges.length > 1) return repoActivityLink(repo);
   const [{ before, head }] = ranges;
   if (!COMMIT_ID.test(head)) return null;
   if (/^0*$/.test(before)) return `${base}/commit/${head}`;
@@ -770,6 +775,7 @@ async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string
   deps.rearm(sourceKey);
   deps.publish({
     ...(url ? { url } : {}),
+    foldUrl: repoActivityLink(repo),
     kind: "git.teammate-push",
     sourceKey,
     tone: "success",

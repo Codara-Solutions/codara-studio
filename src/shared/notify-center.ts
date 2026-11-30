@@ -79,7 +79,7 @@ export function notificationLink(value: unknown): string | null {
   return url.href;
 }
 
-export const workspaceMuteKey =(workspaceId: string): string => `workspace:${workspaceId}`;
+export const workspaceMuteKey = (workspaceId: string): string => `workspace:${workspaceId}`;
 export const sourceMuteKey = (sourceKey: string): string => `source:${sourceKey}`;
 export const agentMuteKey = (agentId: string): string => `agent:${agentId}`;
 export const jobMuteKey = (jobId: string): string => `job:${jobId}`;
