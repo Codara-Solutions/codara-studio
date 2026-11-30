@@ -66,6 +66,8 @@ const SUMMARY_MAX_BYTES = 512 * 1024;
 const CODEX_INDEX_MAX_BYTES = 8 * 1024 * 1024;
 /** Closest words a misspelled word may become, tried in turn until one finds sessions. */
 const CORRECTION_ATTEMPTS = 4;
+/** Neighbours looked at to find those attempts within the search's scope. */
+const CORRECTION_CANDIDATES = 12;
 /** Candidate sessions ranked before recency reorders them. */
 const CANDIDATE_SESSIONS = 300;
 // Session ids end up in a resume command typed into a shell, so only these
@@ -991,7 +993,7 @@ export class SessionIndex {
       // A word the index has never seen is most likely a typo: try the
       // closest real words before falling back to any word. A closer word
       // can be missing from this scope, so the next ones get a turn.
-      const fix = this.correctQuery(input.query);
+      const fix = this.correctQuery(input.query, filter, input.scopeKeys !== null);
       // Outside "every folder", which words exist elsewhere is not this caller's to learn.
       if (input.scopeKeys === null) unknownWords = fix.unknown;
       if (fix.unknown.length === 0) {
@@ -1048,7 +1050,19 @@ export class SessionIndex {
    * takes each word's n-th such neighbour, or its last. Unknown lists the
    * words with no neighbour.
    */
-  private correctQuery(query: string): { attempts: SessionSearchCorrection[]; unknown: string[] } {
+  private correctQuery(
+    query: string,
+    filter: { sql: string; params: SqlValue[] },
+    scoped: boolean,
+  ): { attempts: SessionSearchCorrection[]; unknown: string[] } {
+    // In a scoped search a replacement is only ever a word the searched
+    // sessions hold, so it never names a word from a folder left out.
+    const inScope = scoped
+      ? this.db.prepare(`
+          SELECT 1 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid JOIN sessions s ON s.id = m.session_row
+          WHERE messages_fts MATCH ? AND ${filter.sql} LIMIT 1
+        `)
+      : null;
     const terms = sessionQueryTerms(query);
     const unknown: string[] = [];
     const choices = terms.map((term, index) => {
@@ -1057,13 +1071,18 @@ export class SessionIndex {
       const match = index === terms.length - 1 ? `"${term}"*` : `"${term}"`;
       if (this.stmt("SELECT 1 FROM messages_fts WHERE messages_fts MATCH ? LIMIT 1").get(match)) return null;
       const neighbours = sessionTermNeighbours(foldSessionTerm(term));
-      const near = neighbours.length
+      const candidates = neighbours.length
         ? this.stmt(
-            `SELECT term FROM temp.messages_vocab WHERE term IN (SELECT value FROM json_each(?)) ORDER BY doc DESC, term LIMIT ${CORRECTION_ATTEMPTS}`,
+            `SELECT term FROM temp.messages_vocab WHERE term IN (SELECT value FROM json_each(?)) ORDER BY doc DESC, term LIMIT ${CORRECTION_CANDIDATES}`,
           )
             .all(JSON.stringify(neighbours))
             .map((row) => String(row.term))
         : [];
+      const near: string[] = [];
+      for (const word of candidates) {
+        if (near.length === CORRECTION_ATTEMPTS) break;
+        if (!inScope || inScope.get(`"${word}"`, ...filter.params)) near.push(word);
+      }
       if (near.length === 0) unknown.push(term);
       return near;
     });

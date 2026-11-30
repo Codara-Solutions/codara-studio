@@ -156,7 +156,7 @@ export default function SessionPicker({
   );
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
-  const [correctedQuery, setCorrectedQuery] = useState<string | null>(null);
+  const [correction, setCorrection] = useState<{ typed: string; query: string } | null>(null);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -200,7 +200,9 @@ export default function SessionPicker({
     [agentFilter, enabledAgents],
   );
   const agentsKey = activeAgents.join(",");
-  const terms = useMemo(() => sessionQueryTerms(query), [query]);
+  // Hits for corrected words highlight those words, not the typo.
+  const correctedQuery = correction?.typed === query ? correction.query : null;
+  const terms = useMemo(() => sessionQueryTerms(correctedQuery ?? query), [correctedQuery, query]);
   const searching = terms.length > 0;
   const answerKey = `${query}\n${effectiveScope}\n${agentsKey}\n${scopeCwd ?? ""}`;
   const selected = hits.find((hit) => hit.key === selectedKey) ?? null;
@@ -274,7 +276,7 @@ export default function SessionPicker({
         const found = result.hits.filter((hit) => !deletedRef.current.has(hit.key));
         setHits((current) => (offset === 0 ? found : [...current, ...found]));
         if (offset === 0) {
-          setCorrectedQuery(result.correction?.query ?? null);
+          setCorrection(result.correction ? { typed: query, query: result.correction.query } : null);
           const sameAnswer = hitsAnswerRef.current === answerKey;
           setSelectedKey((current) =>
             sameAnswer && (found.some((hit) => hit.key === current) || (offer !== null && current === null))
@@ -1246,7 +1248,7 @@ export default function SessionPicker({
         <SessionTranscriptDialog
           sessionKey={transcript.hit.key}
           sessionId={transcript.hit.sessionId}
-          query={query}
+          query={correctedQuery ?? query}
           notice={transcript.notice}
           onClose={() => {
             setTranscript(null);

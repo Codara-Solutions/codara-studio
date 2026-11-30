@@ -221,6 +221,7 @@ test("the rail's button opens the picker, which finds past agent sessions and re
     await search.fill("pelcian");
     await expect(correction).toHaveText("Showing results for pelican");
     await expect(rows).toHaveCount(2);
+    await expect(pelican.locator(".ss-hl").first()).toHaveText(/pelican/i);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "typo-correction.png") });
     await search.fill("pelican");
     await expect(rows).toHaveCount(2);
@@ -234,6 +235,8 @@ test("the rail's button opens the picker, which finds past agent sessions and re
     await expect(rows).toHaveCount(2);
     expect(await page.evaluate(() => window.localStorage.getItem("codara.sessions.agents"))).toBe('["codex","claude"]');
     await agents.getByRole("button", { name: "Codex" }).click();
+    // Claude alone lists one row: waiting for it keeps that answer from landing after the next step's clicks.
+    await expect(rows).toHaveCount(1);
     await agents.getByRole("button", { name: "Claude" }).click();
     await expect(rows).toHaveCount(2);
 

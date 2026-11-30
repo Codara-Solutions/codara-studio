@@ -327,7 +327,8 @@ export function foldSessionTerm(term: string): string {
 
 const CORRECTION_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
 const CYRILLIC_LETTERS = "абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ";
-const GREEK_LETTERS = "αβγδεζηθικλμνξοπρστυφχψω";
+// The index keeps Greek accents, so accented vowels are letters of their own.
+const GREEK_LETTERS = "αβγδεζηθικλμνξοπρστυφχψωάέήίόύώϊϋΐΰ";
 
 /**
  * Every word one edit away from `term`: a letter dropped, added, changed, or

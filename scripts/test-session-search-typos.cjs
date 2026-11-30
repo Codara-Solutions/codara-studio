@@ -99,6 +99,7 @@ async function main() {
       parser: writeSession(root, "e", [["Rewrite the config parser", "The parser is rewritten."]]),
       parsec: writeSession(root, "f", [["One parsec is far", "Indeed."]]),
       yogurt: writeSession(root, "g", [["Купи йогурт", "Куплю."]]),
+      logos: writeSession(root, "h", [["Ο λόγος", "Ναι."]]),
     };
     const index = await m.SessionIndex.open(path.join(work, "index", "sessions.sqlite"), "linux");
     try {
@@ -148,6 +149,12 @@ async function main() {
         assert.deepEqual(result.correction?.replaced, [{ from: "parsex", to: "parsec" }]);
       });
 
+      check("a replacement is never a word only sessions outside the scope hold", () => {
+        const result = search("staging parsex", { scopeKeys: [m.sessionCwdKey("/work/a", "linux")] });
+        assert.deepEqual(sessions(result), [ids.deployA]);
+        assert.equal(result.correction, null);
+      });
+
       check("a word with no close match keeps the correction of the others, matching any word", () => {
         const result = search("depoly qqxzvw");
         assert.deepEqual(sessions(result), deploySessions);
@@ -171,6 +178,9 @@ async function main() {
         assert.equal(m.foldSessionTerm("Йогурт"), "йогурт");
         assert.equal(m.foldSessionTerm("ΛΌΓΟΣ"), "λόγοσ");
         assert.ok(m.sessionTermNeighbours("йогрт").includes("йогурт"), "a missing Cyrillic letter is offered");
+        const greek = search("λογος");
+        assert.deepEqual(sessions(greek), [ids.logos]);
+        assert.deepEqual(greek.correction?.replaced, [{ from: "λογος", to: "λόγοσ" }]);
       });
 
       check("a search that already has results is never changed", () => {
