@@ -7,7 +7,7 @@
 // renderer adds the tab layouts it holds, the run list and the alerts the
 // user has not seen yet, and renders what buildAgentBoard returns.
 
-import { agentStepLine } from "./catch-up";
+import { agentStepLine } from "./agent-step";
 import { isBackendFailurePark, resolveOpenRunQuestion } from "./run-questions";
 import { WORKSPACE_COLORS } from "./workspace-colors";
 import type {
