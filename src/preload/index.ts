@@ -38,6 +38,7 @@ import type {
   GitSplitPlanResult,
 } from "@shared/git-split";
 import type { LaneChanges } from "@shared/source-lanes";
+import type { SourceRepoScan } from "@shared/source-repo";
 import type { LaneCollisions } from "@shared/lane-collisions";
 import type { BrowserFullScreenRequest, BrowserTabMemory } from "@shared/browser-tabs";
 import type { MoneyRate } from "@shared/money";
@@ -1040,6 +1041,10 @@ const api = {
     laneChanges: (cwds: string[]): Promise<Record<string, LaneChanges>> =>
       ipcRenderer.invoke("git:laneChanges", cwds),
     laneCollisions: (cwds: string[]): Promise<LaneCollisions> => ipcRenderer.invoke("git:laneCollisions", cwds),
+    // The repositories Source Control may show: the workspace's, the ones
+    // inside it, and the ones these pane folders are in.
+    sourceRepos: (workspaceCwd: string, paneCwds: string[]): Promise<SourceRepoScan> =>
+      ipcRenderer.invoke("git:sourceRepos", workspaceCwd, paneCwds),
 
     // Partial staging + conflict resolution
     applyPatch: (
@@ -1327,6 +1332,9 @@ const api = {
     // Panes whose shell is running a command (OSC 133/633 C without its D):
     // the current set once, then each change.
     shellBusyIds: (): Promise<string[]> => ipcRenderer.invoke("pty:shellBusyIds"),
+    // Where each pane works now (its agent's last hook, else its foreground
+    // process on Linux), null when main does not know.
+    workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
     onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
       const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
       ipcRenderer.on("pty:shell-busy", listener);

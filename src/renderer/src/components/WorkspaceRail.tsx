@@ -12,6 +12,7 @@ import type {
 import type { GitHubWorkQueueItem } from "@shared/github";
 import { WORKSPACE_COLORS } from "@shared/workspace-colors";
 import type { SharedGitStatus } from "../git/useSharedGitStatus";
+import type { SourceRepo } from "../git/useSourceRepo";
 import type { ChatStatusTone } from "./chat/timeline";
 import { statusToneColor, toneWantsAttention } from "./chat/timeline";
 import { PlusIcon, SparkIcon } from "./icons";
@@ -235,6 +236,8 @@ interface RailProps {
   // Shared git status (owned by App) — feeds the Source Control panel and
   // the explorer's changed-file decorations from one poll.
   git: SharedGitStatus;
+  /** The repository Source Control shows (App's useSourceRepo). */
+  sourceRepo: SourceRepo;
   onOpenDiffTab: (file: GitFileChange, options?: { pin?: boolean }) => void;
   onOpenCommitDiffTab: (path: string, hash: string, options?: { pin?: boolean }) => void;
   activeDiffTarget: { path: string; staged: boolean } | null;
@@ -1107,7 +1110,8 @@ function WorkspaceRail(props: RailProps) {
       case "graph":
         return (
           <GitPanel
-            cwd={props.activeWorkspace?.cwd ?? null}
+            cwd={props.sourceRepo.shown ?? props.activeWorkspace?.cwd ?? null}
+            sourceRepo={props.sourceRepo}
             workspace={props.activeWorkspace}
             collapsed={collapsed.graph}
             onToggleCollapse={() => onToggleSection("graph")}
@@ -1163,6 +1167,7 @@ function WorkspaceRail(props: RailProps) {
               onRenameFile={props.onRenameFile}
               onRunPlan={props.onRunPlan}
               gitStatus={props.git.status}
+              gitRoot={props.sourceRepo.shown ?? cwd}
               onOpenChanges={props.onOpenDiffForPath}
               collapsed={collapsed.explorer}
               onToggleCollapse={() => onToggleSection("explorer")}

@@ -42,6 +42,7 @@ import type { MachinesSnapshot } from "@shared/machines";
 import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
 import type { LaneChanges } from "@shared/source-lanes";
+import type { SourceRepoScan } from "@shared/source-repo";
 import type { WorkerActivity, WorkerFeedSnapshot } from "@shared/worker-feed";
 import { MUTE_KEY_PATTERN } from "@shared/notify-center";
 import type { UsageSummaryInput } from "@shared/usage-analytics";
@@ -188,6 +189,7 @@ import {
 import {
   noteTerminalWillDispose,
   noteTerminalUserInput,
+  paneWorkCwd,
   syncTerminalNotifyPanes,
   terminalAgentActivitySnapshot,
   terminalAgentStateSnapshot,
@@ -2282,6 +2284,17 @@ export function registerIpc(): void {
     return Object.fromEntries(entries);
   });
 
+  // The repositories Source Control may show for a workspace: file reads
+  // only, inside the workspace folder and upward from the panes' folders.
+  handle("git:sourceRepos", async (_e, workspaceCwd: unknown, paneCwds: unknown): Promise<SourceRepoScan> => {
+    if (typeof workspaceCwd !== "string" || !isAbsolute(workspaceCwd) || isRemotePath(workspaceCwd)) {
+      return { workspaceRepo: null, found: [], panes: {} };
+    }
+    const cwds = Array.isArray(paneCwds) ? paneCwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length <= 16_384) : [];
+    const { sourceRepoScan } = await import("./source-repos");
+    return sourceRepoScan(workspaceCwd, cwds);
+  });
+
   handle("git:laneChanges", async (_e, cwds: unknown): Promise<Record<string, LaneChanges>> => {
     if (!Array.isArray(cwds)) return {};
     const wanted = cwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0 && cwd.length <= 16_384);
@@ -3460,6 +3473,11 @@ export function registerIpc(): void {
     return pty.exists(args.id);
   });
   handle("pty:shellBusyIds", async () => pty.shellBusyIds());
+  handle("pty:workCwds", async (_e, ids: unknown): Promise<Record<string, string | null>> => {
+    if (!Array.isArray(ids)) return {};
+    const wanted = ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(0, 256);
+    return Object.fromEntries(wanted.map((id) => [id, paneWorkCwd(id)]));
+  });
   handle("pty:resourceSnapshot", async () => {
     return pty.resourceSnapshot();
   });

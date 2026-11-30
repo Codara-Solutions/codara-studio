@@ -1,0 +1,114 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { isRemotePath } from "@shared/remote";
+import { chooseSourceRepo, pickToRemember, type SourceRepoFacts, type SourceRepoScan, type SourceRepoView } from "@shared/source-repo";
+import type { Workspace } from "@shared/types";
+import { collectTerminalLeaves } from "../tabs/dock";
+import type { Tab } from "../tabs/types";
+
+// The repository Source Control shows for the active workspace (DESIGN.md,
+// "Source Control", "Parent folders and agents elsewhere"). Where panes work
+// comes from main (an agent's last hook, else the terminal's foreground
+// process) and else from the pane's own record (OSC 7, or where it started).
+
+// While the window is focused, where panes work is read again this often. A
+// read is a few file lookups in main, never git.
+const READ_EVERY_MS = 4_000;
+
+const pickKey = (workspaceId: string) => `codara.sourceRepo:${workspaceId}`;
+
+function readPick(workspaceId: string): string | null {
+  try {
+    return localStorage.getItem(pickKey(workspaceId));
+  } catch {
+    return null;
+  }
+}
+
+export interface SourceRepo extends SourceRepoView {
+  /** Show `path`, or go back to the default with null. Remembered per workspace. */
+  pick: (path: string | null) => void;
+}
+
+const EMPTY_SCAN: SourceRepoScan = { workspaceRepo: null, found: [], panes: {} };
+
+export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[], activeTabId: string | null): SourceRepo {
+  const local = workspace && !workspace.remote && !isRemotePath(workspace.cwd) ? workspace : null;
+  const leaves = useMemo(() => {
+    const out: { paneId: string; cwd: string | null; active: boolean }[] = [];
+    for (const tab of tabs) {
+      if (tab.kind !== "terminal") continue;
+      for (const leaf of collectTerminalLeaves(tab.root)) {
+        out.push({ paneId: leaf.paneId, cwd: leaf.cwd ?? null, active: tab.id === activeTabId && tab.activePaneId === leaf.paneId });
+      }
+    }
+    return out;
+  }, [tabs, activeTabId]);
+  const leavesKey = leaves.map((leaf) => `${leaf.paneId}=${leaf.cwd ?? ""}`).join("\n");
+
+  const [scan, setScan] = useState<{
+    cwd: string;
+    key: string;
+    scan: SourceRepoScan;
+    workCwds: Record<string, string | null>;
+  } | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  useEffect(() => setPicked(local ? readPick(local.id) : null), [local?.id]);
+
+  // A new pane or a pane that moved keeps the last answer on screen until the
+  // next one lands, so the panel never flips back to the workspace between.
+  useEffect(() => {
+    if (!local) return undefined;
+    let cancelled = false;
+    const ids = leaves.map((leaf) => leaf.paneId);
+    const read = async () => {
+      if (document.hidden) return;
+      const workCwds = ids.length > 0 ? await window.spark.pty.workCwds(ids).catch(() => ({}) as Record<string, string | null>) : {};
+      const cwds = leaves.map((leaf) => workCwds[leaf.paneId] ?? leaf.cwd).filter((cwd): cwd is string => Boolean(cwd));
+      const next = await window.spark.git.sourceRepos(local.cwd, cwds).catch(() => EMPTY_SCAN);
+      if (cancelled) return;
+      const key = JSON.stringify([local.cwd, next, workCwds]);
+      setScan((prev) => (prev?.key === key ? prev : { cwd: local.cwd, key, scan: next, workCwds }));
+    };
+    void read();
+    const timer = window.setInterval(() => {
+      if (document.hasFocus()) void read();
+    }, READ_EVERY_MS);
+    window.addEventListener("focus", read);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", read);
+    };
+    // `leaves` is read through its key: a new array with the same panes must not restart the reads.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [local?.cwd, leavesKey]);
+
+  const facts = useMemo((): Omit<SourceRepoFacts, "picked"> | null => {
+    if (!local || !scan || scan.cwd !== local.cwd) return null;
+    const panes = leaves.map((leaf) => ({ paneId: leaf.paneId, cwd: scan.workCwds[leaf.paneId] ?? leaf.cwd }));
+    return { workspaceCwd: local.cwd, scan: scan.scan, panes, activePaneId: leaves.find((leaf) => leaf.active)?.paneId ?? null };
+  }, [local, scan, leaves]);
+
+  const view = useMemo(
+    (): SourceRepoView =>
+      facts ? chooseSourceRepo({ ...facts, picked }) : { shown: workspace?.cwd ?? null, picked: false, choices: [], elsewhere: null },
+    [facts, picked, workspace?.cwd],
+  );
+
+  const pick = useCallback(
+    (path: string | null) => {
+      if (!local || !facts) return;
+      const next = pickToRemember(facts, path);
+      try {
+        if (next) localStorage.setItem(pickKey(local.id), next);
+        else localStorage.removeItem(pickKey(local.id));
+      } catch {
+        /* the pick still holds for this session */
+      }
+      setPicked(next);
+    },
+    [local, facts],
+  );
+
+  return useMemo(() => ({ ...view, pick }), [view, pick]);
+}

@@ -222,6 +222,9 @@ interface Props {
   // Shared git status (App-owned poll) — drives VS Code-style changed-file
   // decorations: colored filename + trailing status glyph on leaf rows.
   gitStatus?: GitStatus | null;
+  // The folder that status was read in, when not this tree's root: a
+  // repository inside a parent folder that Source Control shows.
+  gitRoot?: string;
   // "Open Changes" context-menu action for a git-changed file.
   onOpenChanges?: (absolutePath: string) => void;
   collapsed: boolean;
@@ -278,6 +281,7 @@ export default function FileTree({
   onRenameFile,
   onRunPlan,
   gitStatus,
+  gitRoot,
   onOpenChanges,
   collapsed,
   onToggleCollapse,
@@ -1134,13 +1138,13 @@ export default function FileTree({
   const statusByPath = React.useMemo(() => {
     if (!gitStatus?.isRepo) return null;
     const sep = cwd.includes("\\") ? "\\" : "/";
-    const base = cwd.replace(/[\\/]+$/, "");
+    const base = (gitRoot ?? cwd).replace(/[\\/]+$/, "");
     const toAbs = (rel: string) => base + sep + rel.replace(/\//g, sep);
     const m = new Map<string, GitFileStatus>();
     for (const f of gitStatus.staged) m.set(toAbs(f.path), f.status);
     for (const f of gitStatus.unstaged) m.set(toAbs(f.path), f.status);
     return m.size > 0 ? m : null;
-  }, [gitStatus, cwd]);
+  }, [gitStatus, gitRoot, cwd]);
 
   const copyToClipboard = useCallback((rawPaths: string[], mode: "copy" | "cut") => {
     // A selected folder already carries its subtree through the recursive
