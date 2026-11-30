@@ -38,7 +38,7 @@ export interface CatchUpSubject {
 export interface CatchUpSummary {
   reports: number;
   sessions: number;
-  /** When Got it was last pressed, else when the oldest report came. */
+  /** When Got it was last pressed, or when the oldest report came if that is earlier (or Got it never was). */
   since: number;
   /** Newest first, at most CATCH_UP_SUMMARY_LINES lines with `rest`. */
   subjects: CatchUpSubject[];
@@ -47,10 +47,16 @@ export interface CatchUpSummary {
 }
 
 // owner/repo#123, a GitHub pull or issue address, or a bare #123 (not part
-// of a path or a word: src/main/file#12 is no reference).
+// of a path or a word: src/main/file#12 is no reference; nor a colour or a
+// step: "colour to #112233", "step #2").
 const REF_RE =
-  /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d{1,7})\b|(?<![\w./-])([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b|(?<![\w/&#-])#(\d{1,7})\b/g;
+  /(?<![\w.])(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d{1,7})\b|(?<![\w./-])([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b|(?<![\w/&#-])(?<!\b(?:colou?r|step|item|finding|point|part|phase|round|no\.?|number)\s(?:to\s|is\s|of\s)?)#(\d{1,6})\b/gi;
 const LEAD_RE = /^\s*(?:\*\*|__)([^*_\n]{2,60}?)\s*:?\s*(?:\*\*|__)/;
+// A single status word in bold says how, not what: "**Fixed** the parser"
+// and "**Fixed** the login" are two subjects.
+const GENERIC_LEADS = new Set(
+  "fixed done note notes tests test result results update updated changed change summary status verified next why what how merged approved failed waiting blocked shipped added removed new todo warning important".split(" "),
+);
 
 interface Ref {
   repo: string | null;
@@ -75,23 +81,40 @@ function leadPhrase(item: CatchUpItem): string | null {
   const match = LEAD_RE.exec(item.items?.[0] ?? "");
   if (!match) return null;
   const words = match[1].toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return words || null;
+  return words && !GENERIC_LEADS.has(words) ? words : null;
 }
 
 /** The first sentence of a headline; a longer one is cut where the line ends on screen. */
 export function catchUpFirstSentence(text: string): string {
   const end = text.search(/[.!?](?=\s|$)/);
-  return end >= 12 ? text.slice(0, end + 1) : text;
+  return end >= 3 ? text.slice(0, end + 1) : text;
+}
+
+// Words within the three before a state that make it not (yet) so: "not yet
+// merged", "to be merged", "no tests failed", "once approved".
+const NOT_SO_RE = /\b(?:not|never|yet|no|none|zero|0|be|once|until|if|when|before|unless|cannot|can't|won't|isn't|wasn't|hasn't|haven't|aren't|didn't|doesn't)$/;
+
+function says(text: string, word: RegExp, after?: RegExp): boolean {
+  for (const match of text.matchAll(word)) {
+    const index = match.index ?? 0;
+    // Within its own clause: "not yet merged: waiting for CI" is waiting.
+    const before = (text.slice(0, index).split(/[.:;,!?()]/).pop() ?? "").trim().split(/\s+/).slice(-3);
+    if (before.some((entry) => NOT_SO_RE.test(entry.replace(/[^\w']/g, "")))) continue;
+    if (after?.test(text.slice(index + match[0].length))) continue;
+    return true;
+  }
+  return false;
 }
 
 /** A state the sentence gives plainly, or null. */
 export function catchUpSubjectState(text: string): CatchUpSubjectState | null {
   const t = text.toLowerCase();
-  if (/(?<!\bnot |\bnever )\bmerged\b/.test(t)) return "merged";
-  if (/(?<!\bnot |\bnever )\bapproved\b/.test(t)) return "approved";
+  // "Merged main into the branch" brings the base in; the pull request is still open.
+  if (says(t, /\bmerged\b/g, /^\s+(?:origin\/\S+|upstream\/\S+|main|master|the base(?: branch)?|the base's \S+|base|the latest \S+)\s+into\b/)) return "merged";
+  if (says(t, /\bapproved\b/g)) return "approved";
   // "Tests were red and are fixed" says where it went, not where it stands.
-  if (/\b(?:failed|fails|failing|broken)\b/.test(t) && !/\b(?:fixed|green|pass(?:es|ed|ing)?|now pass)\b/.test(t)) return "failed";
-  if (/\b(?:waiting|waits|blocked)\b/.test(t)) return "waiting";
+  if (says(t, /\b(?:failed|fails|failing|broken)\b/g) && !/\b(?:fixed|green|pass(?:es|ed|ing)?)\b/.test(t)) return "failed";
+  if (says(t, /\b(?:waiting|waits|blocked)\b/g)) return "waiting";
   return null;
 }
 
@@ -123,7 +146,8 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
       const known = repos.get(ref.number);
       const repo = ref.repo ?? (known?.size === 1 ? [...known][0] : null);
       resolved = { repo, number: ref.number };
-      key = `pull:${repo ?? "?"}#${ref.number}`;
+      // A #12 no report ties to a repository is the same pull request only within its session.
+      key = repo ? `pull:${repo}#${ref.number}` : `pull:?#${ref.number}@${pane.sessionId ?? `pane:${pane.paneId}`}`;
       kind = "pull";
     } else {
       const lead = leadPhrase(item);
@@ -152,7 +176,8 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
   return {
     reports: all.length,
     sessions: sessions.size,
-    since: gotItAt ?? (all.length ? all[all.length - 1].item.at : 0),
+    // A report that came while the list was held is older than that Got it and still counted.
+    since: all.length ? Math.min(gotItAt ?? Infinity, all[all.length - 1].item.at) : (gotItAt ?? 0),
     subjects: subjects.slice(0, cut),
     rest: subjects.slice(cut),
   };

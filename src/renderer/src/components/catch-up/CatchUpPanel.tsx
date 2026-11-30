@@ -519,6 +519,10 @@ function FinishedSummary({
   // One earlier report open at a time, inside the open line.
   const [openEarlier, setOpenEarlier] = useState<string | null>(null);
   useEffect(() => setOpenEarlier(null), [openKey]);
+  // Gone with Got it, the rest comes back closed.
+  useEffect(() => {
+    if (rest.length === 0) setShowRest(false);
+  }, [rest.length]);
   if (lines.length === 0) return null;
   const now = Date.now();
   const subjectLine = (entry: SubjectLine) => {
@@ -579,7 +583,13 @@ function FinishedSummary({
         {showRest && rest.map(subjectLine)}
         {rest.length > 0 && (
           <li className="catch-up__row is-line is-more">
-            <button type="button" className="catch-up__open" aria-expanded={showRest} onClick={() => setShowRest((value) => !value)}>
+            <button type="button" className="catch-up__open" aria-expanded={showRest}
+              onClick={() => {
+                // A line that goes out of sight does not stay open.
+                if (showRest && openKey && rest.some((entry) => entry.key === openKey)) onToggle(openKey);
+                setShowRest(!showRest);
+              }}
+            >
               <span className="catch-up__mark" aria-hidden />
               <span className="catch-up__line">
                 <span className="catch-up__line-text">{showRest ? "Show fewer" : `and ${rest.length} more`}</span>

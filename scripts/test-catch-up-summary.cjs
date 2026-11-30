@@ -142,7 +142,7 @@ test("at most five lines: more subjects become four and one 'and N more'", ({ su
   assert.equal(eight.subjects.length, 4);
   assert.deepEqual(
     eight.rest.map((subject) => subject.key),
-    ["pull:?#4", "pull:?#3", "pull:?#2", "pull:?#1"],
+    ["pull:?#4@session-a", "pull:?#3@session-a", "pull:?#2@session-a", "pull:?#1@session-a"],
   );
 });
 
@@ -157,9 +157,9 @@ test("the count of updates, the order, the header", ({ sum }) => {
   assert.deepEqual(
     summary.subjects.map((subject) => [subject.key, subject.reports.length]),
     [
-      ["pull:?#3", 3],
+      ["pull:?#3@session-a", 3],
       ["session:session-b", 1],
-      ["pull:?#4", 1],
+      ["pull:?#4@session-b", 1],
     ],
   );
   assert.equal(sum.catchUpSummaryCount(summary), "5 reports from 2 sessions");
@@ -179,6 +179,46 @@ test("where it stands: the first sentence, a state only when the text says it pl
   assert.equal(sum.catchUpSubjectState("The failing test is fixed"), null);
   assert.equal(sum.catchUpSubjectState("Waiting for the second builder"), "waiting");
   assert.equal(sum.catchUpSubjectState("Moved the button"), null);
+});
+
+test("review round 1: a state word never says the opposite of the sentence", ({ sum }) => {
+  const state = (text) => sum.catchUpSubjectState(sum.catchUpFirstSentence(text));
+  assert.equal(state("Merged origin/main into the branch and fixed the conflicts."), null);
+  assert.equal(state("Merged main into the branch."), null);
+  assert.equal(state("Not yet merged: waiting for CI."), "waiting");
+  assert.equal(state("Ready to be merged once CI is green."), null);
+  assert.equal(state("Changes requested, not yet approved."), null);
+  assert.equal(state("No tests failed in the full run."), null);
+  assert.equal(state("#51 is merged into main."), "merged");
+  assert.equal(state("The pull request has been merged."), "merged");
+  // The state is read from the first sentence only, which may be short.
+  assert.equal(sum.catchUpFirstSentence("Done. The reviewer approved the change."), "Done.");
+  assert.equal(state("Done. The reviewer approved the change."), null);
+  assert.equal(sum.catchUpFirstSentence("#51 merged. Next is the docs."), "#51 merged.");
+});
+
+test("review round 1: a status word in bold is no subject; colours and steps are no reference; a bare #n is per session", ({ sum }) => {
+  const fixed = sum.catchUpFinishedSummary([
+    pane("a", [item("Fixed the date parser in the almanac.", 1 * MIN, ["**Fixed** the date parser in the almanac."])]),
+    pane("c", [item("Fixed the login redirect loop.", 2 * MIN, ["**Fixed** the login redirect loop."])]),
+  ]);
+  assert.deepEqual(fixed.subjects.map((subject) => subject.kind), ["session", "session"]);
+  const none = sum.catchUpFinishedSummary([
+    pane("a", [item("Changed the accent colour to #112233", 1 * MIN), item("Step #2 of the plan is done.", 2 * MIN)]),
+  ]);
+  assert.deepEqual(none.subjects.map((subject) => subject.kind), ["session"]);
+  // An address without its scheme still names its repository.
+  const bare = sum.catchUpFinishedSummary([pane("a", [item("Opened github.com/acme/web/pull/7", 1 * MIN), item("#7 approved", 2 * MIN)])]);
+  assert.deepEqual(bare.subjects.map((subject) => [subject.key, subject.reports.length]), [["pull:acme/web#7", 2]]);
+  // Two sessions each writing a #12 that no report ties to a repository.
+  const two = sum.catchUpFinishedSummary([pane("a", [item("#12 opened", 1 * MIN)]), pane("b", [item("#12 opened", 2 * MIN)])]);
+  assert.equal(two.subjects.length, 2);
+});
+
+test("review round 1: the header's time is never after a report it counts", ({ sum }) => {
+  // A report that came while the list was held, older than the Got it that followed.
+  const summary = sum.catchUpFinishedSummary([pane("a", [item("Sorted the seed list.", 10 * MIN)], "session-a", 12 * MIN)]);
+  assert.equal(summary.since, 10 * MIN);
 });
 
 test("Got it clears the summary and its history", ({ sum, mod }) => {
