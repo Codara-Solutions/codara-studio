@@ -62,8 +62,14 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
   const [latest, setScan] = useState<ScanState | null>(null);
   // Back in a workspace, its last answer shows until the next one lands.
   const scan = local ? (latest?.cwd === local.cwd ? latest : (lastScans.get(local.cwd) ?? null)) : null;
-  const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => setPicked(local ? readPick(local.id) : null), [local?.id]);
+  // The pick carries its workspace: right after a switch, the last
+  // workspace's pick is never read for the new one, not even for one render.
+  const [pickState, setPickState] = useState<{ workspaceId: string; path: string | null } | null>(null);
+  const localId = local?.id ?? null;
+  const picked = useMemo(
+    () => (localId === null ? null : pickState?.workspaceId === localId ? pickState.path : readPick(localId)),
+    [localId, pickState],
+  );
 
   // A new pane or a pane that moved keeps the last answer on screen until the
   // next one lands, so the panel never flips back to the workspace between.
@@ -138,7 +144,7 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
       } catch {
         /* the pick still holds for this session */
       }
-      setPicked(next);
+      setPickState({ workspaceId: local.id, path: next });
     },
     [local, facts],
   );
