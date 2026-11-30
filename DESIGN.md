@@ -5,6 +5,10 @@ the rules they imply. Start here before changing how something looks, and add
 a section when a new decision is made. Tokens live in
 `src/renderer/src/styles.css`; reuse them rather than adding one-off colors.
 
+A list that can grow shows a summary by subject first: one line per thing it
+is about, where that stands now, and how many updates are behind it. The
+details open on a press, in place (the Catch-up panel's Finished is the model).
+
 ## Tab groups (2026-10)
 
 **Chosen:** the pocket. A tab group is one softly tinted container around its
@@ -1549,8 +1553,20 @@ was rejected too: the panel follows the workspace in view.
   asks at once, as does a session he ends (or an agent that hands the pane back
   to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
   The count is the open asks.
-- One report is one Finished row: its first result (cut to two lines) with
-  "+N" for the rest.
+- Finished is a summary first (owner's third round, 30 Nov 2026: an hour of
+  one coordinator's work gave seven tall rows, several about the same pull
+  request). One line per subject: the first pull request or issue a report
+  names (the same number in the same repository), else its bold lead phrase,
+  else its session (`src/shared/catch-up-summary.ts`, plain rules, no model).
+  The newest report about it gives the line: its first sentence on one line,
+  a quiet state word when the sentence says merged, approved, failed or
+  waiting, and "N updates" when older ones exist. Newest subject first, at
+  most five lines, the fifth "and N more" past that; one quiet line above
+  says "7 reports from 1 session, since 17:12". Closed, five lines take about
+  the height of two of the old three-line rows.
+- A line opens like any row, on its newest report, then "Earlier": the older
+  reports as one-line rows (time, first sentence), each opening the same way.
+  Up and Down move between the lines.
 - A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
   at a time, not saved: the text in full with its lists, bold, code and links
   (through the terminal's link menu and routing), the Verified lines under a

@@ -242,11 +242,11 @@ test("rows open on a press, one row per report, asks that keep themselves curren
     await expect(count).toHaveText("1");
     await expect(count).toHaveAttribute("aria-label", "1 open ask");
 
-    await test.step("one report, one Finished row with a count of the rest", async () => {
+    await test.step("one report, one Finished summary line", async () => {
       await expect(finished.locator(".catch-up__row")).toHaveCount(1);
-      await expect(finished.getByRole("button", { name: /The seed list sorts by sowing week/ })).toContainText("+3");
-      // A closed headline is cut at two lines.
-      await expect(finished.locator(".catch-up__what").first()).toHaveCSS("-webkit-line-clamp", "2");
+      await expect(finished.getByRole("button", { name: /The seed list sorts by sowing week/ })).toBeVisible();
+      // A closed summary line is one line (catch-up-summary.spec.ts).
+      await expect(finished.locator(".catch-up__line-text").first()).toHaveCSS("white-space", "nowrap");
     });
     await shots(page, "1-closed");
 
@@ -321,12 +321,16 @@ test("rows open on a press, one row per report, asks that keep themselves curren
     await shots(page, "3-open-report", "report");
 
     await test.step("a newer report replaces the older asks", async () => {
+      // Closed first: an open summary line stays open on its subject's newer report.
+      await finished.getByRole("button", { name: /The seed list sorts by sowing week/ }).click();
       await letGo(page);
       await writeFile(join(home, "wake"), "");
       await expect(needs.getByRole("button", { name: /Which disk gets the archive, A or B\?/ })).toBeVisible({ timeout: 20_000 });
       await expect(needs.locator(".catch-up__row")).toHaveCount(1);
       await expect(count).toHaveText("1");
-      await expect(finished.locator(".catch-up__row")).toHaveCount(2);
+      // Both reports are the same session's, about no pull request: one subject.
+      await expect(finished.locator(".catch-up__row")).toHaveCount(1);
+      await expect(finished.getByTestId("catch-up-subject")).toContainText("2 updates");
     });
 
     await test.step("a link in an open headline is never inside the row's button", async () => {
