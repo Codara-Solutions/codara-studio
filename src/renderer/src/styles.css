@@ -8633,6 +8633,17 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 .st-row--stacked .st-row__extra {
   margin-top: 10px;
 }
+/* Rows listed under a stacked row line up with its title and its control. */
+.st-sub-rows > .st-row {
+  min-height: 44px;
+  padding: 6px 0;
+}
+.st-sub-rows:focus {
+  outline: none;
+}
+.st-sub-rows > .st-row + .st-sub-rows__end {
+  margin-top: 8px;
+}
 .st-row.is-disabled .st-row__text {
   opacity: 0.5;
 }
