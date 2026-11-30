@@ -30,7 +30,6 @@ import {
   type SessionLabel,
   type SessionPreview,
   type SessionSearchAgent,
-  type SessionSearchHit,
   type SessionSearchPreferences,
   type SessionSearchRequest,
   type SessionSearchResult,
@@ -45,7 +44,13 @@ import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-t
 import { antigravityCliDir } from "./antigravity-summaries";
 import { isSessionHandoffTarget, canHandOffFrom, type SessionHandoffResult } from "@shared/session-handoff";
 import { buildHandoffNote, HANDOFF_BUDGET_CHARS, HANDOFF_DIR, HANDOFF_MESSAGE_CHARS, writeHandoffNote } from "./handoff-note";
-import type { IndexHandoffSource, IndexSessionRecord, IndexStats, SessionSourceRoot } from "./session-index";
+import type {
+  IndexHandoffSource,
+  IndexSearchResult,
+  IndexSessionRecord,
+  IndexStats,
+  SessionSourceRoot,
+} from "./session-index";
 import { isSessionLabelKey, SessionLabelStore } from "./session-labels";
 import type { IndexPace, SessionIndexJob, SessionIndexMessage } from "./session-index-worker";
 
@@ -701,7 +706,7 @@ async function searchIndex(raw: SessionSearchRequest, snippetTokens: number, t0:
   const limit = Math.max(1, Math.min(SEARCH_LIMIT_MAX, Math.floor(Number(request.limit) || 40)));
   const offset = Math.max(0, Math.floor(Number(request.offset) || 0));
   await ensureOpen();
-  const found = await call<{ hits: Omit<SessionSearchHit, "cwdExists">[]; hasMore: boolean }>({
+  const found = await call<IndexSearchResult>({
     type: "search",
     input: {
       query: typeof request.query === "string" ? request.query.slice(0, 512) : "",
@@ -718,7 +723,14 @@ async function searchIndex(raw: SessionSearchRequest, snippetTokens: number, t0:
   const hits = await Promise.all(
     found.hits.map(async (hit) => ({ ...hit, cwdExists: await folderExists(hit.cwd, memo) })),
   );
-  return { hits, hasMore: found.hasMore, tookMs: Date.now() - t0, status: sessionSearchStatus() };
+  return {
+    hits,
+    hasMore: found.hasMore,
+    tookMs: Date.now() - t0,
+    status: sessionSearchStatus(),
+    correction: found.correction ?? null,
+    unknownWords: found.unknownWords ?? [],
+  };
 }
 
 async function sessionRecord(key: unknown): Promise<IndexSessionRecord | null> {
@@ -884,6 +896,8 @@ export const searchSessionsForAgent: AgentSessionSearch = async (input) => {
       : text.split(SNIPPET_MARK_START).join("").split(SNIPPET_MARK_END).join("").slice(0, AGENT_SNIPPET_CHARS);
   return {
     scope,
+    correction: result.correction ?? null,
+    unknownWords: result.unknownWords ?? [],
     hits: result.hits.map((hit) => ({
       agent: hit.agent,
       sessionId: hit.sessionId,

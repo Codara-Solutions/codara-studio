@@ -280,6 +280,23 @@ test("an unexpected internal error exits 1 and says what happened", async () => 
 
 // ── models and effort ───────────────────────────────────────────────────────
 
+test("a Codex request opens with the system prompt, where the prompt cache can reuse it", async () => {
+  // GPT-6.2 places top-level `instructions` after the input, so a system prompt
+  // sent there missed the cache on every turn (Pi #12273, fixed in 1.6.0).
+  for (const alias of ["sol", "astra"]) {
+    stub.reset();
+    const result = await cora(makeWorld(), ["exec", "--model", alias, "copy it"]);
+    assert.equal(result.status, 0, `${alias}: ${result.stderr}`);
+    assert.ok(stub.requests.length >= 2, alias);
+    for (const request of stub.requests) {
+      assert.equal(request.instructions, null, `${alias}: system prompt sent as instructions`);
+      const [opening] = request.promptOrder;
+      assert.equal(opening?.[0], "developer", `${alias}: ${JSON.stringify(request.promptOrder)}`);
+      assert.match(request.system, /You are Cora/, alias);
+    }
+  }
+});
+
 test("sonnet, opus, terra and sol reach the right endpoint with the chosen effort", async () => {
   const cases = [
     ["sonnet", "claude-sonnet-5-5", "/v1/messages"],

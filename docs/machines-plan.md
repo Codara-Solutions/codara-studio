@@ -25,7 +25,7 @@ Studio already does more of this than it looks:
 What is missing, and blocks the goal:
 
 1. **Remote agents are fragile, and one hand-off is blocked.** Agents do
-   start in a remote workspace: the "+" menu's Claude worker runs `claude`
+   start in a remote workspace: the "+" menu's Claude agent runs `claude`
    in the host's SSH shell and Studio detects it from its output (checked
    end to end against a container, 2026-10-25). What is missing is item 2
    below, plus the review "send to new agent" hand-off, which stays disabled

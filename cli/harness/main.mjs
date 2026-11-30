@@ -453,7 +453,6 @@ function prepareEnvironment(home) {
   process.env.PI_CODING_AGENT_SESSION_DIR = join(home, "sessions");
   process.env.PI_OFFLINE = "1";
   process.env.PI_SKIP_VERSION_CHECK = "1";
-  process.env.PI_TELEMETRY = "0";
   process.env.AI_AGENT = "cora";
   process.title = "cora";
   process.emitWarning = () => {};
