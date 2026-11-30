@@ -380,6 +380,11 @@ test("a tool call's step is plain words, never a command or a folder", ({ mod })
   assert.equal(step("Read", {}), "Reading a file");
   assert.equal(step("Grep", { pattern: "TODO|FIXME", path: "/srv/app" }), "Searching for TODO|FIXME", "a search names its pattern, not its folder");
   assert.equal(step("Glob", { pattern: "**/*.test.ts" }), "Searching for **/*.test.ts");
+  assert.equal(step("Glob", { pattern: "/tmp/fake-home/clients/private/**/*.md" }), "Searching for **/*.md", "a pattern keeps no folder");
+  assert.equal(step("Grep", { pattern: "/tmp/fake-home/.ssh/id_example" }), "Searching for id_example");
+  assert.equal(step("Glob", { pattern: "C:\\Users\\someone\\notes\\*.txt" }), "Searching for *.txt");
+  assert.equal(step("Grep", { pattern: "https?://example" }), "Searching for https?://example", "a regex with slashes keeps its words");
+  assert.equal(step("Grep", { pattern: "\\bfetch\\(" }), "Searching for \\bfetch\\(", "a regex's backslashes are no folders");
   const longPattern = step("Grep", { pattern: "a".repeat(200) });
   assert.ok(longPattern.length <= "Searching for ".length + 40 && longPattern.endsWith("…"), "a long pattern is cut short");
   assert.equal(step("WebFetch", { url: "https://docs.example.com/guide/setup?token=FAKE_abc", prompt: "summarize" }), "Reading docs.example.com");
@@ -399,6 +404,7 @@ test("a step is one line, length-capped, without control or bidi characters", ({
   assert.equal(step("Bash", { description: "Run the\ntests\r\n\tnow" }), "Run the tests now");
   assert.equal(step("Bash", { description: "Rename \u202Etxt.exe\u202C and \u2066x\u2069 \u200Bdone\u0007\u001b[31m" }), "Rename txt.exe and x done [31m");
   assert.equal(step("Read", { file_path: "/tmp/fake-home/\u202Egnp.exe" }), "Reading gnp.exe");
+  assert.equal(step("Bash", { description: "Run tests\u{E0041}\u{E0042} now\u00AD" }), "Run tests now", "tag characters and soft hyphens hide nothing");
   const long = step("Bash", { description: "Run ".repeat(60) });
   assert.ok(Array.from(long).length <= 90 && long.endsWith("…"), "capped with an ellipsis");
   const emoji = step("Bash", { description: "😀".repeat(100) });
@@ -492,6 +498,16 @@ test("a step changing with every tool call still changes on screen at most once 
   assert.equal(shown.shown[0].note, "Importer retries", "a new note within the minute waits too");
   shown = at(MIN, "Agent: Review the retry rule", "Backoff done");
   assert.deepEqual(shown.shown.map((e) => [e.text, e.note]), [["Agent: Review the retry rule", "Backoff done"]], "a minute on, the newest step and note");
+  // The turn ends 10 seconds later: its step is not held into what comes next.
+  let ended = mod.throttleCatchUpLive(memo, [], MIN + 10_000);
+  assert.deepEqual(ended.shown, [], "a step goes at once with its turn");
+  assert.deepEqual(ended.memo, {});
+  ended = mod.throttleCatchUpLive(ended.memo, mod.catchUpLiveLines([{ ...line("Reading exporter.ts"), since: MIN + 20_000 }]), MIN + 20_000);
+  assert.equal(ended.shown[0].text, "Reading exporter.ts", "the next turn's first step shows at once");
+  const stretch = mod.throttleCatchUpLive(memo, mod.catchUpLiveLines([{ ...line("Editing exporter.ts"), since: MIN + 5_000 }]), MIN + 5_000);
+  assert.equal(stretch.shown[0].text, "Editing exporter.ts", "a new working stretch is not held behind the last one's step");
+  const noteLine = mod.throttleCatchUpLive({}, mod.catchUpLiveLines([line(null, "Importer retries")]), 0);
+  assert.deepEqual(mod.throttleCatchUpLive(noteLine.memo, [], 10_000).shown.map((e) => e.text), ["Importer retries"], "a line that is no step still waits");
 });
 
 test("a Finished entry keeps a bounded number of lines; a plain message's headline is not repeated in its body", ({ mod }) => {

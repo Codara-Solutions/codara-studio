@@ -659,10 +659,10 @@ export function catchUpRunningNote(line: RunningLine): string | null {
 
 const STEP_MAX_CHARS = 90;
 const STEP_PATTERN_MAX_CHARS = 40;
-// Control characters, and the marks that reorder or hide text (bidi
-// overrides and isolates, zero-width marks, line separators): a step is the
-// agent's input, shown on one line exactly as its characters read.
-const STEP_UNSAFE_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+// Control and format characters (bidi overrides and isolates, zero-width
+// marks, tag characters) and line separators: a step is the agent's input,
+// shown on one line exactly as its characters read.
+const STEP_UNSAFE_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 /** One plain line of at most `max` characters, or "" when nothing is left. */
 export function agentStepLine(raw: unknown, max = STEP_MAX_CHARS): string {
@@ -673,6 +673,15 @@ export function agentStepLine(raw: unknown, max = STEP_MAX_CHARS): string {
 
 function stepBaseName(file: string): string {
   return file.split(/[\\/]+/).filter(Boolean).pop() ?? "";
+}
+
+// A search pattern that is a path ("/srv/app/private/**/*.md") keeps no
+// folder: from its first part with a wildcard, else its last part.
+function stepPattern(pattern: string): string {
+  const parts = pattern.split(/^[A-Za-z]:\\/.test(pattern) ? /[\\/]/ : /\//);
+  if (parts.length < 2) return pattern;
+  const wild = parts.findIndex((part) => /[*?[{]/.test(part));
+  return wild >= 0 ? parts.slice(wild).join("/") : parts.filter(Boolean).pop() ?? "";
 }
 
 function stepHost(url: string): string {
@@ -720,7 +729,7 @@ export function agentStepText(toolName: string, input: unknown): string | null {
       break;
     case "Grep":
     case "Glob": {
-      const pattern = field("pattern", STEP_PATTERN_MAX_CHARS);
+      const pattern = agentStepLine(stepPattern(field("pattern", 4096)), STEP_PATTERN_MAX_CHARS);
       step = pattern ? `Searching for ${pattern}` : "Searching the files";
       break;
     }
@@ -752,7 +761,8 @@ function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
 /**
  * The live lines to show, each agent's changing at most once a minute: an
  * agent's first line shows at once, a later change (new text, a new kind,
- * or the line going) waits until a minute after the last one. `wakeAt` is
+ * or the line going) waits until a minute after the last one, except that a
+ * step goes at once with its turn or its working stretch. `wakeAt` is
  * when a held change may show, or null when nothing waits.
  */
 export function throttleCatchUpLive(
@@ -774,6 +784,11 @@ export function throttleCatchUpLive(
     if (sameLive(before.entry, want)) {
       // The same words with a newer timer: the line itself has not changed.
       out[key] = want ? { entry: { ...want, since: before.entry?.since ?? want.since }, at: before.at } : before;
+    } else if (before.entry?.step && (want === null || want.since !== before.entry.since)) {
+      // A step says what the agent did in this stretch of work: once its
+      // turn is over or a new stretch began, it is not held for the minute.
+      if (want) out[key] = { entry: want, at: now };
+      continue;
     } else if (now - before.at >= minMs) {
       out[key] = { entry: want, at: now };
     } else {

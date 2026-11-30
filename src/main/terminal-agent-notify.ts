@@ -1017,7 +1017,6 @@ function interruptedThisTurn(w: PaneWatcher, now: number): boolean {
 function closeTurnSilently(w: PaneWatcher, now: number, reason: string): void {
   cancelPendingDone(w, reason);
   w.heldDone = null;
-  noteActivity(w, { step: null });
   if (!w.turn || w.turn.announced) return;
   w.turn.announced = true;
   w.turn.announcedAt = now;
@@ -1575,7 +1574,6 @@ function handleClaudeStop(
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
   w.screenIdleSince = null;
-  noteActivity(w, { step: null });
   const activeBefore = backgroundActive(w, now);
   if (ownsBackgroundSession(w, stringField(payload, "session_id"))) {
     w.background.applyHookList(payload?.background_tasks, now, claudeBackgroundPaths(payload));
@@ -2649,10 +2647,15 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState): void {
   const now = Date.now();
   noteClockState(w, chipState, now);
   const workingSince = nextWorkingSince(previousState, chipState, w.activity.workingSince, now);
-  // A prompt answered or gone takes its question with it.
+  // A prompt answered or gone takes its question with it, and a pane that
+  // stopped working (its turn ended, Esc, a failure) its step: work that
+  // starts again without a new prompt has no step of its own yet.
+  const working = chipState === "working" || chipState === "stalled";
   noteActivity(
     w,
-    chipState === "blocked" ? { stateSince: now, workingSince } : { stateSince: now, workingSince, question: null },
+    chipState === "blocked"
+      ? { stateSince: now, workingSince }
+      : { stateSince: now, workingSince, question: null, ...(working ? {} : { step: null }) },
   );
   tanLog(`pane=${w.paneId} chip-state -> ${chipState} (runtime=${w.runtime})`);
   emitTerminalAgentState({

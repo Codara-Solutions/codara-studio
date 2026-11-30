@@ -156,6 +156,11 @@
   white-space: nowrap;
 }
 
+.catch-up__row.is-open .catch-up__note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .catch-up__meta {
   overflow: hidden;
   color: var(--muted);

@@ -450,6 +450,8 @@ async function main() {
   check("step: a new turn's first call", stepOf() === "Searching for export");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "<task-notification>done</task-notification>" });
   check("step: a new prompt clears the last turn's step", stepOf() === null);
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Read", tool_input: { file_path: "/srv/app/src/exporter.ts" } });
+  check("step: the follow-up's own call", stepOf() === "Reading exporter.ts");
   mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Exporter checked." });
   await sleep(1100);
 
@@ -623,6 +625,8 @@ async function main() {
   mod.noteTerminalUserInput("h1", "write the docs\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "write the docs" });
   feed("h1", "✻ Writing… (3s · ↓ 30 tokens)");
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Write", tool_input: { file_path: "/srv/app/docs/guide.md" } });
+  check("step: the turn Esc will stop has a step", stepOf() === "Writing guide.md");
   mod.noteTerminalUserInput("h1", "\x1b");
   feed("h1", "\r\n⎿  Interrupted · What should Claude do instead?\r\n✻ Worked for 3s · done 1:40 PM\r\n> ");
   await sleep(1100);
@@ -631,6 +635,10 @@ async function main() {
     "hooks: the chip leaves working after an interrupt",
     mod.terminalAgentStateSnapshot().find((c) => c.paneId === "h1")?.state === "idle",
   );
+  mod.noteTerminalUserInput("h1", "\r");
+  feed("h1", "✻ Writing… (1s · ↓ 2 tokens)");
+  await sleep(50);
+  check("step: busy again after Esc, the stopped turn's step is gone", stepOf() === null);
 
   // ── Hooks: duration comes from the prompt, not from a stuck phase ──
   feed("h2", "\x1b]633;E;claude\x07Claude Code v2.1.296\r\n");

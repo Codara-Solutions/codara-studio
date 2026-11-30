@@ -16,7 +16,7 @@ import { catchUpAskCount, catchUpRowDetail, catchUpRowGroups, type CatchUpRow } 
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
-import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
+import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
@@ -107,7 +107,7 @@ export default function CatchUpPanel({
     if (!held) setShown(latest);
   }, [held, latest]);
 
-  const lines = useWorkspaceAgentLines(workspaceId);
+  const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
