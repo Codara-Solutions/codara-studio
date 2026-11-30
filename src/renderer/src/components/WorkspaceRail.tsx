@@ -18,6 +18,7 @@ import { statusToneColor, toneWantsAttention } from "./chat/timeline";
 import { PlusIcon, SparkIcon } from "./icons";
 import { agentClientLabel } from "../notifications/agent-worktree-toast";
 import FileTree from "./FileTree";
+import ExplorerFollowRow, { useExplorerRoot } from "./ExplorerFollowRow";
 import GitPanel from "./git/GitPanel";
 import AnchoredMenu from "./chat/composer/AnchoredMenu";
 import WorkspaceIconPicker from "./WorkspaceIconPicker";
@@ -363,6 +364,7 @@ function WorkspaceRail(props: RailProps) {
   // of overhanging the section stacked below (Source Control / Explorer).
   const wsScrollRef = useRef<HTMLDivElement | null>(null);
   const [railView, setRailView] = useRailView();
+  const explorerRoot = useExplorerRoot(props.activeWorkspace ?? null, props.sourceRepo.activePaneId, props.sourceRepo.activeFolder);
   // A workspace being named (a new one, a rename) is named in the list.
   useEffect(() => {
     if (props.editingId) setRailView("workspaces");
@@ -1134,7 +1136,7 @@ function WorkspaceRail(props: RailProps) {
         );
       case "explorer": {
         const ws = props.activeWorkspace;
-        const cwd = ws?.cwd ?? null;
+        const cwd = explorerRoot.root;
         if (!cwd || !ws) {
           return (
             <>
@@ -1173,6 +1175,7 @@ function WorkspaceRail(props: RailProps) {
               onToggleCollapse={() => onToggleSection("explorer")}
               headerDrag={headerDrag("explorer")}
               onAddExternalFolder={props.onAddExternalFolder}
+              topRow={<ExplorerFollowRow follow={explorerRoot.follow} onShow={explorerRoot.show} onBack={explorerRoot.back} />}
             />
             {/* External folders attached to this workspace: each is its own
                 single-root tree stacked under the primary one, sharing the

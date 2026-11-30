@@ -630,6 +630,12 @@ parent folder read "Not a Git repository" and an agent's repository never showed
   folder upward with a `.git`, as git finds it. A pick the scan no longer lists holds
   while it is still a repository.
 - Explorer decorations follow the repository shown when it sits inside the tree.
+- Explorer: when the active pane works outside the workspace folder, one row at the
+  top says so with Show it, and the tree then shows that folder (its repository when
+  it is in one) with Back to the workspace. Main finds the folder from the pane and
+  allows reading it for this run only; the renderer never names a folder to allow.
+  A parent folder's tree lists its folders as any folder does (in a fixture with two
+  repositories it always did; the empty tree reported was not reproduced).
 
 ## Worktrees in the rail (2026-10)
 

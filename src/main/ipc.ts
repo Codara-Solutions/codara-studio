@@ -9,7 +9,14 @@ import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
 import { buildIntegratedShellLaunch } from "./shell-init";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
-import { assertAllowedReadPathResolved, grantReadFile, grantResolvedFile, isInsideWorkspaceRoot, setAllowedRoots } from "./fs-sandbox";
+import {
+  assertAllowedReadPathResolved,
+  grantPaneFolder,
+  grantReadFile,
+  grantResolvedFile,
+  isInsideWorkspaceRoot,
+  setAllowedRoots,
+} from "./fs-sandbox";
 import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
 import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
@@ -3484,6 +3491,17 @@ export function registerIpc(): void {
     if (!Array.isArray(ids)) return {};
     const wanted = ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(0, 256);
     return Object.fromEntries(wanted.map((id) => [id, paneWorkCwd(id)]));
+  });
+  // The Explorer shows the folder a pane works in (its repository when it is
+  // in one). Main finds the folder from the pane; the renderer cannot name one.
+  handle("fs:showPaneFolder", async (_e, paneId: unknown): Promise<string | null> => {
+    if (typeof paneId !== "string" || paneId.length === 0 || paneId.length > 256) return null;
+    const cwd = paneWorkCwd(paneId) ?? pty.sessionCwd(paneId);
+    if (!cwd || !isAbsolute(cwd) || isRemotePath(cwd)) return null;
+    const { repoRootOf } = await import("./source-repos");
+    const folder = (await repoRootOf(cwd)) ?? cwd;
+    grantPaneFolder(folder);
+    return folder;
   });
   handle("pty:resourceSnapshot", async () => {
     return pty.resourceSnapshot();

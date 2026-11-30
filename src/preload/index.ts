@@ -1335,6 +1335,8 @@ const api = {
     // Where each pane works now (its agent's last hook, else its foreground
     // process on Linux), null when main does not know.
     workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
+    /** The folder the pane works in, which the Explorer may then show; null when unknown. */
+    showFolder: (paneId: string): Promise<string | null> => ipcRenderer.invoke("fs:showPaneFolder", paneId),
     onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
       const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
       ipcRenderer.on("pty:shell-busy", listener);

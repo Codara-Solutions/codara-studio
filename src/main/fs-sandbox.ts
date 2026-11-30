@@ -117,6 +117,24 @@ export function grantResolvedFile(file: string, real: string): void {
   }
 }
 
+// Folders a terminal pane works in, outside every workspace root, that the
+// user asked the Explorer to show (DESIGN.md, "Parent folders and agents
+// elsewhere"). Main resolves the folder from the pane itself (its agent's last
+// hook, its foreground process, where it started); the renderer only names the
+// pane. Only for this run of the app, and a few at most.
+const paneRoots: string[] = [];
+const MAX_PANE_ROOTS = 16;
+
+export function grantPaneFolder(folder: string): void {
+  if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return;
+  for (const spelling of withRealSpelling(path.resolve(folder))) {
+    const at = paneRoots.indexOf(spelling);
+    if (at >= 0) paneRoots.splice(at, 1);
+    if (paneRoots.length >= MAX_PANE_ROOTS) paneRoots.shift();
+    paneRoots.push(spelling);
+  }
+}
+
 function home(seg: string): string {
   return path.join(os.homedir(), seg);
 }
@@ -181,7 +199,7 @@ export function isInsideWorkspaceRoot(target: string): boolean {
 }
 
 function insideAllowedRoot(abs: string): boolean {
-  const roots = [...seededRoots, ...workspaceRoots, ...staticAllowed()];
+  const roots = [...seededRoots, ...workspaceRoots, ...paneRoots, ...staticAllowed()];
   return roots.some((root) => isInside(root, abs));
 }
 

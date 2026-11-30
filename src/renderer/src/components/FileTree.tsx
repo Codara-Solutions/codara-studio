@@ -230,6 +230,8 @@ interface Props {
   collapsed: boolean;
   onToggleCollapse: () => void;
   headerDrag?: SectionHeaderDragProps;
+  // One row under the header, above the tree (the Explorer's follow row).
+  topRow?: React.ReactNode;
   // "primary" (default) renders the workspace tree with the Explorer section
   // header. "external" renders an extra attached folder: no header, and the
   // folder itself appears as an expandable root row so it stays identifiable.
@@ -286,6 +288,7 @@ export default function FileTree({
   collapsed,
   onToggleCollapse,
   headerDrag,
+  topRow,
   variant = "primary",
   onAddExternalFolder,
   onRemoveExternalFolder,
@@ -1682,6 +1685,7 @@ export default function FileTree({
       )}
       {!collapsed && (
         <>
+      {topRow}
       {error && (
         <div
           role="alert"

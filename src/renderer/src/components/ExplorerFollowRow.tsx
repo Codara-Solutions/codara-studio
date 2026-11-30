@@ -1,0 +1,107 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { explorerFollow, type ExplorerFollow } from "@shared/explorer-follow";
+import type { Workspace } from "@shared/types";
+
+// One quiet row at the top of the Explorer (DESIGN.md, "Parent folders and
+// agents elsewhere"): the active pane works outside the tree, Show it; the
+// tree shows the pane's folder, Back.
+
+// The folder each workspace's Explorer shows instead of the workspace, for
+// this run of the app only.
+const shownRoots = new Map<string, string>();
+
+/**
+ * The Explorer's root for `workspace` and its follow row. Main resolves and
+ * allows the pane's folder (`pty.showFolder`); the renderer never names one.
+ */
+export function useExplorerRoot(
+  workspace: Workspace | null,
+  activePaneId: string | null,
+  activeFolder: string | null,
+): { root: string | null; follow: ExplorerFollow; show: () => void; back: () => void } {
+  const local = workspace && !workspace.remote ? workspace : null;
+  const [root, setRoot] = useState<string | null>(() => (local ? (shownRoots.get(local.id) ?? null) : null));
+  useEffect(() => setRoot(local ? (shownRoots.get(local.id) ?? null) : null), [local?.id]);
+  const treeRoot = root ?? workspace?.cwd ?? null;
+  const follow = useMemo(
+    () => (local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder) : null),
+    [local, treeRoot, activeFolder],
+  );
+  const show = useCallback(() => {
+    if (!local || !activePaneId) return;
+    const id = local.id;
+    void window.spark.pty
+      .showFolder(activePaneId)
+      .then((folder) => {
+        if (!folder) return;
+        shownRoots.set(id, folder);
+        setRoot(folder);
+      })
+      .catch(() => undefined);
+  }, [local, activePaneId]);
+  const back = useCallback(() => {
+    if (local) shownRoots.delete(local.id);
+    setRoot(null);
+  }, [local]);
+  return { root: treeRoot, follow, show, back };
+}
+
+const folderName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+
+export default function ExplorerFollowRow({
+  follow,
+  onShow,
+  onBack,
+}: {
+  follow: ExplorerFollow;
+  onShow: () => void;
+  onBack: () => void;
+}) {
+  if (!follow) return null;
+  const name = folderName(follow.folder);
+  return (
+    <div
+      data-testid="explorer-follow"
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        flex: "0 0 auto",
+        padding: "4px 10px 4px 14px",
+        borderBottom: "1px solid var(--rule-soft)",
+        color: "var(--muted)",
+        fontSize: 11,
+      }}
+    >
+      <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+        {follow.kind === "show" ? (
+          <>
+            The active pane works in <b style={{ color: "var(--ink-dim)", fontWeight: 600 }}>{name}</b>.
+          </>
+        ) : (
+          "Showing where the active pane works."
+        )}
+      </span>
+      <button
+        type="button"
+        onClick={() => (follow.kind === "show" ? onShow() : onBack())}
+        style={{
+          appearance: "none",
+          flex: "0 0 auto",
+          marginLeft: "auto",
+          padding: "1px 6px",
+          border: "1px solid var(--rule-strong)",
+          borderRadius: 5,
+          background: "transparent",
+          color: "var(--ink-dim)",
+          fontFamily: "var(--font-sans)",
+          fontSize: 11,
+          whiteSpace: "nowrap",
+          cursor: "default",
+        }}
+      >
+        {follow.kind === "show" ? "Show it" : `Back to ${name}`}
+      </button>
+    </div>
+  );
+}

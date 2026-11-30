@@ -27,6 +27,9 @@ function readPick(workspaceId: string): string | null {
 export interface SourceRepo extends SourceRepoView {
   /** Show `path`, or go back to the default with null. Remembered per workspace. */
   pick: (path: string | null) => void;
+  /** The active terminal pane, and the folder it works in (its repository when it is in one). */
+  activePaneId: string | null;
+  activeFolder: string | null;
 }
 
 const EMPTY_SCAN: SourceRepoScan = { workspaceRepo: null, found: [], panes: {} };
@@ -143,5 +146,14 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
     [local, facts],
   );
 
-  return useMemo(() => ({ ...view, pick }), [view, pick]);
+  const active = useMemo(() => {
+    const paneId = facts?.activePaneId ?? null;
+    const cwd = facts?.panes.find((pane) => pane.paneId === paneId)?.cwd ?? null;
+    return { paneId, folder: cwd ? (facts?.scan.panes[cwd] ?? cwd) : null };
+  }, [facts]);
+
+  return useMemo(
+    () => ({ ...view, pick, activePaneId: active.paneId, activeFolder: active.folder }),
+    [view, pick, active],
+  );
 }
