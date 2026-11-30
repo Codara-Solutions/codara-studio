@@ -455,7 +455,9 @@ test("notification link pictures and row heights", async () => {
     if ((await menu(page).count()) > 0) {
       await page.waitForTimeout(250);
       await shot4("x4-menu", [row(page, "ci-40"), menu(page)]);
-      await page.screenshot({ path: join(dir!, `${set}-panel-menu.png`), scale: "device" });
+      // The panel only: the rest of the window shows the shell, whose prompt
+      // names the machine.
+      await page.screenshot({ path: join(dir!, `${set}-panel-menu.png`), clip: box!, scale: "device" });
     }
     await writeFile(join(dir!, `${set}-rows.json`), JSON.stringify(report, null, 1));
   } finally {
