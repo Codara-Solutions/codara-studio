@@ -1582,6 +1582,7 @@ function WorkspaceFolder({
       {...dragHandlers}
     >
       <div
+        className="spark-rail-row"
         style={{
           minHeight: 28,
           display: "flex",
@@ -1695,8 +1696,10 @@ function WorkspaceFolder({
             <button
               ref={folderMenuBtnRef}
               type="button"
-              className="spark-icon-btn"
+              className="spark-icon-btn spark-rail-row-more"
               title="Folder actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
               style={{
                 ["--spark-icon-btn-size" as string]: "18px",
@@ -2442,7 +2445,7 @@ function WorkspaceRow({
       data-workspace-id={ws.id}
       data-active={active ? "true" : undefined}
       data-nested={nested ? "true" : undefined}
-      className={nested ? (faded || removing ? "rail-child rail-child-faded" : "rail-child") : undefined}
+      className={nested ? (faded || removing ? "spark-rail-row rail-child rail-child-faded" : "spark-rail-row rail-child") : "spark-rail-row"}
       data-removing={removing ? "true" : undefined}
       draggable={!editing && !nested}
       onDragStart={(event) => {
@@ -2846,6 +2849,11 @@ function WorkspaceRow({
           <button
             ref={menuBtnRef}
             type="button"
+            className="spark-rail-row-more"
+            aria-haspopup={editing ? undefined : "menu"}
+            aria-expanded={editing ? undefined : menuOpen}
+            // While renaming this is the "Done" check, not a row action.
+            data-pinned={editing ? "true" : undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (editing) {
@@ -2883,12 +2891,10 @@ function WorkspaceRow({
               justifyContent: "center",
               cursor: "default",
               padding: 0,
-              opacity: menuOpen || moreHover || active || editing ? 1 : 0.72,
+              // Opacity and transition come from .spark-rail-row-more.
               boxShadow: moreFocus
                 ? "var(--focus-ring, 0 0 0 2px var(--accent-edge))"
                 : "none",
-              transition:
-                "color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out)",
             }}
           >
             {editing ? (
