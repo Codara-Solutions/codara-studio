@@ -476,7 +476,8 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     expect(capabilityGlass!.rowVisibility).toBe("auto");
     expect(capabilityGlass!.width).toBe(capabilityGlass!.expectedWidth);
     expect(capabilityGlass!.height).toBe(capabilityGlass!.expectedHeight);
-    expect(capabilityGlass!.borderRadius).toBe("12px");
+    // --radius-dialog, the same corners as the Settings panel.
+    expect(capabilityGlass!.borderRadius).toBe("20px");
     if (process.env.SPARK_CAPABILITY_SCREENSHOT) {
       await page.screenshot({ path: process.env.SPARK_CAPABILITY_SCREENSHOT });
     }

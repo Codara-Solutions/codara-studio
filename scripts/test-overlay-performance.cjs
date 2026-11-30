@@ -87,7 +87,8 @@ async function main() {
   assert.match(app, /!isHubOwnedRun\(r\) && !isBoardCardRun\(r\)/);
   assert.doesNotMatch(app, /!isBoardCardRun\(r\)\) \|\| r\.status === "blocked"/);
   const awayDigest = app.slice(app.indexOf("function AwayDigestCard"));
-  assert.match(awayDigest, /className="spark-toast"/);
+  // The digest is a plain toast surface; extra classes (its status mark) are fine.
+  assert.match(awayDigest, /className="spark-toast(?: [\w-]+)*"/);
   assert.doesNotMatch(awayDigest.slice(0, awayDigest.indexOf("function AppContent")), /spark-glass--strong/);
   const styles = source("styles.css");
   assert.match(styles, /html:not\(\[data-glass="off"\]\) \.spark-toast[\s\S]*?backdrop-filter:/);

@@ -1484,7 +1484,7 @@ function ResultCard({
     setAnswerDraft("");
   };
   return (
-    <div className={`automation-result${card.failed ? " is-failed" : ""}`} data-testid="automation-result">
+    <div className={`automation-result${card.failed ? " is-failed edge-mark" : ""}`} data-testid="automation-result">
       <div className="automation-result__headline">{card.headline}</div>
       <div className="automation-result__body"><MoneyText text={card.body} /></div>
       {pendingQuestion && liveRun && (

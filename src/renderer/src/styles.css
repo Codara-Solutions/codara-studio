@@ -92,13 +92,13 @@
   --font-size: 13px;
 
   /* Terminal panes — macOS-like rounded cards with a soft gutter */
-  --terminal-pane-radius: 13px;
+  --terminal-pane-radius: 14px;
   --terminal-pane-pad: 8px;
   --terminal-pane-gap: 3px;
 
   /* Tab strip — rounded tops, active tab joins the content area */
   --tabbar-h: 36px;
-  --tab-radius: 10px;
+  --tab-radius: 12px;
   --tab-pad-x: 12px;
   /* Tab chip height. The strip stays --tabbar-h; the chip is deliberately
      shorter so it floats with equal breathing room above and below
@@ -153,7 +153,7 @@
      highlight and a black-tinted inner recess. Each light theme re-tints both
      (a 3% white highlight vanishes on bright paper; black wells read as soot),
      exactly as --shadow-1/-2 are re-tinted per light palette. */
-  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.04);
+  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.05);
   --well: inset 0 1px 2px oklch(0 0 0 / 0.22);
 
   /* ── Refinement tokens (append-only) ──────────────────────────────────────
@@ -161,9 +161,41 @@
      notification/status vocabulary, all referenced app-wide. Small controls
      nest at 5px inside 9px popovers; surfaces sit at 7px; the active-tab seam
      and press beat are ink-based so they re-tint per theme. */
-  --radius-control: 7px;   /* icon buttons, chips, menu items, swatches, closes */
-  --radius-surface: 10px;  /* rows, cards, bubbles, inputs, toasts */
-  --radius-popover: 12px;  /* every menu / dropdown / popover (the .spark-menu standard) */
+  --radius-control: 9px;   /* icon buttons, chips, menu items, swatches, closes */
+  --radius-surface: 14px;  /* rows, cards, bubbles, inputs, toasts */
+  --radius-popover: 16px;  /* every menu / dropdown / popover (the .spark-menu standard) */
+  --radius-dialog: 20px;   /* Settings, the session picker */
+
+  /* Soft depth (DESIGN.md, "Soft depth, edge to edge"). Things that belong
+     together share one soft surface; groups are told apart by a step in
+     surface or a soft shadow, never by a line or by empty space. None of
+     these take room: a surface is a fill, an edge is a transparent border
+     that keeps its old 1px, a lift is a shadow.
+       --group-surface : the fill of a group (a rail folder, the Source
+                         Control lanes, the commit box), one step LIGHTER
+                         than the panel it sits on: mixed toward the ink on
+                         dark palettes, toward white on light ones, never
+                         toward black. No outline.
+       --group-shadow  : the group's very soft drop.
+       --group-hair    : the hairline between two rows of one group.
+       --group-veil    : the same step on a see-through surface (the
+                         session picker's list on glass).
+       --raise-shadow  : the soft drop under a raised chip (the active tab).
+       --pane-focus-edge: the focused pane's outline, half-strength accent,
+                         no glow.
+       --mark-*        : a status marker on a card (a toast's status, a
+                         failed result): a short straight bar with round
+                         ends, inset from the edge and from the top and
+                         bottom, so it never bends around a rounded corner.
+                         The current row of a list is a tint, not a bar. */
+  --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
+  --group-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
+  --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
+  --group-veil: color-mix(in oklab, var(--ink) 4%, transparent);
+  --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+  --pane-focus-edge: color-mix(in oklch, var(--accent) 45%, transparent);
+  --mark-width: 3px;
+  --mark-inset: 7px;
 
   /* The active-tab top seam highlight — ink-based so it stays in-key on light
      paper (a white inset smudges on bright surfaces). Re-tinted under each
@@ -297,6 +329,39 @@
   --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(50% * var(--glass-veil-scale, 1)), 98%), transparent);
 }
 
+/* Soft depth on paper: a group is a lighter paper card with an ink-tinted
+   drop, never a black-tinted one, which reads as soot on a bright surface. */
+:root[data-theme-mode="light"] {
+  --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
+  --group-veil: oklch(1 0 0 / 0.5);
+  --group-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 8%, transparent);
+  --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
+}
+
+/* On a dark palette a group is a step lighter than the panel, so the
+   faintest grey tier would read fainter there than on the bare panel: inside
+   a group it takes a lighter value that clears 4.5:1. Only the parts on a
+   surface: the checkout lane's details (Changes, History) sit on the panel. */
+:root:not([data-theme-mode="light"])
+  :is(.spark-workspace-folder, .lane:not([data-own]), .lane[data-own] > .lane-head, .scm-own-commit) {
+  --muted-2: color-mix(in oklab, var(--muted) 55%, var(--ink));
+}
+
+/* A card's status marker (--mark-*): a bar beside the content, never a
+   stripe along the edge, which on a rounded surface follows the corner and
+   reads as a fin. The host is positioned and sets --mark-color. */
+.edge-mark::after {
+  content: "";
+  position: absolute;
+  top: var(--mark-inset);
+  bottom: var(--mark-inset);
+  left: var(--mark-left, 3px);
+  width: var(--mark-width);
+  border-radius: 999px;
+  background: var(--mark-color, var(--accent));
+  pointer-events: none;
+}
+
 /* Deep group tones for bright paper: each keeps at least 3.5:1 against the
    light panels. The group label mixes in ink to reach 4.5:1 as text. */
 :root[data-theme-mode="light"] {
@@ -382,6 +447,46 @@
   --ok: #98c379;
   --info: #61afef;
   --warn: #e5c07b;
+}
+
+/* Graphite: neutral black-grey, the rails darkest and the work area one step
+   up, and one teal accent whatever the workspace colour (the workspace keeps
+   its colour on its own tile). --theme-accent is what applyWorkspaceAccent
+   uses in place of the workspace colour; only a theme with one fixed accent
+   sets it. DESIGN.md, "Soft depth, edge to edge". */
+:root[data-theme="graphite"] {
+  color-scheme: dark;
+
+  --theme-accent: #2aa298;
+
+  --bg: #121214;
+  --panel: #0b0b0c;
+  --panel-2: #1b1b1e;
+  --panel-3: #26262a;
+
+  --ink: #ededef;
+  --ink-dim: #b8b8be;
+  /* Both muted tiers clear 4.5:1 on every Graphite surface, --panel-3
+     included (4.64 for --muted-2). */
+  --muted: #9a9aa3;
+  --muted-2: #8e8e97;
+
+  --rule: #232326;
+  --rule-strong: #3a3a3f;
+  --rule-soft: #19191b;
+
+  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
+  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
+  --shadow-1: 0 8px 22px rgb(0 0 0 / 0.5);
+  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
+
+  /* The rails are near black, where a drop barely shows: a group's step is a
+     little larger and a faint top highlight carries its edge. */
+  --group-surface: color-mix(in oklab, var(--ink) 4.5%, var(--panel));
+  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.5);
+}
+:root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
+  --st-faint: var(--muted);
 }
 
 /* ── Light palettes ─────────────────────────────────────────────────────────
@@ -660,7 +765,10 @@ a { color: inherit; }
   gap: 8px;
   padding: 0 10px;
   background: var(--panel);
-  border-bottom: 1px solid var(--rule-soft);
+  /* No line under the strip: the pane below is its own surface. The 1px
+     stays, transparent, so the strip keeps its height and the drop state
+     can still colour it. */
+  border-bottom: 1px solid transparent;
   position: relative;
   box-sizing: border-box;
 }
@@ -782,16 +890,16 @@ a { color: inherit; }
   color: var(--ink);
 }
 
-/* Raised chip: the --panel-2 face reads a step above the strip, the hairline
-   gives it an edge, and --lift-hi is the same 1px top highlight that lifts
-   every other raised surface. No geometry changes between states, so
+/* Raised chip: the --panel-2 face reads a step above the strip, a soft drop
+   (--raise-shadow) gives it its edge instead of a hairline, and --lift-hi is
+   the same 1px top highlight that lifts every other raised surface. No geometry changes between states, so
    activating a tab never nudges its neighbours. */
 .spark-tab--active {
   z-index: 2;
   background: var(--panel-2);
   color: var(--ink);
-  border-color: var(--rule-soft);
-  box-shadow: var(--lift-hi);
+  border-color: transparent;
+  box-shadow: var(--lift-hi), var(--raise-shadow);
 }
 
 .spark-tab--dragging {
@@ -2206,7 +2314,9 @@ a { color: inherit; }
   background: var(--panel-2);
   border: 1px solid var(--rule);
 }
-.automation-result.is-failed { box-shadow: inset 3px 0 0 var(--danger); }
+/* A bar beside the text (.edge-mark), not a stripe around the corner. */
+.automation-result { position: relative; }
+.automation-result.is-failed { --mark-color: var(--danger); --mark-inset: 12px; }
 .automation-result__headline {
   font-size: 12.5px;
   font-weight: 600;
@@ -4863,16 +4973,17 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
    no sheen and no fresnel edge, which read as a flat card sitting right beside
    the fully-glass "While you were away" digest. The stack lives here rather
    than inline on the card because the glass recipe IS a box-shadow stack: an
-   inline shadow carrying the status stripe would clobber it. The card passes
-   its tone in through --toast-status instead, so this owns the whole stack. */
+   inline shadow would clobber it. The status is a bar beside the content
+   (.edge-mark, its tone in --mark-color), not an inset stripe, which would
+   bend around the rounded corners. */
 .spark-toast {
-  --toast-status: inset 3px 0 0 var(--accent);
+  --mark-inset: 12px;
   border: 1px solid var(--rule);
   background: var(--notify-surface, var(--panel-2));
-  box-shadow: var(--toast-status), var(--shadow-1);
+  box-shadow: var(--shadow-1);
 }
 .spark-toast[data-lifted="true"] {
-  box-shadow: var(--toast-status), var(--shadow-2);
+  box-shadow: var(--shadow-2);
 }
 @media not (prefers-reduced-transparency: reduce) {
   html:not([data-glass="off"]) {
@@ -4919,7 +5030,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     backdrop-filter: var(--glass-lens) blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
     border-color: var(--glass-border);
     box-shadow:
-      var(--toast-status),
       var(--glass-edge-hi),
       var(--glass-edge-lo),
       var(--glass-bloom),
@@ -4927,7 +5037,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   }
   html:not([data-glass="off"]) .spark-toast[data-lifted="true"] {
     box-shadow:
-      var(--toast-status),
       var(--glass-edge-hi),
       var(--glass-edge-lo),
       var(--glass-bloom),
@@ -5129,7 +5238,7 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     "nav footer";
   overflow: hidden;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-dialog);
   background: var(--st-surface);
   color: var(--ink);
   font-size: 13px;
@@ -8019,11 +8128,13 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   --st-faint: color-mix(in oklab, var(--ink) 46%, var(--panel));
   --st-hover: color-mix(in oklab, var(--ink) 3.5%, transparent);
   --st-selected: color-mix(in oklab, var(--ink) 9%, transparent);
-  /* Grouped cards: a step lighter than the pane, with the rows' own
-     padding, so every card's controls end on one edge. */
+  /* Grouped cards: a step lighter than the pane, softly raised with no
+     outline, with the rows' own padding, so every card's controls end on
+     one edge. */
   --st-card: color-mix(in oklab, var(--ink) 3.2%, var(--st-surface));
-  --st-card-line: color-mix(in oklab, var(--ink) 8%, transparent);
-  --st-card-radius: 10px;
+  --st-card-line: transparent;
+  --st-card-radius: 16px;
+  --st-card-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 6px 18px rgb(0 0 0 / 0.18);
   --st-row-x: 16px;
   --st-pad-x: 32px;
 }
@@ -8042,7 +8153,8 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   --st-hover: color-mix(in oklab, var(--ink) 3.5%, transparent);
   --st-selected: color-mix(in oklab, var(--ink) 7%, transparent);
   --st-card: var(--bg);
-  --st-card-line: color-mix(in oklab, var(--ink) 11%, transparent);
+  --st-card-line: transparent;
+  --st-card-shadow: 0 1px 2px oklch(0 0 0 / 0.04), 0 4px 14px color-mix(in oklab, var(--ink) 8%, transparent);
 }
 /* In light themes Settings reads like grouped system settings: paper cards
    on a pane a shade darker than the paper. */
@@ -8066,7 +8178,7 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     "nav footer";
   overflow: hidden;
   border: 1px solid var(--rule);
-  border-radius: 12px;
+  border-radius: var(--radius-dialog);
   background: var(--st-surface);
   color: var(--ink);
   font-family: var(--font-sans);
@@ -8441,9 +8553,7 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   border: 1px solid var(--st-card-line);
   border-radius: var(--st-card-radius);
   background: var(--st-card);
-}
-:root[data-theme-mode="light"] .st-card {
-  box-shadow: 0 1px 2px oklch(0 0 0 / 0.04);
+  box-shadow: var(--st-card-shadow);
 }
 .st-card > * + * {
   border-top: 1px solid var(--st-line);
@@ -9345,9 +9455,7 @@ button.spark-badge.agent-cli-mark:focus-visible {
   border: 1px solid var(--st-card-line);
   border-radius: var(--st-card-radius);
   background: var(--st-card);
-}
-:root[data-theme-mode="light"] .st-list {
-  box-shadow: 0 1px 2px oklch(0 0 0 / 0.04);
+  box-shadow: var(--st-card-shadow);
 }
 /* A list inside a row of a card is framed, not filled again. */
 .st-card .st-list {
@@ -9735,6 +9843,7 @@ button.st-list__row:hover,
   border: 1px solid var(--st-card-line);
   border-radius: var(--st-card-radius);
   background: var(--st-card);
+  box-shadow: var(--st-card-shadow);
   color: var(--st-desc);
   font-size: 12.5px;
   line-height: 1.5;

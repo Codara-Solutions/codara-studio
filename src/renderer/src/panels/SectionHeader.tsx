@@ -72,7 +72,9 @@ export function SectionHeader({
         alignItems: "center",
         gap: 6,
         padding: leadSlots ? "0 7px 0 5px" : "0 10px 0 20px",
-        borderBottom: "1px solid var(--rule-soft)",
+        // No line under the band: its lift and the body's well tell them
+        // apart. The border stays, transparent, so the height never moves.
+        borderBottom: "1px solid transparent",
         background: hover
           ? "color-mix(in oklab, var(--ink) 3%, var(--panel))"
           : "var(--panel)",

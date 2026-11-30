@@ -2021,10 +2021,9 @@ function PaneFocusRing() {
         inset: 0,
         zIndex: 20,
         pointerEvents: "none",
-        border: "1px solid var(--accent)",
+        border: "1px solid var(--pane-focus-edge)",
         borderRadius: "var(--terminal-pane-radius)",
-        boxShadow: "0 0 18px var(--accent-glow)",
-        transition: "box-shadow var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out)",
+        transition: "border-color var(--motion-fast) var(--ease-out)",
       }}
     />
   );

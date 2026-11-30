@@ -9,8 +9,9 @@ import { join } from "node:path";
 // one such surface left on plain blur (`.spark-backdrop-glass`) — no lens, no
 // sheen, no fresnel edge — because the glass recipe IS a box-shadow stack and
 // the card's inline shadow (status stripe + hover lift) replaced it wholesale.
-// The stack now lives in `.spark-toast` and the tone travels in as
-// --toast-status, which is what these assertions pin.
+// The stack now lives in `.spark-toast`; the status is a bar beside the
+// content (.edge-mark) whose tone travels in as --mark-color, so it never
+// bends around the card's rounded corners. These assertions pin both.
 
 async function launch() {
   const root = await mkdtemp(join(tmpdir(), "codara-toast-glass-"));
@@ -56,6 +57,7 @@ function surfaceOf(page: Page) {
         (cs as CSSStyleDeclaration & { webkitBackdropFilter?: string }).webkitBackdropFilter ||
         "none",
       shadow: cs.boxShadow,
+      mark: (({ backgroundColor, top, bottom }) => ({ backgroundColor, top, bottom }))(getComputedStyle(el, "::after")),
       backgroundImage: cs.backgroundImage,
       backgroundColor: cs.backgroundColor,
     };
@@ -100,12 +102,13 @@ test("a run toast is the app's glass material, and falls back cleanly with glass
     expect(glass.backdrop).toContain("blur");
     // Sheen across the top.
     expect(glass.backgroundImage).toContain("gradient");
-    // The status stripe survives as the FIRST layer, with the fresnel edges
-    // composed behind it rather than replaced by it.
-    expect(glass.shadow.startsWith("oklch(0.78 0.16 145)")).toBe(true);
-    expect(glass.shadow).toContain("inset");
-    // edge-hi + edge-lo + bloom + drop, on top of the stripe.
-    expect(glass.shadow.split(", ").length).toBeGreaterThanOrEqual(5);
+    // The status is a straight bar inset from the corners, in the tone.
+    expect(glass.mark.backgroundColor).toBe("oklch(0.78 0.16 145)");
+    expect(glass.mark.top).toBe("12px");
+    expect(glass.mark.bottom).toBe("12px");
+    expect(glass.shadow.startsWith("oklch(0.78 0.16 145)")).toBe(false);
+    // edge-hi + edge-lo + bloom + drop.
+    expect(glass.shadow.split(", ").length).toBeGreaterThanOrEqual(4);
     // The toast is the only glass on screen: the window behind it is solid.
     const frostedElsewhere = await page.evaluate(() =>
       Array.from(document.querySelectorAll<HTMLElement>("*"))
@@ -123,7 +126,7 @@ test("a run toast is the app's glass material, and falls back cleanly with glass
     const opaque = (await surfaceOf(page))!;
     expect(opaque.backdrop === "none" || opaque.backdrop === "").toBe(true);
     expect(opaque.backgroundColor).not.toContain("/");
-    expect(opaque.shadow.startsWith("oklch(0.78 0.16 145)")).toBe(true);
+    expect(opaque.mark.backgroundColor).toBe("oklch(0.78 0.16 145)");
   } finally {
     await app.close();
   }

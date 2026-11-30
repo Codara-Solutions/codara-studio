@@ -28,7 +28,10 @@ export function resolveWorkspaceAccent(color: string): WorkspaceAccentTokens {
  */
 export function applyWorkspaceAccent(color: string): void {
   const root = document.documentElement;
-  const accent = resolveWorkspaceAccent(color);
+  // A theme with one fixed accent (Graphite) wins over the workspace colour
+  // everywhere but the workspace's own tile, which resolves its colour itself.
+  const themeAccent = getComputedStyle(root).getPropertyValue("--theme-accent").trim();
+  const accent = resolveWorkspaceAccent(themeAccent || color);
   root.style.setProperty("--workspace-accent", accent.raw);
   root.style.setProperty("--accent", accent.raw);
   root.style.setProperty("--accent-text", accent.readable);
