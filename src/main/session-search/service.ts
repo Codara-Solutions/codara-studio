@@ -470,6 +470,8 @@ function onPassProgress(filesTotal: number, filesDone: number): void {
 interface RunningPass {
   promise: Promise<void>;
   pace: IndexPace;
+  /** Set by stopPass: a pass that has not sent its sync yet never sends it. */
+  stopped?: boolean;
 }
 
 let pass: RunningPass | null = null;
@@ -533,6 +535,7 @@ function runPass(pace: IndexPace): Promise<void> {
       // A delete the index missed is applied before a pass can keep it.
       await flushDrops();
       const roots = await resolveSessionRoots();
+      if (current.stopped) return;
       // Read when the pass starts: a session turned into a kept copy is never
       // decided on by a setting that changed under it.
       await call({ type: "sync", roots, agents: prefs.agents, pace: current.pace, keepRemoved: preferences().keepRemoved });
@@ -560,6 +563,7 @@ function runPass(pace: IndexPace): Promise<void> {
 async function stopPass(): Promise<void> {
   const running = pass;
   if (!running) return;
+  running.stopped = true;
   control({ type: "abort" });
   await running.promise.catch(() => undefined);
 }
@@ -609,10 +613,7 @@ function onPreferencesChanged(previous: SessionSearchPreferences, next: SessionS
   }
   if (previous.keepRemoved && !next.keepRemoved && pass) {
     // A pass that started with keeping on must not keep anything more.
-    void stopPass().then(() => {
-      passWanted = true;
-      scheduleTick(2_000);
-    });
+    void restartPass();
   }
   if (next.enabled && previous.agents.join() !== next.agents.join()) {
     // Agents taken out are dropped by the next pass; agents added are read.
@@ -648,6 +649,16 @@ export async function stopSessionSearch(): Promise<void> {
   tickTimer = null;
   if (pauseTimer) clearInterval(pauseTimer);
   pauseTimer = null;
+  // Drops still waiting are applied before quitting, briefly: a deleted
+  // session must not come back as a kept copy at the next launch.
+  if (pendingDrops.size > 0 && (await indexFileExists())) {
+    await stopPass();
+    const apply = async () => {
+      await ensureOpen();
+      await flushDrops();
+    };
+    await Promise.race([apply().catch(() => undefined), new Promise<void>((done) => setTimeout(done, 2_000).unref())]);
+  }
   await stopWorker();
 }
 
@@ -837,12 +848,28 @@ export async function forgetKeptSession(key: unknown): Promise<SessionSearchStat
   // The file is rewritten without the text, which a pass must not be writing to.
   await stopPass();
   await ensureOpen();
-  if (await call<boolean>({ type: "forget", key })) {
-    await sessionLabelStore().update(key, { name: null, pinned: false }).catch(() => undefined);
-    await sendLabels().catch(() => undefined);
+  try {
+    if (await call<boolean>({ type: "forget", key })) await clearLabels([key]);
+  } finally {
+    // Rows can be gone even when the rewrite after them failed.
+    await reloadStats();
   }
-  applyStats(await call<IndexStats>({ type: "stats" }));
   return sessionSearchStatus();
+}
+
+async function reloadStats(): Promise<void> {
+  const stats = await call<IndexStats>({ type: "stats" }).catch(() => null);
+  if (stats) applyStats(stats);
+}
+
+/** Names and pins of sessions forgotten for good; one write, and only if any had one. */
+async function clearLabels(keys: readonly string[]): Promise<void> {
+  const store = sessionLabelStore();
+  await store.load().catch(() => undefined);
+  const labelled = store.snapshot();
+  const toClear = keys.filter((key) => key in labelled);
+  for (const key of toClear) await store.update(key, { name: null, pinned: false }).catch(() => undefined);
+  if (toClear.length > 0) await sendLabels().catch(() => undefined);
 }
 
 /**
@@ -853,24 +880,34 @@ async function dropDeletedSession(agent: string, sessionId: string): Promise<voi
   const key = `${agent}:${sessionId}`;
   if (!isSessionLabelKey(key)) return;
   pendingDrops.add(key);
-  if (!(await indexFileExists())) {
-    pendingDrops.delete(key);
-    return;
-  }
+  // With keeping off nothing changes: a pass drops a session whose transcript
+  // is gone, and the next one applies the drop before it reads anything.
+  if (!preferences().keepRemoved || !(await indexFileExists())) return;
   // A pass reading that session would write it again with the row ids it
-  // already holds, so it stops first and starts over afterwards.
-  const wasRunning = pass !== null;
-  await stopPass();
-  try {
+  // already holds, so it stops first and starts over at the same pace.
+  await restartPass(async () => {
+    // Delete index may have removed the file meanwhile; nothing to drop then.
+    if (!(await indexFileExists())) {
+      pendingDrops.clear();
+      return;
+    }
     await ensureOpen();
     await flushDrops();
     applyStats(await call<IndexStats>({ type: "stats" }));
-  } catch {
-    // Still pending: the next pass applies it before it reads anything.
-  }
-  if (wasRunning && preferences().enabled) {
-    passWanted = true;
-    scheduleTick(2_000);
+  }).catch(() => undefined);
+}
+
+/**
+ * Stops the running pass, does `between`, and starts it again at the pace it
+ * had: an interactive first build is not turned into a paused background one.
+ */
+async function restartPass(between: () => Promise<void> = async () => undefined): Promise<void> {
+  const pace = pass?.pace ?? null;
+  await stopPass();
+  try {
+    await between();
+  } finally {
+    if (pace && preferences().enabled) void runPass(pace);
   }
 }
 
@@ -895,11 +932,12 @@ export async function forgetKeptSessions(): Promise<SessionSearchStatus> {
   if (!(await indexFileExists())) return sessionSearchStatus();
   await stopPass();
   await ensureOpen();
-  const forgotten = await call<string[]>({ type: "forget-kept" });
-  // Their names and pins go with them, as with a single Forget.
-  for (const key of forgotten) await sessionLabelStore().update(key, { name: null, pinned: false }).catch(() => undefined);
-  if (forgotten.length > 0) await sendLabels().catch(() => undefined);
-  applyStats(await call<IndexStats>({ type: "stats" }));
+  try {
+    // Their names and pins go with them, as with a single Forget.
+    await clearLabels(await call<string[]>({ type: "forget-kept" }));
+  } finally {
+    await reloadStats();
+  }
   return sessionSearchStatus();
 }
 

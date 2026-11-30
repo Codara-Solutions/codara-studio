@@ -283,7 +283,8 @@ async function main() {
           worker.call({ type: "drop", key: `claude:${ids.lynx}` }),
         ]);
         assert.equal(dropped.value, true);
-        assert.ok(passed.status === "rejected" || passed.status === "fulfilled");
+        assert.equal(passed.status, "rejected", "the drop stopped the pass");
+        assert.match(String(passed.reason), /pass was stopped/);
         await worker.call({ type: "sync", roots, agents: ["claude"], pace: "interactive", keepRemoved: true });
         const lynx = await worker.call({ type: "search", input: { ...input, query: "lynxwing" } });
         assert.deepEqual(lynx.hits, [], "a deleted session is not kept");
@@ -291,6 +292,11 @@ async function main() {
       } finally {
         await worker.stop();
       }
+      const { DatabaseSync } = require("node:sqlite");
+      const db = new DatabaseSync(dbPath);
+      const orphans = db.prepare("SELECT COUNT(*) AS n FROM messages WHERE session_row NOT IN (SELECT id FROM sessions)").get().n;
+      db.close();
+      assert.equal(orphans, 0, "no message is left under a session that is gone");
       assert.equal(fs.existsSync(`${dbPath}.next`), false);
     });
 
