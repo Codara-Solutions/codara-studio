@@ -113,7 +113,7 @@ account, because that sign-in belongs to the account.
 
 ### Pi
 
-Pi panes (the **Pi worker** row in the **+** menu) run the `pi` you installed,
+Pi panes (the **Pi agent** row in the **+** menu) run the `pi` you installed,
 with your own `~/.pi` and whatever you signed in to there. Codara's accounts do
 not apply to them, and Cora never reads your `~/.pi`.
 

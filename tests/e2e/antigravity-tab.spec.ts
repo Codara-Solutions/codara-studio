@@ -61,7 +61,7 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
     await expect(row.getByRole("note")).toContainText("curl -fsSL https://antigravity.google/cli/install.sh | bash");
     await page.screenshot({ path: join(fixture.shots, "antigravity-1-not-installed.png") });
     // A click copies the command and starts nothing.
-    await row.getByRole("button", { name: /Antigravity worker/ }).click();
+    await row.getByRole("button", { name: /Antigravity agent/ }).click();
     await expect(row.getByText("Copied")).toBeVisible();
     expect(await readStarts(fixture)).toEqual([]);
     await page.keyboard.press("Escape");
@@ -72,7 +72,7 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
     await writeFile(join(fixture.binDir, "agy"), FAKE_AGY, { mode: 0o755 });
     row = await openPickerRow(page);
     await expect(row, "the menu searched again within 30 s").toHaveAttribute("data-installed", "false");
-    await row.getByRole("button", { name: /Antigravity worker/ }).click();
+    await row.getByRole("button", { name: /Antigravity agent/ }).click();
     await startNewFromPicker(page);
 
     const tab = page.locator("[data-tab-id]").filter({ hasText: "Antigravity" });
@@ -153,7 +153,7 @@ test("with resume after a restart off, agy does not come back", async ({}, testI
     await page.waitForLoadState("domcontentloaded");
     const row = await openPickerRow(page);
     await expect(row).toHaveAttribute("data-installed", "true", { timeout: 20_000 });
-    await row.getByRole("button", { name: /Antigravity worker/ }).click();
+    await row.getByRole("button", { name: /Antigravity agent/ }).click();
     await startNewFromPicker(page);
     await expect.poll(() => readStarts(fixture), { timeout: 30_000 }).toHaveLength(1);
     await expect(page.getByRole("status", { name: "ANTIGRAVITY ready" })).toBeVisible({ timeout: 30_000 });

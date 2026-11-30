@@ -642,6 +642,8 @@ is deleted, stopped, cancelled or ends its automation settles its question),
 
 These suites bundle renderer modules without React where they can:
 `test-chat-*`, `test-composer-fast-mode`, `test-model-effort-shortcuts`,
+`test-agent-labels` (the agents you open as tabs read "<Name> agent" in both
++ menus, the commands and the status bar; "worker" stays Cora's word),
 `test-agent-destinations` (where a pick, a comment or a tab reference from a
 browser tab can be sent, and the default),
 `test-review-notes` (review notes: the batch text an agent gets, the review

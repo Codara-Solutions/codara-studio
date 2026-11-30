@@ -136,8 +136,8 @@ test("terminal defaults split in the expected direction and Cmd/Ctrl+W closes on
     const tabsBefore = await page.locator(".spark-tab").count();
     await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
     const tabPicker = page.locator(".spark-tabbar-picker");
-    await expect(tabPicker.getByRole("button", { name: "Claude worker" })).toBeVisible();
-    const codexRow = tabPicker.getByRole("button", { name: "Codex worker" });
+    await expect(tabPicker.getByRole("button", { name: "Claude agent" })).toBeVisible();
+    const codexRow = tabPicker.getByRole("button", { name: "Codex agent" });
     await expect(codexRow).toBeVisible();
     await codexRow.dispatchEvent("click");
     const codexSessions = page.getByRole("dialog", { name: "Codex sessions" });

@@ -146,14 +146,14 @@ assert.doesNotMatch(
 assert.match(tabBar, /workerRuntimes\.length > 1/);
 assert.match(tabBar, /<SplitAgentsMark runtimes=\{workerRuntimes\}/);
 for (const [id, label, handler] of [
-  ["worker.newGrok", "New Grok worker pane", "handleNewWorkerPane(GROK_LAUNCH_COMMAND)"],
+  ["worker.newGrok", "New Grok agent pane", "handleNewWorkerPane(GROK_LAUNCH_COMMAND)"],
 ]) {
   assert.match(shortcutCommands, new RegExp(`\\| "${id}"`));
   assert.match(shortcutCommands, new RegExp(`id: "${id}"[\\s\\S]*?label: "${label}"`));
   assert.ok(app.includes(`"${id}": () => ${handler}`), `${id} must have an App handler`);
 }
 // The worker rows and the sessions commands show history first; a chord bound
-// to "New ... worker pane" never does.
+// to "New ... agent pane" never does.
 for (const [id, runtime, command] of [
   ["worker.claudeSessions", "claude", "CLAUDE_LAUNCH_COMMAND"],
   ["worker.codexSessions", "codex", "CODEX_LAUNCH_COMMAND"],
