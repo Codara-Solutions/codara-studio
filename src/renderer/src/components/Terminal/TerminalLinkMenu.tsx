@@ -27,10 +27,16 @@ const POINTER_GAP = 6;
 export function TerminalLinkMenu({
   request,
   onClose,
+  onAction,
+  zIndex = 50,
 }: {
   request: TerminalLinkMenuRequest;
   /** `refocusTerminal`: hand the keyboard back to the pane the link was in. */
   onClose: (refocusTerminal: boolean) => void;
+  /** Told which row was chosen, after the menu closed and before it runs. */
+  onAction?: (id: TerminalLinkActionId) => void;
+  /** Above the surface the link was in (the notification panel floats at 1300). */
+  zIndex?: number;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const itemsRef = useRef<Array<HTMLButtonElement | null>>([]);
@@ -88,6 +94,7 @@ export function TerminalLinkMenu({
     // Opening in Codara moves focus to the browser tab; the other actions
     // leave the user in the terminal they were in.
     onClose(id !== "codara");
+    onAction?.(id);
     runTerminalLinkAction(id, request.url);
   };
 
@@ -125,7 +132,7 @@ export function TerminalLinkMenu({
       onMouseDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
-      style={{ position: "fixed", left: position.left, top: position.top, zIndex: 50 }}
+      style={{ position: "fixed", left: position.left, top: position.top, zIndex }}
     >
       <div
         title={request.url}
