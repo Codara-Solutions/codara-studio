@@ -22,19 +22,24 @@ import { basename, dirname, join, sep } from "node:path";
 
 import {
   buildFtsMatch,
+  foldSessionTerm,
   isSessionSearchAgent,
   sessionCwdKey,
+  sessionQueryTerms,
+  sessionTermNeighbours,
   SNIPPET_MARK_END,
   SNIPPET_MARK_START,
   type SessionLabels,
   type SessionMatchKind,
   type SessionPreview,
   type SessionSearchAgent,
+  type SessionSearchCorrection,
   type SessionSearchHit,
   type SessionSearchMatch,
   type SessionTranscript,
   type SessionTranscriptMessage,
 } from "@shared/session-search";
+import { redactCredentials } from "../diagnostics/redact";
 import { ROLLOUT_FILENAME_UUID_RE } from "../orchestration/codex-sessions";
 import { ANTIGRAVITY_SUMMARY_DB, readAntigravitySummaries, type AntigravityConversation } from "./antigravity-summaries";
 import { endsWithNewlineAt, readJsonlLines } from "./jsonl-reader";
@@ -60,6 +65,10 @@ const SLICE_MESSAGES = 400;
 const RUN_JSON_MAX_BYTES = 16 * 1024 * 1024;
 const SUMMARY_MAX_BYTES = 512 * 1024;
 const CODEX_INDEX_MAX_BYTES = 8 * 1024 * 1024;
+/** Closest words a misspelled word may become, tried in turn until one finds sessions. */
+const CORRECTION_ATTEMPTS = 4;
+/** Neighbours looked at to find those attempts within the search's scope. */
+const CORRECTION_CANDIDATES = 12;
 /** Candidate sessions ranked before recency reorders them. */
 const CANDIDATE_SESSIONS = 300;
 // Session ids end up in a resume command typed into a shell, so only these
@@ -156,11 +165,34 @@ export interface IndexSearchInput {
   pinnedFirst?: boolean;
 }
 
+export interface IndexSearchResult {
+  hits: Omit<SessionSearchHit, "cwdExists">[];
+  hasMore: boolean;
+  correction?: SessionSearchCorrection | null;
+  unknownWords?: string[];
+}
+
 /** Where a session's transcript is, for Reveal transcript. */
 export interface IndexSessionRecord {
   agent: SessionSearchAgent;
   sessionId: string;
   transcriptPath: string | null;
+}
+
+/** What a handoff note is built from (handoff-note.ts). */
+export interface IndexHandoffSource {
+  agent: SessionSearchAgent;
+  sessionId: string;
+  title: string;
+  cwd: string | null;
+  branch: string | null;
+  transcriptPath: string | null;
+  /** Every message the index holds for the session. */
+  total: number;
+  /** The first thing the user said, unless it is among `recent`. */
+  first: SessionTranscriptMessage | null;
+  /** The latest messages that fit the budget, oldest first. */
+  recent: SessionTranscriptMessage[];
 }
 
 type Row = Record<string, unknown>;
@@ -332,6 +364,9 @@ export class SessionIndex {
         text,
         tokenize = 'unicode61 remove_diacritics 2'
       );
+      -- The index's own words and how many rows hold each, for "did you
+      -- mean". In temp, so it is never part of the file's schema.
+      CREATE VIRTUAL TABLE IF NOT EXISTS temp.messages_vocab USING fts5vocab (main, messages_fts, row);
     `);
     this.db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', ?)").run(String(SCHEMA_VERSION));
   }
@@ -953,7 +988,7 @@ export class SessionIndex {
    * word when none matches all), best match first, recent ones lifted. With
    * no query: the most recent sessions.
    */
-  search(input: IndexSearchInput): { hits: Omit<SessionSearchHit, "cwdExists">[]; hasMore: boolean } {
+  search(input: IndexSearchInput): IndexSearchResult {
     const filter = this.filterClause(input);
     const match = buildFtsMatch(input.query);
     if (!match) {
@@ -969,6 +1004,31 @@ export class SessionIndex {
       };
     }
     let candidates = this.rankedSessions(match, filter);
+    let correction: SessionSearchCorrection | null = null;
+    let unknownWords: string[] = [];
+    if (candidates.length === 0) {
+      // A word the index has never seen is most likely a typo: try the
+      // closest real words before falling back to any word. A closer word
+      // can be missing from this scope, so the next ones get a turn.
+      const fix = this.correctQuery(input.query, filter, input.scopeKeys !== null);
+      // Outside "every folder", which words exist elsewhere is not this caller's to learn.
+      if (input.scopeKeys === null) unknownWords = fix.unknown;
+      if (fix.unknown.length === 0) {
+        for (const attempt of fix.attempts) {
+          const found = this.rankedSessions(buildFtsMatch(attempt.query) as string, filter);
+          if (found.length > 0) {
+            candidates = found;
+            correction = attempt;
+            break;
+          }
+        }
+      }
+      if (candidates.length === 0 && fix.attempts.length > 0) {
+        const any = buildFtsMatch(fix.attempts[0].query, "any") as string;
+        candidates = this.rankedSessions(any, filter);
+        if (candidates.length > 0) correction = fix.attempts[0];
+      }
+    }
     if (candidates.length === 0) {
       const any = buildFtsMatch(input.query, "any");
       if (any && any !== match) candidates = this.rankedSessions(any, filter);
@@ -996,7 +1056,67 @@ export class SessionIndex {
         return this.toHit(row, matches, said?.snippet ?? null, said ? (said.kind as "user" | "assistant") : null);
       }),
       hasMore: scored.length > input.offset + input.limit,
+      correction,
+      unknownWords,
     };
+  }
+
+  /**
+   * Each typed word FTS5 finds nowhere (the last one as a prefix) becomes an
+   * indexed word one edit away, the one the most rows hold first. Attempt n
+   * takes each word's n-th such neighbour, or its last. Unknown lists the
+   * words with no neighbour.
+   */
+  private correctQuery(
+    query: string,
+    filter: { sql: string; params: SqlValue[] },
+    scoped: boolean,
+  ): { attempts: SessionSearchCorrection[]; unknown: string[] } {
+    // In a scoped search a replacement is only ever a word the searched
+    // sessions hold, so it never names a word from a folder left out.
+    const inScope = scoped
+      ? this.db.prepare(`
+          SELECT 1 FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid JOIN sessions s ON s.id = m.session_row
+          WHERE messages_fts MATCH ? AND ${filter.sql} LIMIT 1
+        `)
+      : null;
+    const terms = sessionQueryTerms(query);
+    const unknown: string[] = [];
+    const choices = terms.map((term, index) => {
+      // FTS5 itself decides whether a word exists, so it is folded exactly as the index folds it.
+      // A term is letters and digits only, so quoting it needs no escaping.
+      const match = index === terms.length - 1 ? `"${term}"*` : `"${term}"`;
+      if (this.stmt("SELECT 1 FROM messages_fts WHERE messages_fts MATCH ? LIMIT 1").get(match)) return null;
+      const neighbours = sessionTermNeighbours(foldSessionTerm(term));
+      const candidates = neighbours.length
+        ? this.stmt(
+            `SELECT term FROM temp.messages_vocab WHERE term IN (SELECT value FROM json_each(?)) ORDER BY doc DESC, term LIMIT ${CORRECTION_CANDIDATES}`,
+          )
+            .all(JSON.stringify(neighbours))
+            .map((row) => String(row.term))
+        : [];
+      const near: string[] = [];
+      for (const word of candidates) {
+        if (near.length === CORRECTION_ATTEMPTS) break;
+        if (!inScope || inScope.get(`"${word}"`, ...filter.params)) near.push(word);
+      }
+      if (near.length === 0) unknown.push(term);
+      return near;
+    });
+    const rounds = Math.max(0, ...choices.map((near) => near?.length ?? 0));
+    const attempts: SessionSearchCorrection[] = [];
+    for (let round = 0; round < rounds; round += 1) {
+      const replaced: SessionSearchCorrection["replaced"] = [];
+      const words = terms.map((term, index) => {
+        const near = choices[index];
+        if (!near || near.length === 0) return term;
+        const to = near[Math.min(round, near.length - 1)];
+        replaced.push({ from: term, to });
+        return to;
+      });
+      attempts.push({ query: words.join(" "), replaced });
+    }
+    return { attempts, unknown };
   }
 
   /** For each session on a page: its best match in its name, in what you said and in what the agent said. */
@@ -1154,6 +1274,81 @@ export class SessionIndex {
       };
     });
     return { key, messages, total };
+  }
+
+  /**
+   * The first user message and the latest messages whose text fits `budget`
+   * characters (the newest one always, cut to `clipChars`), each message's
+   * parts joined and its credentials masked. Read newest first and stopped at the budget, so a long
+   * session never sits in memory whole.
+   */
+  handoff(key: string, budget: number, clipChars: number): IndexHandoffSource | null {
+    const parsed = parseSessionKey(key);
+    if (!parsed) return null;
+    const session = this.stmt("SELECT * FROM sessions WHERE agent = ? AND session_id = ?").get(parsed.agent, parsed.sessionId);
+    if (!session) return null;
+    const sessionRow = num(session.id);
+    const total = num(
+      this.stmt("SELECT COUNT(*) AS n FROM messages WHERE session_row = ? AND part = 0").get(sessionRow)?.n,
+    );
+    // Masked whole, then cut: a cut first would drop a private key's END line
+    // or shorten a token below its shape, and the rest would go out as is.
+    const clip = (text: string) => {
+      const masked = redactCredentials(text);
+      return masked.length > clipChars ? masked.slice(0, clipChars) : masked;
+    };
+    type Read = SessionTranscriptMessage & { id: number };
+
+    let first: Read | null = null;
+    for (const row of this.stmt(`
+      SELECT m.id AS id, m.role AS role, m.part AS part, m.ts AS ts, f.text AS text
+      FROM messages m JOIN messages_fts f ON f.rowid = m.id
+      WHERE m.session_row = ? AND m.part >= 0
+      ORDER BY COALESCE(m.ts, 0), m.id
+    `).iterate(sessionRow)) {
+      const text = String(row.text ?? "");
+      if (num(row.part) > 0) {
+        if (first) first.text = `${first.text} ${text}`;
+        continue;
+      }
+      if (first) break;
+      if (row.role === "user") first = { id: num(row.id), role: "user", text, at: numOrNull(row.ts) };
+    }
+    if (first) first.text = clip(first.text);
+
+    const recent: Read[] = [];
+    let used = 0;
+    let pieces: string[] = [];
+    for (const row of this.stmt(`
+      SELECT m.id AS id, m.role AS role, m.part AS part, m.ts AS ts, f.text AS text
+      FROM messages m JOIN messages_fts f ON f.rowid = m.id
+      WHERE m.session_row = ? AND m.part >= 0
+      ORDER BY COALESCE(m.ts, 0) DESC, m.id DESC
+    `).iterate(sessionRow)) {
+      // Newest first, so a split message's later parts come before its start.
+      pieces.unshift(String(row.text ?? ""));
+      if (num(row.part) > 0) continue;
+      const id = num(row.id);
+      if (id === first?.id) break;
+      const text = clip(pieces.join(" "));
+      pieces = [];
+      if (recent.length > 0 && used + text.length > budget) break;
+      used += text.length;
+      recent.unshift({ id, role: row.role === "user" ? "user" : "assistant", text, at: numOrNull(row.ts) });
+    }
+
+    const strip = ({ id: _id, ...message }: Read): SessionTranscriptMessage => message;
+    return {
+      agent: parsed.agent,
+      sessionId: parsed.sessionId,
+      title: strOrNull(session.custom_name) ?? strOrNull(session.title) ?? strOrNull(session.first_prompt) ?? "Untitled session",
+      cwd: strOrNull(session.cwd),
+      branch: strOrNull(session.branch),
+      transcriptPath: strOrNull(session.transcript),
+      total,
+      first: first ? strip(first) : null,
+      recent: recent.map(strip),
+    };
   }
 
   /**

@@ -30,7 +30,6 @@ import {
   type SessionLabel,
   type SessionPreview,
   type SessionSearchAgent,
-  type SessionSearchHit,
   type SessionSearchPreferences,
   type SessionSearchRequest,
   type SessionSearchResult,
@@ -43,7 +42,15 @@ import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "../preferences-store";
 import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-tools/session-search";
 import { antigravityCliDir } from "./antigravity-summaries";
-import type { IndexSessionRecord, IndexStats, SessionSourceRoot } from "./session-index";
+import { isSessionHandoffTarget, canHandOffFrom, type SessionHandoffResult } from "@shared/session-handoff";
+import { buildHandoffNote, HANDOFF_BUDGET_CHARS, HANDOFF_DIR, HANDOFF_MESSAGE_CHARS, writeHandoffNote } from "./handoff-note";
+import type {
+  IndexHandoffSource,
+  IndexSearchResult,
+  IndexSessionRecord,
+  IndexStats,
+  SessionSourceRoot,
+} from "./session-index";
 import { isSessionLabelKey, SessionLabelStore } from "./session-labels";
 import type { IndexPace, SessionIndexJob, SessionIndexMessage } from "./session-index-worker";
 
@@ -699,7 +706,7 @@ async function searchIndex(raw: SessionSearchRequest, snippetTokens: number, t0:
   const limit = Math.max(1, Math.min(SEARCH_LIMIT_MAX, Math.floor(Number(request.limit) || 40)));
   const offset = Math.max(0, Math.floor(Number(request.offset) || 0));
   await ensureOpen();
-  const found = await call<{ hits: Omit<SessionSearchHit, "cwdExists">[]; hasMore: boolean }>({
+  const found = await call<IndexSearchResult>({
     type: "search",
     input: {
       query: typeof request.query === "string" ? request.query.slice(0, 512) : "",
@@ -716,7 +723,14 @@ async function searchIndex(raw: SessionSearchRequest, snippetTokens: number, t0:
   const hits = await Promise.all(
     found.hits.map(async (hit) => ({ ...hit, cwdExists: await folderExists(hit.cwd, memo) })),
   );
-  return { hits, hasMore: found.hasMore, tookMs: Date.now() - t0, status: sessionSearchStatus() };
+  return {
+    hits,
+    hasMore: found.hasMore,
+    tookMs: Date.now() - t0,
+    status: sessionSearchStatus(),
+    correction: found.correction ?? null,
+    unknownWords: found.unknownWords ?? [],
+  };
 }
 
 async function sessionRecord(key: unknown): Promise<IndexSessionRecord | null> {
@@ -767,6 +781,39 @@ export async function setSessionLabel(key: unknown, patch: unknown): Promise<Ses
     await sendLabels();
   }
   return label;
+}
+
+/**
+ * Continue in another agent: writes the session's handoff note in Codara's
+ * own folder and answers where it is and the folder to start in. The text
+ * leaves for another provider only when the person clicks, and the note is
+ * read by that agent, never typed into a shell.
+ */
+export async function sessionHandoff(key: unknown, target: unknown): Promise<SessionHandoffResult> {
+  if (!isSessionHandoffTarget(target)) return { error: "Codara cannot start that agent." };
+  if (typeof key !== "string" || key.length > 300 || !preferences().enabled) {
+    return { error: "Agent session search is off, so Codara has no text to hand over." };
+  }
+  await ensureOpen();
+  const source = await call<IndexHandoffSource | null>({
+    type: "handoff",
+    key,
+    budget: HANDOFF_BUDGET_CHARS,
+    clipChars: HANDOFF_MESSAGE_CHARS,
+  });
+  if (!source || !canHandOffFrom(source.agent) || source.agent === target) {
+    return { error: "Codara does not hold this session's conversation." };
+  }
+  if (!source.cwd || !(await folderExists(source.cwd, new Map()))) {
+    return { error: "This session's folder is gone, so there is nowhere to continue it." };
+  }
+  const transcriptPath = await verifiedTranscriptPath(source);
+  const note = buildHandoffNote({ ...source, transcriptPath }, target);
+  try {
+    return { notePath: await writeHandoffNote(join(codaraHome(), HANDOFF_DIR), note), cwd: source.cwd };
+  } catch (err) {
+    return { error: `Could not write the handoff note: ${messageOf(err)}` };
+  }
 }
 
 export async function revealSessionTranscript(key: unknown): Promise<boolean> {
@@ -849,6 +896,8 @@ export const searchSessionsForAgent: AgentSessionSearch = async (input) => {
       : text.split(SNIPPET_MARK_START).join("").split(SNIPPET_MARK_END).join("").slice(0, AGENT_SNIPPET_CHARS);
   return {
     scope,
+    correction: result.correction ?? null,
+    unknownWords: result.unknownWords ?? [],
     hits: result.hits.map((hit) => ({
       agent: hit.agent,
       sessionId: hit.sessionId,
@@ -875,6 +924,7 @@ export function registerSessionSearchIpc(handle: IpcHandle): void {
   handle("sessionSearch:preview", (_event, key: unknown) => sessionPreview(key));
   handle("sessionSearch:set-label", (_event, key: unknown, patch: unknown) => setSessionLabel(key, patch));
   handle("sessionSearch:reveal", (_event, key: unknown) => revealSessionTranscript(key));
+  handle("sessionSearch:handoff", (_event, key: unknown, target: unknown) => sessionHandoff(key, target));
   handle("sessionSearch:rebuild", () => rebuildSessionIndex());
   handle("sessionSearch:delete", () => deleteSessionIndex());
   handle("sessionSearch:dismiss-intro", () => dismissSessionSearchIntro());
