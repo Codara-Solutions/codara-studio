@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { LineCount } from "@shared/lane-size";
 import type { LaneChanges } from "@shared/source-lanes";
@@ -16,10 +16,9 @@ function n(value: number): string {
 }
 
 function Counts({ count }: { count: LineCount }): React.ReactElement {
-  const none = count.additions === 0 && count.deletions === 0;
   return (
     <>
-      <span className={none ? "lane-size-none" : "lane-size-add"}>+{n(count.additions)}</span>
+      <span className={count.additions === 0 ? "lane-size-none" : "lane-size-add"}>+{n(count.additions)}</span>
       {count.deletions > 0 && <span className="lane-size-del">−{n(count.deletions)}</span>}
     </>
   );
@@ -60,7 +59,6 @@ export default function LaneSize({ changes }: { changes: LaneChanges }): React.R
   const [place, setPlace] = useState<{ top: number; left: number } | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
-  const id = useId();
   const total = { additions: changes.additions, deletions: changes.deletions };
   const rows = rowsOf(changes);
 
@@ -103,7 +101,6 @@ export default function LaneSize({ changes }: { changes: LaneChanges }): React.R
         className="lane-stat lane-size"
         data-testid="source-lane-size"
         aria-label={[...rows.map((row) => spoken(row.label, row.count)), spoken("Total", total)].join(". ")}
-        aria-describedby={open ? id : undefined}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => {
           if (document.activeElement !== anchor.current) setOpen(false);
@@ -124,7 +121,6 @@ export default function LaneSize({ changes }: { changes: LaneChanges }): React.R
         createPortal(
           <div
             ref={box}
-            id={id}
             role="tooltip"
             className="lane-size-box"
             data-testid="source-lane-size-box"

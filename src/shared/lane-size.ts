@@ -40,7 +40,7 @@ const LOCKFILES = new Set([
 const LOCK_NAME = /\.(lock|lockb)$/;
 const GENERATED_NAME = /\.min\.(js|mjs|cjs|css)$|\.(js|css)\.map$|\.generated\.[a-z0-9]+$|\.pb\.go$|_pb2\.py$/;
 const DOC_NAME = /\.(md|mdx|markdown|rst|adoc)$/;
-const BARE_DOC_NAME = /^(readme|changelog|license|licence|notice|authors|contributing)$/;
+const BARE_DOC_NAME = /^(readme|changelog|license|licence|notice|authors|contributing|copying)(\.txt)?$/;
 // A docs folder can hold a site's own code (app/docs/page.tsx): that stays code.
 const CODE_NAME = /\.(c|cc|cjs|cpp|cs|css|go|h|hpp|java|js|jsx|kt|mjs|php|py|rb|rs|sass|scss|sh|svelte|swift|ts|tsx|vue)$/;
 // foo.test.ts, foo_test.go, foo-spec.js, test_foo.py, test-foo.cjs, conftest.py, x.snap

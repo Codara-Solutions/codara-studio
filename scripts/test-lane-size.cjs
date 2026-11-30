@@ -111,6 +111,8 @@ const TABLE = [
   ["api/index.rst", "docs"],
   ["LICENSE", "docs"],
   ["CHANGELOG", "docs"],
+  ["LICENSE.txt", "docs"],
+  ["COPYING", "docs"],
   ["docs/examples/demo.test.ts", "tests"],
   // generated
   ["package-lock.json", "generated"],
