@@ -595,7 +595,10 @@ repositories: every kind of change, no commit yet, the branch view from the
 merge base, the line budget and deferred files, untracked links shown by
 their target and never followed, a nested repository, the capped read of a
 huge untracked file, a conflict, a diff too large for one read, and a
-one-hunk patch git applies), `test-worktree-cleanup`
+one-hunk patch git applies), `test-lane-size` (a Source Control lane's
+split into code, tests, docs and generated: the path rule as a table, the
+parts adding up to the lane's total, and the one numstat the lane already
+runs, with no extra git process), `test-worktree-cleanup`
 (the worktree cleanup screen: the scan's git facts, filters, the full check,
 every refusal, confirmed removals with their recovery refs, kept branches,
 sizes and their cache, against throwaway repositories with a fake git config),
