@@ -1,0 +1,392 @@
+/* TEMPORARY design exploration, branch explore/look-variants: never merge.
+   Four looks for the whole window, each a layer over the current theme.
+   The switch is one attribute on <html>, data-look="quiet|graphite|soft|dense";
+   nothing in the app sets it, so with no attribute nothing here applies.
+   tests/e2e/look-variants.spec.ts sets it to take the pictures.
+
+   Many surfaces are styled inline in their components, so this layer reaches
+   them with !important and a few attribute selectors on the inline style. The
+   look that is picked gets built properly: tokens in styles.css and real class
+   names, not these selectors. */
+
+/* Shared anchors
+   - rails: [data-responsive-panel] > aside
+   - main row: the parent of the left rail
+   - rail section headers: inline style with var(--well)
+   - workspace rows: [data-workspace-id]; worktree rows: .rail-child
+   - focused terminal pane ring: inline border var(--accent) with var(--accent-glow) */
+
+/* ── A · Quiet ─────────────────────────────────────────────────────────────
+   Today's palette. No outlines around rail folders, cards or headers: areas
+   are told apart by spacing and one step of background. Lines that stay are
+   softer. The accent colour is kept for state (selected, working, needs you). */
+
+:root[data-look="quiet"] {
+  --rule: color-mix(in oklab, var(--ink) 10%, var(--panel));
+  --rule-soft: transparent;
+  --rule-strong: color-mix(in oklab, var(--ink) 18%, var(--panel));
+  --lift-hi: 0 0 #0000;
+  --well: 0 0 #0000;
+  --tab-active-hi: 0 0 #0000;
+}
+
+:root[data-look="quiet"] .spark-workspace-folder {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 6px 0 14px !important;
+}
+:root[data-look="quiet"] .spark-workspace-folder > div:first-child {
+  min-height: 24px !important;
+}
+:root[data-look="quiet"] [data-responsive-panel] > aside div[style*="var(--well)"] {
+  background: var(--panel) !important;
+  border-bottom-color: transparent !important;
+}
+:root[data-look="quiet"] .spark-segmented {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background: color-mix(in oklab, var(--ink) 4%, transparent) !important;
+}
+:root[data-look="quiet"] .spark-tabbar {
+  border-bottom-color: transparent !important;
+}
+:root[data-look="quiet"] .spark-tab--active {
+  border-color: transparent !important;
+  background: var(--hover-strong) !important;
+  box-shadow: none !important;
+}
+:root[data-look="quiet"] .spark-tab:not(.spark-tab--active) {
+  background: transparent !important;
+}
+/* Accent only for state: the focus frame of a lone pane and the action
+   buttons go neutral. */
+:root[data-look="quiet"] .spark-terminal-pane > div[aria-hidden][style*="var(--accent-glow)"] {
+  border-color: var(--rule) !important;
+  box-shadow: none !important;
+}
+:root[data-look="quiet"] .spark-tabbar-new.spark-tabbar-cora,
+:root[data-look="quiet"] .spark-tabbar button[style*="accent"],
+:root[data-look="quiet"] .lane-action.is-primary {
+  background: var(--hover-strong) !important;
+  border-color: transparent !important;
+  color: var(--ink) !important;
+}
+:root[data-look="quiet"] .scm-tabs,
+:root[data-look="quiet"] .lane,
+:root[data-look="quiet"] .lane-new,
+:root[data-look="quiet"] .lane-own-actions {
+  border-bottom-color: transparent !important;
+}
+:root[data-look="quiet"] .lane-new,
+:root[data-look="quiet"] .lane {
+  margin-bottom: 4px;
+}
+:root[data-look="quiet"] .lane-action:not(.is-primary) {
+  border-color: transparent !important;
+  background: var(--hover) !important;
+}
+:root[data-look="quiet"] .spark-pane-toolbar {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+:root[data-look="quiet"] .settings-dialog-surface {
+  --st-card-line: transparent;
+  --st-line: color-mix(in oklab, var(--ink) 5%, transparent);
+}
+:root[data-look="quiet"] .st-theme__preview {
+  border-color: transparent !important;
+}
+:root[data-look="quiet"] .sp-left {
+  border-right-color: transparent;
+  background: color-mix(in oklab, var(--ink) 2%, transparent);
+}
+
+/* ── B · Graphite ──────────────────────────────────────────────────────────
+   Neutral, near-black surfaces: the rails darkest, the work area one step up.
+   One accent (Codara teal) for every control, whatever the workspace colour;
+   the workspace colour stays on its tile. Three text levels (title, body,
+   muted), smaller radii, labels in sentence case instead of small capitals. */
+
+:root[data-look="graphite"] {
+  color-scheme: dark;
+  --bg: #121214;
+  --panel: #0b0b0c;
+  --panel-2: #1b1b1e;
+  --panel-3: #26262a;
+  --ink: #ededef;
+  --ink-dim: #b8b8be;
+  --muted: #8d8d96;
+  --muted-2: #6a6a73;
+  --rule: #232326;
+  --rule-soft: #19191b;
+  --rule-strong: #3a3a3f;
+  --accent: #2aa298 !important;
+  --workspace-accent: #2aa298 !important;
+  --accent-text: #3cc2b6 !important;
+  --accent-ink: #06110f !important;
+  --on-accent: #06110f !important;
+  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
+  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
+  --lift-hi: 0 0 #0000;
+  --well: 0 0 #0000;
+  --tab-active-hi: 0 0 #0000;
+  --radius-control: 5px;
+  --radius-surface: 6px;
+  --radius-popover: 8px;
+  --terminal-pane-radius: 6px;
+  --tab-radius: 6px;
+  --shadow-1: 0 8px 22px rgb(0 0 0 / 0.5);
+  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
+}
+
+/* Small-capital headers (WORKSPACES, CLIENT WORK, SOURCE CONTROL) read as
+   sentence case in muted ink, Linear's "Your teams". */
+:root[data-look="graphite"] [data-responsive-panel] > aside div[style*="var(--well)"] {
+  background: var(--panel) !important;
+  border-bottom-color: transparent !important;
+}
+:root[data-look="graphite"] [data-responsive-panel] > aside div[style*="var(--well)"] *,
+:root[data-look="graphite"] .spark-workspace-folder > div:first-child span {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+:root[data-look="graphite"] [data-responsive-panel] > aside div[style*="var(--well)"] button span {
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+  color: var(--muted) !important;
+}
+:root[data-look="graphite"] .spark-workspace-folder {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 4px 0 12px !important;
+}
+:root[data-look="graphite"] .spark-workspace-folder > div:first-child :is(span, button) {
+  color: var(--muted) !important;
+  font-weight: 500 !important;
+  font-size: 12.5px !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+:root[data-look="graphite"] .spark-workspace-folder > div:first-child svg {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+:root[data-look="graphite"] [data-workspace-id][data-active="true"] {
+  background: var(--panel-3) !important;
+}
+:root[data-look="graphite"] .spark-tabbar {
+  background: var(--bg) !important;
+  border-bottom-color: var(--rule-soft) !important;
+}
+:root[data-look="graphite"] .spark-tab--active {
+  border-color: transparent !important;
+  background: var(--panel-3) !important;
+}
+:root[data-look="graphite"] .spark-terminal-pane > div[aria-hidden][style*="var(--accent-glow)"] {
+  border-color: var(--rule-strong) !important;
+  box-shadow: none !important;
+}
+:root[data-look="graphite"] .spark-tabbar-new.spark-tabbar-cora,
+:root[data-look="graphite"] .spark-tabbar button[style*="accent"],
+:root[data-look="graphite"] .lane-action.is-primary {
+  background: var(--panel-3) !important;
+  border-color: transparent !important;
+  color: var(--ink) !important;
+}
+:root[data-look="graphite"] .scm-tabs,
+:root[data-look="graphite"] .lane,
+:root[data-look="graphite"] .lane-new,
+:root[data-look="graphite"] .lane-own-actions {
+  border-bottom-color: var(--rule-soft) !important;
+}
+:root[data-look="graphite"] .spark-segmented {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background: var(--panel-2) !important;
+}
+:root[data-look="graphite"] .settings-dialog-surface {
+  --st-surface: var(--bg);
+  --st-sidebar: var(--panel);
+  --st-card: var(--panel-2);
+  --st-card-line: transparent;
+  --st-line: var(--rule);
+  --st-card-radius: 6px;
+}
+:root[data-look="graphite"] .sp-dialog,
+:root[data-look="graphite"] .settings-dialog-surface {
+  background: var(--bg) !important;
+  border-color: var(--rule) !important;
+}
+
+/* ── C · Soft depth ────────────────────────────────────────────────────────
+   Each area is a raised card on a darker backdrop: the two rails and the
+   work area float with a gap, larger radii and a gentle shadow. Folders in
+   the rail are soft inset cards. Rails and dialogs are drawn 6% larger, so
+   text and padding grow together. */
+
+:root[data-look="soft"] {
+  --lift-hi: inset 0 1px 0 oklch(1 0 0 / 0.05);
+  --well: 0 0 #0000;
+  --radius-control: 9px;
+  --radius-surface: 14px;
+  --radius-popover: 16px;
+  --terminal-pane-radius: 14px;
+  --tab-radius: 12px;
+  --soft-backdrop: color-mix(in oklab, var(--bg) 62%, #000);
+  --soft-card-shadow: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 10px 30px rgb(0 0 0 / 0.32), 0 2px 6px rgb(0 0 0 / 0.18);
+}
+:root[data-look="soft"] div:has(> [data-responsive-panel="left"]) {
+  background: var(--soft-backdrop);
+  padding: 4px 10px 10px;
+  gap: 10px;
+}
+:root[data-look="soft"] div:has(> [data-responsive-panel="left"]) > div:has(.spark-tabbar) {
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: var(--soft-card-shadow);
+  background: var(--panel);
+}
+:root[data-look="soft"] [data-responsive-panel] > aside {
+  border-radius: 16px;
+  box-shadow: var(--soft-card-shadow);
+  zoom: 1.06;
+}
+:root[data-look="soft"] [data-responsive-panel] > aside div[style*="var(--well)"] {
+  border-bottom-color: transparent !important;
+}
+:root[data-look="soft"] .spark-workspace-folder {
+  border-color: transparent !important;
+  background: color-mix(in oklab, var(--ink) 3.5%, var(--panel)) !important;
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04) !important;
+  padding: 6px !important;
+  margin: 2px 0 10px !important;
+  border-radius: 14px !important;
+}
+:root[data-look="soft"] [data-workspace-id]:not(.rail-child) {
+  padding-top: 7px !important;
+  padding-bottom: 7px !important;
+  border-radius: 12px !important;
+}
+:root[data-look="soft"] .spark-terminal-pane > div[aria-hidden][style*="var(--accent-glow)"] {
+  border-color: color-mix(in oklch, var(--accent) 45%, transparent) !important;
+  box-shadow: none !important;
+}
+:root[data-look="soft"] .spark-tabbar {
+  border-bottom-color: transparent !important;
+  padding-top: 4px;
+}
+:root[data-look="soft"] .spark-tab--active {
+  border-color: transparent !important;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25) !important;
+}
+:root[data-look="soft"] .scm-tabs,
+:root[data-look="soft"] .lane,
+:root[data-look="soft"] .lane-new,
+:root[data-look="soft"] .lane-own-actions {
+  border-bottom-color: transparent !important;
+}
+:root[data-look="soft"] .lane {
+  margin: 0 6px 6px;
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--ink) 3%, var(--panel));
+}
+:root[data-look="soft"] .settings-dialog-surface,
+:root[data-look="soft"] .sp-dialog {
+  zoom: 1.04;
+  border-radius: 20px !important;
+}
+:root[data-look="soft"] .settings-dialog-surface {
+  --st-card-radius: 16px;
+  --st-card-line: transparent;
+  --st-card: color-mix(in oklab, var(--ink) 4.5%, var(--st-surface));
+}
+:root[data-look="soft"] .st-card {
+  box-shadow: 0 1px 0 oklch(1 0 0 / 0.04) inset, 0 6px 18px rgb(0 0 0 / 0.18);
+}
+
+/* ── D · Dense ─────────────────────────────────────────────────────────────
+   More on one screen: the rails are drawn 8% smaller, rows lose their
+   padding, a hairline sits between rows instead of boxes around groups,
+   and secondary text is smaller; it keeps today's muted ink, which still
+   reads at that size. */
+
+:root[data-look="dense"] {
+  --lift-hi: 0 0 #0000;
+  --well: 0 0 #0000;
+  --radius-control: 4px;
+  --radius-surface: 5px;
+  --radius-popover: 8px;
+  --terminal-pane-radius: 4px;
+  --terminal-pane-pad: 2px;
+  --tab-radius: 4px;
+  --tabbar-h: 30px;
+  --tab-h: 24px;
+  --row-h: 22px;
+}
+:root[data-look="dense"] [data-responsive-panel] > aside {
+  zoom: 0.92;
+}
+:root[data-look="dense"] .spark-workspace-folder {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  border-top: 1px solid var(--rule) !important;
+}
+:root[data-look="dense"] .spark-workspace-folder > div:first-child {
+  min-height: 22px !important;
+}
+:root[data-look="dense"] [data-workspace-id] {
+  min-height: 0 !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+  border-radius: 3px !important;
+  box-shadow: 0 1px 0 var(--rule-soft) !important;
+}
+:root[data-look="dense"] [data-workspace-id] [data-testid="worktree-agent-line"],
+:root[data-look="dense"] [data-workspace-id] .rail-child-line2 {
+  font-size: 10.5px !important;
+}
+:root[data-look="dense"] [data-workspace-id] .spark-workspace-tile {
+  transform: scale(0.85);
+}
+:root[data-look="dense"] .lane-row {
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+:root[data-look="dense"] .lane,
+:root[data-look="dense"] .scm-tabs,
+:root[data-look="dense"] .lane-new,
+:root[data-look="dense"] .lane-own-actions {
+  border-bottom-color: var(--rule-soft) !important;
+}
+:root[data-look="dense"] .lane-new {
+  padding-top: 4px !important;
+  padding-bottom: 4px !important;
+}
+:root[data-look="dense"] .spark-terminal-pane > div[aria-hidden][style*="var(--accent-glow)"] {
+  box-shadow: none !important;
+}
+:root[data-look="dense"] .settings-dialog-surface {
+  --st-card-radius: 4px;
+  zoom: 0.94;
+}
+:root[data-look="dense"] .st-row,
+:root[data-look="dense"] .st-nav__item {
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+  min-height: 0 !important;
+}
+:root[data-look="dense"] .sp-dialog {
+  zoom: 0.94;
+}
+:root[data-look="dense"] .sp-row {
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
+}

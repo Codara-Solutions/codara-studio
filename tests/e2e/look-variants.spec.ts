@@ -371,6 +371,9 @@ async function setLook(page: Page, look: string): Promise<void> {
     const root = document.documentElement;
     if (value === "today") delete root.dataset.look;
     else root.dataset.look = value;
+    // The terminal reads its colours from the tokens when <html>'s class,
+    // data-theme or style changes; a class flip makes it read them again.
+    root.classList.toggle("look-refresh");
     window.dispatchEvent(new Event("resize"));
   }, look);
   await page.waitForTimeout(700);

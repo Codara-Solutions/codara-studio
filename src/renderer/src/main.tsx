@@ -19,6 +19,8 @@ import "@fontsource/jetbrains-mono/700.css";
 import "@fontsource/jetbrains-mono/800.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
+// TEMPORARY (explore/look-variants): inert unless <html data-look> is set.
+import "./look-variants.css";
 
 registerPreviewRpcHandler();
 registerTerminalRpcHandler();
