@@ -184,9 +184,9 @@ test("the sessions manager selects in bulk and deletes exactly what was ticked",
 /* ------------------------------------------------------------------- ui */
 
 async function openSessionsSettings(page: Page): Promise<Locator> {
-  // Several chrome surfaces carry title="Settings" (one per workspace window
+  // Several chrome surfaces carry a "Settings" button (one per workspace window
   // control); the first is the active window's, same as session-resume-live.
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   await dialog.locator("nav").getByRole("button", { name: "Sessions", exact: true }).click({

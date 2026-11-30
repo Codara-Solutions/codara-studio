@@ -5,6 +5,10 @@ const MAX_STARTUP_COMMAND_LENGTH = 8_192;
 const MAX_STARTUP_ARG_COUNT = 48;
 const SAFE_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,255}$/;
 const SAFE_EFFORT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+// The initial prompt Studio passes after `--` (a session handoff's "read this
+// note"): one line of plain text, quoted again for the pane's shell.
+const MAX_PROMPT_LENGTH = 1_024;
+const PROMPT_UNSAFE = /[\u0000-\u001f\u007f-\u009f]/;
 
 export interface ManualAgentStartup {
   runtime: "claude" | "codex" | "grok";
@@ -80,16 +84,24 @@ export function parseManualAgentStartupCommand(
   if (!tokens || tokens.length < 2 || tokens.length > MAX_STARTUP_ARG_COUNT) {
     return null;
   }
-  if (tokens[0] === "claude" && validClaudeArgs(tokens.slice(1))) {
+  // `-- <prompt>` may only end the line, as exactly one argument.
+  const dash = tokens.indexOf("--");
+  if (dash !== -1 && !(dash === tokens.length - 2 && validPrompt(tokens[dash + 1]))) return null;
+  const flags = dash === -1 ? tokens.slice(1) : tokens.slice(1, dash);
+  if (tokens[0] === "claude" && validClaudeArgs(flags)) {
     return { runtime: "claude", childArgv: tokens };
   }
-  if (tokens[0] === "codex" && validCodexArgs(tokens.slice(1))) {
+  if (tokens[0] === "codex" && validCodexArgs(flags)) {
     return { runtime: "codex", childArgv: tokens };
   }
-  if (tokens[0] === "grok" && validGrokArgs(tokens.slice(1))) {
+  if (tokens[0] === "grok" && validGrokArgs(flags)) {
     return { runtime: "grok", childArgv: tokens };
   }
   return null;
+}
+
+function validPrompt(value: string | undefined): boolean {
+  return !!value?.trim() && value.length <= MAX_PROMPT_LENGTH && !PROMPT_UNSAFE.test(value);
 }
 
 function validClaudeArgs(args: string[]): boolean {

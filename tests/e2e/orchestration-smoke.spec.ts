@@ -253,7 +253,7 @@ test("spark chat renders as a workbench tab", async () => {
     // a bare /Explorer/ regex also matches the Refresh/Reveal icon buttons.
     // At this 900px compact viewport the right rail starts collapsed and is
     // available as an overlay through the window-chrome toggle.
-    const rightSidebarToggle = page.getByTitle("Toggle right sidebar");
+    const rightSidebarToggle = page.getByRole("button", { name: "Toggle right sidebar", exact: true });
     await expect(rightSidebarToggle).toBeAttached();
     await rightSidebarToggle.dispatchEvent("click");
     await expect(page.getByRole("button", { name: "Explorer workspace" })).toBeVisible();

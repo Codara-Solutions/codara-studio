@@ -59,7 +59,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(guide).toBeHidden();
       const settings = codara.getByRole("dialog", { name: "Settings" });
       await expect(async () => {
-        await codara.getByTitle("Settings").first().click({ force: true });
+        await codara.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
         await expect(settings).toBeVisible({ timeout: 2_000 });
       }).toPass({ timeout: 20_000 });
       await settings.getByRole("button", { name: "Browser", exact: true }).click();

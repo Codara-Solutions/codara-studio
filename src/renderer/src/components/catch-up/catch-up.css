@@ -1,0 +1,188 @@
+/* The Catch-up panel under the Explorer's file tree (CatchUpPanel.tsx and
+   DESIGN.md, "Catch-up panel"). Theme tokens only. Yellow is for what needs
+   the user: the unseen count and the dot of an unseen question. */
+
+/* Its own height up to half the section; the file tree above gives way. */
+.catch-up {
+  flex: 0 0 auto;
+  max-height: 50%;
+  min-height: 34px;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.catch-up__badge {
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--warn) 22%, transparent);
+  color: var(--warn);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.catch-up__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.catch-up__scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 6px 6px;
+}
+
+.catch-up__empty {
+  margin: 8px 8px 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.catch-up__group + .catch-up__group {
+  margin-top: 6px;
+}
+
+.catch-up__heading {
+  margin: 0;
+  padding: 6px 8px 3px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.catch-up__group.is-needs .catch-up__heading {
+  color: var(--warn);
+}
+
+.catch-up__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catch-up__open {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-control, 7px);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: default;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.catch-up__open:hover {
+  background: var(--hover);
+}
+
+.catch-up__open:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.catch-up__mark {
+  flex: 0 0 10px;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.catch-up__group.is-needs .catch-up__mark::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: 1px;
+}
+
+.catch-up__group.is-needs .is-seen .catch-up__mark::before {
+  background: var(--muted);
+}
+
+.catch-up__group.is-finished .catch-up__mark {
+  color: var(--ok);
+}
+
+.catch-up__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.catch-up__what {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.catch-up__group.is-finished .catch-up__what,
+.catch-up__group.is-running .catch-up__what,
+.catch-up__row.is-seen .catch-up__what {
+  color: var(--ink-dim);
+}
+
+.catch-up__meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catch-up__foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.catch-up__newer {
+  appearance: none;
+  margin-left: auto;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  cursor: default;
+}
+
+.catch-up__newer:hover {
+  color: var(--ink);
+}
+
+.catch-up__newer:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

@@ -595,6 +595,7 @@ owns each file:
 | `agent-socket.json` (socket URL and token, mode 0600) | `agent-socket.ts` |
 | `hooks/`, `hooks/processed/` | `codara-hook.py`, `hook-watcher.ts` |
 | `agent-session-starts.json` | `agent-session-registry.ts` |
+| `catch-up.json` (the Catch-up panel) | `catch-up.ts`, `catch-up-ipc.ts` |
 | `pi-agent/` (Cora's logins, Pi sessions) | `pi-account-auth-store.ts`, `pi-runtime-electron.ts` (`codaraPiPaths`) |
 | `memory/` (Cora's memory) | `cora-memory.ts`, `cora-profiles.ts` |
 | `memory/learned/items.json`, `memory/profiles/<id>/learned/items.json` (what Cora learned by itself), `memory/learning.json` (its switches) | `memory-items.ts`, `memory-learning.ts` |

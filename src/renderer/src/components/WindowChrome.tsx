@@ -5,6 +5,8 @@ import SystemMeters from "./SystemMeters";
 import KeepAwakeControl from "./keep-awake/KeepAwakeControl";
 import { CodaraMark } from "./BrandMarks";
 import UsageMeters from "./UsageMeters";
+import { useTip } from "./tooltip/Tooltip";
+import type { CommandId } from "../shortcuts/commands";
 import type { NavigateTo, NotifyTargetStatus } from "../notifications/routing";
 import type { NotifyWorkspaceMeta } from "../notifications/center-view";
 
@@ -78,19 +80,22 @@ interface PanelToggleProps {
   side: "left" | "right";
   onClick: () => void;
   title: string;
+  command: CommandId;
   edge?: "left" | "right";
 }
 
-function PanelToggle({ on, side, onClick, title, edge }: PanelToggleProps) {
+function PanelToggle({ on, side, onClick, title, command, edge }: PanelToggleProps) {
   const fillColor = on ? "var(--accent)" : "currentColor";
   const fillOpacity = on ? 1 : 0.55;
   const [hover, setHover] = useState(false);
+  const tip = useTip(title, command);
   return (
     <button
       type="button"
       data-window-control
       onClick={onClick}
-      title={title}
+      aria-label={title}
+      {...tip}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       style={
@@ -139,12 +144,14 @@ function PanelToggle({ on, side, onClick, title, edge }: PanelToggleProps) {
 // Windows 11 affordance).
 function ChromeButton({
   title,
+  command,
   onClick,
   danger,
   children,
   borderLeft,
 }: {
   title: string;
+  command?: CommandId;
   onClick: () => void;
   danger?: boolean;
   children: React.ReactNode;
@@ -156,11 +163,13 @@ function ChromeButton({
   // it as a token mix so the glyph stays legible across the light themes too.
   const hoverBg = danger ? "color-mix(in oklch, var(--danger) 78%, var(--bg))" : "var(--hover)";
   const hoverFg = danger ? "color-mix(in oklab, var(--bg) 92%, var(--danger))" : "var(--ink)";
+  const tip = useTip(title, command);
   return (
     <button
       type="button"
       data-window-control
-      title={title}
+      aria-label={title}
+      {...tip}
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
@@ -320,7 +329,7 @@ function WindowChrome({
           alignItems: "stretch",
         }}
       >
-        <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" edge="left" />
+        <PanelToggle on={leftOn} side="left" onClick={onToggleLeft} title="Toggle workspaces" command="sidebar.toggleLeft" edge="left" />
       </div>
       <div
         style={{
@@ -378,14 +387,14 @@ function WindowChrome({
         <SystemMeters />
         <KeepAwakeControl />
         <UsageMeters onOpenUsage={onOpenUsage} />
-        <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" edge="right" />
+        <PanelToggle on={rightOn} side="right" onClick={onToggleRight} title="Toggle right sidebar" command="sidebar.toggleRight" edge="right" />
         <NotificationCenter
           navigateTo={notifyNavigateTo}
           resolveQuestion={notifyResolveQuestion}
           describeTarget={notifyDescribeTarget}
           workspaces={notifyWorkspaces}
         />
-        <ChromeButton title="Settings" onClick={() => onOpenSettings?.()} borderLeft>
+        <ChromeButton title="Settings" command="settings.open" onClick={() => onOpenSettings?.()} borderLeft>
           <GearIcon size={12} />
         </ChromeButton>
         {isWin && (

@@ -34,7 +34,7 @@ test("a freeze and a crash are recorded, shown in About and exported without sec
     app = await launch(fixture);
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByTitle("Settings").first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("button", { name: "Settings", exact: true }).first()).toBeVisible({ timeout: 30_000 });
 
     // A freeze: the main thread spins for 4 s. The watchdog notices after
     // 1.5 s, reads the stack, and records the freeze once heartbeats resume.
@@ -217,7 +217,7 @@ function readZip(archive: Buffer): Map<string, string> {
 }
 
 async function openSettings(page: Page): Promise<Locator> {
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   return dialog;

@@ -17,6 +17,7 @@ import React from "react";
 import { requestAutomationFocus } from "./focus-request";
 import { AutomationsGlyph } from "./AutomationsGlyph";
 import { useAutomationsStatus } from "./useAutomationsStatus";
+import { useTip } from "../tooltip/Tooltip";
 
 export default function AutomationsStripButton({
   workspaceId,
@@ -36,12 +37,13 @@ export default function AutomationsStripButton({
     : running
       ? `"${running.name}" is running. Open the Automations tab`
       : "Open the Automations tab";
+  const tip = useTip(label, "automations.open");
 
   return (
     <button
       type="button"
       aria-label={label}
-      title={label}
+      {...tip}
       onClick={open}
       // Same accent-pill identity as the ✦ Cora button next door — the two
       // Cora-owned doors read as one family, apart from the neutral controls.
