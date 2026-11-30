@@ -19,7 +19,7 @@ const HEIGHT = 1126;
 
 // Measured on main before the look (5569c7e8) at WIDTH x HEIGHT with this
 // fixture: the rail list and the shell's own `stty size`.
-const BEFORE = { railRows: 10, termRows: 49, termCols: 195 };
+const BEFORE = { railRows: 10, termRows: 51, termCols: 195 };
 
 interface Fixture {
   root: string;
@@ -324,16 +324,23 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     let page: Page;
     ({ app, page } = await launch(fixture));
     const input = await terminalInput(page);
+    // A terminal measured before the mono font finished loading keeps the
+    // fallback's cell size until its next fit, so the count would depend on
+    // load timing. Once the fonts are in, a window resize refits it.
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    for (const height of [HEIGHT - 40, HEIGHT]) {
+      await app.evaluate(({ BrowserWindow }, size) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
+      }, { width: WIDTH, height });
+      await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(height);
+      await page.waitForTimeout(600);
+    }
+    await input.focus();
     const sizeFile = join(fixture.root, "size.txt");
     await input.pressSequentially(`stty size > '${sizeFile}'`, { delay: 2 });
     await input.press("Enter");
     await expect.poll(() => readFile(sizeFile, "utf8").catch(() => ""), { timeout: 15_000 }).toMatch(/^\d+ \d+/);
-    // Let a late resize settle, then read the size the shell has now.
-    await page.waitForTimeout(800);
-    await input.pressSequentially(`stty size > '${sizeFile}.2'`, { delay: 2 });
-    await input.press("Enter");
-    await expect.poll(() => readFile(`${sizeFile}.2`, "utf8").catch(() => ""), { timeout: 15_000 }).toMatch(/^\d+ \d+/);
-    const [termRows, termCols] = (await readFile(`${sizeFile}.2`, "utf8")).trim().split(/\s+/).map(Number);
+    const [termRows, termCols] = (await readFile(sizeFile, "utf8")).trim().split(/\s+/).map(Number);
     const rail = await railRows(page);
     console.log(`content counts: rail rows ${rail}, terminal ${termRows} rows x ${termCols} cols (before: ${BEFORE.railRows}, ${BEFORE.termRows} x ${BEFORE.termCols})`);
     if (process.env.LOOK_BASELINE) return;
@@ -408,6 +415,12 @@ async function lowContrast(page: Page, scope = "body") {
       for (const node of chain.reverse()) {
         const bg = rgba(getComputedStyle(node).backgroundColor);
         if (bg[3] > 0) color = over(bg, color);
+        // A lane's card is painted behind its content by a pseudo-element.
+        const card = getComputedStyle(node, "::before");
+        if (node.classList.contains("lane") && card.content !== "none") {
+          const fill = rgba(card.backgroundColor);
+          if (fill[3] > 0) color = over(fill, color);
+        }
       }
       return color;
     };

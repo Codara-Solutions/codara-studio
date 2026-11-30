@@ -171,14 +171,17 @@
      surface or a soft shadow, never by a line or by empty space. None of
      these take room: a surface is a fill, an edge is a transparent border
      that keeps its old 1px, a lift is a shadow.
-       --group-surface : the fill of a group (a rail folder, a lane, a
-                         settings card), one step above the panel it sits on.
-       --group-shadow  : the group's soft inset top highlight.
+       --group-surface : the fill of a group (a rail folder, a lane), one
+                         step away from the panel it sits on. The step goes
+                         away from the ink (a softly sunk well on dark
+                         palettes, a paper card on light ones), so text in a
+                         group never reads fainter than it did on the panel.
+       --group-shadow  : the group's soft inner edge.
        --raise-shadow  : the soft drop under a raised chip (the active tab).
        --pane-focus-edge: the focused pane's outline, half-strength accent,
                          no glow. */
-  --group-surface: color-mix(in oklab, var(--ink) 3.5%, var(--panel));
-  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04);
+  --group-surface: color-mix(in oklab, var(--panel) 80%, #000);
+  --group-shadow: inset 0 1px 2px oklch(0 0 0 / 0.2);
   --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
   --pane-focus-edge: color-mix(in oklch, var(--accent) 45%, transparent);
 
@@ -314,10 +317,11 @@
   --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(50% * var(--glass-veil-scale, 1)), 98%), transparent);
 }
 
-/* Soft depth on paper: an ink-tinted drop and no white highlight, which
-   would vanish on a bright surface. */
+/* Soft depth on paper: a group is a lighter paper card with an ink-tinted
+   drop, never a black-tinted one, which reads as soot on a bright surface. */
 :root[data-theme-mode="light"] {
-  --group-shadow: inset 0 1px 0 color-mix(in oklab, var(--ink) 4%, transparent);
+  --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
+  --group-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 8%, transparent);
   --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
 }
 
@@ -438,6 +442,11 @@
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
   --shadow-1: 0 8px 22px rgb(0 0 0 / 0.5);
   --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
+
+  /* The rails are near black, so a sunk well would not show: groups rise
+     one grey step instead, which the muted tiers above still clear. */
+  --group-surface: color-mix(in oklab, var(--ink) 4.5%, var(--panel));
+  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04);
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
