@@ -397,7 +397,7 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   assert.equal(mod.newerCatchUpLiveCount([live("Back at it")], step.shown), 1);
 });
 
-test("a Finished entry keeps a bounded number of lines; the headline is not repeated in the body", ({ mod }) => {
+test("a Finished entry keeps a bounded number of lines; a plain message's headline is not repeated in its body", ({ mod }) => {
   const many = ["**Changed**", ...Array.from({ length: 40 }, (_, i) => `- Result number ${i + 1}`), "", "**Verified**", "- One check"].join("\n");
   const [row] = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(many), MIN).finished;
   assert.equal(row.items.length, 24);
@@ -410,6 +410,18 @@ test("a Finished entry keeps a bounded number of lines; the headline is not repe
   const [one] = mod.applyCatchUpReport(pane(mod), linked, MIN).finished;
   assert.equal(one.text, "See the setup docs for the new flow.");
   assert.equal(one.body, "Then more.", "a full stop inside the link is no cut");
+  const single = (line) => mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(`**Changed**\n- ${line}`), MIN).finished[0];
+  assert.deepEqual(single("Opened https://example.com/pull/5 for **review**").items, ["Opened https://example.com/pull/5 for **review**"], "one result with bold is kept as written");
+  assert.equal(single("Renamed the module").items, undefined, "one plain result keeps no copy of itself");
+});
+
+test("Got it never clears a newer report with the same headline", ({ mod }) => {
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport("**Changed**\n- All tests pass\n- First run"), MIN);
+  const seen = { paneId: "pane-1", questions: [], finished: state.finished.map((item) => item.key) };
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("**Changed**\n- All tests pass\n- Second run"), 2 * MIN);
+  assert.equal(state.finished.length, 1, "the same headline is still one row");
+  state = mod.applyCatchUpGotIt(state, seen, 3 * MIN);
+  assert.deepEqual(state.finished.map((item) => item.items[1]), ["Second run"], "the report drawn after the screen stays");
 });
 
 test("links: balanced parentheses, a path with a # is no pull request, only web links", ({ body }) => {
@@ -419,6 +431,12 @@ test("links: balanced parentheses, a path with a # is no pull request, only web 
   assert.deepEqual(links("edit src/main/file#12 and example-org/garden#7"), ["https://github.com/example-org/garden/pull/7"]);
   assert.deepEqual(links("[click](javascript:alert(1)) and [data](data:text/html,x)"), [], "only http and https are links");
   assert.deepEqual(links("[guide](https://example.com/a_(b))"), ["https://example.com/a_(b)"]);
+  const shown = body.parseCatchUpInline("[https://good.example](https://other.example/x) and [example.com](https://other.example/y) and [the guide](https://other.example/z)");
+  assert.deepEqual(
+    shown.filter((part) => part.kind === "link").map((part) => part.text),
+    ["https://other.example/x", "https://other.example/y", "the guide"],
+    "text that reads as an address shows the one it opens",
+  );
 });
 
 test("the state file: the oldest panes go before it passes its limit; a file it cannot read is set aside, not overwritten", ({ store: mod, temp }) => {
@@ -435,8 +453,12 @@ test("the state file: the oldest panes go before it passes its limit; a file it 
   }
   const size = fs.statSync(fx.file).size;
   assert.ok(size <= 3 * 1024 * 1024, `the file stays under 3 MB (${size})`);
-  const kept = fx.store.list("ws-1").map((entry) => entry.paneId);
-  assert.ok(kept.includes("pane-29") && !kept.includes("pane-0"), "the newest pane is kept, the oldest dropped");
+  const kept = fx.store.list("ws-1");
+  assert.equal(kept.length, 30, "no pane is dropped while trimming is enough");
+  const oldest = kept.find((entry) => entry.paneId === "pane-0");
+  assert.equal(oldest.finished.length, 20, "the oldest pane keeps its rows");
+  assert.ok(oldest.finished.every((item) => item.items === undefined), "as plain lines");
+  assert.ok(kept.find((entry) => entry.paneId === "pane-29").finished.every((item) => item.items.length === 4), "the newest keep their lists");
 
   const dir = path.join(temp, "unread");
   fs.mkdirSync(path.join(dir, "home"), { recursive: true });
@@ -445,8 +467,13 @@ test("the state file: the oldest panes go before it passes its limit; a file it 
   const other = storeFixture(mod, dir);
   other.store.setEnabled(true);
   other.emit({ kind: "report", message: FOUR_BLOCKS });
-  assert.equal(JSON.parse(fs.readFileSync(`${file}.unread`, "utf8")).version, 99, "a newer version's file is kept aside");
+  assert.equal(JSON.parse(fs.readFileSync(`${file}.unread-${10 * MIN}`, "utf8")).version, 99, "a newer version's file is kept aside");
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).version, 1);
+  fs.writeFileSync(file, "{ not json");
+  const third = storeFixture(mod, dir, { at: 11 * MIN });
+  third.store.setEnabled(true);
+  assert.equal(fs.readFileSync(`${file}.unread-${11 * MIN}`, "utf8"), "{ not json");
+  assert.equal(JSON.parse(fs.readFileSync(`${file}.unread-${10 * MIN}`, "utf8")).version, 99, "a second file set aside never replaces the first");
 });
 
 test("a message from another session in the pane answers nothing", ({ store: mod, temp }) => {

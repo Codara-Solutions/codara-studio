@@ -180,8 +180,8 @@ const ITEM_MD_MAX_CHARS = 1500;
 const BODY_MAX_CHARS = 3000;
 
 // One Finished entry keeps at most this many lines and characters of
-// results and proof, so 20 entries in 200 panes stay well under the file's
-// 4 MB (the store also drops its oldest panes before it would pass it).
+// results and proof. A busy pane can still hold about 160 KB, so the store
+// trims its oldest panes to plain lines before the file passes 3 MB.
 const ENTRY_LINES_MAX = 24;
 const ENTRY_MD_MAX_CHARS = 6000;
 
@@ -430,6 +430,15 @@ export function sameQuestion(a: string, b: string): boolean {
   return common / (wa.size + wb.size - common) >= 0.6;
 }
 
+/** A pane with only its rows' one-line texts: the kept Markdown dropped. */
+export function catchUpPlainPane(pane: CatchUpPane): CatchUpPane {
+  return {
+    ...pane,
+    questions: pane.questions.map(({ body: _body, ...question }) => question),
+    finished: pane.finished.map(({ items: _items, proof: _proof, body: _body, ...item }) => item),
+  };
+}
+
 export function emptyCatchUpPane(paneId: string, workspaceId: string, tabId: string, title: string, at: number): CatchUpPane {
   return { paneId, workspaceId, tabId, title, sessionId: null, questions: [], finished: [], running: [], answered: false, updatedAt: at, gotItAt: null };
 }
@@ -480,13 +489,17 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   let finished = pane.finished;
   const headline = report.finished[0];
   if (headline) {
-    const key = questionKey(headline);
+    const same = questionKey(headline);
+    // Each report its own key, so Got it on a row never clears a newer
+    // report with the same headline that replaced it after the screen was drawn.
+    const key = `${same}@${at}`;
     const kept = boundedLines(report.md.finished, ENTRY_MD_MAX_CHARS);
-    const items = kept.length > 1 ? { items: kept } : {};
+    // One result is kept as written only when it says more than its plain line (bold, code, a link).
+    const items = kept.length > 1 || (kept.length === 1 && kept[0] !== headline) ? { items: kept } : {};
     const proofLines = boundedLines(report.md.verified, ENTRY_MD_MAX_CHARS - kept.reduce((sum, line) => sum + line.length, 0));
     const proof = proofLines.length ? { proof: proofLines } : {};
     const body = report.body ? { body: report.body } : {};
-    finished = [...finished.filter((item) => item.key !== key), { key, text: headline, at, ...items, ...proof, ...body }];
+    finished = [...finished.filter((item) => questionKey(item.text) !== same), { key, text: headline, at, ...items, ...proof, ...body }];
   }
   // What runs is what the latest report says runs: a wake-up saying the
   // build finished, with no Still running of its own, clears it.

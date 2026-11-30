@@ -1289,6 +1289,7 @@ async function main() {
     { paneId: "r-feed", tabId: "tr6", tabTitle: "Codex feed", excluded: false },
     { paneId: "r-feed-auto", tabId: "tr7", tabTitle: "Codex feed auto", excluded: false },
     { paneId: "r-feed-empty", tabId: "tr8", tabTitle: "Codex feed empty", excluded: false },
+    { paneId: "r-feed-slash", tabId: "tr9", tabTitle: "Codex feed slash", excluded: false },
   ] });
   const beforeReview = alertCount();
   // A submit that starts no work (an empty prompt, a local slash command)
@@ -1375,6 +1376,11 @@ async function main() {
   feed("r-feed-empty", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
   mod.noteTerminalUserInput("r-feed-empty", "\r");
   check("catch-up feed, Codex: an Enter with nothing typed answers nothing", codexFeed.join() === "");
+  // A slash command goes to Codex, not to the agent; typed text after it does.
+  feed("r-feed-slash", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  for (const key of ["/", "s", "t", "a", "t", "u", "s"]) mod.noteTerminalUserInput("r-feed-slash", key);
+  mod.noteTerminalUserInput("r-feed-slash", "\r");
+  check("catch-up feed, Codex: a slash command is no message to the agent", codexFeed.join() === "");
   feed("r-feed", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
   mod.noteTerminalUserInput("r-feed", "yes, open it\r");
   check("catch-up feed, Codex: a message sent at the prompt answers at once, before the turn ends", codexFeed.join() === "r-feed:prompt");

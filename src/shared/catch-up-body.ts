@@ -59,7 +59,11 @@ export function parseCatchUpInline(line: string): CatchUpInline[] {
     at = index + match[0].length;
     if (match[1] ?? match[2]) out.push({ kind: "bold", text: (match[1] ?? match[2]) as string });
     else if (match[3]) out.push({ kind: "code", text: match[3] });
-    else if (match[4]) out.push({ kind: "link", text: match[4], href: match[5] });
+    else if (match[4]) {
+      // Text that reads as an address shows the address it really opens.
+      const looksLikeAddress = /^\s*(?:https?:\/\/|www\.|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s*$))/i.test(match[4]);
+      out.push({ kind: "link", text: looksLikeAddress && match[4].trim() !== match[5] ? match[5] : match[4], href: match[5] });
+    }
     else if (match[6]) out.push({ kind: "link", text: match[6], href: match[6] });
     else out.push({ kind: "link", text: `${match[7]}#${match[8]}`, href: `https://github.com/${match[7]}/pull/${match[8]}` });
   }
