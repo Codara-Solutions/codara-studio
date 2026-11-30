@@ -8,6 +8,7 @@
 // result (src/main/catch-up.ts), the renderer applies Got it to what it
 // shows, and scripts/test-catch-up.cjs runs both without the app.
 
+import type { AgentLine } from "./agent-status";
 import type { NavigationTarget } from "./types";
 
 /** What one end-of-turn message says. */
@@ -452,6 +453,27 @@ export interface CatchUpLiveShown {
 
 export type CatchUpLiveMemo = Readonly<Record<string, CatchUpLiveShown>>;
 
+/**
+ * The live lines the panel wants from the rail's agent lines: one per agent
+ * mid-turn or waiting on the user. An agent that needs you only because its
+ * last report left a question open has none: the panel lists that question
+ * in its own row already, whatever words its rail line shows.
+ */
+export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
+  const wanted: CatchUpLive[] = [];
+  for (const line of lines) {
+    if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
+    if (line.state === "needs-you" && line.fromOpenQuestion) continue;
+    wanted.push(
+      line.state === "working"
+        ? // Its own note, else the task it was given: never the last turn's message, which is old news.
+          { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since, target: line.target }
+        : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
+    );
+  }
+  return wanted;
+}
+
 function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
   if (a === null || b === null) return a === b;
   return a.kind === b.kind && a.text === b.text && a.name === b.name;
@@ -504,4 +526,69 @@ export function newerCatchUpLiveCount(shown: readonly CatchUpLive[], next: reado
   let count = 0;
   for (const entry of next) if (!sameLive(before.get(entry.key) ?? null, entry)) count += 1;
   return count;
+}
+
+// ── For the Agents tab and the rail ───────────────────────────────────────
+
+/**
+ * Panes whose last report left a question open, by pane id, with the
+ * question an agent card shows: the newest unseen one, else the newest.
+ * With the setting on, such an agent reads "Needs you" rather than "Done".
+ */
+export function catchUpOpenQuestions(panes: readonly CatchUpPane[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const pane of panes) {
+    // Answered in the pane: it no longer waits on the user.
+    if (pane.questions.length === 0 || pane.answered) continue;
+    const newest = [...pane.questions].sort((a, b) => Number(a.seenAt !== null) - Number(b.seenAt !== null) || b.lastAt - a.lastAt);
+    out[pane.paneId] = newest[0].text;
+  }
+  return out;
+}
+
+// ── The Got it record ─────────────────────────────────────────────────────
+// What the user marked as read, per agent session, in
+// <codara home>/workspace-data/<workspace>/catch-up/<session id>.json, so an
+// agent can tell what its user has seen. Documented in
+// docs/on-your-machine.md ("The Got it record").
+
+export const CATCH_UP_RECORD_VERSION = 1;
+
+export interface CatchUpGotItRecord {
+  version: typeof CATCH_UP_RECORD_VERSION;
+  sessionId: string;
+  paneId: string;
+  workspaceId: string;
+  /** When Got it was last pressed (ms since 1970). */
+  gotItAt: number;
+  /** The open questions the user has seen, with when (ms). */
+  seen: { text: string; asked: number; seenAt: number }[];
+  /** Open questions the user has not seen yet. */
+  unseen: { text: string; asked: number }[];
+  /** The results the user cleared with this Got it. */
+  finished: string[];
+}
+
+/** A session id safe as a file name, or null. */
+export function catchUpRecordName(sessionId: string | null | undefined): string | null {
+  if (typeof sessionId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(sessionId)) return null;
+  return `${sessionId}.json`;
+}
+
+/** The record for a pane after Got it: `before` is the pane as it was, `after` as it is now. */
+export function catchUpGotItRecord(before: CatchUpPane, after: CatchUpPane, at: number): CatchUpGotItRecord | null {
+  if (!catchUpRecordName(after.sessionId)) return null;
+  const kept = new Set(after.finished.map((item) => item.key));
+  return {
+    version: CATCH_UP_RECORD_VERSION,
+    sessionId: after.sessionId as string,
+    paneId: after.paneId,
+    workspaceId: after.workspaceId,
+    gotItAt: at,
+    seen: after.questions
+      .filter((question) => question.seenAt !== null)
+      .map((question) => ({ text: question.text, asked: question.asked, seenAt: question.seenAt as number })),
+    unseen: after.questions.filter((question) => question.seenAt === null).map((question) => ({ text: question.text, asked: question.asked })),
+    finished: before.finished.filter((item) => !kept.has(item.key)).map((item) => item.text),
+  };
 }

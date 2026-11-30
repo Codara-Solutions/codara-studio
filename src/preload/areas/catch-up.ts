@@ -12,6 +12,8 @@ export const catchUpApi = {
   /** Marks what the panel showed as read; returns the workspace's panes after. */
   gotIt: (workspaceId: string, seen: CatchUpSeen[]): Promise<CatchUpPane[]> =>
     ipcRenderer.invoke("catchUp:gotIt", { workspaceId, seen }),
+  /** Pane id to the question its last report left open, every workspace; empty while off. */
+  openQuestions: (): Promise<Record<string, string>> => ipcRenderer.invoke("catchUp:openQuestions"),
   /** A workspace's panes changed: a turn ended or Got it was pressed. */
   onChanged: subscribe<string>("catch-up:changed"),
 };

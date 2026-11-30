@@ -88,6 +88,8 @@ export interface AgentLine {
   target: NavigationTarget | null;
   /** Set for a background agent, which has no session of its own to open. */
   origin?: AgentWorkOrigin;
+  /** Needs you only because its last report left a question open (the Catch-up panel lists that question itself). */
+  fromOpenQuestion?: true;
 }
 
 /**
@@ -174,6 +176,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       // A background agent's own workspace shows nothing of it.
       target: card.origin?.target ?? card.target,
       ...(card.origin ? { origin: card.origin } : {}),
+      ...(card.fromOpenQuestion ? { fromOpenQuestion: true as const } : {}),
     });
   }
   for (const note of Object.values(input.notes)) {

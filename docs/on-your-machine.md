@@ -46,7 +46,36 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `crash-dumps/` | Crash reports (minidumps) that Electron's Crashpad writes when the app or one of its processes crashes. They hold process memory and never leave the computer: uploading is off. At most 20 reports and 64 MB are kept; the oldest go first. |
 | `session-index/sessions.sqlite` | The agent session search index (mode 0600, in a 0700 folder, with its `-wal` and `-shm` files): the text of your messages and the agents' replies in past Claude Code, Codex, Grok, Pi and Cora sessions, with each session's title, folder, model and times, and how far each transcript was read. No tool output. It is a cache: **Delete index** (Settings, Sessions) removes it and turns the search off. See [agent-session-search.md](./agent-session-search.md). |
 | `catch-up.json` | Only once you turn on the **Catch-up panel** (Settings, Sessions): for each agent pane, the questions, finished items and running work read from its end-of-turn messages, and when you last pressed Got it. A pane's entry goes when you close the pane, or 14 days after its last report. |
+| `workspace-data/<workspace>/catch-up/<session id>.json` | The **Got it record** of one agent session, written each time you press Got it in the Catch-up panel, so the agent can read what you have seen (only for a session whose id Codara knows, such as a Claude Code session). The format is below. |
 | `worktree-sizes.json` | The last measured size on disk of each worktree Clean up worktrees listed (at most 2000), so it opens with sizes. Delete it to measure everything again. |
+
+### The Got it record
+
+One JSON file per agent session, replaced whole at each Got it:
+
+```json
+{
+  "version": 1,
+  "sessionId": "the agent's session id (the file's name)",
+  "paneId": "the terminal pane it runs in",
+  "workspaceId": "its workspace",
+  "gotItAt": 1764460800000,
+  "seen": [{ "text": "Should a coupon apply before or after shipping?", "asked": 3, "seenAt": 1764460800000 }],
+  "unseen": [{ "text": "A question that came after the screen was drawn", "asked": 1 }],
+  "finished": ["What this Got it cleared from Finished"]
+}
+```
+
+Times are milliseconds since 1970. `seen` are the open questions the user
+has marked as read, `unseen` the ones still open and not read. An agent can
+read it to tell that a question it keeps asking has been seen, and not ask it
+again in the same words. The file is a snapshot taken at Got it: it is
+rewritten at the next Got it, not when a report or an answer changes the open
+questions, so `gotItAt` says how old it is. It is removed when its pane is
+closed, when another session starts in that pane, and when the panel stops
+keeping the pane (14 days without a report, or past its 200 panes); turning
+the setting on removes any record no kept pane owns. It stays (unread by
+Codara) while the setting is off.
 
 ## How Codara sessions get its tools
 

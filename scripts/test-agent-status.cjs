@@ -92,6 +92,7 @@ function lines(mod, input) {
     activity: input.activity,
     runs: input.runs ?? [],
     unseenPanes: input.unseen ?? {},
+    ...(input.openQuestions ? { openQuestions: input.openQuestions } : {}),
   });
   return mod.buildAgentLines({ board, notes: input.notes ?? {}, unseenPanes: input.unseen ?? {}, panes: input.panes ?? {} });
 }
@@ -104,6 +105,15 @@ function perAgentState(mod) {
   assert.equal(state({ bucket: "done", unseen: false }), "idle", "a finished turn the user has seen is idle");
   assert.equal(state({ bucket: "done", unseen: false }, "complete"), "done");
   assert.equal(state({ bucket: "working", unseen: false }, "blocked"), "needs-you", "a prompt stays until its tab is opened");
+
+  // The Catch-up setting on: a finished agent whose report left a question
+  // open is "needs you" on the rail; off, it stays done.
+  const reported = [activity("d2", "idle", { message: "Changed: the importer." })];
+  assert.equal(lines(mod, { activity: reported, unseen: { d2: "complete" } })["ws-a"][0].state, "done", "catch-up off: done");
+  const askedLine = lines(mod, { activity: reported, unseen: { d2: "complete" }, openQuestions: { d2: "Keep the old importer?" } })["ws-a"][0];
+  assert.equal(askedLine.state, "needs-you", "catch-up on: an open question needs you");
+  assert.equal(askedLine.text, "Keep the old importer?");
+  assert.equal(askedLine.fromOpenQuestion, true, "the line says it comes from an open question");
 
   // Two working agents, one waiting on a permission, one finished, one idle.
   const byWorkspace = lines(mod, {

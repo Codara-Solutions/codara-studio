@@ -12,6 +12,7 @@ import { withBackgroundAgents, type BackgroundWorktree } from "@shared/backgroun
 import { buildRailTree } from "@shared/rail-tree";
 import { railRowMerged } from "@shared/worktree-cleanup";
 import { useAgentNotes } from "../workspace-status/agentNotesStore";
+import { useCatchUpOpenQuestions } from "../catch-up/useCatchUpOpenQuestions";
 import { collectLeaves } from "../../tabs/paneTree";
 import { isDockLeaf } from "../../tabs/dock";
 import { liveTerminalRuntime } from "../../tabs/terminalAgentState";
@@ -439,6 +440,7 @@ export function useAgentBoard(live: boolean): AgentBoardState {
   const wantCoraLabels = useMemo(() => sources.runs.some((run) => run.chatAccountProfileId), [sources.runs]);
   const accountLabels = useAccountLabels(live, wantCliLabels, wantCoraLabels);
   const unseen = useMemo(() => unseenPanes(sources.attention), [sources.attention]);
+  const openQuestions = useCatchUpOpenQuestions();
   const workspaces = useMemo(
     () =>
       sources.workspaces.map((workspace) => ({
@@ -464,8 +466,9 @@ export function useAgentBoard(live: boolean): AgentBoardState {
         runLive,
         unseenPanes: unseen,
         accountLabels,
+        ...(openQuestions ? { openQuestions } : {}),
       }),
-    [live, now, workspaces, layoutPanes, activity, sources.runs, runLive, unseen, accountLabels],
+    [live, now, workspaces, layoutPanes, activity, sources.runs, runLive, unseen, accountLabels, openQuestions],
   );
   const notes = useAgentNotes();
   const backgroundWorktrees = useMemo(

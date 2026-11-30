@@ -253,6 +253,29 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "false");
     await again.getByText("Ship the coupon change behind a flag?").click();
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "true");
+
+    // With the setting on, a finished agent whose last report still asks
+    // something counts as Needs you in the Agents tab, with that question.
+    const viewTab = page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Agents/ });
+    await expect(viewTab).toHaveAccessibleName(/^Agents$/);
+    await expect(async () => {
+      await app.evaluate(
+        ({ ipcMain, BrowserWindow }, { activity, open }) => {
+          ipcMain.removeHandler("agentBoard:activity");
+          ipcMain.handle("agentBoard:activity", async () => [activity]);
+          ipcMain.removeHandler("catchUp:openQuestions");
+          ipcMain.handle("catchUp:openQuestions", async () => open);
+          for (const win of BrowserWindow.getAllWindows()) {
+            win.webContents.send("agent-board:changed");
+            win.webContents.send("catch-up:changed", "ws-shop");
+          }
+        },
+        { activity: { ...working, state: "done", message: "Changed: coupons." }, open: { [paneId!]: "Keep the old payment form?" } },
+      );
+      await expect(viewTab).toHaveAccessibleName("Agents, 1 needs you", { timeout: 3_000 });
+    }).toPass({ timeout: 20_000 });
+    await viewTab.click();
+    await expect(page.locator(`[data-agent-card="pane:${paneId}"]`)).toContainText("Keep the old payment form?");
   } finally {
     await app.close();
     await rm(fixture.root, { recursive: true, force: true });

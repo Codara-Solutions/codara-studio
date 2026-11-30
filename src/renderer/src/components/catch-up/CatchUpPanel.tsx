@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyCatchUpGotIt,
+  catchUpLiveLines,
   newerCatchUpCount,
   newerCatchUpLiveCount,
   throttleCatchUpLive,
@@ -96,19 +97,7 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   }, [held, latest]);
 
   const lines = useWorkspaceAgentLines(workspaceId);
-  const wanted = useMemo(() => {
-    const wanted: CatchUpLive[] = [];
-    for (const line of lines) {
-      if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
-      wanted.push(
-        line.state === "working"
-          ? // Its own note, else the task it was given: never the last turn's message, which is old news.
-            { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since, target: line.target }
-          : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
-      );
-    }
-    return wanted;
-  }, [lines]);
+  const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
   const [liveShown, setLiveShown] = useState<CatchUpLive[]>([]);
@@ -126,7 +115,6 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   }, [held, liveLatest]);
 
   const newer = held ? newerCatchUpCount(shown, latest) + newerCatchUpLiveCount(liveShown, liveLatest) : 0;
-  const unseen = unseenQuestionCount(shown) + liveShown.filter((entry) => entry.kind === "asking").length;
 
   const gotIt = useCallback(() => {
     const seen = seenOf(shown);
@@ -186,6 +174,8 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     // `now` is read when the list changes; the ages do not tick on their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, liveShown]);
+
+  const unseen = unseenQuestionCount(shown) + groups.needs.filter((row) => row.key.startsWith("live:")).length;
 
   const open = (target: NavigationTarget) => {
     getAgentBoardSources().navigate?.(target);

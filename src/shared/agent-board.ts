@@ -192,6 +192,11 @@ export interface AgentBoardCard {
    * which `since` does not track while it keeps working.
    */
   activeAt?: number;
+  /**
+   * A finished terminal agent that needs you only because its last report
+   * left a question open (Catch-up setting on): the question is `message`.
+   */
+  fromOpenQuestion?: true;
 }
 
 export interface AgentWorkOrigin {
@@ -218,6 +223,11 @@ export interface AgentBoardInput {
   unseenPanes?: Readonly<Record<string, "blocked" | "complete">>;
   /** Account labels by profile id (CLI profiles and Cora's Pi profiles). */
   accountLabels?: Readonly<Record<string, string>>;
+  /**
+   * With the Catch-up panel on: panes whose last report left a question
+   * open, by pane id, with that question. Such a finished agent needs you.
+   */
+  openQuestions?: Readonly<Record<string, string>>;
   /** How long a finished Cora run stays under Done. */
   doneWindowMs?: number;
 }
@@ -557,10 +567,14 @@ function terminalCard(
   input: AgentBoardInput,
 ): AgentBoardCard {
   if (pane.sleepingSince !== null) return sleepingCard(pane, workspace, input);
-  const placement = terminalAgentPlacement(pane.state);
+  const ready = terminalAgentPlacement(pane.state);
+  // A finished turn whose report still asks the user something waits on them.
+  const asked = ready.bucket === "done" ? input.openQuestions?.[pane.paneId] : undefined;
+  const placement: Placement = asked ? { bucket: "needs-you", status: "Needs you", tone: "warn" } : ready;
   const activity = pane.activity;
   let message: string | null = null;
-  if (pane.state === "blocked") message = activity?.question ?? "Waiting for your answer.";
+  if (asked) message = asked;
+  else if (pane.state === "blocked") message = activity?.question ?? "Waiting for your answer.";
   else if (pane.state === "error") message = activity?.message ?? "Stopped with an error.";
   else message = activity?.message ?? null;
   const unseenKind = input.unseenPanes?.[pane.paneId];
@@ -596,6 +610,7 @@ function terminalCard(
     sleeping: false,
     target: { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId },
     reply: terminalReply(pane),
+    ...(asked ? { fromOpenQuestion: true as const } : {}),
   };
 }
 
