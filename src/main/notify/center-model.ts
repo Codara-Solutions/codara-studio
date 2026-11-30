@@ -5,7 +5,13 @@ import type {
   NotifyEvent,
   NotifyKind,
 } from "@shared/types";
-import { isNeedsYouKind, isOpenQuestion, isTargetViewed, targetWorkspaceId } from "@shared/notify-center";
+import {
+  isNeedsYouKind,
+  isOpenQuestion,
+  isTargetViewed,
+  notificationLink,
+  targetWorkspaceId,
+} from "@shared/notify-center";
 
 // Pure list operations behind the notification center (center-store.ts owns
 // the state, persistence and pushes). No Electron or fs imports, so
@@ -56,6 +62,9 @@ export function sanitizeEntry(raw: unknown): NotificationCenterEntry | null {
   }
   if (typeof e.firstAt !== "string" || !Number.isFinite(Date.parse(e.firstAt))) delete entry.firstAt;
   if (e.settled !== true) delete entry.settled;
+  const url = notificationLink(e.url);
+  if (url) entry.url = url;
+  else delete entry.url;
   const kindCounts = sanitizeKindCounts(e.kindCounts, entry.kind);
   if (kindCounts) entry.kindCounts = kindCounts;
   else delete entry.kindCounts;

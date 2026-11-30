@@ -15,6 +15,7 @@ import {
   displayBody,
   displayText,
   entryCount,
+  entryLink,
   filterCounts,
   foldSummary,
   fullTime,
@@ -33,6 +34,10 @@ import {
   type NotifyWorkspaceMeta,
 } from "./center-view";
 import { useNotificationCenter } from "./useNotificationCenter";
+import { ExternalLinkIcon } from "../components/icons";
+import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "../components/Terminal/TerminalLinkMenu";
+import { resolveTerminalLinkClick } from "../components/Terminal/terminalLinks";
+import { terminalLinkMenuEnabled } from "../components/Terminal/terminalPrefs";
 import { useTip } from "../components/tooltip/Tooltip";
 import { relayIdOfSource } from "@shared/session-relay";
 import {
@@ -120,7 +125,21 @@ interface RowActions {
   mute: (entryId: string, key: string, label: string, durationMs: number) => void;
   unmute: (entryId: string, key: string) => void;
   answer: (entry: NotificationCenterEntry, runId: string, questionMessageId: string, message: string) => void;
+  // A press on a row that links to a web page: the terminal link menu, or
+  // the page itself where links open (resolveTerminalLinkClick).
+  pressLink: (entry: NotificationCenterEntry, url: string, press: LinkPress) => void;
 }
+
+// The modifiers of the press and where the menu should appear, in viewport
+// pixels: under the pointer, or under the title for a key.
+interface LinkPress {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  x: number;
+  y: number;
+}
+
+type LinkMenuState = { entryId: string; request: TerminalLinkMenuRequest };
 
 type AnswerState = { phase: "idle" } | { phase: "sending" } | { phase: "sent" } | { phase: "error"; message: string };
 
@@ -183,6 +202,9 @@ export default function NotificationCenter({
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const menuForRef = useRef(menuFor);
   menuForRef.current = menuFor;
+  const [linkMenu, setLinkMenu] = useState<LinkMenuState | null>(null);
+  const linkMenuRef = useRef(linkMenu);
+  linkMenuRef.current = linkMenu;
   const [now, setNow] = useState(() => Date.now());
   // Inline answers sent while the panel is open, by entry id. Cleared on
   // close; the epoch drops a reply that lands after the panel closed.
@@ -226,6 +248,7 @@ export default function NotificationCenter({
   const close = useCallback((restoreFocus: boolean) => {
     setOpen(false);
     setMenuFor(null);
+    setLinkMenu(null);
     panelEpoch.current += 1;
     setAnswers((current) => (current.size === 0 ? current : new Map()));
     if (restoreFocus) bellRef.current?.focus();
@@ -247,6 +270,9 @@ export default function NotificationCenter({
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
+      // The link menu is drawn on the page, outside the panel, and closes
+      // itself on a press elsewhere.
+      if (target?.closest?.("[data-terminal-link-menu]")) return;
       if (rootRef.current && !rootRef.current.contains(target)) {
         close(false);
         return;
@@ -257,6 +283,12 @@ export default function NotificationCenter({
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
+      const link = linkMenuRef.current;
+      if (link) {
+        setLinkMenu(null);
+        focusRow(listRef.current, link.entryId);
+        return;
+      }
       const menuEntry = menuForRef.current;
       if (menuEntry) {
         setMenuFor(null);
@@ -387,7 +419,29 @@ export default function NotificationCenter({
         if (relayId) void window.spark.sessionRelay.decide(relayId, "dismiss").catch(() => undefined);
         centerRef.current.dismiss([entry.id]);
       },
-      toggleMenu: (entryId) => setMenuFor((current) => (current === entryId ? null : entryId)),
+      pressLink: (entry, url, press) => {
+        const click = resolveTerminalLinkClick({
+          button: 0,
+          ctrlKey: press.ctrlKey,
+          metaKey: press.metaKey,
+          menuEnabled: terminalLinkMenuEnabled(),
+          hasSelection: false,
+        });
+        if (click === "menu") {
+          setMenuFor(null);
+          setLinkMenu({ entryId: entry.id, request: { url, x: press.x, y: press.y } });
+          return;
+        }
+        if (click !== "open") return;
+        // The same hop a terminal link takes: main applies linkOpenTarget.
+        void window.spark.openExternal(url);
+        if (!entry.read) centerRef.current.setRead([entry.id], true);
+        close(false);
+      },
+      toggleMenu: (entryId) => {
+        setLinkMenu(null);
+        setMenuFor((current) => (current === entryId ? null : entryId));
+      },
       mute: (entryId, key, label, durationMs) => {
         centerRef.current.mute(key, label, durationMs);
         setMenuFor(null);
@@ -781,6 +835,23 @@ export default function NotificationCenter({
           </div>
         </div>
       )}
+      {open && linkMenu && (
+        <TerminalLinkMenu
+          request={linkMenu.request}
+          zIndex={1400}
+          onClose={(refocus) => {
+            setLinkMenu(null);
+            if (refocus) focusRow(listRef.current, linkMenu.entryId);
+          }}
+          onAction={(id) => {
+            // Opening the page is opening the row; a copy leaves it as it was.
+            if (id === "copy") return;
+            const entry = centerRef.current.entries.find((e) => e.id === linkMenu.entryId);
+            if (entry && !entry.read) centerRef.current.setRead([entry.id], true);
+            close(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -804,9 +875,30 @@ const CenterRow = memo(function CenterRow({
   const count = view.stackTitle || fold ? 1 : entryCount(entry);
   const gone = view.status.state === "gone" ? view.status.reason : null;
   const canFallback = gone === "pane" || gone === "run";
-  const openable = !gone || canFallback;
+  // A row about a web page opens the page, whatever became of its workspace.
+  const link = entryLink(entry);
+  const openable = link !== null || !gone || canFallback;
   const showWorkspace = Boolean(view.workspace.name) && !hideWorkspace;
   const earlier = useMemo(() => earlierBodies(entry), [entry]);
+  const titleRef = useRef<HTMLButtonElement | null>(null);
+
+  // What a press on the row does: the link (menu or page) when it has one,
+  // its pane, run or workspace otherwise. A key press puts the menu under
+  // the title.
+  const activate = (press: { ctrlKey: boolean; metaKey: boolean; clientX?: number; clientY?: number }) => {
+    if (!link) {
+      actions.open(entry);
+      return;
+    }
+    const anchor = titleRef.current?.getBoundingClientRect();
+    const fromKey = press.clientX === undefined || press.clientY === undefined;
+    actions.pressLink(entry, link, {
+      ctrlKey: press.ctrlKey,
+      metaKey: press.metaKey,
+      x: fromKey ? (anchor?.left ?? 0) : press.clientX!,
+      y: fromKey ? (anchor?.bottom ?? 0) : press.clientY!,
+    });
+  };
 
   const [answerOpen, setAnswerOpen] = useState(false);
   const [showEarlier, setShowEarlier] = useState(false);
@@ -909,18 +1001,19 @@ const CenterRow = memo(function CenterRow({
       data-answer={answer.phase === "idle" ? undefined : answer.phase}
       data-gone={Boolean(gone)}
       data-menu={menuOpen}
+      data-link={link !== null}
       tabIndex={-1}
       aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${entry.read ? "" : ", unread"}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
       style={{ ["--nc-tone" as string]: tone }}
       onClick={(e) => {
         if (!openable || (e.target as Element).closest("button, input, pre, .nc-answer, .nc-menu, .nc-earlier-list")) return;
-        actions.open(entry);
+        activate(e);
       }}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
-          if (openable) actions.open(entry);
+          if (openable) activate({ ctrlKey: e.ctrlKey, metaKey: e.metaKey });
         } else if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && earlier.length > 0) {
           e.preventDefault();
           setShowEarlier(e.key === "ArrowRight");
@@ -934,11 +1027,12 @@ const CenterRow = memo(function CenterRow({
         <div className="nc-line1">
           <button
             type="button"
+            ref={titleRef}
             className="nc-open"
             tabIndex={-1}
             disabled={!openable}
-            title={gone ? (canFallback ? `${GONE_LABEL[gone]}. Opens its workspace.` : `${GONE_LABEL[gone]}.`) : entry.title || title}
-            onClick={() => actions.open(entry)}
+            title={link ? entry.title || title : gone ? (canFallback ? `${GONE_LABEL[gone]}. Opens its workspace.` : `${GONE_LABEL[gone]}.`) : entry.title || title}
+            onClick={(e) => activate(e)}
           >
             <span className="nc-title">{title}</span>
           </button>
@@ -948,6 +1042,11 @@ const CenterRow = memo(function CenterRow({
               title={`${count} times${entry.firstAt ? ` since ${fullTime(entry.firstAt)}` : ""}`}
             >
               {count}×
+            </span>
+          )}
+          {link && (
+            <span className="nc-link-mark" title="Opens a web page" aria-hidden>
+              <ExternalLinkIcon size={10} />
             </span>
           )}
           <span className="nc-time" title={fullTime(entry.createdAt)}>
@@ -1099,6 +1198,18 @@ const CenterRow = memo(function CenterRow({
         )}
       </div>
       <div className="nc-actions">
+        {link && (
+          <button
+            type="button"
+            className="nc-action"
+            tabIndex={-1}
+            title={`Open ${link}`}
+            aria-label="Open link"
+            onClick={(e) => activate(e)}
+          >
+            <ExternalLinkIcon size={12} />
+          </button>
+        )}
         <button
           type="button"
           className="nc-action"

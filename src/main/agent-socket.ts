@@ -4285,6 +4285,7 @@ async function handleAppNotify(
           : workspaceId
             ? { type: "workspace", workspaceId, ...(stringParam(params, "panel") === "git" ? { panel: "git" as const } : {}) }
             : { type: "run", runId: "cli-test" };
+  const url = stringParam(params, "url");
   publish({
     kind: kind as NotifyKind,
     sourceKey,
@@ -4293,6 +4294,8 @@ async function handleAppNotify(
     tone: tone as InAppNotificationTone,
     soundKind: sound as NotificationSoundKind,
     target,
+    // publish() keeps it only when it is an http or https address.
+    ...(url ? { url } : {}),
   });
   return successResponse(id, { published: true, kind, sourceKey });
 }
