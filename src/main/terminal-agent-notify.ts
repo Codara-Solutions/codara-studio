@@ -1603,7 +1603,11 @@ function codexCompleted(
   if (typeof message === "string") w.finalMessage = message;
   // The same completion from the notify program and the session file.
   const repeat = !turnActive(w) && w.turn?.announced === true && now - w.turn.announcedAt < 5_000;
-  if (!repeat && userInput === true) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  // The user's submit answers what the pane asked. Notify names the user's
+  // input; the session file names none, and it can report the turn first or
+  // be the only source. A turn opened by an Enter in this pane counts too.
+  const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
+  if (!repeat && submitted) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
   if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;

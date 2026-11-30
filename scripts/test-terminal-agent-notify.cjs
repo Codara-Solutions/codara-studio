@@ -1277,6 +1277,8 @@ async function main() {
     { paneId: "r-esc", tabId: "tr3", tabTitle: "Codex esc", excluded: false },
     { paneId: "r-menu", tabId: "tr4", tabTitle: "Menu esc", excluded: false },
     { paneId: "r-appr", tabId: "tr5", tabTitle: "Approvals", excluded: false },
+    { paneId: "r-feed", tabId: "tr6", tabTitle: "Codex feed", excluded: false },
+    { paneId: "r-feed-auto", tabId: "tr7", tabTitle: "Codex feed auto", excluded: false },
   ] });
   const beforeReview = alertCount();
   // A submit that starts no work (an empty prompt, a local slash command)
@@ -1349,6 +1351,45 @@ async function main() {
   check(
     "hooks: a Stop after an Esc and an idle frame still finishes the turn",
     alertCount() === beforeReview + 3 && /renames two files/.test(T.alerts.at(-1).body),
+  );
+
+  // The Catch-up panel's feed for Codex. The session file reports a turn
+  // without naming the user's input, and it can come before notify does (or
+  // be the only source). A turn the user opened by submitting in the pane is
+  // still their answer, reported before that turn's own report.
+  const codexFeed = [];
+  const stopCodexFeed = mod.onTerminalAgentReport((event) => {
+    if (event.paneId === "r-feed" || event.paneId === "r-feed-auto") codexFeed.push(`${event.paneId}:${event.kind}`);
+  });
+  feed("r-feed", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  mod.noteTerminalUserInput("r-feed", "yes, open it\r");
+  mod.noteTerminalHookEvent("r-feed", "CodexNotify", {
+    type: "agent-turn-complete",
+    "turn-id": "feed-1",
+    "last-assistant-message": "Opened the pull request.",
+  });
+  // The same turn from the other source, now naming the input: already taken.
+  mod.noteTerminalHookEvent("r-feed", "CodexNotify", {
+    type: "agent-turn-complete",
+    "turn-id": "feed-1",
+    "input-messages": ["yes, open it"],
+    "last-assistant-message": "Opened the pull request.",
+  });
+  check(
+    "catch-up feed, Codex: a completion that names no input still reports the pane's submit, once, first",
+    codexFeed.join() === "r-feed:prompt,r-feed:report",
+  );
+  // A turn nobody submitted in the pane answers nothing: its report only.
+  feed("r-feed-auto", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  mod.noteTerminalHookEvent("r-feed-auto", "CodexNotify", {
+    type: "agent-turn-complete",
+    "turn-id": "feed-auto-1",
+    "last-assistant-message": "Background check finished.",
+  });
+  stopCodexFeed();
+  check(
+    "catch-up feed, Codex: a turn with no submit in the pane is a report, no prompt",
+    codexFeed.join() === "r-feed:prompt,r-feed:report,r-feed-auto:report",
   );
 
   // Codex's own desktop notifications name approvals, plans and questions.

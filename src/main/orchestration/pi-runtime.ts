@@ -21,10 +21,10 @@ export const CODARA_PI_PACKAGE = "@earendil-works/pi-coding-agent";
  * library (credential storage, sign-in flows, the model catalog); Cora's
  * sessions run the Pi the user installed.
  */
-export const CODARA_PI_VERSION = "1.5.2";
+export const CODARA_PI_VERSION = "1.7.0";
 /**
  * The oldest installed Pi Cora runs on. Its RPC mode, command-line flags and
- * the extension events Cora's extensions use are unchanged through 1.5, apart
+ * the extension events Cora's extensions use are unchanged through 1.7, apart
  * from before_agent_start runs without a prompt, which the extension handles.
  */
 export const CODARA_PI_MIN_VERSION = "0.85.1";
@@ -564,6 +564,8 @@ export function buildPiSubscriptionEnvironment(
   env.ELECTRON_RUN_AS_NODE = "1";
   env.PI_CODING_AGENT_DIR = resolve(configDir);
   env.PI_CODING_AGENT_SESSION_DIR = resolve(sessionDir);
+  // Pi 1.7 dropped install telemetry and this variable with it; a user's own
+  // Pi older than that still reads it.
   env.PI_TELEMETRY = "0";
   // pi-web-search reads an optional search-model override from this path and
   // otherwise defaults to $HOME/.pi, the user's own pi installation. Pin it

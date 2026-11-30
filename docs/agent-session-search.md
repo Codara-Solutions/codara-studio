@@ -9,9 +9,9 @@ conversation by its words and pick it up where it stopped. The code is in
 
 ## Finding a session
 
-Open **Sessions** in the switch at the top of the rail's Workspaces section
-(next to **Workspaces** and **Agents**). With the search box empty it lists
-the most recent sessions; type to search. Each row shows the session's title
+Open the session picker: **Resume a session...** in the tab strip's + menu,
+or Mod+Shift+H (described below). With the search box empty it lists the
+most recent sessions; type to search. Each row shows the session's title
 (the name you or the agent gave it, else its first prompt), the best
 matching excerpt with your words highlighted, the agent, how many messages
 it has and how long ago it was last used.
@@ -24,6 +24,20 @@ it has and how long ago it was last used.
   when the index is more than a minute old.
 - Up and Down move between the box and the rows; Enter in the box opens the
   first row.
+
+Words match whole (the last one as the start of a word), so a typo used to
+find nothing. When a search finds nothing, each word the index has never
+seen is replaced by the indexed word one letter away (dropped, added,
+changed or two swapped) that the most messages hold, and the search runs
+again (when that word is not in the chosen folders, the next closest gets a
+turn); the list then says **Showing results for deploy**. Words of one or
+two letters and numbers are never replaced, and a search that finds
+something is never changed. Only when the corrected words find nothing
+together, or a word has no close match, does it fall back to sessions
+holding any of the corrected words. The candidates come from the
+index's own word list (FTS5's `fts5vocab`), so it works offline. The
+`codara_session_search` tool does the same and its result names each
+replaced word.
 
 You can also search from the jump palette: type anything and pick **Search
 agent sessions for "..."**. The session picker opens on that text, searching
@@ -67,7 +81,7 @@ grouped as Pinned, Today, Yesterday, This week and Older.
 |---|---|
 | Up, Down, Page Up, Page Down | Move through the list |
 | Enter | Resume, or go to its tab if it is running, or read it if its folder is gone |
-| Alt+Enter | Fork: a new session from this one's history (Claude, Codex, Grok) |
+| Alt+Enter | Fork: a new session from this one's history (Claude, Codex, Grok, Pi) |
 | F2 | Rename; Enter saves, Escape cancels |
 | Escape | Clears the box, then closes |
 
@@ -78,6 +92,35 @@ Claude, Codex and Grok sessions not running in a pane it removes the same files
 as Settings, Sessions. A session that list does not have (an archived Codex
 session, one in another account's home) says it can't be deleted from here
 before asking anything. Cora runs have their own rule, below.
+
+### Continue in another agent
+
+The **...** menu of a Claude, Codex, Grok or Pi session whose folder is still
+here also offers **Continue in Claude**, **Continue in Codex**, **Continue in
+Grok** and **Continue in Pi** (every agent but its own). Antigravity rows have
+only a title and a preview, and Cora runs are not terminal sessions, so they
+offer none. The conversation goes to the other agent's provider only on that
+click.
+
+Codara writes a handoff note from what the index holds: the session's title,
+folder and branch, what you and the agent said in order, and the path of the
+original transcript so the new agent can read more. Tool calls and their
+output are not carried; the files they changed are on disk. The note keeps the
+first thing you said and the latest messages, up to 60,000 characters (8,000
+per message), and says how many messages it left out. Strings shaped like
+credentials are replaced with `[redacted]` (the credential rules of the
+diagnostics export, `redactCredentials` in `src/main/diagnostics/redact.ts`).
+
+The note is a file of Codara's own, `session-handoffs/<id>.md` in the Codara
+home (folder 0700, file 0600), never anything in the agents' homes or
+transcripts. Notes older than a week are removed when the next one is written.
+
+A new tab opens in the session's folder with the other agent, started fresh
+as the + menu starts it, whose first prompt (the CLI's own prompt argument,
+after `--`) tells it to read the note and wait for you. Only the note's path
+is on the command line, never its text. Continue in Pi refuses a Command
+Prompt shell (Pi's line is typed in single quotes), and every target refuses
+WSL, which cannot open the note's Windows path.
 
 ### Cora rows
 

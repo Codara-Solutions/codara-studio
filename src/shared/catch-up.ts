@@ -66,6 +66,8 @@ export interface CatchUpSeen {
 const ITEM_MAX_CHARS = 280;
 const FINISHED_MAX = 20;
 const QUESTIONS_MAX = 20;
+// A report can list any number of things as still running; the state file must stay small.
+const RUNNING_MAX = 20;
 
 type Block = "needs" | "finished" | "running" | "verified" | "other";
 
@@ -364,7 +366,7 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   }
   // What runs is what the latest report says runs: a wake-up saying the
   // build finished, with no Still running of its own, clears it.
-  const running = (report.running ?? []).map((text) => ({ key: questionKey(text), text, at }));
+  const running = (report.running ?? []).slice(0, RUNNING_MAX).map((text) => ({ key: questionKey(text), text, at }));
   return {
     ...pane,
     questions: questions.slice(-QUESTIONS_MAX),

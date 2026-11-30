@@ -34,6 +34,8 @@ import {
 import { SnippetText, TermsText } from "./SessionHighlight";
 import SessionTranscriptDialog from "./SessionTranscriptDialog";
 import { copySessionId, revealSessionTranscript } from "./session-actions";
+import { sessionHandoffTargets } from "@shared/session-handoff";
+import { continueMenuLabel } from "../../workers/session-continue";
 import {
   SESSION_SCOPES,
   SESSION_AGENTS_KEY,
@@ -70,7 +72,7 @@ const MATCH_LEAD_CHARS = 90;
 const MENU_Z_INDEX = 130;
 
 const deletesTranscript = (hit: SessionSearchHit) => hit.agent === "claude" || hit.agent === "codex" || hit.agent === "grok";
-const canFork = (hit: SessionSearchHit) => deletesTranscript(hit) && hit.cwdExists;
+const canFork = (hit: SessionSearchHit) => (deletesTranscript(hit) || hit.agent === "pi") && hit.cwdExists;
 const isGone = (hit: SessionSearchHit) => hit.agent !== "cora" && !hit.cwdExists;
 // Of an Antigravity conversation Codara reads only agy's summary row: its
 // title and a preview. There is no transcript to show or reveal.
@@ -156,6 +158,7 @@ export default function SessionPicker({
   );
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
+  const [correction, setCorrection] = useState<{ typed: string; query: string } | null>(null);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -199,7 +202,9 @@ export default function SessionPicker({
     [agentFilter, enabledAgents],
   );
   const agentsKey = activeAgents.join(",");
-  const terms = useMemo(() => sessionQueryTerms(query), [query]);
+  // Hits for corrected words highlight those words, not the typo.
+  const correctedQuery = correction?.typed === query ? correction.query : null;
+  const terms = useMemo(() => sessionQueryTerms(correctedQuery ?? query), [correctedQuery, query]);
   const searching = terms.length > 0;
   const answerKey = `${query}\n${effectiveScope}\n${agentsKey}\n${scopeCwd ?? ""}`;
   const selected = hits.find((hit) => hit.key === selectedKey) ?? null;
@@ -273,6 +278,7 @@ export default function SessionPicker({
         const found = result.hits.filter((hit) => !deletedRef.current.has(hit.key));
         setHits((current) => (offset === 0 ? found : [...current, ...found]));
         if (offset === 0) {
+          setCorrection(result.correction ? { typed: query, query: result.correction.query } : null);
           const sameAnswer = hitsAnswerRef.current === answerKey;
           setSelectedKey((current) =>
             sameAnswer && (found.some((hit) => hit.key === current) || (offer !== null && current === null))
@@ -834,6 +840,12 @@ export default function SessionPicker({
               </button>
             ) : null}
 
+            {correctedQuery && hits.length > 0 ? (
+              <p className="sp-correction" data-testid="session-picker-correction">
+                Showing results for <strong>{correctedQuery}</strong>
+              </p>
+            ) : null}
+
             <div
               ref={listRef}
               id="sp-listbox"
@@ -1203,6 +1215,12 @@ export default function SessionPicker({
               ...(summaryOnly(selected.agent)
                 ? []
                 : [{ label: "Reveal transcript", run: () => void revealSessionTranscript(selected.key).then(setNote) }]),
+              // The conversation goes to another provider only on this click, so each entry names it.
+              ...(host.continueSession ? sessionHandoffTargets(selected) : []).map((target) => ({
+                label: continueMenuLabel(target),
+                run: () =>
+                  void host.continueSession?.(selected, target).then((why) => (why ? setNote(why) : finish(() => undefined))),
+              })),
             ].map((item) => (
               <button
                 key={item.label}
@@ -1238,7 +1256,7 @@ export default function SessionPicker({
         <SessionTranscriptDialog
           sessionKey={transcript.hit.key}
           sessionId={transcript.hit.sessionId}
-          query={query}
+          query={correctedQuery ?? query}
           notice={transcript.notice}
           onClose={() => {
             setTranscript(null);

@@ -79,12 +79,12 @@ function run(m) {
   assert.deepEqual(m.changedAgentCliTools(null, before), ["claude", "codex"]);
 
   // Pi: the pinned version, or both when they differ.
-  const pi = (version) => status({ id: "pi", label: "Pi", version, pinnedVersion: "1.5.2", updateAvailable: false, canUpdate: false, installMethod: "pinned" });
-  assert.equal(m.agentCliMark(pi("1.5.2")).label, "Pinned 1.5.2");
-  const differs = m.agentCliMark(pi("1.5.3"));
-  assert.equal(differs.label, "Pi 1.5.3", "a Pi that is not the pinned one is not called pinned");
+  const pi = (version) => status({ id: "pi", label: "Pi", version, pinnedVersion: "1.7.0", updateAvailable: false, canUpdate: false, installMethod: "pinned" });
+  assert.equal(m.agentCliMark(pi("1.7.0")).label, "Pinned 1.7.0");
+  const differs = m.agentCliMark(pi("1.7.1"));
+  assert.equal(differs.label, "Pi 1.7.1", "a Pi that is not the pinned one is not called pinned");
   assert.equal(differs.tone, "warn");
-  assert.match(differs.title, /tested with 1\.5\.2/);
+  assert.match(differs.title, /tested with 1\.7\.0/);
 
   // Version lines: before the first check nothing is "not installed".
   const missing = status({ installed: false, version: null });
@@ -92,7 +92,7 @@ function run(m) {
   assert.equal(m.agentCliVersionLine(missing, { lastCheckedAt: null, checking: true }), "Checking…");
   assert.equal(m.agentCliVersionLine(missing, { lastCheckedAt: "2026-11-18T12:00:00Z", checking: false }), "Not installed.");
   assert.equal(m.agentCliVersionLine(status(), { lastCheckedAt: "x", checking: false }), "v2.1.325 · native installer");
-  assert.equal(m.agentCliVersionLine(pi("1.5.2"), { lastCheckedAt: "x", checking: false }), "v1.5.2 · pinned to 1.5.2 · native installer");
+  assert.equal(m.agentCliVersionLine(pi("1.7.0"), { lastCheckedAt: "x", checking: false }), "v1.7.0 · pinned to 1.7.0 · native installer");
 }
 
 main().catch((error) => {
