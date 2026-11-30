@@ -99,7 +99,6 @@ export default function LaneSize({ changes }: { changes: LaneChanges }): React.R
         data-testid="source-lane-size"
         aria-label={`${spoken("Code", changes.size.code)}. ${spoken("Total", total)}`}
         aria-describedby={open ? id : undefined}
-        aria-expanded={open}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
         onFocus={() => setOpen(true)}
