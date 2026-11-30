@@ -134,12 +134,13 @@ export default function CatchUpPanel({
     void window.spark.catchUp.gotIt(workspaceId, seen).then(setLatest);
   }, [shown, workspaceId]);
 
+  // A live line changes every minute; the summary reads only the reports.
+  const summary = useMemo(() => catchUpFinishedSummary(shown), [shown]);
   // `now` is read when the list changes; the ages do not tick on their own.
   const groups = useMemo(() => {
     const now = Date.now();
     const rows = catchUpRowGroups(shown, liveShown, workspaceName, now);
     const byKey = new Map(rows.finished.map((row) => [row.key, row]));
-    const summary = catchUpFinishedSummary(shown);
     const line = (subject: CatchUpSubject): SubjectLine => ({
       key: `subject:${subject.key}`,
       subject,
@@ -151,7 +152,7 @@ export default function CatchUpPanel({
       rest: summary.rest.map(line),
     };
     return { needs: rows.needs, finished, running: rows.running };
-  }, [shown, liveShown, workspaceName]);
+  }, [shown, summary, liveShown, workspaceName]);
 
   // The count is the open asks, seen or not: Got it is for Finished, and an
   // ask goes by itself once answered (src/shared/catch-up.ts). It reads the
@@ -411,6 +412,14 @@ function FinishedSummary({
   // One earlier report open at a time, inside the open line.
   const [openEarlier, setOpenEarlier] = useState<string | null>(null);
   useEffect(() => setOpenEarlier(null), [openKey]);
+  // An open line that a newer subject pushes past the five lines stays in
+  // sight, open and focused: the rest shows from that render on, and stays
+  // shown when the line closes, so nothing goes from under the pointer.
+  const openInRest = openKey !== null && rest.some((entry) => entry.key === openKey);
+  const restShown = showRest || openInRest;
+  useEffect(() => {
+    if (openInRest) setShowRest(true);
+  }, [openInRest]);
   // Gone with Got it, the rest comes back closed.
   useEffect(() => {
     if (rest.length === 0) setShowRest(false);
@@ -471,20 +480,20 @@ function FinishedSummary({
       <h3 className="catch-up__heading">Finished</h3>
       <p className="catch-up__count" data-testid="catch-up-summary-count">{count}</p>
       <ul className="catch-up__rows" onKeyDown={arrowKeys}>
-        {lines.map(subjectLine)}
-        {showRest && rest.map(subjectLine)}
+        {/* One list, so a line moving between the five and the rest keeps its element and its focus. */}
+        {(restShown ? lines.concat(rest) : lines).map(subjectLine)}
         {rest.length > 0 && (
           <li className="catch-up__row is-line is-more">
-            <button type="button" className="catch-up__open" aria-expanded={showRest}
+            <button type="button" className="catch-up__open" aria-expanded={restShown}
               onClick={() => {
                 // A line that goes out of sight does not stay open.
-                if (showRest && openKey && rest.some((entry) => entry.key === openKey)) onToggle(openKey);
-                setShowRest(!showRest);
+                if (restShown && openInRest && openKey) onToggle(openKey);
+                setShowRest(!restShown);
               }}
             >
               <span className="catch-up__mark" aria-hidden />
               <span className="catch-up__line">
-                <span className="catch-up__line-text">{showRest ? "Show fewer" : `and ${rest.length} more`}</span>
+                <span className="catch-up__line-text">{restShown ? "Show fewer" : `and ${rest.length} more`}</span>
               </span>
             </button>
           </li>
