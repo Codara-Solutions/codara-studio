@@ -72,7 +72,10 @@ read it to tell that a question it keeps asking has been seen, and not ask it
 again in the same words. The file is a snapshot taken at Got it: it is
 rewritten at the next Got it, not when a report or an answer changes the open
 questions, so `gotItAt` says how old it is. It is removed when its pane is
-closed, and stays (unread by Codara) if the setting is turned off.
+closed, when another session starts in that pane, and when the panel stops
+keeping the pane (14 days without a report, or past its 200 panes); turning
+the setting on removes any record no kept pane owns. It stays (unread by
+Codara) while the setting is off.
 
 ## How Codara sessions get its tools
 
