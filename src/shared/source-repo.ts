@@ -100,7 +100,13 @@ export function chooseSourceRepo(facts: SourceRepoFacts): SourceRepoView {
     if (repo) add(trim(repo), "pane");
   }
   for (const repo of scan.found) add(trim(repo), "found");
-  if (scan.picked && facts.picked && trim(scan.picked) === trim(facts.picked)) add(trim(scan.picked), "found");
+  // A pick nothing else lists counts only inside the workspace folder: one
+  // outside it holds while a pane of this workspace is in it (listed above).
+  const insideWorkspace = (repo: string) =>
+    isInside(facts.workspaceCwd, repo) || Boolean(scan.workspaceReal && isInside(scan.workspaceReal, repo));
+  if (scan.picked && facts.picked && trim(scan.picked) === trim(facts.picked) && insideWorkspace(scan.picked)) {
+    add(trim(scan.picked), "found");
+  }
 
   const keyOf = (path: string) => (workspaceRepo && trim(path) === trim(facts.workspaceCwd) ? workspaceRepo : trim(path));
   const active = facts.panes.find((pane) => pane.paneId === facts.activePaneId);

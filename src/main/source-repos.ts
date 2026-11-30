@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { respell, type SourceRepoScan } from "@shared/source-repo";
+import { isInside, respell, type SourceRepoScan } from "@shared/source-repo";
 
 // The repositories Source Control may show for a workspace (DESIGN.md,
 // "Source Control", "Parent folders and agents elsewhere"): the one holding
@@ -45,7 +45,9 @@ export interface ScanIo {
 
 const realIo: ScanIo = {
   readdir: (dir) => fs.readdir(dir, { withFileTypes: true }),
-  device: async (dir) => (await fs.lstat(dir)).dev,
+  // The root through a link counts as the folder it leads to; below it the
+  // walk never follows a link, so stat and lstat agree there.
+  device: async (dir) => (await fs.stat(dir)).dev,
 };
 
 export interface ScanResult {
@@ -189,13 +191,19 @@ export async function sourceRepoScan(
   picked: string | null = null,
 ): Promise<SourceRepoScan> {
   const wanted = [...new Set(paneCwds.filter((cwd) => typeof cwd === "string" && path.isAbsolute(cwd)))].slice(0, 64);
-  const [workspaceRepo, scan, roots, pickedRepo, workspaceReal] = await Promise.all([
+  const workspaceReal = await realFolder(workspaceCwd);
+  // A pick the scan did not list (deep, or cut short) holds while it is a
+  // repository inside the workspace folder. One outside holds only while a
+  // pane of the workspace is in it, which the pane list says, not this.
+  const pickInside =
+    picked !== null &&
+    path.isAbsolute(picked) &&
+    (isInside(path.resolve(workspaceCwd), path.resolve(picked)) || (workspaceReal !== null && isInside(workspaceReal, path.resolve(picked))));
+  const [workspaceRepo, scan, roots, pickedRepo] = await Promise.all([
     repoRootOf(workspaceCwd),
     cachedScan(path.resolve(workspaceCwd)),
     Promise.all(wanted.map(async (cwd) => [cwd, await repoRootOf(cwd)] as const)),
-    // A pick the scan did not list (cut short, or a repository a pane left) holds while it is one.
-    picked && path.isAbsolute(picked) ? isRepoRoot(picked) : Promise.resolve(false),
-    realFolder(workspaceCwd),
+    pickInside && picked ? isRepoRoot(picked) : Promise.resolve(false),
   ]);
   // A pane folder read from the system comes with links resolved: give its
   // repository the workspace's spelling, so a workspace opened through a link

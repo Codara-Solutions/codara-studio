@@ -163,9 +163,17 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       expect(await page.evaluate(() => localStorage.getItem("codara.sourceRepo:ws-work"))).toBeNull();
     });
 
-    await test.step("the agent's hook says it moved to beta: the panel follows", async () => {
+    await test.step("the agent's hook says it moved to beta: the panel follows, and closes alpha's split", async () => {
+      // A split planned in alpha must never stay open, or commit, once the panel shows beta.
+      await writeFile(join(alpha, "alpha-second.txt"), "a second edit in alpha\n");
+      await expect(row(page, "alpha-second.txt")).toBeVisible({ timeout: 20_000 });
+      await page.getByTestId("commit-box").getByRole("button", { name: "More commit options" }).click();
+      await page.getByRole("menuitem", { name: "Split into commits" }).click();
+      const split = page.getByRole("dialog", { name: "Split into commits" });
+      await expect(split).toBeVisible();
       await hook(pane, join(beta, "src"));
       await expect(line).toHaveAccessibleName("Repository shown: beta on main. Pick another", { timeout: 20_000 });
+      await expect(split).toHaveCount(0);
     });
 
     await test.step("a diff tab in front keeps the panel on the last terminal pane's repository", async () => {

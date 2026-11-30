@@ -153,7 +153,9 @@ export default function GitPanel({
   // (the history/inspection agent builds that view).
   const [detailHash, setDetailHash] = useState<string | null>(null);
   // "Split into commits" review dialog.
-  const [splitOpen, setSplitOpen] = useState(false);
+  // The repository the split dialog was opened for: a plan made in one is
+  // never shown, or committed, in another the panel moved to.
+  const [splitFor, setSplitFor] = useState<string | null>(null);
   // Per-file +added/−removed counts (Hermes-style). Re-read whenever the
   // shared status version bumps; a fetch failure just leaves rows without
   // numbers, so errors are swallowed.
@@ -165,6 +167,8 @@ export default function GitPanel({
   // Refs let action guards read live values without going stale.
   const busyRef = useRef<string | null>(busy);
   busyRef.current = busy;
+  const cwdRef = useRef<string | null>(cwd);
+  cwdRef.current = cwd;
   const statusRef = useRef<GitStatus | null>(status);
   statusRef.current = status;
   // The panel body's scroll position, parked while the detail pane is open.
@@ -187,6 +191,7 @@ export default function GitPanel({
     setDiffStats(null);
     setSections({ staged: false, changes: false, history: false });
     changesScrollRef.current = null;
+    setSplitFor(null);
   }, [cwd]);
 
   const changeTab = useCallback(
@@ -232,11 +237,14 @@ export default function GitPanel({
       if (busyRef.current) return;
       setBusy(id);
       setOpError(null);
+      // An action ends in the repository it started in: its error is not
+      // shown in another one the panel moved to meanwhile.
+      const startedIn = cwdRef.current;
       try {
         const result = await fn();
-        if (!result.ok) setOpError(result.error);
+        if (!result.ok && cwdRef.current === startedIn) setOpError(result.error);
       } catch (err) {
-        setOpError((err as Error).message);
+        if (cwdRef.current === startedIn) setOpError((err as Error).message);
       } finally {
         setBusy(null);
         notifyChanged();
@@ -597,7 +605,7 @@ export default function GitPanel({
         branch={status.branch}
         repoName={otherRepo && cwd ? cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : undefined}
         detached={status.detached}
-        onSplit={() => setSplitOpen(true)}
+        onSplit={() => setSplitFor(cwd)}
         canSplit={status.staged.length + status.unstaged.length >= 2 && !status.hasConflicts}
       />
     ) : null;
@@ -891,10 +899,11 @@ export default function GitPanel({
           )}
         </div>
       )}
-      {splitOpen && cwd ? (
+      {splitFor && splitFor === cwd ? (
         <SplitCommitsDialog
-          cwd={cwd}
-          onClose={() => setSplitOpen(false)}
+          key={splitFor}
+          cwd={splitFor}
+          onClose={() => setSplitFor(null)}
           onDone={() => {
             // New commits exist and the working tree shrank — refresh both
             // the change lists and the history graph.

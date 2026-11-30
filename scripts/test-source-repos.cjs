@@ -174,6 +174,34 @@ async function main() {
       const deep = path.join(work, "a", "b", "c", "too-deep");
       assert.equal((await lib.sourceRepoScan(work, [], deep)).picked, deep);
       assert.equal((await lib.sourceRepoScan(work, [], path.join(work, "a"))).picked, null);
+      // A pick outside the workspace folder is not confirmed, repository or not:
+      // only a pane of the workspace working there keeps it on screen.
+      assert.equal((await lib.sourceRepoScan(work, [], path.join(outside, "secret-repo"))).picked, null);
+      assert.equal((await lib.sourceRepoScan(work, [], `${work}-old`)).picked, null);
+      // Through a link to the workspace, a pick in the resolved spelling still counts.
+      const viaLink = path.join(base, "work-link");
+      fs.symlinkSync(work, viaLink);
+      assert.equal((await lib.sourceRepoScan(viaLink, [], deep)).picked, deep);
+    }
+
+    {
+      // A workspace opened through a link to another disk: the folders it leads
+      // to are on that disk, and the scan still walks them.
+      const shm = "/dev/shm";
+      if (fs.existsSync(shm)) {
+        const disk = fs.mkdtempSync(path.join(shm, "codara-source-repos-"));
+        try {
+          repo(path.join(disk, "gamma"));
+          const link = path.join(base, "other-disk");
+          fs.symlinkSync(disk, link);
+          if (fs.lstatSync(link).dev !== fs.statSync(disk).dev) {
+            const { repos } = await lib.scanRepos(link);
+            assert.deepEqual(repos, [path.join(link, "gamma")], "the link's own device does not hide the folder it leads to");
+          }
+        } finally {
+          fs.rmSync(disk, { recursive: true, force: true });
+        }
+      }
     }
 
     {
@@ -322,6 +350,17 @@ async function main() {
     assert.equal(next.shown, null);
     // The user picks it: then it shows.
     assert.equal(lib.chooseSourceRepo({ ...facts, picked: T }).shown, T);
+    // The pane that worked there closes: the pick no longer holds, even if
+    // main were to confirm it, and git does not run there.
+    const gone = { ...facts, scan: { ...scanOf(null, { [A]: A }), picked: T }, panes: [facts.panes[1]], activePaneId: "p2", picked: T };
+    const afterClose = lib.chooseSourceRepo(gone);
+    assert.equal(afterClose.shown, A);
+    assert.equal(afterClose.picked, false);
+    assert.ok(!afterClose.choices.some((choice) => choice.path === T));
+    // Through a link to the workspace, a pick in the resolved spelling is inside.
+    const real = "/tmp/fake-home/real-work";
+    const linked = lib.chooseSourceRepo({ ...gone, scan: { ...gone.scan, picked: `${real}/deep`, workspaceReal: real }, picked: `${real}/deep` });
+    assert.equal(linked.shown, `${real}/deep`);
   }
 
   {
