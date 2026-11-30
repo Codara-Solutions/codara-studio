@@ -352,7 +352,7 @@ async function testBuilder() {
   const asked = catchUpOn.needsYou.find((card) => card.key === "pane:p-asked");
   check(
     "catch-up on: a finished agent whose report asks something needs you, with its question",
-    asked && asked.status === "Needs you" && asked.tone === "warn" && asked.message === "Keep the old importer?",
+    asked && asked.status === "Needs you" && asked.tone === "warn" && asked.message === "Keep the old importer?" && asked.fromOpenQuestion === true,
     asked,
   );
   check(

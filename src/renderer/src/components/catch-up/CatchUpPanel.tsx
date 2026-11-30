@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyCatchUpGotIt,
+  catchUpLiveLines,
   newerCatchUpCount,
   newerCatchUpLiveCount,
   throttleCatchUpLive,
@@ -96,19 +97,7 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   }, [held, latest]);
 
   const lines = useWorkspaceAgentLines(workspaceId);
-  const wanted = useMemo(() => {
-    const wanted: CatchUpLive[] = [];
-    for (const line of lines) {
-      if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
-      wanted.push(
-        line.state === "working"
-          ? // Its own note, else the task it was given: never the last turn's message, which is old news.
-            { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since, target: line.target }
-          : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
-      );
-    }
-    return wanted;
-  }, [lines]);
+  const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
   const [liveShown, setLiveShown] = useState<CatchUpLive[]>([]);
@@ -150,15 +139,11 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     const needs: Row[] = [];
     const finished: Row[] = [];
     const running: Row[] = [];
-    // A finished agent whose report asks something is "needs you" on the rail
-    // too, with that question as its line; the question already has its own
-    // row below. A prompt raised mid-turn (other words) still shows.
-    const reported = new Set(shown.flatMap((pane) => pane.questions.map((question) => `pane:${pane.paneId}\n${question.text}`)));
     // An agent mid-turn shows its live line; its last report's Running rows are old.
     const live = new Set(liveShown.filter((entry) => entry.kind === "running").map((entry) => entry.key));
     for (const entry of liveShown) {
       const target = entry.target;
-      if (!target || (entry.kind === "asking" && reported.has(`${entry.key}\n${entry.text}`))) continue;
+      if (!target) continue;
       const span = formatAgentSpan(now - entry.since);
       if (entry.kind === "asking") {
         needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now` });

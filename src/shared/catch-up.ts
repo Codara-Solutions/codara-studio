@@ -8,6 +8,7 @@
 // result (src/main/catch-up.ts), the renderer applies Got it to what it
 // shows, and scripts/test-catch-up.cjs runs both without the app.
 
+import type { AgentLine } from "./agent-status";
 import type { NavigationTarget } from "./types";
 
 /** What one end-of-turn message says. */
@@ -451,6 +452,27 @@ export interface CatchUpLiveShown {
 }
 
 export type CatchUpLiveMemo = Readonly<Record<string, CatchUpLiveShown>>;
+
+/**
+ * The live lines the panel wants from the rail's agent lines: one per agent
+ * mid-turn or waiting on the user. An agent that needs you only because its
+ * last report left a question open has none: the panel lists that question
+ * in its own row already, whatever words its rail line shows.
+ */
+export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
+  const wanted: CatchUpLive[] = [];
+  for (const line of lines) {
+    if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
+    if (line.state === "needs-you" && line.fromOpenQuestion) continue;
+    wanted.push(
+      line.state === "working"
+        ? // Its own note, else the task it was given: never the last turn's message, which is old news.
+          { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since, target: line.target }
+        : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
+    );
+  }
+  return wanted;
+}
 
 function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
   if (a === null || b === null) return a === b;

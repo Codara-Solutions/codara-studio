@@ -113,6 +113,7 @@ function perAgentState(mod) {
   const askedLine = lines(mod, { activity: reported, unseen: { d2: "complete" }, openQuestions: { d2: "Keep the old importer?" } })["ws-a"][0];
   assert.equal(askedLine.state, "needs-you", "catch-up on: an open question needs you");
   assert.equal(askedLine.text, "Keep the old importer?");
+  assert.equal(askedLine.fromOpenQuestion, true, "the line says it comes from an open question");
 
   // Two working agents, one waiting on a permission, one finished, one idle.
   const byWorkspace = lines(mod, {

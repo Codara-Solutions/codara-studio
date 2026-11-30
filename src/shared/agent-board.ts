@@ -192,6 +192,11 @@ export interface AgentBoardCard {
    * which `since` does not track while it keeps working.
    */
   activeAt?: number;
+  /**
+   * A finished terminal agent that needs you only because its last report
+   * left a question open (Catch-up setting on): the question is `message`.
+   */
+  fromOpenQuestion?: true;
 }
 
 export interface AgentWorkOrigin {
@@ -605,6 +610,7 @@ function terminalCard(
     sleeping: false,
     target: { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId },
     reply: terminalReply(pane),
+    ...(asked ? { fromOpenQuestion: true as const } : {}),
   };
 }
 

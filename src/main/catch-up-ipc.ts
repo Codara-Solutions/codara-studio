@@ -3,6 +3,7 @@
 // "changed" ping, which goes out only when a turn ended or Got it was pressed.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
 
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { codaraHome } from "./codara-home";
@@ -12,7 +13,7 @@ import type { IpcHandle } from "./ipc";
 import { activeWindow } from "./notify/deliver";
 import { loadPreferences, onPreferenceChange } from "./preferences-store";
 import { onTerminalAgentReport } from "./terminal-agent-notify";
-import { workspaceDataDir } from "./workspace-data";
+import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
 
 let store: CatchUpStore | null = null;
 
@@ -31,6 +32,15 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
       win.webContents.send("catch-up:changed", workspaceId);
     },
     recordDir: (workspaceId) => workspaceDataDir(workspaceId, "catch-up"),
+    recordDirs: () => {
+      try {
+        return readdirSync(workspaceDataRoot(), { withFileTypes: true })
+          .filter((entry) => entry.isDirectory())
+          .map((entry) => join(workspaceDataRoot(), entry.name, "catch-up"));
+      } catch {
+        return [];
+      }
+    },
     log: (line) => logMain("catch-up", line),
   });
   const live = store;

@@ -39,6 +39,8 @@ export interface CatchUpStoreDeps {
   changed: (workspaceId: string) => void;
   /** The folder that holds one workspace's Got it records (workspace-data/<ws>/catch-up). */
   recordDir?: (workspaceId: string) => string;
+  /** Every workspace's Got it record folder on disk, to sweep records no pane owns. */
+  recordDirs?: () => string[];
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -98,6 +100,7 @@ export class CatchUpStore {
   private off: (() => void) | null = null;
   /** Each pane's last report, to drop a Stop the agent sent twice. */
   private lastReport = new Map<string, { message: string; at: number }>();
+  private swept = false;
 
   constructor(private readonly deps: CatchUpStoreDeps) {}
 
@@ -117,6 +120,7 @@ export class CatchUpStore {
       return;
     }
     this.load();
+    this.sweepRecords();
     this.off = this.deps.subscribe((event) => this.onReport(event));
   }
 
@@ -185,9 +189,19 @@ export class CatchUpStore {
     // The same message again within seconds is one turn reported twice, not
     // a question asked again.
     if (last && last.message === event.message && event.at - last.at < REPEAT_MS) return;
-    const base = before ?? emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
+    const sessionId = event.sessionId ?? before?.sessionId ?? null;
+    // Another session in the same pane (a session first known now is not one).
+    const newSession = before?.sessionId != null && before.sessionId !== sessionId;
+    // The old session's record goes with it, as does a record left in a
+    // workspace the pane moved out of; its questions are not the new session's.
+    if (before && (newSession || before.workspaceId !== event.workspaceId)) this.dropRecord(before);
+    const base = before
+      ? newSession
+        ? { ...before, questions: [], answered: false }
+        : before
+      : emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
     const next = applyCatchUpReport(
-      { ...base, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId: event.sessionId ?? base.sessionId },
+      { ...base, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
       parseCatchUpReport(event.message),
       event.at,
     );
@@ -221,10 +235,56 @@ export class CatchUpStore {
   }
 
   private prune(now: number): void {
-    for (const [paneId, pane] of this.panes) if (now - pane.updatedAt > MAX_AGE_MS) this.panes.delete(paneId);
+    const drop = (pane: CatchUpPane) => {
+      this.panes.delete(pane.paneId);
+      this.lastReport.delete(pane.paneId);
+      this.dropRecord(pane);
+    };
+    for (const pane of [...this.panes.values()]) if (now - pane.updatedAt > MAX_AGE_MS) drop(pane);
     if (this.panes.size <= MAX_PANES) return;
     const oldest = [...this.panes.values()].sort((a, b) => a.updatedAt - b.updatedAt);
-    for (const pane of oldest.slice(0, this.panes.size - MAX_PANES)) this.panes.delete(pane.paneId);
+    for (const pane of oldest.slice(0, this.panes.size - MAX_PANES)) drop(pane);
+  }
+
+  /**
+   * Once per run, as the setting turns on: removes every record (and
+   * half-written temp file) in the record folders that no kept pane owns,
+   * left by a crash or a failed delete. Only names a record can have.
+   */
+  private sweepRecords(): void {
+    if (this.swept || !this.deps.recordDir || !this.deps.recordDirs) return;
+    this.swept = true;
+    const keep = new Set<string>();
+    for (const pane of this.panes.values()) {
+      const name = catchUpRecordName(pane.sessionId);
+      if (name) keep.add(path.join(path.resolve(this.deps.recordDir(pane.workspaceId)), name));
+    }
+    let dirs: string[];
+    try {
+      dirs = this.deps.recordDirs();
+    } catch (err) {
+      this.deps.log?.(`could not list the Got it records: ${String(err)}`);
+      return;
+    }
+    for (const dir of dirs) {
+      let names: string[];
+      try {
+        names = fs.readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        const owner = name.replace(/\.\d+\.tmp$/, "");
+        if (!owner.endsWith(".json") || catchUpRecordName(owner.slice(0, -".json".length)) !== owner) continue;
+        const file = path.join(path.resolve(dir), name);
+        if (owner === name && keep.has(file)) continue;
+        try {
+          fs.rmSync(file, { force: true });
+        } catch (err) {
+          this.deps.log?.(`could not remove the Got it record: ${String(err)}`);
+        }
+      }
+    }
   }
 
   private load(): void {

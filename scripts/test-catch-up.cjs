@@ -271,6 +271,10 @@ function storeFixture(mod, temp, now = { at: 10 * MIN }) {
     },
     changed: (workspaceId) => changed.push(workspaceId),
     recordDir: (workspaceId) => path.join(temp, "workspace-data", workspaceId, "catch-up"),
+    recordDirs: () => {
+      const root = path.join(temp, "workspace-data");
+      return fs.existsSync(root) ? fs.readdirSync(root).map((name) => path.join(root, name, "catch-up")) : [];
+    },
   });
   const emit = (event) => {
     for (const listener of listeners) listener({ paneId: "pane-1", workspaceId: "ws-1", tabId: "tab-1", tabTitle: "Importer", sessionId: "s-1", at: now.at, ...event });
@@ -344,6 +348,74 @@ test("Got it writes the session's record where its agent can read it", ({ store:
   assert.equal(fs.existsSync(path.join(temp, "odd", "workspace-data")), false, "no record without a safe session id");
   fx.store.forget("pane-1");
   assert.equal(fs.existsSync(record), false, "closing the pane removes its record");
+});
+
+function gotItAll(fx, workspaceId = "ws-1", paneId = "pane-1") {
+  const pane = fx.store.list(workspaceId).find((p) => p.paneId === paneId);
+  fx.store.gotIt(workspaceId, [{ paneId, questions: pane.questions.map((q) => q.key), finished: pane.finished.map((f) => f.key) }]);
+}
+
+test("Got it records stay bounded: a pruned pane, a new session or workspace takes its record", ({ store: mod, temp }) => {
+  const now = { at: 10 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  const recordOf = (ws, session) => path.join(temp, "workspace-data", ws, "catch-up", `${session}.json`);
+  // A new session in the same pane: s-1's record goes, and its questions are
+  // not carried into s-2 when s-2's report asks nothing.
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  gotItAll(fx);
+  assert.equal(fs.existsSync(recordOf("ws-1", "s-1")), true);
+  now.at += MIN;
+  fx.emit({ kind: "report", message: "**Changed**\n- Renamed the job", sessionId: "s-2" });
+  assert.equal(fs.existsSync(recordOf("ws-1", "s-1")), false, "the old session's record goes");
+  assert.deepEqual(fx.store.list("ws-1")[0].questions, [], "s-1's questions are not s-2's");
+  gotItAll(fx);
+  assert.equal(JSON.parse(fs.readFileSync(recordOf("ws-1", "s-2"), "utf8")).seen.length, 0, "s-2's record holds no s-1 question");
+  // The same session, but the pane now reports from another workspace.
+  now.at += MIN;
+  fx.emit({ kind: "report", message: FOUR_BLOCKS, sessionId: "s-2", workspaceId: "ws-2" });
+  assert.equal(fs.existsSync(recordOf("ws-1", "s-2")), false, "the old workspace's record goes");
+  gotItAll(fx, "ws-2");
+  assert.equal(fs.existsSync(recordOf("ws-2", "s-2")), true);
+  // Fourteen days on, another pane's report prunes this one and its record.
+  now.at += 15 * 24 * 60 * MIN;
+  fx.emit({ kind: "report", message: FOUR_BLOCKS, paneId: "pane-2", sessionId: "s-9" });
+  assert.deepEqual(fx.store.list().map((p) => p.paneId), ["pane-2"]);
+  assert.equal(fs.existsSync(recordOf("ws-2", "s-2")), false, "a pruned pane's record goes");
+});
+
+test("turning it on sweeps records no pane owns; off, nothing is swept", ({ store: mod, temp }) => {
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  gotItAll(fx);
+  const dir = path.join(temp, "workspace-data", "ws-1", "catch-up");
+  const gone = path.join(temp, "workspace-data", "ws-gone", "catch-up");
+  fs.mkdirSync(gone, { recursive: true });
+  const stray = [path.join(dir, "s-old.json"), path.join(dir, "s-1.json.123.tmp"), path.join(gone, "s-7.json")];
+  for (const file of stray) fs.writeFileSync(file, "{}");
+  const other = path.join(dir, "notes.txt");
+  fs.writeFileSync(other, "not a record");
+  const off = storeFixture(mod, temp);
+  off.store.forget("pane-unknown");
+  assert.equal(stray.every((file) => fs.existsSync(file)), true, "off, nothing is swept");
+  const on = storeFixture(mod, temp);
+  on.store.setEnabled(true);
+  assert.deepEqual(stray.filter((file) => fs.existsSync(file)), [], "records no pane owns are gone");
+  assert.equal(fs.existsSync(path.join(dir, "s-1.json")), true, "a kept pane's record stays");
+  assert.equal(fs.existsSync(other), true, "only record names are touched");
+});
+
+test("live lines: an agent asking only through its report gets no second row", ({ mod }) => {
+  const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
+  const line = (key, state, extra = {}) => ({ key, workspaceId: "ws-1", name: key, state, text: "Rail note", fromNote: true, since: 1, target, ...extra });
+  const wanted = mod.catchUpLiveLines([
+    line("pane:asked", "needs-you", { fromOpenQuestion: true }),
+    line("pane:prompt", "needs-you"),
+    line("pane:busy", "working"),
+    line("pane:done", "done"),
+  ]);
+  assert.deepEqual(wanted.map((entry) => `${entry.key}:${entry.kind}`), ["pane:prompt:asking", "pane:busy:running"]);
 });
 
 test("open questions for the Agents tab: the newest unseen one per pane", ({ mod }) => {
