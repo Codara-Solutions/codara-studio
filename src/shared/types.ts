@@ -2056,6 +2056,14 @@ export interface NotifyEvent {
   // Recorded in the center only: no toast, native notification or chime. For
   // a burst from one source that the first event already announced.
   centerOnly?: boolean;
+  // The web page the event is about (the pull request, the pushed commits,
+  // the failing checks). The center opens it like a terminal link. Only an
+  // http or https address is kept (notificationLink in notify-center.ts).
+  url?: string;
+  // The page for several of them at once, used when this row folds in an
+  // earlier event with another link (two pushes to one repository: its
+  // activity page rather than only the newest push).
+  foldUrl?: string;
 }
 
 // A NotifyEvent as persisted in the notification center's ring buffer.

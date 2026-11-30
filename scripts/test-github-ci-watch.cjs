@@ -502,9 +502,18 @@ test("a new head commit that fails alerts once, with the workspace as target", a
     tone: "danger",
     soundKind: "failed",
     target: { type: "workspace", workspaceId: "ws-1", panel: "git" },
+    url: "https://github.com/acme/widgets/pull/42/checks",
   });
   assert.deepEqual(h.rearmed, ["github-ci:acme/widgets#42"]);
   assert.deepEqual(h.failing.map((f) => f.headOid), [HEAD_B]);
+});
+
+test("a CI alert links to the failing checks, or to the pull request once green", async ({ mod }) => {
+  const pr = { url: "https://github.com/acme/widgets/pull/42/" };
+  assert.equal(mod.ciLink(pr, "git.ci-failed"), "https://github.com/acme/widgets/pull/42/checks");
+  assert.equal(mod.ciLink(pr, "git.ci-passed"), "https://github.com/acme/widgets/pull/42");
+  assert.equal(mod.ciLink({ url: "" }, "git.ci-failed"), undefined);
+  assert.equal(mod.ciLink({ url: "javascript:alert(1)//github.com" }, "git.ci-failed"), undefined);
 });
 
 test("a re-run that fails again alerts again; first-seen pending then failing alerts", async ({ mod }) => {
@@ -579,6 +588,7 @@ test("checks that go green leave one quiet note; a first look or a repeat does n
     soundKind: "done",
     silent: true,
     target: { type: "workspace", workspaceId: "ws-1", panel: "git" },
+    url: "https://github.com/acme/widgets/pull/42",
   });
   h.advance(2 * 60_000);
   await h.pass();

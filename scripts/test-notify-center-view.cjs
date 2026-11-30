@@ -89,6 +89,31 @@ let S;
 const build = (entries, extra = {}) =>
   V.buildSections(entries, { filter: "all", grouping: "time", now: NOW, mutes: [], workspaces: WORKSPACES, ...extra });
 
+test("a row offers a link only for an http or https page", () => {
+  assert.equal(V.entryLink(row({ url: "https://github.com/acme/api/pull/7" })), "https://github.com/acme/api/pull/7");
+  assert.equal(V.entryLink(row({ url: "http://127.0.0.1:4000/x" })), "http://127.0.0.1:4000/x");
+  assert.equal(V.entryLink(row({})), null);
+  for (const url of [
+    "javascript:alert(1)",
+    "JAVASCRIPT:alert(1)",
+    " javascript:alert(1)",
+    "file:///etc/passwd",
+    "data:text/html,x",
+    "mailto:a@example.com",
+    "codara://tab/abc",
+    "ssh://git@github.com/acme/api",
+    "//github.com/acme/api",
+    "/acme/api/pull/7",
+    "https://",
+    "",
+    null,
+    42,
+  ]) {
+    assert.equal(V.entryLink(row({ url })), null, String(url));
+    assert.equal(S.notificationLink(url), null, String(url));
+  }
+});
+
 test("display text drops the brand prefix and moves the tab to the context", () => {
   assert.deepEqual(V.displayText(row({})), { title: "Claude Code finished", context: "server" });
   assert.deepEqual(V.displayText(question({})), { title: "Cora needs you", context: null });

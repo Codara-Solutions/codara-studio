@@ -10988,6 +10988,16 @@ button.st-list__row:hover,
   white-space: nowrap;
 }
 .nc-row[data-unread="true"] .nc-time { color: var(--ink-dim); }
+/* A row that opens a web page says so beside its time, in the place the
+   row tools take on hover, where its own Open link tool then stands. */
+.nc-link-mark {
+  flex: 0 0 auto;
+  align-self: center;
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--muted);
+}
+.nc-link-mark + .nc-time { margin-left: 0; }
 .nc-unread-dot {
   flex: 0 0 auto;
   align-self: center;
@@ -11225,7 +11235,8 @@ button.st-list__row:hover,
   pointer-events: auto;
 }
 .nc-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) .nc-line1 { padding-right: 76px; }
-.nc-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) :is(.nc-time, .nc-unread-dot) { display: none; }
+.nc-row[data-link="true"]:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) .nc-line1 { padding-right: 101px; }
+.nc-row:is(:hover, :focus-visible, :has(:focus-visible), [data-menu="true"]) :is(.nc-time, .nc-unread-dot, .nc-link-mark) { display: none; }
 .nc-action {
   appearance: none;
   display: grid;
