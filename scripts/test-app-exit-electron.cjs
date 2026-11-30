@@ -15,6 +15,10 @@
 //      fresh instance, whose window cannot load either, still quits on
 //      SIGTERM once its boot ladder gave up and showed its dialog), and
 //   4. still only focuses a healthy one.
+//   5. the session bus goes away: Electron ends the app itself, and main.log
+//      says the quit was not Studio's (Linux, with dbus-daemon), and
+//   6. a new launch takes the lock from a holder that does not answer
+//      (Chromium kills it after 20 s), and main.log says so.
 //
 // Each quit is checked twice. Studio's own quit must finish within seconds:
 // the end of its cleanup logs "quit cleanup done (pid N" to main.log, which
@@ -366,6 +370,104 @@ async function newLaunchFocusesHealthyInstance() {
   if (!firstGone) first.child.kill("SIGKILL");
 }
 
+function onPath(name) {
+  return (process.env.PATH ?? "").split(path.delimiter).some((dir) => {
+    try {
+      fs.accessSync(path.join(dir, name), fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
+// Electron ends the app itself when the session bus goes away (as when the
+// display server does): windows destroyed, then `quit` with exit code 0 and
+// no before-quit. main.log used to show only that quit line.
+async function sessionBusLost() {
+  console.log("the session bus goes away");
+  if (process.platform !== "linux" || !onPath("dbus-daemon")) {
+    console.log("  SKIP no dbus-daemon to run a private session bus");
+    return;
+  }
+  const home = freshHome("bus");
+  // No service directories: the stock session config would let the app
+  // activate the desktop's portals, gvfs and the accessibility bus on this
+  // bus, and those reach the real session (its FUSE mounts) and signal their
+  // process group when the bus goes.
+  const config = path.join(home, "bus.conf");
+  fs.writeFileSync(
+    config,
+    `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:dir=${home}</listen>
+  <policy context="default">
+    <allow send_destination="*" eavesdrop="true"/>
+    <allow eavesdrop="true"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+`,
+  );
+  const bus = spawn("dbus-daemon", [`--config-file=${config}`, "--nofork", "--print-address=1"], { stdio: ["ignore", "pipe", "ignore"] });
+  launched.add(bus.pid);
+  const address = await Promise.race([
+    new Promise((resolve) => {
+      let out = "";
+      bus.stdout.on("data", (chunk) => {
+        out += chunk;
+        if (out.includes("\n")) resolve(out.trim());
+      });
+    }),
+    deadline(10_000).then(() => null),
+  ]);
+  check("a private session bus starts", Boolean(address));
+  if (!address) return;
+  bus.stdout.destroy();
+  // GIO's own bus connection raises SIGTERM when the bus closes, which races
+  // Electron's exit (the quit is then logged as "received SIGTERM"); keep GIO
+  // off the bus so only Electron's exit is under test.
+  const app = launchApp(appEnv(home, { SPARK_ALLOW_MULTI: "1", SPARK_E2E_BACKGROUND: "1", DBUS_SESSION_BUS_ADDRESS: address, GSETTINGS_BACKEND: "memory", GTK_USE_PORTAL: "0", NO_AT_BRIDGE: "1" }));
+  const pid = app.child.pid;
+  check("the app boots on it", await until(() => mainLog(home).includes("renderer ready"), 60_000), mainLog(home).slice(-600));
+  bus.kill("SIGTERM");
+  const exited = await Promise.race([app.exited, deadline(30_000).then(() => null)]);
+  check("and exits once the bus is gone, with exit code 0", exited !== null && exited.code === 0, () => (exited ? JSON.stringify(exited) : `still alive${stackOf(app.child)}`));
+  const log = mainLog(home);
+  const closed = log.indexOf(`main window closed while Studio was not quitting (pid ${pid},`);
+  const named = new RegExp(`quit not started by Studio \\(no before-quit, no will-quit, no exit call of its own\\): Electron ends the app this way when the display server or session bus connection is lost \\(x11 display socket present, session bus socket (gone|present|unknown)\\) \\(pid ${pid}\\)`).exec(log);
+  const quitLine = log.indexOf(`] quit (pid ${pid}, exit code 0)`);
+  check("main.log says the window went while Studio was not quitting", closed !== -1, log.slice(-1200));
+  check("and that the quit was not Studio's, before the quit line", named !== null && named.index > closed && named.index < quitLine, log.slice(-1200));
+  check("with no quit cleanup of its own", !log.includes(`quit cleanup done (pid ${pid},`));
+  if (!exited) app.child.kill("SIGKILL");
+}
+
+// A holder that does not answer (stopped here; stuck in Chromium's shutdown
+// in the field): Chromium's lock request waits 20 s, SIGKILLs it and takes
+// the lock. Only the newcomer can say so.
+async function newLaunchKillsSilentHolder() {
+  console.log("a new launch takes the lock from a holder that does not answer");
+  const home = freshHome("silent");
+  const env = appEnv(home, { SPARK_E2E_BACKGROUND: "1" });
+  const first = launchApp(env);
+  check("the first instance boots", await until(() => mainLog(home).includes("renderer ready"), 60_000), mainLog(home).slice(-600));
+  first.child.kill("SIGSTOP");
+  const second = launchApp(env);
+  const started = await until(() => mainLog(home).includes(`app start pid=${second.child.pid} `), 60_000);
+  check("the new launch starts once Chromium ended the holder", started && first.child.signalCode === "SIGKILL", () => `first: ${first.child.signalCode}; ${mainLog(home).slice(-800)}`);
+  check("and main.log names the wait and the holder", new RegExp(`the single-instance lock request took \\d+ ms \\(taken; holder pid ${first.child.pid} (gone|still running)\\): Chromium waits up to 20 s for a holder that does not answer, then kills it \\(pid ${second.child.pid}\\)`).test(mainLog(home)), mainLog(home).slice(-800));
+  second.child.kill("SIGTERM");
+  const gone = await Promise.race([second.exited.then(() => true), deadline(CHROMIUM_SHUTDOWN_MS).then(() => false)]);
+  check("and it quits on SIGTERM", gone, () => `still alive${stackOf(second.child)}`);
+  if (first.child.exitCode === null && first.child.signalCode === null) {
+    first.child.kill("SIGCONT");
+    first.child.kill("SIGKILL");
+  }
+  if (!gone) second.child.kill("SIGKILL");
+}
+
 async function main() {
   if (!fs.existsSync(MAIN)) {
     console.error("out/main/index.js is missing: run npm run build first");
@@ -381,10 +483,13 @@ async function main() {
     await sigtermWithLiveWork();
     await newLaunchReplacesBrokenInstance();
     await newLaunchFocusesHealthyInstance();
+    await sessionBusLost();
+    await newLaunchKillsSilentHolder();
   } finally {
     for (const pid of launched) {
       if (alive(pid)) {
         try {
+          process.kill(pid, "SIGCONT");
           process.kill(pid, "SIGKILL");
         } catch {}
       }
