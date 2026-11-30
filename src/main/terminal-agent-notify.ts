@@ -1420,7 +1420,7 @@ export function noteTerminalHookEvent(
         return;
       }
       w.hookFollowUp = false;
-      emitAgentReport(w, { kind: "prompt", sessionId, message: null });
+      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
         w.turn.source = "prompt";
@@ -2727,6 +2727,8 @@ export interface TerminalAgentReport {
   kind: "report" | "prompt" | "ended";
   sessionId: string | null;
   message: string | null;
+  /** A prompt's text, when the agent's hook says it (Claude's UserPromptSubmit). */
+  prompt?: string | null;
   at: number;
 }
 
@@ -2739,7 +2741,7 @@ export function onTerminalAgentReport(listener: (event: TerminalAgentReport) => 
 
 function emitAgentReport(
   w: PaneWatcher,
-  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message">,
+  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt">,
 ): void {
   if (reportListeners.size === 0 || w.excluded) return;
   const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, ...report, at: Date.now() };

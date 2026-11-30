@@ -96,7 +96,7 @@ environment variable that Codara sets for the agent:
 
 | Set | Who sees it | What it adds |
 |---|---|---|
-| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, the task list tools, `codara_session_search`, `codara_share_offer`, `codara_open_file`, `codara_feedback_send` and the worktree tools; whiteboard and board only inside a Cora chat |
+| `studio` (default) | Agents you run yourself in any terminal | Browser, terminals, sessions, `codara_tab`, `codara_notify_user`, `codara_workspace_status`, the task list tools, `codara_session_search`, `codara_catch_up_read`, `codara_share_offer`, `codara_open_file`, `codara_feedback_send` and the worktree tools; whiteboard and board only inside a Cora chat |
 | `worker` | Workers in automation passes | `studio` with the whiteboard and board read-only and without `codara_tab` or the session tools, plus `codara_ask_user` and `codara_request_next_iteration` |
 | `execute` | A Cora chat that orchestrates work | `studio`, plus orchestration, automation management, the task list tools, `codara_session_search`, the worktree tools, `codara_share_offer`, `codara_open_file` and `codara_feedback_send` |
 | `automation` | The chat that designs automations | `studio`, plus automation management, `codara_ask_user` and `codara_name_chat` |
@@ -1281,6 +1281,7 @@ In `studio` outside a Cora chat and in `execute`.
 | Tool | What it does |
 |---|---|
 | `codara_session_search` | Searches what was said in past Claude Code, Codex, Grok, Pi and Cora sessions on this computer, from Codara's [session index](./agent-session-search.md). `query` is the words to find (at most 200 characters), `limit` the number of sessions (default 8, at most 20). Each result has the agent, session id, title, folder, last use, message count and an excerpt of at most 240 characters; a kept copy (a session whose file the agent removed, kept only with **Keep sessions the agent removed** on) also has a `kept` note saying it cannot be resumed. Read-only. |
+| `codara_catch_up_read` | The calling agent's own notes in the user's [Catch-up panel](./shortcuts-and-settings.md), and what the user did with each: `openAsks` (the asks still open, each with when Explain more was asked, if it was) and `notes`, newest first, each with `kind` (ask or report), `text`, `state` (`showing` or `got it`), `at`, and `gotItAt` and `explainMoreAskedAt` when set. Only the notes of the terminal pane the agent runs in, and none when they came from another session in that pane; at most 30 notes and 2 kB, `omitted` counting the rest. No arguments. Read-only: Codara pushes none of this to the agent. |
 
 It searches the project of the caller's own workspace (every worktree of its
 repository), found from the terminal pane or Cora chat the agent runs in,

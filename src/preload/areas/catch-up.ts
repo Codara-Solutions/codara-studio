@@ -15,6 +15,15 @@ export const catchUpApi = {
   /** One note's own Got it (a summary line's reports together); nothing goes to the agent. */
   noteGotIt: (workspaceId: string, notes: CatchUpNoteRef[]): Promise<CatchUpPane[]> =>
     ipcRenderer.invoke("catchUp:noteGotIt", { workspaceId, notes }),
+  /**
+   * One note's Explain more: one line typed to its agent, queued like a
+   * typed message; a second press within a minute sends nothing.
+   */
+  explainMore: (
+    workspaceId: string,
+    note: CatchUpNoteRef,
+  ): Promise<{ sent: true; panes: CatchUpPane[] } | { sent: false; reason: string; panes: CatchUpPane[] }> =>
+    ipcRenderer.invoke("catchUp:explainMore", { workspaceId, note }),
   /** Pane id to the question its last report left open, every workspace; empty while off. */
   openQuestions: (): Promise<Record<string, string>> => ipcRenderer.invoke("catchUp:openQuestions"),
   /** A workspace's panes changed: a turn ended or Got it was pressed. */

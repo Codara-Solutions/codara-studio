@@ -103,6 +103,7 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_list_all",
   "codara_session_relay",
   "codara_session_search",
+  "codara_catch_up_read",
   "codara_share_offer",
   "codara_open_file",
   "codara_feedback_send",
@@ -142,8 +143,10 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // execute by 600 for codara_feedback_send, about 560, so an agent can send
 // the user's feedback to Codara after they agree; studio and execute by 150 for
 // codara_worktree_cleanup's reason, about 105 after a shorter description,
-// so the removal dialog shows the rule the user approved).
-const LIST_BUDGET = { studio: 40_150, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// so the removal dialog shows the rule the user approved; studio by 400 for
+// codara_catch_up_read, about 380, so an agent can see what the user already
+// acknowledged before it repeats it).
+const LIST_BUDGET = { studio: 40_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",

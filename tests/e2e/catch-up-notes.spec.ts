@@ -14,7 +14,8 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // a press there goes to that session. With the shell in front every session
 // is listed, each row named. A note's own Got it, by mouse or keyboard,
 // takes that note alone, sends the agent nothing, and leaves the focus on
-// the row now in its place.
+// the row now in its place. Explain more types one line to the agent, once
+// within a minute, and the ask stays, marked "asked to explain".
 //
 // CATCH_UP_SHOTS=<dir> saves the pictures at 2x, CATCH_UP_THEME=<theme id>
 // picks the theme.
@@ -80,6 +81,13 @@ process.stdin.on("data", (data) => {
     const sent = line.replace(/[\x00-\x1f\x7f]/g, "");
     line = "";
     fs.appendFileSync(HEARD, sent + "\n");
+    // Asked to explain: it starts on it and has not reported yet.
+    if (sent.startsWith("Explain more")) {
+      hook("UserPromptSubmit", { prompt: sent });
+      status("state=working");
+      setTimeout(() => status("state=idle"), 800);
+      return;
+    }
     turn(sent);
   }
 });
@@ -204,6 +212,28 @@ test("the focused session's notes, the others' asks behind one line, and a note'
     });
     await shot(page, "1-scoped");
 
+    const edging = needs.locator(".catch-up__row", { hasText: "Keep the old edging along bed 3?" });
+    await test.step("Explain more types one line to the agent; the ask stays, marked; a second press within a minute sends nothing", async () => {
+      await edging.hover();
+      await edging.locator('> [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Explain more" }).click();
+      await expect.poll(heard, { timeout: 20_000 }).toBe("Explain more, simply: Keep the old edging along bed 3?\n");
+      await expect(edging).toContainText("asked to explain");
+      // Its own prompt answers nothing: both asks are still open.
+      await page.waitForTimeout(1_500);
+      await expect(needs.locator(".catch-up__row")).toHaveCount(2);
+      await expect(count).toHaveText("2");
+      await shot(page, "2b-asked-to-explain");
+      await edging.locator("> button").focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      await expect(edging.getByRole("button", { name: "Explain more" })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(edging.getByRole("status")).toHaveText("Not sent: Already asked a moment ago.");
+      await page.waitForTimeout(1_000);
+      expect(await heard()).toBe("Explain more, simply: Keep the old edging along bed 3?\n");
+      await letGo(page);
+    });
+
     const archive = needs.locator(".catch-up__row", { hasText: "Approve the move of the seed archive?" });
     await test.step("mouse: a note's own Got it takes that note alone and tells the agent nothing", async () => {
       const before = await heard();
@@ -223,7 +253,7 @@ test("the focused session's notes, the others' asks behind one line, and a note'
     });
 
     await test.step("keyboard: Tab reaches the row's Got it, Enter takes it, focus lands on the row in its place", async () => {
-      const edging = needs.locator(".catch-up__row", { hasText: "Keep the old edging along bed 3?" });
+      const before = await heard();
       await edging.locator("> button").focus();
       await page.keyboard.press("Tab");
       await expect(edging.getByRole("button", { name: "Got it" })).toBeFocused();
@@ -232,7 +262,7 @@ test("the focused session's notes, the others' asks behind one line, and a note'
       await expect(count).toHaveCount(0);
       // The first line of Finished now holds the focus, not the page.
       await expect(finished.getByTestId("catch-up-subject").first().locator("> button")).toBeFocused();
-      expect(await heard()).toBe("");
+      expect(await heard()).toBe(before);
     });
 
     await test.step("the other sessions' line opens to list their asks; a press goes to that session", async () => {

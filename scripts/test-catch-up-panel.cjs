@@ -10,6 +10,7 @@
 //     pushes it past the five lines;
 //   - an open line keeps its focus when the list sorts again under it;
 //   - a note's own Got it by mouse and keyboard, and where focus goes after;
+//   - Explain more by mouse and keyboard, its mark, and a refusal;
 //   - the focused pane's session alone, the other sessions' asks behind one
 //     line, and every session (each row named) with no agent in front.
 // The app's bridge (window.spark) and the rail's agent lines are fakes the
@@ -145,6 +146,16 @@ function fakeSpark() {
           finished: entry.finished.filter((item) => !keys.has(item.key)),
         }));
         return window.__panes;
+      },
+      // Main's side of Explain more: sent, the note marked; or refused.
+      explainMore: async (_workspaceId, note) => {
+        window.__calls = [...(window.__calls ?? []), ["explainMore", note]];
+        if (window.__refuse) return { sent: false, reason: window.__refuse, panes: window.__panes };
+        const mark = (entry) => (entry.key === note.key ? { ...entry, explainAt: Date.now() } : entry);
+        window.__panes = window.__panes.map((entry) =>
+          entry.paneId === note.paneId ? { ...entry, questions: entry.questions.map(mark), finished: entry.finished.map(mark) } : entry,
+        );
+        return { sent: true, panes: window.__panes };
       },
     },
     openExternal: async () => {},
@@ -383,6 +394,39 @@ test("a pane with no agent in front: every session listed, each row named, a pre
   assert.deepEqual(await page.evaluate(() => window.__went.map((target) => target.paneId)), ["pane-b"]);
   await page.getByTestId("catch-up-scope").filter({ hasText: "Agent b" }).waitFor({ timeout: 5_000 });
   assert.equal(await page.locator(".catch-up__row.is-open", { hasText: "Gravel or bark" }).count(), 1, "it opens there");
+  await page.close();
+});
+
+test("Explain more by mouse and keyboard: one call per press, the note stays, marked; a refusal says why", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("#4 the seed list sorts by week", now - 9 * MIN)]), ["Approve the archive move?", "Which disk gets it, A or B?"]),
+  ]);
+  const ask = row(page, "Approve the archive move?");
+  await ask.hover();
+  await actions(page, "Approve the archive move?").getByRole("button", { name: "Explain more" }).click();
+  await ask.filter({ hasText: "asked to explain" }).waitFor({ timeout: 5_000 });
+  assert.deepEqual(await page.evaluate(() => window.__calls), [["explainMore", { paneId: "pane-a", key: "pane-a-q0" }]], "Got it is not pressed with it");
+  assert.equal(await page.locator(".catch-up__row", { hasText: "Approve the archive move?" }).count(), 1, "the ask stays");
+  // Keyboard: Tab from a row passes Got it and reaches Explain more.
+  const second = row(page, "Which disk gets it");
+  await second.locator("> button").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Explain more");
+  await page.keyboard.press("Enter");
+  await second.filter({ hasText: "asked to explain" }).waitFor({ timeout: 5_000 });
+  assert.equal((await page.evaluate(() => window.__calls)).length, 2);
+  // A summary line asks about its newest report.
+  await page.locator('[data-testid="catch-up-subject"]').hover();
+  await page.locator('[data-testid="catch-up-subject"] > [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Explain more" }).click();
+  await page.locator('[data-testid="catch-up-subject"] .catch-up__asked').waitFor({ timeout: 5_000 });
+  // Refused: nothing is marked and the row says why.
+  await page.evaluate(() => (window.__refuse = "It is waiting on a question in its tab."));
+  await page.locator('[data-testid="catch-up-subject"] > button').click();
+  const open = page.locator('[data-testid="catch-up-subject"].is-open .catch-up__detail');
+  await open.getByRole("button", { name: "Explain more" }).click();
+  await page.getByRole("status").filter({ hasText: "Not sent: It is waiting on a question in its tab." }).waitFor({ timeout: 5_000 });
   await page.close();
 });
 

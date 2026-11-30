@@ -27,6 +27,7 @@ import { chromeLinkTools, chromeTargetTools } from "./chrome";
 import { codePreviewTools } from "./code";
 import { checkNavigateUrl, corePreviewTools } from "./core";
 import { cosTaskTools } from "./cos-tasks";
+import { catchUpTools } from "./catch-up";
 import { devtoolsPreviewTools } from "./devtools";
 import { feedbackTools } from "./feedback";
 import { inboxPreviewTools } from "./inbox";
@@ -55,6 +56,7 @@ const TABLES: readonly PreviewToolTable[] = [
   workspaceStatusTools,
   cosTaskTools,
   sessionSearchTools,
+  catchUpTools,
   tabTools,
   openFileTools,
   chromeLinkTools,
