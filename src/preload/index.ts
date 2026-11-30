@@ -39,6 +39,7 @@ import type {
 } from "@shared/git-split";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { SourceRepoScan } from "@shared/source-repo";
+import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import type { LaneCollisions } from "@shared/lane-collisions";
 import type { BrowserFullScreenRequest, BrowserTabMemory } from "@shared/browser-tabs";
 import type { MoneyRate } from "@shared/money";
@@ -1335,8 +1336,8 @@ const api = {
     // Where each pane works now (its agent's last hook, else its foreground
     // process on Linux), null when main does not know.
     workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
-    /** The folder the pane works in, which the Explorer may then show; null when unknown. */
-    showFolder: (paneId: string): Promise<string | null> => ipcRenderer.invoke("fs:showPaneFolder", paneId),
+    /** Lets the Explorer show the folder the pane works in, when it is the one `named` (main checks). */
+    showFolder: (paneId: string, named: string): Promise<PaneFolderAnswer> => ipcRenderer.invoke("fs:showPaneFolder", paneId, named),
     onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
       const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
       ipcRenderer.on("pty:shell-busy", listener);

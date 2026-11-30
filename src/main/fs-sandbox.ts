@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { promises as fsp, realpathSync } from "node:fs";
 import { isRemotePath } from "@shared/remote";
+import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { codaraHome } from "./codara-home";
 import { claudeConfigDir } from "./orchestration/claude-paths";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
@@ -125,30 +126,55 @@ export function grantResolvedFile(file: string, real: string): void {
 const paneRoots: string[] = [];
 const MAX_PANE_ROOTS = 32;
 
-const holds = (outer: string, inner: string): boolean => {
-  const rel = path.relative(outer, inner);
+// On macOS and Windows a folder answers to any case, and the JS realpath keeps
+// the case it was given: a refusal compared case-sensitively would let
+// /users/me past the guard on /Users/me.
+const foldsCase = () => process.platform === "darwin" || process.platform === "win32";
+
+const holds = (outer: string, inner: string, fold = false): boolean => {
+  const rel = fold ? path.relative(outer.toLowerCase(), inner.toLowerCase()) : path.relative(outer, inner);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 };
+
+// The native realpath gives the case on disk (macOS) and long names (Windows 8.3).
+function withNativeSpelling(root: string): string[] {
+  try {
+    const real = realpathSync.native(root);
+    return real === root ? [root] : [root, real];
+  } catch {
+    return [root];
+  }
+}
+
+/** The spellings to grant for `folder`, or null when it is refused. */
+function paneFolderSpellings(folder: string): string[] | null {
+  if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return null;
+  const fold = foldsCase();
+  const spellings = withNativeSpelling(path.resolve(folder));
+  const codara = withNativeSpelling(path.resolve(codaraHome()));
+  const guarded = [...withNativeSpelling(path.resolve(os.homedir())), ...codara];
+  const worktrees = codara.map((dir) => path.join(dir, "worktrees"));
+  for (const spelling of spellings) {
+    if (path.parse(spelling).root.toLowerCase() === spelling.toLowerCase()) return null;
+    if (guarded.some((dir) => holds(spelling, dir, fold))) return null;
+    // The worktree exception matches exactly: only the refusals widen with case.
+    const inWorktree = worktrees.some((dir) => spelling !== dir && holds(dir, spelling));
+    if (codara.some((dir) => holds(dir, spelling, fold)) && !inWorktree) return null;
+  }
+  return spellings;
+}
 
 /**
  * Lets the Explorer read the folder a pane works in. Refuses, and returns
  * false for, a folder that is the file system root or holds the user's home
  * folder or the Codara home (a pane sitting in ~ must not open every file in
  * it), and any folder inside the Codara home but a worktree (its key and token
- * folders stay sealed), by either spelling.
+ * folders stay sealed), by either spelling and in any case where the file
+ * system ignores case.
  */
 export function grantPaneFolder(folder: string): boolean {
-  if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return false;
-  const spellings = withRealSpelling(path.resolve(folder));
-  const codara = withRealSpelling(path.resolve(codaraHome()));
-  const guarded = [...withRealSpelling(path.resolve(os.homedir())), ...codara];
-  const worktrees = codara.map((dir) => path.join(dir, "worktrees"));
-  for (const spelling of spellings) {
-    if (path.parse(spelling).root === spelling) return false;
-    if (guarded.some((dir) => holds(spelling, dir))) return false;
-    const inWorktree = worktrees.some((dir) => spelling !== dir && holds(dir, spelling));
-    if (codara.some((dir) => holds(dir, spelling)) && !inWorktree) return false;
-  }
+  const spellings = paneFolderSpellings(folder);
+  if (!spellings) return false;
   for (const spelling of spellings) {
     const at = paneRoots.indexOf(spelling);
     if (at >= 0) paneRoots.splice(at, 1);
@@ -156,6 +182,21 @@ export function grantPaneFolder(folder: string): boolean {
     paneRoots.push(spelling);
   }
   return true;
+}
+
+/**
+ * Answers the Explorer's Show it for a pane main knows works in `cwd`, inside
+ * repository `repo` (null when none). The folder offered is the repository,
+ * else the pane's own folder when the repository is refused. Main grants it
+ * only when it is the folder the row `named`; otherwise it answers with its
+ * own choice ("moved") and grants nothing, so the row names that one first.
+ */
+export function showPaneFolder(cwd: string | null, repo: string | null, named: unknown): PaneFolderAnswer {
+  if (!cwd || !path.isAbsolute(cwd) || isRemotePath(cwd)) return { status: "unknown", folder: null };
+  const choice = repo && paneFolderSpellings(repo) ? path.resolve(repo) : paneFolderSpellings(cwd) ? path.resolve(cwd) : null;
+  if (!choice) return { status: "refused", folder: null };
+  if (typeof named !== "string" || !path.isAbsolute(named) || path.resolve(named) !== choice) return { status: "moved", folder: choice };
+  return grantPaneFolder(choice) ? { status: "shown", folder: choice } : { status: "refused", folder: null };
 }
 
 function home(seg: string): string {

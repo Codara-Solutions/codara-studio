@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useState } from "react";
 import { explorerFollow, type ExplorerFollow } from "@shared/explorer-follow";
 import type { Workspace } from "@shared/types";
 
@@ -14,7 +14,8 @@ const refusedFolders = new Set<string>();
 
 /**
  * The Explorer's root for `workspace` and its follow row. Main resolves and
- * allows the pane's folder (`pty.showFolder`); the renderer never names one.
+ * allows the pane's folder (`pty.showFolder`); the renderer only says which
+ * folder the row named, and main grants it only when it is main's own choice.
  */
 export function useExplorerRoot(
   workspace: Workspace | null,
@@ -28,25 +29,44 @@ export function useExplorerRoot(
   const [drawn, redraw] = useReducer((count: number) => count + 1, 0);
   const root = local ? (shownRoots.get(local.id) ?? null) : null;
   const treeRoot = root ?? workspace?.cwd ?? null;
+  // When main would open another folder than the row named (the pane moved,
+  // or its repository holds the home folder), the row names main's folder
+  // while it offers the same one it offered when main answered.
+  const [moved, setMoved] = useState<{ workspaceId: string; paneId: string; named: string; folder: string } | null>(null);
+  const offer = useMemo(
+    () => (local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder, activeRepo) : null),
+    [local, treeRoot, activeFolder, activeRepo],
+  );
+  const named = offer?.kind === "show" ? offer.folder : null;
+  const correction = moved && moved.workspaceId === local?.id && moved.paneId === activePaneId && moved.named === named ? moved : null;
+  // Once the row offers something else, main's earlier answer no longer applies.
+  useEffect(() => {
+    if (moved && !correction) setMoved(null);
+  }, [moved, correction]);
   // A folder main would not open (the home folder, the disk root) is not
   // offered again; `drawn` re-reads the refusals right after one.
-  const follow = useMemo(() => {
-    const next = local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder, activeRepo) : null;
-    return next?.kind === "show" && refusedFolders.has(next.folder) ? null : next;
-  }, [local, treeRoot, activeFolder, activeRepo, drawn]);
+  const follow = useMemo((): ExplorerFollow => {
+    if (offer?.kind !== "show") return offer;
+    const folder = correction?.folder ?? offer.folder;
+    return refusedFolders.has(folder) ? null : { kind: "show", folder };
+  }, [offer, correction, drawn]);
   const offered = follow?.kind === "show" ? follow.folder : null;
   const show = useCallback(() => {
-    if (!local || !activePaneId) return;
+    if (!local || !activePaneId || !offered || !named) return;
     const id = local.id;
+    const paneId = activePaneId;
     void window.spark.pty
-      .showFolder(activePaneId)
-      .then((folder) => {
-        if (folder) shownRoots.set(id, folder);
-        else if (offered) refusedFolders.add(offered);
+      .showFolder(paneId, offered)
+      .then((answer) => {
+        if (answer.status === "shown") {
+          shownRoots.set(id, answer.folder);
+          setMoved(null);
+        } else if (answer.status === "moved") setMoved({ workspaceId: id, paneId, named, folder: answer.folder });
+        else if (answer.status === "refused") refusedFolders.add(offered);
         redraw();
       })
       .catch(() => undefined);
-  }, [local, activePaneId, offered]);
+  }, [local, activePaneId, offered, named]);
   const back = useCallback(() => {
     if (local) shownRoots.delete(local.id);
     redraw();

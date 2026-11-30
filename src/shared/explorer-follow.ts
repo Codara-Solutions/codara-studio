@@ -8,6 +8,16 @@ export type ExplorerFollow =
   | { kind: "back"; folder: string }
   | null;
 
+/**
+ * Main's answer to Show it: "shown" when it granted the folder the row named,
+ * "moved" when it would open another one (the row names that one first),
+ * "refused" for a folder it never opens, "unknown" when it does not know where
+ * the pane works.
+ */
+export type PaneFolderAnswer =
+  | { status: "shown" | "moved"; folder: string }
+  | { status: "refused" | "unknown"; folder: null };
+
 import { isInside } from "./source-repo";
 
 const trimEnd = (value: string) => (value.length > 1 ? value.replace(/[\\/]+$/, "") : value);
