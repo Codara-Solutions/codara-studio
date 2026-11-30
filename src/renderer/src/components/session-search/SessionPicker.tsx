@@ -69,8 +69,13 @@ const PAGE_KEY_ROWS = 8;
 const MATCH_LEAD_CHARS = 90;
 const MENU_Z_INDEX = 130;
 
-const deletesTranscript = (hit: SessionSearchHit) => hit.agent === "claude" || hit.agent === "codex" || hit.agent === "grok";
+// A kept copy is text the index held on to after the agent removed the
+// transcript: there is no file to resume, fork, reveal or delete.
+const deletesTranscript = (hit: SessionSearchHit) =>
+  !hit.kept && (hit.agent === "claude" || hit.agent === "codex" || hit.agent === "grok");
 const canFork = (hit: SessionSearchHit) => deletesTranscript(hit) && hit.cwdExists;
+const keptNotice = (hit: SessionSearchHit) =>
+  `Kept copy: ${SESSION_SEARCH_AGENT_LABEL[hit.agent]} removed this session's file, so it can be read here but not resumed.`;
 const isGone = (hit: SessionSearchHit) => hit.agent !== "cora" && !hit.cwdExists;
 // Of an Antigravity conversation Codara reads only agy's summary row: its
 // title and a preview. There is no transcript to show or reveal.
@@ -166,6 +171,7 @@ export default function SessionPicker({
   // together, because the selection can move while the check runs.
   // A Cora run has no session file: its run is deleted, so `session` is null.
   const [deleting, setDeleting] = useState<{ hit: SessionSearchHit; session: WorkerSessionSummary | null } | null>(null);
+  const [forgetting, setForgetting] = useState<SessionSearchHit | null>(null);
   // What the selected Cora row is, read from its run: the index only has its words.
   const [coraInfo, setCoraInfo] = useState<{ key: string; facts: CoraRunFacts } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -248,7 +254,7 @@ export default function SessionPicker({
       if (offer) return null;
       // Pinned rows lead the list, but the likely next step is the latest
       // session that can actually be resumed from here.
-      const likely = rows.find((hit) => !hit.pinned && !isGone(hit) && !host.isSessionOpen?.(hit));
+      const likely = rows.find((hit) => !hit.pinned && !hit.kept && !isGone(hit) && !host.isSessionOpen?.(hit));
       return (likely ?? rows[0])?.key ?? null;
     },
     [host, offer],
@@ -361,6 +367,7 @@ export default function SessionPicker({
       return false;
     });
     setDeleting(null);
+    setForgetting(null);
     setMenuOpen(false);
   }, [selectedKey]);
 
@@ -428,8 +435,8 @@ export default function SessionPicker({
   }, [selectedKey]);
 
   useEffect(() => {
-    if (deleting) cancelDeleteRef.current?.focus();
-  }, [deleting]);
+    if (deleting || forgetting) cancelDeleteRef.current?.focus();
+  }, [deleting, forgetting]);
 
   const focusSearch = () => window.requestAnimationFrame(() => inputRef.current?.focus());
 
@@ -446,7 +453,7 @@ export default function SessionPicker({
   };
 
   const resumesInPane = (hit: SessionSearchHit) =>
-    offer?.placement === "pane" && !isGone(hit) && !host.isSessionOpen?.(hit) && !!host.canSplitSession?.(hit);
+    offer?.placement === "pane" && !hit.kept && !isGone(hit) && !host.isSessionOpen?.(hit) && !!host.canSplitSession?.(hit);
 
   const startNew = () => {
     if (offer) finish(offer.startNew);
@@ -460,6 +467,10 @@ export default function SessionPicker({
   };
 
   const primary = (hit: SessionSearchHit) => {
+    if (hit.kept) {
+      showTranscript(hit, keptNotice(hit));
+      return;
+    }
     if (hit.agent === "cora") {
       void openCora(hit);
       return;
@@ -525,8 +536,9 @@ export default function SessionPicker({
   menuOpenRef.current = menuOpen;
   const escapeRef = useRef<() => void>(() => undefined);
   escapeRef.current = () => {
-    if (deleting) {
+    if (deleting || forgetting) {
       setDeleting(null);
+      setForgetting(null);
       focusSearch();
     } else if (query) {
       enterPendingRef.current = null;
@@ -689,6 +701,25 @@ export default function SessionPicker({
     } finally {
       setBusy(false);
       setDeleting(null);
+      focusSearch();
+    }
+  };
+
+  const forgetKept = async (hit: SessionSearchHit) => {
+    setBusy(true);
+    try {
+      publishSessionSearchStatus(await window.spark.sessionSearch.forget(hit.key));
+      const index = hits.findIndex((row) => row.key === hit.key);
+      const rest = hits.filter((row) => row.key !== hit.key);
+      setHits(rest);
+      setSelectedKey((rest[index] ?? rest[index - 1])?.key ?? null);
+      setNote("Kept copy forgotten");
+      bumpSessionLabels();
+    } catch {
+      setNote("Could not forget this kept copy");
+    } finally {
+      setBusy(false);
+      setForgetting(null);
       focusSearch();
     }
   };
@@ -886,9 +917,10 @@ export default function SessionPicker({
                       id={`sp-row-${hit.key}`}
                       role="option"
                       aria-selected={hit.key === selectedKey}
-                      className={`sp-row${hit.key === selectedKey ? " is-selected" : ""}${isGone(hit) ? " is-gone" : ""}`}
+                      className={`sp-row${hit.key === selectedKey ? " is-selected" : ""}${isGone(hit) ? " is-gone" : ""}${hit.kept ? " is-kept" : ""}`}
                       data-session-row={hit.key}
                       data-session-agent={hit.agent}
+                      data-session-kept={hit.kept ? "true" : undefined}
                       data-match-kinds={hit.matches.map((match) => match.kind).join(" ")}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => {
@@ -905,6 +937,11 @@ export default function SessionPicker({
                         {hit.pinned && searching ? (
                           <span className="sp-row__pin" aria-label="Pinned">
                             <PinIcon size={10} />
+                          </span>
+                        ) : null}
+                        {hit.kept ? (
+                          <span className="sp-row__kept" title={keptNotice(hit)}>
+                            Kept copy
                           </span>
                         ) : null}
                         <span className="sp-row__age">{relativeAge(hit.lastAt, now)}</span>
@@ -1020,7 +1057,11 @@ export default function SessionPicker({
                     <dd>{relativeAge(selected.lastAt, now) || "unknown"}</dd>
                   </div>
                 </dl>
-                {selected.agent === "cora" ? (
+                {selected.kept ? (
+                  <p className="sp-detail__notice" data-testid="session-picker-kept">
+                    {keptNotice(selected)}
+                  </p>
+                ) : selected.agent === "cora" ? (
                   coraNext?.action === "view" || coraBlock ? (
                     <p className="sp-detail__notice" data-testid="session-picker-cora-notice">
                       {[coraNext?.action === "view" ? coraNext.notice : "", coraBlock ?? ""].filter(Boolean).join(" ")}
@@ -1072,7 +1113,31 @@ export default function SessionPicker({
                 ) : null}
               </div>
 
-              {deleting?.hit.key === selected.key ? (
+              {forgetting?.key === selected.key ? (
+                <footer className="sp-actions sp-actions--confirm" data-testid="session-picker-confirm-forget">
+                  <span className="sp-actions__ask">Forget this kept copy? Its text leaves this computer for good.</span>
+                  <button
+                    ref={cancelDeleteRef}
+                    type="button"
+                    className="spark-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setForgetting(null);
+                      focusSearch();
+                    }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="spark-btn is-danger"
+                    disabled={busy}
+                    onClick={() => void forgetKept(forgetting)}
+                  >
+                    Forget
+                  </button>
+                </footer>
+              ) : deleting?.hit.key === selected.key ? (
                 <footer className="sp-actions sp-actions--confirm" data-testid="session-picker-confirm-delete">
                   <span className="sp-actions__ask">
                     {deleting.session
@@ -1105,17 +1170,19 @@ export default function SessionPicker({
               ) : (
                 <footer className="sp-actions">
                   <button type="button" className="spark-btn is-primary" onClick={() => primary(selected)}>
-                    {selected.agent === "cora"
-                      ? (coraNext?.label ?? "Open")
-                      : selectedLive
-                        ? "Open in Antigravity"
-                        : selectedOpen
-                          ? "Go to its tab"
-                          : isGone(selected)
-                            ? "View transcript"
-                            : resumesInPane(selected)
-                              ? "Resume in a new pane"
-                              : "Resume in a new tab"}
+                    {selected.kept
+                      ? "Read kept copy"
+                      : selected.agent === "cora"
+                        ? (coraNext?.label ?? "Open")
+                        : selectedLive
+                          ? "Open in Antigravity"
+                          : selectedOpen
+                            ? "Go to its tab"
+                            : isGone(selected)
+                              ? "View transcript"
+                              : resumesInPane(selected)
+                                ? "Resume in a new pane"
+                                : "Resume in a new tab"}
                     <kbd className="spark-kbd sp-actions__kbd">Enter</kbd>
                   </button>
                   {canFork(selected) ? (
@@ -1128,7 +1195,7 @@ export default function SessionPicker({
                       Fork
                     </button>
                   ) : null}
-                  {!selectedOpen && !selectedLive && !resumesInPane(selected) && host.canSplitSession?.(selected) ? (
+                  {!selected.kept && !selectedOpen && !selectedLive && !resumesInPane(selected) && host.canSplitSession?.(selected) ? (
                     <button
                       type="button"
                       className="spark-btn"
@@ -1139,7 +1206,7 @@ export default function SessionPicker({
                     </button>
                   ) : null}
                   <span className="sp-actions__gap" />
-                  {summaryOnly(selected.agent) ? null : (
+                  {summaryOnly(selected.agent) || selected.kept ? null : (
                     <button type="button" className="spark-btn" onClick={() => showTranscript(selected, null)}>
                       Whole transcript
                     </button>
@@ -1200,7 +1267,7 @@ export default function SessionPicker({
               },
               { label: "Rename", run: () => setRenaming(true) },
               { label: "Copy session id", run: () => void copySessionId(selected.sessionId).then(setNote) },
-              ...(summaryOnly(selected.agent)
+              ...(summaryOnly(selected.agent) || selected.kept
                 ? []
                 : [{ label: "Reveal transcript", run: () => void revealSessionTranscript(selected.key).then(setNote) }]),
             ].map((item) => (
@@ -1217,7 +1284,19 @@ export default function SessionPicker({
                 {item.label}
               </button>
             ))}
-            {(deletesTranscript(selected) && !selectedOpen) || (selectedCora?.exists && !coraBlock) ? (
+            {selected.kept ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="spark-menu-item is-danger"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setForgetting(selected);
+                }}
+              >
+                Forget kept copy…
+              </button>
+            ) : (deletesTranscript(selected) && !selectedOpen) || (selectedCora?.exists && !coraBlock) ? (
               <button
                 type="button"
                 role="menuitem"

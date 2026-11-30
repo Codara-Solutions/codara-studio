@@ -5315,6 +5315,8 @@ export default function App() {
   // a second time: two agents on one transcript would corrupt it.
   const openSearchedSession = useCallback(
     (hit: SessionSearchHit) => {
+      // A kept copy has no transcript left to resume; the picker opens it to read.
+      if (hit.kept) return;
       if (hit.agent === "cora") {
         const select = () => handleSelectRunAnywhere(hit.sessionId, hit.workspaceId ?? undefined);
         // Where a run opens depends on what it is, so a run this list has not
@@ -5340,7 +5342,7 @@ export default function App() {
   );
   const forkSearchedSession = useCallback(
     (hit: SessionSearchHit) => {
-      if (hit.agent === "cora" || !hit.cwd) return;
+      if (hit.agent === "cora" || hit.kept || !hit.cwd) return;
       void resumeAgentSession({ runtime: hit.agent, cwd: hit.cwd, sessionId: hit.sessionId, fork: true });
     },
     [resumeAgentSession],
@@ -5349,7 +5351,7 @@ export default function App() {
   handleNewWorkerPaneRef.current = handleNewWorkerPane;
   const canSplitSearchedSession = useCallback(
     (hit: SessionSearchHit) => {
-      if (hit.agent === "cora" || !hit.cwd || !hit.cwdExists) return false;
+      if (hit.agent === "cora" || hit.kept || !hit.cwd || !hit.cwdExists) return false;
       const current = tabsRef.current;
       if (current.tabs.find((tab) => tab.id === current.activeId)?.kind !== "terminal") return false;
       const workspace = workspaceForSessionFolder(workspacesRef.current, hit.cwd, platform);

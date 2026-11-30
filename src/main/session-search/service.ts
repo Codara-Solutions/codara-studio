@@ -21,8 +21,7 @@ import { BrowserWindow, powerMonitor, shell } from "electron";
 import {
   DEFAULT_SESSION_SEARCH_PREFERENCES,
   EMPTY_SESSION_SEARCH_STATUS,
-  SNIPPET_MARK_END,
-  SNIPPET_MARK_START,
+  agentSearchHit,
   cleanSessionName,
   isSessionSearchAgent,
   normalizeSessionSearchPreferences,
@@ -863,8 +862,6 @@ export async function dismissSessionSearchIntro(): Promise<SessionSearchStatus> 
 
 // ── The agent tool ────────────────────────────────────────────────────────
 
-const AGENT_SNIPPET_CHARS = 240;
-const KEPT_COPY_NOTE = "Kept copy: the agent removed this session's file, so it cannot be resumed.";
 
 /**
  * codara_session_search: the calling workspace's project only, unless the
@@ -879,23 +876,7 @@ export const searchSessionsForAgent: AgentSessionSearch = async (input) => {
     { query: input.query, scope, cwd: input.cwd, limit: Math.max(1, Math.min(20, input.limit)) },
     AGENT_SNIPPET_TOKENS,
   );
-  const strip = (text: string | null) =>
-    text === null
-      ? null
-      : text.split(SNIPPET_MARK_START).join("").split(SNIPPET_MARK_END).join("").slice(0, AGENT_SNIPPET_CHARS);
-  return {
-    scope,
-    hits: result.hits.map((hit) => ({
-      agent: hit.agent,
-      sessionId: hit.sessionId,
-      title: hit.title.slice(0, 200),
-      snippet: strip(hit.snippet),
-      cwd: hit.cwd,
-      lastAt: hit.lastAt ? new Date(hit.lastAt).toISOString() : null,
-      messageCount: hit.messageCount,
-      ...(hit.kept ? { kept: KEPT_COPY_NOTE } : {}),
-    })),
-  };
+  return { scope, hits: result.hits.map(agentSearchHit) };
 };
 
 provideAgentSessionSearch(searchSessionsForAgent);

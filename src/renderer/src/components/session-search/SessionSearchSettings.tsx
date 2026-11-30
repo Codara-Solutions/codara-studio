@@ -11,7 +11,7 @@ import {
   type SessionSearchPreferences,
 } from "@shared/session-search";
 import { usePreferences } from "../../preferences/usePreferences";
-import { DangerRow, InlineMessage, Segmented, SettingRow, SettingsSection, ToggleRow } from "../settings/SettingsPrimitives";
+import { ConfirmButton, DangerRow, InlineMessage, Segmented, SettingRow, SettingsSection, ToggleRow } from "../settings/SettingsPrimitives";
 import SessionAgentMark from "./SessionAgentMark";
 import { publishSessionSearchStatus, useSessionSearchStatus } from "./useSessionSearchStatus";
 import "./session-search.css";
@@ -30,6 +30,8 @@ export default function SessionSearchSettings() {
   const { preferences, setPreference, hydrated } = usePreferences();
   const { status } = useSessionSearchStatus();
   const [busy, setBusy] = useState(false);
+  // Turning keeping off waits for an answer while kept copies exist.
+  const [askKept, setAskKept] = useState(false);
   const prefs = normalizeSessionSearchPreferences(preferences.sessionSearch);
 
   useEffect(() => {
@@ -62,6 +64,13 @@ export default function SessionSearchSettings() {
       ? `${status.sessions} ${status.sessions === 1 ? "session" : "sessions"}, ${compactCount(status.messages)} messages, ${formatIndexBytes(status.indexBytes)} on disk`
       : "Nothing indexed yet";
   const working = status.phase === "indexing" || status.phase === "paused";
+  const kept = status.keptSessions;
+  const keptLine = `${kept} kept ${kept === 1 ? "session" : "sessions"}, ${formatIndexBytes(status.keptBytes)} of text`;
+  const forgetKept = () => act(async () => publishSessionSearchStatus(await window.spark.sessionSearch.forgetKept()));
+  const setKeep = (keepRemoved: boolean) => {
+    if (!keepRemoved && kept > 0) setAskKept(true);
+    else save({ keepRemoved });
+  };
 
   return (
     <SettingsSection
@@ -112,6 +121,57 @@ export default function SessionSearchSettings() {
           />
         }
       />
+      <ToggleRow
+        title="Keep sessions the agent removed"
+        desc="Agent tools delete old sessions on their own (Claude Code after 30 days unless you change its setting). With this on, the index keeps the messages it already has, so those sessions can still be found and read here, but not resumed. Only Forget or deleting the index removes them."
+        checked={prefs.keepRemoved && !askKept}
+        disabled={!prefs.enabled || busy}
+        onChange={setKeep}
+      >
+        {askKept ? (
+          <div className="ss-kept-ask" role="group" aria-label="Kept sessions">
+            <InlineMessage tone="warn">
+              {`The index keeps ${kept} ${kept === 1 ? "session" : "sessions"} the agent removed. Forget ${kept === 1 ? "it" : "them"} now, or keep ${kept === 1 ? "it" : "them"} until you choose Forget?`}
+            </InlineMessage>
+            <button
+              type="button"
+              className="spark-btn is-danger"
+              disabled={busy}
+              onClick={() =>
+                void forgetKept().then(() => {
+                  setAskKept(false);
+                  save({ keepRemoved: false });
+                })
+              }
+            >
+              Forget now
+            </button>
+            <button
+              type="button"
+              className="spark-btn"
+              disabled={busy}
+              onClick={() => {
+                setAskKept(false);
+                save({ keepRemoved: false });
+              }}
+            >
+              Keep
+            </button>
+            <button type="button" className="spark-btn" disabled={busy} onClick={() => setAskKept(false)}>
+              Cancel
+            </button>
+          </div>
+        ) : kept > 0 ? (
+          <div className="ss-kept-ask" data-testid="session-search-kept">
+            <InlineMessage tone="muted" role="status">
+              {keptLine}
+            </InlineMessage>
+            <ConfirmButton confirmLabel={`Forget ${kept} for good`} disabled={busy} onConfirm={() => void forgetKept()}>
+              Forget kept sessions
+            </ConfirmButton>
+          </div>
+        ) : null}
+      </ToggleRow>
       <SettingRow
         title="Session index"
         desc={indexed}
@@ -142,9 +202,9 @@ export default function SessionSearchSettings() {
       </SettingRow>
       <DangerRow
         title="Delete session index"
-        desc="Deletes the index from this computer and turns agent session search off, so it is not rebuilt. Your agents' own transcripts are not touched."
+        desc={`Deletes the index from this computer and turns agent session search off, so it is not rebuilt. Your agents' own transcripts are not touched.${kept > 0 ? ` The ${kept} kept ${kept === 1 ? "session" : "sessions"} the agent removed ${kept === 1 ? "is" : "are"} lost with it: nothing can build ${kept === 1 ? "it" : "them"} again.` : ""}`}
         action="Delete index"
-        confirmLabel="Delete and turn off"
+        confirmLabel={kept > 0 ? `Delete, losing ${kept} kept` : "Delete and turn off"}
         disabled={busy || (status.indexBytes === 0 && !prefs.enabled)}
         onConfirm={() => void act(async () => publishSessionSearchStatus(await window.spark.sessionSearch.deleteIndex()))}
       />

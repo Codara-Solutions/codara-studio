@@ -573,8 +573,27 @@
   font-weight: 550;
 }
 
-.sp-row.is-gone .sp-row__title {
+.sp-row.is-gone .sp-row__title,
+.sp-row.is-kept .sp-row__title {
   color: var(--ink-dim);
+}
+
+.ss-kept-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* A label, not a color: kept is a state the words carry. */
+.sp-row__kept {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 4px;
+  color: var(--ink-dim);
+  font-size: 10px;
+  line-height: 15px;
 }
 
 .sp-status {

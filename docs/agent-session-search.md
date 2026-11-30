@@ -174,8 +174,46 @@ around a prompt, subagent threads, Codex exec runs, and any line longer than
 copies of the same transcript in two homes count once.
 
 The index is a SQLite file, `session-index/sessions.sqlite` in the Codara
-home (mode 0600, see [on-your-machine.md](./on-your-machine.md)). It is a
-cache: deleting it loses nothing but the time to build it again.
+home (mode 0600, in a folder only you can open, see
+[on-your-machine.md](./on-your-machine.md)). With **Keep sessions the agent
+removed** off, the default, it is a cache: deleting it loses nothing but the
+time to build it again. With that setting on it is not only a cache any
+more, see below.
+
+## Sessions the agent removed
+
+Agent tools delete old transcripts on their own: Claude Code removes a
+session 30 days after its last use unless you change its
+`cleanupPeriodDays` setting. A pass drops a session whose transcript is
+gone, so that work could no longer be found.
+
+**Keep sessions the agent removed** (off by default) changes that. When a
+pass finds that every file of a session is gone, from a folder it could
+read, the session stays in the index as a **kept copy**: the messages, title
+and facts the index already held, nothing more (no transcript file is
+copied, and subagent threads were never indexed). A kept copy:
+
+- is found by search like any other session, by you and by the
+  `codara_session_search` tool, whose result then carries a `kept` note;
+- says **Kept copy** on its row, and choosing it opens its text to read. It
+  cannot be resumed, forked, split, revealed or deleted, because there is no
+  transcript left;
+- turns back into a normal session if its transcript comes back.
+
+Sessions the index still holds when you turn the setting on are kept too,
+even if their files were deleted before. A folder Codara could not read
+this time still drops nothing, and an agent you take out of **Agents to
+include** still leaves the index: neither is a removed transcript.
+
+Because nothing on disk can build them again, the index now holds the only
+copy of that text, and it is treated that way. **Rebuild index** and a new
+index format carry kept copies into the new file. Only you remove them:
+**Forget kept copy...** in a row's **...** menu removes one, **Forget kept
+sessions** in Settings removes all, and both rewrite the file so the text is
+not left anywhere in it. Turning the setting off asks whether to forget the
+kept copies now or keep them until you forget them; **Delete index** says
+how many will be lost before it runs. An index file too damaged for SQLite
+to open loses them.
 
 ## How it stays out of the way
 
@@ -217,10 +255,15 @@ Settings, Sessions, **Agent session search**:
   index.
 - **What agents can search**: what the `codara_session_search` tool may read
   (below).
+- **Keep sessions the agent removed**, off by default (above). When the
+  index holds kept copies, the row shows how many and the size of their
+  text, with **Forget kept sessions**, also while search is off.
 - **Session index** shows how many sessions and messages it holds and its
-  size on disk. **Rebuild index** reads everything again.
+  size on disk. **Rebuild index** reads everything again and carries kept
+  copies over.
 - **Delete session index**, the last row: **Delete index**, clicked twice,
-  removes the file and turns search off, so it is not rebuilt.
+  removes the file and turns search off, so it is not rebuilt. With kept
+  copies, the row and the second click say how many are lost with it.
 
 ## For agents
 

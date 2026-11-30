@@ -287,6 +287,27 @@ export function trimSnippetLead(parts: SnippetPart[], maxLead: number): SnippetP
   return [{ text: `\u2026${lead}`, mark: false }, ...rest];
 }
 
+const AGENT_SNIPPET_CHARS = 240;
+const KEPT_COPY_NOTE = "Kept copy: the agent removed this session's file, so it cannot be resumed.";
+
+/** A hit as the codara_session_search tool answers it: short, unmarked, a kept copy said so. */
+export function agentSearchHit(hit: Omit<SessionSearchHit, "cwdExists">) {
+  const strip = (text: string | null) =>
+    text === null
+      ? null
+      : text.split(SNIPPET_MARK_START).join("").split(SNIPPET_MARK_END).join("").slice(0, AGENT_SNIPPET_CHARS);
+  return {
+    agent: hit.agent,
+    sessionId: hit.sessionId,
+    title: hit.title.slice(0, 200),
+    snippet: strip(hit.snippet),
+    cwd: hit.cwd,
+    lastAt: hit.lastAt ? new Date(hit.lastAt).toISOString() : null,
+    messageCount: hit.messageCount,
+    ...(hit.kept ? { kept: KEPT_COPY_NOTE } : {}),
+  };
+}
+
 // ── Query ─────────────────────────────────────────────────────────────────
 
 const MAX_QUERY_TERMS = 12;

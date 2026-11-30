@@ -115,6 +115,10 @@ async function main() {
       assert.equal(hit?.sessionId, ids.otter, "search finds the kept text");
       assert.equal(hit.kept, true);
       assert.equal(search(index, "lynxwing")[0].kept, false, "a session with its file is not a kept copy");
+      const forAgent = m.agentSearchHit(hit);
+      assert.match(forAgent.kept, /cannot be resumed/, "codara_session_search marks a kept copy");
+      assert.match(forAgent.snippet, /otterfjord/);
+      assert.equal("kept" in m.agentSearchHit(search(index, "lynxwing")[0]), false);
       assert.equal(index.transcript(`claude:${ids.otter}`, 10).messages[1].text, "They are in the otterfjord appendix.");
       assert.equal(index.session(`claude:${ids.otter}`).transcriptPath, null, "nothing to reveal");
       const stats = index.stats();
