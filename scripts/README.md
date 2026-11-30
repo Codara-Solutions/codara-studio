@@ -242,6 +242,7 @@ calls.
 | Suites | Covers |
 |---|---|
 | `test-step-lifecycle`, `test-user-message-resume`, `test-queued-messages`, `test-conversation-rewind`, `test-keyed-task-queue` | Step and run lifecycle, messages sent while a turn is running, rewind. |
+| `test-cora-stuck-turns` | Chats that used to end stuck or aborted, on the real run-store, Pi backend and RPC client with a fake Pi process and the fake clock: a message sent mid-turn, Send now in a direct chat, Pi refusing a prompt as already processing, and a worker wait whose result never comes back. |
 | `test-followup-rehoming`, `test-force-pause-resume`, `test-run-resume-guard`, `test-run-recovery-contracts`, `test-wedged-run-recovery`, `test-late-failure-preservation`, `test-manager-turn-recovery` | Regression cases, most from real runs (the file header names the run id): pause, resume, stuck runs, late failures. |
 | `test-manager-turn-policy`, `test-manager-call-settlement`, `test-manager-prompt-cache`, `test-manager-playbooks`, `test-run-manager-session-cleanup`, `test-run-runtime-shutdown` | The manager turn: failure policy, settling tool calls, prompt-cache layout, the playbooks in the system prompt, cleanup. |
 | `test-completion-tail`, `test-codara-complete-application`, `test-result-manifest`, `test-run-verdict`, `test-run-questions`, `test-autonomous-question-policy`, `test-manual-review` | Completion and results: the `codara_complete` outbox, the result manifest, verdicts, questions to the user. |
