@@ -141,6 +141,15 @@ async function launch(env: Record<string, string>): Promise<{ app: ElectronAppli
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.waitForLoadState("domcontentloaded");
   await expect(page.locator('[data-workspace-id="ws-garden"]')).toBeVisible({ timeout: 30_000 });
+  // Pictures: the section grown so the lists show whole.
+  if (SHOTS) {
+    await page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}");
+      localStorage.setItem("spark.panels:v1", JSON.stringify({ ...saved, catchUpHeight: 420 }));
+    });
+    await page.reload();
+    await expect(page.locator('[data-workspace-id="ws-garden"]')).toBeVisible({ timeout: 30_000 });
+  }
   return { app, page };
 }
 
@@ -273,6 +282,7 @@ test("the focused session's notes, the others' asks behind one line, and a note'
       await expect(listed).toHaveCount(1);
       await expect(listed.first()).toContainText("Gravel or bark on the paths?");
       await expect(listed.first()).toContainText("Path crew");
+      await listed.first().scrollIntoViewIfNeeded();
       await shot(page, "3-others");
       await listed.first().locator("> button").click();
       await expect(tab(/Path crew/)).toHaveAttribute("aria-selected", "true");
