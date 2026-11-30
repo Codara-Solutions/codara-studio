@@ -338,7 +338,7 @@
   min-height: 0;
   /* The list is a step of surface beside the conversation, not a line. */
   border-right: 1px solid transparent;
-  background: color-mix(in oklab, var(--ink) 3%, transparent);
+  background: var(--group-veil);
 }
 
 .sp-controls {

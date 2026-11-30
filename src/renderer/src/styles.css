@@ -182,6 +182,9 @@
                          no glow. */
   --group-surface: color-mix(in oklab, var(--panel) 80%, #000);
   --group-shadow: inset 0 1px 2px oklch(0 0 0 / 0.2);
+  /* The same step for a group on a see-through surface (the session
+     picker's list on glass): a veil that also goes away from the ink. */
+  --group-veil: oklch(0 0 0 / 0.14);
   --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
   --pane-focus-edge: color-mix(in oklch, var(--accent) 45%, transparent);
 
@@ -321,6 +324,7 @@
    drop, never a black-tinted one, which reads as soot on a bright surface. */
 :root[data-theme-mode="light"] {
   --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
+  --group-veil: oklch(1 0 0 / 0.5);
   --group-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 8%, transparent);
   --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
 }
@@ -429,10 +433,10 @@
 
   --ink: #ededef;
   --ink-dim: #b8b8be;
-  /* Both muted tiers clear 4.5:1 on every Graphite surface, the selected
-     row included. */
+  /* Both muted tiers clear 4.5:1 on every Graphite surface, --panel-3
+     included (4.64 for --muted-2). */
   --muted: #9a9aa3;
-  --muted-2: #85858e;
+  --muted-2: #8e8e97;
 
   --rule: #232326;
   --rule-strong: #3a3a3f;
@@ -9805,6 +9809,7 @@ button.st-list__row:hover,
   border: 1px solid var(--st-card-line);
   border-radius: var(--st-card-radius);
   background: var(--st-card);
+  box-shadow: var(--st-card-shadow);
   color: var(--st-desc);
   font-size: 12.5px;
   line-height: 1.5;

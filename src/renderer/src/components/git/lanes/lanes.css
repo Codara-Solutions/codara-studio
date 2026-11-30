@@ -7,7 +7,8 @@
    card is painted 4px in from the panel's edges behind the lane, so the
    lane's text keeps today's width and position; the old 1px line under a
    lane stays as a transparent seam between two cards. Hover and press tint
-   the card, not a full-width band. */
+   the card, not a full-width band, and every row inside sits 4px in too
+   (with 4px less padding), so no band or ring sticks out past the card. */
 .lane {
   position: relative;
   isolation: isolate;
@@ -26,12 +27,20 @@
   transition: background var(--motion-fast) var(--ease-out);
 }
 
-.lane:has(> .lane-row:hover)::before {
-  background: color-mix(in oklab, var(--ink) 7%, var(--panel));
+/* The lane on this checkout: the accent edge runs down the card's own left
+   side. */
+.lane:has(> .lane-row.is-own)::before {
+  box-shadow: var(--group-shadow), inset 2px 0 0 var(--accent-edge);
+}
+
+/* The theme's own hover and press tints, laid over the card. */
+.lane:has(> .lane-row:hover)::before,
+.lane:has(.lane-size:hover)::before {
+  background: linear-gradient(var(--hover), var(--hover)), var(--group-surface);
 }
 
 .lane:has(> .lane-row:active)::before {
-  background: color-mix(in oklab, var(--ink) 12%, var(--panel));
+  background: linear-gradient(var(--press), var(--press)), var(--group-surface);
 }
 
 .lane.is-faded {
@@ -43,8 +52,9 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  width: 100%;
-  padding: 5px 8px 6px;
+  width: calc(100% - 8px);
+  margin: 0 4px;
+  padding: 5px 4px 6px;
   border: 0;
   background: transparent;
   color: var(--ink-dim);
@@ -60,13 +70,6 @@
   border-radius: var(--radius-surface);
 }
 
-.lane-row.is-own {
-  box-shadow: inset 2px 0 0 var(--accent-edge);
-}
-
-.lane-row.is-own:focus-visible {
-  box-shadow: inset 2px 0 0 var(--accent-edge), var(--focus-ring);
-}
 
 .lane-line {
   display: flex;
@@ -161,10 +164,6 @@
   box-shadow: var(--focus-ring);
 }
 
-.lane:has(.lane-size:hover) .lane-row {
-  background: var(--hover);
-}
-
 .lane-size-add {
   color: var(--ok);
 }
@@ -238,10 +237,12 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: 100%;
+  width: calc(100% - 8px);
   height: 24px;
-  padding: 0 8px 0 23px;
+  margin: 0 4px;
+  padding: 0 4px 0 19px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-dim);
   font-family: var(--font-mono);
@@ -294,10 +295,12 @@
 .lane-more {
   appearance: none;
   display: block;
-  width: 100%;
+  width: calc(100% - 8px);
   height: 22px;
-  padding: 0 8px 0 23px;
+  margin: 0 4px;
+  padding: 0 4px 0 19px;
   border: 0;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
   font-family: var(--font-sans);

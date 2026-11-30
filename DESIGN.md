@@ -1508,7 +1508,9 @@ Graphite is one more entry in the existing theme list.
 - Groups are told apart by a step in surface or a soft shadow, never by black
   space or a line. A seam that used to be a line keeps its 1px as a
   transparent border, so nothing moves.
-- The tokens: `--group-surface` (a rail folder, a lane), `--group-shadow`,
+- The tokens: `--group-surface` (a rail folder, a lane), `--group-veil`
+  (the same step on a see-through surface: the session picker's list),
+  `--group-shadow`,
   `--raise-shadow` (the active tab), `--pane-focus-edge`, `--radius-dialog`
   (Settings, the session picker), `--st-card-shadow` (settings cards).
   Reuse them; do not add one-off fills.

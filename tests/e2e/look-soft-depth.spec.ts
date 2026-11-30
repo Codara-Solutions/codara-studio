@@ -18,8 +18,13 @@ const WIDTH = 2000;
 const HEIGHT = 1126;
 
 // Measured on main before the look (5569c7e8) at WIDTH x HEIGHT with this
-// fixture: the rail list and the shell's own `stty size`.
-const BEFORE = { railRows: 10, termRows: 51, termCols: 195 };
+// fixture: the rail list and the shell's own `stty size`. Cell counts depend
+// on the machine's mono font, so another machine measures main with
+// LOOK_BASELINE=1 and passes its own numbers as LOOK_BEFORE="rail,rows,cols".
+const BEFORE = (() => {
+  const [railRows, termRows, termCols] = (process.env.LOOK_BEFORE ?? "10,51,195").split(",").map(Number);
+  return { railRows, termRows, termCols };
+})();
 
 interface Fixture {
   root: string;
@@ -336,11 +341,24 @@ test("the look shows as much as before, and Graphite survives a restart", async 
       await page.waitForTimeout(600);
     }
     await input.focus();
-    const sizeFile = join(fixture.root, "size.txt");
-    await input.pressSequentially(`stty size > '${sizeFile}'`, { delay: 2 });
-    await input.press("Enter");
-    await expect.poll(() => readFile(sizeFile, "utf8").catch(() => ""), { timeout: 15_000 }).toMatch(/^\d+ \d+/);
-    const [termRows, termCols] = (await readFile(sizeFile, "utf8")).trim().split(/\s+/).map(Number);
+    // The refit is debounced, so on a busy machine the shell may still have
+    // the smaller size: read it until two reads in a row agree.
+    let read = 0;
+    const sttySize = async (): Promise<string> => {
+      const file = join(fixture.root, `size-${++read}.txt`);
+      await input.pressSequentially(`stty size > '${file}'`, { delay: 2 });
+      await input.press("Enter");
+      await expect.poll(() => readFile(file, "utf8").catch(() => ""), { timeout: 15_000 }).toMatch(/^\d+ \d+/);
+      return (await readFile(file, "utf8")).trim();
+    };
+    let last = await sttySize();
+    for (let tries = 0; tries < 5; tries++) {
+      await page.waitForTimeout(400);
+      const next = await sttySize();
+      if (next === last) break;
+      last = next;
+    }
+    const [termRows, termCols] = last.split(/\s+/).map(Number);
     const rail = await railRows(page);
     console.log(`content counts: rail rows ${rail}, terminal ${termRows} rows x ${termCols} cols (before: ${BEFORE.railRows}, ${BEFORE.termRows} x ${BEFORE.termCols})`);
     if (process.env.LOOK_BASELINE) return;
