@@ -35,6 +35,7 @@ import {
   type SessionTranscript,
   type SessionTranscriptMessage,
 } from "@shared/session-search";
+import { redactCredentials } from "../diagnostics/redact";
 import { ROLLOUT_FILENAME_UUID_RE } from "../orchestration/codex-sessions";
 import { ANTIGRAVITY_SUMMARY_DB, readAntigravitySummaries, type AntigravityConversation } from "./antigravity-summaries";
 import { endsWithNewlineAt, readJsonlLines } from "./jsonl-reader";
@@ -1175,7 +1176,7 @@ export class SessionIndex {
   /**
    * The first user message and the latest messages whose text fits `budget`
    * characters (the newest one always, cut to `clipChars`), each message's
-   * parts joined. Read newest first and stopped at the budget, so a long
+   * parts joined and its credentials masked. Read newest first and stopped at the budget, so a long
    * session never sits in memory whole.
    */
   handoff(key: string, budget: number, clipChars: number): IndexHandoffSource | null {
@@ -1187,7 +1188,12 @@ export class SessionIndex {
     const total = num(
       this.stmt("SELECT COUNT(*) AS n FROM messages WHERE session_row = ? AND part = 0").get(sessionRow)?.n,
     );
-    const clip = (text: string) => (text.length > clipChars ? text.slice(0, clipChars) : text);
+    // Masked whole, then cut: a cut first would drop a private key's END line
+    // or shorten a token below its shape, and the rest would go out as is.
+    const clip = (text: string) => {
+      const masked = redactCredentials(text);
+      return masked.length > clipChars ? masked.slice(0, clipChars) : masked;
+    };
     type Read = SessionTranscriptMessage & { id: number };
 
     let first: Read | null = null;
@@ -1199,12 +1205,13 @@ export class SessionIndex {
     `).iterate(sessionRow)) {
       const text = String(row.text ?? "");
       if (num(row.part) > 0) {
-        if (first) first.text = clip(`${first.text} ${text}`);
+        if (first) first.text = `${first.text} ${text}`;
         continue;
       }
       if (first) break;
-      if (row.role === "user") first = { id: num(row.id), role: "user", text: clip(text), at: numOrNull(row.ts) };
+      if (row.role === "user") first = { id: num(row.id), role: "user", text, at: numOrNull(row.ts) };
     }
+    if (first) first.text = clip(first.text);
 
     const recent: Read[] = [];
     let used = 0;

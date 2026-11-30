@@ -56,6 +56,8 @@ function homePatterns(ctx: RedactionContext): RegExp[] {
 // Shapes of credentials that are recognizable on their own.
 const TOKEN_SHAPES: RegExp[] = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+  // A key whose END line was cut off (a capped message or log line) is masked to the end.
+  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*$/g,
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
   /\bsk-(?:or-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g,
   /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,

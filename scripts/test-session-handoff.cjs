@@ -44,6 +44,7 @@ async function load(work) {
         'export * from "./src/shared/session-handoff";',
         'export * from "./src/renderer/src/workers/session-continue";',
         'export { SESSION_SEARCH_AGENTS } from "./src/shared/session-search";',
+        'export { redactCredentials } from "./src/main/diagnostics/redact";',
       ].join("\n"),
       resolveDir: ROOT,
       loader: "ts",
@@ -116,7 +117,7 @@ async function main() {
 async function run(m, work, home) {
   const claudeRoot = path.join(home, ".claude", "projects");
   const codexRoot = path.join(home, ".codex", "sessions");
-  const ids = { claude: uuid(), codex: uuid(), long: uuid() };
+  const ids = { claude: uuid(), codex: uuid(), long: uuid(), cut: uuid() };
   const claudeFile = path.join(claudeRoot, "-work-alpha", `${ids.claude}.jsonl`);
   write(claudeFile, jsonl([
     claudeLine("user", "Why does the zebra parser fail?", "/work/alpha", 0),
@@ -141,6 +142,19 @@ async function run(m, work, home) {
       claudeLine("assistant", `Answer ${turn} ${"a".repeat(40)}`, "/work/gamma", turn * 2 + 1),
     ]).flat(),
   ));
+
+  // Credentials that cross the 8,000-character cut: a private key whose END
+  // line falls past it, and a token that would keep only its first letters.
+  const fakeKey = [
+    "-----BEGIN OPENSSH PRIVATE KEY-----",
+    ...Array.from({ length: 20 }, (_, line) => `FAKEKEYBODY${String(line).padStart(2, "0")}${"Q".repeat(51)}`),
+    "-----END OPENSSH PRIVATE KEY-----",
+  ].join("\n");
+  const fakeToken = "sk-ant-FAKEabcdefghijklmnopqrstuvwxyz";
+  write(path.join(claudeRoot, "-work-delta", `${ids.cut}.jsonl`), jsonl([
+    claudeLine("user", `${"k ".repeat(3_950)}${fakeKey}`, "/work/delta", 0),
+    claudeLine("assistant", `${"t ".repeat(3_995)}${fakeToken} done`, "/work/delta", 1),
+  ]));
 
   const index = await m.SessionIndex.open(path.join(work, "index", "sessions.sqlite"), "linux");
   await index.sync(
@@ -198,6 +212,21 @@ async function run(m, work, home) {
     assert.doesNotMatch(body, /Question 1 /, "a middle turn is left out");
     const clipped = handoff("claude", ids.long, 10_000, 15);
     assert.ok(clipped.recent.every((message) => message.text.length <= 15), "each message is cut at the clip");
+  });
+
+  await check("A private key or token crossing the message cut is masked, not cut into the note", () => {
+    const source = handoff("claude", ids.cut);
+    assert.ok(source.first.text.length <= m.HANDOFF_MESSAGE_CHARS && source.recent[0].text.length <= m.HANDOFF_MESSAGE_CHARS);
+    const note = m.buildHandoffNote(source, "codex");
+    assert.doesNotMatch(note, /FAKEKEYBODY|BEGIN OPENSSH/, "no line of the key reaches the note");
+    assert.doesNotMatch(note, /sk-ant-|FAKEabc/, "no start of the token reaches the note");
+    assert.match(conversation(note), /k k \[redacted\]/);
+    assert.match(conversation(note), /t t \[redacted\]/);
+    assert.equal(
+      m.redactCredentials("cut here -----BEGIN RSA PRIVATE KEY-----\nFAKEKEYBODY"),
+      "cut here [redacted]",
+      "a key whose END line is gone is masked to the end",
+    );
   });
 
   await check("The note lands in Codara's folder, owner-only; no agent home changes; the guard refuses one", async () => {
@@ -267,7 +296,7 @@ async function run(m, work, home) {
     assert.equal(m.continueShellRefusal("codex", "cmd"), null, "main quotes Codex's line for cmd");
     assert.equal(m.continueShellRefusal("claude", "wsl") !== null, true, "WSL cannot open the note's Windows path");
     assert.equal(m.continueShellRefusal("pi", "pwsh"), null);
-    for (const bad of ["/tmp/it's/n.md", "/tmp/a\nb.md", "/tmp/n.txt"]) {
+    for (const bad of ["/tmp/it's/n.md", "/tmp/a\nb.md", "/tmp/n.txt", `/tmp/${"d".repeat(900)}/n.md`]) {
       assert.equal(m.sessionContinueLaunch({ runtime: "codex", cwd: "/w", notePath: bad, from: "claude" }, "now"), null, bad);
     }
   });

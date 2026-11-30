@@ -16,12 +16,16 @@ import { isSessionHandoffTarget, type SessionHandoffTarget } from "@shared/sessi
 import type { TerminalAgentSession } from "../tabs/types";
 import { buildClaudeLaunch, buildGrokLaunch, CODEX_LAUNCH_COMMAND, PI_LAUNCH_COMMAND } from "./launch-commands";
 
+const MAX_HANDOFF_PROMPT = 1_024;
+
 /** The sentence the new agent starts with; null when the path cannot be one quoted word in every shell. */
 export function handoffPrompt(notePath: string, from: SessionHandoffTarget): string | null {
   if (!/\.md$/.test(notePath) || /[\u0000-\u001f\u007f-\u009f'‘’‚‛]/.test(notePath)) {
     return null;
   }
-  return `Read the handoff note ${notePath}. It is the conversation so far with ${SESSION_SEARCH_AGENT_LABEL[from]}, from the session the user chose to continue here. Then say in a few lines where it stopped and wait for the next message from the user.`;
+  const prompt = `Read the handoff note ${notePath}. It is the conversation so far with ${SESSION_SEARCH_AGENT_LABEL[from]}, from the session the user chose to continue here. Then say in a few lines where it stopped and wait for the next message from the user.`;
+  // Main parses no longer prompt (manual-agent-startup.ts), and an unparsed line is typed as written.
+  return prompt.length <= MAX_HANDOFF_PROMPT ? prompt : null;
 }
 
 /**
