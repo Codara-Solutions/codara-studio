@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useReducer } from "react";
 import { explorerFollow, type ExplorerFollow } from "@shared/explorer-follow";
 import type { Workspace } from "@shared/types";
 
@@ -18,14 +18,17 @@ export function useExplorerRoot(
   workspace: Workspace | null,
   activePaneId: string | null,
   activeFolder: string | null,
+  activeRepo: string | null,
 ): { root: string | null; follow: ExplorerFollow; show: () => void; back: () => void } {
   const local = workspace && !workspace.remote ? workspace : null;
-  const [root, setRoot] = useState<string | null>(() => (local ? (shownRoots.get(local.id) ?? null) : null));
-  useEffect(() => setRoot(local ? (shownRoots.get(local.id) ?? null) : null), [local?.id]);
+  // Read during render, keyed by workspace: switching workspaces never shows
+  // the previous one's folder, not even for one frame.
+  const [, redraw] = useReducer((count: number) => count + 1, 0);
+  const root = local ? (shownRoots.get(local.id) ?? null) : null;
   const treeRoot = root ?? workspace?.cwd ?? null;
   const follow = useMemo(
-    () => (local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder) : null),
-    [local, treeRoot, activeFolder],
+    () => (local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder, activeRepo) : null),
+    [local, treeRoot, activeFolder, activeRepo],
   );
   const show = useCallback(() => {
     if (!local || !activePaneId) return;
@@ -35,13 +38,13 @@ export function useExplorerRoot(
       .then((folder) => {
         if (!folder) return;
         shownRoots.set(id, folder);
-        setRoot(folder);
+        redraw();
       })
       .catch(() => undefined);
   }, [local, activePaneId]);
   const back = useCallback(() => {
     if (local) shownRoots.delete(local.id);
-    setRoot(null);
+    redraw();
   }, [local]);
   return { root: treeRoot, follow, show, back };
 }

@@ -164,6 +164,24 @@ async function main() {
   fs.unlinkSync(linkedWs);
   fs.rmSync(realWs, { recursive: true, force: true });
 
+  console.log("the folder a pane works in (Explorer, Show it):");
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), "codara-fs-sandbox-pane-"));
+  check("a pane folder is rejected before the grant", !allowed(path.join(paneDir, "a.md")));
+  check("a pane folder is granted", sandbox.grantPaneFolder(paneDir) === true);
+  check("and then readable", allowed(path.join(paneDir, "a.md")));
+  check("the disk root is refused", sandbox.grantPaneFolder(path.parse(paneDir).root) === false);
+  check("the home folder is refused", sandbox.grantPaneFolder(os.homedir()) === false);
+  check("a folder holding the home folder is refused", sandbox.grantPaneFolder(path.dirname(os.homedir())) === false);
+  check("the Codara home is refused", sandbox.grantPaneFolder(home) === false);
+  check("a folder holding the Codara home is refused", sandbox.grantPaneFolder(path.dirname(home)) === false);
+  check("a relative folder is refused", sandbox.grantPaneFolder("fake/relative") === false);
+  check("nothing refused became readable", !allowed(path.join(path.dirname(home), "elsewhere.txt")));
+  const linkedToHome = `${paneDir}-home-link`;
+  fs.symlinkSync(home, linkedToHome);
+  check("a link to the Codara home is refused by its real spelling", sandbox.grantPaneFolder(linkedToHome) === false);
+  fs.unlinkSync(linkedToHome);
+  fs.rmSync(paneDir, { recursive: true, force: true });
+
   console.log("a Codara home reached through a symlink:");
   // The runs root has two spellings then (a linked ~ or ~/.codarastudio, or a
   // home under macOS /var/folders), and the allowlist admits both. A link a

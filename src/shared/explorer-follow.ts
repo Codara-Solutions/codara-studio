@@ -17,10 +17,18 @@ export const isInsideFolder = isInside;
 
 /**
  * `treeRoot` is the folder the tree shows, `paneFolder` the folder the active
- * pane works in (its repository when it is in one), null when unknown.
+ * pane works in (null when unknown) and `paneRepo` its repository, if any.
+ * Whether to offer is decided on the pane's own folder: a workspace opened
+ * below its repository root, with the pane inside it, gets no row. The
+ * repository is only the folder offered.
  */
-export function explorerFollow(workspaceCwd: string, treeRoot: string, paneFolder: string | null): ExplorerFollow {
+export function explorerFollow(
+  workspaceCwd: string,
+  treeRoot: string,
+  paneFolder: string | null,
+  paneRepo: string | null = null,
+): ExplorerFollow {
   if (trimEnd(treeRoot) !== trimEnd(workspaceCwd)) return { kind: "back", folder: workspaceCwd };
   if (!paneFolder || isInsideFolder(workspaceCwd, paneFolder)) return null;
-  return { kind: "show", folder: trimEnd(paneFolder) };
+  return { kind: "show", folder: trimEnd(paneRepo ?? paneFolder) };
 }

@@ -42,6 +42,17 @@ async function main() {
   });
   assert.deepEqual(explorerFollow(work, work, "/tmp/fake-home/work-old/"), { kind: "show", folder: "/tmp/fake-home/work-old" });
 
+  // A workspace opened below its repository root, the pane inside it: no row,
+  // though the pane's repository (the root) is outside the workspace folder.
+  const repo = "/tmp/fake-home/mono";
+  assert.equal(explorerFollow(`${repo}/app`, `${repo}/app`, `${repo}/app/src`, repo), null);
+  // The pane outside the workspace: the row offers its repository, not the bare folder.
+  assert.deepEqual(explorerFollow(`${repo}/app`, `${repo}/app`, `${repo}/lib/src`, repo), { kind: "show", folder: repo });
+  assert.deepEqual(explorerFollow(work, work, "/tmp/fake-home/elsewhere/alpha-fix/src", "/tmp/fake-home/elsewhere/alpha-fix"), {
+    kind: "show",
+    folder: "/tmp/fake-home/elsewhere/alpha-fix",
+  });
+
   // The tree shows the pane's folder: the row offers the way back, whatever the pane does now.
   for (const pane of [null, work, "/tmp/fake-home/elsewhere/alpha-fix"]) {
     assert.deepEqual(explorerFollow(work, "/tmp/fake-home/elsewhere/alpha-fix", pane), { kind: "back", folder: work });

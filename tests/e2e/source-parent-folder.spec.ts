@@ -213,6 +213,12 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await expect(page.locator(`[data-fs-path="${join(alpha, "alpha-notes.txt")}"]`)).toHaveCount(0);
       await expect(follow).toContainText("Showing where the active pane works.");
       await shot(page, "after-explorer");
+      // Another workspace shows its own folder; coming back shows the pane's folder again.
+      await page.locator('[data-workspace-id="ws-work"]').dispatchEvent("click");
+      await expect(page.locator(`[data-fs-path="${join(work, "beta")}"]`)).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator(`[data-fs-path="${join(fix, "README.md")}"]`)).toHaveCount(0);
+      await page.locator('[data-workspace-id="ws-alpha"]').dispatchEvent("click");
+      await expect(page.locator(`[data-fs-path="${join(fix, "README.md")}"]`)).toBeVisible({ timeout: 20_000 });
       await follow.getByRole("button", { name: "Back to alpha" }).click();
       await expect(page.locator(`[data-fs-path="${join(alpha, "alpha-notes.txt")}"]`)).toBeVisible({ timeout: 20_000 });
       await expect(follow).toContainText("The active pane works in alpha-fix.");

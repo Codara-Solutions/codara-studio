@@ -125,14 +125,32 @@ export function grantResolvedFile(file: string, real: string): void {
 const paneRoots: string[] = [];
 const MAX_PANE_ROOTS = 16;
 
-export function grantPaneFolder(folder: string): void {
-  if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return;
-  for (const spelling of withRealSpelling(path.resolve(folder))) {
+const holds = (outer: string, inner: string): boolean => {
+  const rel = path.relative(outer, inner);
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+};
+
+/**
+ * Lets the Explorer read the folder a pane works in. Refuses, and returns
+ * false for, a folder that is the file system root or holds the user's home
+ * folder or the Codara home (a pane sitting in ~ must not open every file in
+ * it), by either spelling.
+ */
+export function grantPaneFolder(folder: string): boolean {
+  if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return false;
+  const spellings = withRealSpelling(path.resolve(folder));
+  const guarded = [os.homedir(), codaraHome()].flatMap((dir) => withRealSpelling(path.resolve(dir)));
+  for (const spelling of spellings) {
+    if (path.parse(spelling).root === spelling) return false;
+    if (guarded.some((dir) => holds(spelling, dir))) return false;
+  }
+  for (const spelling of spellings) {
     const at = paneRoots.indexOf(spelling);
     if (at >= 0) paneRoots.splice(at, 1);
     if (paneRoots.length >= MAX_PANE_ROOTS) paneRoots.shift();
     paneRoots.push(spelling);
   }
+  return true;
 }
 
 function home(seg: string): string {

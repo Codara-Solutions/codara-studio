@@ -3499,9 +3499,11 @@ export function registerIpc(): void {
     const cwd = paneWorkCwd(paneId) ?? pty.sessionCwd(paneId);
     if (!cwd || !isAbsolute(cwd) || isRemotePath(cwd)) return null;
     const { repoRootOf } = await import("./source-repos");
-    const folder = (await repoRootOf(cwd)) ?? cwd;
-    grantPaneFolder(folder);
-    return folder;
+    // The pane's repository, else its own folder when the repository is refused
+    // (one holding the home folder); never the home folder or the disk root.
+    const repo = await repoRootOf(cwd);
+    if (repo && grantPaneFolder(repo)) return repo;
+    return grantPaneFolder(cwd) ? cwd : null;
   });
   handle("pty:resourceSnapshot", async () => {
     return pty.resourceSnapshot();

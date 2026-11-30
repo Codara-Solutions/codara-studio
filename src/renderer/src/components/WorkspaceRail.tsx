@@ -364,7 +364,12 @@ function WorkspaceRail(props: RailProps) {
   // of overhanging the section stacked below (Source Control / Explorer).
   const wsScrollRef = useRef<HTMLDivElement | null>(null);
   const [railView, setRailView] = useRailView();
-  const explorerRoot = useExplorerRoot(props.activeWorkspace ?? null, props.sourceRepo.activePaneId, props.sourceRepo.activeFolder);
+  const explorerRoot = useExplorerRoot(
+    props.activeWorkspace ?? null,
+    props.sourceRepo.activePaneId,
+    props.sourceRepo.activeFolder,
+    props.sourceRepo.activeRepo,
+  );
   // A workspace being named (a new one, a rename) is named in the list.
   useEffect(() => {
     if (props.editingId) setRailView("workspaces");
