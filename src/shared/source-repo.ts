@@ -14,6 +14,18 @@ export interface SourceRepoScan {
   truncated?: boolean;
   /** The user's pick, when it is still a repository root (listed by the scan or not). */
   picked?: string | null;
+  /** The workspace folder with links resolved, when that spelling differs. */
+  workspaceReal?: string | null;
+}
+
+/**
+ * `target` in the spelling of `spelled` when it sits in `real`, the same folder
+ * with links resolved. A pane's folder read from the system comes resolved; a
+ * workspace opened through a link must still count it as inside.
+ */
+export function respell(target: string, real: string | null | undefined, spelled: string): string {
+  if (!real || real === spelled || !isInside(real, target)) return target;
+  return spelled.replace(/[\\/]+$/, "") + target.slice(real.replace(/[\\/]+$/, "").length);
 }
 
 export interface SourceRepoFacts {

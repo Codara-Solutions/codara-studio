@@ -618,7 +618,9 @@ parent folder read "Not a Git repository" and an agent's repository never showed
   workspace's do.
 - Where a pane works: its Claude agent's last hook, else the terminal's foreground
   process (Linux), else the pane's own record (OSC 7, or where it started). Nothing
-  reads the screen or asks a model.
+  reads the screen or asks a model. The first two come with links resolved; inside a
+  workspace opened through a link they take the workspace's spelling, so its panes
+  still count as its own.
 - The scan (`source-repos.ts`) reads files only, no git and no network: three folders
   deep, skipping hidden, dependency and build folders, never following a symbolic
   link or entering another mount (a network or cloud drive; a workspace folder on one

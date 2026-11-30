@@ -182,6 +182,23 @@ async function main() {
       const scan = await lib.sourceRepoScan(work, [path.join(work, "beta"), "relative/path"]);
       assert.deepEqual(Object.keys(scan.panes), [path.join(work, "beta")], "only absolute pane folders are looked up");
       assert.equal(scan.panes[path.join(work, "beta")], path.join(work, "beta"));
+      assert.equal(scan.workspaceReal, null, "no link, no second spelling");
+    }
+
+    {
+      // A workspace opened through a link: pane folders come resolved from the
+      // system, their repositories take the workspace's spelling.
+      const linked = path.join(base, "linked-work");
+      fs.symlinkSync(work, linked);
+      const paneDir = path.join(work, "alpha", "src");
+      const scan = await lib.sourceRepoScan(linked, [paneDir]);
+      assert.equal(scan.workspaceReal, work);
+      assert.equal(scan.panes[paneDir], path.join(linked, "alpha"));
+      const inRepo = await lib.sourceRepoScan(path.join(linked, "alpha"), [paneDir]);
+      assert.equal(inRepo.workspaceRepo, path.join(linked, "alpha"));
+      assert.equal(inRepo.panes[paneDir], path.join(linked, "alpha"), "the same choice as the workspace: no hint");
+      assert.equal(lib.respell(path.join(base, "elsewhere"), work, linked), path.join(base, "elsewhere"));
+      assert.equal(lib.respell(`${work}-old/x`, work, linked), `${work}-old/x`, "a sibling sharing the prefix is not respelled");
     }
     assert.deepEqual(spawned, [], "no process started: no git, no shell");
   } finally {

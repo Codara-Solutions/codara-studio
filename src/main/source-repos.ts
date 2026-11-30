@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { SourceRepoScan } from "@shared/source-repo";
+import { respell, type SourceRepoScan } from "@shared/source-repo";
 
 // The repositories Source Control may show for a workspace (DESIGN.md,
 // "Source Control", "Parent folders and agents elsewhere"): the one holding
@@ -189,20 +189,36 @@ export async function sourceRepoScan(
   picked: string | null = null,
 ): Promise<SourceRepoScan> {
   const wanted = [...new Set(paneCwds.filter((cwd) => typeof cwd === "string" && path.isAbsolute(cwd)))].slice(0, 64);
-  const [workspaceRepo, scan, roots, pickedRepo] = await Promise.all([
+  const [workspaceRepo, scan, roots, pickedRepo, workspaceReal] = await Promise.all([
     repoRootOf(workspaceCwd),
     cachedScan(path.resolve(workspaceCwd)),
     Promise.all(wanted.map(async (cwd) => [cwd, await repoRootOf(cwd)] as const)),
     // A pick the scan did not list (cut short, or a repository a pane left) holds while it is one.
     picked && path.isAbsolute(picked) ? isRepoRoot(picked) : Promise.resolve(false),
+    realFolder(workspaceCwd),
   ]);
+  // A pane folder read from the system comes with links resolved: give its
+  // repository the workspace's spelling, so a workspace opened through a link
+  // still counts it as its own.
+  const repoReal = workspaceRepo ? await realFolder(workspaceRepo) : null;
+  const spell = (root: string | null) =>
+    root && respell(workspaceRepo ? respell(root, repoReal, workspaceRepo) : root, workspaceReal, workspaceCwd);
   return {
     workspaceRepo,
     found: scan.repos,
-    panes: Object.fromEntries(roots),
+    panes: Object.fromEntries(roots.map(([cwd, root]) => [cwd, spell(root)])),
     truncated: scan.truncated,
     picked: pickedRepo && picked ? picked : null,
+    workspaceReal: workspaceReal !== path.resolve(workspaceCwd) ? workspaceReal : null,
   };
+}
+
+async function realFolder(dir: string): Promise<string | null> {
+  try {
+    return await fs.realpath(dir);
+  } catch {
+    return null;
+  }
 }
 
 async function isRepoRoot(dir: string): Promise<boolean> {
