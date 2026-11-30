@@ -70,7 +70,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await page.waitForLoadState("domcontentloaded");
       await expect.poll(() => fake((c) => Boolean(c)), { timeout: 20_000 }).toBe(true);
 
-      await page.getByTitle("Settings").first().click({ force: true });
+      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       const dialog = page.getByRole("dialog", { name: "Settings" });
       await expect(dialog).toBeVisible();
       await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
@@ -161,7 +161,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(page.getByTestId("agent-cli-mark-codex")).toHaveCount(0);
       await page.getByRole("button", { name: "New tab" }).first().click();
       await expect(page.locator(".spark-tabbar-picker")).toBeHidden();
-      await page.getByTitle("Settings").first().click({ force: true });
+      await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       await expect(dialog).toBeVisible();
       await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
       await section.scrollIntoViewIfNeeded();
@@ -225,7 +225,7 @@ async function capturePicker(page: Page, dir: string, theme: string, name: strin
     await expect(picker).toBeHidden();
   }
   await page.setViewportSize({ width: 1280, height: 860 });
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   await expect(dialog).toBeVisible();
   await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click();
   await dialog.locator('section[data-setting-anchor="Agent tools"]').scrollIntoViewIfNeeded();

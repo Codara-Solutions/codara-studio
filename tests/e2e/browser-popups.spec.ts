@@ -185,7 +185,7 @@ test("clicked links open in the default browser unless the Codara browser is cho
     await expect.poll(tabTitles, { timeout: 15_000 }).toEqual(["Local notes"]);
     expect(await openedExternally()).toHaveLength(2);
 
-    await page.getByTitle("Settings").click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await expect(dialog).toBeVisible();
     // Link handling lives on the Browser page. Settings search opens it

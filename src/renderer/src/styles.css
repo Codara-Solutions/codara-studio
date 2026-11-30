@@ -4532,6 +4532,38 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   cursor: default;
 }
 
+/* ── Rail row actions (DESIGN.md "Row actions on hover in the rail") ─────────
+   A rail row's "…" shows on the row under the pointer, the row holding
+   keyboard focus and the row whose menu is open. Hidden with opacity only:
+   it keeps its 18px slot and stays in the Tab order and the accessibility
+   tree. :focus-visible, not :focus-within, so a mouse click that leaves
+   focus on a row's tile does not pin its "…". After .spark-icon-btn so the
+   transition here wins. */
+.spark-rail-row-more {
+  opacity: 0;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out),
+    opacity 100ms var(--ease-out);
+}
+.spark-rail-row:hover .spark-rail-row-more,
+.spark-rail-row:has(:focus-visible) .spark-rail-row-more,
+.spark-rail-row-more[aria-expanded="true"],
+.spark-rail-row-more[data-pinned="true"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .spark-rail-row-more {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spark-rail-row-more {
+    transition: none;
+  }
+}
+
 /* ── Text input & select shells ──────────────────────────────────────────────
    A recessed well (--well) reading as an inset field, with an accent focus
    edge. The select keeps native chrome but normalizes the shell. */

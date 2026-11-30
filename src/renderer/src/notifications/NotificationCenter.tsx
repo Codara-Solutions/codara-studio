@@ -33,6 +33,7 @@ import {
   type NotifyWorkspaceMeta,
 } from "./center-view";
 import { useNotificationCenter } from "./useNotificationCenter";
+import { useTip } from "../components/tooltip/Tooltip";
 import { relayIdOfSource } from "@shared/session-relay";
 import {
   RELAY_OUTCOME_LABEL,
@@ -600,6 +601,7 @@ export default function NotificationCenter({
       : counts.notable > 0
         ? `Notifications (${counts.notable} new)`
         : "Notifications";
+  const bellTip = useTip("Notifications");
 
   return (
     <div ref={rootRef} style={{ display: "flex", alignItems: "stretch" }}>
@@ -608,7 +610,7 @@ export default function NotificationCenter({
         type="button"
         data-window-control
         className="nc-bell"
-        title="Notifications"
+        {...bellTip}
         aria-label={bellLabel}
         aria-expanded={open}
         aria-haspopup="dialog"

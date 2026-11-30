@@ -86,7 +86,7 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     const mcpConfig = JSON.parse(await readFile(join(home, "integrations", "claude", "mcp-studio.json"), "utf8"));
     expect(Object.keys(mcpConfig.mcpServers)).toEqual(["codara-studio"]);
 
-    await page.getByTitle("Settings").click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.locator("nav").getByRole("button", { name: "About", exact: true }).click({ force: true });
     await expect(settings.getByText(/Removed Codara's old entries from your Claude Code and Codex config\. Backup: /)).toBeVisible();

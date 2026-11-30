@@ -84,7 +84,7 @@ test("glass is only on the layers that open above the window, one level deep, an
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu")).toHaveCount(0);
 
-    await page.locator('button[title="Notifications"]').first().click({ force: true });
+    await page.locator('button.nc-bell').first().click({ force: true });
     const center = page.getByRole("dialog", { name: "Notifications" });
     await expect(center).toBeVisible();
     const withCenter = await backdropFilters(page);
@@ -94,7 +94,7 @@ test("glass is only on the layers that open above the window, one level deep, an
     await page.keyboard.press("Escape");
     await expect(center).toHaveCount(0);
 
-    await page.getByTitle("Settings").first().click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
     await expect(settings).toBeVisible();
     await settings.locator(".st-content").first().evaluate((node) => node.scrollTo(0, 400));

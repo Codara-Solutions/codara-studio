@@ -20,6 +20,7 @@ import UsagePanel, { ProviderGlyph, providerName } from "./usage/UsagePanel";
 import { glanceLimits, hairlineLimit, hairlineSentence, outlookEnd } from "./usage/usage-glance";
 import { useUsageForecast } from "./usage/useUsageForecast";
 import { usePreferences } from "../preferences/usePreferences";
+import { useTip } from "./tooltip/Tooltip";
 
 type UsageEntry = PiUsageProfile;
 
@@ -52,12 +53,13 @@ function UsageGlyph({ size = 11 }: { size?: number }) {
  * whether or not a subscription is connected.
  */
 function UsageTabButton({ onOpen }: { onOpen: () => void }) {
+  const tip = useTip("Usage analytics", "usage.open");
   return (
     <button
       type="button"
       data-window-control
       className="usage-hairline"
-      title="Usage analytics"
+      {...tip}
       aria-label="Usage analytics"
       onClick={onOpen}
       style={{ WebkitAppRegion: "no-drag" } as AppRegionStyle}

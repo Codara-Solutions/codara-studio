@@ -256,7 +256,7 @@ async function launch(fixture: Fixture): Promise<ElectronApplication> {
 /* ------------------------------------------------------------------- ui */
 
 async function openRemoteAccessSettings(page: Page): Promise<Locator> {
-  await page.getByTitle("Settings").click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   await dialog.locator("nav").getByRole("button", { name: "Remote access" }).click({ force: true });

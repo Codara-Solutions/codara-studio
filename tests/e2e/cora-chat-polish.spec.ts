@@ -124,13 +124,13 @@ test("Cora messages keep a readable measure and the terminal remains healthy beh
     expect(narrow.overflow).toBeLessThanOrEqual(1);
     expect(narrow.columnRight).toBeLessThanOrEqual(narrow.viewport + 1);
     expect(narrow.assistantRight).toBeLessThanOrEqual(narrow.viewport + 1);
-    await page.getByTitle("Toggle workspaces").click();
+    await page.getByRole("button", { name: "Toggle workspaces", exact: true }).click();
     await expect(page.locator('[data-responsive-panel="left"]')).toBeVisible();
-    await page.getByTitle("Toggle workspaces").click();
+    await page.getByRole("button", { name: "Toggle workspaces", exact: true }).click();
     await expect(page.locator('[data-responsive-panel="left"]')).toHaveCount(0);
-    await page.getByTitle("Toggle right sidebar").click();
+    await page.getByRole("button", { name: "Toggle right sidebar", exact: true }).click();
     await expect(page.locator('[data-responsive-panel="right"]')).toBeVisible();
-    await page.getByTitle("Toggle right sidebar").click();
+    await page.getByRole("button", { name: "Toggle right sidebar", exact: true }).click();
     await expect(page.locator('[data-responsive-panel="right"]')).toHaveCount(0);
     if (process.env.SPARK_CHAT_NARROW_SCREENSHOT) {
       await page.screenshot({ path: process.env.SPARK_CHAT_NARROW_SCREENSHOT, fullPage: true });

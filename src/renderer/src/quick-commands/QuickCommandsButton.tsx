@@ -4,6 +4,7 @@ import { openQuickCommandSettings, requestQuickCommands } from "./events";
 import { useOptionalQuickCommands } from "./QuickCommandsContext";
 import { PlayGlyph } from "./QuickCommandGlyphs";
 import QuickCommandMenuList from "./QuickCommandMenuList";
+import { useTip } from "../components/tooltip/Tooltip";
 
 // The tab strip's quick command button: a menu of the commands this
 // workspace offers, each one click away, with Add and Manage below them.
@@ -14,6 +15,7 @@ export default function QuickCommandsButton() {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const tip = useTip("Quick commands", "quickCommands.open");
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false);
@@ -65,7 +67,7 @@ export default function QuickCommandsButton() {
             setOpen(true);
           }
         }}
-        title="Quick commands"
+        {...tip}
         aria-label="Quick commands"
         aria-haspopup="menu"
         aria-expanded={open}

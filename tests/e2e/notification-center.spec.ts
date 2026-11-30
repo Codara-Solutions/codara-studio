@@ -198,7 +198,7 @@ async function launch(
   return { app, page, root };
 }
 
-const bell = (page: Page) => page.locator('button[title="Notifications"]');
+const bell = (page: Page) => page.locator('button.nc-bell');
 const badge = (page: Page) => bell(page).locator(".nc-bell-badge");
 const panel = (page: Page) => page.getByRole("dialog", { name: "Notifications" });
 const row = (page: Page, id: string) => panel(page).locator(`[data-entry-id="${id}"]`);
