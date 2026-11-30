@@ -62,7 +62,7 @@
 }
 
 /* 6px in, and a chevron cell 2px narrower than the 10px it had, so the
-   branch keeps its place and the checkout's marker has room beside it. */
+   branch keeps its place. */
 .lane-row {
   appearance: none;
   display: flex;
@@ -105,19 +105,28 @@
    rail shows its selected row. No bar and no stripe: a bar beside the chevron
    reads as squeezed in, and a stripe along the edge bends with the surface's
    corner (DESIGN.md, "Soft depth, edge to edge"). The tint sits 2px inside
-   the row, so it never meets a corner of the surface. */
+   the row; where the row is the surface's first or last, its corners follow
+   the surface's own, 2px in, so the gap stays even around the corner. */
 .lane-row.is-own {
   position: relative;
 }
 
 .lane-row.is-own::after {
+  --tint-corner: calc(var(--radius-control) - 2px);
+  --tint-top: max(var(--tint-corner), calc(var(--lane-top, 0px) - 2px));
   content: "";
   position: absolute;
   inset: 2px;
   z-index: -1;
-  border-radius: calc(var(--radius-control) - 2px);
+  border-radius: var(--tint-top) var(--tint-top) var(--tint-corner) var(--tint-corner);
   background: var(--accent-soft);
   pointer-events: none;
+}
+
+.lane-row.is-own[data-ends]::after {
+  --tint-bottom: max(var(--tint-corner), calc(var(--lane-bottom, 0px) - 2px));
+  border-bottom-left-radius: var(--tint-bottom);
+  border-bottom-right-radius: var(--tint-bottom);
 }
 
 .lane-line {

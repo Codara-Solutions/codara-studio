@@ -630,6 +630,9 @@ test("look pictures: screens, close-ups and states", async () => {
     await page.mouse.move(WIDTH / 2, 6);
     await page.waitForTimeout(400);
     await shot("crop-scm-folded", scmClip);
+    // Folded and last, its row ends the surface: the tint's bottom corners
+    // follow the surface's.
+    await shot4("x4-own-folded", await around(page, [lastOther, ownHead], 6, true));
     await moveOwnLane(page, "middle");
     await shot4("x4-own-middle", await around(page, [`${lanes}:not([data-own])`, ownHead], 6, true));
     await moveOwnLane(page, "first");
