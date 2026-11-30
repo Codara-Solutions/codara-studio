@@ -234,6 +234,20 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     await newer.click();
     await expect(again.getByText("Ship the coupon change behind a flag?")).toBeVisible();
 
+    // The clicked button is gone; once the pointer leaves, the hold lets go.
+    await page.mouse.move(5, 5);
+    next[1].questions.push(question("Index brand names as well?", 1, Date.now()));
+    await app.evaluate(
+      ({ ipcMain, BrowserWindow }, { next, ws }) => {
+        ipcMain.removeHandler("catchUp:list");
+        ipcMain.handle("catchUp:list", async () => next);
+        for (const win of BrowserWindow.getAllWindows()) win.webContents.send("catch-up:changed", ws);
+      },
+      { next, ws: WS },
+    );
+    await expect(again.getByText("Index brand names as well?")).toBeVisible();
+    await expect(again.getByRole("button", { name: /newer · show/ })).toHaveCount(0);
+
     // Another tab in front; a row brings the agent's pane back.
     await page.getByText("README.md", { exact: true }).dblclick();
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "false");

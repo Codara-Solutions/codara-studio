@@ -29,6 +29,7 @@ const MAX_PANES = 200;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const MAX_SEEN_KEYS = 200;
+const REPEAT_MS = 10_000;
 
 export interface CatchUpStoreDeps {
   file: string;
@@ -95,6 +96,8 @@ export class CatchUpStore {
   private panes = new Map<string, CatchUpPane>();
   private loaded = false;
   private off: (() => void) | null = null;
+  /** Each pane's last report, to drop a Stop the agent sent twice. */
+  private lastReport = new Map<string, { message: string; at: number }>();
 
   constructor(private readonly deps: CatchUpStoreDeps) {}
 
@@ -146,19 +149,25 @@ export class CatchUpStore {
     return this.list(workspaceId);
   }
 
-  /** The user closed the pane: what it asked goes with it. */
+  /**
+   * The user closed the pane: what it asked goes with it, also while the
+   * setting is off, so a pane closed then does not come back when it is
+   * turned on again. Off, with no file, this only looks for the file once.
+   */
   forget(paneId: string): void {
-    if (!this.enabled) return;
+    this.load();
     const pane = this.panes.get(paneId);
+    this.lastReport.delete(paneId);
     if (!pane) return;
     this.panes.delete(paneId);
     this.save();
-    this.deps.changed(pane.workspaceId);
+    if (this.enabled) this.deps.changed(pane.workspaceId);
   }
 
   private onReport(event: TerminalAgentReport): void {
     const before = this.panes.get(event.paneId);
     if (event.kind === "prompt") {
+      this.lastReport.delete(event.paneId);
       // An answer changes nothing on screen until the agent's turn ends.
       if (!before) return;
       const next = applyCatchUpPrompt(before);
@@ -168,6 +177,11 @@ export class CatchUpStore {
       return;
     }
     if (typeof event.message !== "string" || !event.message.trim()) return;
+    const last = this.lastReport.get(event.paneId);
+    this.lastReport.set(event.paneId, { message: event.message, at: event.at });
+    // The same message again within seconds is one turn reported twice, not
+    // a question asked again.
+    if (last && last.message === event.message && event.at - last.at < REPEAT_MS) return;
     const base = before ?? emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
     const next = applyCatchUpReport(
       { ...base, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId: event.sessionId ?? base.sessionId },

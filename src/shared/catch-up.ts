@@ -80,6 +80,14 @@ for (const [block, words] of [
 }
 
 const EMPTY_ITEM_RE = /^(?:nothing|none|n\/?a|no(?:thing)? (?:else|more|new)|nothing (?:else|new|more)|-|—)[.!]?$/i;
+// In a list of asks or of running work, "Nothing right now." and "None for
+// now" say there is none; only a real question starting that way is kept.
+const EMPTY_ASK_RE = /^(?:nothing|none|no|n\/?a)\b/i;
+
+function emptyItem(block: Block | "asks", text: string): boolean {
+  if (EMPTY_ITEM_RE.test(text)) return true;
+  return (block === "needs" || block === "running" || block === "asks") && EMPTY_ASK_RE.test(text) && !text.includes("?");
+}
 const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;
 const ITEM_RE = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.*)$/;
 const BOLD_HEADING_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)([^*_]{1,48}?)\s*:?\s*(?:\*\*|__)\s*:?\s*(.*)$/;
@@ -99,24 +107,38 @@ function cleanText(raw: string): string {
   return text.length > ITEM_MAX_CHARS ? `${text.slice(0, ITEM_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-function heading(line: string): { block: Block; rest: string } | null {
+interface Heading {
+  block: Block;
+  rest: string;
+  /**
+   * A bold or # heading, or a plain "Word:" alone on its line opening a
+   * list. A plain "Tests: all 40 pass." is a sentence: it does not make the
+   * message a structured report.
+   */
+  strong: boolean;
+  /** An unknown bold label with text after it ("**Why:** ..."). */
+  label: boolean;
+}
+
+function heading(line: string): Heading | null {
   const bold = BOLD_HEADING_RE.exec(line);
   if (bold) {
     // A bold phrase opening a sentence is emphasis, not a heading, unless
     // its words are a known heading.
     const block = HEADINGS[headingWord(bold[1])];
-    if (block) return { block, rest: bold[2] };
-    if (!bold[2].trim() || /^\s*(?:#|\*\*|__)/.test(line) || /:\s*(?:\*\*|__)|(?:\*\*|__)\s*:/.test(line)) {
-      return { block: "other", rest: bold[2] };
+    if (block) return { block, rest: bold[2], strong: true, label: false };
+    if (!bold[2].trim() || /^\s*#/.test(line)) return { block: "other", rest: bold[2], strong: true, label: false };
+    if (/^\s*(?:\*\*|__)/.test(line) || /:\s*(?:\*\*|__)|(?:\*\*|__)\s*:/.test(line)) {
+      return { block: "other", rest: bold[2], strong: true, label: true };
     }
     return null;
   }
   const hash = HASH_HEADING_RE.exec(line);
-  if (hash) return { block: HEADINGS[headingWord(hash[1])] ?? "other", rest: "" };
+  if (hash) return { block: HEADINGS[headingWord(hash[1])] ?? "other", rest: "", strong: true, label: false };
   const plain = PLAIN_HEADING_RE.exec(line);
   if (plain) {
     const block = HEADINGS[headingWord(plain[1])];
-    if (block) return { block, rest: plain[2] };
+    if (block) return { block, rest: plain[2], strong: !plain[2].trim(), label: false };
   }
   return null;
 }
@@ -150,13 +172,17 @@ export function parseCatchUpReport(message: string): CatchUpReport {
   const asks: string[] = [];
   let block: Block | null = null;
   let open: string | null = null;
+  let openIndent = 0;
+  let subs: string[] = [];
   const flush = () => {
     if (block && open !== null) {
-      const text = cleanText(open);
-      if (text && !EMPTY_ITEM_RE.test(text)) items[block].push(text);
+      const text = cleanText(subs.length ? `${open} (${subs.map(cleanText).join(", ")})` : open);
+      if (text && !emptyItem(block, text)) items[block].push(text);
     }
     open = null;
+    subs = [];
   };
+  const weak = new Set<Block>();
   let fenced = false;
   for (const line of message.split(/\r?\n/)) {
     if (/^\s*```/.test(line)) {
@@ -168,15 +194,24 @@ export function parseCatchUpReport(message: string): CatchUpReport {
     if (waiting) {
       flush();
       const text = cleanText(waiting[1]);
-      if (text && !EMPTY_ITEM_RE.test(text)) asks.push(text);
+      if (text && !emptyItem("asks", text)) asks.push(text);
       continue;
     }
     const head = heading(line);
+    // "**Why:** ..." inside a list explains its item; it does not end the list.
+    if (head?.label && block && block !== "other" && block !== "verified") {
+      if (open !== null) open = `${open} ${head.rest}`;
+      continue;
+    }
     if (head) {
       flush();
       block = head.block;
-      seen.add(block);
-      if (head.rest.trim()) open = head.rest;
+      if (head.strong) seen.add(block);
+      else weak.add(block);
+      if (head.rest.trim()) {
+        open = head.rest;
+        openIndent = 0;
+      }
       continue;
     }
     if (!block) continue;
@@ -185,9 +220,14 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       continue;
     }
     const item = ITEM_RE.exec(line);
-    if (item) {
+    const indent = line.length - line.trimStart().length;
+    if (item && open !== null && indent > openIndent) {
+      // An indented bullet under an item is part of it (its options, say).
+      subs.push(item[1]);
+    } else if (item) {
       flush();
       open = item[1];
+      openIndent = indent;
     } else {
       open = open === null ? line : `${open} ${line}`;
     }
@@ -195,11 +235,13 @@ export function parseCatchUpReport(message: string): CatchUpReport {
   flush();
   const structured = seen.has("needs") || seen.has("finished") || seen.has("running") || seen.has("verified");
   if (!structured) {
+    // Plain "Questions: ..." or "Still running: ..." lines still count.
+    if (weak.has("needs")) asks.push(...items.needs);
     const question = lastQuestion(message);
-    if (question) asks.push(question);
+    if (question && !asks.some((entry) => questionKey(entry) === questionKey(question))) asks.push(question);
     const summary = firstSentence(message);
     const finished = summary && !(question && questionKey(summary) === questionKey(question)) && !asks.length ? [summary] : [];
-    return { structured: false, finished, needs: null, asks, running: null };
+    return { structured: false, finished, needs: null, asks, running: weak.has("running") ? items.running : null };
   }
   return {
     structured: true,
@@ -231,6 +273,10 @@ export function sameQuestion(a: string, b: string): boolean {
   const short = a.length < b.length ? a : b;
   const long = a.length < b.length ? b : a;
   if (short.length >= 16 && long.includes(short)) return true;
+  // "pull request 358" and "pull request 359" are two questions.
+  const na = a.match(/\d+/g)?.join(" ") ?? "";
+  const nb = b.match(/\d+/g)?.join(" ") ?? "";
+  if (na !== nb) return false;
   const wa = words(a);
   const wb = words(b);
   if (wa.size < 3 || wb.size < 3) return false;
@@ -258,20 +304,31 @@ function ask(questions: CatchUpQuestion[], text: string, at: number): CatchUpQue
  * A user prompt in the pane since the last report answered what was open.
  */
 export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at: number): CatchUpPane {
-  let questions = pane.answered ? [] : pane.questions;
+  const before = pane.answered ? [] : pane.questions;
+  // Each open question matches at most one ask of this report, and two asks
+  // of this report are never folded into one.
+  const used = new Set<string>();
+  const take = (text: string): CatchUpQuestion | null => {
+    const entry = ask(before.filter((question) => !used.has(question.key)), text, at);
+    if (used.has(entry.key)) return null;
+    used.add(entry.key);
+    return entry;
+  };
+  let questions: CatchUpQuestion[] = before;
   if (report.needs) {
-    const next: CatchUpQuestion[] = [];
+    questions = [];
     for (const text of report.needs) {
-      const entry = ask(questions, text, at);
-      if (!next.some((question) => question.key === entry.key)) next.push(entry);
+      const entry = take(text);
+      if (entry) questions.push(entry);
     }
-    questions = next;
   }
   for (const text of report.asks) {
-    const entry = ask(questions, text, at);
+    // A "Still waiting" line repeating an ask of this report's own list.
+    const key = questionKey(text);
+    if (report.needs && questions.some((question) => used.has(question.key) && sameQuestion(question.key, key))) continue;
+    const entry = take(text);
+    if (!entry) continue;
     const index = questions.findIndex((question) => question.key === entry.key);
-    // An ask already counted by this report's own list is not asked twice.
-    if (index >= 0 && questions[index].lastAt === at) continue;
     questions = index >= 0 ? questions.map((question, i) => (i === index ? entry : question)) : [...questions, entry];
   }
   let finished = pane.finished;
@@ -279,9 +336,9 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     const key = questionKey(text);
     finished = [...finished.filter((item) => item.key !== key), { key, text, at }];
   }
-  let running = pane.running;
-  if (report.running) running = report.running.map((text) => ({ key: questionKey(text), text, at }));
-  else if (report.structured) running = [];
+  // What runs is what the latest report says runs: a wake-up saying the
+  // build finished, with no Still running of its own, clears it.
+  const running = (report.running ?? []).map((text) => ({ key: questionKey(text), text, at }));
   return {
     ...pane,
     questions: questions.slice(-QUESTIONS_MAX),
