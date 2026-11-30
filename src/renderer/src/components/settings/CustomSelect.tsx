@@ -51,6 +51,7 @@ export default function CustomSelect({
   describedBy,
   width,
   disabled,
+  defaultOpen = false,
 }: {
   value: string;
   options: ReadonlyArray<CustomSelectOption>;
@@ -61,11 +62,18 @@ export default function CustomSelect({
   disabled?: boolean;
   /** Fixed trigger width when the select sits in a row's control slot. */
   width?: number;
+  /** Mounts open with the keyboard on the trigger: a row just added to pick a value for. */
+  defaultOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const current = options.find((o) => o.value === value);
+
+  useEffect(() => {
+    if (defaultOpen) triggerRef.current?.focus();
+    // Mount only: a later change of the prop must not steal the focus.
+  }, []);
 
   useEffect(() => {
     if (!open) return;
