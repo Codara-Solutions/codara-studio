@@ -17,6 +17,7 @@ import {
   resolveSafeClaudeTranscriptPath,
 } from "./orchestration/claude-paths";
 import { buildCodexCliProfileEnvironment } from "./orchestration/codex-cli-profile-execution";
+import { noteSessionDeleted } from "./session-search/deleted-sessions";
 import {
   resolveCodexHomePaths,
   resolveCodexTranscriptPath,
@@ -942,6 +943,7 @@ export async function deleteWorkerSession(
     memoryDeleted = true;
   }
 
+  noteSessionDeleted(input.runtime, input.sessionId);
   return {
     deleted: true,
     memoryDeleted,

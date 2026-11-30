@@ -38,6 +38,7 @@ import {
   type SessionTranscript,
 } from "@shared/session-search";
 import { codaraHome } from "../codara-home";
+import { onSessionDeleted } from "./deleted-sessions";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "../preferences-store";
 import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-tools/session-search";
@@ -306,7 +307,12 @@ function control(message: { type: "pace"; pace: IndexPace } | { type: "pause"; p
 
 async function ensureOpen(): Promise<void> {
   if (!opened) {
-    const attempt = call<IndexStats>({ type: "open", dbPath: sessionIndexPath(), platform: process.platform }).then(
+    const attempt = call<IndexStats>({
+      type: "open",
+      dbPath: sessionIndexPath(),
+      platform: process.platform,
+      keepRemoved: preferences().keepRemoved,
+    }).then(
       async (stats) => {
         applyStats(stats);
         await sendLabels();
@@ -785,13 +791,23 @@ export async function revealSessionTranscript(key: unknown): Promise<boolean> {
 export async function rebuildSessionIndex(): Promise<SessionSearchStatus> {
   if (!preferences().enabled) return sessionSearchStatus();
   await stopPass();
-  opened = null;
   // Everything but the kept copies, which no transcript can give back.
+  // Anything that needs the index meanwhile waits for the new file.
+  const rebuilt = call<IndexStats>({
+    type: "rebuild",
+    dbPath: sessionIndexPath(),
+    platform: process.platform,
+    keepRemoved: preferences().keepRemoved,
+  });
+  const reopened = rebuilt.then(() => undefined);
+  reopened.catch(() => undefined);
+  opened = reopened;
   try {
-    const stats = await call<IndexStats>({ type: "rebuild", dbPath: sessionIndexPath(), platform: process.platform });
+    const stats = await rebuilt;
     setStatus({ error: null, firstBuild: true });
     applyStats(stats);
   } catch (err) {
+    if (opened === reopened) opened = null;
     setStatus({ phase: "error", error: messageOf(err) });
     return sessionSearchStatus();
   }
@@ -813,6 +829,28 @@ export async function forgetKeptSession(key: unknown): Promise<SessionSearchStat
   applyStats(await call<IndexStats>({ type: "stats" }));
   return sessionSearchStatus();
 }
+
+/**
+ * A session deleted in Codara leaves the index now, so the next pass never
+ * takes its missing transcript for one the agent removed and keeps it.
+ */
+async function dropDeletedSession(agent: string, sessionId: string): Promise<void> {
+  const key = `${agent}:${sessionId}`;
+  if (!isSessionLabelKey(key) || !(await indexFileExists())) return;
+  try {
+    await ensureOpen();
+    await call<boolean>({ type: "drop", key });
+    applyStats(await call<IndexStats>({ type: "stats" }));
+  } catch {
+    // The index cannot open now; a pass with keeping off still drops it.
+  }
+}
+
+onSessionDeleted((agent, sessionId) => void dropDeletedSession(agent, sessionId));
+void import("../orchestration/run-store").then(
+  ({ onRunDeleted }) => onRunDeleted(({ runId }) => dropDeletedSession("cora", runId)),
+  () => undefined,
+);
 
 /** Removes every kept copy; works with search off, where they otherwise wait to be told. */
 export async function forgetKeptSessions(): Promise<SessionSearchStatus> {

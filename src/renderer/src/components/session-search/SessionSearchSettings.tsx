@@ -32,6 +32,7 @@ export default function SessionSearchSettings() {
   const [busy, setBusy] = useState(false);
   // Turning keeping off waits for an answer while kept copies exist.
   const [askKept, setAskKept] = useState(false);
+  const [keptError, setKeptError] = useState<string | null>(null);
   const prefs = normalizeSessionSearchPreferences(preferences.sessionSearch);
 
   useEffect(() => {
@@ -66,7 +67,22 @@ export default function SessionSearchSettings() {
   const working = status.phase === "indexing" || status.phase === "paused";
   const kept = status.keptSessions;
   const keptLine = `${kept} kept ${kept === 1 ? "session" : "sessions"}, ${formatIndexBytes(status.keptBytes)} of text`;
-  const forgetKept = () => act(async () => publishSessionSearchStatus(await window.spark.sessionSearch.forgetKept()));
+  const forgetKeptNow = async () => {
+    setKeptError(null);
+    try {
+      publishSessionSearchStatus(await window.spark.sessionSearch.forgetKept());
+    } catch {
+      setKeptError("Could not forget the kept sessions. They are still in the index; try again.");
+    }
+  };
+  const forgetKept = () => act(forgetKeptNow);
+  // Off first, so no pass keeps anything new between the two steps.
+  const stopAndForget = () =>
+    act(async () => {
+      await setPreference("sessionSearch", { ...prefs, keepRemoved: false });
+      setAskKept(false);
+      await forgetKeptNow();
+    });
   const setKeep = (keepRemoved: boolean) => {
     if (!keepRemoved && kept > 0) setAskKept(true);
     else save({ keepRemoved });
@@ -137,12 +153,7 @@ export default function SessionSearchSettings() {
               type="button"
               className="spark-btn is-danger"
               disabled={busy}
-              onClick={() =>
-                void forgetKept().then(() => {
-                  setAskKept(false);
-                  save({ keepRemoved: false });
-                })
-              }
+              onClick={() => void stopAndForget()}
             >
               Forget now
             </button>
@@ -163,8 +174,8 @@ export default function SessionSearchSettings() {
           </div>
         ) : kept > 0 ? (
           <div className="ss-kept-ask" data-testid="session-search-kept">
-            <InlineMessage tone="muted" role="status">
-              {keptLine}
+            <InlineMessage tone={keptError ? "warn" : "muted"} role="status">
+              {keptError ?? keptLine}
             </InlineMessage>
             <ConfirmButton confirmLabel={`Forget ${kept} for good`} disabled={busy} onConfirm={() => void forgetKept()}>
               Forget kept sessions

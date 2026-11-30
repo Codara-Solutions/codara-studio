@@ -54,6 +54,39 @@ async function load(work) {
   return require(outfile);
 }
 
+/** The index thread as Codara runs it, answering jobs by id. */
+async function startWorker(work) {
+  const outfile = path.join(work, "session-index-worker-test.cjs");
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, "src/main/session-search/session-index-worker.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    outfile,
+    logLevel: "silent",
+    tsconfig: path.join(ROOT, "tsconfig.node.json"),
+  });
+  const { Worker } = require("node:worker_threads");
+  const thread = new Worker(outfile);
+  const waiting = new Map();
+  thread.on("message", (message) => {
+    const job = waiting.get(message.id);
+    if (!job) return;
+    waiting.delete(message.id);
+    if (message.ok) job.resolve(message.value);
+    else job.reject(new Error(message.error));
+  });
+  let next = 1;
+  const call = (job) =>
+    new Promise((resolve, reject) => {
+      const id = next++;
+      waiting.set(id, { resolve, reject });
+      thread.postMessage({ ...job, id });
+    });
+  return { call, stop: () => thread.terminate() };
+}
+
 const at = (minute) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
 const noPause = { checkpoint: async () => undefined };
 const claude = new Set(["claude"]);
@@ -157,6 +190,50 @@ async function main() {
       index.close();
     });
 
+    await check("A returning file that gives no messages leaves the kept copy as it is", async () => {
+      const { index, ids, files, sync } = await setup();
+      fs.rmSync(files.otter);
+      await sync(index, true);
+      fs.writeFileSync(files.otter, "");
+      await sync(index, true);
+      const [hit] = search(index, "otterfjord");
+      assert.equal(hit?.kept, true, "an empty file is no reason to drop the copy");
+      assert.equal(index.transcript(`claude:${ids.otter}`, 10).total, 2);
+      index.close();
+    });
+
+    await check("A session deleted in Codara leaves at once and is never kept", async () => {
+      const { index, ids, files, sync } = await setup();
+      fs.rmSync(files.otter);
+      assert.equal(index.drop(`claude:${ids.otter}`), true);
+      await sync(index, true);
+      assert.deepEqual(search(index, "otterfjord"), []);
+      assert.equal(index.stats().keptSessions, 0);
+      assert.equal(index.drop(`claude:${ids.otter}`), false);
+      index.close();
+    });
+
+    await check("With keeping on, Rebuild (which a schema change uses too) keeps sessions no pass has marked yet", async () => {
+      const { index, files, dbPath } = await setup();
+      fs.rmSync(files.otter);
+      index.close();
+      // The agent's cleanup ran, then Rebuild came before any pass.
+      assert.equal(await m.SessionIndex.replaceKeepingKept(dbPath, "linux", { keepRemoved: true }), 1);
+      let rebuilt = await m.SessionIndex.open(dbPath, "linux");
+      assert.equal(search(rebuilt, "otterfjord")[0]?.kept, true);
+      assert.ok(rebuilt.stats().keptBytes > 40);
+      assert.deepEqual(search(rebuilt, "lynxwing"), [], "a session with its file is read again, not carried");
+      rebuilt.close();
+      // With keeping off nothing unmarked is carried.
+      const other = await setup();
+      fs.rmSync(other.files.otter);
+      other.index.close();
+      assert.equal(await m.SessionIndex.replaceKeepingKept(other.dbPath, "linux", { keepRemoved: false }), 0);
+      rebuilt = await m.SessionIndex.open(other.dbPath, "linux");
+      assert.deepEqual(search(rebuilt, "otterfjord"), []);
+      rebuilt.close();
+    });
+
     await check("Rebuild carries kept copies into the new file, owner-only, and reads the rest again", async () => {
       const { index, ids, files, dbPath, sync } = await setup();
       fs.rmSync(files.otter);
@@ -177,6 +254,32 @@ async function main() {
       }
       assert.equal(fs.existsSync(`${dbPath}.next`), false);
       rebuilt.close();
+    });
+
+    await check("On the index thread, jobs sent during Rebuild wait for the new file", async () => {
+      const { index, files, dbPath, roots } = await setup();
+      fs.rmSync(files.otter);
+      index.close();
+      const worker = await startWorker(work);
+      try {
+        await worker.call({ type: "open", dbPath, platform: "linux", keepRemoved: true });
+        await worker.call({ type: "sync", roots, agents: ["claude"], pace: "interactive", keepRemoved: true });
+        const input = { query: "otterfjord", agents: ["claude"], scopeKeys: null, limit: 5, offset: 0, now: Date.now(), snippetTokens: 10 };
+        // Sent together: before, the search ran while the file was closed, and an open could reach the old file.
+        const [, found, reopened, after] = await Promise.all([
+          worker.call({ type: "rebuild", dbPath, platform: "linux", keepRemoved: true }),
+          worker.call({ type: "search", input }),
+          worker.call({ type: "open", dbPath, platform: "linux", keepRemoved: true }),
+          worker.call({ type: "search", input }),
+        ]);
+        assert.equal(found.hits[0]?.kept, true);
+        assert.equal(reopened.keptSessions, 1);
+        assert.equal(after.hits[0]?.kept, true);
+        await worker.call({ type: "close" });
+      } finally {
+        await worker.stop();
+      }
+      assert.equal(fs.existsSync(`${dbPath}.next`), false);
     });
 
     await check("Rebuild never deletes an index it could not read for a passing reason; a damaged one is replaced", async () => {
@@ -220,7 +323,9 @@ async function main() {
       replaced.close();
 
       db = new DatabaseSync(dbPath);
-      db.exec("UPDATE sessions SET kept_at = NULL; ALTER TABLE sessions DROP COLUMN kept_at; UPDATE meta SET value = '2' WHERE key = 'schema'");
+      db.exec(
+        "UPDATE sessions SET kept_at = NULL; ALTER TABLE sessions DROP COLUMN kept_at; ALTER TABLE sessions DROP COLUMN kept_bytes; UPDATE meta SET value = '2' WHERE key = 'schema'",
+      );
       db.close();
       const migrated = await m.SessionIndex.open(dbPath, "linux");
       assert.equal(search(migrated, "lynxwing").length, 1, "nothing is read again");
@@ -248,6 +353,16 @@ async function main() {
       assert.equal(index.stats().keptSessions, 0);
       assert.deepEqual(search(index, "lynxwing"), []);
       index.close();
+      // A Forget whose rewrite failed left its mark; the next open finishes it.
+      const { DatabaseSync } = require("node:sqlite");
+      let db = new DatabaseSync(dbPath);
+      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'vacuumPending'").get(), undefined);
+      db.exec("INSERT INTO meta (key, value) VALUES ('vacuumPending', '1')");
+      db.close();
+      (await m.SessionIndex.open(dbPath, "linux")).close();
+      db = new DatabaseSync(dbPath);
+      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'vacuumPending'").get(), undefined, "open rewrote the file");
+      db.close();
 
       const live = await setup();
       assert.equal(live.index.forget(`claude:${live.ids.otter}`), false, "Forget never touches a session that has its file");

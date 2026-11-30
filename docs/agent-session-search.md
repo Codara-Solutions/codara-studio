@@ -201,13 +201,19 @@ copied, and subagent threads were never indexed). A kept copy:
 - turns back into a normal session if its transcript comes back.
 
 Sessions the index still holds when you turn the setting on are kept too,
-even if their files were deleted before. A folder Codara could not read
-this time still drops nothing, and an agent you take out of **Agents to
-include** still leaves the index: neither is a removed transcript.
+even if their files were deleted before. A session in several files (Codex
+segments) is kept once its last file is gone; a file removed before that
+takes its part of the text with it, as before. A folder Codara could not
+read this time drops nothing. The live sessions of an agent you take out of
+**Agents to include** leave the index; its kept copies stay, unsearched,
+until you forget them. A session you delete in Codara leaves the index at
+once and is never kept: keeping is only for transcripts an agent tool
+removed on its own.
 
 Because nothing on disk can build them again, the index now holds the only
 copy of that text, and it is treated that way. **Rebuild index** and a new
-index format carry kept copies into the new file. Only you remove them:
+index format carry kept copies into the new file, and with the setting on
+also the sessions whose files are already gone but no pass has marked yet. Only you remove them:
 **Forget kept copy...** in a row's **...** menu removes one, **Forget kept
 sessions** in Settings removes all, and both rewrite the file so the text is
 not left anywhere in it. Turning the setting off asks whether to forget the
