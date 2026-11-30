@@ -1255,6 +1255,34 @@ longer sounds like a question or a success. Every failure kind plays failed
 (`notifySoundKind`, enforced at publish). Native notifications are always
 silent, so the Sound setting is the only switch for sound.
 
+## Notification links (2026-11)
+
+**Chosen:** a notification about something on the web (a pull request, a
+push, a CI result) opens it the way a terminal link does. A plain press
+shows the terminal link menu itself (`TerminalLinkMenu`: Codara browser,
+default browser, copy); Ctrl or Cmd+press opens it where links open
+(`linkOpenTarget`); with the link menu setting (`terminalLinkMenu`) off a
+plain press opens it at once. Enter on a row is a plain press.
+
+**Why:** the owner wanted to press a pull request or a push and see it,
+choosing the browser the way he does for a terminal link, "or whatever my
+setting in codara studio is".
+
+**Rejected:** a second menu or a new setting for notifications.
+
+**Rules:**
+
+- The producer sets `url` on the event when it knows the page; publish and
+  the history load keep only http and https (`notificationLink`). A row
+  without one goes to its pane, run or workspace as before.
+- A row that folds events with different links opens the event's `foldUrl`
+  (pushes: the repository's activity page), else its newest event's page.
+  In a stack each row opens its own.
+- A row with a link shows a 10px external-link mark beside its time and an
+  Open link tool among its hover tools. Neither changes the row's height.
+- Opening the page reads the row and closes the panel; Copy link leaves
+  both. Escape closes only the menu and gives the row its focus back.
+
 ## Feedback (2026-11)
 
 **Chosen:** Send feedback sits top centered over the light palette scrim on
