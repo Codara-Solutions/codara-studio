@@ -134,17 +134,46 @@ function studioQuitDone(home, pid) {
 // Where a process that should have quit or started is stuck: its main
 // thread's stack, from macOS's own sampler.
 // The main thread's stack on macOS, of a child or of a bare pid (a relaunch).
+// The process state comes first: `sample` cannot attach to a process in the
+// kernel's exit or crash handling, and then says nothing for its whole timeout.
 function stackOf(target) {
   const pid = typeof target === "number" ? target : target.pid;
   const gone = typeof target === "number" ? !alive(pid) : target.exitCode !== null || target.signalCode !== null;
-  if (process.platform !== "darwin" || gone) return "";
+  if (gone) return "";
+  const { execFileSync } = require("node:child_process");
+  let state = "";
   try {
-    const out = require("node:child_process").execFileSync("sample", [String(pid), "1", "-mayDie"], { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] });
-    const start = out.indexOf("Call graph:");
-    return `\nstack of ${pid}:\n${out.slice(start, start + 6000)}`;
-  } catch (error) {
-    return `\nsample failed: ${error.message}`;
+    state = execFileSync("ps", ["-o", "stat=,etime=,nlwp=", "-p", String(pid)], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    try {
+      state = execFileSync("ps", ["-o", "stat=,etime=", "-p", String(pid)], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch (error) {
+      state = `ps failed: ${error.message}`;
+    }
   }
+  const head = `\nprocess ${pid} state: ${state || "unknown"}`;
+  if (process.platform !== "darwin") return head;
+  try {
+    const out = execFileSync("sample", [String(pid), "1", "-mayDie"], { encoding: "utf8", timeout: 8_000, stdio: ["ignore", "pipe", "pipe"] });
+    const start = out.indexOf("Call graph:");
+    return `${head}\nstack of ${pid}:\n${out.slice(start, start + 6000)}`;
+  } catch (error) {
+    const why = error.code === "ETIMEDOUT" ? "sample could not attach within 8 s (no stack: the process may be in the kernel's exit or crash handling)" : `sample failed: ${error.message}`;
+    return `${head}\n${why}`;
+  }
+}
+
+// main.log's lines about one pid after its quit cleanup: the steps it reached,
+// what held its event loop, and whether the backstop ended it.
+function afterQuitLines(home, pid) {
+  const log = mainLog(home);
+  const done = log.indexOf(`quit cleanup done (pid ${pid},`);
+  if (done === -1) return "";
+  const lines = log
+    .slice(log.lastIndexOf("\n", done) + 1)
+    .split("\n")
+    .filter((line) => /\[lifecycle\]/.test(line) && (new RegExp(`pid ${pid}\\b`).test(line) || /quit backstop/.test(line)));
+  return lines.length ? `\nmain.log after the quit of ${pid}:\n${lines.join("\n")}` : "";
 }
 
 const electron = require("electron");
@@ -271,8 +300,15 @@ async function newLaunchReplacesBrokenInstance() {
   const firstQuit = await until(() => studioQuitDone(home, first.child.pid), 15_000, 50);
   check("the broken instance quits for the new launch", firstQuit, () => `no quit after ${Date.now() - secondAt} ms; main.log ${mainLog(home).slice(-1200)}\nbroken instance stderr=${first.stderr().slice(-1500)}${stackOf(first.child)}`);
   check("and says why", /a new launch found this instance unable to load its window: quitting/.test(mainLog(home)), mainLog(home).slice(-600));
+  const firstQuitAt = Date.now();
   const firstGone = firstQuit && (await Promise.race([first.exited.then(() => true), deadline(CHROMIUM_SHUTDOWN_MS).then(() => false)]));
-  check("and its process exits", firstGone, () => `still alive after ${Date.now() - secondAt} ms${stackOf(first.child)}`);
+  check("and its process exits", firstGone, () => `still alive after ${Date.now() - secondAt} ms${afterQuitLines(home, first.child.pid)}${stackOf(first.child)}\nbroken instance stderr=${first.stderr().slice(-1500)}`);
+  // Evidence, not assertions: how long the exit took, and whether the backstop
+  // (app-exit.ts) had to end it.
+  if (firstGone) {
+    const backstop = /quit backstop: pid \d+ still alive[^\n]*/.exec(mainLog(home));
+    console.log(`  NOTE the broken instance exited ${Date.now() - firstQuitAt} ms after its quit cleanup was seen (${first.child.signalCode ?? `code ${first.child.exitCode}`})${backstop ? `; the backstop ended it: ${backstop[0]}${afterQuitLines(home, first.child.pid)}` : ""}`);
+  }
   // macOS never finishes launching a process whose first lock request lost,
   // so there the new launch hands over to a fresh copy of itself.
   const startedPid = () => {

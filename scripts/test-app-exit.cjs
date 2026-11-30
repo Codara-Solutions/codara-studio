@@ -235,6 +235,14 @@ async function main() {
     pending.fn();
     check("then names the step reached and what is on the loop", logged.length === 1 && /^still alive 5200 ms after quit cleanup done \(pid \d+, last step: will-quit, windows: 1\): active handles and requests: Timeout x2, PipeWrap x1$/.test(logged[0]), logged[0]);
   }
+  {
+    const held = setTimeout(() => {}, 10_000);
+    const line = await new Promise((resolve) => {
+      mod.armQuitStallReport({ cleanupDoneAt: Date.now(), phase: () => "quit cleanup done", resources: () => process.getActiveResourcesInfo(), windows: () => 0, log: resolve, delayMs: 20 });
+    });
+    clearTimeout(held);
+    check("with a real loop it names the real resources by type", /active handles and requests: .*Timeout x\d/.test(line) && !/[/\\]/.test(line.split("requests: ")[1]), line);
+  }
   const broken = { reason: mod.HANDOVER_QUIT_REASON, windowCannotLoad: true, liveWork: false, promptOpen: false };
   check("the backstop arms for a broken instance handed over with nothing live", mod.shouldArmQuitBackstop(broken));
   check("never with live work", !mod.shouldArmQuitBackstop({ ...broken, liveWork: true }));
