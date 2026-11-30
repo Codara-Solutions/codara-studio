@@ -10,7 +10,9 @@ import { delimiter, join } from "node:path";
 // terminal tab of its workspace (a folder no workspace has becomes one); a
 // session whose folder is gone opens read only; the jump palette searches
 // sessions too; the one-time intro dialog shows the build and stays closed.
+// SESSION_SEARCH_SHOTS names a folder to keep screenshots in.
 
+const SHOTS = process.env.SESSION_SEARCH_SHOTS;
 const JUMP = process.platform === "darwin" ? "Meta+j" : "Control+Shift+J";
 
 const IDS = {
@@ -214,6 +216,17 @@ test("the rail's button opens the picker, which finds past agent sessions and re
     await expect(pelican.locator(".ss-hl").first()).toHaveText(/pelican/i);
     await expect(pelican.locator(".sp-row__line")).toContainText("pelican");
 
+    // A typo finds the same sessions, under a line naming the word searched.
+    const correction = view.getByTestId("session-picker-correction");
+    await search.fill("pelcian");
+    await expect(correction).toHaveText("Showing results for pelican");
+    await expect(rows).toHaveCount(2);
+    await expect(pelican.locator(".ss-hl").first()).toHaveText(/pelican/i);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "typo-correction.png") });
+    await search.fill("pelican");
+    await expect(rows).toHaveCount(2);
+    await expect(correction).toHaveCount(0);
+
     // The agent filter takes several agents and is remembered.
     await agents.getByRole("button", { name: "Codex" }).click();
     await expect(rows).toHaveCount(1);
@@ -222,6 +235,8 @@ test("the rail's button opens the picker, which finds past agent sessions and re
     await expect(rows).toHaveCount(2);
     expect(await page.evaluate(() => window.localStorage.getItem("codara.sessions.agents"))).toBe('["codex","claude"]');
     await agents.getByRole("button", { name: "Codex" }).click();
+    // Claude alone lists one row: waiting for it keeps that answer from landing after the next step's clicks.
+    await expect(rows).toHaveCount(1);
     await agents.getByRole("button", { name: "Claude" }).click();
     await expect(rows).toHaveCount(2);
 
