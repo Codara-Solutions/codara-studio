@@ -20,6 +20,11 @@
 //      framing is unchanged.
 //   5. Run-store marks each kind of run the way the launcher reads it
 //      (piWorkerDirectTaskOption): a workflow agent is never a direct chat.
+//   6. A direct chat's MCP list is live, like the manager's: a server
+//      switched off in Settings while the chat runs is removed from the
+//      roster file that chat's Pi process already reads (its bridge re-reads
+//      it before the next message, test-pi-mcp-config.cjs), with no restart.
+//      A delegated worker's list stays fixed for its one task.
 
 const assert = require("node:assert/strict");
 const esbuild = require("esbuild");
@@ -79,7 +84,10 @@ async function loadLaunchPlans() {
     } };`,
     storage: `module.exports = {
       loadSettings: async () => globalThis.__codaraTestSettings ?? {},
-      onSettingsSaved: () => () => undefined,
+      onSettingsSaved: (listener) => {
+        (globalThis.__codaraSettingsListeners ??= new Set()).add(listener);
+        return () => globalThis.__codaraSettingsListeners.delete(listener);
+      },
     };`,
     "path-reconstruction": "module.exports = { getEnrichedEnv: async () => process.env };",
     "binary-resolver": "module.exports = { resolveBinary: async () => null, forgetResolvedBinary: () => undefined };",
@@ -136,6 +144,10 @@ function roster(plan) {
   return { audience: parsed.audience, servers: parsed.servers.map((server) => server.name).sort() };
 }
 
+function isLive(plan) {
+  return JSON.parse(fs.readFileSync(plan.env.CODARA_PI_MCP_CONFIG, "utf8")).live === true;
+}
+
 let attempt = 0;
 function launch(plans, extra = {}) {
   attempt += 1;
@@ -166,6 +178,7 @@ async function main() {
   assert.equal(direct.env.CODARA_PI_DIRECT_TASK, "1");
   assert.equal(direct.env.CODARA_PI_USER_RULES_PATH, RULES_FILE, "a direct chat gets the global rules file");
   assert.deepEqual(roster(direct), { audience: "cora", servers: ["files", "tracker"] }, "a direct chat gets the manager's MCP list");
+  assert.equal(isLive(direct), true, "a direct chat's roster is live, like the manager's");
   assert.equal(direct.cwd, CWD);
   assert.equal(direct.args.includes("--no-context-files"), false, "Pi loads the project instruction files");
   // What Pi then loads for that plan: Codara's own agent dir has no global
@@ -194,6 +207,7 @@ async function main() {
   const delegated = kept(await launch(plans));
   assert.equal(delegated.env.CODARA_PI_USER_RULES_PATH, undefined, "a delegated worker gets no rules file");
   assert.deepEqual(roster(delegated), { audience: "worker", servers: ["files"] }, "a delegated worker keeps the Pi worker list");
+  assert.equal(isLive(delegated), false, "a delegated worker's roster is fixed for its task");
   assert.equal(delegated.args.includes("--no-context-files"), false, "a delegated worker already loaded project files");
 
   const workflow = kept(await launch(plans, directTask({ workflow: true })));
@@ -227,11 +241,16 @@ async function main() {
   assert.deepEqual(roster(oneOff), { audience: "cora", servers: ["files"] }, "a server turned off stays off in a direct chat");
   settings({ agentDisabledMcpIds: ["mcp:tracker", "mcp:files"] });
   const allOff = kept(await launch(plans, directTask()));
-  assert.equal(roster(allOff), null, "no roster when every assigned server is off");
+  // Like the manager's, a live roster is written even empty, so a server
+  // switched back on mid-chat has a file to reach.
+  assert.deepEqual(roster(allOff), { audience: "cora", servers: [] }, "every assigned server off: an empty live roster");
   assert.equal(allOff.env.CODARA_PI_USER_RULES_PATH, RULES_FILE);
   settings({ agentMcpCoraManagerIds: [] });
   const noneAssigned = kept(await launch(plans, directTask()));
-  assert.equal(roster(noneAssigned), null, "nothing assigned to the manager, nothing in a direct chat");
+  assert.deepEqual(roster(noneAssigned), { audience: "cora", servers: [] }, "nothing assigned to the manager, nothing in a direct chat");
+  settings({ agentDisabledMcpIds: ["mcp:tracker", "mcp:files"] });
+  const workerAllOff = kept(await launch(plans));
+  assert.equal(roster(workerAllOff), null, "a delegated worker with no server still gets no roster");
 
   // No rules file: nothing is named, the launch still works.
   fs.renameSync(RULES_FILE, `${RULES_FILE}.away`);
@@ -239,6 +258,30 @@ async function main() {
   const noRules = kept(await launch(plans, directTask()));
   assert.equal(noRules.env.CODARA_PI_USER_RULES_PATH, undefined);
   fs.renameSync(`${RULES_FILE}.away`, RULES_FILE);
+
+  // 6. Switching a server off while a direct chat runs.
+  settings({});
+  const running = kept(await launch(plans, directTask()));
+  const runningWorker = kept(await launch(plans));
+  const rosterPath = running.env.CODARA_PI_MCP_CONFIG;
+  assert.deepEqual(roster(running).servers, ["files", "tracker"]);
+  assert.ok(globalThis.__codaraSettingsListeners?.size > 0, "the launcher listens for saved settings");
+  settings({ agentDisabledMcpIds: ["mcp:tracker"] });
+  for (const listener of globalThis.__codaraSettingsListeners) listener(globalThis.__codaraTestSettings);
+  await plans.refreshLivePiMcpRosters();
+  assert.equal(running.env.CODARA_PI_MCP_CONFIG, rosterPath, "the running chat keeps its file: no relaunch");
+  assert.deepEqual(roster(running), { audience: "cora", servers: ["files"] }, "the server switched off left the running chat's roster");
+  assert.deepEqual(roster(runningWorker), { audience: "worker", servers: ["files"] }, "a delegated worker's roster is untouched");
+  // What the chat's own bridge reads from that file before its next message.
+  const bridge = await bundleExtensionModule(path.join(ROOT, "resources", "pi-cora", "mcp-bridge.ts"));
+  const bridgeConfig = bridge.activeMcpBridgeConfig({ CODARA_PI_MCP_CONFIG: rosterPath, CODARA_PI_MCP_SDK_DIR: "/sdk" });
+  assert.equal(bridgeConfig.live, true, "the chat's bridge re-reads its roster before each message");
+  assert.deepEqual(bridgeConfig.servers.map((server) => server.name), ["files"]);
+  // A chat that ended is no longer refreshed: its file stays deleted.
+  await plans.cleanupPiMcpBridgeConfig(running);
+  settings({});
+  await plans.refreshLivePiMcpRosters();
+  assert.equal(fs.existsSync(rosterPath), false, "an ended chat's roster is not written again");
 
   for (const plan of cleanups) await plans.cleanupPiMcpBridgeConfig(plan);
 
