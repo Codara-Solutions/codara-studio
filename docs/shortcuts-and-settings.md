@@ -987,8 +987,15 @@ is one header line. For the agents of the workspace in view it lists:
   replaces what the session asked before, a message you send to that session
   clears its asks at once, and so does ending the session. A question asked
   again is one row that says how many times and since when.
-- **Finished**: one row per report since you last pressed **Got it**, its first
-  result as the headline and "+N" for the rest.
+- **Finished**: a short summary of the reports since you last pressed **Got
+  it**, one line per subject with where it stands now ("7 reports from 1
+  session, since 17:12" above them). A subject is the first pull request or
+  issue a report names, else the bold phrase it opens with, else its session;
+  the newest report about it gives the line, with "merged", "approved",
+  "failed" or "waiting" when it says so, and "3 updates" when there were
+  more. At most five lines: past that, "and N more" opens the rest. Open a
+  line to read its newest report in full, with the older ones under
+  **Earlier**, each of which opens the same way.
 - **Running**: one quiet line for each thing a report says still runs, and,
   while an agent is mid-turn, one line with its own status note (else its own
   newest message, else its tab's title, never your prompt) and how long it has
