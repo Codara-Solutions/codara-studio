@@ -210,6 +210,7 @@ function storeFixture(mod, temp, now = { at: 10 * MIN }) {
       return () => listeners.delete(listener);
     },
     changed: (workspaceId) => changed.push(workspaceId),
+    recordDir: (workspaceId) => path.join(temp, "workspace-data", workspaceId, "catch-up"),
   });
   const emit = (event) => {
     for (const listener of listeners) listener({ paneId: "pane-1", workspaceId: "ws-1", tabId: "tab-1", tabTitle: "Importer", sessionId: "s-1", at: now.at, ...event });
@@ -243,6 +244,8 @@ test("on: a report is kept, sent once, and survives a restart", ({ store: mod, t
   assert.equal(after[0].finished.length, 0);
   assert.equal(after[0].gotItAt, 10 * MIN);
   const again = storeFixture(mod, temp);
+  assert.deepEqual(again.store.list("ws-1"), [], "off, it lists nothing");
+  again.store.setEnabled(true);
   const [restored] = again.store.list("ws-1");
   assert.equal(restored.questions.length, 2);
   assert.equal(restored.answered, true);
@@ -252,6 +255,43 @@ test("on: a report is kept, sent once, and survives a restart", ({ store: mod, t
   assert.deepEqual(mod.parseCatchUpSeen([{ paneId: 1 }, { paneId: "p", questions: ["a", 2], finished: "x" }]), [
     { paneId: "p", questions: ["a"], finished: [] },
   ]);
+});
+
+test("Got it writes the session's record where its agent can read it", ({ store: mod, mod: shared, temp }) => {
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  const [pane] = fx.store.list("ws-1");
+  const record = path.join(temp, "workspace-data", "ws-1", "catch-up", "s-1.json");
+  assert.equal(fs.existsSync(record), false, "nothing before Got it");
+  fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [pane.questions[0].key], finished: pane.finished.map((f) => f.key) }]);
+  const saved = JSON.parse(fs.readFileSync(record, "utf8"));
+  assert.equal(saved.version, 1);
+  assert.equal(saved.sessionId, "s-1");
+  assert.equal(saved.paneId, "pane-1");
+  assert.equal(saved.gotItAt, 10 * MIN);
+  assert.deepEqual(saved.seen.map((q) => q.text), [pane.questions[0].text]);
+  assert.deepEqual(saved.unseen.map((q) => q.text), [pane.questions[1].text]);
+  assert.deepEqual(saved.finished, pane.finished.map((f) => f.text));
+  assert.equal(shared.catchUpRecordName("../escape"), null, "a session id is never a path");
+  assert.equal(shared.catchUpRecordName(".hidden"), null);
+  assert.equal(shared.catchUpRecordName("0d34e9f6-eaa0"), "0d34e9f6-eaa0.json");
+  const odd = storeFixture(mod, path.join(temp, "odd"));
+  odd.store.setEnabled(true);
+  odd.emit({ kind: "report", message: FOUR_BLOCKS, sessionId: "../../x" });
+  odd.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [], finished: [] }]);
+  assert.equal(fs.existsSync(path.join(temp, "odd", "workspace-data")), false, "no record without a safe session id");
+});
+
+test("open questions for the Agents tab: the newest unseen one per pane", ({ mod }) => {
+  const pane = mod.emptyCatchUpPane("p", "w", "t", "Importer", 0);
+  const q = (text, lastAt, seenAt = null) => ({ key: text, text, asked: 1, firstAt: lastAt, lastAt, seenAt });
+  assert.deepEqual(mod.catchUpOpenQuestions([pane]), {});
+  assert.deepEqual(
+    mod.catchUpOpenQuestions([{ ...pane, questions: [q("old", 1), q("seen", 9, 9), q("new", 5)] }]),
+    { p: "new" },
+  );
+  assert.deepEqual(mod.catchUpOpenQuestions([{ ...pane, questions: [q("a", 1, 2), q("b", 3, 4)] }]), { p: "b" });
 });
 
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {

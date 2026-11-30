@@ -1348,3 +1348,10 @@ was rejected too: the panel follows the workspace in view.
 - Off, nothing listens to the agents' reports and the panel's code is not
   loaded. On, its state lives in `<codara home>/catch-up.json` and survives a
   restart; closing a pane removes its entries.
+- On, a finished agent whose last report leaves a question open counts as
+  Needs you in the Agents tab and on the rail, with that question as its line
+  (`openQuestions` in `buildAgentBoard`). The tab's design does not change; off,
+  the board is built exactly as before.
+- Got it writes the session's record to
+  `<codara home>/workspace-data/<workspace>/catch-up/<session id>.json`
+  (format in docs/on-your-machine.md), so the agent can see what was read.

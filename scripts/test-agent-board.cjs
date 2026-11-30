@@ -339,6 +339,32 @@ async function testBuilder() {
     stopped,
   );
   check("a stopped pane says why", stopped && stopped.message === "Rate limited.");
+  // The Catch-up panel's setting: on, a finished agent whose last report
+  // left a question open needs the user; off (no map), nothing changes.
+  const finishedPanes = [
+    activity({ paneId: "p-asked", state: "done", message: "Changed: the importer." }),
+    activity({ paneId: "p-quiet", tabId: "t2", state: "done", message: "All done." }),
+    activity({ paneId: "p-busy", tabId: "t3", state: "working" }),
+  ];
+  const openQuestions = { "p-asked": "Keep the old importer?", "p-busy": "Which table first?" };
+  const catchUpOff = board.buildAgentBoard({ now: NOW, workspaces: WORKSPACES, layoutPanes: [], activity: finishedPanes, runs: [] });
+  const catchUpOn = board.buildAgentBoard({ now: NOW, workspaces: WORKSPACES, layoutPanes: [], activity: finishedPanes, runs: [], openQuestions });
+  const asked = catchUpOn.needsYou.find((card) => card.key === "pane:p-asked");
+  check(
+    "catch-up on: a finished agent whose report asks something needs you, with its question",
+    asked && asked.status === "Needs you" && asked.tone === "warn" && asked.message === "Keep the old importer?",
+    asked,
+  );
+  check(
+    "catch-up on: an agent with nothing open stays done, a working one stays working",
+    catchUpOn.done.some((card) => card.key === "pane:p-quiet") && catchUpOn.working.some((card) => card.key === "pane:p-busy"),
+  );
+  check(
+    "catch-up off: the same agents read exactly as before",
+    catchUpOff.needsYou.length === 0 &&
+      catchUpOff.done.some((card) => card.key === "pane:p-asked" && card.message === "Changed: the importer.") &&
+      JSON.stringify(catchUpOff) === JSON.stringify(board.buildAgentBoard({ now: NOW, workspaces: WORKSPACES, layoutPanes: [], activity: finishedPanes, runs: [], openQuestions: {} })),
+  );
   const background = board.buildAgentBoard({
     now: NOW,
     workspaces: WORKSPACES,

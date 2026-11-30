@@ -122,7 +122,6 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   }, [held, liveLatest]);
 
   const newer = held ? newerCatchUpCount(shown, latest) + newerCatchUpLiveCount(liveShown, liveLatest) : 0;
-  const unseen = unseenQuestionCount(shown) + liveShown.filter((entry) => entry.kind === "asking").length;
 
   const gotIt = useCallback(() => {
     const seen = seenOf(shown);
@@ -147,9 +146,12 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     const needs: Row[] = [];
     const finished: Row[] = [];
     const running: Row[] = [];
+    // A finished agent whose report asks something is "needs you" on the rail
+    // too; its question already has its own row below.
+    const reported = new Set(shown.filter((pane) => pane.questions.length > 0).map((pane) => `pane:${pane.paneId}`));
     for (const entry of liveShown) {
       const target = targets.get(entry.key);
-      if (!target) continue;
+      if (!target || (entry.kind === "asking" && reported.has(entry.key))) continue;
       const span = formatAgentSpan(now - entry.since);
       if (entry.kind === "asking") {
         needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now` });
@@ -179,6 +181,8 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     // `now` is read when the list changes; the ages do not tick on their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shown, liveShown, targets]);
+
+  const unseen = unseenQuestionCount(shown) + groups.needs.filter((row) => row.key.startsWith("live:")).length;
 
   const open = (target: NavigationTarget) => {
     getAgentBoardSources().navigate?.(target);

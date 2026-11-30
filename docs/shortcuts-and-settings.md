@@ -993,6 +993,12 @@ pointer or the keyboard is in it, what came after waits behind "N newer ·
 show". Claude Code and Codex panes take part. What it holds is kept in
 `catch-up.json` in Codara's folder, so it is still there after a restart.
 
+With the panel on, an agent whose last report still asks you something shows
+as **Needs you** in the Agents tab and on its rail line, with that question,
+instead of Done. It goes back to Done when a later report drops the question.
+Each Got it also leaves a small record of what you saw for the agent's session
+to read (see [The Got it record](./on-your-machine.md#the-got-it-record)).
+
 ### Check first and missed runs
 
 These two settings belong to each automation, not to the Settings dialog: open

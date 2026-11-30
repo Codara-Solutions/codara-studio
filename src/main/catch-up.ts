@@ -14,6 +14,8 @@ import {
   applyCatchUpGotIt,
   applyCatchUpPrompt,
   applyCatchUpReport,
+  catchUpGotItRecord,
+  catchUpRecordName,
   emptyCatchUpPane,
   parseCatchUpReport,
   type CatchUpPane,
@@ -34,8 +36,26 @@ export interface CatchUpStoreDeps {
   subscribe: (listener: (event: TerminalAgentReport) => void) => () => void;
   /** A workspace's panes changed because a turn ended or Got it was pressed. */
   changed: (workspaceId: string) => void;
+  /** The folder that holds one workspace's Got it records (workspace-data/<ws>/catch-up). */
+  recordDir?: (workspaceId: string) => string;
   now?: () => number;
   log?: (line: string) => void;
+}
+
+function writeAtomic(file: string, text: string): void {
+  const temp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(temp, text, "utf8");
+    fs.renameSync(temp, file);
+  } catch (err) {
+    try {
+      fs.rmSync(temp, { force: true });
+    } catch {
+      /* nothing left to clean */
+    }
+    throw err;
+  }
 }
 
 function validPane(value: unknown): value is CatchUpPane {
@@ -97,8 +117,9 @@ export class CatchUpStore {
     this.off = this.deps.subscribe((event) => this.onReport(event));
   }
 
-  /** The panes of one workspace (every pane without one), newest first. */
+  /** The panes of one workspace (every pane without one), newest first; none while off. */
   list(workspaceId?: string): CatchUpPane[] {
+    if (!this.enabled) return [];
     this.load();
     return [...this.panes.values()]
       .filter((pane) => !workspaceId || pane.workspaceId === workspaceId)
@@ -106,13 +127,16 @@ export class CatchUpStore {
   }
 
   gotIt(workspaceId: string, seen: readonly CatchUpSeen[]): CatchUpPane[] {
+    if (!this.enabled) return [];
     this.load();
     const at = this.now();
     let touched = false;
     for (const entry of seen) {
       const pane = this.panes.get(entry.paneId);
       if (!pane || pane.workspaceId !== workspaceId) continue;
-      this.panes.set(pane.paneId, applyCatchUpGotIt(pane, entry, at));
+      const next = applyCatchUpGotIt(pane, entry, at);
+      this.panes.set(pane.paneId, next);
+      this.record(pane, next, at);
       touched = true;
     }
     if (touched) {
@@ -157,6 +181,18 @@ export class CatchUpStore {
     if (before && before.workspaceId !== event.workspaceId) this.deps.changed(before.workspaceId);
   }
 
+  /** The Got it record of the pane's agent session, for the agent to read. */
+  private record(before: CatchUpPane, after: CatchUpPane, at: number): void {
+    const name = catchUpRecordName(after.sessionId);
+    const record = catchUpGotItRecord(before, after, at);
+    if (!this.deps.recordDir || !name || !record) return;
+    try {
+      writeAtomic(path.join(this.deps.recordDir(after.workspaceId), name), `${JSON.stringify(record, null, 2)}\n`);
+    } catch (err) {
+      this.deps.log?.(`could not write the Got it record: ${String(err)}`);
+    }
+  }
+
   private prune(now: number): void {
     for (const [paneId, pane] of this.panes) if (now - pane.updatedAt > MAX_AGE_MS) this.panes.delete(paneId);
     if (this.panes.size <= MAX_PANES) return;
@@ -179,18 +215,10 @@ export class CatchUpStore {
   }
 
   private save(): void {
-    const temp = `${this.deps.file}.${process.pid}.tmp`;
     try {
-      fs.mkdirSync(path.dirname(this.deps.file), { recursive: true });
-      fs.writeFileSync(temp, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }), "utf8");
-      fs.renameSync(temp, this.deps.file);
+      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }));
     } catch (err) {
       this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
-      try {
-        fs.rmSync(temp, { force: true });
-      } catch {
-        /* nothing left to clean */
-      }
     }
   }
 }

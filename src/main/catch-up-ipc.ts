@@ -1,9 +1,10 @@
 // The Catch-up panel's wiring: the store (catch-up.ts) on the terminal
 // notifier's report feed while the setting is on, its two calls, and the
 // "changed" ping, which goes out only when a turn ended or Got it was pressed.
+// Got it also writes the session's record under workspace-data/<ws>/catch-up.
 
 import { join } from "node:path";
-import type { CatchUpPane } from "@shared/catch-up";
+import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { codaraHome } from "./codara-home";
 import { CATCH_UP_FILE, CatchUpStore, parseCatchUpSeen } from "./catch-up";
 import { logMain } from "./file-log";
@@ -11,6 +12,7 @@ import type { IpcHandle } from "./ipc";
 import { activeWindow } from "./notify/deliver";
 import { loadPreferences, onPreferenceChange } from "./preferences-store";
 import { onTerminalAgentReport } from "./terminal-agent-notify";
+import { workspaceDataDir } from "./workspace-data";
 
 let store: CatchUpStore | null = null;
 
@@ -28,6 +30,7 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
       if (!win || win.webContents.isDestroyed()) return;
       win.webContents.send("catch-up:changed", workspaceId);
     },
+    recordDir: (workspaceId) => workspaceDataDir(workspaceId, "catch-up"),
     log: (line) => logMain("catch-up", line),
   });
   const live = store;
@@ -40,6 +43,9 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
   handle("catchUp:list", async (_event, workspaceId: unknown): Promise<CatchUpPane[]> =>
     typeof workspaceId === "string" ? live.list(workspaceId) : [],
   );
+  // Every pane whose last report left a question open, for the Agents tab
+  // and the rail; empty while the setting is off.
+  handle("catchUp:openQuestions", async (): Promise<Record<string, string>> => catchUpOpenQuestions(live.list()));
   handle("catchUp:gotIt", async (_event, input: unknown): Promise<CatchUpPane[]> => {
     const { workspaceId, seen } = (input ?? {}) as { workspaceId?: unknown; seen?: unknown };
     if (typeof workspaceId !== "string") return [];
