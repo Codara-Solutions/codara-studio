@@ -1086,9 +1086,9 @@ function TabBar({
                 onNewPreview();
               }}
             />
-            <PickerSectionLabel label="Workers" />
+            <PickerSectionLabel label="Agents" />
             <PickerItem
-              label="Claude worker"
+              label="Claude agent"
               glyph={<RuntimeGlyph runtime="claude" />}
               accent="claude"
               trailing={<AgentCliMark id="claude" onOpenSettings={() => setPickerOpen(false)} />}
@@ -1098,7 +1098,7 @@ function TabBar({
               }}
             />
             <PickerItem
-              label="Codex worker"
+              label="Codex agent"
               glyph={<RuntimeGlyph runtime="codex" />}
               accent="codex"
               trailing={<AgentCliMark id="codex" onOpenSettings={() => setPickerOpen(false)} />}
@@ -1108,7 +1108,7 @@ function TabBar({
               }}
             />
             <PickerItem
-              label="Grok worker"
+              label="Grok agent"
               glyph={<RuntimeGlyph runtime="grok" />}
               accent="grok"
               trailing={<AgentCliMark id="grok" onOpenSettings={() => setPickerOpen(false)} />}
@@ -1118,7 +1118,7 @@ function TabBar({
               }}
             />
             <PickerItem
-              label="Pi worker"
+              label="Pi agent"
               glyph={<RuntimeGlyph runtime="pi" />}
               accent="pi"
               trailing={<AgentCliMark id="pi" onOpenSettings={() => setPickerOpen(false)} />}
@@ -2340,7 +2340,7 @@ function AntigravityPickerRow({ onLaunch }: { onLaunch: () => void }) {
   return (
     <div data-testid="antigravity-worker-row" data-installed={status === null ? "unknown" : String(status.installed)}>
       <PickerItem
-        label="Antigravity worker"
+        label="Antigravity agent"
         glyph={<RuntimeGlyph runtime="antigravity" />}
         accent="antigravity"
         trailing={

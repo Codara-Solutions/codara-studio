@@ -110,8 +110,8 @@ test("add a machine, confirm its key, see its limits, and start an agent on it f
     const where = page.getByRole("radiogroup", { name: "Where" });
     await expect(where).toBeVisible({ timeout: 10_000 });
     await where.getByRole("radio", { name: MACHINE }).click();
-    await expect(page.getByRole("menuitem", { name: /Claude worker/i })).toContainText(`on ${MACHINE}`);
-    await page.getByRole("menuitem", { name: /Claude worker/i }).click();
+    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toContainText(`on ${MACHINE}`);
+    await page.getByRole("menuitem", { name: /Claude agent/i }).click();
     let paneId = "";
     await expect
       .poll(async () => {
@@ -236,9 +236,9 @@ test("with no SSH machines, Machines on by default changes nothing you would not
     await page.waitForLoadState("domcontentloaded");
     await page.getByRole("tab", { name: /terminals/i }).first().click();
     await page.getByTitle("Add pane…").first().click();
-    await expect(page.getByRole("menuitem", { name: /Claude worker/i })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("radiogroup", { name: "Where" })).toHaveCount(0);
-    await expect(page.getByRole("menuitem", { name: /Claude worker/i })).not.toContainText(/\son\s/);
+    await expect(page.getByRole("menuitem", { name: /Claude agent/i })).not.toContainText(/\son\s/);
     await page.keyboard.press("Escape");
 
     await openMachines(page);

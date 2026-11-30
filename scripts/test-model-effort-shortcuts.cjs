@@ -50,7 +50,7 @@ for (const id of [
 }
 // Their own group, so both keybinding surfaces render them as a section.
 assert.match(commands, /\| "Agent";/);
-assert.match(commands, /"Workers",\s*\n\s*"Agent",\s*\n\];/);
+assert.match(commands, /"Terminal",\s*\n\s*"Agent",\s*\n\];/);
 
 // The chords themselves.
 assert.match(commands, /id: "agent\.cycleModel",[\s\S]*?defaultChords: \[mod\("m"\)\],/);

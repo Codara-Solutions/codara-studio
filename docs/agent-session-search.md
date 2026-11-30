@@ -63,11 +63,11 @@ file manager).
 picker: the list on the left, and on the right the highlighted session's
 agent, model, folder, branch, length and the end of its conversation.
 
-Clicking any worker in a + menu (Claude, Codex, Grok, Pi or Antigravity)
+Clicking any agent in a + menu (Claude, Codex, Grok, Pi or Antigravity)
 opens the same picker, showing that agent's sessions under a **New session**
-row. **Open Pi worker sessions...** and its Claude, Codex and Grok siblings
+row. **Open Pi agent sessions...** and its Claude, Codex and Grok siblings
 are the same picker as commands you can bind. Enter starts a new session;
-press Down to pick an earlier one, and Enter resumes it. The worker starts
+press Down to pick an earlier one, and Enter resumes it. The agent starts
 without the picker when session search is off, when Settings leaves that agent
 out, and on a remote workspace, since the index only holds this computer's
 sessions.
