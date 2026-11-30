@@ -1479,3 +1479,48 @@ was rejected too: the panel follows the workspace in view.
 - Got it writes the session's record to
   `<codara home>/workspace-data/<workspace>/catch-up/<session id>.json`
   (format in docs/on-your-machine.md), so the agent can see what was read.
+
+## Soft depth, edge to edge (2026-11)
+
+**Chosen:** the shapes and depth of "Soft depth" (look C of five, A to E,
+rendered on a real window with made-up projects on 2026-11-30), without its
+empty space, and with today's colours. Rounder corners; folders, lanes,
+settings cards and dialogs as soft surfaces; the focused pane drawn with a
+half-strength outline and no glow. The neutral palette of look B became a
+theme of its own, Graphite (Settings, Appearance, Theme, Dark).
+
+**Why:** soft depth was the favourite, but as drawn it set every area on a
+darker backdrop with gaps, more padding and bigger text, which "adds a lot of
+dead black space". What it did well was show at a glance which things belong
+together. Look A's point, the same colours as today, was liked too, so the
+workspace colours stay the default and the neutral palette is a choice.
+
+**Rejected:** the darker backdrop, the gaps between areas, the 104 and 106
+percent scaling, the extra padding and the bigger text of the soft depth
+draft. A second theme system (a look switch beside the theme) was rejected:
+Graphite is one more entry in the existing theme list.
+
+**Rules:**
+
+- No room is added. The window shows the same number of rail rows and of
+  terminal rows and columns as before at the same size;
+  `tests/e2e/look-soft-depth.spec.ts` measures both and fails on any loss.
+- Groups are told apart by a step in surface or a soft shadow, never by black
+  space or a line. A seam that used to be a line keeps its 1px as a
+  transparent border, so nothing moves.
+- The tokens: `--group-surface` (a rail folder, a lane), `--group-shadow`,
+  `--raise-shadow` (the active tab), `--pane-focus-edge`, `--radius-dialog`
+  (Settings, the session picker), `--st-card-shadow` (settings cards).
+  Reuse them; do not add one-off fills.
+- A group steps away from the ink, never towards it: a softly sunk well on
+  dark palettes, a lighter paper card on light ones. Muted text inside a
+  group then reads clearer than on the bare panel, never fainter. Graphite's
+  rails are near black, so its groups rise one grey step instead, which its
+  muted greys still clear at 4.5:1.
+- A lane's card is a `::before` drawn 4px in from each side behind the row,
+  so the row's text keeps its full width.
+- Graphite sets `--theme-accent` (teal), which wins over the workspace colour
+  for the app's accent. A workspace's own tile and its count keep the
+  workspace's colour, so workspaces stay told apart.
+- No text loses contrast against what it had. The pictures spec in the same
+  file (run with `LOOK_SHOTS`) writes a contrast list per set to compare.
