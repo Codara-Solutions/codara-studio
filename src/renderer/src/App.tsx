@@ -110,6 +110,7 @@ import { mergeSessionStart } from "./components/Terminal/resume-policy";
 import { copyTerminalContext } from "./components/Terminal/terminalActions";
 import DiffStack from "./tabs/DiffStack";
 import { useSharedGitStatus } from "./git/useSharedGitStatus";
+import { useSourceRepo } from "./git/useSourceRepo";
 import { useWorkspaceBranches } from "./git/useWorkspaceBranches";
 import { useWorktreeRailStates } from "./git/useWorktreeRailStates";
 import RemoteAuthPrompt from "./components/remote/RemoteAuthPrompt";
@@ -119,7 +120,7 @@ import CrossWorkspacePrompt from "./components/cross-workspace/CrossWorkspacePro
 import TabActionPrompt from "./components/tab-actions/TabActionPrompt";
 import SshManagerDialog from "./components/remote/SshManagerDialog";
 import HostKeyPrompt from "./components/remote/HostKeyPrompt";
-import { makeRemotePath, type RemoteHostConfig } from "@shared/remote";
+import { isRemotePath, makeRemotePath, type RemoteHostConfig } from "@shared/remote";
 import {
   useTabs,
   isDraftChatTabId,
@@ -313,6 +314,7 @@ let rendererReadySignaled = false;
 // history popover; only the workspace tab strip is forced to this constant so
 // short prompts ("hello") don't surface as truncated "He..." labels.
 const CHAT_TAB_LABEL = "Cora";
+const NO_TABS: readonly Tab[] = [];
 const NO_DETECTED_AGENTS: Readonly<Record<string, true>> = {};
 
 // The label is the same for every chat, so hovering is how parallel chats are
@@ -907,7 +909,26 @@ export default function App() {
   // One shared git status/log poll per active workspace — feeds the Source
   // Control panel, the explorer's changed-file decorations, and the diff
   // tabs from a single source of truth (was GitPanel's private poll).
-  const sharedGit = useSharedGitStatus(activeWorkspace?.cwd ?? null);
+  // In a folder that is not a repository, or with an agent working in another
+  // one, Source Control may show another repository than the workspace's.
+  const paneTabs = tabs.tabsWorkspaceId === activeWorkspace?.id ? tabs.tabs : NO_TABS;
+  const sourceRepo = useSourceRepo(activeWorkspace, paneTabs, tabs.activeId);
+  const gitCwd = sourceRepo.shown ?? activeWorkspace?.cwd ?? null;
+  const sharedGit = useSharedGitStatus(gitCwd);
+  // A repository other than the workspace folder (DESIGN.md, "Parent folders
+  // and agents elsewhere") has no Explorer tree watching it: watch its folder
+  // so a new or changed file there refreshes the panel as the workspace's do.
+  const extraFolderKey = (activeWorkspace?.extraFolders ?? []).join("\0");
+  useEffect(() => {
+    const root = gitCwd;
+    if (!root || !activeWorkspace || root === activeWorkspace.cwd || isRemotePath(root)) return undefined;
+    if (extraFolderKey.split("\0").includes(root)) return undefined;
+    void window.spark.fs.addWatchRoot(root).catch(() => undefined);
+    return () => {
+      void window.spark.fs.removeWatchRoot(root).catch(() => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gitCwd, activeWorkspace?.cwd, extraFolderKey]);
 
   // Branch subtitle for every rail row. The per-row cache is slow on its own,
   // so the shared status (fs-watched, 10s poll) acts as its trigger: whenever
@@ -4713,8 +4734,8 @@ export default function App() {
 
   // Explorer "Open Changes": absolute path → repo-relative (forward slashes),
   // always the working-tree (unstaged) diff — matching VS Code's entry point.
-  const activeCwdRef = useRef<string | null>(activeWorkspace?.cwd ?? null);
-  activeCwdRef.current = activeWorkspace?.cwd ?? null;
+  const activeCwdRef = useRef<string | null>(gitCwd);
+  activeCwdRef.current = gitCwd;
   const pendingReviewWorkspaceRef = useRef<string | null>(null);
   // Chat file links ('spark:open-diff') share one diff tab (useTabs keeps it).
   const handleOpenDiffForPath = useCallback((absolutePath: string, fromChat = false) => {
@@ -4722,8 +4743,15 @@ export default function App() {
     if (!cwd || !absolutePath) return;
     const base = cwd.replace(/[\\/]+$/, "");
     let rel = absolutePath;
-    if (absolutePath.toLowerCase().startsWith(base.toLowerCase())) {
+    const lower = absolutePath.toLowerCase();
+    const baseLower = base.toLowerCase();
+    if (lower.startsWith(`${baseLower}/`) || lower.startsWith(`${baseLower}\\`)) {
       rel = absolutePath.slice(base.length).replace(/^[\\/]+/, "");
+    } else if (/^([\\/]|[A-Za-z]:[\\/])/.test(absolutePath)) {
+      // A file outside the repository Source Control shows (a sibling such as
+      // beta-gateway next to beta, or the workspace repository while a nested
+      // one is shown): no diff of it here.
+      return;
     }
     tabsRef.current.openDiffTab(rel.replace(/\\/g, "/"), false, fromChat ? { fromChat: true } : undefined);
   }, []);
@@ -7305,6 +7333,7 @@ export default function App() {
             onRenameFile={handleRenameFile}
             onRunPlan={handleRunPlan}
             git={sharedGit}
+            sourceRepo={sourceRepo}
             onOpenDiffTab={handleOpenDiffTab}
             onOpenCommitDiffTab={handleOpenCommitDiffTab}
             activeDiffTarget={activeDiffTarget}
@@ -7349,6 +7378,7 @@ export default function App() {
               onDetectedUrl={handleDetectedUrl}
               onSparkOpenFile={openFileByPath}
               gitStatus={sharedGit.status}
+              gitCwd={gitCwd}
               gitVersion={sharedGit.gitVersion}
               onGitChanged={sharedGit.notifyChanged}
               onFileSaved={sharedGit.notifyChanged}
@@ -7459,6 +7489,7 @@ export default function App() {
             onRenameFile={handleRenameFile}
             onRunPlan={handleRunPlan}
             git={sharedGit}
+            sourceRepo={sourceRepo}
             onOpenDiffTab={handleOpenDiffTab}
             onOpenCommitDiffTab={handleOpenCommitDiffTab}
             activeDiffTarget={activeDiffTarget}
@@ -7965,6 +7996,8 @@ interface WorkspaceProps {
   onSparkOpenFile: (path: string) => void;
   // Shared git state for the diff tabs (see useSharedGitStatus in App).
   gitStatus: GitStatus | null;
+  /** The folder that status was read in: the repository Source Control shows. */
+  gitCwd: string | null;
   gitVersion: number;
   onGitChanged: () => void;
   // Editor save (manual or autosave) → immediate git refresh; content-only
@@ -8039,6 +8072,7 @@ const Workspace = React.memo(function Workspace({
   onDetectedUrl,
   onSparkOpenFile,
   gitStatus,
+  gitCwd,
   gitVersion,
   onGitChanged,
   onFileSaved,
@@ -8919,7 +8953,7 @@ const Workspace = React.memo(function Workspace({
           tabs={visibleTabs}
           activeId={effectiveActiveId}
           dockIndex={dockIndex}
-          cwd={workspace?.cwd ?? null}
+          cwd={gitCwd ?? workspace?.cwd ?? null}
           status={gitStatus}
           gitVersion={gitVersion}
           onOpenFile={onSparkOpenFile}

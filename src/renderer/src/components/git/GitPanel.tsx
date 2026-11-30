@@ -29,6 +29,8 @@ import GitHubSection from "./GitHubSection";
 import StashSection from "./StashSection";
 import SourceControlTabs, { tabPanelProps, type SourceControlTab } from "./SourceControlTabs";
 import SourceLanesList from "./lanes/SourceLanesList";
+import SourceRepoLine from "./SourceRepoLine";
+import type { SourceRepo } from "../../git/useSourceRepo";
 import { useSourceLanes, type SourceLanesContext } from "./lanes/useSourceLanes";
 import { CommitHookFix, ConflictFixBanner } from "./fix/GitPanelFixes";
 import { useRailFold } from "../rail/railFolds";
@@ -50,8 +52,10 @@ import {
 const RESTORE_SETTLE_MS = 1_000;
 
 interface Props extends SourceLanesContext {
+  /** The folder every action runs in: the repository shown (`sourceRepo`). */
   cwd: string | null;
   workspace: Workspace | null;
+  sourceRepo?: SourceRepo;
   /** Panel-level collapse, driven by the rail's section layout. */
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -80,6 +84,7 @@ interface Props extends SourceLanesContext {
 export default function GitPanel({
   cwd,
   workspace,
+  sourceRepo,
   collapsed,
   onToggleCollapse,
   headerDrag,
@@ -102,14 +107,26 @@ export default function GitPanel({
   // (useSharedGitStatus) so the explorer decorations and diff tabs read the
   // same snapshot this panel does. Everything below is panel-local UI state.
   const { status, log, loading, gitVersion, refresh, notifyChanged, readError } = git;
-  const lanes = useSourceLanes(
-    { workspaces, branchByWorkspaceId, worktreeByWorkspaceId, worktreeStatesLoaded, externalWorktrees },
-    workspace,
-    { branch: status?.branch ?? null, visible: !collapsed && Boolean(status?.isRepo), version: gitVersion },
-  );
+  // Another repository than the workspace's: its lanes are its own checkout,
+  // or the rail's lanes when it is a workspace of its own.
+  const otherRepo = Boolean(workspace && cwd && cwd !== workspace.cwd);
+  const laneContext = useMemo((): { workspace: Workspace | null; context: SourceLanesContext } => {
+    const full = { workspaces, branchByWorkspaceId, worktreeByWorkspaceId, worktreeStatesLoaded, externalWorktrees };
+    if (!otherRepo || !workspace || !cwd) return { workspace, context: full };
+    const listed = workspaces.find((item) => item.cwd.replace(/[\\/]+$/, "") === cwd.replace(/[\\/]+$/, ""));
+    if (listed) return { workspace: listed, context: full };
+    const own: Workspace = { ...workspace, id: `${workspace.id}::${cwd}`, cwd, copyBranch: undefined };
+    return { workspace: own, context: { workspaces: [own], worktreeStatesLoaded } };
+  }, [otherRepo, workspace, cwd, workspaces, branchByWorkspaceId, worktreeByWorkspaceId, worktreeStatesLoaded, externalWorktrees]);
+  const lanes = useSourceLanes(laneContext.context, laneContext.workspace, {
+    branch: status?.branch ?? null,
+    visible: !collapsed && Boolean(status?.isRepo),
+    version: gitVersion,
+  });
+  const laneKey = laneContext.workspace?.id ?? cwd;
   // The same fold the active lane's row reads (SourceLanesList), so the
   // commit box can leave a folded lane for the top of the list.
-  const ownLaneOpen = useRailFold(`lane-own:${workspace?.id ?? cwd}`, true);
+  const ownLaneOpen = useRailFold(`lane-own:${laneKey}`, true);
   const laneActions = useMemo(
     () => ({
       onOpenWorkspace: onActivateWorkspace,
@@ -117,9 +134,9 @@ export default function GitPanel({
       onCleanUpWorkspace,
       externalWorktrees,
       onChanged: notifyChanged,
-      ...(workspace && !workspace.remote ? { newAgent: { workspaceId: workspace.id, cwd: workspace.cwd } } : {}),
+      ...(workspace && !workspace.remote ? { newAgent: { workspaceId: workspace.id, cwd: cwd ?? workspace.cwd } } : {}),
     }),
-    [onActivateWorkspace, onOpenExternalWorktree, onCleanUpWorkspace, externalWorktrees, notifyChanged, workspace],
+    [onActivateWorkspace, onOpenExternalWorktree, onCleanUpWorkspace, externalWorktrees, notifyChanged, workspace, cwd],
   );
   const [opError, setOpError] = useState<string | null>(null);
   // The last failed commit, so a hook's rejection can go to an agent.
@@ -136,7 +153,9 @@ export default function GitPanel({
   // (the history/inspection agent builds that view).
   const [detailHash, setDetailHash] = useState<string | null>(null);
   // "Split into commits" review dialog.
-  const [splitOpen, setSplitOpen] = useState(false);
+  // The repository the split dialog was opened for: a plan made in one is
+  // never shown, or committed, in another the panel moved to.
+  const [splitFor, setSplitFor] = useState<string | null>(null);
   // Per-file +added/−removed counts (Hermes-style). Re-read whenever the
   // shared status version bumps; a fetch failure just leaves rows without
   // numbers, so errors are swallowed.
@@ -148,6 +167,8 @@ export default function GitPanel({
   // Refs let action guards read live values without going stale.
   const busyRef = useRef<string | null>(busy);
   busyRef.current = busy;
+  const cwdRef = useRef<string | null>(cwd);
+  cwdRef.current = cwd;
   const statusRef = useRef<GitStatus | null>(status);
   statusRef.current = status;
   // The panel body's scroll position, parked while the detail pane is open.
@@ -170,6 +191,7 @@ export default function GitPanel({
     setDiffStats(null);
     setSections({ staged: false, changes: false, history: false });
     changesScrollRef.current = null;
+    setSplitFor(null);
   }, [cwd]);
 
   const changeTab = useCallback(
@@ -215,11 +237,14 @@ export default function GitPanel({
       if (busyRef.current) return;
       setBusy(id);
       setOpError(null);
+      // An action ends in the repository it started in: its error is not
+      // shown in another one the panel moved to meanwhile.
+      const startedIn = cwdRef.current;
       try {
         const result = await fn();
-        if (!result.ok) setOpError(result.error);
+        if (!result.ok && cwdRef.current === startedIn) setOpError(result.error);
       } catch (err) {
-        setOpError((err as Error).message);
+        if (cwdRef.current === startedIn) setOpError((err as Error).message);
       } finally {
         setBusy(null);
         notifyChanged();
@@ -578,8 +603,9 @@ export default function GitPanel({
         stagedCount={stagedCount}
         busy={busy}
         branch={status.branch}
+        repoName={otherRepo && cwd ? cwd.replace(/[\\/]+$/, "").split(/[\\/]/).pop() : undefined}
         detached={status.detached}
-        onSplit={() => setSplitOpen(true)}
+        onSplit={() => setSplitFor(cwd)}
         canSplit={status.staged.length + status.unstaged.length >= 2 && !status.hasConflicts}
       />
     ) : null;
@@ -629,6 +655,14 @@ export default function GitPanel({
           </>
         }
       />
+
+      {!collapsed && sourceRepo ? (
+        <SourceRepoLine
+          repo={sourceRepo}
+          workspaceCwd={workspace?.cwd ?? null}
+          branch={status?.isRepo ? (status.branch ?? null) : null}
+        />
+      ) : null}
 
       {showTabs && cwd && status ? (
         <>
@@ -715,7 +749,7 @@ export default function GitPanel({
                 {status === null ? (
                   <PanelMessage text="" />
                 ) : !status.isRepo ? (
-                  <NonRepoState busy={disabled} onInit={handleInit} />
+                  <NonRepoState busy={disabled} onInit={handleInit} repoCount={sourceRepo?.choices.length ?? 0} />
                 ) : (
                   <>
                   {/* The box always commits the active checkout. Its place is
@@ -724,7 +758,7 @@ export default function GitPanel({
                   {commitInLane ? null : commitBox}
                   <SourceLanesList
                     lanes={lanes}
-                    projectKey={workspace?.id ?? cwd}
+                    projectKey={laneKey ?? cwd}
                     actions={laneActions}
                     ownDetail={
                       <>
@@ -869,10 +903,11 @@ export default function GitPanel({
           )}
         </div>
       )}
-      {splitOpen && cwd ? (
+      {splitFor && splitFor === cwd ? (
         <SplitCommitsDialog
-          cwd={cwd}
-          onClose={() => setSplitOpen(false)}
+          key={splitFor}
+          cwd={splitFor}
+          onClose={() => setSplitFor(null)}
           onDone={() => {
             // New commits exist and the working tree shrank — refresh both
             // the change lists and the history graph.
@@ -915,9 +950,11 @@ function CleanState(): React.ReactElement {
 function NonRepoState({
   busy,
   onInit,
+  repoCount,
 }: {
   busy: boolean;
   onInit: () => void;
+  repoCount: number;
 }): React.ReactElement {
   const [hover, setHover] = useState(false);
   return (
@@ -927,7 +964,9 @@ function NonRepoState({
         Not a Git repository
       </div>
       <div style={{ fontSize: 11, color: "var(--muted)", marginBottom: 6, lineHeight: 1.5 }}>
-        This workspace is not version controlled yet.
+        {repoCount > 0
+          ? `This folder holds ${repoCount === 1 ? "a repository" : `${repoCount} repositories`}. Pick one above to show it.`
+          : "This workspace is not version controlled yet."}
       </div>
       <button
         type="button"

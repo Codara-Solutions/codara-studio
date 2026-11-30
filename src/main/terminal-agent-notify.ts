@@ -2908,16 +2908,8 @@ function workCwds(w: PaneWatcher): string[] {
   if (w.hookCwd) cwds.add(w.hookCwd);
   const record = latestSessionStart(w.paneId);
   if (record?.cwd && record.runtime === w.runtime && record.sessionId && record.sessionId === w.scheduledSession) cwds.add(record.cwd);
-  try {
-    const pid = process.platform === "linux" ? pty.sessionPid(w.paneId) : null;
-    if (pid) {
-      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-      const foreground = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
-      cwds.add(fs.readlinkSync(`/proc/${Number.isSafeInteger(foreground) && foreground > 0 ? foreground : pid}/cwd`));
-    }
-  } catch {
-    // A process that exited: the other folders.
-  }
+  const foreground = foregroundCwd(w.paneId);
+  if (foreground) cwds.add(foreground);
   try {
     const start = pty.sessionCwd(w.paneId);
     if (start) cwds.add(start);
@@ -2927,6 +2919,31 @@ function workCwds(w: PaneWatcher): string[] {
   const resolved = new Set<string>();
   for (const cwd of cwds) addClockCwd(resolved, cwd);
   return [...resolved];
+}
+
+// The folder of the terminal's foreground process (Linux), else null.
+function foregroundCwd(paneId: string): string | null {
+  try {
+    const pid = process.platform === "linux" ? pty.sessionPid(paneId) : null;
+    if (!pid) return null;
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const foreground = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
+    return fs.readlinkSync(`/proc/${Number.isSafeInteger(foreground) && foreground > 0 ? foreground : pid}/cwd`);
+  } catch {
+    // A process that exited.
+    return null;
+  }
+}
+
+/**
+ * Where a pane works now, for Source Control: the folder its Claude agent's
+ * last hook reported (its Bash tool may have moved), else the terminal's
+ * foreground process's folder (Linux), else null for the caller's own record.
+ */
+export function paneWorkCwd(paneId: string): string | null {
+  const w = watchers.get(paneId);
+  if (w && !w.excluded && w.hookCwd) return w.hookCwd;
+  return foregroundCwd(paneId);
 }
 
 // A folder as spelled and as resolved through links: the clean-up compares
