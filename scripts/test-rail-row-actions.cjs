@@ -110,13 +110,18 @@ const handlers = Object.fromEntries([
   "onOpenFileEntry", "onDeleteFile", "onRenameFile", "onRunPlan", "onOpenDiffTab", "onOpenCommitDiffTab", "onOpenDiffForPath",
   "onAddExternalFolder", "onRemoveExternalFolder", "onOpenExternalWorktree",
 ].map((name) => [name, noop]));
-createRoot(document.getElementById("root")).render(
-  <ThemeContext.Provider value={theme}>
-    <div style={{ height: 600, display: "flex" }}>
-      <WorkspaceRail {...props} {...handlers} />
-    </div>
-  </ThemeContext.Provider>,
-);
+function Harness() {
+  const [editingId, setEditingId] = React.useState(null);
+  window.setEditingId = setEditingId;
+  return (
+    <ThemeContext.Provider value={theme}>
+      <div style={{ height: 600, display: "flex" }}>
+        <WorkspaceRail {...props} {...handlers} editingId={editingId} />
+      </div>
+    </ThemeContext.Provider>
+  );
+}
+createRoot(document.getElementById("root")).render(<Harness />);
 `;
 
 const ROWS = {
@@ -261,6 +266,26 @@ async function main() {
     assert.deepEqual(await shownRows(page), ["group:g-clients"], 'the folder\'s open menu lost its "…"');
     await page.keyboard.press("Escape");
     await page.getByRole("menu", { name: "Folder actions" }).waitFor({ state: "detached", timeout: 5_000 });
+
+    // The status and icon pickers hang off the "…" outside the row: open, it stays.
+    for (const [item, dialog] of [["Set status…", "Status of Widgets"], ["Change icon…", "Change workspace icon"]]) {
+      await page.click(ROWS.workspace.row, { button: "right", position: { x: 30, y: 8 } });
+      await page.getByText(item).click();
+      await page.getByRole("dialog", { name: dialog }).waitFor({ timeout: 5_000 });
+      await page.hover(`[role="dialog"][aria-label="${dialog}"]`);
+      assert.deepEqual(await shownRows(page), ["ws-widgets"], `the "…" hides while "${dialog}" is open`);
+      await page.mouse.click(600, 580);
+      await page.getByRole("dialog", { name: dialog }).waitFor({ state: "detached", timeout: 5_000 });
+      await page.evaluate(() => document.activeElement?.blur());
+    }
+
+    // Renaming: the button is the Done check, shown with the pointer away.
+    await page.evaluate(() => window.setEditingId("ws-api"));
+    await page.waitForSelector('[data-workspace-id="ws-api"] .spark-rail-row-more[title="Done"]');
+    await page.evaluate(() => document.activeElement?.blur());
+    await rest(page);
+    assert.deepEqual(await shownRows(page), ["ws-api"], "the rename's Done check is hidden");
+    await page.evaluate(() => window.setEditingId(null));
 
     // The fade is at most 100 ms, and none with reduced motion.
     const fade = (await readButtons(page))[0].transition;

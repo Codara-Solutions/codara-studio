@@ -2852,8 +2852,10 @@ function WorkspaceRow({
             className="spark-rail-row-more"
             aria-haspopup={editing ? undefined : "menu"}
             aria-expanded={editing ? undefined : menuOpen}
-            // While renaming this is the "Done" check, not a row action.
-            data-pinned={editing ? "true" : undefined}
+            // While renaming this is the "Done" check, not a row action. The
+            // icon and status pickers hang off it outside the row, so they
+            // keep it shown as an open menu does.
+            data-pinned={editing || iconPickerOpen || statusPickerOpen ? "true" : undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (editing) {
