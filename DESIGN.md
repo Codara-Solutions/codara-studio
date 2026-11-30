@@ -1331,10 +1331,19 @@ was rejected too: the panel follows the workspace in view.
   bulleted items, other words for the same blocks (Summary, Open questions, In
   progress), and single `Still waiting:` lines. A message with no such block
   gives its first sentence as finished, and a closing question as an ask.
-- It changes only when an agent turn ends (each lead Stop, wake-ups after
-  background work included), never during a turn, and never while the pointer
-  or the keyboard is in it. What arrived meanwhile waits behind "N newer ·
-  show". The ages are drawn with the list and do not tick.
+- The reports change only when an agent turn ends (each lead Stop, wake-ups
+  after background work included), never during a turn, and never while the
+  pointer or the keyboard is in it. What arrived meanwhile waits behind "N
+  newer · show". The ages are drawn with the list and do not tick.
+- While a turn runs, each working agent has one live line under Running: its
+  own rail note (`codara_workspace_status`), else the task it was given, with
+  how long it has worked; a prompt it raises mid-turn (a question, a
+  permission) shows under Needs you. Both come from the rail's agent state,
+  never from the screen or a model. One agent's live line changes at most once
+  a minute (`throttleCatchUpLive`), and holds with the rest while the panel is
+  held. A question written in the agent's text mid-turn does not show: Claude's
+  hooks carry only the end-of-turn message, so it would need the session
+  transcript read as it grows.
 - A question asked again is one row, "asked 3 times since 2h ago". A report
   whose Need from you list drops a question closes it; a wake-up that says
   nothing about questions keeps them; a prompt the user submits in that pane
