@@ -260,6 +260,10 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
       await expect(lane(page, "main")).toContainText("this checkout");
       await expect(lane(page, "feat/idle")).toContainText("+3", { timeout: 20_000 });
       await expect(lane(page, "feat/idle")).toContainText("no PR");
+      // A lane's size stays over the copy holding its place, also beside a PR mark.
+      const size = lane(page, "feat/failing").getByTestId("source-lane-size");
+      const [shown, held] = await Promise.all([size.boundingBox(), lane(page, "feat/failing").locator(".lane-size-spacer").boundingBox()]);
+      expect({ x: Math.round(shown!.x), y: Math.round(shown!.y) }).toEqual({ x: Math.round(held!.x), y: Math.round(held!.y) });
     });
 
     await test.step("today's detail lives in the active lane, merged lanes in their fold", async () => {

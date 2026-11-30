@@ -16,9 +16,10 @@ function n(value: number): string {
 }
 
 function Counts({ count }: { count: LineCount }): React.ReactElement {
+  const none = count.additions === 0 && count.deletions === 0;
   return (
     <>
-      <span className="lane-size-add">+{n(count.additions)}</span>
+      <span className={none ? "lane-size-none" : "lane-size-add"}>+{n(count.additions)}</span>
       {count.deletions > 0 && <span className="lane-size-del">−{n(count.deletions)}</span>}
     </>
   );
@@ -40,7 +41,7 @@ function spoken(label: string, count: LineCount): string {
   return `${label} ${n(count.additions)} added${count.deletions > 0 ? `, ${n(count.deletions)} removed` : ""}`;
 }
 
-/** What the row shows: the code's lines and the mark. Also drawn hidden inside the row to hold its place. */
+/** What the row shows: the code's lines and the mark. A branch with no code reads as a dim +0. */
 export function LaneSizeFace({ changes }: { changes: LaneChanges }): React.ReactElement {
   return (
     <>
@@ -71,21 +72,25 @@ export default function LaneSize({ changes }: { changes: LaneChanges }): React.R
     const at = anchor.current?.getBoundingClientRect();
     const size = box.current?.getBoundingClientRect();
     if (!at || !size) return;
-    // Under the number, right edges lined up; above it when the window ends first.
+    // The box must stay inside the window: it flips above the number near the bottom.
     const below = at.bottom + GAP;
     const top = below + size.height > window.innerHeight - EDGE ? Math.max(EDGE, at.top - GAP - size.height) : below;
     const left = Math.min(Math.max(EDGE, at.right - size.width), window.innerWidth - EDGE - size.width);
     setPlace({ top, left });
   }, [open]);
 
-  // The box is placed once; a scroll would leave it behind, so it closes.
+  // The box is placed once; a scroll that moves the number would leave it
+  // behind, so that one closes it. Scrolls elsewhere (a terminal, a chat) do not.
   useEffect(() => {
     if (!open) return;
     const close = () => setOpen(false);
-    window.addEventListener("scroll", close, true);
+    const scrolled = (event: Event) => {
+      if (event.target instanceof Node && anchor.current && event.target.contains(anchor.current)) close();
+    };
+    window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", close);
     return () => {
-      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("scroll", scrolled, true);
       window.removeEventListener("resize", close);
     };
   }, [open]);
@@ -97,10 +102,12 @@ export default function LaneSize({ changes }: { changes: LaneChanges }): React.R
         type="button"
         className="lane-stat lane-size"
         data-testid="source-lane-size"
-        aria-label={`${spoken("Code", changes.size.code)}. ${spoken("Total", total)}`}
+        aria-label={[...rows.map((row) => spoken(row.label, row.count)), spoken("Total", total)].join(". ")}
         aria-describedby={open ? id : undefined}
         onMouseEnter={() => setOpen(true)}
-        onMouseLeave={() => setOpen(false)}
+        onMouseLeave={() => {
+          if (document.activeElement !== anchor.current) setOpen(false);
+        }}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onClick={() => setOpen(true)}

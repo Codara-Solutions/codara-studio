@@ -135,6 +135,14 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
       await expect(size).toBeFocused();
       await expect(box).toBeVisible();
       await expect(box.locator(".lane-size-row").first()).toHaveText("Code+10");
+      // Something else scrolling, such as a terminal, leaves it open.
+      await page.evaluate(() => {
+        const other = document.createElement("div");
+        document.body.appendChild(other);
+        other.dispatchEvent(new Event("scroll"));
+        other.remove();
+      });
+      await expect(box).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(box).toHaveCount(0);
       await expect(lane.getByTestId("source-lane-file")).toHaveCount(0);

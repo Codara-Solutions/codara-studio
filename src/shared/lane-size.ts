@@ -26,7 +26,9 @@ const TEST_DIRS = new Set([
   "__snapshots__",
   "testdata",
 ]);
-const GENERATED_DIRS = new Set(["dist", "build", "__generated__"]);
+// Not "build": a committed build/ folder is usually hand-written packaging (installer
+// scripts, entitlements), and real build output is ignored, so it never reaches a diff.
+const GENERATED_DIRS = new Set(["dist", "__generated__"]);
 const DOC_DIRS = new Set(["docs", "doc", "documentation"]);
 const LOCKFILES = new Set([
   "package-lock.json",
@@ -39,6 +41,8 @@ const LOCK_NAME = /\.(lock|lockb)$/;
 const GENERATED_NAME = /\.min\.(js|mjs|cjs|css)$|\.(js|css)\.map$|\.generated\.[a-z0-9]+$|\.pb\.go$|_pb2\.py$/;
 const DOC_NAME = /\.(md|mdx|markdown|rst|adoc)$/;
 const BARE_DOC_NAME = /^(readme|changelog|license|licence|notice|authors|contributing)$/;
+// A docs folder can hold a site's own code (app/docs/page.tsx): that stays code.
+const CODE_NAME = /\.(c|cc|cjs|cpp|cs|css|go|h|hpp|java|js|jsx|kt|mjs|php|py|rb|rs|sass|scss|sh|svelte|swift|ts|tsx|vue)$/;
 // foo.test.ts, foo_test.go, foo-spec.js, test_foo.py, test-foo.cjs, conftest.py, x.snap
 const TEST_NAME = /(^|[._-])(test|tests|spec|specs)\.[a-z0-9]+$|^tests?[_-]|^conftest\.py$|\.snap$/;
 // FooTest.java, FooTests.cs, FooSpec.scala: case decides, so it reads the original name.
@@ -46,9 +50,10 @@ const CLASS_TEST_NAME = /[a-z0-9](Test|Tests|Spec)\.(java|kt|kts|cs|swift|scala|
 
 /**
  * First match wins: a test folder, then generated output, then markdown, then a
- * test file name, then a docs folder; anything else is code. A test folder wins
- * over generated so a lockfile kept as a fixture counts as a test, and markdown
- * wins over a test name so "test-plan.md" is a document.
+ * test file name, then a file in a docs folder that is not code; anything else
+ * is code. A test folder wins over generated so a lockfile kept as a fixture
+ * counts as a test, and markdown wins over a test name so "test-plan.md" is a
+ * document.
  */
 export function laneFileKind(path: string): LaneFileKind {
   const parts = path.replace(/\\/g, "/").split("/").filter(Boolean);
@@ -61,7 +66,7 @@ export function laneFileKind(path: string): LaneFileKind {
   }
   if (DOC_NAME.test(name)) return "docs";
   if (TEST_NAME.test(name) || CLASS_TEST_NAME.test(original)) return "tests";
-  if (BARE_DOC_NAME.test(name) || dirs.some((dir) => DOC_DIRS.has(dir))) return "docs";
+  if (BARE_DOC_NAME.test(name) || (dirs.some((dir) => DOC_DIRS.has(dir)) && !CODE_NAME.test(name))) return "docs";
   return "code";
 }
 

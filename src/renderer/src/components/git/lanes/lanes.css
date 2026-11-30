@@ -58,6 +58,11 @@
   line-height: 14px;
 }
 
+/* Fixed, so a pull request mark cannot move line 2 away from the size laid over it. */
+.lane-row > .lane-line:first-child {
+  height: 15px;
+}
+
 .lane-line-2 {
   padding-left: 15px;
 }
@@ -111,6 +116,8 @@
 
 .lane-size-spacer {
   visibility: hidden;
+  align-self: stretch;
+  align-items: center;
 }
 
 .lane-size {
@@ -140,6 +147,10 @@
 
 .lane-size-add {
   color: var(--ok);
+}
+
+.lane-size-none {
+  color: var(--muted);
 }
 
 .lane-size-del {

@@ -499,10 +499,14 @@ request size, split on hover, as seen in a public video (ideas only, no code).
 - A file's kind comes from its path alone, in `lane-size.ts`, first match wins: a
   test folder (`test`, `tests`, `__tests__`, `spec`, `e2e`, `fixtures`,
   `__snapshots__`, `testdata` and the like), then generated (lockfiles, `dist/`,
-  `build/`, `__generated__/`, minified files, source maps, `*.generated.*`), then
-  markdown, then a test file name (`*.test.*`, `*_test.*`, `test_*`, `test-*`,
-  `FooTest.java`, `*.snap`), then a docs folder; everything else is code. No file is
-  read and no model is asked.
+  `__generated__/`, minified files, source maps, `*.generated.*`), then markdown,
+  then a test file name (`*.test.*`, `*_test.*`, `test_*`, `test-*`,
+  `FooTest.java`, `*.snap`), then a file in a docs folder that is not code;
+  everything else is code. No file is read and no model is asked.
+- `build/` is not generated: a committed one is usually hand-written packaging
+  (this repository's installer script and entitlements), and real build output is
+  ignored, so it never reaches a diff.
+- A branch with no code shows a dim `+0` and the mark, so the box says what it did.
 - The split is taken from the numstat the lane already runs, over every file (not
   only the 200 the lane sends), so Code, Tests and Docs and generated always add up
   to Total. A binary file counts zero, as it does in the total.
