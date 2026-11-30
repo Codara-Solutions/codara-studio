@@ -134,7 +134,7 @@
 .catch-up__what {
   display: -webkit-box;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   overflow: hidden;
   font-size: 12.5px;
   line-height: 16px;
@@ -153,6 +153,147 @@
   line-height: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.catch-up__badge.is-seen {
+  background: color-mix(in oklab, var(--muted) 20%, transparent);
+  color: var(--ink-dim);
+}
+
+.catch-up__more {
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+  color: var(--ink-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+/* An open row: its headline in full, in the normal ink, then the rest as
+   lists and short paragraphs. The scroll above holds a tall one, so the
+   section keeps the height it was dragged to. */
+.catch-up__group .catch-up__row.is-open .catch-up__what {
+  display: block;
+  overflow: visible;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.catch-up__row.is-open > .catch-up__open {
+  background: var(--hover);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.catch-up__detail {
+  margin: 0 0 6px;
+  padding: 2px 10px 10px 26px;
+  border-radius: 0 0 var(--radius-control, 7px) var(--radius-control, 7px);
+  background: var(--hover);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.catch-up__body-text > * + * {
+  margin-top: 6px;
+}
+
+.catch-up__para,
+.catch-up__head-links {
+  margin: 0;
+}
+
+.catch-up__head-links + .catch-up__body-text {
+  margin-top: 6px;
+}
+
+.catch-up__list {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.catch-up__list li + li {
+  margin-top: 5px;
+}
+
+.catch-up__list li::marker {
+  color: var(--muted);
+}
+
+.catch-up__list.is-ordered li::marker {
+  font-variant-numeric: tabular-nums;
+}
+
+.catch-up__list .catch-up__list {
+  margin-top: 4px;
+}
+
+.catch-up__detail code,
+.catch-up__code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.catch-up__detail code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: color-mix(in oklab, var(--ink) 8%, transparent);
+}
+
+.catch-up__code {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--ink-dim);
+}
+
+.catch-up__link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--accent) 45%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.catch-up__link:focus-visible {
+  outline: none;
+  border-radius: 3px;
+  box-shadow: var(--focus-ring);
+}
+
+.catch-up__label {
+  margin: 10px 0 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.catch-up__where {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+/* Space above the where line only when the row has more to show above it. */
+.catch-up__detail > * + .catch-up__where {
+  margin-top: 10px;
+}
+
+.catch-up__actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.catch-up__go {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
 }
 
 .catch-up__foot {

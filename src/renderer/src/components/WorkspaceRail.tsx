@@ -1327,7 +1327,7 @@ function WorkspaceRail(props: RailProps) {
           <React.Suspense
             fallback={<SectionHeader label="Catch-up" collapsed collapsible={false} onToggleCollapse={() => undefined} {...header.headerDrag} />}
           >
-            <CatchUpPanel key={ws.id} workspaceId={ws.id} {...header} onEmptyChange={setCatchUpEmpty} />
+            <CatchUpPanel key={ws.id} workspaceId={ws.id} workspaceName={ws.name} {...header} onEmptyChange={setCatchUpEmpty} />
           </React.Suspense>
         );
       }

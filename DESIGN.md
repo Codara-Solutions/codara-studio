@@ -1548,7 +1548,15 @@ was rejected too: the panel follows the workspace in view.
   times since 2h ago". A message the user sends to that session clears its
   asks at once, as does a session he ends (or an agent that hands the pane back
   to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
-- One report is one Finished row, its first result as the headline.
+  The count is the open asks.
+- One report is one Finished row: its first result (cut to two lines) with
+  "+N" for the rest.
+- A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
+  at a time, not saved: the text in full with its lists, bold, code and links
+  (through the terminal's link menu and routing), the Verified lines under a
+  label, where it came from, and Go to session. Nothing answers for the user.
+- No tooltip carries a row's content: what a row says is on the row or in it
+  once open.
 - Got it marks what is on screen as read: Finished items go, questions stay,
   shown as seen, with a grey dot instead of yellow. Nothing that arrived after
   the screen was drawn is marked.

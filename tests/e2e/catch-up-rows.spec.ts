@@ -1,0 +1,379 @@
+import { test, expect, type Page } from "@playwright/test";
+import { _electron as electron, type ElectronApplication } from "playwright";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+
+// Catch-up rows against the real app and a stand-in Claude Code that reports
+// its turns through hook files, as codara-hook.py does. Every text is
+// invented. A row opens in place on a press (click, Enter, Space) and never
+// shows its text in a tooltip; an open row is lists, not a paragraph, and its
+// link goes through the app's link routing. One report is one Finished row.
+// A newer report replaces the session's older asks, a message sent to the
+// session clears them and lowers the count, and a running agent's row never
+// reads as the prompt it was sent.
+//
+// CATCH_UP_SHOTS=<dir> saves the pictures (2x, and a 4x close-up of an open
+// row), CATCH_UP_THEME=<theme id> picks the theme, CATCH_UP_NARROW=1 the
+// side panels' smallest width.
+
+const SHOTS = process.env.CATCH_UP_SHOTS;
+const THEME = process.env.CATCH_UP_THEME;
+const NARROW = process.env.CATCH_UP_NARROW === "1";
+const SET = `${THEME ?? "default"}${NARROW ? "-narrow" : ""}`;
+
+const FIRST_REPORT = [
+  "**Changed**",
+  "- The seed list sorts by **sowing week**",
+  "- Frost dates read `frost.csv`",
+  "- Each bed shows its last watering",
+  "- The planner page has a print view",
+  "",
+  "**Verified**",
+  "- 12 planner tests pass",
+  "- Checked by hand on a fresh garden",
+  "",
+  "**Need from you**",
+  "1. Approve the move of the seed archive?",
+  "   1. Stop the nightly sync",
+  "   2. Copy `archive/2025` to the new disk",
+  "   3. Read https://example.com/runbook first",
+].join("\n");
+
+const WAKE_REPORT = [
+  "**Changed**",
+  "- The nightly sync is paused, see https://example.com/sync",
+  "- The old disk is read-only",
+  "",
+  "**Need from you**",
+  "1. Which disk gets the archive, A or B?",
+].join("\n");
+const SLOW_PROMPT = "slow: water beds 1 to 4 and tell me when";
+
+// The first turn sends FIRST_REPORT; a file named "wake" next to the hooks
+// folder plays a background task reporting back (no prompt from the user)
+// that ends on WAKE_REPORT; "slow" keeps a turn working for a while.
+const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
+const fs = require("fs");
+const path = require("path");
+const HOOKS = __HOOKS__;
+const REPORTS = __REPORTS__;
+const hook = (hookName, payload) => {
+  const file = path.join(HOOKS, require("crypto").randomUUID() + ".json");
+  const body = JSON.stringify({ hookName, timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID || "", payload: { session_id: "fake-session", ...payload } });
+  fs.mkdirSync(HOOKS, { recursive: true });
+  fs.writeFileSync(file + ".tmp", body);
+  fs.renameSync(file + ".tmp", file);
+};
+const out = (text) => process.stdout.write(text);
+const status = (fields) => out("\x1b]7501;app=claude:" + fields + "\x07");
+const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
+const stop = (message) => {
+  status("state=done:msg=" + b64(message));
+  hook("Stop", { last_assistant_message: message });
+};
+const brief = process.argv[process.argv.length - 1];
+out("Claude Code v2.1.300\r\n> ");
+status("state=idle");
+process.stdin.setRawMode(true);
+process.stdin.resume();
+function turn(text) {
+  hook("UserPromptSubmit", { prompt: text });
+  status("state=working");
+  setTimeout(() => stop(text === brief ? REPORTS.first : "Watered beds 1 to 4."), /slow/.test(text) ? 9000 : 600);
+}
+setTimeout(() => turn(brief), 400);
+const wake = path.join(path.dirname(HOOKS), "wake");
+const timer = setInterval(() => {
+  if (!fs.existsSync(wake)) return;
+  fs.rmSync(wake);
+  hook("UserPromptSubmit", { prompt: "<task-notification>sync paused</task-notification>" });
+  status("state=working");
+  setTimeout(() => stop(REPORTS.wake), 500);
+}, 200);
+let line = "";
+process.stdin.on("data", (data) => {
+  const text = data.toString();
+  if (text.includes("\x03")) process.exit(0);
+  line += text.replace(/\x1b\[20[01]~/g, "");
+  if (line.includes("\r")) {
+    const sent = line.replace(/[\x00-\x1f\x7f]/g, "");
+    line = "";
+    turn(sent);
+  }
+});
+setTimeout(() => { clearInterval(timer); process.exit(0); }, 170000);
+`;
+
+async function setup() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "codara-catch-up-rows-")));
+  const home = join(root, "home");
+  const userHome = join(root, "user-home");
+  const garden = join(root, "garden");
+  const bin = join(root, "bin");
+  await Promise.all([home, userHome, garden, bin].map((dir) => mkdir(dir)));
+  await writeFile(join(garden, "README.md"), "# Garden\n");
+  await writeFile(
+    join(bin, "claude"),
+    FAKE_CLAUDE.replace("__HOOKS__", JSON.stringify(join(home, "hooks"))).replace(
+      "__REPORTS__",
+      JSON.stringify({ first: FIRST_REPORT, wake: WAKE_REPORT }),
+    ),
+  );
+  await chmod(join(bin, "claude"), 0o755);
+  const shell = join(bin, "bash");
+  await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
+  await chmod(shell, 0o755);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !/^(SPARK|CODARA)_/.test(key)) env[key] = value;
+  }
+  for (const key of ["SPARK_E2E_BACKGROUND", "CODARA_CHROME_LINK", "CODARA_DISABLE_KEYCHAIN"]) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  Object.assign(env, {
+    PATH: `${bin}:${process.env.PATH}`,
+    HOME: userHome,
+    USERPROFILE: userHome,
+    SHELL: shell,
+    CLAUDE_CONFIG_DIR: join(userHome, ".claude"),
+    CODARA_HOME_DIR: home,
+    SPARK_HOME_DIR: home,
+    SPARK_USER_DATA_DIR: home,
+    SPARK_SKIP_LEGACY_MIGRATION: "1",
+    SPARK_ALLOW_MULTI: "1",
+  });
+  await writeFile(
+    join(home, "spark-state.json"),
+    JSON.stringify({ activeWorkspaceId: "ws-garden", workspaces: [{ id: "ws-garden", name: "Garden", cwd: garden, color: "#7FB069", workers: [] }] }),
+  );
+  if (THEME) await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: THEME }));
+  return { root, home, garden, env };
+}
+
+async function launch(env: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await electron.launch({ args: [".", ...(SHOTS ? ["--force-device-scale-factor=2"] : [])], env });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.waitForLoadState("domcontentloaded");
+  await expect(page.locator('[data-workspace-id="ws-garden"]')).toBeVisible({ timeout: 30_000 });
+  // Pictures: the section grown so an open row shows whole, and at the
+  // narrow set the side panels' smallest width.
+  if (NARROW || SHOTS) {
+    await page.evaluate((narrow) => {
+      const saved = JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}");
+      const widths = narrow ? { leftWidth: 196, rightWidth: 300 } : {};
+      localStorage.setItem("spark.panels:v1", JSON.stringify({ ...saved, ...widths, catchUpHeight: 520 }));
+    }, NARROW);
+    await page.reload();
+    await expect(page.locator('[data-workspace-id="ws-garden"]')).toBeVisible({ timeout: 30_000 });
+  }
+  return { app, page };
+}
+
+// The pointer and the keyboard leave the panel, so it takes what came in.
+async function letGo(page: Page): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(700, 450);
+}
+
+async function shots(page: Page, name: string, open?: string): Promise<void> {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  if (open) await page.locator(".catch-up__row.is-open").scrollIntoViewIfNeeded();
+  await page.mouse.move(700, 6);
+  await page.waitForTimeout(350);
+  const cdp = await page.context().newCDPSession(page);
+  const capture = async (file: string, clip: { x: number; y: number; width: number; height: number }, scale: number) => {
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale } });
+    await writeFile(join(SHOTS, `${SET}-${name}-${file}.png`), Buffer.from(data, "base64"));
+  };
+  // The window runs at a device scale of 2: a clip at scale 1 is 2x, at 2 is 4x.
+  const panel = (await page.locator('[data-panel-section="catchUp"]').boundingBox())!;
+  await capture("2x", panel, 1);
+  if (open) {
+    const row = (await page.locator(".catch-up__row.is-open").boundingBox())!;
+    const list = (await page.locator(".catch-up__scroll").boundingBox())!;
+    const top = Math.max(row.y - 4, list.y);
+    const bottom = Math.min(row.y + row.height + 4, list.y + list.height);
+    await capture("4x", { x: panel.x, y: top, width: panel.width, height: bottom - top }, 2);
+  }
+  await cdp.detach();
+}
+
+test("rows open on a press, one row per report, asks that keep themselves current", async () => {
+  test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");
+  test.setTimeout(240_000);
+  const { root, home, garden, env } = await setup();
+  const request = async (method: string, params: Record<string, unknown> = {}) => {
+    const response = (await rpcRaw({ home }, method, params, { timeoutMs: 60_000 })) as { result?: any; error?: { message: string } };
+    if (response.error) throw new Error(response.error.message);
+    return response.result;
+  };
+  const { app, page } = await launch(env);
+  try {
+    // The app's handler for a plain link open, replaced once the window is up.
+    await app.evaluate(({ ipcMain }) => {
+      const opened: string[] = [];
+      (globalThis as { __catchUpOpened?: string[] }).__catchUpOpened = opened;
+      ipcMain.removeHandler("app:openLink");
+      ipcMain.handle("app:openLink", (_event, url: string) => {
+        opened.push(url);
+      });
+    });
+    const opened = () => app.evaluate(() => (globalThis as { __catchUpOpened?: string[] }).__catchUpOpened ?? []);
+
+    const pidFile = join(root, "starter.pid");
+    await request("terminal.create", { cwd: garden, title: "starter", command: `sh -c 'echo $$ > "${pidFile}"; exec sleep 600'` });
+    await expect.poll(async () => (await readFile(pidFile, "utf8").catch(() => "")).trim(), { timeout: 20_000 }).not.toBe("");
+    const starter = { callerRole: "studio", callerClient: "claude-code", callerPid: Number((await readFile(pidFile, "utf8")).trim()) };
+    const started = await request("session.start", { ...starter, brief: "plan the beds", runtime: "claude", title: "Bed planner" });
+
+    const panel = page.locator('[data-testid="catch-up-panel"]');
+    const needs = panel.getByRole("region", { name: "Needs you" });
+    const finished = panel.getByRole("region", { name: "Finished" });
+    const count = panel.getByTestId("catch-up-count");
+    await letGo(page);
+    await expect(needs).toBeVisible({ timeout: 30_000 });
+    await expect(count).toHaveText("1");
+    await expect(count).toHaveAttribute("aria-label", "1 open ask");
+
+    await test.step("one report, one Finished row with a count of the rest", async () => {
+      await expect(finished.locator(".catch-up__row")).toHaveCount(1);
+      await expect(finished.getByRole("button", { name: /The seed list sorts by sowing week/ })).toContainText("+3");
+      // A closed headline is cut at two lines.
+      await expect(finished.locator(".catch-up__what").first()).toHaveCSS("-webkit-line-clamp", "2");
+    });
+    await shots(page, "1-closed");
+
+    const ask = needs.getByRole("button", { name: /Approve the move of the seed archive\?/ });
+    await test.step("no tooltip on a 2-second hover", async () => {
+      // The section header's fold and move buttons are the Explorer's own
+      // chrome; nothing in the list carries a title.
+      await expect(panel.locator(".catch-up__body [title]")).toHaveCount(0);
+      await ask.hover();
+      await page.waitForTimeout(2000);
+      await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
+    });
+
+    await test.step("click, Enter and Space open and close a row in place", async () => {
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      await ask.click();
+      await expect(ask).toHaveAttribute("aria-expanded", "true");
+      await ask.click();
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      await ask.focus();
+      await page.keyboard.press("Enter");
+      await expect(ask).toHaveAttribute("aria-expanded", "true");
+      await page.keyboard.press("Enter");
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      const section = page.locator('[data-panel-section="catchUp"]');
+      const before = (await section.boundingBox())!.height;
+      await page.keyboard.press("Space");
+      await expect(ask).toHaveAttribute("aria-expanded", "true");
+      // The open row scrolls inside the section; the section keeps its height.
+      expect((await section.boundingBox())!.height).toBe(before);
+      // The open headline in the normal ink colour.
+      const ink = await panel.evaluate((root) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--ink)";
+        root.appendChild(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await expect(ask.locator(".catch-up__what")).toHaveCSS("color", ink);
+      // The steps are a numbered list, code kept, under the ask.
+      const detail = needs.locator(".catch-up__detail");
+      await expect(detail.locator("ol > li")).toHaveCount(3);
+      await expect(detail.locator("code")).toHaveText("archive/2025");
+      await expect(detail.getByText("Bed planner · Garden", { exact: false })).toBeVisible();
+      // Nothing on an ask answers for the user: Go to session is its only button.
+      await expect(detail.getByRole("button")).toHaveCount(1);
+      await expect(detail.getByRole("button", { name: "Go to session" })).toBeVisible();
+    });
+    await shots(page, "2-open-ask", "ask");
+
+    await test.step("a link in an open row goes through the link routing", async () => {
+      const link = needs.getByRole("link", { name: "https://example.com/runbook" });
+      // In the open row's body, not in its button.
+      await expect(ask.getByRole("link")).toHaveCount(0);
+      await expect(needs.locator(".catch-up__detail").getByRole("link", { name: "https://example.com/runbook" })).toHaveCount(1);
+      await link.click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await link.click({ modifiers: ["Control"] });
+      await expect.poll(opened).toEqual(["https://example.com/runbook"]);
+    });
+
+    await test.step("an open report: the other results as a list, the proof under a label", async () => {
+      const report = finished.getByRole("button", { name: /The seed list sorts by sowing week/ });
+      await report.click();
+      await expect(report).toHaveAttribute("aria-expanded", "true");
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      const detail = finished.locator(".catch-up__detail");
+      await expect(detail.locator("ul").first().locator("> li")).toHaveCount(3);
+      await expect(detail.getByRole("heading", { name: "Verified" })).toBeVisible();
+      await expect(detail.getByText("12 planner tests pass")).toBeVisible();
+      await expect(report.locator("strong")).toHaveText("sowing week");
+    });
+    await shots(page, "3-open-report", "report");
+
+    await test.step("a newer report replaces the older asks", async () => {
+      await letGo(page);
+      await writeFile(join(home, "wake"), "");
+      await expect(needs.getByRole("button", { name: /Which disk gets the archive, A or B\?/ })).toBeVisible({ timeout: 20_000 });
+      await expect(needs.locator(".catch-up__row")).toHaveCount(1);
+      await expect(count).toHaveText("1");
+      await expect(finished.locator(".catch-up__row")).toHaveCount(2);
+    });
+
+    await test.step("a link in an open headline is never inside the row's button", async () => {
+      const report = finished.getByRole("button", { name: /The nightly sync is paused/ });
+      await report.click();
+      await expect(report).toHaveAttribute("aria-expanded", "true");
+      await expect(panel.locator("button a, button [href]")).toHaveCount(0);
+      await finished.locator(".catch-up__detail").getByRole("link", { name: "https://example.com/sync" }).click({ modifiers: ["Control"] });
+      await expect.poll(opened).toEqual(["https://example.com/runbook", "https://example.com/sync"]);
+      await report.click();
+      await expect(report).toHaveAttribute("aria-expanded", "false");
+      await expect(finished.locator(".catch-up__detail")).toHaveCount(0);
+      // Closed, the headline is text in the button, and no link at all.
+      await expect(panel.getByRole("link", { name: "https://example.com/sync" })).toHaveCount(0);
+    });
+
+    await test.step("a message to the session removes its ask and lowers the count; the running row is not the prompt", async () => {
+      await request("session.message", { ...starter, id: started.id, text: SLOW_PROMPT });
+      await letGo(page);
+      await expect(needs).toHaveCount(0, { timeout: 20_000 });
+      await expect(count).toHaveCount(0);
+      // The rows below are read while the agent's task is this prompt.
+      await expect
+        .poll(async () => page.evaluate(async () => (await window.spark.agentBoard.activity()).map((entry) => entry.prompt)), { timeout: 20_000 })
+        .toContain(SLOW_PROMPT);
+      const running = panel.getByRole("region", { name: "Running" });
+      await expect(running).toBeVisible({ timeout: 20_000 });
+      const row = running.locator(".catch-up__what").first();
+      await expect(row).not.toHaveText("");
+      expect((await row.textContent())?.trim()).not.toBe(SLOW_PROMPT);
+      await expect(running).not.toContainText(SLOW_PROMPT);
+      await running.getByRole("button").first().click();
+      await expect(running.getByRole("button", { name: "Go to session" })).toBeVisible();
+      await shots(page, "4-running", "running");
+    });
+
+    await test.step("which row is open is not saved", async () => {
+      await expect(panel.locator('.catch-up__body [aria-expanded="true"]')).toHaveCount(1);
+      await page.reload();
+      await expect(panel.getByRole("region", { name: "Finished" })).toBeVisible({ timeout: 30_000 });
+      await expect(panel.locator('.catch-up__body [aria-expanded="true"]')).toHaveCount(0);
+    });
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
