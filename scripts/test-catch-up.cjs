@@ -5,7 +5,9 @@
 // (src/shared/catch-up.ts) and main's store (src/main/catch-up.ts): the
 // report shape, a question asked again, a wake-up that says nothing new, a
 // report that drops a question, a message with no headings, Got it, an
-// answer in the pane, a restart, and the setting off doing no work at all.
+// answer in the pane, a restart, and the setting off doing no work at all;
+// a report as one Finished row, the Markdown an open row shows
+// (src/shared/catch-up-body.ts), and a running agent's line.
 // Every message here is invented. Temporary files only.
 
 const assert = require("node:assert/strict");
@@ -101,13 +103,14 @@ test("the same question in three reports is one row asked 3 times", ({ mod }) =>
   assert.equal(state.finished.length, 1, "the same finished line is kept once");
 });
 
-test("a wake-up with nothing new keeps the question", ({ mod }) => {
+test("a newer report replaces the session's older asks", ({ mod }) => {
   let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Pick a name for the bucket?"])), MIN);
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Background build finished, nothing new."), 2 * MIN);
-  assert.deepEqual(state.questions.map((q) => q.text), ["Pick a name for the bucket?"]);
-  assert.equal(state.questions[0].asked, 1);
-  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: pick a name for the bucket"), 3 * MIN);
-  assert.equal(state.questions.length, 1);
+  assert.deepEqual(state.questions, [], "a report that asks nothing leaves no ask");
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report(["Pick a name for the bucket?", "Ship on Friday?"])), 3 * MIN);
+  assert.equal(state.questions.length, 2);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: pick a name for the bucket"), 4 * MIN);
+  assert.deepEqual(state.questions.map((q) => q.text), ["pick a name for the bucket"], "only the newest report's asks show");
   assert.equal(state.questions[0].asked, 2, "a Still waiting line is the same question asked again");
 });
 
@@ -193,18 +196,154 @@ test("no blocks at all: first sentence finished, a closing question asked", ({ m
   assert.equal(mod.parseCatchUpReport("").finished.length, 0);
 });
 
-test("an answer in the pane closes the open questions at the next report", ({ mod }) => {
-  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Rename the table?"])), MIN);
+test("a message the user sends closes the open asks at once; an ended session takes its asks", ({ mod }) => {
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(FOUR_BLOCKS), MIN);
+  assert.equal(state.questions.length, 2);
   state = mod.applyCatchUpPrompt(state);
-  assert.equal(state.questions.length, 1, "nothing changes on screen before the turn ends");
-  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Renamed it."), 2 * MIN);
+  assert.deepEqual(state.questions, [], "answered: gone before the agent's turn ends");
+  assert.equal(state.finished.length, 1, "Finished stays for Got it");
+  assert.equal(state.running.length, 1);
+  assert.equal(mod.applyCatchUpPrompt(state), state, "nothing open, nothing changes");
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(FOUR_BLOCKS), 2 * MIN);
+  assert.equal(state.questions[0].asked, 1, "asked again after the answer, it is a new ask");
+  state = mod.applyCatchUpEnded(state);
   assert.deepEqual(state.questions, []);
+  assert.deepEqual(state.running, [], "nothing runs in an ended session");
+  assert.equal(state.finished.length, 1);
+});
+
+test("one report is one Finished row: its headline, the other lines and the proof", ({ mod }) => {
+  const message = [
+    "**Changed**",
+    "- The seed list sorts by **sowing week**",
+    "- Frost dates read `frost.csv`",
+    "- Each bed shows its last watering",
+    "- Opened [the planner page](https://example.com/planner) for review",
+    "",
+    "**Verified**",
+    "- 12 planner tests pass",
+    "- Checked by hand on a fresh garden",
+  ].join("\n");
+  const parsed = mod.parseCatchUpReport(message);
+  assert.equal(parsed.finished.length, 4);
+  assert.deepEqual(parsed.md.verified, ["12 planner tests pass", "Checked by hand on a fresh garden"]);
+  const state = mod.applyCatchUpReport(pane(mod), parsed, MIN);
+  assert.equal(state.finished.length, 1, "four bullets, one row");
+  const [row] = state.finished;
+  assert.equal(row.text, "The seed list sorts by sowing week");
+  assert.deepEqual(row.items, [
+    "The seed list sorts by **sowing week**",
+    "Frost dates read `frost.csv`",
+    "Each bed shows its last watering",
+    "Opened [the planner page](https://example.com/planner) for review",
+  ]);
+  assert.equal(row.proof.length, 2);
+  const record = mod.catchUpGotItRecord(state, { ...state, sessionId: "s-9", finished: [] }, 2 * MIN);
+  assert.equal(record.finished.length, 4, "the Got it record still lists every result line");
+  const plain = mod.parseCatchUpReport("Moved the docs into the new folder. Links are updated too.\n\nThere is one leftover page.");
+  const one = mod.applyCatchUpReport(pane(mod), plain, MIN).finished[0];
+  assert.equal(one.text, "Moved the docs into the new folder.");
+  assert.equal(one.body, "Links are updated too.\nThere is one leftover page.".replace("\n", "\n\n"));
+  assert.equal(one.items, undefined);
+});
+
+test("a numbered ask keeps its steps and links as written", ({ mod, body }) => {
+  const message = [
+    "**Need from you**",
+    "1. Approve the move of the seed archive?",
+    "   1. Stop the nightly sync",
+    "   2. Copy `archive/2025` to the new disk",
+    "   3. Check example-org/garden-planner#42 and https://example.com/runbook.",
+  ].join("\n");
+  const state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(message), MIN);
+  assert.equal(state.questions.length, 1);
+  const [ask] = state.questions;
+  assert.match(ask.text, /^Approve the move of the seed archive\? \(Stop the nightly sync/);
+  const blocks = body.parseCatchUpBody(ask.body);
+  assert.equal(blocks[0].kind, "paragraph");
+  assert.equal(body.catchUpPlain(blocks[0].parts), "Approve the move of the seed archive?");
+  assert.equal(blocks[1].kind, "list");
+  assert.equal(blocks[1].ordered, true);
+  assert.equal(blocks[1].items.length, 3);
+  assert.deepEqual(blocks[1].items[1].parts, [
+    { kind: "text", text: "Copy " },
+    { kind: "code", text: "archive/2025" },
+    { kind: "text", text: " to the new disk" },
+  ]);
+  const links = blocks[1].items[2].parts.filter((part) => part.kind === "link");
+  assert.deepEqual(links, [
+    { kind: "link", text: "example-org/garden-planner#42", href: "https://github.com/example-org/garden-planner/pull/42" },
+    { kind: "link", text: "https://example.com/runbook", href: "https://example.com/runbook" },
+  ], "a pull request reference and an address are links; the full stop is not part of one");
+  const short = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Keep the old flag?"])), MIN);
+  assert.equal(short.questions[0].body, undefined, "a one-line ask keeps no copy of itself");
+});
+
+test("the body parser: blocks, lists, steps, labels, bold, code and links", ({ body }) => {
+  const blocks = body.parseCatchUpBody(
+    [
+      "Two things are left.",
+      "",
+      "**Steps**",
+      "- Sow the **early** beans",
+      "  - row 1",
+      "  - row 2",
+      "- Water them",
+      "continues on the next line",
+      "",
+      "1. First",
+      "2. Second",
+      "",
+      "```",
+      "npm run plant",
+      "```",
+      "See [the guide](https://example.com/guide) or <javascript:alert(1)>.",
+    ].join("\n"),
+  );
+  assert.deepEqual(blocks.map((block) => block.kind), ["paragraph", "label", "list", "list", "code", "paragraph"]);
+  assert.equal(blocks[1].text, "Steps");
+  const bullets = blocks[2];
+  assert.equal(bullets.ordered, false);
+  assert.equal(bullets.items.length, 2);
+  assert.deepEqual(bullets.items[0].parts, [
+    { kind: "text", text: "Sow the " },
+    { kind: "bold", text: "early" },
+    { kind: "text", text: " beans" },
+  ]);
+  assert.deepEqual(bullets.items[0].children.items.map((item) => body.catchUpPlain(item.parts)), ["row 1", "row 2"]);
+  assert.equal(body.catchUpPlain(bullets.items[1].parts), "Water them continues on the next line");
+  assert.equal(blocks[3].ordered, true);
+  assert.equal(blocks[4].text, "npm run plant");
+  const last = blocks[5].parts;
+  assert.deepEqual(last.filter((part) => part.kind === "link").map((part) => part.href), ["https://example.com/guide"], "only web links are links");
+  assert.deepEqual(body.parseCatchUpBody("Just one paragraph, nothing else."), [
+    { kind: "paragraph", parts: [{ kind: "text", text: "Just one paragraph, nothing else." }] },
+  ]);
+});
+
+test("a running agent's line is its own words, never the user's prompt", ({ mod }) => {
+  const prompt = "please fix the login page and tell me when";
+  const text = mod.catchUpRunningText;
+  assert.equal(text({ text: "Reading the auth tests", fromNote: true, task: prompt, tabTitle: "Login" }), "Reading the auth tests");
+  assert.equal(text({ text: "Merged the session fix.", fromNote: false, task: prompt, tabTitle: "Login" }), "Merged the session fix.");
+  assert.equal(text({ text: null, fromNote: false, task: prompt, tabTitle: "Login" }), "Login");
+  assert.equal(text({ text: prompt, fromNote: false, task: prompt, tabTitle: "Login" }), "Login", "the prompt echoed back is not the agent's words");
+  assert.equal(text({ text: null, fromNote: false, task: prompt }), "Working", "a Cora chat with only the prompt says Working");
+  assert.equal(text({ text: null, fromNote: false, task: "Login", tabTitle: "Login" }), "Login", "with no prompt the task is the tab");
+  const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
+  const [live] = mod.catchUpLiveLines([{ key: "pane:p", workspaceId: "ws-1", name: "Claude Code", state: "working", text: null, fromNote: false, task: prompt, tabTitle: "Login", since: 1, target }]);
+  assert.equal(live.text, "Login");
+  assert.equal(
+    text({ text: "An older turn's answer", fromNote: false, task: prompt, tabTitle: "Login", target }),
+    "Login",
+    "a terminal agent's message is its last turn's, not what it does now",
+  );
 });
 
 test("Got it clears Finished shown and keeps questions as seen", ({ mod }) => {
   let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(FOUR_BLOCKS), MIN);
   const shown = state;
-  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("**Changed**\n- A later fix"), 2 * MIN);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(`**Changed**\n- A later fix\n\n${FOUR_BLOCKS.slice(FOUR_BLOCKS.indexOf("**Need"))}`), 2 * MIN);
   const seen = {
     paneId: "pane-1",
     questions: shown.questions.map((q) => q.key),
@@ -217,7 +356,7 @@ test("Got it clears Finished shown and keeps questions as seen", ({ mod }) => {
   assert.equal(mod.unseenQuestionCount([state]), 0);
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report(["Should the importer keep rows with a missing date?"])), 4 * MIN);
   assert.equal(state.questions[0].seenAt, 3 * MIN, "asked again, it stays seen");
-  assert.equal(state.questions[0].asked, 2);
+  assert.equal(state.questions[0].asked, 3);
 });
 
 test("newer items are counted against what is on screen", ({ mod }) => {
@@ -303,8 +442,10 @@ test("on: a report is kept, sent once, and survives a restart", ({ store: mod, t
   fx.emit({ kind: "report", message: FOUR_BLOCKS });
   assert.deepEqual(fx.changed, ["ws-1"]);
   fx.emit({ kind: "prompt", message: null });
-  assert.deepEqual(fx.changed, ["ws-1", "ws-1"], "an answer tells the Agents tab, the panel waits for the turn to end");
-  assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "the questions stay until the next report");
+  assert.deepEqual(fx.changed, ["ws-1", "ws-1"], "an answer is sent at once");
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 0, "answered asks leave without waiting for the turn to end");
+  fx.emit({ kind: "prompt", message: null });
+  assert.equal(fx.changed.length, 2, "a second message with nothing open sends nothing");
   const after = fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [], finished: fx.store.list("ws-1")[0].finished.map((f) => f.key) }]);
   assert.equal(after[0].finished.length, 0);
   assert.equal(after[0].gotItAt, 10 * MIN);
@@ -312,8 +453,8 @@ test("on: a report is kept, sent once, and survives a restart", ({ store: mod, t
   assert.deepEqual(again.store.list("ws-1"), [], "off, it lists nothing");
   again.store.setEnabled(true);
   const [restored] = again.store.list("ws-1");
-  assert.equal(restored.questions.length, 2);
-  assert.equal(restored.answered, true);
+  assert.equal(restored.questions.length, 0);
+  assert.equal(restored.answered, false);
   assert.equal(restored.finished.length, 0);
   assert.equal(restored.sessionId, "s-1");
   assert.deepEqual(again.store.list("ws-other"), []);
@@ -337,7 +478,7 @@ test("Got it writes the session's record where its agent can read it", ({ store:
   assert.equal(saved.gotItAt, 10 * MIN);
   assert.deepEqual(saved.seen.map((q) => q.text), [pane.questions[0].text]);
   assert.deepEqual(saved.unseen.map((q) => q.text), [pane.questions[1].text]);
-  assert.deepEqual(saved.finished, pane.finished.map((f) => f.text));
+  assert.deepEqual(saved.finished, ["The CSV importer skips empty rows", "Retries now back off"]);
   assert.equal(shared.catchUpRecordName("../escape"), null, "a session id is never a path");
   assert.equal(shared.catchUpRecordName(".hidden"), null);
   assert.equal(shared.catchUpRecordName("0d34e9f6-eaa0"), "0d34e9f6-eaa0.json");
@@ -449,6 +590,20 @@ test("a pane closed while off does not come back; a Stop sent twice counts once"
   assert.deepEqual(later.store.list("ws-1"), []);
 });
 
+test("an ended session's asks leave at once, its results stay", ({ store: mod, temp }) => {
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  fx.emit({ kind: "ended", message: null, sessionId: "nested-run" });
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "another session ending in the pane is not this agent's");
+  fx.emit({ kind: "ended", message: null });
+  const [pane] = fx.store.list("ws-1");
+  assert.deepEqual(pane.questions, []);
+  assert.deepEqual(pane.running, []);
+  assert.equal(pane.finished.length, 1);
+  assert.deepEqual(fx.changed, ["ws-1", "ws-1"]);
+});
+
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   fx.store.setEnabled(true);
@@ -478,10 +633,11 @@ async function build(entry, outfile) {
   try {
     const mod = await build(path.join(ROOT, "src", "shared", "catch-up.ts"), path.join(out, "shared.cjs"));
     const store = await build(path.join(ROOT, "src", "main", "catch-up.ts"), path.join(out, "store.cjs"));
+    const body = await build(path.join(ROOT, "src", "shared", "catch-up-body.ts"), path.join(out, "body.cjs"));
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, store, temp });
+        await fn({ mod, store, body, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

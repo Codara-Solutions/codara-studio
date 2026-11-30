@@ -22,6 +22,14 @@ export interface CatchUpReport {
   asks: string[];
   /** What still runs; null when the message does not say. */
   running: string[] | null;
+  /**
+   * The same items as Markdown, for a row opened in place: bold, code and
+   * links kept, an item's own steps on indented lines under it. Index for
+   * index with `finished`, `needs` and `asks`; `verified` is the proof block.
+   */
+  md: { finished: string[]; needs: string[]; asks: string[]; verified: string[] };
+  /** A message with no blocks: what follows its first sentence, as Markdown. */
+  body: string | null;
 }
 
 export interface CatchUpQuestion {
@@ -32,12 +40,23 @@ export interface CatchUpQuestion {
   lastAt: number;
   /** When the user pressed Got it with it on screen; null while unseen. */
   seenAt: number | null;
+  /** The ask as written (its steps under it), when it says more than `text`. */
+  body?: string;
 }
 
+/**
+ * A finished report is one item: `text` is its headline (the first line of
+ * its result, or its first sentence), `items` every result line as Markdown,
+ * `proof` its Verified block, `body` the rest of a report with no blocks.
+ * A running item has the text alone.
+ */
 export interface CatchUpItem {
   key: string;
   text: string;
   at: number;
+  items?: string[];
+  proof?: string[];
+  body?: string;
 }
 
 export interface CatchUpPane {
@@ -156,6 +175,27 @@ function firstSentence(message: string): string {
   return end > 20 ? text.slice(0, end + 1) : text;
 }
 
+// The Markdown kept for an open row is bounded like the state file is.
+const ITEM_MD_MAX_CHARS = 1500;
+const BODY_MAX_CHARS = 3000;
+
+function itemMarkdown(raw: string): string {
+  const text = raw.trim();
+  return text.length > ITEM_MD_MAX_CHARS ? `${text.slice(0, ITEM_MD_MAX_CHARS - 1).trimEnd()}…` : text;
+}
+
+/** A message without blocks after its first sentence (the row's headline). */
+function afterFirstSentence(message: string): string | null {
+  const lines = message.split(/\r?\n/);
+  const first = lines.findIndex((entry) => entry.trim() && !/^[#>|`-]{1,3}$/.test(entry.trim()));
+  if (first < 0) return null;
+  const line = lines[first].trim();
+  const end = line.search(/[.!?](?:\s|$)/);
+  const rest = [end > 20 ? line.slice(end + 1).trim() : "", ...lines.slice(first + 1)].join("\n").trim();
+  if (!rest) return null;
+  return rest.length > BODY_MAX_CHARS ? `${rest.slice(0, BODY_MAX_CHARS - 1).trimEnd()}…` : rest;
+}
+
 function lastQuestion(message: string): string | null {
   const lines = message.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
   const last = lines[lines.length - 1];
@@ -174,19 +214,29 @@ function lastQuestion(message: string): string | null {
  */
 export function parseCatchUpReport(message: string): CatchUpReport {
   const items: Record<Block, string[]> = { needs: [], finished: [], running: [], verified: [], other: [] };
+  const md: Record<Block, string[]> = { needs: [], finished: [], running: [], verified: [], other: [] };
   const seen = new Set<Block>();
   const asks: string[] = [];
+  const asksMd: string[] = [];
   let block: Block | null = null;
   let open: string | null = null;
   let openIndent = 0;
   let subs: string[] = [];
+  // The open item as written, and its steps with their own markers.
+  let openMd = "";
+  let subsMd: string[] = [];
   const flush = () => {
     if (block && open !== null) {
       const text = cleanText(subs.length ? `${open} (${subs.map(cleanText).join(", ")})` : open);
-      if (text && !emptyItem(block, text)) items[block].push(text);
+      if (text && !emptyItem(block, text)) {
+        items[block].push(text);
+        md[block].push(itemMarkdown([openMd, ...subsMd].join("\n")));
+      }
     }
     open = null;
     subs = [];
+    openMd = "";
+    subsMd = [];
   };
   const weak = new Set<Block>();
   // Whether the block has text yet, the line before was blank, and the
@@ -205,13 +255,19 @@ export function parseCatchUpReport(message: string): CatchUpReport {
     if (waiting) {
       flush();
       const text = cleanText(waiting[1]);
-      if (text && !emptyItem("asks", text)) asks.push(text);
+      if (text && !emptyItem("asks", text)) {
+        asks.push(text);
+        asksMd.push(itemMarkdown(waiting[1]));
+      }
       continue;
     }
     const head = heading(line);
     // "**Why:** ..." inside a list explains its item; it does not end the list.
     if (head?.label && block && block !== "other" && block !== "verified") {
-      if (open !== null) open = `${open} ${head.rest}`;
+      if (open !== null) {
+        open = `${open} ${head.rest}`;
+        openMd = `${openMd} ${line.trim()}`;
+      }
       continue;
     }
     if (head) {
@@ -224,6 +280,7 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       else weak.add(block);
       if (head.rest.trim()) {
         open = head.rest;
+        openMd = head.rest.trim();
         openIndent = 0;
       }
       continue;
@@ -248,33 +305,56 @@ export function parseCatchUpReport(message: string): CatchUpReport {
     if (item && open !== null && indent > openIndent) {
       // An indented bullet under an item is part of it (its options, say).
       subs.push(item[1]);
+      subsMd.push(`  ${line.trim()}`);
     } else if (item) {
       flush();
       open = item[1];
+      openMd = item[1];
       openIndent = indent;
     } else {
       open = open === null ? line : `${open} ${line}`;
+      if (subsMd.length) subsMd[subsMd.length - 1] += ` ${line.trim()}`;
+      else openMd = openMd ? `${openMd} ${line.trim()}` : line.trim();
     }
   }
   flush();
   const structured = seen.has("needs") || seen.has("finished") || seen.has("running") || seen.has("verified");
   if (!structured) {
     // Plain "Questions: ..." or "Still running: ..." lines still count.
-    if (weak.has("needs")) asks.push(...items.needs);
+    if (weak.has("needs")) {
+      asks.push(...items.needs);
+      asksMd.push(...md.needs);
+    }
     const question = lastQuestion(message);
-    if (question && !asks.some((entry) => questionKey(entry) === questionKey(question))) asks.push(question);
+    if (question && !asks.some((entry) => questionKey(entry) === questionKey(question))) {
+      asks.push(question);
+      asksMd.push(question);
+    }
     const summary = firstSentence(message);
     const finished = summary && !(question && questionKey(summary) === questionKey(question)) && !asks.length ? [summary] : [];
-    return { structured: false, finished, needs: null, asks, running: weak.has("running") ? items.running : null };
+    return {
+      structured: false,
+      finished,
+      needs: null,
+      asks,
+      running: weak.has("running") ? items.running : null,
+      md: { finished: [], needs: [], asks: asksMd, verified: [] },
+      body: finished.length ? afterFirstSentence(message) : null,
+    };
   }
   const closing = outside ? lastQuestion(outside) : null;
-  if (closing && !asks.some((entry) => questionKey(entry) === questionKey(closing))) asks.push(closing);
+  if (closing && !asks.some((entry) => questionKey(entry) === questionKey(closing))) {
+    asks.push(closing);
+    asksMd.push(closing);
+  }
   return {
     structured: true,
     finished: items.finished,
     needs: seen.has("needs") ? items.needs : null,
     asks,
     running: seen.has("running") ? items.running : null,
+    md: { finished: md.finished, needs: md.needs, asks: asksMd, verified: md.verified },
+    body: null,
   };
 }
 
@@ -318,52 +398,57 @@ export function emptyCatchUpPane(paneId: string, workspaceId: string, tabId: str
   return { paneId, workspaceId, tabId, title, sessionId: null, questions: [], finished: [], running: [], answered: false, updatedAt: at, gotItAt: null };
 }
 
-function ask(questions: CatchUpQuestion[], text: string, at: number): CatchUpQuestion {
+function ask(questions: CatchUpQuestion[], text: string, at: number, md?: string): CatchUpQuestion {
   const key = questionKey(text);
   const before = questions.find((question) => sameQuestion(question.key, key));
   // The newest wording is shown; the key stays, so what the user saw keeps matching.
-  if (before) return { ...before, text, asked: before.asked + 1, lastAt: at };
-  return { key, text, asked: 1, firstAt: at, lastAt: at, seenAt: null };
+  const next: CatchUpQuestion = before
+    ? { ...before, text, asked: before.asked + 1, lastAt: at }
+    : { key, text, asked: 1, firstAt: at, lastAt: at, seenAt: null };
+  // The ask as written, kept only when it says more than its one line.
+  if (md && cleanText(md) !== text) next.body = md;
+  else delete next.body;
+  return next;
 }
 
 /**
- * One end-of-turn report applied to its pane. A list of open asks replaces
- * the open ones (an ask it drops is closed); "Still waiting" and a closing
- * question add to them; a report that says nothing about asks keeps them.
- * A user prompt in the pane since the last report answered what was open.
+ * One end-of-turn report applied to its pane. The asks are the newest
+ * report's alone: its list of open asks, its "Still waiting" lines and a
+ * closing question; a report that asks nothing leaves none. An ask it
+ * repeats keeps its count and whether it was seen. The report's results are
+ * one Finished item, which replaces an item with the same headline.
  */
 export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at: number): CatchUpPane {
   const before = pane.answered ? [] : pane.questions;
   // Each open question matches at most one ask of this report, and two asks
   // of this report are never folded into one.
   const used = new Set<string>();
-  const take = (text: string): CatchUpQuestion | null => {
-    const entry = ask(before.filter((question) => !used.has(question.key)), text, at);
+  const take = (text: string, md: string | undefined): CatchUpQuestion | null => {
+    const entry = ask(before.filter((question) => !used.has(question.key)), text, at, md);
     if (used.has(entry.key)) return null;
     used.add(entry.key);
     return entry;
   };
-  let questions: CatchUpQuestion[] = before;
-  if (report.needs) {
-    questions = [];
-    for (const text of report.needs) {
-      const entry = take(text);
-      if (entry) questions.push(entry);
-    }
-  }
-  for (const text of report.asks) {
+  const questions: CatchUpQuestion[] = [];
+  (report.needs ?? []).forEach((text, index) => {
+    const entry = take(text, report.md.needs[index]);
+    if (entry) questions.push(entry);
+  });
+  report.asks.forEach((text, index) => {
     // A "Still waiting" line repeating an ask of this report's own list.
     const key = questionKey(text);
-    if (report.needs && questions.some((question) => used.has(question.key) && sameQuestion(question.key, key))) continue;
-    const entry = take(text);
-    if (!entry) continue;
-    const index = questions.findIndex((question) => question.key === entry.key);
-    questions = index >= 0 ? questions.map((question, i) => (i === index ? entry : question)) : [...questions, entry];
-  }
+    if (questions.some((question) => sameQuestion(question.key, key))) return;
+    const entry = take(text, report.md.asks[index]);
+    if (entry) questions.push(entry);
+  });
   let finished = pane.finished;
-  for (const text of report.finished) {
-    const key = questionKey(text);
-    finished = [...finished.filter((item) => item.key !== key), { key, text, at }];
+  const headline = report.finished[0];
+  if (headline) {
+    const key = questionKey(headline);
+    const items = report.md.finished.length > 1 ? { items: report.md.finished } : {};
+    const proof = report.md.verified.length ? { proof: report.md.verified } : {};
+    const body = report.body ? { body: report.body } : {};
+    finished = [...finished.filter((item) => item.key !== key), { key, text: headline, at, ...items, ...proof, ...body }];
   }
   // What runs is what the latest report says runs: a wake-up saying the
   // build finished, with no Still running of its own, clears it.
@@ -378,9 +463,17 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   };
 }
 
-/** The user submitted something in the pane. */
+/**
+ * The user sent the session a message: every ask open now was made before
+ * it, so he answered them, and they leave at once.
+ */
 export function applyCatchUpPrompt(pane: CatchUpPane): CatchUpPane {
-  return pane.answered || pane.questions.length === 0 ? pane : { ...pane, answered: true };
+  return pane.questions.length === 0 ? pane : { ...pane, questions: [], answered: false };
+}
+
+/** The agent's session ended (or its program quit): its asks and running work go with it. */
+export function applyCatchUpEnded(pane: CatchUpPane): CatchUpPane {
+  return pane.questions.length === 0 && pane.running.length === 0 ? pane : { ...pane, questions: [], running: [], answered: false };
 }
 
 /**
@@ -466,12 +559,29 @@ export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
     if (line.state === "needs-you" && line.fromOpenQuestion) continue;
     wanted.push(
       line.state === "working"
-        ? // Its own note, else the task it was given: never the last turn's message, which is old news.
-          { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since, target: line.target }
+        ? { key: line.key, kind: "running", name: line.name, text: catchUpRunningText(line), since: line.since, target: line.target }
         : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
     );
   }
   return wanted;
+}
+
+/**
+ * What a working agent is doing, in its own words: its note, else its newest
+ * message of its own, else its tab's title. Never the user's prompt, which
+ * says what he asked, not what the agent does. A terminal agent's message is
+ * its last finished turn's (its hooks carry nothing mid-turn), so it is not
+ * what it does now.
+ */
+export function catchUpRunningText(line: Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle" | "target">): string {
+  if (line.fromNote && line.text) return line.text;
+  // A task that is not the tab's title is the user's last prompt.
+  const prompt = line.task && line.task !== line.tabTitle ? questionKey(line.task) : null;
+  const own = line.fromNote || line.target?.type === "terminal" ? null : line.text;
+  for (const candidate of [own, line.tabTitle]) {
+    if (candidate && candidate.trim() && questionKey(candidate) !== prompt) return candidate;
+  }
+  return "Working";
 }
 
 function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
@@ -589,6 +699,9 @@ export function catchUpGotItRecord(before: CatchUpPane, after: CatchUpPane, at: 
       .filter((question) => question.seenAt !== null)
       .map((question) => ({ text: question.text, asked: question.asked, seenAt: question.seenAt as number })),
     unseen: after.questions.filter((question) => question.seenAt === null).map((question) => ({ text: question.text, asked: question.asked })),
-    finished: before.finished.filter((item) => !kept.has(item.key)).map((item) => item.text),
+    // A report's every result line, as the record listed them before a report was one item.
+    finished: before.finished
+      .filter((item) => !kept.has(item.key))
+      .flatMap((item) => (item.items?.length ? item.items.map(cleanText) : [item.text])),
   };
 }

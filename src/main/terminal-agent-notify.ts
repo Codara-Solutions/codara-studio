@@ -1513,6 +1513,12 @@ export function noteTerminalHookEvent(
       return;
     }
     case "SessionEnd":
+      // Only a session the user ended (/exit, /clear, a logout). A stop for
+      // memory (agent hibernation) or Codara quitting ends it as "other",
+      // and its open asks must still be there when it is resumed.
+      if (/^(?:prompt_input_exit|clear|logout)$/.test(stringField(payload, "reason") ?? "")) {
+        emitAgentReport(w, { kind: "ended", sessionId, message: null });
+      }
       closeTurnSilently(w, now, "session end");
       w.pendingToolCalls = 0;
       w.scheduled.clear();
@@ -2385,6 +2391,8 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   ) {
     requestDone(w, { origin: "explicit", body: "The agent exited.", delayMs: 0 });
   }
+  // The agent handed the pane back to its shell: what it asked goes too.
+  if (!w.disposing) emitAgentReport(w, { kind: "ended", sessionId: null, message: null });
   // Emit while w.runtime is still set so the payload names the agent, then
   // reset lastEmittedState so a relaunch re-emits "launching".
   emitPaneState(w, "done");
@@ -2686,15 +2694,16 @@ const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
 
 /**
  * Every end-of-turn message of a lead agent, wake-ups after background work
- * included, and every prompt the user submitted: what the Catch-up panel
- * reads (catch-up.ts). Nothing is built while nobody listens.
+ * included, every prompt the user submitted, and the agent's session ending
+ * or its program quitting: what the Catch-up panel reads (catch-up.ts).
+ * Nothing is built while nobody listens.
  */
 export interface TerminalAgentReport {
   paneId: string;
   workspaceId: string;
   tabId: string;
   tabTitle: string;
-  kind: "report" | "prompt";
+  kind: "report" | "prompt" | "ended";
   sessionId: string | null;
   message: string | null;
   at: number;

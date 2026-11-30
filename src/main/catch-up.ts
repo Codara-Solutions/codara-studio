@@ -3,7 +3,7 @@
 // from the agent's own end-of-turn messages (src/shared/catch-up.ts) and
 // kept in <codara home>/catch-up.json so they survive a restart.
 //
-// Off by default. While the setting is off the store holds no listener on
+// On unless switched off. While the setting is off the store holds no listener on
 // the terminal notifier, so a turn that ends does no work for it at all.
 // Kept free of electron imports (the wiring is in ipc.ts) so
 // scripts/test-catch-up.cjs can run it in plain node.
@@ -11,6 +11,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  applyCatchUpEnded,
   applyCatchUpGotIt,
   applyCatchUpPrompt,
   applyCatchUpReport,
@@ -171,12 +172,14 @@ export class CatchUpStore {
 
   private onReport(event: TerminalAgentReport): void {
     const before = this.panes.get(event.paneId);
-    if (event.kind === "prompt") {
+    if (event.kind === "prompt" || event.kind === "ended") {
       this.lastReport.delete(event.paneId);
-      // An answer changes nothing in the panel until the agent's turn ends,
-      // but the Agents tab and the rail stop counting it as waiting on the user.
+      // A message the user sent answers what was asked before it, and an
+      // ended session asks nothing any more: either clears the asks at once.
       if (!before) return;
-      const next = applyCatchUpPrompt(before);
+      // A nested session ending in the same pane (a `claude -p` run) is not its agent's.
+      if (event.kind === "ended" && event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
+      const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
       if (next === before) return;
       this.panes.set(event.paneId, next);
       this.save();
