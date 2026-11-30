@@ -63,6 +63,7 @@ function DiffStack({
             t.review ? (
               <Suspense fallback={null}>
                 <ReviewTabHost
+                  key={cwd ?? ""}
                   cwd={cwd}
                   status={status}
                   gitVersion={gitVersion}
@@ -75,6 +76,10 @@ function DiffStack({
               </Suspense>
             ) : (
               <DiffTabHost
+                // A new repository shown (DESIGN.md, "Parent folders and agents
+                // elsewhere") is a new diff: nothing armed in the old one, such as
+                // a discard waiting for its second click, carries over.
+                key={cwd ?? ""}
                 cwd={cwd}
                 path={t.path}
                 staged={t.staged}

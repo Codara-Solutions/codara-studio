@@ -588,6 +588,49 @@ journey, an issue queue and a stash list pushed the files and the history apart.
   inspector (message, inline diffs, arrow keys) is "Open full view" under the
   files and View Changes in the row's menu.
 
+**Parent folders and agents elsewhere (2026-11-30):** Etienne works from parent
+folders, and agents move into a repository below the workspace or a worktree
+elsewhere on disk. Source Control used to run git in the workspace folder only, so a
+parent folder read "Not a Git repository" and an agent's repository never showed.
+
+- Source Control shows one repository at a time and every action (stage, commit,
+  discard, lanes, the Pull request tab, diff tabs) runs in it. In a folder that is not
+  a repository it is the active pane's, else the first pane's that is in one, but only
+  a repository inside the workspace folder is followed by itself: one elsewhere (a
+  clone in /tmp, a worktree on another disk) is offered and runs git only once picked.
+  In a folder that is a repository it stays the workspace's unless the user picks
+  another. A diff tab starts over when the repository shown changes, so nothing armed
+  in one repository (a discard waiting for its second click) acts in another.
+- A quiet line under the header names it, folder and branch, and opens the picker:
+  the workspace (when it is a repository), the repositories the panes are in, and the
+  repositories found inside the workspace folder. The line shows only when there is a
+  choice or the repository is not the workspace's; in a workspace that is a repository,
+  repositories found inside it (submodules, nested clones) do not count, so a single
+  repository with its panes inside looks as before. The commit box says "commit to
+  alpha" then. The menu works from the keyboard (arrows, Enter, Escape back to the
+  line) and says when the scan stopped early.
+- When the active pane works in another repository than the one shown, one line says
+  so with Show it. The pick is remembered per workspace (picking the workspace again,
+  or Follow the active pane, forgets it).
+- The active pane is the terminal pane in front, else the one last in front: opening a
+  diff, chat or editor tab never moves the panel. A repository shown that is not the
+  workspace folder gets its own file watch, so its new files refresh the panel as the
+  workspace's do.
+- Where a pane works: its Claude agent's last hook, else the terminal's foreground
+  process (Linux), else the pane's own record (OSC 7, or where it started). Nothing
+  reads the screen or asks a model. The first two come with links resolved; inside a
+  workspace opened through a link they take the workspace's spelling, so its panes
+  still count as its own.
+- The scan (`source-repos.ts`) reads files only, no git and no network: three folders
+  deep, skipping hidden, dependency and build folders, never following a symbolic
+  link or entering another mount (a network or cloud drive; a workspace folder on one
+  is not scanned at all), at most 40 repositories and 1.5 s even when a folder never
+  answers, one walk per folder at a time (a stuck one blocks the next), cached
+  for 30 s, and only for an open workspace folder. A pane's repository is the nearest
+  folder upward with a `.git`, as git finds it. A pick the scan no longer lists holds
+  while it is still a repository.
+- Explorer decorations follow the repository shown when it sits inside the tree.
+
 ## Worktrees in the rail (2026-10)
 
 **Chosen:** variant A, a tree, with variant B's folded merged group. A

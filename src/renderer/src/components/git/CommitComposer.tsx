@@ -29,6 +29,8 @@ interface Props {
   stagedCount: number;
   busy: string | null;
   branch?: string;
+  /** The repository committed to, named when it is not the workspace's own. */
+  repoName?: string;
   detached: boolean;
   upstream?: string;
   ahead: number;
@@ -71,6 +73,7 @@ export default function CommitComposer({
   stagedCount,
   busy,
   branch,
+  repoName,
   detached,
   onSplit,
   canSplit,
@@ -220,7 +223,9 @@ export default function CommitComposer({
           }
         }}
         placeholder={
-          branch && !detached ? `Message (Ctrl+Enter to commit on "${branch}")` : "Message (Ctrl+Enter to commit)"
+          branch && !detached
+            ? `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""} on "${branch}")`
+            : `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""})`
         }
         aria-label="Commit message"
         spellCheck={false}

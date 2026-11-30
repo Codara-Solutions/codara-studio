@@ -173,6 +173,13 @@ export function isAllowedReadPath(target: string): boolean {
   return grantedFiles.has(abs) || insideAllowedRoot(abs);
 }
 
+/** True when `target` is an open workspace folder or below one (not the static config folders). */
+export function isInsideWorkspaceRoot(target: string): boolean {
+  if (typeof target !== "string" || target.length === 0 || isRemotePath(target)) return false;
+  const abs = path.resolve(target);
+  return [...seededRoots, ...workspaceRoots].some((root) => isInside(root, abs));
+}
+
 function insideAllowedRoot(abs: string): boolean {
   const roots = [...seededRoots, ...workspaceRoots, ...staticAllowed()];
   return roots.some((root) => isInside(root, abs));
