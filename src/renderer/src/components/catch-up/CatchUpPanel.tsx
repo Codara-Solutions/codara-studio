@@ -5,29 +5,15 @@ import {
   newerCatchUpCount,
   newerCatchUpLiveCount,
   throttleCatchUpLive,
-  unseenQuestionCount,
   type CatchUpLive,
   type CatchUpLiveMemo,
   type CatchUpPane,
-  type CatchUpItem,
   type CatchUpSeen,
 } from "@shared/catch-up";
-import {
-  catchUpFinishedSummary,
-  catchUpFirstSentence,
-  catchUpSummaryCount,
-  type CatchUpSubject,
-} from "@shared/catch-up-summary";
-import {
-  catchUpListMarkdown,
-  catchUpPlain,
-  parseCatchUpBody,
-  parseCatchUpInline,
-  type CatchUpBlock,
-  type CatchUpInline,
-} from "@shared/catch-up-body";
-import { formatAgentClock, formatAgentSpan } from "@shared/agent-board";
+import { catchUpFinishedSummary, catchUpFirstSentence, catchUpSummaryCount, type CatchUpSubject } from "@shared/catch-up-summary";
+import { formatAgentClock } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
+import { catchUpAskCount, catchUpRowDetail, catchUpRowGroups, type CatchUpRow } from "./catch-up-rows";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
@@ -48,67 +34,15 @@ import "./catch-up.css";
 // session) and never in a tooltip. One row is open at a time, not saved.
 //
 // Finished is a summary first: one line per subject, where it stands now
-// (src/shared/catch-up-summary.ts). A line opens like any row, on its newest
-// report, with the older ones under "Earlier", each opening the same way.
-
-function ago(at: number, now: number): string {
-  const span = formatAgentSpan(now - at);
-  return span === "<1m" ? "just now" : `${span} ago`;
-}
-
-interface Row {
-  key: string;
-  target: NavigationTarget;
-  /** The headline: the ask, what finished, or what the agent is doing. */
-  text: string;
-  /** The headline with its bold, code and links, when it has any. */
-  head?: CatchUpInline[];
-  meta: string;
-  seen?: boolean;
-  /** Result lines past the headline ("+3"). */
-  more?: number;
-  /** What the open row shows under the headline. */
-  blocks: CatchUpBlock[];
-  /** A report's Verified block. */
-  proof: CatchUpBlock[];
-  /** The open row's quiet last line: session, workspace, when. */
-  where: string;
-}
-
-/** A headline as written and what follows it, from an item's Markdown. */
-function split(md: string | undefined, text: string): { head?: CatchUpInline[]; blocks: CatchUpBlock[] } {
-  // Kept as one plain line: its addresses are still links.
-  if (!md) return { head: parseCatchUpInline(text), blocks: [] };
-  const blocks = parseCatchUpBody(md);
-  const first = blocks[0];
-  if (first?.kind === "paragraph") return { head: first.parts, blocks: blocks.slice(1) };
-  return { head: parseCatchUpInline(text), blocks };
-}
-
-/** One report as a row: its first result the headline, the rest a list, its proof under a label. */
-function reportRow(pane: CatchUpPane, item: CatchUpItem, workspaceName: string, now: number): Row {
-  const name = pane.title || "Agent";
-  const first = split(item.items?.[0], item.text);
-  const rest = item.items && item.items.length > 1 ? parseCatchUpBody(catchUpListMarkdown(item.items.slice(1))) : [];
-  const body = item.body ? parseCatchUpBody(item.body) : [];
-  return {
-    key: `${pane.paneId}:f:${item.key}`,
-    target: { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId },
-    text: item.text,
-    head: first.head,
-    meta: `${name} · ${ago(item.at, now)}`,
-    more: item.items ? item.items.length - 1 : 0,
-    blocks: [...first.blocks, ...rest, ...body],
-    proof: item.proof?.length ? parseCatchUpBody(catchUpListMarkdown(item.proof)) : [],
-    where: `${name} · ${workspaceName} · ${ago(item.at, now)}`,
-  };
-}
+// (src/shared/catch-up-summary.ts, no Markdown parsed). A line opens like any
+// row, on its newest report, with the older ones under "Earlier", each
+// opening the same way.
 
 /** A summary line: its subject, and its reports as rows, the newest first. */
 interface SubjectLine {
   key: string;
   subject: CatchUpSubject;
-  rows: Row[];
+  rows: CatchUpRow[];
 }
 
 function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
@@ -201,72 +135,29 @@ export default function CatchUpPanel({
     void window.spark.catchUp.gotIt(workspaceId, seen).then(setLatest);
   }, [shown, workspaceId]);
 
-  const now = Date.now();
+  // `now` is read when the list changes; the ages do not tick on their own.
   const groups = useMemo(() => {
-    const needs: Row[] = [];
-    const running: Row[] = [];
-    // An agent mid-turn shows its live line; its last report's Running rows are old.
-    const live = new Set(liveShown.filter((entry) => entry.kind === "running").map((entry) => entry.key));
-    for (const entry of liveShown) {
-      const target = entry.target;
-      if (!target) continue;
-      const span = formatAgentSpan(now - entry.since);
-      const plain = { blocks: [], proof: [], where: `${entry.name} · ${workspaceName}` };
-      if (entry.kind === "asking") {
-        needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now`, ...plain, where: `${plain.where} · waiting now` });
-      } else {
-        const working = `working${entry.since ? ` for ${span}` : ""}`;
-        running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · ${working}`, ...plain, where: `${plain.where} · ${working}` });
-      }
-    }
-    for (const pane of shown) {
-      const target: NavigationTarget = { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId };
-      const name = pane.title || "Agent";
-      const where = (when: string) => `${name} · ${workspaceName} · ${when}`;
-      for (const question of pane.questions) {
-        const when =
-          question.asked > 1
-            ? `asked ${question.asked} times since ${ago(question.firstAt, now)}`
-            : ago(question.lastAt, now);
-        const { head, blocks } = split(question.body, question.text);
-        needs.push({
-          key: `${pane.paneId}:q:${question.key}`,
-          target,
-          text: head ? catchUpPlain(head) : question.text,
-          head,
-          meta: `${name} · ${when}`,
-          seen: question.seenAt !== null,
-          blocks,
-          proof: [],
-          where: where(when),
-        });
-      }
-      if (live.has(`pane:${pane.paneId}`)) continue;
-      for (const item of pane.running) {
-        running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name, blocks: [], proof: [], where: `${name} · ${workspaceName}` });
-      }
-    }
-    needs.sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen)));
+    const now = Date.now();
+    const rows = catchUpRowGroups(shown, liveShown, workspaceName, now);
+    const byKey = new Map(rows.finished.map((row) => [row.key, row]));
     const summary = catchUpFinishedSummary(shown);
     const line = (subject: CatchUpSubject): SubjectLine => ({
       key: `subject:${subject.key}`,
       subject,
-      rows: subject.reports.map((report) => reportRow(report.pane, report.item, workspaceName, now)),
+      rows: subject.reports.flatMap((report) => byKey.get(`${report.pane.paneId}:f:${report.item.key}`) ?? []),
     });
     const finished = {
       count: summary.reports ? `${catchUpSummaryCount(summary)}, since ${formatAgentClock(summary.since, now)}` : "",
       lines: summary.subjects.map(line),
       rest: summary.rest.map(line),
     };
-    return { needs, finished, running };
-    // `now` is read when the list changes; the ages do not tick on their own.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return { needs: rows.needs, finished, running: rows.running };
   }, [shown, liveShown, workspaceName]);
 
   // The count is the open asks, seen or not: Got it is for Finished, and an
-  // ask goes by itself once answered (src/shared/catch-up.ts).
-  const asks = groups.needs.length;
-  const unseen = unseenQuestionCount(shown) + groups.needs.filter((row) => row.key.startsWith("live:")).length;
+  // ask goes by itself once answered (src/shared/catch-up.ts). It reads the
+  // newest list, so it stays live while the rows hold.
+  const { asks, unseen } = catchUpAskCount(latest, liveLatest);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
   // A row that went (Got it, answered) is not open when the same text comes back.
@@ -389,7 +280,7 @@ function RowItem({
   testId,
   children,
 }: {
-  row: Row;
+  row: CatchUpRow;
   tone: "needs" | "finished" | "running";
   isOpen: boolean;
   onToggle: () => void;
@@ -399,7 +290,9 @@ function RowItem({
   testId?: string;
   children?: ReactNode;
 }) {
-  const headLinks = isOpen && row.head ? row.head.filter((part) => part.kind === "link") : [];
+  // Only the open row is parsed (catch-up-rows.ts).
+  const detail = isOpen ? catchUpRowDetail(row) : null;
+  const headLinks = detail ? detail.head.filter((part) => part.kind === "link") : [];
   const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   return (
     <li className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}`} data-testid={testId}>
@@ -418,7 +311,7 @@ function RowItem({
         ) : (
           <span className="catch-up__text">
             <span className="catch-up__what">
-              {isOpen && row.head ? <CatchUpInlineText parts={row.head} /> : row.text}
+              {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
             {!isOpen && (
               <span className="catch-up__meta">
@@ -430,7 +323,7 @@ function RowItem({
           </span>
         )}
       </button>
-      {isOpen && (
+      {detail && (
         <div className="catch-up__detail" id={detailId}>
           {headLinks.length > 0 && (
             // The headline's own links: it sits in the row's button, where nothing can be clicked.
@@ -443,11 +336,11 @@ function RowItem({
               ))}
             </p>
           )}
-          <CatchUpBody blocks={row.blocks} onLink={onLink} />
-          {row.proof.length > 0 && (
+          <CatchUpBody blocks={detail.blocks} onLink={onLink} />
+          {detail.proof.length > 0 && (
             <>
               <h4 className="catch-up__label">Verified</h4>
-              <CatchUpBody blocks={row.proof} onLink={onLink} />
+              <CatchUpBody blocks={detail.proof} onLink={onLink} />
             </>
           )}
           <p className="catch-up__where">{row.where}</p>
@@ -474,7 +367,7 @@ function Group({
 }: {
   label: string;
   tone: "needs" | "finished" | "running";
-  rows: Row[];
+  rows: CatchUpRow[];
   openKey: string | null;
   onToggle: (key: string) => void;
   onGo: (target: NavigationTarget) => void;

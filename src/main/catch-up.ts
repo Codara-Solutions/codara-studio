@@ -258,7 +258,9 @@ export class CatchUpStore {
    * left by a crash or a failed delete. Only names a record can have.
    */
   private sweepRecords(): void {
-    if (this.swept || !this.deps.recordDir || !this.deps.recordDirs) return;
+    // Never before the file is read: with no pane known yet, every record
+    // would look ownerless and be removed. load() calls again once it is.
+    if (this.swept || !this.loaded || !this.deps.recordDir || !this.deps.recordDirs) return;
     this.swept = true;
     const keep = new Set<string>();
     for (const pane of this.panes.values()) {
@@ -295,6 +297,13 @@ export class CatchUpStore {
 
   private load(): void {
     if (this.loaded) return;
+    this.read();
+    // A read that failed when the setting turned on succeeded now: the sweep
+    // that waited for it runs.
+    if (this.loaded && this.enabled) this.sweepRecords();
+  }
+
+  private read(): void {
     let why: string;
     try {
       const stat = fs.statSync(this.deps.file);
@@ -312,7 +321,9 @@ export class CatchUpStore {
           why = `it is not JSON: ${String(err)}`;
         }
         if (parsed && parsed.version === FILE_VERSION && Array.isArray(parsed.panes)) {
-          for (const pane of parsed.panes) if (validPane(pane)) this.panes.set(pane.paneId, pane);
+          // A pane already held (a report that came while the file could not
+          // be read) is newer than the file's copy and stays.
+          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, pane);
           this.loaded = true;
           return;
         }

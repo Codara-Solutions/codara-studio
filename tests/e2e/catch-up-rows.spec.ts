@@ -300,6 +300,9 @@ test("rows open on a press, one row per report, asks that keep themselves curren
 
     await test.step("a link in an open row goes through the link routing", async () => {
       const link = needs.getByRole("link", { name: "https://example.com/runbook" });
+      // In the open row's body, not in its button.
+      await expect(ask.getByRole("link")).toHaveCount(0);
+      await expect(needs.locator(".catch-up__detail").getByRole("link", { name: "https://example.com/runbook" })).toHaveCount(1);
       await link.click();
       await expect(page.getByRole("menu")).toBeVisible();
       await page.keyboard.press("Escape");
@@ -341,6 +344,10 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await finished.locator(".catch-up__detail").getByRole("link", { name: "https://example.com/sync" }).click({ modifiers: ["Control"] });
       await expect.poll(opened).toEqual(["https://example.com/runbook", "https://example.com/sync"]);
       await report.click();
+      await expect(report).toHaveAttribute("aria-expanded", "false");
+      await expect(finished.locator(".catch-up__detail")).toHaveCount(0);
+      // Closed, the headline is text in the button, and no link at all.
+      await expect(panel.getByRole("link", { name: "https://example.com/sync" })).toHaveCount(0);
     });
 
     await test.step("a message to the session removes its ask and lowers the count; the running row is not the prompt", async () => {

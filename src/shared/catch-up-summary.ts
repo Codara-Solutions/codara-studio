@@ -63,6 +63,20 @@ interface Ref {
   number: string;
 }
 
+// What a stored item is about, read once per item: the list is rebuilt on
+// every change, and the items in it are the same objects until they go.
+const subjects = new WeakMap<CatchUpItem, { ref: Ref | null; lead: string | null }>();
+
+function about(item: CatchUpItem): { ref: Ref | null; lead: string | null } {
+  let found = subjects.get(item);
+  if (!found) {
+    const ref = firstRef(item);
+    found = { ref, lead: ref ? null : leadPhrase(item) };
+    subjects.set(item, found);
+  }
+  return found;
+}
+
 /** The first pull request or issue an item names; its repository from any reference to the same number in it. */
 function firstRef(item: CatchUpItem): Ref | null {
   const text = [item.text, ...(item.items ?? []), item.body ?? ""].join("\n");
@@ -130,7 +144,7 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
     if (pane.finished.length === 0) continue;
     sessions.add(pane.sessionId ?? `pane:${pane.paneId}`);
     if (pane.gotItAt !== null && (gotItAt === null || pane.gotItAt > gotItAt)) gotItAt = pane.gotItAt;
-    for (const item of pane.finished) all.push({ pane, item, ref: firstRef(item) });
+    for (const item of pane.finished) all.push({ pane, item, ref: about(item).ref });
   }
   all.sort((a, b) => b.item.at - a.item.at);
   // A bare #12 belongs to the one repository that has a #12 here; with none
@@ -150,7 +164,7 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
       key = repo ? `pull:${repo}#${ref.number}` : `pull:?#${ref.number}@${pane.sessionId ?? `pane:${pane.paneId}`}`;
       kind = "pull";
     } else {
-      const lead = leadPhrase(item);
+      const lead = about(item).lead;
       key = lead ? `lead:${lead}` : `session:${pane.sessionId ?? `pane:${pane.paneId}`}`;
       kind = lead ? "lead" : "session";
     }

@@ -2411,7 +2411,9 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
     requestDone(w, { origin: "explicit", body: "The agent exited.", delayMs: 0 });
   }
   // The agent handed the pane back to its shell: what it asked goes too.
-  if (!w.disposing) emitAgentReport(w, { kind: "ended", sessionId: null, message: null });
+  // Not while saved output is replayed: an old shell prompt in it is not the
+  // live agent leaving.
+  if (!w.disposing && !w.replayingTail) emitAgentReport(w, { kind: "ended", sessionId: null, message: null });
   // Emit while w.runtime is still set so the payload names the agent, then
   // reset lastEmittedState so a relaunch re-emits "launching".
   emitPaneState(w, "done");
