@@ -557,9 +557,18 @@ async function main() {
   });
   await sleep(1100);
   check("background: held again for a new background agent", chipOf("h1") === "background");
+  // The Catch-up feed hears a session the user ended, never one Codara
+  // stopped (agent hibernation, quitting the app ends it as "other").
+  const ended = [];
+  const stopEnded = mod.onTerminalAgentReport((event) => ended.push(`${event.kind}:${event.sessionId}`));
   mod.noteTerminalHookEvent("h1", "SessionEnd", { session_id: "99999999-other", reason: "other" });
   check("background: another session ending changes nothing", chipOf("h1") === "background");
   mod.noteTerminalHookEvent("h1", "SessionEnd", { ...session, reason: "prompt_input_exit" });
+  const endedByUser = ended.length;
+  mod.noteTerminalHookEvent("h1", "SessionEnd", { ...session, reason: "other" });
+  check("catch-up feed: the session ending for Codara (reason other) is not reported", ended.length === endedByUser);
+  stopEnded();
+  check("catch-up feed: only a session the user ended is reported as ended", ended.join() === `ended:${session.session_id}`);
   await sleep(6000);
   check("background: the session ending clears its background work", chipOf("h1") === "idle");
   check("background: and nothing is announced for it", alertCount() === beforeBackground + 4);
@@ -1279,6 +1288,8 @@ async function main() {
     { paneId: "r-appr", tabId: "tr5", tabTitle: "Approvals", excluded: false },
     { paneId: "r-feed", tabId: "tr6", tabTitle: "Codex feed", excluded: false },
     { paneId: "r-feed-auto", tabId: "tr7", tabTitle: "Codex feed auto", excluded: false },
+    { paneId: "r-feed-empty", tabId: "tr8", tabTitle: "Codex feed empty", excluded: false },
+    { paneId: "r-feed-slash", tabId: "tr9", tabTitle: "Codex feed slash", excluded: false },
   ] });
   const beforeReview = alertCount();
   // A submit that starts no work (an empty prompt, a local slash command)
@@ -1359,10 +1370,20 @@ async function main() {
   // still their answer, reported before that turn's own report.
   const codexFeed = [];
   const stopCodexFeed = mod.onTerminalAgentReport((event) => {
-    if (event.paneId === "r-feed" || event.paneId === "r-feed-auto") codexFeed.push(`${event.paneId}:${event.kind}`);
+    if (/^r-feed/.test(event.paneId)) codexFeed.push(`${event.paneId}:${event.kind}`);
   });
+  // An Enter with nothing typed is no message.
+  feed("r-feed-empty", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  mod.noteTerminalUserInput("r-feed-empty", "\r");
+  check("catch-up feed, Codex: an Enter with nothing typed answers nothing", codexFeed.join() === "");
+  // A slash command goes to Codex, not to the agent; typed text after it does.
+  feed("r-feed-slash", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  for (const key of ["/", "s", "t", "a", "t", "u", "s"]) mod.noteTerminalUserInput("r-feed-slash", key);
+  mod.noteTerminalUserInput("r-feed-slash", "\r");
+  check("catch-up feed, Codex: a slash command is no message to the agent", codexFeed.join() === "");
   feed("r-feed", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
   mod.noteTerminalUserInput("r-feed", "yes, open it\r");
+  check("catch-up feed, Codex: a message sent at the prompt answers at once, before the turn ends", codexFeed.join() === "r-feed:prompt");
   mod.noteTerminalHookEvent("r-feed", "CodexNotify", {
     type: "agent-turn-complete",
     "turn-id": "feed-1",

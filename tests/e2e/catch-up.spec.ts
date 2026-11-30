@@ -210,9 +210,11 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
         ipcMain.handle("agentBoard:activity", async () => [activity]);
         for (const win of BrowserWindow.getAllWindows()) win.webContents.send("agent-board:changed");
       }, working);
-      await expect(again.getByRole("region", { name: "Running" }).getByText("Add coupon codes to the checkout")).toBeVisible({ timeout: 3_000 });
+      await expect(again.getByRole("region", { name: "Running" }).getByText("Coupons", { exact: true })).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 20_000 });
     await expect(again.getByText(/working for 12m/)).toBeVisible();
+    // Not the prompt it was sent, nor the answer to an older turn.
+    await expect(again.getByText("Add coupon codes to the checkout")).toHaveCount(0);
     await expect(again.getByText("An older turn's answer")).toHaveCount(0);
     await page.mouse.move(5, 5);
     await shot(page, "catch-up-running.png");

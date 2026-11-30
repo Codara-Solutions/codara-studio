@@ -174,6 +174,8 @@ interface AgentTurn {
   sessionId: string | null;
   announced: boolean;
   announcedAt: number;
+  /** The Catch-up feed already heard this turn's prompt (Codex, at Enter). */
+  promptReported?: boolean;
 }
 
 // "held": a turn held for its background work, announced once that work is
@@ -258,6 +260,8 @@ interface PaneWatcher {
   // before it is gone, not unsent. Read by agent hibernation only; every
   // other draft guard reads lastSubmitAt as it is.
   lastComposerClearAt: number;
+  /** The unsent draft began with "/": a slash command for the agent's program. */
+  draftSlash: boolean;
   // A ScheduleWakeup or cron job the Claude session set up (hooks): the agent
   // waits for its next tick and must not be stopped between ticks.
   scheduled: ScheduledWork;
@@ -457,6 +461,7 @@ export function syncTerminalNotifyPanes(input: {
       lastComposerEditAt: 0,
       lastSubmitAt: 0,
       lastComposerClearAt: 0,
+      draftSlash: false,
       scheduled: new ScheduledWork(),
       scheduledSession: null,
       screenDialogAt: 0,
@@ -1248,6 +1253,10 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // in the input box. Text typed into a dialog's own field goes with the
   // dialog, which holds the pane as waiting-on-user while it is up.
   const answersDialog = w.state === "blocked" || screenDialogOpen(w, now);
+  // Text typed before this key and not yet sent or cleared, for the Catch-up feed.
+  const draftBefore = w.lastComposerEditAt > Math.max(w.lastSubmitAt, w.lastComposerClearAt);
+  const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
+  if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) w.lastComposerClearAt = now;
@@ -1257,6 +1266,9 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // Any key while a prompt is up is the user answering it.
   if (w.state === "blocked") rearm(paneSourceKey(paneId));
   if (data !== undefined && !isSubmit(data)) return;
+  // A prompt sent in, or text typed before or with this Enter that is not a
+  // slash command (/status goes to Codex, not to the agent): a message.
+  const sentText = !answersDialog && (data === undefined || ((typed !== "" || draftBefore) && !w.draftSlash));
   w.lastSubmitAt = now;
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
@@ -1264,6 +1276,13 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // the turn being timed is the one this submit starts.
   if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) return;
   startTurn(w, now, "input", null);
+  // Codex has no prompt hook: a message sent at its prompt answers what it
+  // asked now, not when the turn it starts ends (Claude's comes from
+  // UserPromptSubmit).
+  if (w.runtime === "codex" && sentText && w.turn && !w.replayingTail) {
+    w.turn.promptReported = true;
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  }
 }
 
 // The host slept: the wall-clock gap is not byte silence. Restart the quiet
@@ -1513,6 +1532,12 @@ export function noteTerminalHookEvent(
       return;
     }
     case "SessionEnd":
+      // Only a session the user ended (/exit, /clear, a logout). A stop for
+      // memory (agent hibernation) or Codara quitting ends it as "other",
+      // and its open asks must still be there when it is resumed.
+      if (/^(?:prompt_input_exit|clear|logout)$/.test(stringField(payload, "reason") ?? "")) {
+        emitAgentReport(w, { kind: "ended", sessionId, message: null });
+      }
       closeTurnSilently(w, now, "session end");
       w.pendingToolCalls = 0;
       w.scheduled.clear();
@@ -1607,7 +1632,7 @@ function codexCompleted(
   // input; the session file names none, and it can report the turn first or
   // be the only source. A turn opened by an Enter in this pane counts too.
   const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
-  if (!repeat && submitted) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  if (!repeat && submitted && !w.turn?.promptReported) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
   if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;
@@ -2385,6 +2410,10 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   ) {
     requestDone(w, { origin: "explicit", body: "The agent exited.", delayMs: 0 });
   }
+  // The agent handed the pane back to its shell: what it asked goes too.
+  // Not while saved output is replayed: an old shell prompt in it is not the
+  // live agent leaving.
+  if (!w.disposing && !w.replayingTail) emitAgentReport(w, { kind: "ended", sessionId: null, message: null });
   // Emit while w.runtime is still set so the payload names the agent, then
   // reset lastEmittedState so a relaunch re-emits "launching".
   emitPaneState(w, "done");
@@ -2686,15 +2715,16 @@ const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
 
 /**
  * Every end-of-turn message of a lead agent, wake-ups after background work
- * included, and every prompt the user submitted: what the Catch-up panel
- * reads (catch-up.ts). Nothing is built while nobody listens.
+ * included, every prompt the user submitted, and the agent's session ending
+ * or its program quitting: what the Catch-up panel reads (catch-up.ts).
+ * Nothing is built while nobody listens.
  */
 export interface TerminalAgentReport {
   paneId: string;
   workspaceId: string;
   tabId: string;
   tabTitle: string;
-  kind: "report" | "prompt";
+  kind: "report" | "prompt" | "ended";
   sessionId: string | null;
   message: string | null;
   at: number;

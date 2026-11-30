@@ -3,7 +3,7 @@
 // from the agent's own end-of-turn messages (src/shared/catch-up.ts) and
 // kept in <codara home>/catch-up.json so they survive a restart.
 //
-// Off by default. While the setting is off the store holds no listener on
+// On unless switched off. While the setting is off the store holds no listener on
 // the terminal notifier, so a turn that ends does no work for it at all.
 // Kept free of electron imports (the wiring is in ipc.ts) so
 // scripts/test-catch-up.cjs can run it in plain node.
@@ -11,10 +11,12 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
+  applyCatchUpEnded,
   applyCatchUpGotIt,
   applyCatchUpPrompt,
   applyCatchUpReport,
   catchUpGotItRecord,
+  catchUpPlainPane,
   catchUpRecordName,
   emptyCatchUpPane,
   parseCatchUpReport,
@@ -28,6 +30,7 @@ const FILE_VERSION = 1;
 const MAX_PANES = 200;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const SAVE_MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SEEN_KEYS = 200;
 const REPEAT_MS = 10_000;
 
@@ -171,12 +174,15 @@ export class CatchUpStore {
 
   private onReport(event: TerminalAgentReport): void {
     const before = this.panes.get(event.paneId);
-    if (event.kind === "prompt") {
+    if (event.kind === "prompt" || event.kind === "ended") {
       this.lastReport.delete(event.paneId);
-      // An answer changes nothing in the panel until the agent's turn ends,
-      // but the Agents tab and the rail stop counting it as waiting on the user.
+      // A message the user sent answers what was asked before it, and an
+      // ended session asks nothing any more: either clears the asks at once.
       if (!before) return;
-      const next = applyCatchUpPrompt(before);
+      // A nested session in the same pane (a `claude -p` run) neither answers
+      // nor ends what its agent asked.
+      if (event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
+      const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
       if (next === before) return;
       this.panes.set(event.paneId, next);
       this.save();
@@ -252,7 +258,9 @@ export class CatchUpStore {
    * left by a crash or a failed delete. Only names a record can have.
    */
   private sweepRecords(): void {
-    if (this.swept || !this.deps.recordDir || !this.deps.recordDirs) return;
+    // Never before the file is read: with no pane known yet, every record
+    // would look ownerless and be removed. load() calls again once it is.
+    if (this.swept || !this.loaded || !this.deps.recordDir || !this.deps.recordDirs) return;
     this.swept = true;
     const keep = new Set<string>();
     for (const pane of this.panes.values()) {
@@ -289,19 +297,95 @@ export class CatchUpStore {
 
   private load(): void {
     if (this.loaded) return;
-    this.loaded = true;
+    this.read();
+    // A read that failed when the setting turned on succeeded now: the sweep
+    // that waited for it runs.
+    if (this.loaded && this.enabled) this.sweepRecords();
+  }
+
+  private read(): void {
+    let why: string;
     try {
       const stat = fs.statSync(this.deps.file);
-      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return;
-      const parsed = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as { version?: unknown; panes?: unknown };
-      if (parsed.version !== FILE_VERSION || !Array.isArray(parsed.panes)) return;
-      for (const pane of parsed.panes) if (validPane(pane)) this.panes.set(pane.paneId, pane);
+      if (!stat.isFile()) {
+        this.loaded = true;
+        return;
+      }
+      if (stat.size > MAX_FILE_BYTES) why = `it is ${stat.size} bytes`;
+      else {
+        const text = fs.readFileSync(this.deps.file, "utf8");
+        let parsed: { version?: unknown; panes?: unknown } | null = null;
+        try {
+          parsed = JSON.parse(text) as { version?: unknown; panes?: unknown };
+        } catch (err) {
+          why = `it is not JSON: ${String(err)}`;
+        }
+        if (parsed && parsed.version === FILE_VERSION && Array.isArray(parsed.panes)) {
+          // A pane already held (a report that came while the file could not
+          // be read) is newer than the file's copy and stays.
+          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, pane);
+          this.loaded = true;
+          return;
+        }
+        why ??= `version ${String(parsed?.version)} is not ${FILE_VERSION}`;
+      }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.deps.log?.(`could not read ${CATCH_UP_FILE}: ${String(err)}`);
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        this.loaded = true;
+        return;
+      }
+      // A read that failed (EIO, too many open files) says nothing about the
+      // file: nothing is saved over it, and the next call reads it again.
+      this.deps.log?.(`could not read ${CATCH_UP_FILE}: ${String(err)}`);
+      return;
+    }
+    // A file this version cannot use is set aside under a name of its own,
+    // never overwritten by the next save.
+    const aside = `${this.deps.file}.unread-${this.now()}`;
+    try {
+      fs.renameSync(this.deps.file, aside);
+      this.loaded = true;
+      this.deps.log?.(`did not read ${CATCH_UP_FILE} (${why}); kept it as ${path.basename(aside)}`);
+    } catch (err) {
+      this.deps.log?.(`did not read ${CATCH_UP_FILE} (${why}) and could not set it aside: ${String(err)}`);
     }
   }
 
+  /**
+   * Keeps the file under what load() reads. First the oldest panes' kept
+   * Markdown goes (their rows stay, as one line each), then whole panes,
+   * oldest first, those with open asks last; the panel hears of it.
+   */
+  private fit(): void {
+    const size = (pane: CatchUpPane) => Buffer.byteLength(JSON.stringify(pane)) + 1;
+    let total = 64;
+    for (const pane of this.panes.values()) total += size(pane);
+    if (total <= SAVE_MAX_BYTES) return;
+    const oldest = [...this.panes.values()].sort((a, b) => a.updatedAt - b.updatedAt);
+    for (const pane of oldest) {
+      if (total <= SAVE_MAX_BYTES) break;
+      const plain = catchUpPlainPane(pane);
+      total += size(plain) - size(pane);
+      this.panes.set(pane.paneId, plain);
+    }
+    const touched = new Set<string>();
+    const byAsks = [...this.panes.values()].sort((a, b) => Number(a.questions.length > 0) - Number(b.questions.length > 0) || a.updatedAt - b.updatedAt);
+    for (const pane of byAsks) {
+      if (total <= SAVE_MAX_BYTES) break;
+      total -= size(pane);
+      this.panes.delete(pane.paneId);
+      this.lastReport.delete(pane.paneId);
+      this.dropRecord(pane);
+      touched.add(pane.workspaceId);
+    }
+    this.deps.log?.(`${CATCH_UP_FILE} was near its size limit; kept the oldest panes as plain lines${touched.size ? " and dropped some" : ""}`);
+    for (const workspaceId of touched) this.deps.changed(workspaceId);
+  }
+
   private save(): void {
+    // Never over a file this run could not read yet.
+    if (!this.loaded) return;
+    this.fit();
     try {
       writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }));
     } catch (err) {

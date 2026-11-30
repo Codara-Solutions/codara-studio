@@ -1530,22 +1530,25 @@ was rejected too: the panel follows the workspace in view.
   progress), and single `Still waiting:` lines. A message with no such block
   gives its first sentence as finished, and a closing question as an ask.
 - The reports change only when an agent turn ends (each lead Stop, wake-ups
-  after background work included), never during a turn, and never while the
+  after background work included) or the user answers or ends the session,
+  never otherwise during a turn, and never while the
   pointer or the keyboard is in it. What arrived meanwhile waits behind "N
   newer · show". The ages are drawn with the list and do not tick.
 - While a turn runs, each working agent has one live line under Running: its
-  own rail note (`codara_workspace_status`), else the task it was given, with
-  how long it has worked; a prompt it raises mid-turn (a question, a
+  own rail note (`codara_workspace_status`), else its own newest message, else
+  its tab's title, never the prompt it was sent, with how long it has worked; a prompt it raises mid-turn (a question, a
   permission) shows under Needs you. Both come from the rail's agent state,
   never from the screen or a model. One agent's live line changes at most once
   a minute (`throttleCatchUpLive`), and holds with the rest while the panel is
   held. A question written in the agent's text mid-turn does not show: Claude's
   hooks carry only the end-of-turn message, so it would need the session
   transcript read as it grows.
-- A question asked again is one row, "asked 3 times since 2h ago". A report
-  whose Need from you list drops a question closes it; a wake-up that says
-  nothing about questions keeps them; a prompt the user submits in that pane
-  answers them, at the end of the agent's next turn.
+- Needs you shows the asks of each session's newest report only, so a newer
+  report replaces the older ones; a question asked again is one row, "asked 3
+  times since 2h ago". A message the user sends to that session clears its
+  asks at once, as does a session he ends (or an agent that hands the pane back
+  to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
+- One report is one Finished row, its first result as the headline.
 - Got it marks what is on screen as read: Finished items go, questions stay,
   shown as seen, with a grey dot instead of yellow. Nothing that arrived after
   the screen was drawn is marked.
