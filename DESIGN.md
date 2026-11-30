@@ -660,6 +660,39 @@ work is open.
 - A folded project still says an agent works in one of its worktrees: the
   row stays busy (`aria-busy`) and its tile keeps the working ring.
 
+## Row actions on hover in the rail (2026-11)
+
+**Chosen:** a rail row's "…" shows only on the row under the pointer, the
+row holding keyboard focus and the row whose menu is open. Every other row
+hides it, the selected workspace too. Picked on 2026-11-30 from a drawing
+on the real rail: "the '…' on each row only shows on the row under your
+mouse".
+
+**Why:** every folder header, workspace and worktree row drew its "…" all
+the time, about fifteen on one screen, a column of dots that said nothing.
+
+**References:** Linear's sidebar, as seen in a public video (a row's "…"
+appears when you point at it or reach it with the keyboard). Ideas only;
+none of its code.
+
+**Rules:**
+
+- Hidden with opacity, never `display: none` or `visibility: hidden`: the
+  button keeps its 18px slot, so nothing shifts when it appears, and it stays
+  in the Tab order and the accessibility tree.
+- Shown on `:hover` of its row, on a `:focus-visible` inside the row (not
+  `:focus-within`: a mouse click that leaves focus on a row must not pin it),
+  while its menu or the status or icon picker it opens is open
+  (`aria-expanded`, `data-pinned`), and while renaming, where it is the Done
+  check.
+- Counts and badges at a row's right edge ("2", "1/3") stay visible always.
+- On a device with no hover (`@media (hover: none)`) it is always visible.
+  The fade is 100 ms; with reduced motion there is none.
+- One class pair carries the rule: `.spark-rail-row` on the row,
+  `.spark-rail-row-more` on its "…" (`styles.css`).
+  `scripts/test-rail-row-actions.cjs` checks each state from the computed
+  style.
+
 ## One home for agent counts (2026-10)
 
 Superseded on 2026-11-20 by "Tab counts in the rail": the number counts
@@ -1340,3 +1373,60 @@ name).
 - Motion is the app's `spark-fade-in` at `--motion-fast`, none with reduced
   motion. The surface is `--panel-2` with `--rule-strong`, and the caps are
   the app's `.spark-kbd`, smaller.
+
+## Catch-up panel (2026-11)
+
+**Chosen:** option F of six drawn on a real window on 2026-11-30, a panel under
+the Explorer's file tree, the way Source Control sits under the workspace list.
+It is a section of the Explorer column with the shared header band: "Catch-up",
+the count of open questions not yet seen, then three groups, Needs you, Finished
+and Running, a **Got it** button and, while held, one "2 newer · show" line.
+Off by default (Settings, Sessions, Catch-up).
+
+**Why:** a person running several agents comes back after half an hour to about
+eight new agent messages, and in about a third of those returns the newest
+message is a background wake-up that hides a question still open, so the agent
+asks the same thing three or four times. The panel answers "what did they ask
+and what did they finish while I was away" in one place that does not move.
+
+**Rejected:** a card over the pane (covers the chat it summarises), a list in
+the Agents tab (that tab is "where is everyone", and the session picker and the
+tab change on other branches), a bar above the input and a slimmer line above
+the input (both change with every turn and sit where the user types), a tab of
+its own (one more tab to open, so it is not seen). A list across all workspaces
+was rejected too: the panel follows the workspace in view.
+
+**Rules:**
+
+- No model call and no tokens: everything comes from the agent's own
+  end-of-turn message (`src/shared/catch-up.ts`). The parser reads bold
+  headings Changed, Verified, Still running and Need from you with numbered or
+  bulleted items, other words for the same blocks (Summary, Open questions, In
+  progress), and single `Still waiting:` lines. A message with no such block
+  gives its first sentence as finished, and a closing question as an ask.
+- The reports change only when an agent turn ends (each lead Stop, wake-ups
+  after background work included), never during a turn, and never while the
+  pointer or the keyboard is in it. What arrived meanwhile waits behind "N
+  newer · show". The ages are drawn with the list and do not tick.
+- While a turn runs, each working agent has one live line under Running: its
+  own rail note (`codara_workspace_status`), else the task it was given, with
+  how long it has worked; a prompt it raises mid-turn (a question, a
+  permission) shows under Needs you. Both come from the rail's agent state,
+  never from the screen or a model. One agent's live line changes at most once
+  a minute (`throttleCatchUpLive`), and holds with the rest while the panel is
+  held. A question written in the agent's text mid-turn does not show: Claude's
+  hooks carry only the end-of-turn message, so it would need the session
+  transcript read as it grows.
+- A question asked again is one row, "asked 3 times since 2h ago". A report
+  whose Need from you list drops a question closes it; a wake-up that says
+  nothing about questions keeps them; a prompt the user submits in that pane
+  answers them, at the end of the agent's next turn.
+- Got it marks what is on screen as read: Finished items go, questions stay,
+  shown as seen, with a grey dot instead of yellow. Nothing that arrived after
+  the screen was drawn is marked.
+- Colour only for what needs the user: the count and the dot of an unseen
+  question in `--warn`, finished ticks in `--ok`, everything else muted ink.
+  Rows reuse the Agents tab's spacing and the rail's badge.
+- Off, nothing listens to the agents' reports and the panel's code is not
+  loaded. On, its state lives in `<codara home>/catch-up.json` and survives a
+  restart; closing a pane removes its entries.

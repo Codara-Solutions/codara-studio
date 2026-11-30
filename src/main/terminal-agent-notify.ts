@@ -1401,6 +1401,7 @@ export function noteTerminalHookEvent(
         return;
       }
       w.hookFollowUp = false;
+      emitAgentReport(w, { kind: "prompt", sessionId, message: null });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
         w.turn.source = "prompt";
@@ -1534,7 +1535,12 @@ function handleClaudeStop(
   payload: Record<string, unknown> | null,
 ): void {
   const message = summarizeAgentMessage(payload?.last_assistant_message);
-  if (typeof payload?.last_assistant_message === "string") w.finalMessage = payload.last_assistant_message;
+  if (typeof payload?.last_assistant_message === "string") {
+    w.finalMessage = payload.last_assistant_message;
+    if (hookName === "Stop") {
+      emitAgentReport(w, { kind: "report", sessionId: stringField(payload, "session_id"), message: w.finalMessage });
+    }
+  }
   const followUp = w.hookFollowUp;
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
@@ -1595,6 +1601,14 @@ function codexCompleted(
 ): void {
   if (!rememberCodexTurn(w, turnId)) return;
   if (typeof message === "string") w.finalMessage = message;
+  // The same completion from the notify program and the session file.
+  const repeat = !turnActive(w) && w.turn?.announced === true && now - w.turn.announcedAt < 5_000;
+  // The user's submit answers what the pane asked. Notify names the user's
+  // input; the session file names none, and it can report the turn first or
+  // be the only source. A turn opened by an Enter in this pane counts too.
+  const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
+  if (!repeat && submitted) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;
   w.codexAwaitingIdle = true;
@@ -2669,6 +2683,44 @@ export interface TerminalAgentTurnEnd {
 }
 
 const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
+
+/**
+ * Every end-of-turn message of a lead agent, wake-ups after background work
+ * included, and every prompt the user submitted: what the Catch-up panel
+ * reads (catch-up.ts). Nothing is built while nobody listens.
+ */
+export interface TerminalAgentReport {
+  paneId: string;
+  workspaceId: string;
+  tabId: string;
+  tabTitle: string;
+  kind: "report" | "prompt";
+  sessionId: string | null;
+  message: string | null;
+  at: number;
+}
+
+const reportListeners = new Set<(event: TerminalAgentReport) => void>();
+
+export function onTerminalAgentReport(listener: (event: TerminalAgentReport) => void): () => void {
+  reportListeners.add(listener);
+  return () => reportListeners.delete(listener);
+}
+
+function emitAgentReport(
+  w: PaneWatcher,
+  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message">,
+): void {
+  if (reportListeners.size === 0 || w.excluded) return;
+  const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, ...report, at: Date.now() };
+  for (const listener of reportListeners) {
+    try {
+      listener(event);
+    } catch (err) {
+      console.warn("[terminal-agent-notify] report listener failed:", err);
+    }
+  }
+}
 
 // A turn counts as ended where its alert goes out: after the confirm delay,
 // and only once the background work it started has drained.

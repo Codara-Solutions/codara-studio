@@ -51,6 +51,9 @@ import SectionHeader from "../panels/SectionHeader";
 import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
 import { useTip } from "./tooltip/Tooltip";
 import { useRailView } from "./agent-board/railView";
+
+// Off by default, so its code loads only once the setting is on.
+const CatchUpPanel = React.lazy(() => import("./catch-up/CatchUpPanel"));
 import {
   beforeItemForVerticalPlan,
   planVerticalReorder,
@@ -227,6 +230,8 @@ interface RailProps {
   onDeleteFile: (path: string) => void;
   onRenameFile: (oldPath: string, entry: FsEntry) => void;
   onRunPlan: (entry: FsEntry, backend?: ChatBackendKind) => void;
+  // The Catch-up panel under the file tree (Settings, Sessions, Catch-up).
+  catchUpEnabled?: boolean;
   // Shared git status (owned by App) — feeds the Source Control panel and
   // the explorer's changed-file decorations from one poll.
   git: SharedGitStatus;
@@ -1240,6 +1245,11 @@ function WorkspaceRail(props: RailProps) {
                 />
               </React.Fragment>
             ))}
+            {props.catchUpEnabled && !collapsed.explorer && (
+              <React.Suspense fallback={null}>
+                <CatchUpPanel key={ws.id} workspaceId={ws.id} />
+              </React.Suspense>
+            )}
           </>
         );
       }
@@ -1583,6 +1593,7 @@ function WorkspaceFolder({
       {...dragHandlers}
     >
       <div
+        className="spark-rail-row"
         style={{
           minHeight: 28,
           display: "flex",
@@ -1696,8 +1707,10 @@ function WorkspaceFolder({
             <button
               ref={folderMenuBtnRef}
               type="button"
-              className="spark-icon-btn"
+              className="spark-icon-btn spark-rail-row-more"
               title="Folder actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
               onClick={() => setMenuOpen((open) => !open)}
               style={{
                 ["--spark-icon-btn-size" as string]: "18px",
@@ -2445,7 +2458,7 @@ function WorkspaceRow({
       data-workspace-id={ws.id}
       data-active={active ? "true" : undefined}
       data-nested={nested ? "true" : undefined}
-      className={nested ? (faded || removing ? "rail-child rail-child-faded" : "rail-child") : undefined}
+      className={nested ? (faded || removing ? "spark-rail-row rail-child rail-child-faded" : "spark-rail-row rail-child") : "spark-rail-row"}
       data-removing={removing ? "true" : undefined}
       draggable={!editing && !nested}
       onDragStart={(event) => {
@@ -2849,6 +2862,13 @@ function WorkspaceRow({
           <button
             ref={menuBtnRef}
             type="button"
+            className="spark-rail-row-more"
+            aria-haspopup={editing ? undefined : "menu"}
+            aria-expanded={editing ? undefined : menuOpen}
+            // While renaming this is the "Done" check, not a row action. The
+            // icon and status pickers hang off it outside the row, so they
+            // keep it shown as an open menu does.
+            data-pinned={editing || iconPickerOpen || statusPickerOpen ? "true" : undefined}
             onClick={(e) => {
               e.stopPropagation();
               if (editing) {
@@ -2886,12 +2906,10 @@ function WorkspaceRow({
               justifyContent: "center",
               cursor: "default",
               padding: 0,
-              opacity: menuOpen || moreHover || active || editing ? 1 : 0.72,
+              // Opacity and transition come from .spark-rail-row-more.
               boxShadow: moreFocus
                 ? "var(--focus-ring, 0 0 0 2px var(--accent-edge))"
                 : "none",
-              transition:
-                "color var(--motion-fast) var(--ease-out), background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out)",
             }}
           >
             {editing ? (
