@@ -20,7 +20,7 @@ const WS = "ws-almanac";
 const SHOTS = process.env.CATCH_UP_SHOTS;
 const THEME = process.env.CATCH_UP_THEME;
 const NARROW = process.env.CATCH_UP_NARROW === "1";
-const SET = `${THEME ?? "default"}${NARROW ? "-narrow" : ""}`;
+const SET = `${THEME || "default"}${NARROW ? "-narrow" : ""}`;
 
 interface Report {
   text: string;
