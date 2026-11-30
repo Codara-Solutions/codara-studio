@@ -700,6 +700,94 @@ test("resume, fork, pin, delete and a session whose folder is gone", async () =>
   }
 });
 
+test("a session the agent removed stays as a kept copy: found, marked, read, never resumed, and forgotten", async () => {
+  test.setTimeout(180_000);
+  const fixture = await prepareFixture();
+  await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({ sessionSearch: { keepRemoved: true } }), "utf8");
+  let app: ElectronApplication | null = null;
+  try {
+    const launched = await launch(fixture);
+    app = launched.app;
+    const { page } = launched;
+    await page.waitForTimeout(500);
+    await recordLaunchCommands(app);
+
+    let picker = await openWithChord(page);
+    await showAll(picker);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    // The agent's own cleanup deletes the transcript.
+    const themeFile = join(fixture.homeDir, ".claude", "projects", fixture.workspaceDir.replace(/[^a-zA-Z0-9]/g, "-"), `${IDS.theme}.jsonl`);
+    await rm(themeFile);
+
+    picker = await openWithChord(page);
+    await picker.getByTestId("session-picker-refresh").click();
+    await picker.getByRole("combobox").fill("contrast");
+    const kept = row(picker, IDS.theme);
+    await expect(kept).toHaveAttribute("data-session-kept", "true", { timeout: 30_000 });
+    await expect(kept).toContainText("Kept copy");
+    await expect(kept).toHaveAttribute("aria-selected", "true");
+    await expect(picker.getByTestId("session-picker-kept")).toContainText("Claude removed this session's file");
+    await expect(picker.getByRole("button", { name: /^Read kept copy/ })).toBeVisible();
+    await expect(picker.getByRole("button", { name: "Fork" })).toHaveCount(0);
+    await expect(picker.getByRole("button", { name: "Split here" })).toHaveCount(0);
+    if (SHOTS) {
+      await mkdir(SHOTS, { recursive: true });
+      await picker.screenshot({ path: join(SHOTS, "session-picker-kept-copy.png") });
+    }
+
+    // Enter and Alt+Enter read it; nothing is resumed or forked.
+    await page.keyboard.press("Alt+Enter");
+    await page.keyboard.press("Enter");
+    const transcript = page.getByTestId("session-transcript");
+    await expect(transcript).toContainText("Two muted labels were too faint");
+    await expect(transcript).toContainText("Kept copy");
+    await page.keyboard.press("Escape");
+    await expect(transcript).toHaveCount(0);
+    expect((await launchCommands(app)).filter((line) => line.includes(IDS.theme))).toEqual([]);
+
+    // Settings counts it, asks before turning keeping off, and Delete index says what it loses.
+    // The first Escape clears the box, the second closes the picker.
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.locator("nav").getByRole("button", { name: "Sessions", exact: true }).click({ force: true });
+    await expect(settings.getByTestId("session-search-kept")).toContainText("1 kept session", { timeout: 15_000 });
+    await expect(settings.getByText("The 1 kept session the agent removed is lost with it")).toBeVisible();
+    await settings.getByRole("switch", { name: "Keep sessions the agent removed" }).click();
+    const ask = settings.getByRole("group", { name: "Kept sessions" });
+    await expect(ask).toContainText("keeps 1 session the agent removed");
+    if (SHOTS) await ask.locator("xpath=ancestor::*[contains(@class,'st-row')][1]").screenshot({ path: join(SHOTS, "settings-kept-ask.png") });
+    await ask.getByRole("button", { name: "Keep", exact: true }).click();
+    await expect(settings.getByRole("switch", { name: "Keep sessions the agent removed" })).not.toBeChecked();
+    await expect(settings.getByTestId("session-search-kept")).toContainText("1 kept session");
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+
+    // No file to reveal or delete; Forget asks first and removes it.
+    picker = await openWithChord(page);
+    await picker.getByRole("combobox").fill("contrast");
+    await expect(kept).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+    await picker.getByRole("button", { name: "More actions" }).click();
+    await expect(page.getByRole("menuitem", { name: "Reveal transcript" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Delete…" })).toHaveCount(0);
+    await page.getByRole("menuitem", { name: "Forget kept copy…" }).click();
+    const confirm = picker.getByTestId("session-picker-confirm-forget");
+    await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await confirm.getByRole("button", { name: "Forget" }).click();
+    await expect(picker.getByRole("status")).toContainText("Kept copy forgotten", { timeout: 15_000 });
+    await expect(kept).toHaveCount(0);
+    await picker.getByRole("combobox").fill("");
+    await picker.getByRole("combobox").fill("contrast");
+    await expect(picker.getByText("No sessions match")).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
 test("Continue in another agent starts it on a handoff note in Codara's own folder", async () => {
   test.setTimeout(120_000);
   const fixture = await prepareFixture();

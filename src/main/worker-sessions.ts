@@ -17,6 +17,7 @@ import {
   resolveSafeClaudeTranscriptPath,
 } from "./orchestration/claude-paths";
 import { buildCodexCliProfileEnvironment } from "./orchestration/codex-cli-profile-execution";
+import { noteSessionDeleted } from "./session-search/deleted-sessions";
 import {
   resolveCodexHomePaths,
   resolveCodexTranscriptPath,
@@ -902,44 +903,50 @@ export async function deleteWorkerSession(
   }
 
   const warnings: string[] = [];
-  if (input.runtime === "codex") {
-    const warning = await runCodexDelete(input.sessionId, options.codexHome);
-    if (warning) warnings.push(warning);
-    await removeIfPresent(input.transcriptPath);
-    await removeCodexCompanionState(input.sessionId, options.codexHome);
-  } else if (input.runtime === "grok") {
-    const sessionDir = grokSessionDir(
-      input.cwd,
-      input.sessionId,
-      options.grokHome,
-    );
-    await removeIfPresent(sessionDir);
-  } else {
-    await removeIfPresent(input.transcriptPath);
-    await removeClaudeCompanionState(input.sessionId, options.claudeStateDir);
-  }
-
   let memoryDeleted = false;
-  if (input.memoryScope === "claude-project") {
-    await assertSafeClaudeStoragePath(
-      claudeConfigDir(options.claudeStateDir),
-      join(dirname(input.transcriptPath), "memory"),
-    );
-    await removeIfPresent(join(dirname(input.transcriptPath), "memory"));
-    memoryDeleted = true;
-  } else if (input.memoryScope === "codex-all") {
-    const { memoriesRoot } = resolveCodexHomePaths(options.codexHome);
-    // memories/ in a managed account is a share link to the personal store
-    // (cli-account-homes.ts); "delete all memories" means the ONE
-    // shared store, so remove the real directory, not just the link — which
-    // removeIfPresent would otherwise unlink and the next heal recreate.
-    // Personal homes reject a symlinked memories/ upstream, so realpath only
-    // ever follows Codara's own share link here.
-    const realMemoriesRoot = await fs
-      .realpath(memoriesRoot)
-      .catch(() => memoriesRoot);
-    await removeIfPresent(realMemoriesRoot);
-    memoryDeleted = true;
+  // Once removal has started the index hears of it, even when a later step
+  // fails: a transcript the person deleted must never become a kept copy.
+  try {
+    if (input.runtime === "codex") {
+      const warning = await runCodexDelete(input.sessionId, options.codexHome);
+      if (warning) warnings.push(warning);
+      await removeIfPresent(input.transcriptPath);
+      await removeCodexCompanionState(input.sessionId, options.codexHome);
+    } else if (input.runtime === "grok") {
+      const sessionDir = grokSessionDir(
+        input.cwd,
+        input.sessionId,
+        options.grokHome,
+      );
+      await removeIfPresent(sessionDir);
+    } else {
+      await removeIfPresent(input.transcriptPath);
+      await removeClaudeCompanionState(input.sessionId, options.claudeStateDir);
+    }
+
+    if (input.memoryScope === "claude-project") {
+      await assertSafeClaudeStoragePath(
+        claudeConfigDir(options.claudeStateDir),
+        join(dirname(input.transcriptPath), "memory"),
+      );
+      await removeIfPresent(join(dirname(input.transcriptPath), "memory"));
+      memoryDeleted = true;
+    } else if (input.memoryScope === "codex-all") {
+      const { memoriesRoot } = resolveCodexHomePaths(options.codexHome);
+      // memories/ in a managed account is a share link to the personal store
+      // (cli-account-homes.ts); "delete all memories" means the ONE
+      // shared store, so remove the real directory, not just the link — which
+      // removeIfPresent would otherwise unlink and the next heal recreate.
+      // Personal homes reject a symlinked memories/ upstream, so realpath only
+      // ever follows Codara's own share link here.
+      const realMemoriesRoot = await fs
+        .realpath(memoriesRoot)
+        .catch(() => memoriesRoot);
+      await removeIfPresent(realMemoriesRoot);
+      memoryDeleted = true;
+    }
+  } finally {
+    noteSessionDeleted(input.runtime, input.sessionId);
   }
 
   return {

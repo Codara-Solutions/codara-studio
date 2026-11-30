@@ -18,6 +18,8 @@ export interface AgentSessionSearchHit {
   cwd: string | null;
   lastAt: string | null;
   messageCount: number;
+  /** Set on a kept copy: why it cannot be resumed. */
+  kept?: string;
 }
 
 export type AgentSessionSearch = (input: {

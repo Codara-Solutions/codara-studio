@@ -941,8 +941,23 @@ conversation (your words in a bubble, the reply without one).
   on the current workspace, and that opening does not change the remembered
   scope. A session row has nowhere else to live in the rail, so naming stays here.
 - A session running in a pane offers **Go to its tab**, never a second resume.
-- A name lives outside the index and outside the transcripts. The index is a
-  cache and the transcripts belong to the CLIs, so neither may be its only home.
+- A name lives outside the index and outside the transcripts. The transcripts
+  belong to the CLIs, and the index is rebuilt from them, so neither may be a
+  name's only home.
+- The index stopped being only a cache on 30 Nov 2026. Agent tools delete old
+  transcripts on their own (Claude Code after 30 days), and the decision was
+  that their text should stay findable. **Keep sessions the agent removed** is off
+  by default, because a public app must not hold on to text its user's tool
+  deleted unless the user asks. With it on, a session whose files are all gone
+  stays as a kept copy, and the index is that text's only home. So: Rebuild
+  and a schema change carry kept copies into the new file, nothing but the
+  user removes them (Forget on a row, Forget kept sessions, Delete index,
+  which says first how many it loses), and turning the setting off asks
+  whether to forget them or keep them until told.
+- A kept copy says **Kept copy** in words on its row and in the detail, never
+  by color alone, and offers only what still exists: reading its text,
+  renaming, pinning and Forget. Resume, fork, split, reveal and delete are not
+  offered, because there is no transcript behind it.
 
 ## Cora chat (2026-11)
 

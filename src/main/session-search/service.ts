@@ -21,8 +21,7 @@ import { BrowserWindow, powerMonitor, shell } from "electron";
 import {
   DEFAULT_SESSION_SEARCH_PREFERENCES,
   EMPTY_SESSION_SEARCH_STATUS,
-  SNIPPET_MARK_END,
-  SNIPPET_MARK_START,
+  agentSearchHit,
   cleanSessionName,
   isSessionSearchAgent,
   normalizeSessionSearchPreferences,
@@ -38,6 +37,7 @@ import {
   type SessionTranscript,
 } from "@shared/session-search";
 import { codaraHome } from "../codara-home";
+import { onSessionDeleted } from "./deleted-sessions";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "../preferences-store";
 import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-tools/session-search";
@@ -313,8 +313,15 @@ function control(message: { type: "pace"; pace: IndexPace } | { type: "pause"; p
 }
 
 async function ensureOpen(): Promise<void> {
+  if (deletingIndex) throw new Error("The session index is being deleted.");
+  if (quitting) throw new Error("Codara is quitting.");
   if (!opened) {
-    const attempt = call<IndexStats>({ type: "open", dbPath: sessionIndexPath(), platform: process.platform }).then(
+    const attempt = call<IndexStats>({
+      type: "open",
+      dbPath: sessionIndexPath(),
+      platform: process.platform,
+      keepRemoved: preferences().keepRemoved,
+    }).then(
       async (stats) => {
         applyStats(stats);
         await sendLabels();
@@ -439,6 +446,8 @@ function applyStats(stats: IndexStats): void {
     messages: stats.messages,
     firstBuild: !stats.built,
     lastSyncAt: stats.lastSyncAt,
+    keptSessions: stats.keptSessions,
+    keptBytes: stats.keptBytes,
   });
   void measureIndexBytes();
 }
@@ -471,6 +480,8 @@ function onPassProgress(filesTotal: number, filesDone: number): void {
 interface RunningPass {
   promise: Promise<void>;
   pace: IndexPace;
+  /** Set by stopPass: a pass that has not sent its sync yet never sends it. */
+  stopped?: boolean;
 }
 
 let pass: RunningPass | null = null;
@@ -514,6 +525,11 @@ function watchPause(): void {
 }
 
 function runPass(pace: IndexPace): Promise<void> {
+  if (pass?.stopped) {
+    // A pass that is stopping does no more work; the one asked for follows it.
+    passWanted = true;
+    return pass.promise;
+  }
   if (pass) {
     if (pace === "interactive" && pass.pace !== "interactive") {
       pass.pace = "interactive";
@@ -531,8 +547,16 @@ function runPass(pace: IndexPace): Promise<void> {
     setStatus({ phase: "indexing", pausedReason: null, filesTotal: 0, filesDone: 0, error: null });
     try {
       await ensureOpen();
+      // A delete the index missed is applied before a pass can keep it.
+      await flushDrops();
       const roots = await resolveSessionRoots();
-      await call({ type: "sync", roots, agents: prefs.agents, pace: current.pace });
+      if (current.stopped) {
+        setStatus({ phase: "idle", pausedReason: null });
+        return;
+      }
+      // Read when the pass starts: a session turned into a kept copy is never
+      // decided on by a setting that changed under it.
+      await call({ type: "sync", roots, agents: prefs.agents, pace: current.pace, keepRemoved: preferences().keepRemoved });
       lastPassAt = Date.now();
       applyStats(await call<IndexStats>({ type: "stats" }));
       setStatus({ phase: "idle", pausedReason: null });
@@ -557,6 +581,7 @@ function runPass(pace: IndexPace): Promise<void> {
 async function stopPass(): Promise<void> {
   const running = pass;
   if (!running) return;
+  running.stopped = true;
   control({ type: "abort" });
   await running.promise.catch(() => undefined);
 }
@@ -604,6 +629,14 @@ function onPreferencesChanged(previous: SessionSearchPreferences, next: SessionS
     scheduleTick(FIRST_BUILD_DELAY_MS);
     return;
   }
+  if (!previous.keepRemoved && next.keepRemoved && pendingDrops.size > 0) {
+    // Deletes from while keeping was off land before any pass can keep them.
+    void applyDropsNow();
+  }
+  if (previous.keepRemoved && !next.keepRemoved && pass) {
+    // A pass that started with keeping on must not keep anything more.
+    void restartPass();
+  }
   if (next.enabled && previous.agents.join() !== next.agents.join()) {
     // Agents taken out are dropped by the next pass; agents added are read.
     passWanted = true;
@@ -638,6 +671,19 @@ export async function stopSessionSearch(): Promise<void> {
   tickTimer = null;
   if (pauseTimer) clearInterval(pauseTimer);
   pauseTimer = null;
+  // Drops still waiting are applied before quitting, briefly: a deleted
+  // session must not come back as a kept copy at the next launch.
+  if (pendingDrops.size > 0 && (await indexFileExists())) {
+    // Bounded as a whole, the stop included: quitting never waits on a pass.
+    const apply = async () => {
+      await stopPass();
+      await ensureOpen();
+      await flushDrops();
+    };
+    await Promise.race([apply().catch(() => undefined), new Promise<void>((done) => setTimeout(done, 1_000).unref())]);
+  }
+  // A drop step that ran out of time must not open the index again.
+  quitting = true;
   await stopWorker();
 }
 
@@ -650,7 +696,8 @@ export async function stopSessionSearch(): Promise<void> {
  */
 export function sessionSearchStatus(load = false): SessionSearchStatus {
   const prefs = preferences();
-  if (load && prefs.enabled && !statsLoaded && started) {
+  // Off too: kept copies stay until forgotten, and Settings counts them.
+  if (load && !statsLoaded && started) {
     statsLoaded = true;
     void indexFileExists().then((exists) => (exists ? ensureOpen().catch(() => undefined) : undefined));
   }
@@ -826,14 +873,142 @@ export async function revealSessionTranscript(key: unknown): Promise<boolean> {
 }
 
 export async function rebuildSessionIndex(): Promise<SessionSearchStatus> {
-  if (!preferences().enabled) return sessionSearchStatus();
+  if (!preferences().enabled || deletingIndex) return sessionSearchStatus();
   await stopPass();
-  if (opened) await call({ type: "remove" }).catch(() => undefined);
-  opened = null;
-  await removeIndexFiles();
+  // Everything but the kept copies, which no transcript can give back.
+  // Anything that needs the index meanwhile waits for the new file.
+  const rebuilt = call<IndexStats>({
+    type: "rebuild",
+    dbPath: sessionIndexPath(),
+    platform: process.platform,
+    keepRemoved: preferences().keepRemoved,
+  });
+  const reopened = rebuilt.then(() => undefined);
+  reopened.catch(() => undefined);
+  opened = reopened;
+  try {
+    const stats = await rebuilt;
+    setStatus({ error: null, firstBuild: true });
+    applyStats(stats);
+  } catch (err) {
+    if (opened === reopened) opened = null;
+    setStatus({ phase: "error", error: messageOf(err) });
+    return sessionSearchStatus();
+  }
   lastPassAt = 0;
-  setStatus({ sessions: 0, messages: 0, indexBytes: 0, firstBuild: true, lastSyncAt: null, error: null });
   void runPass("interactive");
+  return sessionSearchStatus();
+}
+
+/** Removes one kept copy's text from the index for good. */
+export async function forgetKeptSession(key: unknown): Promise<SessionSearchStatus> {
+  if (!isSessionLabelKey(key)) throw new Error("Not a session.");
+  // The file is rewritten without the text, which a pass must not be writing to.
+  await stopPass();
+  await ensureOpen();
+  try {
+    if (await call<boolean>({ type: "forget", key })) await clearLabels([key]);
+  } finally {
+    // Rows can be gone even when the rewrite after them failed.
+    await reloadStats();
+  }
+  return sessionSearchStatus();
+}
+
+async function reloadStats(): Promise<void> {
+  const stats = await call<IndexStats>({ type: "stats" }).catch(() => null);
+  if (stats) applyStats(stats);
+}
+
+/** Names and pins of sessions forgotten for good; one write, and only if any had one. */
+async function clearLabels(keys: readonly string[]): Promise<void> {
+  const store = sessionLabelStore();
+  await store.load().catch(() => undefined);
+  const labelled = store.snapshot();
+  const toClear = keys.filter((key) => key in labelled);
+  for (const key of toClear) await store.update(key, { name: null, pinned: false }).catch(() => undefined);
+  if (toClear.length > 0) await sendLabels().catch(() => undefined);
+}
+
+/**
+ * A session deleted in Codara leaves the index now, so the next pass never
+ * takes its missing transcript for one the agent removed and keeps it.
+ */
+async function dropDeletedSession(agent: string, sessionId: string): Promise<void> {
+  const key = `${agent}:${sessionId}`;
+  if (!isSessionLabelKey(key)) return;
+  pendingDrops.add(key);
+  // With keeping off nothing changes: a pass drops a session whose transcript
+  // is gone, and the next one applies the drop before it reads anything.
+  if (!preferences().keepRemoved) return;
+  await applyDropsNow();
+}
+
+/**
+ * Stops a pass that could keep a session deleted meanwhile, drops what is
+ * waiting, and starts the pass again: a pass reading that session would
+ * write it back with the row ids it already holds.
+ */
+async function applyDropsNow(): Promise<void> {
+  if (deletingIndex || !(await indexFileExists())) return;
+  await restartPass(async () => {
+    // Delete index may have removed the file meanwhile; nothing to drop then.
+    if (deletingIndex || !(await indexFileExists())) {
+      pendingDrops.clear();
+      return;
+    }
+    await ensureOpen();
+    await flushDrops();
+    applyStats(await call<IndexStats>({ type: "stats" }));
+  }).catch(() => undefined);
+}
+
+/** Set while Delete index runs, so nothing opens (and so creates) the file again. */
+let deletingIndex = false;
+/** Set once quitting has applied what it could; nothing opens the index after it. */
+let quitting = false;
+
+/**
+ * Stops the running pass, does `between`, and starts it again at the pace it
+ * had: an interactive first build is not turned into a paused background one.
+ */
+async function restartPass(between: () => Promise<void> = async () => undefined): Promise<void> {
+  const pace = pass?.pace ?? null;
+  await stopPass();
+  try {
+    await between();
+  } finally {
+    if (pace && preferences().enabled && !deletingIndex) void runPass(pace);
+  }
+}
+
+/** Sessions deleted in Codara that the index has not dropped yet. */
+const pendingDrops = new Set<string>();
+
+async function flushDrops(): Promise<void> {
+  for (const key of [...pendingDrops]) {
+    await call<boolean>({ type: "drop", key });
+    pendingDrops.delete(key);
+  }
+}
+
+onSessionDeleted((agent, sessionId) => void dropDeletedSession(agent, sessionId));
+void import("../orchestration/run-store").then(
+  ({ onRunDeleted }) => onRunDeleted(({ runId }) => dropDeletedSession("cora", runId)),
+  () => undefined,
+);
+
+/** Removes every kept copy; works with search off, where they otherwise wait to be told. */
+export async function forgetKeptSessions(): Promise<SessionSearchStatus> {
+  if (!(await indexFileExists())) return sessionSearchStatus();
+  await stopPass();
+  await ensureOpen();
+  try {
+    // Their names and pins go with them, as with a single Forget.
+    await clearLabels(await call<string[]>({ type: "forget-kept" }));
+  } finally {
+    await reloadStats();
+  }
   return sessionSearchStatus();
 }
 
@@ -851,12 +1026,32 @@ async function setPreferences(next: SessionSearchPreferences): Promise<void> {
 
 /** Deletes the index and turns search off, so nothing rebuilds it. */
 export async function deleteSessionIndex(): Promise<SessionSearchStatus> {
+  deletingIndex = true;
+  try {
+    return await deleteIndexNow();
+  } finally {
+    deletingIndex = false;
+  }
+}
+
+async function deleteIndexNow(): Promise<SessionSearchStatus> {
   await stopPass();
   await stopWorker();
+  pendingDrops.clear();
   await removeIndexFiles();
   lastPassAt = 0;
   statsLoaded = false;
-  setStatus({ sessions: 0, messages: 0, indexBytes: 0, firstBuild: true, lastSyncAt: null, filesDone: 0, filesTotal: 0 });
+  setStatus({
+    sessions: 0,
+    messages: 0,
+    indexBytes: 0,
+    keptSessions: 0,
+    keptBytes: 0,
+    firstBuild: true,
+    lastSyncAt: null,
+    filesDone: 0,
+    filesTotal: 0,
+  });
   await setPreferences({ ...preferences(), enabled: false });
   return sessionSearchStatus();
 }
@@ -875,8 +1070,6 @@ export async function dismissSessionSearchIntro(): Promise<SessionSearchStatus> 
 
 // ── The agent tool ────────────────────────────────────────────────────────
 
-const AGENT_SNIPPET_CHARS = 240;
-
 /**
  * codara_session_search: the calling workspace's project only, unless the
  * person chose every session in Settings. Snippets are short and unmarked.
@@ -890,23 +1083,11 @@ export const searchSessionsForAgent: AgentSessionSearch = async (input) => {
     { query: input.query, scope, cwd: input.cwd, limit: Math.max(1, Math.min(20, input.limit)) },
     AGENT_SNIPPET_TOKENS,
   );
-  const strip = (text: string | null) =>
-    text === null
-      ? null
-      : text.split(SNIPPET_MARK_START).join("").split(SNIPPET_MARK_END).join("").slice(0, AGENT_SNIPPET_CHARS);
   return {
     scope,
     correction: result.correction ?? null,
     unknownWords: result.unknownWords ?? [],
-    hits: result.hits.map((hit) => ({
-      agent: hit.agent,
-      sessionId: hit.sessionId,
-      title: hit.title.slice(0, 200),
-      snippet: strip(hit.snippet),
-      cwd: hit.cwd,
-      lastAt: hit.lastAt ? new Date(hit.lastAt).toISOString() : null,
-      messageCount: hit.messageCount,
-    })),
+    hits: result.hits.map(agentSearchHit),
   };
 };
 
@@ -926,6 +1107,8 @@ export function registerSessionSearchIpc(handle: IpcHandle): void {
   handle("sessionSearch:reveal", (_event, key: unknown) => revealSessionTranscript(key));
   handle("sessionSearch:handoff", (_event, key: unknown, target: unknown) => sessionHandoff(key, target));
   handle("sessionSearch:rebuild", () => rebuildSessionIndex());
+  handle("sessionSearch:forget", (_event, key: unknown) => forgetKeptSession(key));
+  handle("sessionSearch:forget-kept", () => forgetKeptSessions());
   handle("sessionSearch:delete", () => deleteSessionIndex());
   handle("sessionSearch:dismiss-intro", () => dismissSessionSearchIntro());
 }

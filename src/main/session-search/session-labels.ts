@@ -1,6 +1,7 @@
 // The names and pins a person gives agent sessions. They live in their own
 // file in the Codara home, not in the index and not in the transcripts: the
-// index is a cache that can be deleted, and the transcripts belong to the CLIs.
+// index is rebuilt from the transcripts and can be deleted, and the
+// transcripts belong to the CLIs.
 // No Electron here, so scripts/test-session-search.cjs can run it.
 
 import { promises as fs } from "node:fs";

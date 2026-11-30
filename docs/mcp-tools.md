@@ -1280,7 +1280,7 @@ In `studio` outside a Cora chat and in `execute`.
 
 | Tool | What it does |
 |---|---|
-| `codara_session_search` | Searches what was said in past Claude Code, Codex, Grok, Pi and Cora sessions on this computer, from Codara's [session index](./agent-session-search.md). `query` is the words to find (at most 200 characters), `limit` the number of sessions (default 8, at most 20). Each result has the agent, session id, title, folder, last use, message count and an excerpt of at most 240 characters. Read-only. |
+| `codara_session_search` | Searches what was said in past Claude Code, Codex, Grok, Pi and Cora sessions on this computer, from Codara's [session index](./agent-session-search.md). `query` is the words to find (at most 200 characters), `limit` the number of sessions (default 8, at most 20). Each result has the agent, session id, title, folder, last use, message count and an excerpt of at most 240 characters; a kept copy (a session whose file the agent removed, kept only with **Keep sessions the agent removed** on) also has a `kept` note saying it cannot be resumed. Read-only. |
 
 It searches the project of the caller's own workspace (every worktree of its
 repository), found from the terminal pane or Cora chat the agent runs in,

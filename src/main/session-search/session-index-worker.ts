@@ -23,8 +23,8 @@ import {
 export type IndexPace = "background" | "interactive";
 
 export type SessionIndexJob =
-  | { id: number; type: "open"; dbPath: string; platform: string }
-  | { id: number; type: "sync"; roots: SessionSourceRoot[]; agents: SessionSearchAgent[]; pace: IndexPace }
+  | { id: number; type: "open"; dbPath: string; platform: string; keepRemoved: boolean }
+  | { id: number; type: "sync"; roots: SessionSourceRoot[]; agents: SessionSearchAgent[]; pace: IndexPace; keepRemoved: boolean }
   | { id: number; type: "search"; input: IndexSearchInput }
   | { id: number; type: "stats" }
   | { id: number; type: "session"; key: string }
@@ -32,6 +32,10 @@ export type SessionIndexJob =
   | { id: number; type: "preview"; key: string; limit: number; clipChars: number }
   | { id: number; type: "handoff"; key: string; budget: number; clipChars: number }
   | { id: number; type: "labels"; labels: SessionLabels }
+  | { id: number; type: "forget"; key: string }
+  | { id: number; type: "forget-kept" }
+  | { id: number; type: "drop"; key: string }
+  | { id: number; type: "rebuild"; dbPath: string; platform: string; keepRemoved: boolean }
   | { id: number; type: "remove" }
   | { id: number; type: "close" };
 
@@ -82,6 +86,8 @@ export class Pacer implements IndexPacer {
   }
 }
 
+const LIFECYCLE_JOBS = new Set<SessionIndexJob["type"]>(["open", "rebuild", "remove", "close"]);
+
 function lowerOwnPriority(): void {
   if (process.platform !== "linux") return;
   try {
@@ -100,6 +106,7 @@ function startThread(): void {
   let pacer: Pacer | null = null;
   let running: Promise<unknown> | null = null;
   let labels: SessionLabels = {};
+  let lifecycle: Promise<unknown> = Promise.resolve();
   const post = (message: SessionIndexMessage) => port.postMessage(message);
   const requireIndex = (): SessionIndex => {
     if (!index) throw new Error("The session index is not open.");
@@ -110,14 +117,19 @@ function startThread(): void {
     switch (job.type) {
       case "open":
         index?.close();
-        index = await SessionIndex.open(job.dbPath, job.platform);
+        index = null;
+        index = await SessionIndex.open(job.dbPath, job.platform, { keepRemoved: job.keepRemoved });
         return requireIndex().stats();
       case "sync": {
         const current = requireIndex();
         if (pacer) throw new Error("A pass is already running.");
         pacer = new Pacer(job.pace);
-        running = current.sync(job.roots, new Set(job.agents), pacer, (progress) =>
-          post({ type: "progress", ...progress }),
+        running = current.sync(
+          job.roots,
+          new Set(job.agents),
+          pacer,
+          (progress) => post({ type: "progress", ...progress }),
+          { keepRemoved: job.keepRemoved },
         );
         try {
           return await running;
@@ -148,6 +160,27 @@ function startThread(): void {
         labels = job.labels;
         requireIndex().applyLabels(labels);
         return null;
+      case "forget":
+        return requireIndex().forget(job.key);
+      case "forget-kept":
+        return requireIndex().forgetKept();
+      case "drop":
+        // A pass mid-way through that session would write it again with the
+        // row ids it holds: it stops and rolls back first.
+        if (pacer) pacer.aborted = true;
+        await running?.catch(() => undefined);
+        return requireIndex().drop(job.key);
+      case "rebuild": {
+        // Kept copies cannot be read again from disk, so they move to the new file.
+        if (pacer) pacer.aborted = true;
+        await running?.catch(() => undefined);
+        index?.close();
+        index = null;
+        await SessionIndex.replaceKeepingKept(job.dbPath, job.platform, { keepRemoved: job.keepRemoved });
+        index = await SessionIndex.open(job.dbPath, job.platform, { keepRemoved: job.keepRemoved });
+        index.applyLabels(labels);
+        return index.stats();
+      }
       case "remove": {
         // Let a running pass reach its next checkpoint and roll back first.
         if (pacer) pacer.aborted = true;
@@ -181,7 +214,12 @@ function startThread(): void {
       return;
     }
     const job = message;
-    run(job).then(
+    // Opening, replacing, removing and closing the file run one at a time,
+    // and every other job waits for the one under way: nothing may open the
+    // old file while Rebuild swaps it, or read through a closed handle.
+    const work = lifecycle.then(() => run(job));
+    if (LIFECYCLE_JOBS.has(job.type)) lifecycle = work.catch(() => undefined);
+    work.then(
       (value) => post({ type: "reply", id: job.id, ok: true, value }),
       (err: unknown) =>
         post({
