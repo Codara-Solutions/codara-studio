@@ -6,6 +6,7 @@
 // provides the search at startup: importing it here would pull the account
 // and git layers into every bundle of this folder.
 
+import { sessionSearchAgentNote, type SessionSearchCorrection } from "@shared/session-search";
 import { loadState } from "../storage";
 import { PreviewToolParamsError, type PreviewToolHost, type PreviewToolTable } from "./types";
 
@@ -25,7 +26,15 @@ export type AgentSessionSearch = (input: {
   query: string;
   cwd: string | null;
   limit: number;
-}) => Promise<{ scope: "project" | "all"; hits: AgentSessionSearchHit[] } | { error: string }>;
+}) => Promise<
+  | {
+      scope: "project" | "all";
+      hits: AgentSessionSearchHit[];
+      correction?: SessionSearchCorrection | null;
+      unknownWords?: string[];
+    }
+  | { error: string }
+>;
 
 let search: AgentSessionSearch | null = null;
 
@@ -79,13 +88,15 @@ async function runSessionSearch(
   const cwd = await callerFolder(params, host);
   const result = await search({ query, cwd, limit });
   if ("error" in result) return { ok: false, note: result.error };
+  const note = sessionSearchAgentNote(result.hits.length, result.correction, result.unknownWords);
   return {
     ok: true,
     scope: result.scope === "all" ? "every indexed session" : "this project",
     sessions: result.hits,
-    ...(result.hits.length === 0
-      ? { note: "No session matched. Try fewer or other words." }
+    ...(result.correction && result.hits.length > 0
+      ? { searchedFor: result.correction.query, replaced: result.correction.replaced }
       : {}),
+    ...(note ? { note } : {}),
   };
 }
 

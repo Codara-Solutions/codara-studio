@@ -418,6 +418,18 @@
   box-shadow: var(--focus-ring);
 }
 
+.sp-correction {
+  flex: 0 0 auto;
+  margin: 6px 14px 0;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.sp-correction strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .sp-new {
   flex: 0 0 auto;
   display: flex;

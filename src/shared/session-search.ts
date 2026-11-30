@@ -149,11 +149,22 @@ export interface SessionSearchHit {
   kept: boolean;
 }
 
+/** A search that found nothing, run again with the closest indexed word for each word the index has never seen. */
+export interface SessionSearchCorrection {
+  /** The words the hits are for, the replacements included. */
+  query: string;
+  replaced: { from: string; to: string }[];
+}
+
 export interface SessionSearchResult {
   hits: SessionSearchHit[];
   hasMore: boolean;
   tookMs: number;
   status: SessionSearchStatus;
+  /** Set when the hits are for corrected words, not the typed ones. */
+  correction?: SessionSearchCorrection | null;
+  /** Words the index has never seen and has no close word for. */
+  unknownWords?: string[];
 }
 
 export type SessionSearchPhase = "off" | "idle" | "indexing" | "paused" | "error";
@@ -335,6 +346,68 @@ export function buildFtsMatch(query: string, mode: "all" | "any" = "all"): strin
     return index === terms.length - 1 ? `${body}*` : body;
   });
   return quoted.join(mode === "all" ? " " : " OR ");
+}
+
+/**
+ * A word as the index stores it (unicode61, remove_diacritics 2): lower
+ * case, accents removed from Latin letters only, a final sigma as any other.
+ */
+export function foldSessionTerm(term: string): string {
+  return term
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
+    .normalize("NFC")
+    .replace(/ς/g, "σ");
+}
+
+const CORRECTION_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+const CYRILLIC_LETTERS = "абвгдеёжзийклмнопрстуфхцчшщъыьэюяіїєґ";
+// The index keeps Greek accents, so accented vowels are letters of their own.
+const GREEK_LETTERS = "αβγδεζηθικλμνξοπρστυφχψωάέήίόύώϊϋΐΰ";
+
+/**
+ * Every word one edit away from `term`: a letter dropped, added, changed, or
+ * two neighbours swapped. Short words and numbers get none: one edit turns
+ * them into too many other real words.
+ */
+export function sessionTermNeighbours(term: string): string[] {
+  const chars = Array.from(term);
+  if (chars.length < 3 || chars.length > 40 || /^\p{N}+$/u.test(term)) return [];
+  const script = /\p{Script=Cyrillic}/u.test(term) ? CYRILLIC_LETTERS : /\p{Script=Greek}/u.test(term) ? GREEK_LETTERS : "";
+  const letters = Array.from(new Set([...CORRECTION_ALPHABET, ...script, ...chars]));
+  const out = new Set<string>();
+  for (let i = 0; i <= chars.length; i += 1) {
+    const head = chars.slice(0, i).join("");
+    const tail = chars.slice(i).join("");
+    for (const letter of letters) out.add(head + letter + tail);
+    if (i === chars.length) continue;
+    const rest = chars.slice(i + 1).join("");
+    out.add(head + rest);
+    for (const letter of letters) out.add(head + letter + rest);
+    if (i + 1 < chars.length) out.add(head + chars[i + 1] + chars[i] + chars.slice(i + 2).join(""));
+  }
+  out.delete(term);
+  return [...out];
+}
+
+/** What codara_session_search tells an agent about words it replaced or could not find. */
+export function sessionSearchAgentNote(
+  hitCount: number,
+  correction: SessionSearchCorrection | null | undefined,
+  unknownWords: readonly string[] | undefined,
+): string | null {
+  const notes: string[] = [];
+  if (correction && hitCount > 0) {
+    const pairs = correction.replaced.map(({ from, to }) => `"${from}" with "${to}"`).join(", ");
+    notes.push(`Nothing matched the words as typed, so these are results for "${correction.query}" (replaced ${pairs}).`);
+  } else if (hitCount === 0) {
+    notes.push("No session matched. Try fewer or other words.");
+  }
+  if (unknownWords && unknownWords.length > 0) {
+    notes.push(`No indexed word is close to: ${unknownWords.join(", ")}.`);
+  }
+  return notes.length > 0 ? notes.join(" ") : null;
 }
 
 // ── Progress line ─────────────────────────────────────────────────────────
