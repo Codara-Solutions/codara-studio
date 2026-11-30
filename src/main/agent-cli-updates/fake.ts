@@ -114,7 +114,7 @@ export function createFakeDependencies(): Pick<
       return controls.live[tool] ?? 0;
     },
     exists: async () => true,
-    pi: async () => ({ version: "1.5.2", pinnedVersion: "1.5.2", source: "bundled" }),
+    pi: async () => ({ version: "1.7.0", pinnedVersion: "1.7.0", source: "bundled" }),
     // Kept in memory, read back under the lock as a file would be.
     loadState: async () => structuredClone(saved),
     saveState: async (state) => {
