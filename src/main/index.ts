@@ -975,8 +975,9 @@ function createWindow(): void {
   windowForEvents.once("closed", () => {
     if (mainWindow === windowForEvents || mainWindow === null) markRendererNotReady();
     // Written at once: when Electron ends the app itself it destroys the
-    // windows first, and Node is gone right after.
-    if (!isQuitting) {
+    // windows first, and Node is gone right after. Studio's own exits have
+    // their line already.
+    if (!isQuitting && !studioExitReason) {
       const others = BrowserWindow.getAllWindows().filter((win) => win !== windowForEvents && !win.isDestroyed()).length;
       logMainSync("lifecycle", `main window closed while Studio was not quitting (pid ${process.pid}, other windows: ${others})`);
     }
@@ -1947,7 +1948,8 @@ app.on("will-quit", () => {
   logMainSync("lifecycle", `will-quit (pid ${process.pid})`);
 });
 app.on("quit", (_event, exitCode) => {
-  // Every quit Studio makes runs its cleanup first (before-quit below).
+  // Every quit Studio makes either runs its cleanup (before-quit below) or
+  // goes through exitWithReason.
   const unrequested = describeUnrequestedQuit({
     beforeQuit: cleanupRan,
     studioExit: studioExitReason,
