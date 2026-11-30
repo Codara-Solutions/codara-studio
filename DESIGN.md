@@ -1556,8 +1556,8 @@ was rejected too: the panel follows the workspace in view.
 - Finished is a summary first (owner's third round, 30 Nov 2026: an hour of
   one coordinator's work gave seven tall rows, several about the same pull
   request). One line per subject: the first pull request or issue a report
-  names (the same number in the same repository), else its bold lead phrase,
-  else its session (`src/shared/catch-up-summary.ts`, plain rules, no model).
+  names (the same number in the same repository), else its bold lead phrase
+  within its session, else its session (`src/shared/catch-up-summary.ts`, plain rules, no model).
   The newest report about it gives the line: its first sentence on one line,
   a quiet state word when the sentence says merged, approved, failed or
   waiting, and "N updates" when older ones exist. Newest subject first, at

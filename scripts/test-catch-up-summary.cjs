@@ -110,8 +110,8 @@ test("the bold lead phrase is the subject when no pull request is named", ({ sum
   assert.deepEqual(
     summary.subjects.map((subject) => [subject.key, subject.kind, subject.reports.length]),
     [
-      ["lead:intern access", "lead", 2],
-      ["lead:backups", "lead", 1],
+      ["lead:intern access@session-a", "lead", 2],
+      ["lead:backups@session-a", "lead", 1],
     ],
   );
 });
@@ -219,6 +219,80 @@ test("review round 1: the header's time is never after a report it counts", ({ s
   // A report that came while the list was held, older than the Got it that followed.
   const summary = sum.catchUpFinishedSummary([pane("a", [item("Sorted the seed list.", 10 * MIN)], "session-a", 12 * MIN)]);
   assert.equal(summary.since, 10 * MIN);
+});
+
+test("review round 2: the same bold lead phrase in two sessions is two subjects", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([
+    pane("a", [item("Root cause: a race in the watering timer", 1 * MIN, ["**Root cause**: a race in the watering timer"])]),
+    pane("b", [item("Root cause: a stale cache in the seed search", 2 * MIN, ["**Root cause:** a stale cache in the seed search"])]),
+  ]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => [subject.key, subject.reports.length]),
+    [
+      ["lead:root cause@session-b", 1],
+      ["lead:root cause@session-a", 1],
+    ],
+  );
+});
+
+test("review round 2: no state from a question, a negation or a state that is over", ({ sum }) => {
+  const state = (text) => sum.catchUpSubjectState(sum.catchUpFirstSentence(text));
+  assert.equal(state("Is #12 merged? No, CI is red."), null);
+  assert.equal(state("Approved? No, changes requested."), null);
+  assert.equal(state("Merged? Not yet, CI is red"), null);
+  assert.equal(state("Waiting is over: #12 is open again."), null);
+  assert.equal(state("Blocked no longer: the key came back."), null);
+  assert.equal(state("Nothing failed in the run."), null);
+  assert.equal(state("Ran the suite without failing tests."), null);
+  // Still a state when it says so plainly.
+  assert.equal(state("Waiting for review: the frost table is done."), "waiting");
+  assert.equal(state("The nightly run failed on the frost table."), "failed");
+});
+
+test("review round 2: at the same time, the later report in the pane is the newer", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([pane("a", [item("#5 failed on the frost table", 7 * MIN), item("#5 merged", 7 * MIN)])]);
+  assert.equal(summary.subjects[0].text, "#5 merged");
+  assert.equal(summary.subjects[0].state, "merged");
+  assert.deepEqual(summary.subjects[0].reports.map((report) => report.item.text), ["#5 merged", "#5 failed on the frost table"]);
+});
+
+test("review round 2: colours, code, folders and files are no reference; PR#12 is one", ({ sum }) => {
+  const kinds = (...texts) => sum.catchUpFinishedSummary([pane("a", texts.map((text, n) => item(text, (n + 1) * MIN)))]).subjects.map((subject) => subject.key);
+  assert.deepEqual(kinds("Set the background to #112233"), ["session:session-a"]);
+  assert.deepEqual(kinds("Set the border to #11223344"), ["session:session-a"]);
+  assert.deepEqual(kinds("Renamed `#123` in the seed table"), ["session:session-a"]);
+  assert.deepEqual(kinds("Wrote docs/guide#12 for the beds"), ["session:session-a"]);
+  assert.deepEqual(kinds("Linked notes/plan.md#12 from the index"), ["session:session-a"]);
+  assert.deepEqual(kinds("Moved the beds#12 table"), ["session:session-a"]);
+  assert.deepEqual(kinds("PR#12 opened"), ["pull:?#12@session-a"]);
+  assert.deepEqual(kinds("Opened (#12) for the beds"), ["pull:?#12@session-a"]);
+  assert.deepEqual(kinds("#12 opened"), ["pull:?#12@session-a"]);
+  // A repository named like a library still is one.
+  assert.deepEqual(kinds("acme/next.js#12 opened"), ["pull:acme/next.js#12"]);
+  // A reference in a code fence of the body is code too.
+  const fenced = sum.catchUpFinishedSummary([pane("a", [{ ...item("Wrote the seed import", MIN), body: "```\ngit log #12\n```" }])]);
+  assert.equal(fenced.subjects[0].kind, "session");
+});
+
+test("review round 2: a number two repositories share keeps its repository on the line", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([pane("a", [item("acme/shop#12 opened", 1 * MIN), item("acme/blog#12 opened", 2 * MIN), item("#12 is merged, see https://github.com/acme/shop/pull/12", 3 * MIN)])]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => [subject.key, subject.tag]),
+    [
+      ["pull:acme/shop#12", "acme/shop#12"],
+      ["pull:acme/blog#12", null],
+    ],
+  );
+  // Not shared: the sentence's #12 is enough.
+  const one = sum.catchUpFinishedSummary([pane("a", [item("#12 is merged, see https://github.com/acme/shop/pull/12", 3 * MIN)])]);
+  assert.equal(one.subjects[0].tag, null);
+});
+
+test("review round 2: the first sentence does not end at an abbreviation, a version, a decimal or an address", ({ sum }) => {
+  assert.equal(sum.catchUpFirstSentence("Fixed the bug, e.g. the parser crash. Then the docs."), "Fixed the bug, e.g. the parser crash.");
+  assert.equal(sum.catchUpFirstSentence("Compared the old import vs. the new one. Both pass."), "Compared the old import vs. the new one.");
+  assert.equal(sum.catchUpFirstSentence("Watered bed No. 4 and the roses. Next the paths."), "Watered bed No. 4 and the roses.");
+  assert.equal(sum.catchUpFirstSentence("Bumped to v1.2.3 and 3.5 ms faster, see https://example.com/a.b/c. Next."), "Bumped to v1.2.3 and 3.5 ms faster, see https://example.com/a.b/c.");
 });
 
 test("Got it clears the summary and its history", ({ sum, mod }) => {

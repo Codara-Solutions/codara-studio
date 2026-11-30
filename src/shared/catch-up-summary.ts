@@ -4,7 +4,8 @@
 //
 // A subject is what a report is about: the first pull request or issue it
 // names (the same number in the same repository is one subject), else the
-// bold phrase it opens with, else the session it came from. The newest
+// bold phrase it opens with (within its session), else the session it came
+// from. The newest
 // report about a subject says where it stands; the older ones are history.
 //
 // Pure and shared: the renderer draws it, scripts/test-catch-up-summary.cjs
@@ -46,11 +47,16 @@ export interface CatchUpSummary {
   rest: CatchUpSubject[];
 }
 
-// owner/repo#123, a GitHub pull or issue address, or a bare #123 (not part
-// of a path or a word: src/main/file#12 is no reference; nor a colour or a
-// step: "colour to #112233", "step #2").
+// owner/repo#123, a GitHub pull or issue address, or a bare #123 at the
+// start, after a space, an opening bracket or "PR" (not part of a path or a
+// word: src/main/file#12 is no reference; nor a colour or a step: "colour to
+// #112233", "step #2"; six digits or more are a colour, not a number).
 const REF_RE =
-  /(?<![\w.])(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d{1,7})\b|(?<![\w./-])([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b|(?<![\w/&#-])(?<!\b(?:colou?r|step|item|finding|point|part|phase|round|no\.?|number)\s(?:to\s|is\s|of\s)?)#(\d{1,6})\b/gi;
+  /(?<![\w.])(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d{1,7})\b|(?<![\w./-])([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b|(?<=^|[\s([{*]|\bPR)(?<!\b(?:colou?r|step|item|finding|point|part|phase|round|no\.?|number)\s(?:to\s|is\s|of\s)?)#(\d{1,5})\b/gi;
+// "docs/guide#12" and "notes/plan.md#12" are a folder and a file, not a repository.
+const NOT_REPO_RE = /^(?:docs?|src|lib|libs|tests?|scripts?|app|apps|packages?|bin|dist|build|public|assets|resources|config|examples?)\/|\.(?:md|mdx|txt|html?|tsx?|jsx|cjs|mjs|json|ya?ml|toml|py|rs|go|css|sh)$/i;
+// Code is no reference: "`#123`" in a code span or a fenced block.
+const CODE_RE = /```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
 const LEAD_RE = /^\s*(?:\*\*|__)([^*_\n]{2,60}?)\s*:?\s*(?:\*\*|__)/;
 // A single status word in bold says how, not what: "**Fixed** the parser"
 // and "**Fixed** the login" are two subjects.
@@ -79,9 +85,10 @@ function about(item: CatchUpItem): { ref: Ref | null; lead: string | null } {
 
 /** The first pull request or issue an item names; its repository from any reference to the same number in it. */
 function firstRef(item: CatchUpItem): Ref | null {
-  const text = [item.text, ...(item.items ?? []), item.body ?? ""].join("\n");
+  const text = [item.text, ...(item.items ?? []), item.body ?? ""].join("\n").replace(CODE_RE, " ");
   let first: Ref | null = null;
   for (const match of text.matchAll(REF_RE)) {
+    if (match[3] && NOT_REPO_RE.test(match[3])) continue;
     const repo = (match[1] ?? match[3] ?? null)?.toLowerCase() ?? null;
     const number = String(Number(match[2] ?? match[4] ?? match[5]));
     if (!first) first = { repo, number };
@@ -98,15 +105,30 @@ function leadPhrase(item: CatchUpItem): string | null {
   return words && !GENERIC_LEADS.has(words) ? words : null;
 }
 
+const ABBREVIATIONS = new Set(["e.g", "eg", "i.e", "ie", "vs", "etc", "approx", "cf", "incl", "ca"]);
+
 /** The first sentence of a headline; a longer one is cut where the line ends on screen. */
 export function catchUpFirstSentence(text: string): string {
-  const end = text.search(/[.!?](?=\s|$)/);
-  return end >= 3 ? text.slice(0, end + 1) : text;
+  // A dot inside a version, a decimal or an address has no space after it;
+  // one after "e.g." or "No. 5" ends no sentence.
+  for (const match of text.matchAll(/[.!?](?=\s|$)/g)) {
+    const end = match.index ?? 0;
+    if (end < 3) continue;
+    if (match[0] === ".") {
+      const word = (/(\S+)$/.exec(text.slice(0, end))?.[1] ?? "").replace(/^[^\p{L}]+/u, "").toLowerCase();
+      if (ABBREVIATIONS.has(word) || (word === "no" && /^\s+\d/.test(text.slice(end + 1)))) continue;
+    }
+    return text.slice(0, end + 1);
+  }
+  return text;
 }
 
 // Words within the three before a state that make it not (yet) so: "not yet
-// merged", "to be merged", "no tests failed", "once approved".
-const NOT_SO_RE = /\b(?:not|never|yet|no|none|zero|0|be|once|until|if|when|before|unless|cannot|can't|won't|isn't|wasn't|hasn't|haven't|aren't|didn't|doesn't)$/;
+// merged", "to be merged", "no tests failed", "once approved", "nothing
+// failed", "without failing tests".
+const NOT_SO_RE = /\b(?:not|never|yet|no|none|nothing|without|zero|0|be|once|until|if|when|before|unless|cannot|can't|won't|isn't|wasn't|hasn't|haven't|aren't|didn't|doesn't)$/;
+// Words after it that say it is past: "waiting is over", "blocked no longer".
+const PAST_RE = /^\s+(?:(?:is|are|was)\s+)?(?:over|no longer)\b/;
 
 function says(text: string, word: RegExp, after?: RegExp): boolean {
   for (const match of text.matchAll(word)) {
@@ -114,15 +136,18 @@ function says(text: string, word: RegExp, after?: RegExp): boolean {
     // Within its own clause: "not yet merged: waiting for CI" is waiting.
     const before = (text.slice(0, index).split(/[.:;,!?()]/).pop() ?? "").trim().split(/\s+/).slice(-3);
     if (before.some((entry) => NOT_SO_RE.test(entry.replace(/[^\w']/g, "")))) continue;
-    if (after?.test(text.slice(index + match[0].length))) continue;
+    const rest = text.slice(index + match[0].length);
+    if (PAST_RE.test(rest) || after?.test(rest)) continue;
     return true;
   }
   return false;
 }
 
-/** A state the sentence gives plainly, or null. */
+/** A state the sentence gives plainly, or null: a wrong word is worse than none. */
 export function catchUpSubjectState(text: string): CatchUpSubjectState | null {
   const t = text.toLowerCase();
+  // A question gives no state: "Is #12 merged? No, CI is red."
+  if (/\?(?=\s|$)/.test(t)) return null;
   // "Merged main into the branch" brings the base in; the pull request is still open.
   if (says(t, /\bmerged\b/g, /^\s+(?:origin\/\S+|upstream\/\S+|main|master|the base(?: branch)?|the base's \S+|base|the latest \S+)\s+into\b/)) return "merged";
   if (says(t, /\bapproved\b/g)) return "approved";
@@ -137,16 +162,17 @@ export function catchUpSubjectState(text: string): CatchUpSubjectState | null {
  * most: with more subjects, the last line is "and N more" and `rest` holds them.
  */
 export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATCH_UP_SUMMARY_LINES): CatchUpSummary {
-  const all: (CatchUpReportRef & { ref: Ref | null })[] = [];
+  const all: (CatchUpReportRef & { ref: Ref | null; order: number })[] = [];
   const sessions = new Set<string>();
   let gotItAt: number | null = null;
   for (const pane of panes) {
     if (pane.finished.length === 0) continue;
     sessions.add(pane.sessionId ?? `pane:${pane.paneId}`);
     if (pane.gotItAt !== null && (gotItAt === null || pane.gotItAt > gotItAt)) gotItAt = pane.gotItAt;
-    for (const item of pane.finished) all.push({ pane, item, ref: about(item).ref });
+    for (const item of pane.finished) all.push({ pane, item, ref: about(item).ref, order: all.length });
   }
-  all.sort((a, b) => b.item.at - a.item.at);
+  // At the same time, the later in the pane is the newer.
+  all.sort((a, b) => b.item.at - a.item.at || b.order - a.order);
   // A bare #12 belongs to the one repository that has a #12 here; with none
   // or several it stays a subject of its own.
   const repos = new Map<string, Set<string>>();
@@ -165,7 +191,9 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
       kind = "pull";
     } else {
       const lead = about(item).lead;
-      key = lead ? `lead:${lead}` : `session:${pane.sessionId ?? `pane:${pane.paneId}`}`;
+      const session = pane.sessionId ?? `pane:${pane.paneId}`;
+      // "**Root cause**" in two sessions is two subjects.
+      key = lead ? `lead:${lead}@${session}` : `session:${session}`;
       kind = lead ? "lead" : "session";
     }
     const group = groups.get(key);
@@ -180,8 +208,9 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
     if (ref) {
       const shared = (repos.get(ref.number)?.size ?? 0) > 1;
       const tag = shared && ref.repo ? `${ref.repo}#${ref.number}` : `#${ref.number}`;
-      // The sentence that already names it needs no tag.
-      if (!new RegExp(`#${ref.number}\\b`).test(subject.text)) subject.tag = tag;
+      // The sentence that already names it needs no tag; a shared number only with its repository.
+      const named = shared && ref.repo ? subject.text.toLowerCase().includes(tag) : new RegExp(`#${ref.number}\\b`).test(subject.text);
+      if (!named) subject.tag = tag;
     }
     return subject;
   });
