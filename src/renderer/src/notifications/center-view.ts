@@ -6,6 +6,7 @@ import {
   isOpenQuestion,
   jobMuteKey,
   mutedBy,
+  notificationLink,
   sourceMuteKey,
   targetWorkspaceId,
   workspaceMuteKey,
@@ -80,6 +81,13 @@ export function isWaiting(entry: NotificationCenterEntry): boolean {
 
 export function entryCount(entry: NotificationCenterEntry): number {
   return typeof entry.count === "number" && entry.count > 1 ? Math.floor(entry.count) : 1;
+}
+
+// The web page a row opens like a terminal link (the link menu, or straight
+// to where links open). Null for a row without one, and for any address
+// that is not http or https, which is never offered or opened.
+export function entryLink(entry: Pick<NotificationCenterEntry, "url">): string | null {
+  return notificationLink(entry.url);
 }
 
 // Producers write titles for a one-line OS banner: a brand prefix and a

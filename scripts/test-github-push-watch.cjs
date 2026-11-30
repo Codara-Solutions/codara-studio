@@ -326,6 +326,7 @@ test("a teammate's pull request alerts once per PR with a chime; drafts and my o
   assert.equal(event.title, "Ed3scomb3s opened PR #18 in codara-studio");
   assert.equal(event.body, "Stash the draft first");
   assert.equal(event.silent, undefined, "a review request chimes");
+  assert.equal(event.url, "https://github.com/o/n/pull/18", "the alert links to the pull request");
   assert.deepEqual(event.target, { type: "workspace", workspaceId: "w2", panel: "git" });
   assert.deepEqual(h.rearmed, ["github-pr:codara-solutions/studio#18"]);
 
@@ -390,6 +391,47 @@ test("304 costs nothing and publishes nothing; ETag is sent back", async ({ mod 
   const conditional = h.eventCalls()[afterSeed];
   assert.equal(conditional.headers["If-None-Match"], "E1", "second poll is conditional");
   assert.equal(h.published.length, 0);
+  mod.stopGitHubPushWatch();
+});
+
+test("a push alert links to its commits; a malformed commit id builds no link", async ({ mod }) => {
+  const repo = { owner: "acme", name: "atlas-api" };
+  const before = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+  const head = "9f8e7d6c5b4a39281706f5e4d3c2b1a098f7e6d5";
+  assert.equal(
+    mod.pushLink(repo, [{ before, head }]),
+    `https://github.com/acme/atlas-api/compare/${before}...${head}`,
+  );
+  // A new branch has no before: its one commit.
+  assert.equal(mod.pushLink(repo, [{ before: "0000000000000000000000000000000000000000", head }]), `https://github.com/acme/atlas-api/commit/${head}`);
+  assert.equal(mod.pushLink(repo, [{ before: "", head }]), `https://github.com/acme/atlas-api/commit/${head}`);
+  // Several branches moved: the repository's activity.
+  assert.equal(mod.pushLink(repo, [{ before, head }, { before: head, head: before }]), "https://github.com/acme/atlas-api/activity");
+  assert.equal(mod.pushLink(repo, []), null);
+  assert.equal(mod.pushLink(repo, [{ before, head: "main" }]), null);
+  assert.equal(mod.pushLink(repo, [{ before: "../../x", head }]), null);
+  assert.equal(mod.pushLink({ owner: "a b", name: "c?d" }, [{ before, head }]).startsWith("https://github.com/a%20b/c%3Fd/compare/"), true);
+});
+
+test("a published push carries the link to its range", async ({ mod }) => {
+  const http = makeHttp();
+  http.setEvents("o/n", [pushEvent("mate", "main", { id: "seed" })]);
+  const h = await makeHarness(mod, {
+    workspaces: [ws("w1", "/r1", { name: "repo" })],
+    http,
+    remotes: { "/r1": "https://github.com/o/n.git" },
+  });
+  h.advance(60_000);
+  await h.pass();
+  http.setEvents("o/n", [
+    pushEvent("mate", "main", { id: "p2", before: "aaaaaaa", head: "bbbbbbb" }),
+    pushEvent("mate", "main", { id: "seed" }),
+  ]);
+  h.advance(3 * 60_000);
+  await h.pass();
+  assert.equal(h.published.length, 1);
+  assert.equal(h.published[0].url, "https://github.com/o/n/compare/aaaaaaa...bbbbbbb");
+  assert.equal(h.published[0].foldUrl, "https://github.com/o/n/activity");
   mod.stopGitHubPushWatch();
 });
 
