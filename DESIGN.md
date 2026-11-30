@@ -1502,7 +1502,8 @@ was rejected too: the panel follows the workspace in view.
   progress), and single `Still waiting:` lines. A message with no such block
   gives its first sentence as finished, and a closing question as an ask.
 - The reports change only when an agent turn ends (each lead Stop, wake-ups
-  after background work included), never during a turn, and never while the
+  after background work included) or the user answers or ends the session,
+  never otherwise during a turn, and never while the
   pointer or the keyboard is in it. What arrived meanwhile waits behind "N
   newer · show". The ages are drawn with the list and do not tick.
 - While a turn runs, each working agent has one live line under Running: its

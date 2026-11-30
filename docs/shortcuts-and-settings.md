@@ -983,29 +983,37 @@ it folds from its header, moves by dragging the header, and takes its height
 from the line above it (arrow keys too, once focused); with nothing to show it
 is one header line. For the agents of the workspace in view it lists:
 
-- **Needs you**: what they asked you that is still open. A question asked
+- **Needs you**: what each session's newest report asks you. A newer report
+  replaces what the session asked before, a message you send to that session
+  clears its asks at once, and so does ending the session. A question asked
   again is one row that says how many times and since when.
-- **Finished**: what they reported done since you last pressed **Got it**.
+- **Finished**: one row per report since you last pressed **Got it**, its first
+  result as the headline and "+N" for the rest.
 - **Running**: one quiet line for each thing a report says still runs, and,
-  while an agent is mid-turn, one line with its own status note (else the task
-  you gave it) and how long it has worked. A prompt it raises mid-turn shows
-  under Needs you. These live lines change at most once a minute per agent.
+  while an agent is mid-turn, one line with its own status note (else its own
+  newest message, else its tab's title, never your prompt) and how long it has
+  worked. A prompt it raises mid-turn shows under Needs you. These live lines
+  change at most once a minute per agent.
 
-The header counts the questions you have not seen yet. Click a row to open
-that agent's pane. **Got it** marks what is on screen as read: finished items
-go, questions stay, greyed, until the agent's later report no longer lists
-them or you answer in that pane.
+The header counts the open asks. Click a row (or press Enter or Space on it)
+to open it in place: the whole text with its lists, code and links, the
+report's **Verified** lines, where it came from, and **Go to session**. A link
+opens the way a terminal link does. **Got it** marks what is on screen as
+read: finished items go, asks stay, greyed, until they are answered or
+replaced.
 
 It is read from each agent's own end-of-turn message (headings such as
 **Changed**, **Still running** and **Need from you**, or a `Still waiting:`
-line), with no model call. The reports change only when a turn ends; while your
+line), with no model call. The reports change when a turn ends, or when you
+answer or end a session; while your
 pointer or the keyboard is in it, what came after waits behind "N newer ·
 show". Claude Code and Codex panes take part. What it holds is kept in
 `catch-up.json` in Codara's folder, so it is still there after a restart.
 
 With the panel on, an agent whose last report still asks you something shows
 as **Needs you** in the Agents tab and on its rail line, with that question,
-instead of Done. It goes back to Done when a later report drops the question.
+instead of Done. It goes back to Done when you answer or a later report drops
+the question.
 Each Got it also leaves a small record of what you saw for the agent's session
 to read (see [The Got it record](./on-your-machine.md#the-got-it-record)).
 
