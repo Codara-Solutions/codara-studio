@@ -14,7 +14,7 @@ import {
   powerMonitor,
   type WebContents,
 } from "electron";
-import { flushMainLog, logMain } from "./file-log";
+import { flushMainLog, logMain, logMainSync, mainLogPath } from "./file-log";
 import { markFirstWindowCreated, markRendererNotReady, markRendererReady } from "./renderer-readiness";
 import { errorBoundaryLogEntry } from "@shared/error-boundary";
 import { randomUUID } from "node:crypto";
@@ -92,7 +92,11 @@ import { busyTools } from "./agent-cli-updates/launch-guard";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
   acquireLockAfterHandoff,
+  armQuitBackstop,
+  armQuitStallReport,
   HANDOFF_HOLDER_EXIT_WAIT_MS,
+  HANDOVER_QUIT_REASON,
+  shouldArmQuitBackstop,
   handoffNonceOf,
   installQuitSignals,
   isProcessAlive,
@@ -665,8 +669,15 @@ function onSecondInstance(nonce: string | null): void {
     return;
   }
   if (rendererCannotBoot()) {
+    // Decided before the quit drains the live work it would count.
+    quitBackstopWanted = shouldArmQuitBackstop({
+      reason: HANDOVER_QUIT_REASON,
+      windowCannotLoad: true,
+      liveWork: hasLiveWork(currentLiveWork()),
+      promptOpen: quitPrompt !== null,
+    });
     if (nonce) writeHandoffAnswer(userData, nonce, "quitting");
-    quitWithoutPrompt("a new launch found this instance unable to load its window");
+    quitWithoutPrompt(HANDOVER_QUIT_REASON);
     return;
   }
   if (nonce) writeHandoffAnswer(userData, nonce, "focused");
@@ -1899,6 +1910,17 @@ async function flushAllStores(): Promise<void> {
   ]);
 }
 
+// The steps after the quit cleanup, written at once: when a process outlives
+// its quit, main.log shows how far it got before Chromium's own shutdown.
+app.on("will-quit", () => {
+  quitStep = "will-quit";
+  logMainSync("lifecycle", `will-quit (pid ${process.pid})`);
+});
+app.on("quit", (_event, exitCode) => {
+  quitStep = "quit";
+  logMainSync("lifecycle", `quit (pid ${process.pid}, exit code ${exitCode}): Chromium's shutdown follows`);
+});
+
 app.on("window-all-closed", () => {
   // A real quit already owns cleanup via before-quit — never start a second,
   // unbounded teardown here (the old duplicate could hang with no hard-exit
@@ -1972,6 +1994,11 @@ function describeLiveWork(live: LiveWork): string {
 let quitPrompt: AbortController | null = null;
 // Why a quit skipped the prompt; set once.
 let forcedQuitReason: string | null = null;
+// A broken instance handed over to a new launch with no live work: after its
+// cleanup an outside watcher ends it if Chromium's shutdown holds it (app-exit.ts).
+let quitBackstopWanted = false;
+// The last lifecycle step this process reached after its quit cleanup.
+let quitStep = "quit cleanup";
 
 // Quits nobody is there to confirm (a termination signal, the dev launcher
 // gone, a newer launch replacing a broken window) skip the live-work prompt
@@ -2169,6 +2196,19 @@ app.on("before-quit", (event) => {
       // this line, per pid.
       logMain("lifecycle", `quit cleanup done (pid ${process.pid}, ${Date.now() - cleanupStartedAt} ms)`);
       await flushMainLog();
+      quitStep = "quit cleanup done";
+      armQuitStallReport({
+        cleanupDoneAt: Date.now(),
+        phase: () => quitStep,
+        resources: () => process.getActiveResourcesInfo(),
+        windows: () => BrowserWindow.getAllWindows().length,
+        log: (message) => logMainSync("lifecycle", message),
+      });
+      // Checked again: a reload in flight may have booted the window during cleanup.
+      if (quitBackstopWanted && rendererCannotBoot()) {
+        const watcher = armQuitBackstop({ pid: process.pid, logFile: mainLogPath(), why: "a broken instance handed over to a new launch; backstop" });
+        logMainSync("lifecycle", watcher ? `quit backstop armed (watcher pid ${watcher})` : "quit backstop unavailable on this platform");
+      }
     } catch (err) {
       console.error("[main] quit cleanup failed:", err);
     } finally {

@@ -1,3 +1,4 @@
+import { spawn as spawnChild } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -216,4 +217,125 @@ export async function acquireLockAfterHandoff(options: HandoffOptions): Promise<
     if (options.requestLock()) return true;
   }
   return false;
+}
+
+// ── After the quit ─────────────────────────────────────────────────────────
+// "quit cleanup done" ends Studio's part of a quit: stores and main.log are on
+// disk. What follows is the window close and Chromium's own shutdown, which
+// runs no JS once Node is torn down. A process still running JS
+// QUIT_STALL_REPORT_MS later is held by its event loop, and main.log names
+// what is on it by type and count only (no paths or URLs).
+//
+// A broken instance a new launch replaced has nothing left to save, yet on
+// macOS CI it has outlived that point by minutes (still alive, and `sample`
+// could not attach to it). For that one path a shell outside the process
+// kills it QUIT_BACKSTOP_MS after its cleanup, with the reason logged. It is a
+// backstop, not a diagnosis: a JS timer cannot do it, since nothing in JS runs
+// once Chromium's shutdown has taken over.
+
+export const QUIT_STALL_REPORT_MS = 5_000;
+export const QUIT_BACKSTOP_MS = 15_000;
+export const HANDOVER_QUIT_REASON = "a new launch found this instance unable to load its window";
+
+/** "Timeout x3, FSReqCallback x1": resource types and counts, most common first. */
+export function describeActiveResources(types: readonly string[]): string {
+  const counts = new Map<string, number>();
+  for (const raw of types) {
+    const type = String(raw).replace(/[^\w.-]/g, "").slice(0, 40) || "unknown";
+    counts.set(type, (counts.get(type) ?? 0) + 1);
+  }
+  if (!counts.size) return "none";
+  return [...counts]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([type, count]) => `${type} x${count}`)
+    .join(", ");
+}
+
+export interface QuitStallReportOptions {
+  /** When "quit cleanup done" was logged. */
+  cleanupDoneAt: number;
+  /** The last lifecycle step reached: "quit cleanup done", "will-quit", "quit". */
+  phase: () => string;
+  resources: () => readonly string[];
+  windows: () => number;
+  log: (message: string) => void;
+  delayMs?: number;
+  now?: () => number;
+  setTimeout?: (fn: () => void, ms: number) => unknown;
+}
+
+/** Logs once what holds a process whose JS still runs QUIT_STALL_REPORT_MS after its quit cleanup. */
+export function armQuitStallReport(options: QuitStallReportOptions): void {
+  const now = options.now ?? Date.now;
+  const later = options.setTimeout ?? ((fn, ms) => setTimeout(fn, ms));
+  const handle = later(() => {
+    let resources = "unknown";
+    try {
+      resources = describeActiveResources(options.resources());
+    } catch {
+      /* the line still names the phase */
+    }
+    options.log(
+      `still alive ${now() - options.cleanupDoneAt} ms after quit cleanup done (pid ${process.pid}, last step: ${options.phase()}, windows: ${options.windows()}): active handles and requests: ${resources}`,
+    );
+  }, options.delayMs ?? QUIT_STALL_REPORT_MS);
+  (handle as { unref?: () => void } | null)?.unref?.();
+}
+
+export interface QuitBackstopInput {
+  /** Why the quit skipped the live-work prompt, or null for an ordinary quit. */
+  reason: string | null;
+  /** The window never loaded (boot ladder failed or gave up), checked when the quit started and after cleanup. */
+  windowCannotLoad: boolean;
+  /** Cora turns, workers, automations or terminal agents live when the quit started. */
+  liveWork: boolean;
+  /** The live-work prompt was open when the quit started. */
+  promptOpen: boolean;
+}
+
+/** Only a broken instance handed over to a new launch, with no live work and no open prompt. */
+export function shouldArmQuitBackstop(input: QuitBackstopInput): boolean {
+  return input.reason === HANDOVER_QUIT_REASON && input.windowCannotLoad && !input.liveWork && !input.promptOpen;
+}
+
+// $1 pid, $2 main.log, $3 seconds, $4 why. A zombie has exited already (its
+// parent has not reaped it yet): nothing to kill and nothing to report.
+export const QUIT_BACKSTOP_SCRIPT = `pid=$1; log=$2; limit=$3; why=$4; waited=0
+while kill -0 "$pid" 2>/dev/null; do
+  state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')
+  case "$state" in Z*) exit 0 ;; esac
+  if [ "$waited" -ge "$limit" ]; then
+    printf '%s [lifecycle] quit backstop: pid %s still alive %s s after quit cleanup done (state %s): forcing exit (%s)\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pid" "$limit" "\${state:-unknown}" "$why" >> "$log"
+    kill -9 "$pid" 2>/dev/null
+    exit 0
+  fi
+  sleep 1
+  waited=$((waited + 1))
+done`;
+
+export interface QuitBackstopOptions {
+  pid: number;
+  logFile: string;
+  afterMs?: number;
+  why: string;
+  platform?: NodeJS.Platform;
+  spawn?: typeof spawnChild;
+}
+
+/** Starts the outside watcher; its pid, or null where there is none (Windows) or it failed to start. */
+export function armQuitBackstop(options: QuitBackstopOptions): number | null {
+  if ((options.platform ?? process.platform) === "win32") return null;
+  const seconds = Math.max(1, Math.ceil((options.afterMs ?? QUIT_BACKSTOP_MS) / 1000));
+  try {
+    const child = (options.spawn ?? spawnChild)(
+      "/bin/sh",
+      ["-c", QUIT_BACKSTOP_SCRIPT, "codara-quit-backstop", String(options.pid), options.logFile, String(seconds), options.why],
+      { detached: true, stdio: "ignore" },
+    );
+    child.on("error", () => undefined);
+    child.unref();
+    return child.pid ?? null;
+  } catch {
+    return null;
+  }
 }

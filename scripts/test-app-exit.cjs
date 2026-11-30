@@ -211,6 +211,61 @@ async function main() {
     lingering.kill();
   }
 
+  // ── after the quit: what holds the process, and the hand-over backstop ──
+  check("active resources are named by type and count, most common first", mod.describeActiveResources(["Timeout", "FSReqCallback", "Timeout", "TCPSocketWrap", "Timeout"]) === "Timeout x3, FSReqCallback x1, TCPSocketWrap x1", mod.describeActiveResources(["Timeout", "FSReqCallback", "Timeout", "TCPSocketWrap", "Timeout"]));
+  check("an empty loop says none", mod.describeActiveResources([]) === "none");
+  check("a type never carries a path or URL", !/[/:]/.test(mod.describeActiveResources(["/Users/someone/secret", "http://127.0.0.1:1/x"])), mod.describeActiveResources(["/Users/someone/secret", "http://127.0.0.1:1/x"]));
+  {
+    const logged = [];
+    let pending = null;
+    let unrefd = false;
+    mod.armQuitStallReport({
+      cleanupDoneAt: 1_000,
+      now: () => 6_200,
+      phase: () => "will-quit",
+      resources: () => ["Timeout", "Timeout", "PipeWrap"],
+      windows: () => 1,
+      log: (line) => logged.push(line),
+      setTimeout: (fn, ms) => {
+        pending = { fn, ms };
+        return { unref: () => (unrefd = true) };
+      },
+    });
+    check("the stall report waits QUIT_STALL_REPORT_MS and never keeps the loop alive", pending?.ms === mod.QUIT_STALL_REPORT_MS && unrefd && logged.length === 0);
+    pending.fn();
+    check("then names the step reached and what is on the loop", logged.length === 1 && /^still alive 5200 ms after quit cleanup done \(pid \d+, last step: will-quit, windows: 1\): active handles and requests: Timeout x2, PipeWrap x1$/.test(logged[0]), logged[0]);
+  }
+  const broken = { reason: mod.HANDOVER_QUIT_REASON, windowCannotLoad: true, liveWork: false, promptOpen: false };
+  check("the backstop arms for a broken instance handed over with nothing live", mod.shouldArmQuitBackstop(broken));
+  check("never with live work", !mod.shouldArmQuitBackstop({ ...broken, liveWork: true }));
+  check("never for a healthy window", !mod.shouldArmQuitBackstop({ ...broken, windowCannotLoad: false }));
+  check("never with the live-work prompt open", !mod.shouldArmQuitBackstop({ ...broken, promptOpen: true }));
+  check("never on a signal, the dev launcher or an ordinary quit", !mod.shouldArmQuitBackstop({ ...broken, reason: "received SIGTERM" }) && !mod.shouldArmQuitBackstop({ ...broken, reason: "dev launcher parent 1 is gone" }) && !mod.shouldArmQuitBackstop({ ...broken, reason: null }));
+  check("Windows gets no outside watcher", mod.armQuitBackstop({ pid: process.pid, logFile: "/dev/null", why: "test", platform: "win32", spawn: () => { throw new Error("spawned"); } }) === null);
+  if (process.platform !== "win32") {
+    const { spawn } = require("node:child_process");
+    const logDir = fs.mkdtempSync(path.join(os.tmpdir(), "app-exit-backstop-"));
+    const logFile = path.join(logDir, "main.log");
+    const stuck = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+    const stuckExit = new Promise((resolve) => stuck.once("exit", (code, signal) => resolve(signal)));
+    const startedAt = Date.now();
+    const watcher = mod.armQuitBackstop({ pid: stuck.pid, logFile, afterMs: 1_000, why: "test backstop" });
+    check("the outside watcher starts", Number.isInteger(watcher), watcher);
+    const signal = await Promise.race([stuckExit, new Promise((resolve) => setTimeout(() => resolve("timeout"), 8_000).unref())]);
+    const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
+    check("and kills a process still alive past its limit", signal === "SIGKILL" && Date.now() - startedAt >= 900, `${signal} after ${Date.now() - startedAt} ms`);
+    check("after logging why, with its state", new RegExp(`\\[lifecycle\\] quit backstop: pid ${stuck.pid} still alive 1 s after quit cleanup done \\(state [A-Za-z+<>]+\\): forcing exit \\(test backstop\\)\\n$`).test(log), log);
+    if (signal === "timeout") stuck.kill("SIGKILL");
+    const quick = spawn(process.execPath, ["-e", "setTimeout(() => {}, 200)"], { stdio: "ignore" });
+    const quickExit = new Promise((resolve) => quick.once("exit", (code, sig) => resolve({ code, sig })));
+    const quickLog = path.join(logDir, "quick.log");
+    const quickWatcher = mod.armQuitBackstop({ pid: quick.pid, logFile: quickLog, afterMs: 2_000, why: "test backstop" });
+    const quickResult = await quickExit;
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    check("a process that exits on its own is left alone and nothing is logged", quickResult.code === 0 && !fs.existsSync(quickLog) && !mod.isProcessAlive(quickWatcher), `${JSON.stringify(quickResult)} log=${fs.existsSync(quickLog)} watcher alive=${mod.isProcessAlive(quickWatcher)}`);
+    fs.rmSync(logDir, { recursive: true, force: true });
+  }
+
   // ── wiring in index.ts ──────────────────────────────────────────────────
   const index = fs.readFileSync(INDEX_TS, "utf8");
   const ready = index.slice(index.indexOf("app.whenReady().then(async () => {"));
@@ -245,6 +300,13 @@ async function main() {
   const boxes = index.match(/\.showMessageBox\(/g) ?? [];
   const inHelper = helper.match(/\.showMessageBox\(/g) ?? [];
   check("every message box goes through it, the live-work prompt too", boxes.length === inHelper.length && /void showMessageBoxWithoutBlocking\(\{ \.\.\.options, signal: asking\.signal \}\)/.test(index), `${boxes.length} in index.ts, ${inHelper.length} in the helper`);
+  const second2 = index.slice(index.indexOf("function onSecondInstance("), index.indexOf("// ── Renderer-entry self-check"));
+  check("the hand-over decides on the backstop from live work and the prompt before it quits", /quitBackstopWanted = shouldArmQuitBackstop\(\{[\s\S]*liveWork: hasLiveWork\(currentLiveWork\(\)\),\s*promptOpen: quitPrompt !== null,\s*\}\);\s*if \(nonce\) writeHandoffAnswer\(userData, nonce, "quitting"\);\s*quitWithoutPrompt\(HANDOVER_QUIT_REASON\);/.test(second2));
+  check("it is the only place that wants it", (index.match(/(?<!let )quitBackstopWanted = /g) ?? []).length === 1);
+  const afterDone = cleanup.slice(cleanup.indexOf("quit cleanup done (pid"), cleanup.indexOf("} catch (err) {"));
+  check("after the cleanup is on disk, the stall report is armed for every quit", afterDone.indexOf("await flushMainLog();") < afterDone.indexOf("armQuitStallReport({") && afterDone.includes("resources: () => process.getActiveResourcesInfo(),"));
+  check("and the backstop only when wanted and the window still cannot load", /if \(quitBackstopWanted && rendererCannotBoot\(\)\) \{\s*const watcher = armQuitBackstop\(/.test(afterDone) && afterDone.indexOf("await flushMainLog();") < afterDone.indexOf("armQuitBackstop("));
+  check("will-quit and quit are written at once (Node is gone right after)", /app\.on\("will-quit", \(\) => \{\s*quitStep = "will-quit";\s*logMainSync\(/.test(index) && /app\.on\("quit", \(_event, exitCode\) => \{\s*quitStep = "quit";\s*logMainSync\(/.test(index));
   check("the final close after cleanup is time-boxed", /const lastResort = setTimeout\(\(\) => \{[\s\S]{0,160}app\.exit\(0\);\s*\}, 3000\);/.test(index));
 
   fs.rmSync(outDir, { recursive: true, force: true });
