@@ -175,13 +175,14 @@ async function launch(
   const page = await app.firstWindow();
   await page.waitForLoadState("domcontentloaded");
   if (opts.size) {
-    await app.evaluate(({ BrowserWindow }, size) => {
-      BrowserWindow.getAllWindows()[0]?.setContentSize(size.width, size.height);
-    }, opts.size);
-    await expect.poll(() => page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([
-      opts.size.width,
-      opts.size.height,
-    ]);
+    const size = opts.size;
+    // Repeated until the window has the size: a main-process evaluate this early can lose its answer (see below).
+    await expect(async () => {
+      await app.evaluate(({ BrowserWindow }, wanted) => {
+        BrowserWindow.getAllWindows()[0]?.setContentSize(wanted.width, wanted.height);
+      }, size);
+      expect(await page.evaluate(() => [window.innerWidth, window.innerHeight])).toEqual([size.width, size.height]);
+    }).toPass({ timeout: 15_000 });
   }
   const ready = () =>
     expect(page.getByRole("button", { name: "New tab", exact: true })).toBeAttached({ timeout: 30_000 });
@@ -189,18 +190,24 @@ async function launch(
   // Never the real browser or the real clipboard. Only once the app is up: replacing the clipboard handler before the
   // main process has registered its own makes that registration throw, and the app then never opens a window (seen
   // on a slow runner, where this ran 0.3 s after the launch).
-  await app.evaluate(({ ipcMain, shell }) => {
-    const state = globalThis as typeof globalThis & { __nlinks?: { system: string[]; clipboard: string[] } };
-    const recorded = { system: [] as string[], clipboard: [] as string[] };
-    state.__nlinks = recorded;
-    shell.openExternal = async (url: string) => {
-      recorded.system.push(url);
-    };
-    ipcMain.removeHandler("clipboard:writeText");
-    ipcMain.handle("clipboard:writeText", (_event, text: string) => {
-      recorded.clipboard.push(text);
+  // Right after boot a main-process evaluate can fail ("Resulting promise was garbage collected") although its body
+  // ran, as crash-diagnostics.spec.ts notes. So this one may run twice (the record is made once and the handler is
+  // replaced each time) and is repeated until it answers.
+  await expect(async () => {
+    const stubbed = await app.evaluate(({ ipcMain, shell }) => {
+      const state = globalThis as typeof globalThis & { __nlinks?: { system: string[]; clipboard: string[] } };
+      const recorded = (state.__nlinks ??= { system: [], clipboard: [] });
+      shell.openExternal = async (url: string) => {
+        recorded.system.push(url);
+      };
+      ipcMain.removeHandler("clipboard:writeText");
+      ipcMain.handle("clipboard:writeText", (_event, text: string) => {
+        recorded.clipboard.push(text);
+      });
+      return true;
     });
-  });
+    expect(stubbed).toBe(true);
+  }).toPass({ timeout: 15_000 });
   await page.addInitScript((saved) => {
     for (const [workspaceId, layout] of Object.entries(saved)) {
       localStorage.setItem(`spark.tabs:${workspaceId}`, JSON.stringify(layout));
