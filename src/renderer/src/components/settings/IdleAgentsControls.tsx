@@ -220,9 +220,9 @@ export function WorkspaceIdleTimes({
         ),
       )}
       {workspaces.length === 0 ? (
-        <div className="st-row__desc">No workspaces yet.</div>
+        <div className="st-row__desc st-sub-rows__end">No workspaces yet.</div>
       ) : addable.length > 0 ? (
-        <div>
+        <div className="st-sub-rows__end">
           <button
             ref={addRef}
             type="button"
@@ -236,7 +236,7 @@ export function WorkspaceIdleTimes({
           </button>
         </div>
       ) : (
-        <div className="st-row__desc">Every workspace has its own time.</div>
+        <div className="st-row__desc st-sub-rows__end">Every workspace has its own time.</div>
       )}
       {menuOpen ? (
         <ReviewMenu
