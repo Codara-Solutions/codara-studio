@@ -1527,10 +1527,14 @@ was rejected too: the panel follows the workspace in view.
 
 **Chosen:** the shapes and depth of "Soft depth" (look C of five, A to E,
 rendered on a real window with made-up projects on 2026-11-30), without its
-empty space, and with today's colours. Rounder corners; folders, lanes,
-settings cards and dialogs as soft surfaces; the focused pane drawn with a
-half-strength outline and no glow. The neutral palette of look B became a
-theme of its own, Graphite (Settings, Appearance, Theme, Dark).
+empty space, and with today's colours. Rounder corners; folders, the Source
+Control lanes, settings cards and dialogs as soft surfaces; the focused pane
+drawn with a half-strength outline and no glow; the active tab raised by a
+soft drop. The neutral palette of look B became a theme of its own,
+Graphite (Settings, Appearance, Theme, Dark). Of three variants for the
+rail and Source Control (Raised, Soft outline, Tint), the owner picked
+Raised: a group is a surface one step lighter than the panel with a very
+soft shadow and no outline.
 
 **Why:** soft depth was the favourite, but as drawn it set every area on a
 darker backdrop with gaps, more padding and bigger text, which "adds a lot of
@@ -1538,34 +1542,57 @@ dead black space". What it did well was show at a glance which things belong
 together. Look A's point, the same colours as today, was liked too, so the
 workspace colours stay the default and the neutral palette is a choice.
 
-**Rejected:** the darker backdrop, the gaps between areas, the 104 and 106
-percent scaling, the extra padding and the bigger text of the soft depth
-draft. A second theme system (a look switch beside the theme) was rejected:
-Graphite is one more entry in the existing theme list.
+**Rejected:**
+
+- The darker backdrop, the gaps between areas, the 104 and 106 percent
+  scaling, the extra padding and the bigger text of the soft depth draft.
+- Groups darker than the panel. The first build sank folders and lanes
+  toward black: "the colours are way to dark, it doesnt go well with this
+  colour way".
+- A card per lane: "to many small stuff are grouped together in the source
+  control".
+- The fin. On Raised, the checkout's accent stripe ran down the left edge of
+  the lanes surface and bent around its rounded bottom corner, where the
+  checkout is the last row: "I like b1 but I hate how this looks, like it
+  make a fin looking thing there".
+- A second theme system (a look switch beside the theme): Graphite is one
+  more entry in the existing theme list.
 
 **Rules:**
 
 - No room is added. The window shows the same number of rail rows and of
   terminal rows and columns as before at the same size;
   `tests/e2e/look-soft-depth.spec.ts` measures both and fails on any loss.
-- Groups are told apart by a step in surface or a soft shadow, never by black
-  space or a line. A seam that used to be a line keeps its 1px as a
-  transparent border, so nothing moves.
-- The tokens: `--group-surface` (a rail folder, a lane), `--group-veil`
-  (the same step on a see-through surface: the session picker's list),
-  `--group-shadow`,
-  `--raise-shadow` (the active tab), `--pane-focus-edge`, `--radius-dialog`
-  (Settings, the session picker), `--st-card-shadow` (settings cards).
-  Reuse them; do not add one-off fills.
-- A group steps away from the ink, never towards it: a softly sunk well on
-  dark palettes, a lighter paper card on light ones. Muted text inside a
-  group then reads clearer than on the bare panel, never fainter. Graphite's
-  rails are near black, so its groups rise one grey step instead, which its
-  muted greys still clear at 4.5:1.
-- A lane's card is a `::before` drawn 4px in from each side behind the row,
-  so the row's text keeps its full width.
+  A seam that used to be a line keeps its 1px as a transparent border, so
+  nothing moves.
+- A group is lighter than the panel, never darker: `--group-surface` mixes
+  the panel toward the ink on dark palettes and toward white on light ones,
+  never toward black. Its edge is `--group-shadow`, a very soft drop; no
+  outline. Inside a group on a dark palette the faintest grey,
+  `--muted-2`, takes a lighter value so it clears 4.5:1.
+- Few surfaces in a panel, not one per row. Source Control has two at most:
+  one holding every lane as plain rows with `--group-hair` hairlines between
+  them, one holding the branch line, the message box and the commit button
+  (`.scm-own-commit`). Changes, History and the repository line stay flat on
+  the panel. Each lane paints its own slice of the lanes surface, 4px in
+  from the panel's edges so the text keeps its place; the first slice rounds
+  the top and the last the bottom.
+- A marker never bends around a corner. The current row's marker (the
+  checkout's lane, a toast's status, a failed automation result) is a short
+  straight bar with round ends, inset from the edge and from the row's top
+  and bottom: `.edge-mark` with `--mark-color`, `--mark-inset`,
+  `--mark-width` and `--mark-left`. No inset left stripe on anything with
+  rounded corners, in any row position.
+- The tokens: `--group-surface`, `--group-shadow`, `--group-hair`,
+  `--group-veil` (the same step on a see-through surface: the session
+  picker's list), `--raise-shadow` (the active tab), `--pane-focus-edge`,
+  `--radius-dialog` (Settings, the session picker), `--st-card-shadow`
+  (settings cards), `--mark-*`. Reuse them; do not add one-off fills.
 - Graphite sets `--theme-accent` (teal), which wins over the workspace colour
   for the app's accent. A workspace's own tile and its count keep the
-  workspace's colour, so workspaces stay told apart.
+  workspace's colour, so workspaces stay told apart. Its rails are near
+  black, so its groups take a slightly larger step and a faint top
+  highlight.
 - No text loses contrast against what it had. The pictures spec in the same
-  file (run with `LOOK_SHOTS`) writes a contrast list per set to compare.
+  file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
+  states and a contrast list per set to compare.
