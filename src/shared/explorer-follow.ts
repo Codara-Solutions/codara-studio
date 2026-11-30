@@ -8,15 +8,12 @@ export type ExplorerFollow =
   | { kind: "back"; folder: string }
   | null;
 
+import { isInside } from "./source-repo";
+
 const trimEnd = (value: string) => (value.length > 1 ? value.replace(/[\\/]+$/, "") : value);
 
 /** True when `target` is `root` or a folder below it, on either separator. */
-export function isInsideFolder(root: string, target: string): boolean {
-  const base = trimEnd(root).replace(/\\/g, "/");
-  const path = trimEnd(target).replace(/\\/g, "/");
-  if (path === base) return true;
-  return path.startsWith(base.endsWith("/") ? base : `${base}/`);
-}
+export const isInsideFolder = isInside;
 
 /**
  * `treeRoot` is the folder the tree shows, `paneFolder` the folder the active
