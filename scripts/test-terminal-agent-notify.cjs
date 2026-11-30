@@ -557,9 +557,15 @@ async function main() {
   });
   await sleep(1100);
   check("background: held again for a new background agent", chipOf("h1") === "background");
+  // The Catch-up feed hears a session the user ended, never one Codara
+  // stopped (agent hibernation, quitting the app ends it as "other").
+  const ended = [];
+  const stopEnded = mod.onTerminalAgentReport((event) => ended.push(`${event.kind}:${event.sessionId}`));
   mod.noteTerminalHookEvent("h1", "SessionEnd", { session_id: "99999999-other", reason: "other" });
   check("background: another session ending changes nothing", chipOf("h1") === "background");
   mod.noteTerminalHookEvent("h1", "SessionEnd", { ...session, reason: "prompt_input_exit" });
+  stopEnded();
+  check("catch-up feed: only a session the user ended is reported as ended", ended.join() === `ended:${session.session_id}`);
   await sleep(6000);
   check("background: the session ending clears its background work", chipOf("h1") === "idle");
   check("background: and nothing is announced for it", alertCount() === beforeBackground + 4);

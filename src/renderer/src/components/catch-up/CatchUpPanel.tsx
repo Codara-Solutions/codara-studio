@@ -11,9 +11,18 @@ import {
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
+import {
+  catchUpListMarkdown,
+  catchUpPlain,
+  parseCatchUpBody,
+  parseCatchUpInline,
+  type CatchUpBlock,
+  type CatchUpInline,
+} from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
+import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
@@ -26,6 +35,10 @@ import "./catch-up.css";
 // it raised) from the rail's agent lines, changing at most once a minute.
 // While the pointer or the keyboard is in the panel what is on screen holds,
 // and what came after waits behind one "N newer · show" line.
+//
+// A row is a button: a press opens it in place, structured (its steps and
+// results as lists, the proof under a label, where it came from, Go to
+// session) and never in a tooltip. One row is open at a time, not saved.
 
 function ago(at: number, now: number): string {
   const span = formatAgentSpan(now - at);
@@ -35,9 +48,29 @@ function ago(at: number, now: number): string {
 interface Row {
   key: string;
   target: NavigationTarget;
+  /** The headline: the ask, what finished, or what the agent is doing. */
   text: string;
+  /** The headline with its bold, code and links, when it has any. */
+  head?: CatchUpInline[];
   meta: string;
   seen?: boolean;
+  /** Result lines past the headline ("+3"). */
+  more?: number;
+  /** What the open row shows under the headline. */
+  blocks: CatchUpBlock[];
+  /** A report's Verified block. */
+  proof: CatchUpBlock[];
+  /** The open row's quiet last line: session, workspace, when. */
+  where: string;
+}
+
+/** A headline as written and what follows it, from an item's Markdown. */
+function split(md: string | undefined, text: string): { head?: CatchUpInline[]; blocks: CatchUpBlock[] } {
+  if (!md) return { blocks: [] };
+  const blocks = parseCatchUpBody(md);
+  const first = blocks[0];
+  if (first?.kind === "paragraph") return { head: first.parts, blocks: blocks.slice(1) };
+  return { head: parseCatchUpInline(text), blocks };
 }
 
 function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
@@ -50,12 +83,14 @@ function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
 
 export default function CatchUpPanel({
   workspaceId,
+  workspaceName,
   collapsed,
   onToggleCollapse,
   headerDrag,
   onEmptyChange,
 }: {
   workspaceId: string;
+  workspaceName: string;
   // The fold, the height and the place are the panel layout's, like every
   // section of the side panels (usePanelLayout).
   collapsed: boolean;
@@ -137,37 +172,71 @@ export default function CatchUpPanel({
       const target = entry.target;
       if (!target) continue;
       const span = formatAgentSpan(now - entry.since);
+      const plain = { blocks: [], proof: [], where: `${entry.name} · ${workspaceName}` };
       if (entry.kind === "asking") {
-        needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now` });
+        needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now`, ...plain, where: `${plain.where} · waiting now` });
       } else {
-        running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · working${entry.since ? ` for ${span}` : ""}` });
+        const working = `working${entry.since ? ` for ${span}` : ""}`;
+        running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · ${working}`, ...plain, where: `${plain.where} · ${working}` });
       }
     }
     for (const pane of shown) {
       const target: NavigationTarget = { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId };
       const name = pane.title || "Agent";
+      const where = (when: string) => `${name} · ${workspaceName} · ${when}`;
       for (const question of pane.questions) {
         const when =
           question.asked > 1
             ? `asked ${question.asked} times since ${ago(question.firstAt, now)}`
             : ago(question.lastAt, now);
-        needs.push({ key: `${pane.paneId}:q:${question.key}`, target, text: question.text, meta: `${name} · ${when}`, seen: question.seenAt !== null });
+        const { head, blocks } = split(question.body, question.text);
+        needs.push({
+          key: `${pane.paneId}:q:${question.key}`,
+          target,
+          text: head ? catchUpPlain(head) : question.text,
+          head,
+          meta: `${name} · ${when}`,
+          seen: question.seenAt !== null,
+          blocks,
+          proof: [],
+          where: where(when),
+        });
       }
-      for (const item of pane.finished) {
-        finished.push({ key: `${pane.paneId}:f:${item.key}`, target, text: item.text, meta: `${name} · ${ago(item.at, now)}` });
+      // One row per report: its first result is the headline, the rest a list.
+      for (const item of [...pane.finished].reverse()) {
+        const first = split(item.items?.[0], item.text);
+        const rest = item.items && item.items.length > 1 ? parseCatchUpBody(catchUpListMarkdown(item.items.slice(1))) : [];
+        const body = item.body ? parseCatchUpBody(item.body) : [];
+        finished.push({
+          key: `${pane.paneId}:f:${item.key}`,
+          target,
+          text: item.text,
+          head: first.head,
+          meta: `${name} · ${ago(item.at, now)}`,
+          more: item.items ? item.items.length - 1 : 0,
+          blocks: [...first.blocks, ...rest, ...body],
+          proof: item.proof?.length ? parseCatchUpBody(catchUpListMarkdown(item.proof)) : [],
+          where: where(ago(item.at, now)),
+        });
       }
       if (live.has(`pane:${pane.paneId}`)) continue;
       for (const item of pane.running) {
-        running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name });
+        running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name, blocks: [], proof: [], where: `${name} · ${workspaceName}` });
       }
     }
     needs.sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen)));
     return { needs, finished, running };
     // `now` is read when the list changes; the ages do not tick on their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, liveShown]);
+  }, [shown, liveShown, workspaceName]);
 
+  // The count is the open asks, seen or not: Got it is for Finished, and an
+  // ask goes by itself once answered (src/shared/catch-up.ts).
+  const asks = groups.needs.length;
   const unseen = unseenQuestionCount(shown) + groups.needs.filter((row) => row.key.startsWith("live:")).length;
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
+  const links = useCatchUpLinks();
 
   const open = (target: NavigationTarget) => {
     getAgentBoardSources().navigate?.(target);
@@ -203,9 +272,13 @@ export default function CatchUpPanel({
         meta={
           empty ? (
             <span className="catch-up__quiet">Nothing new</span>
-          ) : unseen > 0 ? (
-            <span className="catch-up__badge" aria-label={`${unseen} unseen question${unseen === 1 ? "" : "s"}`}>
-              {unseen > 99 ? "99+" : unseen}
+          ) : asks > 0 ? (
+            <span
+              className={`catch-up__badge${unseen === 0 ? " is-seen" : ""}`}
+              data-testid="catch-up-count"
+              aria-label={`${asks} open ask${asks === 1 ? "" : "s"}`}
+            >
+              {asks > 99 ? "99+" : asks}
             </span>
           ) : undefined
         }
@@ -213,10 +286,20 @@ export default function CatchUpPanel({
       {!folded && (
         <div className="catch-up__body">
           <div className="catch-up__scroll">
-            <Group label="Needs you" tone="needs" rows={groups.needs} onOpen={open} />
-            <Group label="Finished" tone="finished" rows={groups.finished} onOpen={open} />
-            <Group label="Running" tone="running" rows={groups.running} onOpen={open} />
+            {(["needs", "finished", "running"] as const).map((tone) => (
+              <Group
+                key={tone}
+                label={tone === "needs" ? "Needs you" : tone === "finished" ? "Finished" : "Running"}
+                tone={tone}
+                rows={groups[tone]}
+                openKey={openKey}
+                onToggle={toggleRow}
+                onGo={open}
+                onLink={links.onLink}
+              />
+            ))}
           </div>
+          {links.menuNode}
           {(canAck || newer > 0) && (
             <div className="catch-up__foot">
               {canAck && (
@@ -248,34 +331,72 @@ function Group({
   label,
   tone,
   rows,
-  onOpen,
+  openKey,
+  onToggle,
+  onGo,
+  onLink,
 }: {
   label: string;
   tone: "needs" | "finished" | "running";
   rows: Row[];
-  onOpen: (target: NavigationTarget) => void;
+  openKey: string | null;
+  onToggle: (key: string) => void;
+  onGo: (target: NavigationTarget) => void;
+  onLink: Parameters<typeof CatchUpBody>[0]["onLink"];
 }) {
   if (rows.length === 0) return null;
   return (
     <section className={`catch-up__group is-${tone}`} aria-label={label}>
       <h3 className="catch-up__heading">{label}</h3>
       <ul className="catch-up__rows">
-        {rows.map((row) => (
-          <li key={row.key} className={`catch-up__row${row.seen ? " is-seen" : ""}`}>
-            <button type="button" className="catch-up__open" title={row.text} onClick={() => onOpen(row.target)}>
-              <span className="catch-up__mark" aria-hidden>
-                {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
-              </span>
-              <span className="catch-up__text">
-                <span className="catch-up__what">{row.text}</span>
-                <span className="catch-up__meta">
-                  {row.meta}
-                  {row.seen ? " · seen" : ""}
+        {rows.map((row) => {
+          const isOpen = openKey === row.key;
+          const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+          return (
+            <li key={row.key} className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}`}>
+              <button
+                type="button"
+                className="catch-up__open"
+                aria-expanded={isOpen}
+                aria-controls={isOpen ? detailId : undefined}
+                onClick={() => onToggle(row.key)}
+              >
+                <span className="catch-up__mark" aria-hidden>
+                  {tone === "finished" ? "\u2713" : tone === "running" ? "\u25cc" : ""}
                 </span>
-              </span>
-            </button>
-          </li>
-        ))}
+                <span className="catch-up__text">
+                  <span className="catch-up__what">
+                    {isOpen && row.head ? <CatchUpInlineText parts={row.head} onLink={onLink} /> : row.text}
+                  </span>
+                  {!isOpen && (
+                    <span className="catch-up__meta">
+                      {row.more ? <span className="catch-up__more">+{row.more}</span> : null}
+                      {row.meta}
+                      {row.seen ? " \u00b7 seen" : ""}
+                    </span>
+                  )}
+                </span>
+              </button>
+              {isOpen && (
+                <div className="catch-up__detail" id={detailId}>
+                  <CatchUpBody blocks={row.blocks} onLink={onLink} />
+                  {row.proof.length > 0 && (
+                    <>
+                      <h4 className="catch-up__label">Verified</h4>
+                      <CatchUpBody blocks={row.proof} onLink={onLink} />
+                    </>
+                  )}
+                  <p className="catch-up__where">{row.where}</p>
+                  <div className="catch-up__actions">
+                    <button type="button" className="spark-btn catch-up__go" onClick={() => onGo(row.target)}>
+                      Go to session
+                    </button>
+                  </div>
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
