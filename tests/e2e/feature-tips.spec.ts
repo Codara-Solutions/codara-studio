@@ -121,7 +121,7 @@ test("a tip waits for a calm moment and its tour points at the real control", as
     await expect.poll(async () => (await readState(fixture))?.tips?.["split-panes"]?.outcome).toBe("shown");
 
     // A dialog takes the tip off screen until it closes.
-    await page.getByTitle("Settings").first().click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
     await expect(settings).toBeVisible();
     await expect(tip).toBeHidden();
@@ -179,7 +179,7 @@ test("a tip stays clear of the composer, and Settings controls whether tips show
     // of the window, where a tip would otherwise go.
     await page.setViewportSize({ width: 900, height: 700 });
     await expect(page.locator(".spark-tabbar")).toBeVisible({ timeout: 30_000 });
-    await page.getByTitle("Toggle right sidebar").click();
+    await page.getByRole("button", { name: "Toggle right sidebar", exact: true }).click();
     const composer = page.locator(".composer-shell:visible").first();
     await expect(composer).toBeVisible();
     const tip = page.locator(TIP);
@@ -261,7 +261,7 @@ async function openTerminalTab(page: Page): Promise<void> {
 }
 
 async function openSettings(page: Page): Promise<Locator> {
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   return dialog;

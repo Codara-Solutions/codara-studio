@@ -49,6 +49,7 @@ import {
 import ResizeHandle from "../panels/ResizeHandle";
 import SectionHeader from "../panels/SectionHeader";
 import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
+import { useTip } from "./tooltip/Tooltip";
 import { useRailView } from "./agent-board/railView";
 
 // Off by default, so its code loads only once the setting is on.
@@ -1978,6 +1979,7 @@ const RailIconButton = React.forwardRef<HTMLButtonElement, RailIconButtonProps>(
     const [hover, setHover] = useState(false);
     const [focus, setFocus] = useState(false);
     const active = hover && !disabled;
+    const tip = useTip(title);
     return (
       <button
         ref={ref}
@@ -1987,7 +1989,8 @@ const RailIconButton = React.forwardRef<HTMLButtonElement, RailIconButtonProps>(
           if (!disabled) onClick();
         }}
         disabled={disabled}
-        title={title}
+        aria-label={title}
+        {...tip}
         onMouseEnter={() => setHover(true)}
         onMouseLeave={() => setHover(false)}
         onFocus={() => setFocus(true)}

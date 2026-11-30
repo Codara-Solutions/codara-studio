@@ -1334,6 +1334,46 @@ and buttons are unchanged.
 - A dialog focused by script keeps its shadow, not the focus ring; its
   controls show their own (`test-dialog-glass-surface.cjs`).
 
+## Tooltips with shortcuts (2026-11-30)
+
+**Chosen:** one shared tooltip for icon buttons: the control's name and, when
+the control runs a command of the shortcuts registry, that command's keys as
+small key caps ("Resume a session" Ctrl Shift H). Picked by the owner on 30
+Nov 2026 from a drawing on the real window. It starts on the rail header, the
+title bar and the tab strip.
+
+**Why:** Studio has over 60 commands with shortcuts, but its icon buttons
+carried a native title with a name only, so the keys were only found in the
+shortcuts list. Naming them where the pointer already is teaches them.
+
+**References:** Linear's desktop app as seen in a public video (ideas only:
+the wait on the first tooltip, the instant ones after it, the keys beside the
+name).
+
+**Rules:**
+
+- One system: a control opts in with `useTip(label, commandId)`
+  (`components/tooltip/Tooltip.tsx`), which sets an empty `title` in place
+  of its own and blocks an ancestor's (a tab's title behind its ×), so two
+  tooltips never show. A plain name without keys uses the same tooltip.
+- The keys come from the binding table by command id, with the user's
+  rebinding and the platform's labels (Ctrl and Shift on Linux and Windows,
+  the Mac symbols on macOS). No component types key text. An unbound command
+  shows the name alone.
+- The first tooltip waits 500 ms. While one is up, or within 300 ms of one
+  going away, the next control shows at once; after that pause the wait
+  applies again (`tooltip-timing.ts`, `test-tooltip-shortcuts.cjs`).
+- It shows on hover and on keyboard focus, and goes on leave, a press or
+  any key but a lone modifier (Escape included), a scroll under it, the
+  window losing focus and its control leaving the page. It never takes a
+  click (`pointer-events: none`) and stays inside the window: under the
+  control, above it when the window ends first.
+- It is decoration: the control keeps its `aria-label`, and
+  `aria-keyshortcuts` carries the keys where a command has them.
+- Motion is the app's `spark-fade-in` at `--motion-fast`, none with reduced
+  motion. The surface is `--panel-2` with `--rule-strong`, and the caps are
+  the app's `.spark-kbd`, smaller.
+
 ## Catch-up panel (2026-11)
 
 **Chosen:** option F of six drawn on a real window on 2026-11-30, a panel under

@@ -86,7 +86,7 @@ test("a click outside Settings or the Capability Center never closes them", asyn
 });
 
 async function openSettings(page: Page) {
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   return dialog;

@@ -72,7 +72,7 @@ test("Keep agents in your Chrome names the tools it turns off and follows its sw
     expect((await readSettings()).deniedMcpServers).toEqual([{ serverName: "my-chrome" }]);
     await expect.poll(() => readFile(codexArgs, "utf8").catch(() => "")).toContain("mcp_servers.playwright={command='npx',enabled=false}");
 
-    await page.getByTitle("Settings").first().click({ force: true });
+    await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
     await expect(settings).toBeVisible();
     // The row sits in the Chrome extension section of the Browser page.

@@ -15,6 +15,10 @@ the Keybindings tab and that file call it. A chord you bind yourself wins over
 a default on the same keys, so a default added in an update never takes over
 a chord you already use.
 
+Pointing at an icon in the rail header, the title bar or the tab strip shows
+its name and, when it runs one of these commands, its keys as you bound them.
+The first tooltip waits half a second; the next ones show at once.
+
 Inside a browser tab the page gets a chord first, as in a browser. Codara
 runs its own command only when the page did not handle the chord, so a site
 whose Mod+K opens its own search keeps it. Mod+W, Mod+T, Ctrl+Tab and

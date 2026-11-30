@@ -9,6 +9,7 @@ import {
   type KeepAwakeStatus,
 } from "@shared/keep-awake";
 import { useKeepAwake } from "./useKeepAwake";
+import { useTip } from "../tooltip/Tooltip";
 import "./keep-awake.css";
 
 // The keep-awake control beside the title bar's system meters. The cup says
@@ -244,6 +245,7 @@ export default function KeepAwakeControl() {
 
   const state = indicatorState(status);
   const label = keepAwakeIndicatorLabel(status);
+  const tip = useTip(label);
   return (
     <div ref={rootRef} className="keep-awake-root">
       <button
@@ -254,7 +256,7 @@ export default function KeepAwakeControl() {
         data-keep-awake-state={state}
         data-keep-awake-mode={status?.mode ?? ""}
         className="keep-awake-button"
-        title={label}
+        {...tip}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={anchor !== null}
