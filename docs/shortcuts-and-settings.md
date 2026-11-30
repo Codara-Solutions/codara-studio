@@ -322,7 +322,7 @@ The pages:
 | Shared pages | The links you shared from the editor: copy one, change when it expires, or delete it (see [share-links.md](./share-links.md)). |
 | API and model | An OpenRouter key, and how Git commit messages are generated. |
 | Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. |
-| Sessions | Turn agent session search on or off and choose what it indexes (see [agent-session-search.md](./agent-session-search.md)), browse and resume Claude and Codex sessions from any local project, choose whether running agent sessions (Claude Code, Codex, Grok, Pi and Antigravity panes; Antigravity with `agy --continue`) resume when Codara reopens, whether terminal panes keep their output across restarts (**Keep terminal output across restarts**, on by default), and how long an idle agent may wait before it sleeps (**Let idle agents sleep**, see below). |
+| Sessions | Turn agent session search on or off and choose what it indexes (see [agent-session-search.md](./agent-session-search.md)), browse and resume Claude and Codex sessions from any local project, choose whether running agent sessions (Claude Code, Codex, Grok, Pi and Antigravity panes; Antigravity with `agy --continue`) resume when Codara reopens, whether terminal panes keep their output across restarts (**Keep terminal output across restarts**, on by default), how long an idle agent may wait before it sleeps (**Let idle agents sleep**, see below), and the **Catch-up panel** (off by default, see [The Catch-up panel](#the-catch-up-panel)). |
 | Machines | Whether agents on SSH machines run in tmux there so they keep working when Codara quits or the connection drops, and whether a new machine's key is confirmed first (**Keep agents running on SSH machines**, on by default, needs tmux 2.1 or newer on the machine; an agent typed by hand into a remote shell is not covered). Then this computer and every SSH host with status, CPU, memory, free disk, load, installed CLIs and running agents: Connect, Disconnect, **Add a machine**, Show an agent's pane, Stop an agent no pane shows, and **Trust the new key** when a machine's key changed. With the setting on, the Add pane menu's **Where** row starts a pane on another connected machine. |
 | Remote access | Turn phone access on, pair a device, and revoke paired devices (see [remote-access.md](./remote-access.md)). |
 | Keybindings | Rebind or unbind every command above. |
@@ -970,6 +970,31 @@ Keys: Left and Right move between **Workspaces** and **Agents**; in the
 list, Up and Down (or Home and End) move between rows in the headings'
 order, E settles the row in focus, the menu key or Shift+F10 opens its
 menu, and Ctrl+Z (⌘Z) takes back the last settle.
+
+### The Catch-up panel
+
+Turn on **Settings, Sessions, Catch-up panel** to add a section under the
+Explorer's file tree. For the agents of the workspace in view it lists:
+
+- **Needs you**: what they asked you that is still open. A question asked
+  again is one row that says how many times and since when.
+- **Finished**: what they reported done since you last pressed **Got it**.
+- **Running**: one quiet line for each thing a report says still runs, and,
+  while an agent is mid-turn, one line with its own status note (else the task
+  you gave it) and how long it has worked. A prompt it raises mid-turn shows
+  under Needs you. These live lines change at most once a minute per agent.
+
+The header counts the questions you have not seen yet. Click a row to open
+that agent's pane. **Got it** marks what is on screen as read: finished items
+go, questions stay, greyed, until the agent's later report no longer lists
+them or you answer in that pane.
+
+It is read from each agent's own end-of-turn message (headings such as
+**Changed**, **Still running** and **Need from you**, or a `Still waiting:`
+line), with no model call. The reports change only when a turn ends; while your
+pointer or the keyboard is in it, what came after waits behind "N newer ·
+show". Claude Code and Codex panes take part. What it holds is kept in
+`catch-up.json` in Codara's folder, so it is still there after a restart.
 
 ### Check first and missed runs
 

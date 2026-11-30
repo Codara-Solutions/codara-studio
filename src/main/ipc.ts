@@ -195,6 +195,7 @@ import {
   type TerminalNotifyPaneEntry,
 } from "./terminal-agent-notify";
 import { registerAgentBoardIpc } from "./agent-board";
+import { forgetCatchUpPane, registerCatchUpIpc } from "./catch-up-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -3444,6 +3445,7 @@ export function registerIpc(): void {
       return;
     }
     noteTerminalWillDispose(args.id);
+    forgetCatchUpPane(args.id);
     pty.dispose(args.id);
     // Every renderer pane close funnels here, and nothing else does: the
     // user is done with this pane, so its saved output goes too.
@@ -3968,6 +3970,8 @@ export function registerIpc(): void {
   handle("terminalNotify:snapshot", async () => terminalAgentStateSnapshot());
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
+  // The Catch-up panel: agents' reports, read only while its setting is on.
+  registerCatchUpIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
 

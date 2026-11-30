@@ -81,6 +81,8 @@ export interface AgentLine {
   text: string | null;
   /** True when `text` is the agent's own note. */
   fromNote: boolean;
+  /** What the agent was asked to do: the user's last prompt, else its tab. */
+  task?: string;
   /** When the agent entered its state; 0 when unknown. */
   since: number;
   target: NavigationTarget | null;
@@ -167,6 +169,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       state: agentLineState(card, paneId ? input.unseenPanes?.[paneId] : null),
       text: note ?? card.message,
       fromNote: note !== null,
+      task: card.title,
       since: card.since,
       // A background agent's own workspace shows nothing of it.
       target: card.origin?.target ?? card.target,

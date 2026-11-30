@@ -45,6 +45,7 @@ import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-lef
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
 import { agentBoardApi } from "./areas/agent-board";
+import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
 import { captureApi } from "./areas/capture";
 import { chromeLinkApi } from "./areas/chrome-link";
@@ -1522,6 +1523,7 @@ const api = {
     },
   },
   agentBoard: agentBoardApi,
+  catchUp: catchUpApi,
   sessionRelay: sessionRelayApi,
   windowControls: {
     minimize: (): Promise<void> => ipcRenderer.invoke("window:minimize"),

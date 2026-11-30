@@ -7247,6 +7247,7 @@ export default function App() {
           >
           <WorkspaceRail
             side="left"
+            catchUpEnabled={preferences.catchUpPanel === true}
             toneByWorkspaceId={toneByWorkspaceId}
             workingByWorkspaceId={workingByWorkspaceId}
             agentsByWorkspaceId={agentsByWorkspaceId}
@@ -7400,6 +7401,7 @@ export default function App() {
             />
           <WorkspaceRail
             side="right"
+            catchUpEnabled={preferences.catchUpPanel === true}
             toneByWorkspaceId={toneByWorkspaceId}
             workingByWorkspaceId={workingByWorkspaceId}
             agentsByWorkspaceId={agentsByWorkspaceId}
