@@ -573,8 +573,9 @@ export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
 
 // ── While a turn runs ─────────────────────────────────────────────────────
 // What an agent is doing or waiting on right now, from what Studio already
-// holds (the agent's own rail note, its state and timer, a prompt it raised
-// mid-turn), never from its screen and never from a model.
+// holds (the step its newest tool call says, its own rail note, its state
+// and timer, a prompt it raised mid-turn), never from its screen and never
+// from a model.
 
 /** How often one agent's live line may change on screen. */
 export const CATCH_UP_LIVE_MIN_MS = 60_000;
@@ -584,6 +585,10 @@ export interface CatchUpLive {
   kind: "running" | "asking";
   name: string;
   text: string;
+  /** The headline is the agent's step: plain text, never read as Markdown. */
+  step?: true;
+  /** The agent's note under a running line whose headline is its step. */
+  note?: string;
   since: number;
   /** Where a click goes, kept with the line so it outlives the agent's state. */
   target?: NavigationTarget;
@@ -608,36 +613,140 @@ export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
   for (const line of lines) {
     if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
     if (line.state === "needs-you" && line.fromOpenQuestion) continue;
-    wanted.push(
-      line.state === "working"
-        ? { key: line.key, kind: "running", name: line.name, text: catchUpRunningText(line), since: line.since, target: line.target }
-        : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
-    );
+    if (line.state === "working") {
+      const note = catchUpRunningNote(line);
+      wanted.push({
+        key: line.key,
+        kind: "running",
+        name: line.name,
+        text: catchUpRunningText(line),
+        ...(line.step ? { step: true as const } : {}),
+        ...(note ? { note } : {}),
+        since: line.since,
+        target: line.target,
+      });
+    } else {
+      wanted.push({ key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target });
+    }
   }
   return wanted;
 }
 
+type RunningLine = Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle" | "target" | "step">;
+
 /**
- * What a working agent is doing, in its own words: its note, else its newest
- * message of its own, else its tab's title. Never the user's prompt, which
- * says what he asked, not what the agent does. A terminal agent's message is
- * its last finished turn's (its hooks carry nothing mid-turn), so it is not
- * what it does now.
+ * What a working agent is doing: the step its newest tool call says, else
+ * its note, else its newest message of its own, else "Working". Never the
+ * user's prompt, which says what he asked, not what the agent does, and
+ * never its tab's title, which the row's meta line already shows. A terminal
+ * agent's message is its last finished turn's, so it is not what it does now.
  */
-export function catchUpRunningText(line: Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle" | "target">): string {
+export function catchUpRunningText(line: RunningLine): string {
+  if (line.step) return line.step;
   if (line.fromNote && line.text) return line.text;
   // A task that is not the tab's title is the user's last prompt.
   const prompt = line.task && line.task !== line.tabTitle ? questionKey(line.task) : null;
   const own = line.fromNote || line.target?.type === "terminal" ? null : line.text;
-  for (const candidate of [own, line.tabTitle]) {
-    if (candidate && candidate.trim() && questionKey(candidate) !== prompt) return candidate;
-  }
+  if (own && own.trim() && questionKey(own) !== prompt) return own;
   return "Working";
+}
+
+/** The agent's note, when the headline is its step: the row's quiet second line. */
+export function catchUpRunningNote(line: RunningLine): string | null {
+  if (!line.step || !line.fromNote || !line.text || line.text === line.step) return null;
+  return line.text;
+}
+
+const STEP_MAX_CHARS = 90;
+const STEP_PATTERN_MAX_CHARS = 40;
+// Control characters, and the marks that reorder or hide text (bidi
+// overrides and isolates, zero-width marks, line separators): a step is the
+// agent's input, shown on one line exactly as its characters read.
+const STEP_UNSAFE_RE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+
+/** One plain line of at most `max` characters, or "" when nothing is left. */
+export function agentStepLine(raw: unknown, max = STEP_MAX_CHARS): string {
+  if (typeof raw !== "string") return "";
+  const chars = Array.from(raw.replace(STEP_UNSAFE_RE, " ").replace(/\s+/g, " ").trim());
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : chars.join("");
+}
+
+function stepBaseName(file: string): string {
+  return file.split(/[\\/]+/).filter(Boolean).pop() ?? "";
+}
+
+function stepHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * What a tool call is doing, in words made for reading at a glance: a Bash
+ * call's own description (never its command, which can hold a path or a
+ * secret), a file's base name (never its folder), a search's pattern cut
+ * short, a page's host. Null for a call that is a question to the user, not
+ * a step of the work.
+ */
+export function agentStepText(toolName: string, input: unknown): string | null {
+  const name = agentStepLine(toolName);
+  if (!name || name === "AskUserQuestion" || name === "ExitPlanMode") return null;
+  const args = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
+  const field = (key: string, max = STEP_MAX_CHARS): string => agentStepLine(args[key], max);
+  const file = agentStepLine(stepBaseName(field("file_path", 4096) || field("notebook_path", 4096) || field("path", 4096)));
+  let step: string;
+  switch (name) {
+    case "Bash":
+      step = field("description") || "Running a command";
+      break;
+    case "Agent":
+    case "Task": {
+      const description = field("description");
+      step = description ? `Agent: ${description}` : "Running an agent";
+      break;
+    }
+    case "Read":
+      step = file ? `Reading ${file}` : "Reading a file";
+      break;
+    case "Edit":
+    case "MultiEdit":
+    case "NotebookEdit":
+      step = file ? `Editing ${file}` : "Editing a file";
+      break;
+    case "Write":
+      step = file ? `Writing ${file}` : "Writing a file";
+      break;
+    case "Grep":
+    case "Glob": {
+      const pattern = field("pattern", STEP_PATTERN_MAX_CHARS);
+      step = pattern ? `Searching for ${pattern}` : "Searching the files";
+      break;
+    }
+    case "WebFetch": {
+      const host = agentStepLine(stepHost(field("url", 4096)));
+      step = host ? `Reading ${host}` : "Reading a web page";
+      break;
+    }
+    case "WebSearch": {
+      const query = field("query");
+      step = query ? `Searching the web: ${query}` : "Searching the web";
+      break;
+    }
+    default: {
+      // mcp__<server>__<tool>: the tool's own name, in words.
+      const mcp = /^mcp__(.+?)__(.+)$/.exec(name);
+      const words = mcp ? mcp[2].replace(/[_-]+/g, " ").trim() : "";
+      step = words ? `${words[0].toUpperCase()}${words.slice(1)}` : name;
+    }
+  }
+  return agentStepLine(step);
 }
 
 function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.kind === b.kind && a.text === b.text && a.name === b.name;
+  return a.kind === b.kind && a.text === b.text && (a.note ?? null) === (b.note ?? null) && a.name === b.name;
 }
 
 /**

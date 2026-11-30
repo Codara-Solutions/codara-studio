@@ -7,6 +7,7 @@
 // renderer adds the tab layouts it holds, the run list and the alerts the
 // user has not seen yet, and renders what buildAgentBoard returns.
 
+import { agentStepLine } from "./catch-up";
 import { isBackendFailurePark, resolveOpenRunQuestion } from "./run-questions";
 import { WORKSPACE_COLORS } from "./workspace-colors";
 import type {
@@ -40,6 +41,12 @@ export interface TerminalAgentActivity {
   turnStartedAt: number | null;
   /** The tool the agent is running or asks to run, when its hooks say so. */
   tool: string | null;
+  /**
+   * What the newest tool call of the turn does, in plain words
+   * (agentStepText): kept between calls, cleared when the turn ends. Absent
+   * from older mains.
+   */
+  step?: string | null;
   /** The user's latest prompt, one line, when the agent's hooks report it. */
   prompt: string | null;
   /** The agent's latest finished message, one line. */
@@ -168,6 +175,8 @@ export interface AgentBoardCard {
   tabTitle: string | null;
   message: string | null;
   tool: string | null;
+  /** A working terminal agent's step (TerminalAgentActivity.step). */
+  step?: string;
   detail: string | null;
   /** Start of what the elapsed time measures; 0 when unknown. */
   since: number;
@@ -579,6 +588,7 @@ function terminalCard(
   else message = activity?.message ?? null;
   const unseenKind = input.unseenPanes?.[pane.paneId];
   const finishedTurn = placement.bucket === "done" && activity?.message != null;
+  const step = placement.bucket === "working" ? agentStepLine(activity?.step) : "";
   let since = activity?.stateSince ?? 0;
   // The working stretch, not the turn: a turn that waited on the user in the
   // middle has been working only since the answer.
@@ -604,6 +614,7 @@ function terminalCard(
       pane.state === "working" || pane.state === "blocked" || pane.state === "stalled"
         ? agentBoardLine(activity?.tool, 120)
         : null,
+    ...(step ? { step } : {}),
     detail: pane.state === "background" ? backgroundDetail(activity) : null,
     since,
     unseen: placement.bucket === "done" && unseenKind === "complete",

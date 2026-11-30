@@ -409,6 +409,44 @@ async function main() {
       ]),
   );
 
+  // ── Hooks: the step the Catch-up panel's running row shows ──
+  // The newest lead tool call in words, kept between calls, never a command,
+  // cleared when the turn ends or a new prompt starts.
+  const stepOf = () => mod.terminalAgentActivitySnapshot().find((entry) => entry.paneId === "h1")?.step ?? null;
+  mod.noteTerminalUserInput("h1", "run the importer tests\r");
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "run the importer tests" });
+  feed("h1", "✻ Pondering… (1s · ↓ 3 tokens)");
+  check("step: none before the first tool call", stepOf() === null);
+  mod.noteTerminalHookEvent("h1", "PreToolUse", {
+    ...session,
+    tool_name: "Bash",
+    tool_input: { command: "FAKE_SECRET=abc npm test -- importer", description: "Run the importer tests" },
+  });
+  check("step: a Bash call is its own description", stepOf() === "Run the importer tests");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, tool_name: "Bash" });
+  check("step: kept between tool calls", stepOf() === "Run the importer tests");
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, agent_id: "sub-1", tool_name: "Read", tool_input: { file_path: "/srv/app/src/other.ts" } });
+  check("step: a subagent's call does not replace the lead's step", stepOf() === "Run the importer tests");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, agent_id: "sub-1", tool_name: "Read" });
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Read", tool_input: { file_path: "/srv/app/src/importer.ts" } });
+  check("step: the newest call wins, by its file's name", stepOf() === "Reading importer.ts");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, tool_name: "Read" });
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Bash", tool_input: { command: "FAKE_SECRET=abc make" } });
+  check("step: a Bash call without a description reads Running a command", stepOf() === "Running a command");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, tool_name: "Bash" });
+  mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "The importer tests pass." });
+  check("step: cleared when the turn ends", stepOf() === null);
+  await sleep(1100);
+  mod.noteTerminalUserInput("h1", "and the exporter\r");
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "and the exporter" });
+  feed("h1", "✻ Pondering… (1s · ↓ 3 tokens)");
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Grep", tool_input: { pattern: "export", path: "/srv/app" } });
+  check("step: a new turn's first call", stepOf() === "Searching for export");
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "<task-notification>done</task-notification>" });
+  check("step: a new prompt clears the last turn's step", stepOf() === null);
+  mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Exporter checked." });
+  await sleep(1100);
+
   // ── Hooks: permission prompts need a pending tool call ──
   const beforePrompt = alertCount();
   mod.noteTerminalUserInput("h1", "deploy it\r");

@@ -234,6 +234,7 @@ async function testBuilder() {
       stateSince: NOW - 45 * MIN,
       question: "Allow Bash: rm -rf build?",
       tool: "Bash: rm -rf build",
+      step: "Clean the build folder",
       prompt: "clean the build",
     }),
     activity({
@@ -243,6 +244,7 @@ async function testBuilder() {
       state: "working",
       turnStartedAt: NOW - 2 * MIN,
       tool: "Edit: src/a.ts",
+      step: "Editing a.ts\u202E\n",
       prompt: "fix the parser",
       message: "Earlier answer",
     }),
@@ -290,6 +292,9 @@ async function testBuilder() {
   check("a failed run outside the window drops off", !find("run:r-failed-old"));
   check("a finished Loom pass stays in the Automations hub", !find("run:r-loom-done"));
   check("cards of a removed workspace are left out", !find("run:r-gone-ws") && !find("pane:p-elsewhere"));
+  check("a working terminal card carries its step as one clean line", find("pane:p-working").step === "Editing a.ts", find("pane:p-working").step);
+  check("a card waiting on the user carries no step", find("pane:p-blocked").step === undefined);
+  check("a working card without a step has none", find("pane:p-moved").step === undefined);
 
   const blocked = find("pane:p-blocked");
   check("a blocked pane shows its question", blocked.message === "Allow Bash: rm -rf build?");

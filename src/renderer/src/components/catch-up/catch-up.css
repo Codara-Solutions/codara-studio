@@ -146,6 +146,16 @@
   color: var(--ink-dim);
 }
 
+/* A running agent's note under its step: one quiet line. */
+.catch-up__note {
+  overflow: hidden;
+  color: var(--ink-dim);
+  font-size: 11.5px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .catch-up__meta {
   overflow: hidden;
   color: var(--muted);

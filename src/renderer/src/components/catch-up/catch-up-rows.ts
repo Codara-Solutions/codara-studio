@@ -15,6 +15,8 @@ export interface CatchUpRow {
   target: NavigationTarget;
   /** The headline: the ask, what finished, or what the agent is doing. */
   text: string;
+  /** A running agent's note, a quiet line under its step. */
+  note?: string;
   meta: string;
   seen?: boolean;
   /** Result lines past the headline ("+3"). */
@@ -22,7 +24,7 @@ export interface CatchUpRow {
   /** The open row's quiet last line: session, workspace, when. */
   where: string;
   /** What the open row is read from: the stored item, or nothing but its line. */
-  source: { kind: "question"; item: CatchUpQuestion } | { kind: "finished"; item: CatchUpItem } | { kind: "plain" };
+  source: { kind: "question"; item: CatchUpQuestion } | { kind: "finished"; item: CatchUpItem } | { kind: "plain"; literal?: true };
 }
 
 export interface CatchUpRowDetail {
@@ -61,7 +63,16 @@ export function catchUpRowGroups(shown: readonly CatchUpPane[], liveShown: reado
       needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now`, where: `${where} · waiting now`, source: plain });
     } else {
       const working = `working${entry.since ? ` for ${formatAgentSpan(now - entry.since)}` : ""}`;
-      running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · ${working}`, where: `${where} · ${working}`, source: plain });
+      running.push({
+        key: `live:${entry.key}`,
+        target,
+        text: entry.text,
+        ...(entry.note ? { note: entry.note } : {}),
+        meta: `${entry.name} · ${working}`,
+        where: `${where} · ${working}`,
+        // A step is the agent's input ("Searching for **/*.ts"): shown as written.
+        source: entry.step ? { kind: "plain", literal: true } : plain,
+      });
     }
   }
   for (const pane of shown) {
@@ -129,7 +140,9 @@ export function catchUpRowParses(): number {
 /** What an open row shows, parsed once per stored item. */
 export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   const source = row.source;
-  if (source.kind === "plain") return { head: parseCatchUpInline(row.text), blocks: [], proof: [] };
+  if (source.kind === "plain") {
+    return { head: source.literal ? [{ kind: "text", text: row.text }] : parseCatchUpInline(row.text), blocks: [], proof: [] };
+  }
   const cached = details.get(source.item);
   if (cached) return cached;
   parses += 1;

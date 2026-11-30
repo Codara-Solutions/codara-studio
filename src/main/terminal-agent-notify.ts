@@ -29,6 +29,7 @@ import { signalAgentBoardChanged } from "./agent-board-signal";
 import { BackgroundWork, claudeBackgroundPaths, probeBackgroundFiles } from "./agent-background-work";
 import { ScheduledWork } from "./agent-scheduled-work";
 import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-board";
+import { agentStepText } from "@shared/catch-up";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
 import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
@@ -1016,6 +1017,7 @@ function interruptedThisTurn(w: PaneWatcher, now: number): boolean {
 function closeTurnSilently(w: PaneWatcher, now: number, reason: string): void {
   cancelPendingDone(w, reason);
   w.heldDone = null;
+  noteActivity(w, { step: null });
   if (!w.turn || w.turn.announced) return;
   w.turn.announced = true;
   w.turn.announcedAt = now;
@@ -1409,8 +1411,9 @@ export function noteTerminalHookEvent(
       const prompt = stringField(payload, "prompt") ?? "";
       followBackgroundSession(w, sessionId, now);
       w.pendingToolCalls = 0;
-      // No call is pending, so no tool is running (a follow-up too).
-      noteActivity(w, { tool: null });
+      // No call is pending, so no tool is running (a follow-up too), and the
+      // last turn's step is not this one's.
+      noteActivity(w, { tool: null, step: null });
       recoverFromFailure(w, now, "prompt submitted");
       if (/^\s*<task-notification>/.test(prompt)) {
         // A background task reporting back. Claude works on it, but nobody
@@ -1438,7 +1441,9 @@ export function noteTerminalHookEvent(
       const scheduledNote = w.scheduled.toolStarted(tool, input, now);
       if (scheduledNote) tanLog(`pane=${w.paneId} ${scheduledNote}`);
       w.lastToolDetail = describeToolCall(tool, input);
-      noteActivity(w, { tool: w.lastToolDetail });
+      // The lead's step stays the headline while a subagent it started works.
+      const step = agentId ? null : agentStepText(tool, input);
+      noteActivity(w, step ? { tool: w.lastToolDetail, step } : { tool: w.lastToolDetail });
       if (!agentId) {
         cancelPendingDone(w, `lead tool call ${tool}`);
         recoverFromFailure(w, now, `lead tool call ${tool}`);
@@ -1570,6 +1575,7 @@ function handleClaudeStop(
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
   w.screenIdleSince = null;
+  noteActivity(w, { step: null });
   const activeBefore = backgroundActive(w, now);
   if (ownsBackgroundSession(w, stringField(payload, "session_id"))) {
     w.background.applyHookList(payload?.background_tasks, now, claudeBackgroundPaths(payload));
@@ -2846,11 +2852,13 @@ interface PaneActivity {
   message: string | null;
   question: string | null;
   tool: string | null;
+  /** The lead's newest step this turn (agentStepText); unlike `tool`, kept between calls. */
+  step: string | null;
 }
 
 function emptyActivity(): PaneActivity {
   const now = Date.now();
-  return { stateSince: now, workingSince: null, sessionSince: now, prompt: null, message: null, question: null, tool: null };
+  return { stateSince: now, workingSince: null, sessionSince: now, prompt: null, message: null, question: null, tool: null, step: null };
 }
 
 // Screen readers report the same prompt on every repaint; only a real change
@@ -2899,6 +2907,7 @@ export function terminalAgentActivitySnapshot(): TerminalAgentActivity[] {
       sessionSince: w.activity.sessionSince,
       turnStartedAt: w.turn && !w.turn.announced ? w.turn.startedAt : null,
       tool: active ? w.activity.tool : null,
+      step: active ? w.activity.step : null,
       prompt: w.activity.prompt,
       message: summarizeAgentMessage(w.activity.message),
       question: state === "blocked" ? w.activity.question : null,

@@ -79,6 +79,21 @@ test("building the rows parses nothing; the open row is parsed once per item", (
   assert.equal(rows.catchUpRowParses() - before, 2);
 });
 
+test("a running row's step is its headline as written, its note the line under it", ({ rows }) => {
+  const now = 10 * MIN;
+  const target = { type: "terminal", workspaceId: "ws-1", tabId: "t1", paneId: "pane-1" };
+  const live = [
+    { key: "pane:pane-1", kind: "running", text: "Searching for **/*.ts", step: true, note: "Sorting **beds**", name: "Claude Code", since: now - MIN, target },
+    { key: "pane:pane-2", kind: "running", text: "Sorting **beds**", name: "Cora", since: now - MIN, target: { ...target, paneId: "pane-2" } },
+  ];
+  const [stepRow, noteRow] = rows.catchUpRowGroups([], live, "Garden", now).running;
+  assert.equal(stepRow.text, "Searching for **/*.ts");
+  assert.equal(stepRow.note, "Sorting **beds**");
+  assert.deepEqual(rows.catchUpRowDetail(stepRow).head, [{ kind: "text", text: "Searching for **/*.ts" }], "a step is never read as Markdown");
+  assert.equal(noteRow.note, undefined);
+  assert.deepEqual(rows.catchUpRowDetail(noteRow).head.map((part) => part.kind), ["text", "bold"], "a note headline keeps its Markdown");
+});
+
 test("the count of open asks reads the newest list, not the one held on screen", ({ rows }) => {
   const now = 10 * MIN;
   const held = [heavyPane("pane-1", now)];

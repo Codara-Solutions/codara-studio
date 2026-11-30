@@ -326,18 +326,84 @@ test("a running agent's line is its own words, never the user's prompt", ({ mod 
   const text = mod.catchUpRunningText;
   assert.equal(text({ text: "Reading the auth tests", fromNote: true, task: prompt, tabTitle: "Login" }), "Reading the auth tests");
   assert.equal(text({ text: "Merged the session fix.", fromNote: false, task: prompt, tabTitle: "Login" }), "Merged the session fix.");
-  assert.equal(text({ text: null, fromNote: false, task: prompt, tabTitle: "Login" }), "Login");
-  assert.equal(text({ text: prompt, fromNote: false, task: prompt, tabTitle: "Login" }), "Login", "the prompt echoed back is not the agent's words");
+  assert.equal(text({ text: null, fromNote: false, task: prompt, tabTitle: "Login" }), "Working", "the tab's title is never the headline");
+  assert.equal(text({ text: prompt, fromNote: false, task: prompt, tabTitle: "Login" }), "Working", "the prompt echoed back is not the agent's words");
   assert.equal(text({ text: null, fromNote: false, task: prompt }), "Working", "a Cora chat with only the prompt says Working");
-  assert.equal(text({ text: null, fromNote: false, task: "Login", tabTitle: "Login" }), "Login", "with no prompt the task is the tab");
+  assert.equal(text({ text: null, fromNote: false, task: "Login", tabTitle: "Login" }), "Working", "with no prompt the task is the tab, still not a headline");
   const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
-  const [live] = mod.catchUpLiveLines([{ key: "pane:p", workspaceId: "ws-1", name: "Claude Code", state: "working", text: null, fromNote: false, task: prompt, tabTitle: "Login", since: 1, target }]);
-  assert.equal(live.text, "Login");
+  const [live] = mod.catchUpLiveLines([{ key: "pane:p", workspaceId: "ws-1", name: "Claude Code", state: "working", text: null, fromNote: false, task: prompt, tabTitle: "terminals", since: 1, target }]);
+  assert.equal(live.text, "Working", "a Claude Code pane with no step and no note: Working, not 'terminals'");
+  assert.equal(live.note, undefined);
   assert.equal(
     text({ text: "An older turn's answer", fromNote: false, task: prompt, tabTitle: "Login", target }),
-    "Login",
+    "Working",
     "a terminal agent's message is its last turn's, not what it does now",
   );
+});
+
+test("a running agent's headline: its step, else its note, else Working; the note under a step", ({ mod }) => {
+  const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
+  const base = { key: "pane:p", workspaceId: "ws-1", name: "Claude Code · terminals", state: "working", task: "fix the importer", tabTitle: "terminals", since: 1, target };
+  const [both] = mod.catchUpLiveLines([{ ...base, text: "Importer retries", fromNote: true, step: "Run the importer tests" }]);
+  assert.equal(both.text, "Run the importer tests", "the step is the headline");
+  assert.equal(both.note, "Importer retries", "the note is the second line");
+  assert.equal(both.step, true, "a step headline is marked plain text");
+  const [noteOnly] = mod.catchUpLiveLines([{ ...base, text: "Importer retries", fromNote: true }]);
+  assert.equal(noteOnly.text, "Importer retries");
+  assert.equal(noteOnly.note, undefined, "no step: the note is the headline, not repeated under it");
+  assert.equal(noteOnly.step, undefined);
+  const [stepOnly] = mod.catchUpLiveLines([{ ...base, text: "An older turn's answer", fromNote: false, step: "Reading importer.ts" }]);
+  assert.equal(stepOnly.text, "Reading importer.ts");
+  assert.equal(stepOnly.note, undefined, "a message that is not a note is never the second line");
+  const [neither] = mod.catchUpLiveLines([{ ...base, text: null, fromNote: false }]);
+  assert.equal(neither.text, "Working");
+  assert.equal(mod.catchUpRunningNote({ text: "Same words", fromNote: true, step: "Same words" }), null, "a note equal to the step is not shown twice");
+  const cora = { key: "run:r", workspaceId: "ws-1", name: "Cora · Fix it", state: "working", text: "Checking the totals", fromNote: false, task: "fix it", since: 1, target: { type: "run", runId: "r" } };
+  assert.equal(mod.catchUpLiveLines([cora])[0].text, "Checking the totals", "a Cora chat without tool hooks keeps its own words");
+});
+
+test("a tool call's step is plain words, never a command or a folder", ({ mod }) => {
+  const step = mod.agentStepText;
+  const secret = "curl -H 'Authorization: Bearer FAKE_TOKEN_abc123' https://example.com/api";
+  assert.equal(step("Bash", { command: secret, description: "Check the API answers" }), "Check the API answers");
+  assert.equal(step("Bash", { command: secret }), "Running a command", "no description: never the command text");
+  assert.equal(step("Bash", { command: secret, description: "   " }), "Running a command");
+  assert.equal(step("Agent", { description: "Review the summary rule", prompt: "a long brief" }), "Agent: Review the summary rule");
+  assert.equal(step("Task", { description: "Map the importer" }), "Agent: Map the importer");
+  assert.equal(step("Agent", {}), "Running an agent");
+  assert.equal(step("Read", { file_path: "/home/someone/private/project/src/importer.ts" }), "Reading importer.ts");
+  assert.equal(step("Read", { file_path: "C:\\Users\\someone\\project\\notes.md" }), "Reading notes.md");
+  assert.equal(step("Edit", { file_path: "/srv/app/src/cart.ts", old_string: "a", new_string: "b" }), "Editing cart.ts");
+  assert.equal(step("MultiEdit", { file_path: "/srv/app/src/cart.ts" }), "Editing cart.ts");
+  assert.equal(step("NotebookEdit", { notebook_path: "/srv/lab/analysis.ipynb" }), "Editing analysis.ipynb");
+  assert.equal(step("Write", { file_path: "/srv/app/README.md", content: "x" }), "Writing README.md");
+  assert.equal(step("Read", {}), "Reading a file");
+  assert.equal(step("Grep", { pattern: "TODO|FIXME", path: "/srv/app" }), "Searching for TODO|FIXME", "a search names its pattern, not its folder");
+  assert.equal(step("Glob", { pattern: "**/*.test.ts" }), "Searching for **/*.test.ts");
+  const longPattern = step("Grep", { pattern: "a".repeat(200) });
+  assert.ok(longPattern.length <= "Searching for ".length + 40 && longPattern.endsWith("…"), "a long pattern is cut short");
+  assert.equal(step("WebFetch", { url: "https://docs.example.com/guide/setup?token=FAKE_abc", prompt: "summarize" }), "Reading docs.example.com");
+  assert.equal(step("WebFetch", { url: "not a url" }), "Reading a web page");
+  assert.equal(step("WebSearch", { query: "electron tray icon linux" }), "Searching the web: electron tray icon linux");
+  assert.equal(step("mcp__codara-studio__codara_preview_screenshot", { url: "x" }), "Codara preview screenshot");
+  assert.equal(step("mcp__plugin_easel__chart", {}), "Chart");
+  assert.equal(step("TodoWrite", { todos: [] }), "TodoWrite", "anything else: the tool's name");
+  assert.equal(step("AskUserQuestion", { questions: [] }), null, "a question to the user is not a step");
+  assert.equal(step("ExitPlanMode", {}), null);
+  assert.equal(step("", {}), null);
+  assert.equal(step("Bash", null), "Running a command");
+});
+
+test("a step is one line, length-capped, without control or bidi characters", ({ mod }) => {
+  const step = mod.agentStepText;
+  assert.equal(step("Bash", { description: "Run the\ntests\r\n\tnow" }), "Run the tests now");
+  assert.equal(step("Bash", { description: "Rename \u202Etxt.exe\u202C and \u2066x\u2069 \u200Bdone\u0007\u001b[31m" }), "Rename txt.exe and x done [31m");
+  assert.equal(step("Read", { file_path: "/tmp/fake-home/\u202Egnp.exe" }), "Reading gnp.exe");
+  const long = step("Bash", { description: "Run ".repeat(60) });
+  assert.ok(Array.from(long).length <= 90 && long.endsWith("…"), "capped with an ellipsis");
+  const emoji = step("Bash", { description: "😀".repeat(100) });
+  assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(emoji), "a cut never splits a character");
+  assert.equal(mod.agentStepLine(42), "");
 });
 
 test("Got it clears Finished shown and keeps questions as seen", ({ mod }) => {
@@ -395,6 +461,37 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   step = mod.throttleCatchUpLive(step.memo, [live("Back at it"), other], 3 * MIN + 2);
   assert.equal(step.shown.length, 2, "each agent has its own minute");
   assert.equal(mod.newerCatchUpLiveCount([live("Back at it")], step.shown), 1);
+});
+
+test("a step changing with every tool call still changes on screen at most once a minute", ({ mod }) => {
+  const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
+  const line = (step, note) => ({
+    key: "pane:p",
+    workspaceId: "ws-1",
+    name: "Claude Code",
+    state: "working",
+    text: note ?? null,
+    fromNote: Boolean(note),
+    ...(step ? { step } : {}),
+    since: 1,
+    target,
+  });
+  let memo = {};
+  const at = (now, step, note) => {
+    const result = mod.throttleCatchUpLive(memo, mod.catchUpLiveLines([line(step, note)]), now);
+    memo = result.memo;
+    return result;
+  };
+  let shown = at(0, "Reading importer.ts", "Importer retries");
+  assert.deepEqual(shown.shown.map((e) => [e.text, e.note]), [["Reading importer.ts", "Importer retries"]]);
+  for (const [now, step] of [[5_000, "Editing importer.ts"], [20_000, "Run the importer tests"], [40_000, "Agent: Review the retry rule"]]) {
+    shown = at(now, step, "Importer retries");
+    assert.equal(shown.shown[0].text, "Reading importer.ts", `a new step at ${now} ms waits for the minute`);
+  }
+  shown = at(50_000, "Reading importer.ts", "Backoff done");
+  assert.equal(shown.shown[0].note, "Importer retries", "a new note within the minute waits too");
+  shown = at(MIN, "Agent: Review the retry rule", "Backoff done");
+  assert.deepEqual(shown.shown.map((e) => [e.text, e.note]), [["Agent: Review the retry rule", "Backoff done"]], "a minute on, the newest step and note");
 });
 
 test("a Finished entry keeps a bounded number of lines; a plain message's headline is not repeated in its body", ({ mod }) => {
