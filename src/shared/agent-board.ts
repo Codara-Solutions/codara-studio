@@ -298,7 +298,7 @@ export function formatAgentSpan(ms: number): string {
 }
 
 /** Wall-clock time of day, with the date when it is not today. */
-export function formatAgentClock(at: number, now: number): string {
+function formatAgentClock(at: number, now: number): string {
   const date = new Date(at);
   const clock = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
   if (date.toDateString() === new Date(now).toDateString()) return clock;

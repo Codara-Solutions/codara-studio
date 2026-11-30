@@ -10,8 +10,7 @@ import {
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
-import { catchUpFinishedSummary, catchUpFirstSentence, catchUpSummaryCount, type CatchUpSubject } from "@shared/catch-up-summary";
-import { formatAgentClock } from "@shared/agent-board";
+import { catchUpClock, catchUpFinishedSummary, catchUpFirstSentence, catchUpSummaryCount, type CatchUpSubject } from "@shared/catch-up-summary";
 import type { NavigationTarget } from "@shared/types";
 import { catchUpAskCount, catchUpRowDetail, catchUpRowGroups, type CatchUpRow } from "./catch-up-rows";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
@@ -147,7 +146,7 @@ export default function CatchUpPanel({
       rows: subject.reports.flatMap((report) => byKey.get(`${report.pane.paneId}:f:${report.item.key}`) ?? []),
     });
     const finished = {
-      count: summary.reports ? `${catchUpSummaryCount(summary)}, since ${formatAgentClock(summary.since, now)}` : "",
+      count: summary.reports ? `${catchUpSummaryCount(summary)}, since ${catchUpClock(summary.since, now)}` : "",
       lines: summary.subjects.map(line),
       rest: summary.rest.map(line),
     };
@@ -455,7 +454,7 @@ function FinishedSummary({
                   onLink={onLink}
                   line={
                     <>
-                      <span className="catch-up__time">{formatAgentClock(subject.reports[index + 1].item.at, now)}</span>
+                      <span className="catch-up__time">{catchUpClock(subject.reports[index + 1].item.at, now)}</span>
                       <span className="catch-up__line-text">{catchUpFirstSentence(row.text)}</span>
                     </>
                   }

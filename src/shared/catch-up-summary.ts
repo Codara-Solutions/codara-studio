@@ -197,6 +197,18 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
   };
 }
 
+/**
+ * A time of day ("17:12"), with the date when it is not today. Its own copy
+ * of the Agents tab's: the panel loads lazily, and an import from the
+ * startup bundle would grow it.
+ */
+export function catchUpClock(at: number, now: number): string {
+  const date = new Date(at);
+  const clock = date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (date.toDateString() === new Date(now).toDateString()) return clock;
+  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })} ${clock}`;
+}
+
 /** "7 reports from 1 session" */
 export function catchUpSummaryCount(summary: Pick<CatchUpSummary, "reports" | "sessions">): string {
   const reports = `${summary.reports} report${summary.reports === 1 ? "" : "s"}`;
