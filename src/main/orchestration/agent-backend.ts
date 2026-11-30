@@ -83,6 +83,11 @@ export interface ManagerRequestInput {
    *  waiting for the final ManagerCallResult loses the id (and with it the
    *  whole conversation) when the process dies while the turn is in flight. */
   onSessionEstablished?: (sessionUuid: string) => void | Promise<void>;
+  /** True once each of these worker tasks (or the task that replaced it,
+   *  with any verifier attached to it) has settled: the state a
+   *  codara_wait_for_workers call returns on. Lets the backend notice a wait
+   *  whose result never came back. */
+  workersFinished?: (workerTaskIds: string[]) => Promise<boolean>;
   /** Resolved per-chat backend config. The backend uses this to pick its
    *  model/effort and to know whether this is its first call for the chat. */
   chat: ChatBackendConfig;

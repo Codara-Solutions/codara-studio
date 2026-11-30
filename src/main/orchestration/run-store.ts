@@ -1619,6 +1619,42 @@ function chatTitleFromInput(input: StartAutopilotInput): string {
   return `Autopilot - ${input.workspaceName}`;
 }
 
+// The statuses codara_wait_for_workers returns on (agent-socket.ts).
+const WORKER_WAIT_TERMINAL_STATUSES = new Set<string>(["accepted", "blocked", "failed", "cancelled"]);
+
+/**
+ * Whether a codara_wait_for_workers call for these tasks has every reason to
+ * have returned: each task (or the newest task that replaced it) settled, and
+ * so did any verifier attached to it, or one it is still due to get. Errs
+ * toward false: a false "settled" would cut a wait that is still legitimate.
+ */
+export function workerWaitSettled(run: RunState, workerTaskIds: readonly string[]): boolean {
+  const settled = (task: WorkerTask): boolean =>
+    WORKER_WAIT_TERMINAL_STATUSES.has(task.status) ||
+    (task.status === "needs_review" && task.runtimePreference === "manual");
+  const newest = (id: string): WorkerTask | undefined => {
+    let current = run.workerTasks.find((task) => task.id === id);
+    const seen = new Set<string>();
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      const replacedBy = [...run.workerTasks].reverse().find((task) => task.supersedesTaskId === current?.id);
+      if (!replacedBy) break;
+      current = replacedBy;
+    }
+    return current;
+  };
+  if (workerTaskIds.length === 0) return false;
+  return workerTaskIds.every((id) => {
+    const task = newest(id);
+    if (!task || !settled(task)) return false;
+    const verifiers = run.workerTasks.filter((candidate) => candidate.autoVerifierForTaskId === task.id);
+    if (verifiers.length === 0 && task.taskClass !== "verifier" && task.verifierBrief && task.status === "accepted") {
+      return false;
+    }
+    return verifiers.every(settled);
+  });
+}
+
 async function resolveDirectWorkerModel(chipModel: string | undefined): Promise<string | undefined> {
   // The direct-chat e2e drives scripted workers (runFakePiWorkerSession) on a
   // profile with no account, so the chip's model is taken as it is.
@@ -7577,6 +7613,10 @@ async function askManagerBackendUnderTurnLock(
         inputMessageIds: preparedTurn.call.inputMessageIds ?? [],
         conversationEpoch: preparedTurn.conversationEpoch,
         reloadCoraMemory: preparedTurn.reloadCoraMemory,
+        workersFinished: async (workerTaskIds) => {
+          const latest = await getRun(run.id);
+          return latest ? workerWaitSettled(latest, workerTaskIds) : false;
+        },
         onPromptAccepted: async () => {
           providerTurnStarted = true;
           promptAcceptedCalls.add(callId);

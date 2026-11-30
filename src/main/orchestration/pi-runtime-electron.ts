@@ -919,7 +919,11 @@ export async function createCodaraPiWorkerLaunchPlan(
   if (!sessionId) throw new Error("Pi worker session id is invalid");
   const directChat = isDirectChatLaunch(options);
   // Per session, not per run: parallel workers of one run must not share a
-  // roster file that another attempt is rewriting.
+  // roster file that another attempt is rewriting. A direct chat is the
+  // user's own Cora chat, so its roster is live like the manager's: a server
+  // switched on or off in Settings reaches the running pass at its next input
+  // (a steer, such as the wrap-up nudge), without restarting it. A new chat
+  // message starts a new pass, which reads Settings at launch.
   const mcp =
     untrustedPullRequest
       ? null
@@ -928,6 +932,7 @@ export async function createCodaraPiWorkerLaunchPlan(
           sessionId,
           cwd: options.cwd,
           mcpConfigDir: paths.mcpConfigDir,
+          live: directChat,
         });
   try {
     const plan = buildPiManagerLaunchPlan({
