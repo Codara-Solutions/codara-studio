@@ -292,9 +292,9 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await expect(detail.locator("ol > li")).toHaveCount(3);
       await expect(detail.locator("code")).toHaveText("archive/2025");
       await expect(detail.getByText("Bed planner · Garden", { exact: false })).toBeVisible();
-      // Nothing on an ask answers for the user: Go to session is its only button.
+      // Nothing on an ask answers for the user: its own Got it is its only button.
       await expect(detail.getByRole("button")).toHaveCount(1);
-      await expect(detail.getByRole("button", { name: "Go to session" })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Got it" })).toBeVisible();
     });
     await shots(page, "2-open-ask", "ask");
 
@@ -366,7 +366,9 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       expect((await row.textContent())?.trim()).not.toBe(SLOW_PROMPT);
       await expect(running).not.toContainText(SLOW_PROMPT);
       await running.getByRole("button").first().click();
-      await expect(running.getByRole("button", { name: "Go to session" })).toBeVisible();
+      // Running work is no note: it opens to where it came from, with no button.
+      await expect(running.locator(".catch-up__detail")).toBeVisible();
+      await expect(running.locator(".catch-up__detail").getByRole("button")).toHaveCount(0);
       await shots(page, "4-running", "running");
     });
 

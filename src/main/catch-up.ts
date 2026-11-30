@@ -13,6 +13,7 @@ import * as path from "node:path";
 import {
   applyCatchUpEnded,
   applyCatchUpGotIt,
+  applyCatchUpNoteGotIt,
   applyCatchUpPrompt,
   applyCatchUpReport,
   catchUpGotItRecord,
@@ -20,6 +21,7 @@ import {
   catchUpRecordName,
   emptyCatchUpPane,
   parseCatchUpReport,
+  type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
@@ -75,7 +77,8 @@ function validPane(value: unknown): value is CatchUpPane {
     Array.isArray(pane.questions) &&
     Array.isArray(pane.finished) &&
     Array.isArray(pane.running) &&
-    typeof pane.updatedAt === "number"
+    typeof pane.updatedAt === "number" &&
+    (pane.acks === undefined || Array.isArray(pane.acks))
   );
 }
 
@@ -93,6 +96,18 @@ export function parseCatchUpSeen(value: unknown): CatchUpSeen[] {
     const { paneId, questions, finished } = entry as Record<string, unknown>;
     if (typeof paneId !== "string") continue;
     out.push({ paneId, questions: stringList(questions), finished: stringList(finished) });
+  }
+  return out;
+}
+
+/** The notes the renderer named for one note's own Got it, with anything malformed dropped. */
+export function parseCatchUpNoteRefs(value: unknown): CatchUpNoteRef[] {
+  if (!Array.isArray(value)) return [];
+  const out: CatchUpNoteRef[] = [];
+  for (const entry of value.slice(0, MAX_SEEN_KEYS)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { paneId, key } = entry as Record<string, unknown>;
+    if (typeof paneId === "string" && typeof key === "string") out.push({ paneId, key });
   }
   return out;
 }
@@ -147,6 +162,33 @@ export class CatchUpStore {
       const next = applyCatchUpGotIt(pane, entry, at);
       this.panes.set(pane.paneId, next);
       this.record(pane, next, at);
+      touched = true;
+    }
+    if (touched) {
+      this.save();
+      this.deps.changed(workspaceId);
+    }
+    return this.list(workspaceId);
+  }
+
+  /**
+   * One note's own Got it, or a summary line's (its reports together): kept
+   * in the state file only. The agent hears nothing, and its Got it record
+   * (what the panel's Got it writes) is left as it was.
+   */
+  noteGotIt(workspaceId: string, notes: readonly CatchUpNoteRef[]): CatchUpPane[] {
+    if (!this.enabled) return [];
+    this.load();
+    const at = this.now();
+    const byPane = new Map<string, string[]>();
+    for (const note of notes) byPane.set(note.paneId, [...(byPane.get(note.paneId) ?? []), note.key]);
+    let touched = false;
+    for (const [paneId, keys] of byPane) {
+      const pane = this.panes.get(paneId);
+      if (!pane || pane.workspaceId !== workspaceId) continue;
+      const next = applyCatchUpNoteGotIt(pane, keys, at);
+      if (next === pane) continue;
+      this.panes.set(paneId, next);
       touched = true;
     }
     if (touched) {

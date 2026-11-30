@@ -1570,10 +1570,26 @@ was rejected too: the panel follows the workspace in view.
 - A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
   at a time, not saved: the text in full with its lists, bold, code and links
   (through the terminal's link menu and routing), the Verified lines under a
-  label, where it came from, and Go to session. Nothing answers for the user.
+  label, where it came from, and the note's own Got it. Nothing answers for
+  the user.
+- It lists the notes of the session in the focused pane, its name on one
+  quiet line at the top (owner, 1 Dec 2026: the notes of every session at
+  once read as noise). The count is the open asks of what is listed. When
+  other sessions have open asks, one quiet line under the lists says "N asks
+  in other sessions" and opens to list them, each named; pressing one goes
+  to its pane, where it is listed and open. With no agent in the focused
+  pane (a shell, a file, a diff), every session is listed, each row named,
+  and opening a row also goes to its pane. No row has a Go to session button.
+- Every ask and every Finished line (a subject's line, and each report under
+  Earlier) has its own Got it: in the open row, else over the row's right end
+  while it is hovered or holds focus, so Tab from the row reaches it. It
+  takes that note alone (a subject's line takes its reports): a report goes,
+  an ask stays out of the list while it is the same ask. It tells the agent
+  nothing; the panel's state keeps which note and when. Focus goes to the row
+  now in its place. The Got it at the foot is every listed note.
 - No tooltip carries a row's content: what a row says is on the row or in it
   once open.
-- Got it marks what is on screen as read: Finished items go, questions stay,
+- Got it at the foot marks what is listed as read: Finished items go, questions stay,
   shown as seen, with a grey dot instead of yellow. Nothing that arrived after
   the screen was drawn is marked.
 - Colour only for what needs the user: the count and the dot of an unseen

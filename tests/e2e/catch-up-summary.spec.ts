@@ -266,7 +266,7 @@ test("Finished is a summary by subject; a line opens its newest report and the e
       const detail = lines.nth(3).locator("> .catch-up__detail");
       await expect(pr).toContainText("The reviewer approved #48. Two notes are left for a later round.");
       await expect(detail.locator("strong", { hasText: "Notes" })).toBeVisible();
-      await expect(detail.getByRole("button", { name: "Go to session" }).first()).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Got it" }).first()).toBeVisible();
       await expect(detail.getByRole("heading", { name: "Earlier" })).toBeVisible();
       const earlier = detail.locator(".is-earlier > .catch-up__row");
       await expect(earlier).toHaveCount(2);
@@ -288,7 +288,7 @@ test("Finished is a summary by subject; a line opens its newest report and the e
       await expect(oldest).toHaveAttribute("aria-expanded", "true");
       await expect(pr).toHaveAttribute("aria-expanded", "true");
       await expect(earlier.nth(1).getByText("The almanac suite passes, 212 tests")).toBeVisible();
-      await expect(earlier.nth(1).getByRole("button", { name: "Go to session" })).toBeVisible();
+      await expect(earlier.nth(1).getByRole("button", { name: "Got it" })).toBeVisible();
       await expect(panel.locator("button a, button [href]")).toHaveCount(0);
 
       // Its pull request link goes through the link routing.
@@ -302,7 +302,7 @@ test("Finished is a summary by subject; a line opens its newest report and the e
 
     await test.step("Got it clears the summary and its history", async () => {
       await page.mouse.move(700, 450);
-      await panel.getByRole("button", { name: "Got it" }).click();
+      await panel.locator(".catch-up__ack").click();
       await expect(finished).toHaveCount(0);
       await expect(panel.getByRole("region", { name: "Needs you" })).toBeVisible();
     });

@@ -4,8 +4,8 @@
 // open row is parsed, once per item (a live line changing every minute
 // does not parse it again).
 
-import type { CatchUpLive, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
-import { unseenQuestionCount } from "@shared/catch-up";
+import type { CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
+import { catchUpListedQuestions, unseenQuestionCount } from "@shared/catch-up";
 import { catchUpListMarkdown, parseCatchUpBody, parseCatchUpInline, type CatchUpBlock, type CatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
@@ -21,6 +21,8 @@ export interface CatchUpRow {
   more?: number;
   /** The open row's quiet last line: session, workspace, when. */
   where: string;
+  /** The stored note a row's own Got it acts on; none for a live line or running work. */
+  note?: CatchUpNoteRef;
   /** What the open row is read from: the stored item, or nothing but its line. */
   source: { kind: "question"; item: CatchUpQuestion } | { kind: "finished"; item: CatchUpItem } | { kind: "plain" };
 }
@@ -45,8 +47,17 @@ function ago(at: number, now: number): string {
   return span === "<1m" ? "just now" : `${span} ago`;
 }
 
-/** The rows of the three groups, from the list on screen and the live lines. */
-export function catchUpRowGroups(shown: readonly CatchUpPane[], liveShown: readonly CatchUpLive[], workspaceName: string, now: number): CatchUpRowGroups {
+/**
+ * The rows of the three groups, from the list on screen and the live lines.
+ * `named` puts each row's session in its closed line, for a list of several.
+ */
+export function catchUpRowGroups(
+  shown: readonly CatchUpPane[],
+  liveShown: readonly CatchUpLive[],
+  workspaceName: string,
+  now: number,
+  named = true,
+): CatchUpRowGroups {
   const needs: CatchUpRow[] = [];
   const finished: CatchUpRow[] = [];
   const running: CatchUpRow[] = [];
@@ -58,25 +69,27 @@ export function catchUpRowGroups(shown: readonly CatchUpPane[], liveShown: reado
     if (!target) continue;
     const where = `${entry.name} · ${workspaceName}`;
     if (entry.kind === "asking") {
-      needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now`, where: `${where} · waiting now`, source: plain });
+      needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: named ? `${entry.name} · waiting now` : "waiting now", where: `${where} · waiting now`, source: plain });
     } else {
       const working = `working${entry.since ? ` for ${formatAgentSpan(now - entry.since)}` : ""}`;
-      running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · ${working}`, where: `${where} · ${working}`, source: plain });
+      running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: named ? `${entry.name} · ${working}` : working, where: `${where} · ${working}`, source: plain });
     }
   }
   for (const pane of shown) {
     const target: NavigationTarget = { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId };
     const name = pane.title || "Agent";
     const where = (when: string) => `${name} · ${workspaceName} · ${when}`;
-    for (const question of pane.questions) {
+    const meta = (when: string) => (named ? `${name} · ${when}` : when);
+    for (const question of catchUpListedQuestions(pane)) {
       const when = question.asked > 1 ? `asked ${question.asked} times since ${ago(question.firstAt, now)}` : ago(question.lastAt, now);
       needs.push({
         key: `${pane.paneId}:q:${question.key}`,
         target,
         text: question.text,
-        meta: `${name} · ${when}`,
+        meta: meta(when),
         seen: question.seenAt !== null,
         where: where(when),
+        note: { paneId: pane.paneId, key: question.key },
         source: { kind: "question", item: question },
       });
     }
@@ -86,15 +99,16 @@ export function catchUpRowGroups(shown: readonly CatchUpPane[], liveShown: reado
         key: `${pane.paneId}:f:${item.key}`,
         target,
         text: item.text,
-        meta: `${name} · ${ago(item.at, now)}`,
+        meta: meta(ago(item.at, now)),
         more: item.items ? item.items.length - 1 : 0,
         where: where(ago(item.at, now)),
+        note: { paneId: pane.paneId, key: item.key },
         source: { kind: "finished", item },
       });
     }
     if (live.has(`pane:${pane.paneId}`)) continue;
     for (const item of pane.running) {
-      running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name, where: `${name} · ${workspaceName}`, source: plain });
+      running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: named ? name : "", where: `${name} · ${workspaceName}`, source: plain });
     }
   }
   needs.sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen)));
@@ -104,7 +118,7 @@ export function catchUpRowGroups(shown: readonly CatchUpPane[], liveShown: reado
 /** The open asks in the newest list, held or not: the panel's count. */
 export function catchUpAskCount(latest: readonly CatchUpPane[], liveLatest: readonly CatchUpLive[]): { asks: number; unseen: number } {
   const live = liveLatest.filter((entry) => entry.kind === "asking" && entry.target).length;
-  const asks = latest.reduce((sum, pane) => sum + pane.questions.length, 0) + live;
+  const asks = latest.reduce((sum, pane) => sum + catchUpListedQuestions(pane).length, 0) + live;
   return { asks, unseen: unseenQuestionCount(latest) + live };
 }
 

@@ -1004,10 +1004,19 @@ is one header line. For the agents of the workspace in view it lists:
 
 The header counts the open asks. Click a row (or press Enter or Space on it)
 to open it in place: the whole text with its lists, code and links, the
-report's **Verified** lines, where it came from, and **Go to session**. A link
-opens the way a terminal link does. **Got it** marks what is on screen as
-read: finished items go, asks stay, greyed, until they are answered or
-replaced.
+report's **Verified** lines and where it came from. A link opens the way a
+terminal link does. **Got it** at the foot marks what is listed as read:
+finished items go, asks stay, greyed, until they are answered or replaced.
+
+The panel lists the notes of the agent in the focused pane, named on the line
+at its top. When other sessions ask you something, one quiet line says "2 asks
+in other sessions": press it to list them, and press one to go to its pane.
+With no agent in the focused pane (a shell, a file), every session is listed,
+each row named, and opening a row also takes you to its pane.
+
+Each ask and each Finished line has its own **Got it**: in the open row, or at
+the row's right end while you point at it or it has the focus (press Tab from
+the row). It takes that note alone and tells the agent nothing.
 
 It is read from each agent's own end-of-turn message (headings such as
 **Changed**, **Still running** and **Need from you**, or a `Still waiting:`

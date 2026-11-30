@@ -42,6 +42,24 @@ export interface CatchUpQuestion {
   seenAt: number | null;
   /** The ask as written (its steps under it), when it says more than `text`. */
   body?: string;
+  /**
+   * When the user pressed this ask's own Got it: it leaves the panel and
+   * stays out while it is the same ask, kept for the agent's own reading.
+   */
+  gotItAt?: number;
+}
+
+/** A report the user pressed Got it on, kept for the agent's own reading. */
+export interface CatchUpAck {
+  key: string;
+  text: string;
+  gotItAt: number;
+}
+
+/** One note of one pane: an ask's key or a report's key. */
+export interface CatchUpNoteRef {
+  paneId: string;
+  key: string;
 }
 
 /**
@@ -74,6 +92,8 @@ export interface CatchUpPane {
   answered: boolean;
   updatedAt: number;
   gotItAt: number | null;
+  /** The reports Got it took off the panel, oldest first, at most CATCH_UP_ACKS_MAX. */
+  acks?: CatchUpAck[];
 }
 
 /** What the panel had on screen when Got it was pressed, per pane. */
@@ -88,6 +108,7 @@ const FINISHED_MAX = 20;
 const QUESTIONS_MAX = 20;
 // A report can list any number of things as still running; the state file must stay small.
 const RUNNING_MAX = 20;
+export const CATCH_UP_ACKS_MAX = 20;
 
 type Block = "needs" | "finished" | "running" | "verified" | "other";
 
@@ -541,14 +562,48 @@ export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: numb
       questions.has(question.key) && question.seenAt === null ? { ...question, seenAt: at } : question,
     ),
     finished: pane.finished.filter((item) => !finished.has(item.key)),
+    acks: withAcks(pane, pane.finished.filter((item) => finished.has(item.key)), at),
     gotItAt: at,
   };
+}
+
+function withAcks(pane: CatchUpPane, gone: readonly CatchUpItem[], at: number): CatchUpAck[] | undefined {
+  if (gone.length === 0) return pane.acks;
+  return [...(pane.acks ?? []), ...gone.map((item) => ({ key: item.key, text: item.text, gotItAt: at }))].slice(-CATCH_UP_ACKS_MAX);
+}
+
+/**
+ * One note's own Got it (or a summary line's, its reports together): an ask
+ * leaves the panel and is kept as read, a report goes. It only changes what
+ * the panel keeps; nothing is sent to the agent.
+ */
+export function applyCatchUpNoteGotIt(pane: CatchUpPane, keys: readonly string[], at: number): CatchUpPane {
+  const wanted = new Set(keys);
+  let asks = false;
+  const questions = pane.questions.map((question) => {
+    if (!wanted.has(question.key) || question.gotItAt !== undefined) return question;
+    asks = true;
+    return { ...question, gotItAt: at, seenAt: question.seenAt ?? at };
+  });
+  const gone = pane.finished.filter((item) => wanted.has(item.key));
+  if (!asks && gone.length === 0) return pane;
+  return { ...pane, questions, finished: pane.finished.filter((item) => !wanted.has(item.key)), acks: withAcks(pane, gone, at) };
+}
+
+/** The asks the panel lists: not those the user pressed their own Got it on. */
+export function catchUpListedQuestions(pane: CatchUpPane): CatchUpQuestion[] {
+  return pane.questions.filter((question) => question.gotItAt === undefined);
+}
+
+/** The pane as the panel lists it. */
+export function catchUpListedPane(pane: CatchUpPane): CatchUpPane {
+  return pane.questions.some((question) => question.gotItAt !== undefined) ? { ...pane, questions: catchUpListedQuestions(pane) } : pane;
 }
 
 /** Open questions of these panes the user has not marked as read. */
 export function unseenQuestionCount(panes: readonly CatchUpPane[]): number {
   let count = 0;
-  for (const pane of panes) for (const question of pane.questions) if (question.seenAt === null) count += 1;
+  for (const pane of panes) for (const question of catchUpListedQuestions(pane)) if (question.seenAt === null) count += 1;
   return count;
 }
 
@@ -568,7 +623,7 @@ export function newerCatchUpCount(shown: readonly CatchUpPane[], next: readonly 
 
 /** Whether a pane has anything for the panel. */
 export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
-  return pane.questions.length > 0 || pane.finished.length > 0 || pane.running.length > 0;
+  return catchUpListedQuestions(pane).length > 0 || pane.finished.length > 0 || pane.running.length > 0;
 }
 
 // ── While a turn runs ─────────────────────────────────────────────────────
@@ -699,9 +754,10 @@ export function newerCatchUpLiveCount(shown: readonly CatchUpLive[], next: reado
 export function catchUpOpenQuestions(panes: readonly CatchUpPane[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pane of panes) {
-    // Answered in the pane: it no longer waits on the user.
-    if (pane.questions.length === 0 || pane.answered) continue;
-    const newest = [...pane.questions].sort((a, b) => Number(a.seenAt !== null) - Number(b.seenAt !== null) || b.lastAt - a.lastAt);
+    // Answered in the pane, or each ask taken off the panel: it no longer waits on the user.
+    const questions = catchUpListedQuestions(pane);
+    if (questions.length === 0 || pane.answered) continue;
+    const newest = [...questions].sort((a, b) => Number(a.seenAt !== null) - Number(b.seenAt !== null) || b.lastAt - a.lastAt);
     out[pane.paneId] = newest[0].text;
   }
   return out;

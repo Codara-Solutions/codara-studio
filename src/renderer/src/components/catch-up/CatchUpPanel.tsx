@@ -1,27 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   applyCatchUpGotIt,
+  applyCatchUpNoteGotIt,
+  catchUpListedPane,
   catchUpLiveLines,
   newerCatchUpCount,
   newerCatchUpLiveCount,
   throttleCatchUpLive,
   type CatchUpLive,
   type CatchUpLiveMemo,
+  type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
 import { catchUpClock, catchUpFinishedSummary, catchUpFirstSentence, catchUpSummaryCount, type CatchUpSubject } from "@shared/catch-up-summary";
 import type { NavigationTarget } from "@shared/types";
 import { catchUpAskCount, catchUpRowDetail, catchUpRowGroups, type CatchUpRow } from "./catch-up-rows";
+import { catchUpOthersText, catchUpScope, catchUpScopeSession } from "./catch-up-scope";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
-import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoardSources";
 import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
-// panel"): for the agent panes of the workspace in view, what they asked
-// that is still open, what they finished since Got it, and what still runs.
+// panel"): for the agent session in the focused pane (every session of the
+// workspace in view when that pane holds none), what it asked that is still
+// open, what it finished since Got it, and what still runs. The asks of the
+// other sessions are one quiet line that opens to list them.
 // Main sends a new list only when a turn ends or Got it is pressed. While a
 // turn runs, each agent adds one live line (what it is doing, or the prompt
 // it raised) from the rail's agent lines, changing at most once a minute.
@@ -29,8 +35,11 @@ import "./catch-up.css";
 // and what came after waits behind one "N newer · show" line.
 //
 // A row is a button: a press opens it in place, structured (its steps and
-// results as lists, the proof under a label, where it came from, Go to
-// session) and never in a tooltip. One row is open at a time, not saved.
+// results as lists, the proof under a label, where it came from) and never
+// in a tooltip. One row is open at a time, not saved. In a list of several
+// sessions a press also goes to that row's pane, where it stays open. A note
+// has its own Got it, shown while its row is open, hovered or focused: it
+// takes that note off the panel and tells its agent nothing.
 //
 // Finished is a summary first: one line per subject, where it stands now
 // (src/shared/catch-up-summary.ts, no Markdown parsed). A line opens like any
@@ -125,21 +134,76 @@ export default function CatchUpPanel({
     if (!held) setLiveShown(liveLatest);
   }, [held, liveLatest]);
 
-  const newer = held ? newerCatchUpCount(shown, latest) + newerCatchUpLiveCount(liveShown, liveLatest) : 0;
+  // The focused terminal pane; with a file, a diff or a page in front there
+  // is none, and every session is listed, each row a way back to its pane.
+  const focusPane = useActivePaneOf(workspaceId);
+  const agentName = focusPane ? (lines.find((line) => line.key === `pane:${focusPane}`)?.name ?? null) : null;
+  const shownListed = useMemo(() => shown.map(catchUpListedPane), [shown]);
+  const latestListed = useMemo(() => latest.map(catchUpListedPane), [latest]);
+  const found = catchUpScopeSession(shownListed, focusPane, agentName);
+  const sessionPaneId = found?.paneId ?? null;
+  const sessionName = found?.name ?? "";
+  const session = useMemo(() => (sessionPaneId ? { paneId: sessionPaneId, name: sessionName } : null), [sessionPaneId, sessionName]);
+  const scope = useMemo(() => catchUpScope(shownListed, liveShown, session), [shownListed, liveShown, session]);
+  const latestScope = useMemo(() => catchUpScope(latestListed, liveLatest, session), [latestListed, liveLatest, session]);
+  // What is new in the list, and asks new in the other sessions' line.
+  const newer = held
+    ? newerCatchUpCount(scope.panes, latestScope.panes) +
+      newerCatchUpCount(scope.others.panes, latestScope.others.panes) +
+      newerCatchUpLiveCount(scope.live.concat(scope.others.live), latestScope.live.concat(latestScope.others.live))
+    : 0;
+  // Kept apart from the live lines, which change every minute and do not touch the summary.
+  const scopedPanes = useMemo(() => catchUpScope(shownListed, [], session).panes, [shownListed, session]);
+
 
   const gotIt = useCallback(() => {
-    const seen = seenOf(shown);
+    // Only what is listed: the other sessions' notes stay as they are.
+    const seen = seenOf(scope.panes);
     const at = Date.now();
-    setShown((current) => current.map((pane) => applyCatchUpGotIt(pane, seen.find((entry) => entry.paneId === pane.paneId) ?? { paneId: pane.paneId, questions: [], finished: [] }, at)));
+    setShown((current) => current.map((pane) => {
+      const entry = seen.find((item) => item.paneId === pane.paneId);
+      return entry ? applyCatchUpGotIt(pane, entry, at) : pane;
+    }));
     void window.spark.catchUp.gotIt(workspaceId, seen).then(setLatest);
-  }, [shown, workspaceId]);
+  }, [scope.panes, workspaceId]);
+
+  // A note that leaves takes keyboard focus with it: the row now in its place takes it.
+  const refocus = useRef<number | null>(null);
+  const noteGotIt = useCallback(
+    (notes: CatchUpNoteRef[], from: HTMLElement) => {
+      if (notes.length === 0) return;
+      const root = rootRef.current;
+      const own = from.closest(".catch-up__row")?.querySelector(":scope > .catch-up__open") ?? null;
+      const rows = root ? [...root.querySelectorAll(".catch-up__open")] : [];
+      refocus.current = root?.contains(document.activeElement) && own ? Math.max(0, rows.indexOf(own)) : null;
+      const at = Date.now();
+      const apply = (panes: CatchUpPane[]) =>
+        panes.map((pane) => {
+          const keys = notes.filter((note) => note.paneId === pane.paneId).map((note) => note.key);
+          return keys.length ? applyCatchUpNoteGotIt(pane, keys, at) : pane;
+        });
+      setShown(apply);
+      setLatest(apply);
+      void window.spark.catchUp.noteGotIt(workspaceId, notes).then(setLatest);
+    },
+    [workspaceId],
+  );
+  useEffect(() => {
+    const index = refocus.current;
+    if (index === null) return;
+    refocus.current = null;
+    const root = rootRef.current;
+    if (!root) return;
+    const rows = [...root.querySelectorAll<HTMLElement>(".catch-up__open")];
+    (rows[Math.min(index, rows.length - 1)] ?? root.querySelector<HTMLElement>(".catch-up__ack") ?? root).focus();
+  });
 
   // A live line changes every minute; the summary reads only the reports.
-  const summary = useMemo(() => catchUpFinishedSummary(shown), [shown]);
+  const summary = useMemo(() => catchUpFinishedSummary(scopedPanes), [scopedPanes]);
   // `now` is read when the list changes; the ages do not tick on their own.
   const groups = useMemo(() => {
     const now = Date.now();
-    const rows = catchUpRowGroups(shown, liveShown, workspaceName, now);
+    const rows = catchUpRowGroups(scope.panes, scope.live, workspaceName, now, !session);
     const byKey = new Map(rows.finished.map((row) => [row.key, row]));
     const line = (subject: CatchUpSubject): SubjectLine => ({
       key: `subject:${subject.key}`,
@@ -151,38 +215,51 @@ export default function CatchUpPanel({
       lines: summary.subjects.map(line),
       rest: summary.rest.map(line),
     };
-    return { needs: rows.needs, finished, running: rows.running };
-  }, [shown, summary, liveShown, workspaceName]);
+    const others = catchUpRowGroups(scope.others.panes, scope.others.live, workspaceName, now).needs;
+    return { needs: rows.needs, finished, running: rows.running, others };
+  }, [scope, summary, workspaceName, session]);
 
   // The count is the open asks, seen or not: Got it is for Finished, and an
   // ask goes by itself once answered (src/shared/catch-up.ts). It reads the
   // newest list, so it stays live while the rows hold.
-  const { asks, unseen } = catchUpAskCount(latest, liveLatest);
+  const { asks, unseen } = catchUpAskCount(latestScope.panes, latestScope.live);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
   // A row that went (Got it, answered) is not open when the same text comes back.
   const openGone =
     openKey !== null &&
-    !groups.needs.concat(groups.running).some((row) => row.key === openKey) &&
+    !groups.needs.concat(groups.running, groups.others).some((row) => row.key === openKey) &&
     !groups.finished.lines.concat(groups.finished.rest).some((line) => line.key === openKey);
   useEffect(() => {
     if (openGone) setOpenKey(null);
   }, [openGone]);
 
-  const open = (target: NavigationTarget) => {
-    getAgentBoardSources().navigate?.(target);
+  // In a list of several sessions, or for another session's ask, opening a
+  // row also goes to its pane, where it is listed and stays open.
+  const pressRow = (key: string, target?: NavigationTarget, elsewhere = !session) => {
+    const opening = openKey !== key;
+    toggleRow(key);
+    if (opening && elsewhere && target) getAgentBoardSources().navigate?.(target);
   };
+  const [othersOpen, setOthersOpen] = useState(false);
+  const others = scope.others.asks;
+  useEffect(() => {
+    if (others === 0) setOthersOpen(false);
+  }, [others]);
 
-  const empty = groups.needs.length + groups.finished.lines.length + groups.running.length === 0;
+  const empty = groups.needs.length + groups.finished.lines.length + groups.running.length === 0 && others === 0;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
   // Got it is for what the reports said; a live line goes by itself.
-  const canAck = shown.some((pane) => pane.finished.length > 0 || pane.questions.some((question) => question.seenAt === null));
+  const canAck = scope.panes.some((pane) => pane.finished.length > 0 || pane.questions.some((question) => question.seenAt === null));
+  const rowProps = { openKey, onPress: pressRow, onLink: links.onLink, onGotIt: noteGotIt };
 
   return (
     <div
       className={`catch-up${folded ? " is-collapsed" : ""}`}
       ref={rootRef}
+      // Where focus goes when the last note it was on leaves.
+      tabIndex={-1}
       data-testid="catch-up-panel"
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}
@@ -217,9 +294,41 @@ export default function CatchUpPanel({
       {!folded && (
         <div className="catch-up__body">
           <div className="catch-up__scroll">
-            <Group label="Needs you" tone="needs" rows={groups.needs} openKey={openKey} onToggle={toggleRow} onGo={open} onLink={links.onLink} />
-            <FinishedSummary {...groups.finished} openKey={openKey} onToggle={toggleRow} onGo={open} onLink={links.onLink} />
-            <Group label="Running" tone="running" rows={groups.running} openKey={openKey} onToggle={toggleRow} onGo={open} onLink={links.onLink} />
+            <p className="catch-up__scope" data-testid="catch-up-scope">
+              {session ? session.name : "All sessions"}
+            </p>
+            <Group label="Needs you" tone="needs" rows={groups.needs} {...rowProps} />
+            <FinishedSummary {...groups.finished} {...rowProps} named={!session} />
+            <Group label="Running" tone="running" rows={groups.running} {...rowProps} onGotIt={undefined} />
+            {others > 0 && (
+              <section className="catch-up__group is-needs is-others" aria-label="Other sessions">
+                <button
+                  type="button"
+                  className="catch-up__others"
+                  aria-expanded={othersOpen}
+                  data-testid="catch-up-others"
+                  onClick={() => setOthersOpen(!othersOpen)}
+                >
+                  {catchUpOthersText(others)}
+                </button>
+                {othersOpen && (
+                  <ul className="catch-up__rows" onKeyDown={arrowKeys}>
+                    {groups.others.map((row) => (
+                      <RowItem
+                        key={row.key}
+                        row={row}
+                        tone="needs"
+                        isOpen={openKey === row.key}
+                        onPress={() => pressRow(row.key, row.target, true)}
+                        onLink={links.onLink}
+                        notes={row.note ? [row.note] : undefined}
+                        onGotIt={noteGotIt}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
           </div>
           {links.menuNode}
           {(canAck || newer > 0) && (
@@ -250,6 +359,17 @@ export default function CatchUpPanel({
 }
 
 type OnLink = Parameters<typeof CatchUpBody>[0]["onLink"];
+type OnGotIt = (notes: CatchUpNoteRef[], from: HTMLElement) => void;
+
+/** What every list of rows takes from the panel. */
+interface RowHandlers {
+  openKey: string | null;
+  /** Opens or closes a row in place (in a list of several, opening it also goes to its pane). */
+  onPress: (key: string, target?: NavigationTarget) => void;
+  onLink: OnLink;
+  /** A note's own Got it; absent for rows that are no note (running work). */
+  onGotIt?: OnGotIt;
+}
 
 /** Up and Down move between the rows of one list, as a menu's arrows do. */
 function arrowKeys(event: KeyboardEvent<HTMLUListElement>) {
@@ -263,19 +383,30 @@ function arrowKeys(event: KeyboardEvent<HTMLUListElement>) {
   buttons[Math.max(0, Math.min(buttons.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))].focus();
 }
 
+/** A note's own actions: in the open row's detail, else beside the row while it is hovered or focused. */
+function NoteActions({ notes, onGotIt, open }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; open: boolean }) {
+  return (
+    <span className={open ? "catch-up__actions" : "catch-up__note-actions"} data-testid="catch-up-note-actions">
+      <button type="button" className="spark-btn catch-up__act" onClick={(event) => onGotIt(notes, event.currentTarget)}>
+        Got it
+      </button>
+    </span>
+  );
+}
+
 /**
- * One row that opens in place on a press. Closed it shows its headline and
- * where it came from, or `line` when given (a summary line); open, the text
- * in full, its lists and proof, where it came from, Go to session, then
- * `children`.
+ * One row that opens in place on a press. Closed it shows its headline and where it came from,
+ * or `line` when given (a summary line); open, the text in full, its lists
+ * and proof, where it came from, the note's own actions, then `children`.
  */
 function RowItem({
   row,
   tone,
   isOpen,
-  onToggle,
-  onGo,
+  onPress,
   onLink,
+  notes,
+  onGotIt,
   line,
   testId,
   children,
@@ -283,9 +414,11 @@ function RowItem({
   row: CatchUpRow;
   tone: "needs" | "finished" | "running";
   isOpen: boolean;
-  onToggle: () => void;
-  onGo: (target: NavigationTarget) => void;
+  onPress: () => void;
   onLink: OnLink;
+  /** What its own Got it takes off the panel: the note, or a summary line's reports. */
+  notes?: CatchUpNoteRef[];
+  onGotIt?: OnGotIt;
   line?: ReactNode;
   testId?: string;
   children?: ReactNode;
@@ -294,6 +427,8 @@ function RowItem({
   const detail = isOpen ? catchUpRowDetail(row) : null;
   const headLinks = detail ? detail.head.filter((part) => part.kind === "link") : [];
   const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+  const actions = notes?.length && onGotIt ? { notes, onGotIt } : null;
+  const meta = [row.meta, row.seen ? "seen" : ""].filter(Boolean).join(" · ");
   return (
     <li className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}`} data-testid={testId}>
       <button
@@ -301,7 +436,7 @@ function RowItem({
         className="catch-up__open"
         aria-expanded={isOpen}
         aria-controls={isOpen ? detailId : undefined}
-        onClick={onToggle}
+        onClick={onPress}
       >
         <span className="catch-up__mark" aria-hidden>
           {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
@@ -313,16 +448,16 @@ function RowItem({
             <span className="catch-up__what">
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
-            {!isOpen && (
+            {!isOpen && (row.more || meta) && (
               <span className="catch-up__meta">
                 {row.more ? <span className="catch-up__more">+{row.more}</span> : null}
-                {row.meta}
-                {row.seen ? " · seen" : ""}
+                {meta}
               </span>
             )}
           </span>
         )}
       </button>
+      {actions && !isOpen && <NoteActions {...actions} open={false} />}
       {detail && (
         <div className="catch-up__detail" id={detailId}>
           {headLinks.length > 0 && (
@@ -344,11 +479,7 @@ function RowItem({
             </>
           )}
           <p className="catch-up__where">{row.where}</p>
-          <div className="catch-up__actions">
-            <button type="button" className="spark-btn catch-up__go" onClick={() => onGo(row.target)}>
-              Go to session
-            </button>
-          </div>
+          {actions && <NoteActions {...actions} open />}
           {children}
         </div>
       )}
@@ -356,30 +487,23 @@ function RowItem({
   );
 }
 
-function Group({
-  label,
-  tone,
-  rows,
-  openKey,
-  onToggle,
-  onGo,
-  onLink,
-}: {
-  label: string;
-  tone: "needs" | "finished" | "running";
-  rows: CatchUpRow[];
-  openKey: string | null;
-  onToggle: (key: string) => void;
-  onGo: (target: NavigationTarget) => void;
-  onLink: OnLink;
-}) {
+function Group({ label, tone, rows, ...handlers }: { label: string; tone: "needs" | "finished" | "running"; rows: CatchUpRow[] } & RowHandlers) {
   if (rows.length === 0) return null;
   return (
     <section className={`catch-up__group is-${tone}`} aria-label={label}>
       <h3 className="catch-up__heading">{label}</h3>
       <ul className="catch-up__rows">
         {rows.map((row) => (
-          <RowItem key={row.key} row={row} tone={tone} isOpen={openKey === row.key} onToggle={() => onToggle(row.key)} onGo={onGo} onLink={onLink} />
+          <RowItem
+            key={row.key}
+            row={row}
+            tone={tone}
+            isOpen={handlers.openKey === row.key}
+            onPress={() => handlers.onPress(row.key, row.target)}
+            onLink={handlers.onLink}
+            notes={row.note ? [row.note] : undefined}
+            onGotIt={handlers.onGotIt}
+          />
         ))}
       </ul>
     </section>
@@ -389,25 +513,23 @@ function Group({
 /**
  * Finished as a summary: one line per subject, where it stands now. A line
  * opens on its newest report, with the older ones under "Earlier"; past five
- * lines the last is "and N more", which opens the rest.
+ * lines the last is "and N more", which opens the rest. A line's own Got it
+ * takes its reports together; an earlier report's, that report.
  */
 function FinishedSummary({
   count,
   lines,
   rest,
-  openKey,
-  onToggle,
-  onGo,
-  onLink,
+  named,
+  ...handlers
 }: {
   count: string;
   lines: SubjectLine[];
   rest: SubjectLine[];
-  openKey: string | null;
-  onToggle: (key: string) => void;
-  onGo: (target: NavigationTarget) => void;
-  onLink: OnLink;
-}) {
+  /** Each line names its session: a list of several. */
+  named: boolean;
+} & RowHandlers) {
+  const { openKey, onPress, onLink, onGotIt } = handlers;
   const [showRest, setShowRest] = useState(false);
   // One earlier report open at a time, inside the open line.
   const [openEarlier, setOpenEarlier] = useState<string | null>(null);
@@ -435,9 +557,10 @@ function FinishedSummary({
         row={newest}
         tone="finished"
         isOpen={openKey === entry.key}
-        onToggle={() => onToggle(entry.key)}
-        onGo={onGo}
+        onPress={() => onPress(entry.key, newest.target)}
         onLink={onLink}
+        notes={entry.rows.flatMap((row) => row.note ?? [])}
+        onGotIt={onGotIt}
         testId="catch-up-subject"
         line={
           <>
@@ -445,6 +568,7 @@ function FinishedSummary({
             <span className="catch-up__line-text">{subject.text}</span>
             {subject.state && <span className={`catch-up__state is-${subject.state}`}>{subject.state}</span>}
             {earlier.length > 0 && <span className="catch-up__updates">{entry.rows.length} updates</span>}
+            {named && <span className="catch-up__updates">{subject.reports[0].pane.title || "Agent"}</span>}
           </>
         }
       >
@@ -458,9 +582,10 @@ function FinishedSummary({
                   row={row}
                   tone="finished"
                   isOpen={openEarlier === row.key}
-                  onToggle={() => setOpenEarlier((current) => (current === row.key ? null : row.key))}
-                  onGo={onGo}
+                  onPress={() => setOpenEarlier((current) => (current === row.key ? null : row.key))}
                   onLink={onLink}
+                  notes={row.note ? [row.note] : undefined}
+                  onGotIt={onGotIt}
                   line={
                     <>
                       <span className="catch-up__time">{catchUpClock(subject.reports[index + 1].item.at, now)}</span>
@@ -487,7 +612,7 @@ function FinishedSummary({
             <button type="button" className="catch-up__open" aria-expanded={restShown}
               onClick={() => {
                 // A line that goes out of sight does not stay open.
-                if (restShown && openInRest && openKey) onToggle(openKey);
+                if (restShown && openInRest && openKey) onPress(openKey);
                 setShowRest(!restShown);
               }}
             >
@@ -502,4 +627,3 @@ function FinishedSummary({
     </section>
   );
 }
-
