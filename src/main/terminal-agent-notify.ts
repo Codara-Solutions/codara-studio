@@ -260,6 +260,8 @@ interface PaneWatcher {
   // before it is gone, not unsent. Read by agent hibernation only; every
   // other draft guard reads lastSubmitAt as it is.
   lastComposerClearAt: number;
+  /** The unsent draft began with "/": a slash command for the agent's program. */
+  draftSlash: boolean;
   // A ScheduleWakeup or cron job the Claude session set up (hooks): the agent
   // waits for its next tick and must not be stopped between ticks.
   scheduled: ScheduledWork;
@@ -459,6 +461,7 @@ export function syncTerminalNotifyPanes(input: {
       lastComposerEditAt: 0,
       lastSubmitAt: 0,
       lastComposerClearAt: 0,
+      draftSlash: false,
       scheduled: new ScheduledWork(),
       scheduledSession: null,
       screenDialogAt: 0,
@@ -1252,6 +1255,8 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   const answersDialog = w.state === "blocked" || screenDialogOpen(w, now);
   // Text typed before this key and not yet sent or cleared, for the Catch-up feed.
   const draftBefore = w.lastComposerEditAt > Math.max(w.lastSubmitAt, w.lastComposerClearAt);
+  const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
+  if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) w.lastComposerClearAt = now;
@@ -1261,9 +1266,9 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // Any key while a prompt is up is the user answering it.
   if (w.state === "blocked") rearm(paneSourceKey(paneId));
   if (data !== undefined && !isSubmit(data)) return;
-  // A prompt sent in, or text typed before or with this Enter: a message.
-  const typedNow = data !== undefined && /[^\r\n]/.test(data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, ""));
-  const sentText = !answersDialog && (data === undefined || typedNow || draftBefore);
+  // A prompt sent in, or text typed before or with this Enter that is not a
+  // slash command (/status goes to Codex, not to the agent): a message.
+  const sentText = !answersDialog && (data === undefined || ((typed !== "" || draftBefore) && !w.draftSlash));
   w.lastSubmitAt = now;
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
