@@ -83,6 +83,12 @@ export default function ReviewMenu({
     else menuRef.current?.focus();
   }, [position]);
 
+  // A long list scrolls inside the menu; the arrow keys must not walk off it.
+  const activeRowId = enabled[activeIndex]?.id;
+  useEffect(() => {
+    menuRef.current?.querySelector<HTMLElement>(".rv-menu__row.is-active")?.scrollIntoView({ block: "nearest" });
+  }, [activeRowId, position]);
+
   useEffect(
     () => () => {
       const active = document.activeElement;
@@ -125,7 +131,7 @@ export default function ReviewMenu({
   };
 
   if (!position) return null;
-  const activeId = enabled[activeIndex]?.id;
+  const activeId = activeRowId;
   const sections: Array<{ title: string | null; rows: readonly MenuRow[] }> = [];
   if (groups?.length) {
     const ids = groups.map((group) => group.id);
