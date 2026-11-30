@@ -437,6 +437,12 @@ async function main() {
   mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "The importer tests pass." });
   check("step: cleared when the turn ends", stepOf() === null);
   await sleep(1100);
+  // Busy again without a new prompt (a key, a repaint): the last turn's step is gone, not hidden.
+  mod.noteTerminalUserInput("h1", "\r");
+  feed("h1", "✻ Pondering… (2s · ↓ 5 tokens)");
+  await sleep(50);
+  check("step: a busy screen after the turn shows no old step", stepOf() === null);
+  check("step: that pane is working again", mod.terminalAgentActivitySnapshot().find((entry) => entry.paneId === "h1")?.state === "working");
   mod.noteTerminalUserInput("h1", "and the exporter\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "and the exporter" });
   feed("h1", "✻ Pondering… (1s · ↓ 3 tokens)");
