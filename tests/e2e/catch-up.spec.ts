@@ -235,6 +235,10 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     const newer = again.getByRole("button", { name: /newer · show/ });
     await expect(newer).toBeVisible();
     await expect(again.getByText("Ship the coupon change behind a flag?")).toHaveCount(0);
+    // The rows hold, the count does not: it is the open asks right now.
+    const openAsks = next.reduce((sum, pane) => sum + pane.questions.length, 0);
+    await expect(again.getByTestId("catch-up-count")).toHaveAttribute("aria-label", `${openAsks} open asks`);
+    await expect(again.getByTestId("catch-up-count")).not.toHaveClass(/is-seen/);
     await shot(page, "catch-up-newer.png");
     await newer.click();
     await expect(again.getByText("Ship the coupon change behind a flag?")).toBeVisible();
