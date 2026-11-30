@@ -9,15 +9,28 @@ import { terminalLinkMenuEnabled } from "../Terminal/terminalPrefs";
 // terminal does: a plain click opens the link menu, Ctrl or Cmd+click opens
 // it where Settings says links open (main's link routing).
 
-export function CatchUpInlineText({ parts, onLink }: { parts: readonly CatchUpInline[]; onLink: (event: MouseEvent, href: string) => void }) {
+/**
+ * Bold, code and links of one line. Without onLink (a row's headline, which
+ * sits inside the row's button) a link is drawn as text: nothing
+ * interactive goes inside a button.
+ */
+export function CatchUpInlineText({ parts, onLink }: { parts: readonly CatchUpInline[]; onLink?: (event: MouseEvent, href: string) => void }) {
   return (
     <>
       {parts.map((part, index) => {
         if (part.kind === "bold") return <strong key={index}>{part.text}</strong>;
         if (part.kind === "code") return <code key={index}>{part.text}</code>;
         if (part.kind === "link") {
+          if (!onLink) return <span key={index}>{part.text}</span>;
           return (
-            <a key={index} href={part.href} className="catch-up__link" onClick={(event) => onLink(event, part.href)}>
+            <a
+              key={index}
+              href={part.href}
+              className="catch-up__link"
+              onClick={(event) => onLink(event, part.href)}
+              // A middle click would open it past the link menu and the routing.
+              onAuxClick={(event) => event.preventDefault()}
+            >
               {part.text}
             </a>
           );
@@ -61,7 +74,7 @@ export function useCatchUpLinks() {
     else if (click === "menu") setMenu({ url: href, ...at });
   };
   const menuNode = menu ? <TerminalLinkMenu request={menu} onClose={() => setMenu(null)} /> : null;
-  return { onLink, menuNode };
+  return { onLink, menuNode, menuOpen: menu !== null };
 }
 
 export function CatchUpBody({ blocks, onLink }: { blocks: readonly CatchUpBlock[]; onLink: (event: MouseEvent, href: string) => void }) {

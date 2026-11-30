@@ -66,7 +66,8 @@ interface Row {
 
 /** A headline as written and what follows it, from an item's Markdown. */
 function split(md: string | undefined, text: string): { head?: CatchUpInline[]; blocks: CatchUpBlock[] } {
-  if (!md) return { blocks: [] };
+  // Kept as one plain line: its addresses are still links.
+  if (!md) return { head: parseCatchUpInline(text), blocks: [] };
   const blocks = parseCatchUpBody(md);
   const first = blocks[0];
   if (first?.kind === "paragraph") return { head: first.parts, blocks: blocks.slice(1) };
@@ -102,7 +103,9 @@ export default function CatchUpPanel({
   const [shown, setShown] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
-  const held = pointerIn || focusIn;
+  const links = useCatchUpLinks();
+  // An open link menu sits outside the panel, and holds the list like the pointer.
+  const held = pointerIn || focusIn || links.menuOpen;
   const heldRef = useRef(held);
   heldRef.current = held;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -236,7 +239,11 @@ export default function CatchUpPanel({
   const unseen = unseenQuestionCount(shown) + groups.needs.filter((row) => row.key.startsWith("live:")).length;
   const [openKey, setOpenKey] = useState<string | null>(null);
   const toggleRow = (key: string) => setOpenKey((current) => (current === key ? null : key));
-  const links = useCatchUpLinks();
+  // A row that went (Got it, answered) is not open when the same text comes back.
+  const openGone = openKey !== null && !groups.needs.concat(groups.finished, groups.running).some((row) => row.key === openKey);
+  useEffect(() => {
+    if (openGone) setOpenKey(null);
+  }, [openGone]);
 
   const open = (target: NavigationTarget) => {
     getAgentBoardSources().navigate?.(target);
@@ -351,6 +358,7 @@ function Group({
       <ul className="catch-up__rows">
         {rows.map((row) => {
           const isOpen = openKey === row.key;
+          const headLinks = isOpen && row.head ? row.head.filter((part) => part.kind === "link") : [];
           const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
           return (
             <li key={row.key} className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}`}>
@@ -366,7 +374,7 @@ function Group({
                 </span>
                 <span className="catch-up__text">
                   <span className="catch-up__what">
-                    {isOpen && row.head ? <CatchUpInlineText parts={row.head} onLink={onLink} /> : row.text}
+                    {isOpen && row.head ? <CatchUpInlineText parts={row.head} /> : row.text}
                   </span>
                   {!isOpen && (
                     <span className="catch-up__meta">
@@ -379,6 +387,17 @@ function Group({
               </button>
               {isOpen && (
                 <div className="catch-up__detail" id={detailId}>
+                  {headLinks.length > 0 && (
+                    // The headline's own links: it sits in the row's button, where nothing can be clicked.
+                    <p className="catch-up__head-links">
+                      {headLinks.map((part, index) => (
+                        <span key={index}>
+                          {index > 0 ? " \u00b7 " : null}
+                          <CatchUpInlineText parts={[part]} onLink={onLink} />
+                        </span>
+                      ))}
+                    </p>
+                  )}
                   <CatchUpBody blocks={row.blocks} onLink={onLink} />
                   {row.proof.length > 0 && (
                     <>

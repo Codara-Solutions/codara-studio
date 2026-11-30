@@ -201,8 +201,13 @@
   margin-top: 6px;
 }
 
-.catch-up__para {
+.catch-up__para,
+.catch-up__head-links {
   margin: 0;
+}
+
+.catch-up__head-links + .catch-up__body-text {
+  margin-top: 6px;
 }
 
 .catch-up__list {

@@ -42,7 +42,14 @@ const FIRST_REPORT = [
   "   3. Read https://example.com/runbook first",
 ].join("\n");
 
-const WAKE_REPORT = ["**Changed**", "- The nightly sync is paused", "", "**Need from you**", "1. Which disk gets the archive, A or B?"].join("\n");
+const WAKE_REPORT = [
+  "**Changed**",
+  "- The nightly sync is paused, see https://example.com/sync",
+  "- The old disk is read-only",
+  "",
+  "**Need from you**",
+  "1. Which disk gets the archive, A or B?",
+].join("\n");
 const SLOW_PROMPT = "slow: water beds 1 to 4 and tell me when";
 
 // The first turn sends FIRST_REPORT; a file named "wake" next to the hooks
@@ -238,6 +245,8 @@ test("rows open on a press, one row per report, asks that keep themselves curren
     await test.step("one report, one Finished row with a count of the rest", async () => {
       await expect(finished.locator(".catch-up__row")).toHaveCount(1);
       await expect(finished.getByRole("button", { name: /The seed list sorts by sowing week/ })).toContainText("+3");
+      // A closed headline is cut at two lines.
+      await expect(finished.locator(".catch-up__what").first()).toHaveCSS("-webkit-line-clamp", "2");
     });
     await shots(page, "1-closed");
 
@@ -262,13 +271,29 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await expect(ask).toHaveAttribute("aria-expanded", "true");
       await page.keyboard.press("Enter");
       await expect(ask).toHaveAttribute("aria-expanded", "false");
+      const section = page.locator('[data-panel-section="catchUp"]');
+      const before = (await section.boundingBox())!.height;
       await page.keyboard.press("Space");
       await expect(ask).toHaveAttribute("aria-expanded", "true");
+      // The open row scrolls inside the section; the section keeps its height.
+      expect((await section.boundingBox())!.height).toBe(before);
+      // The open headline in the normal ink colour.
+      const ink = await panel.evaluate((root) => {
+        const probe = document.createElement("span");
+        probe.style.color = "var(--ink)";
+        root.appendChild(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      });
+      await expect(ask.locator(".catch-up__what")).toHaveCSS("color", ink);
       // The steps are a numbered list, code kept, under the ask.
       const detail = needs.locator(".catch-up__detail");
       await expect(detail.locator("ol > li")).toHaveCount(3);
       await expect(detail.locator("code")).toHaveText("archive/2025");
       await expect(detail.getByText("Bed planner · Garden", { exact: false })).toBeVisible();
+      // Nothing on an ask answers for the user: Go to session is its only button.
+      await expect(detail.getByRole("button")).toHaveCount(1);
       await expect(detail.getByRole("button", { name: "Go to session" })).toBeVisible();
     });
     await shots(page, "2-open-ask", "ask");
@@ -304,11 +329,25 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await expect(finished.locator(".catch-up__row")).toHaveCount(2);
     });
 
+    await test.step("a link in an open headline is never inside the row's button", async () => {
+      const report = finished.getByRole("button", { name: /The nightly sync is paused/ });
+      await report.click();
+      await expect(report).toHaveAttribute("aria-expanded", "true");
+      await expect(panel.locator("button a, button [href]")).toHaveCount(0);
+      await finished.locator(".catch-up__detail").getByRole("link", { name: "https://example.com/sync" }).click({ modifiers: ["Control"] });
+      await expect.poll(opened).toEqual(["https://example.com/runbook", "https://example.com/sync"]);
+      await report.click();
+    });
+
     await test.step("a message to the session removes its ask and lowers the count; the running row is not the prompt", async () => {
       await request("session.message", { ...starter, id: started.id, text: SLOW_PROMPT });
       await letGo(page);
       await expect(needs).toHaveCount(0, { timeout: 20_000 });
       await expect(count).toHaveCount(0);
+      // The rows below are read while the agent's task is this prompt.
+      await expect
+        .poll(async () => page.evaluate(async () => (await window.spark.agentBoard.activity()).map((entry) => entry.prompt)), { timeout: 20_000 })
+        .toContain(SLOW_PROMPT);
       const running = panel.getByRole("region", { name: "Running" });
       await expect(running).toBeVisible({ timeout: 20_000 });
       const row = running.locator(".catch-up__what").first();
@@ -318,6 +357,13 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await running.getByRole("button").first().click();
       await expect(running.getByRole("button", { name: "Go to session" })).toBeVisible();
       await shots(page, "4-running", "running");
+    });
+
+    await test.step("which row is open is not saved", async () => {
+      await expect(panel.locator('.catch-up__body [aria-expanded="true"]')).toHaveCount(1);
+      await page.reload();
+      await expect(panel.getByRole("region", { name: "Finished" })).toBeVisible({ timeout: 30_000 });
+      await expect(panel.locator('.catch-up__body [aria-expanded="true"]')).toHaveCount(0);
     });
   } finally {
     await app.close();
