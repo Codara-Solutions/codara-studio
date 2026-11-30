@@ -9,9 +9,9 @@ conversation by its words and pick it up where it stopped. The code is in
 
 ## Finding a session
 
-Open **Sessions** in the switch at the top of the rail's Workspaces section
-(next to **Workspaces** and **Agents**). With the search box empty it lists
-the most recent sessions; type to search. Each row shows the session's title
+Open the session picker: **Resume a session...** in the tab strip's + menu,
+or Mod+Shift+H (described below). With the search box empty it lists the
+most recent sessions; type to search. Each row shows the session's title
 (the name you or the agent gave it, else its first prompt), the best
 matching excerpt with your words highlighted, the agent, how many messages
 it has and how long ago it was last used.
@@ -24,6 +24,20 @@ it has and how long ago it was last used.
   when the index is more than a minute old.
 - Up and Down move between the box and the rows; Enter in the box opens the
   first row.
+
+Words match whole (the last one as the start of a word), so a typo used to
+find nothing. When a search finds nothing, each word the index has never
+seen is replaced by the indexed word one letter away (dropped, added,
+changed or two swapped) that the most messages hold, and the search runs
+again (when that word is not in the chosen folders, the next closest gets a
+turn); the list then says **Showing results for deploy**. Words of one or
+two letters and numbers are never replaced, and a search that finds
+something is never changed. Only when the corrected words find nothing
+together, or a word has no close match, does it fall back to sessions
+holding any of the corrected words. The candidates come from the
+index's own word list (FTS5's `fts5vocab`), so it works offline. The
+`codara_session_search` tool does the same and its result names each
+replaced word.
 
 You can also search from the jump palette: type anything and pick **Search
 agent sessions for "..."**. The session picker opens on that text, searching
