@@ -1,6 +1,6 @@
 /* TEMPORARY design exploration, branch explore/look-variants: never merge.
-   Four looks for the whole window, each a layer over the current theme.
-   The switch is one attribute on <html>, data-look="quiet|graphite|soft|dense";
+   Five looks for the whole window, each a layer over the current theme.
+   The switch is one attribute on <html>, data-look="quiet|graphite|soft|dense|surface";
    nothing in the app sets it, so with no attribute nothing here applies.
    tests/e2e/look-variants.spec.ts sets it to take the pictures.
 
@@ -389,4 +389,209 @@
 :root[data-look="dense"] .sp-row {
   padding-top: 3px !important;
   padding-bottom: 3px !important;
+}
+
+/* ── E · One surface ───────────────────────────────────────────────────────
+   Bolder: the window reads as one near-black surface. The terminal takes the
+   rails' background and loses its frame; one thin line is left between the
+   rails and the work area. Two text levels (name bright, detail muted),
+   every label in sentence case, rows with more air. The accent is kept for
+   state and the one main action in a dialog; the chrome around it (brand
+   mark, focus ring, tab buttons, status stripe) goes neutral. */
+
+:root[data-look="surface"] {
+  color-scheme: dark;
+  --bg: #101012;
+  --panel: #101012;
+  --panel-2: #17171a;
+  --panel-3: #202024;
+  --ink: #ededef;
+  --ink-dim: #d4d4d8;
+  --muted: #8b8b94;
+  --muted-2: #8b8b94;
+  --rule: #1f1f23;
+  --rule-soft: transparent;
+  --rule-strong: #2c2c31;
+  --hover: color-mix(in oklab, var(--ink) 4%, transparent);
+  --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
+  --lift-hi: 0 0 #0000;
+  --well: 0 0 #0000;
+  --tab-active-hi: 0 0 #0000;
+  --radius-control: 6px;
+  --radius-surface: 8px;
+  --radius-popover: 10px;
+  --terminal-pane-radius: 0px;
+  --terminal-pane-pad: 4px 14px;
+  --tab-radius: 6px;
+  --shadow-1: 0 8px 24px rgb(0 0 0 / 0.55);
+  --shadow-2: 0 20px 50px rgb(0 0 0 / 0.65);
+}
+
+/* Small-capital labels in the chrome become sentence case. The agent chip
+   on the terminal keeps its capitals: it is a state badge. */
+:root[data-look="surface"] [data-responsive-panel] [style*="uppercase"],
+:root[data-look="surface"] [data-titlebar-brand] [style*="uppercase"],
+:root[data-look="surface"] .settings-dialog-surface [style*="uppercase"],
+:root[data-look="surface"] .sp-dialog [style*="uppercase"],
+:root[data-look="surface"] .spark-eyebrow,
+:root[data-look="surface"] .st-nav__group-label {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+}
+/* Status bar labels are written in capitals in the code: lower case is the
+   closest a style layer gets. */
+:root[data-look="surface"] div[style*="height: 24px"][style*="border-top: 1px solid var(--rule)"] span[style*="uppercase"] {
+  text-transform: lowercase !important;
+  letter-spacing: 0 !important;
+  font-size: 11px !important;
+  font-weight: 500 !important;
+}
+:root[data-look="surface"] [data-responsive-panel] > aside div[style*="var(--well)"] {
+  background: var(--panel) !important;
+  border-bottom-color: transparent !important;
+}
+:root[data-look="surface"] [data-responsive-panel] > aside div[style*="var(--well)"] :is(button, span) {
+  color: var(--muted) !important;
+  font-size: 12.5px !important;
+}
+
+/* Title bar and status bar: same surface, no stripe, quiet brand. */
+:root[data-look="surface"] div:has(> div > [data-titlebar-brand]) {
+  background: var(--bg) !important;
+  border-bottom-color: transparent !important;
+}
+:root[data-look="surface"] [data-titlebar-brand] > span:first-child {
+  color: var(--muted) !important;
+}
+:root[data-look="surface"] .system-meters-pill {
+  border-color: transparent !important;
+  background: transparent !important;
+}
+:root[data-look="surface"] div[style*="height: 24px"][style*="border-top: 1px solid var(--rule)"] {
+  border-top-color: var(--rule) !important;
+}
+:root[data-look="surface"] div[style*="height: 24px"][style*="border-top: 1px solid var(--rule)"] > div {
+  border-right-color: transparent !important;
+}
+:root[data-look="surface"] div[style*="width: 6px"][style*="flex: 0 0 6px"] {
+  display: none !important;
+}
+
+/* Rails: no folder boxes, two text levels, more air per row. */
+:root[data-look="surface"] [data-responsive-panel] > aside {
+  zoom: 1.04;
+}
+:root[data-look="surface"] .spark-workspace-folder {
+  border-color: transparent !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  margin: 8px 0 14px !important;
+}
+:root[data-look="surface"] .spark-workspace-folder > div:first-child :is(span, button) {
+  color: var(--muted) !important;
+}
+:root[data-look="surface"] .spark-workspace-folder > div:first-child svg {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+:root[data-look="surface"] [data-workspace-id] {
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+  border-radius: 6px !important;
+}
+:root[data-look="surface"] [data-workspace-id][data-active="true"] {
+  background: var(--panel-3) !important;
+  box-shadow: none !important;
+}
+:root[data-look="surface"] .spark-segmented {
+  border-color: transparent !important;
+  box-shadow: none !important;
+  background: var(--panel-2) !important;
+}
+
+/* Work area: the terminal is the surface itself, no frame. The focused
+   pane gets a short marker on its left edge instead of a coloured ring. */
+:root[data-look="surface"] .spark-tabbar {
+  background: var(--bg) !important;
+  border-bottom-color: transparent !important;
+}
+:root[data-look="surface"] .spark-tab--active {
+  border-color: transparent !important;
+  background: var(--panel-3) !important;
+  box-shadow: none !important;
+}
+:root[data-look="surface"] .spark-tab:not(.spark-tab--active) {
+  background: transparent !important;
+  border-color: transparent !important;
+}
+:root[data-look="surface"] .spark-terminal-pane > div[aria-hidden][style*="var(--accent-glow)"] {
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+:root[data-look="surface"] .spark-terminal-pane > div[aria-hidden][style*="var(--accent-glow)"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 12px;
+  width: 2px;
+  height: 22px;
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--ink) 45%, transparent);
+}
+:root[data-look="surface"] .spark-tabbar-new.spark-tabbar-cora,
+:root[data-look="surface"] .spark-tabbar button[style*="accent"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: var(--ink-dim) !important;
+}
+:root[data-look="surface"] .lane-action.is-primary {
+  background: var(--panel-3) !important;
+  border-color: transparent !important;
+  color: var(--ink) !important;
+}
+:root[data-look="surface"] .scm-tabs,
+:root[data-look="surface"] .lane,
+:root[data-look="surface"] .lane-new,
+:root[data-look="surface"] .lane-own-actions {
+  border-bottom-color: transparent !important;
+}
+:root[data-look="surface"] .lane {
+  margin-bottom: 6px;
+}
+:root[data-look="surface"] .lane-action:not(.is-primary) {
+  border-color: transparent !important;
+  background: var(--hover) !important;
+}
+:root[data-look="surface"] .spark-pane-toolbar {
+  border-color: transparent !important;
+}
+
+/* Dialogs: one surface too, cards without outlines. */
+:root[data-look="surface"] .settings-dialog-surface {
+  --st-surface: var(--panel-2);
+  --st-sidebar: var(--panel-2);
+  --st-card: var(--panel-3);
+  --st-card-line: transparent;
+  --st-line: color-mix(in oklab, var(--ink) 6%, transparent);
+  --st-card-radius: 8px;
+}
+:root[data-look="surface"] .sp-dialog,
+:root[data-look="surface"] .settings-dialog-surface {
+  background: var(--panel-2) !important;
+  border-color: var(--rule-strong) !important;
+}
+/* The picker's message bubbles are drawn in --panel-2: the dialog sits one
+   step lower so they still show. */
+:root[data-look="surface"] .sp-dialog {
+  background: var(--bg) !important;
+}
+:root[data-look="surface"] .st-nav,
+:root[data-look="surface"] .sp-left {
+  border-right-color: transparent !important;
+}
+:root[data-look="surface"] .st-theme__preview {
+  border-color: transparent !important;
 }

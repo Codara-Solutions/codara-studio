@@ -15,7 +15,7 @@ import { delimiter, join } from "node:path";
 // LOOK_VARIANTS=today,quiet,... picks the looks (default: all five).
 
 const SHOTS = process.env.LOOK_VARIANTS_SHOTS;
-const LOOKS = (process.env.LOOK_VARIANTS ?? "today,quiet,graphite,soft,dense").split(",").filter(Boolean);
+const LOOKS = (process.env.LOOK_VARIANTS ?? "today,quiet,graphite,soft,dense,surface").split(",").filter(Boolean);
 const WIDTH = 2000;
 const HEIGHT = 1126;
 
