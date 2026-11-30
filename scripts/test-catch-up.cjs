@@ -636,6 +636,42 @@ test("turning it on sweeps records no pane owns; off, nothing is swept", ({ stor
   assert.equal(fs.existsSync(other), true, "only record names are touched");
 });
 
+test("a state file that cannot be read yet: no record is swept, and a report from meanwhile survives the later read", ({ store: mod, temp }) => {
+  const first = storeFixture(mod, temp);
+  first.store.setEnabled(true);
+  first.emit({ kind: "report", message: FOUR_BLOCKS });
+  gotItAll(first);
+  const record = path.join(temp, "workspace-data", "ws-1", "catch-up", "s-1.json");
+  assert.equal(fs.existsSync(record), true);
+  const saved = fs.readFileSync(first.file, "utf8");
+
+  const readFileSync = fs.readFileSync;
+  let failing = true;
+  fs.readFileSync = (file, ...rest) => {
+    if (failing && file === first.file) throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+    return readFileSync(file, ...rest);
+  };
+  try {
+    const fx = storeFixture(mod, temp);
+    fx.store.setEnabled(true);
+    assert.equal(fs.existsSync(record), true, "no pane is known yet, so no record is ownerless: nothing is swept");
+    fx.emit({ kind: "report", message: report(["Ship the newer build?"]), paneId: "pane-2", tabId: "tab-2", sessionId: "s-2" });
+    fx.emit({ kind: "report", message: report(["Keep the newer question?"]) });
+    assert.equal(readFileSync(first.file, "utf8"), saved, "nothing is saved over a file that was not read");
+    const stray = path.join(temp, "workspace-data", "ws-1", "catch-up", "s-old.json");
+    fs.writeFileSync(stray, "{}");
+    failing = false;
+    const panes = fx.store.list("ws-1");
+    assert.deepEqual(panes.map((pane) => pane.paneId).sort(), ["pane-1", "pane-2"]);
+    const kept = panes.find((pane) => pane.paneId === "pane-1");
+    assert.deepEqual(kept.questions.map((question) => question.text), ["Keep the newer question?"], "the pane held in memory wins over the file's older copy");
+    assert.equal(fs.existsSync(stray), false, "the sweep that waited for the read ran");
+    assert.equal(fs.existsSync(record), true, "and it kept the record of a pane that is still there");
+  } finally {
+    fs.readFileSync = readFileSync;
+  }
+});
+
 test("live lines: an agent asking only through its report gets no second row", ({ mod }) => {
   const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
   const line = (key, state, extra = {}) => ({ key, workspaceId: "ws-1", name: key, state, text: "Rail note", fromNote: true, since: 1, target, ...extra });
