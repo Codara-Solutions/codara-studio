@@ -2,10 +2,13 @@ import {
   chordEquals,
   chordFromStorage,
   chordMatches,
+  chordToAria,
+  chordToDisplay,
   chordToHint,
   chordToStorage,
   type Chord,
 } from "./chord";
+import { IS_MAC } from "./platform";
 import {
   COMMANDS,
   type Command,
@@ -72,6 +75,19 @@ function bindingMatches(binding: EffectiveBinding, e: KeyboardEvent): boolean {
 export function commandHint(overrides: KeybindingOverrides, id: CommandId): string {
   const chord = buildBindingTable(overrides).find((b) => b.command.id === id)?.chords[0];
   return chord ? chordToHint(chord) : "";
+}
+
+/** The key caps for a command as bound now ("Ctrl", "Shift", "H"); empty when unbound. */
+export function commandKeys(table: BindingTable, id: CommandId, mac: boolean = IS_MAC): string[] {
+  const binding = table.find((b) => b.command.id === id);
+  return binding ? bindingChips(binding, (chord) => chordToDisplay(chord, mac)) : [];
+}
+
+/** The `aria-keyshortcuts` value for a command as bound now; undefined when unbound or a digit range. */
+export function commandAriaKeys(table: BindingTable, id: CommandId): string | undefined {
+  const binding = table.find((b) => b.command.id === id);
+  if (!binding || binding.command.digitRange || binding.command.customMatch) return undefined;
+  return binding.chords.length ? binding.chords.map(chordToAria).join(" ") : undefined;
 }
 
 /**

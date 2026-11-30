@@ -46,6 +46,7 @@ import { TAB_GROUP_NAME_MAX } from "@shared/tab-group-name";
 import { groupLink, tabLink } from "@shared/tab-links";
 import { planTabSplit, type SplitDirection } from "./tabLinks";
 import { tabStripOverflow, type TabStripOverflow } from "./tabStripOverflow";
+import { useTip } from "../components/tooltip/Tooltip";
 
 // Delay before a terminal-pane drag hovering over an inactive tab in the strip
 // activates that tab. Long enough that brushing past a tab during a drag
@@ -213,6 +214,8 @@ function TabBar({
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const coraTip = useTip("Cora: start a new chat", "chat.new");
+  const newTabTip = useTip("New tab");
   const [terminalDropActive, setTerminalDropActive] = useState(false);
   // Right-click context menu on a file-backed tab (editor). Stored by tab id
   // rather than the tab object so a stale menu over a just-closed tab simply
@@ -1036,7 +1039,7 @@ function TabBar({
         type="button"
         className="spark-tabbar-new spark-tabbar-cora"
         onClick={onNewChat}
-        title="Cora: start a new chat"
+        {...coraTip}
         aria-label="New Cora chat"
       >
         <CodaraMark size={11} />
@@ -1053,7 +1056,7 @@ function TabBar({
           type="button"
           className="spark-tabbar-new"
           onClick={() => setPickerOpen((open) => !open)}
-          title="New tab"
+          {...newTabTip}
           aria-label="New tab"
           aria-haspopup="menu"
           aria-expanded={pickerOpen}
@@ -1212,6 +1215,8 @@ const TabItem = React.memo(function TabItem({
   closeOnMiddleClick,
 }: TabItemProps) {
   const [closeHover, setCloseHover] = useState(false);
+  // The close shortcut acts on the tab on screen, so only its × names it.
+  const closeTip = useTip("Close tab", active ? "tab.close" : undefined);
   const [dropActive, setDropActive] = useState(false);
   const isPreviewEditor =
     (tab.kind === "editor" && Boolean(tab.preview)) ||
@@ -1409,7 +1414,7 @@ const TabItem = React.memo(function TabItem({
             e.stopPropagation();
             onClose(tab.id);
           }}
-          title="Close"
+          {...closeTip}
           aria-label="Close tab"
         >
           <CloseIcon size={10} />
@@ -1459,6 +1464,8 @@ const ChatTabItem = React.memo(function ChatTabItem({
   closeOnMiddleClick,
 }: ChatTabItemProps) {
   const [editing, setEditing] = useState(false);
+  const renameTip = useTip("Rename chat");
+  const closeTip = useTip("Close chat", active ? "tab.close" : undefined);
   const [draft, setDraft] = useState(tab.title);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1604,7 +1611,7 @@ const ChatTabItem = React.memo(function ChatTabItem({
             type="button"
             className="spark-tab__close"
             draggable={false}
-            title="Rename chat"
+            {...renameTip}
             aria-label="Rename chat"
             onClick={(e) => {
               e.stopPropagation();
@@ -1617,7 +1624,7 @@ const ChatTabItem = React.memo(function ChatTabItem({
             type="button"
             className="spark-tab__close"
             draggable={false}
-            title="Close chat"
+            {...closeTip}
             aria-label="Close chat"
             onClick={(e) => {
               e.stopPropagation();

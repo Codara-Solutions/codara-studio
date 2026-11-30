@@ -198,6 +198,8 @@ import type { CoraView } from "./components/chat/cora-view";
 import { basename } from "./path-utils";
 import { useGlobalShortcuts, type ShortcutHandlers } from "./shortcuts/useGlobalShortcuts";
 import { buildBindingTable, digitFromEvent, terminalKeepsChord, type BindingTable } from "./shortcuts/bindings";
+import { BindingTableProvider } from "./shortcuts/BindingTableContext";
+import TooltipHost from "./components/tooltip/Tooltip";
 import { chordToHint } from "./shortcuts/chord";
 import type { CommandId } from "./shortcuts/commands";
 import { isRecording } from "./shortcuts/recording";
@@ -7167,6 +7169,7 @@ export default function App() {
   return (
     <SelectionRoutingProvider value={routingApi}>
     <QuickCommandsProvider value={quickCommandsApi}>
+    <BindingTableProvider value={bindingTable}>
     <div
       style={{
         height: "100%",
@@ -7669,7 +7672,9 @@ export default function App() {
         workerCount={workerCount}
       />
       <QuickCommandsHost api={quickCommandsApi} />
+      <TooltipHost />
     </div>
+    </BindingTableProvider>
     </QuickCommandsProvider>
     </SelectionRoutingProvider>
   );

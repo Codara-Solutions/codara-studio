@@ -44,7 +44,7 @@ const call = (id, method, params) => new Promise((done) => { waiting.set(id, don
 `;
 
 async function openAccountsSettings(page: Page) {
-  await page.getByTitle("Settings").first().click({ force: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await expect(dialog).toBeVisible();
   await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });

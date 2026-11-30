@@ -654,7 +654,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       expect(state.browsers[0]).toMatchObject({ connected: true, extensionId, extensionVersion: "1.0.0", extensionUpdate: "available" });
 
       // Settings > Browser shows both versions and asks.
-      await codara.getByTitle("Settings").first().click({ force: true });
+      await codara.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       const settings = codara.getByRole("dialog", { name: "Settings" });
       await settings.getByRole("combobox", { name: "Search settings" }).fill("paired browsers");
       await expect(settings.locator("[data-search-result]").first()).toBeVisible();

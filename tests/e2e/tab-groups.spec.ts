@@ -296,8 +296,8 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     let page: Page;
     ({ app, page } = await fixture.launch());
     // Room for the whole strip, so every drag target is on screen.
-    await page.locator('button[title="Toggle workspaces"]').click();
-    await page.locator('button[title="Toggle right sidebar"]').click();
+    await page.locator('button[aria-label="Toggle workspaces"]').click();
+    await page.locator('button[aria-label="Toggle right sidebar"]').click();
     const p1 = await openUserTab(fixture, page, "/one", true);
     const p2 = await openUserTab(fixture, page, "/two", true);
     const p3 = await openUserTab(fixture, page, "/three", true);
@@ -406,8 +406,8 @@ test("a group's only tab keeps its group when dropped in the group, and leaves i
   try {
     let page: Page;
     ({ app, page } = await fixture.launch());
-    await page.locator('button[title="Toggle workspaces"]').click();
-    await page.locator('button[title="Toggle right sidebar"]').click();
+    await page.locator('button[aria-label="Toggle workspaces"]').click();
+    await page.locator('button[aria-label="Toggle right sidebar"]').click();
     const p1 = await openUserTab(fixture, page, "/one", true);
     const p2 = await openUserTab(fixture, page, "/two", true);
     const p3 = await openUserTab(fixture, page, "/three", true);

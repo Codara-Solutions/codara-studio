@@ -4,6 +4,7 @@ import { useAgentBoard } from "./useAgentBoard";
 import { useAgentInbox } from "./useAgentInbox";
 import { usePublishAgentLines } from "../workspace-status/agentLinesStore";
 import { HistoryIcon } from "../icons";
+import { useTip } from "../tooltip/Tooltip";
 import { requestSessionSearch } from "../session-search/sessionSearchStore";
 import { RAIL_VIEW_PANEL_ID, type RailView } from "./railView";
 import "./rail-view-switch.css";
@@ -42,6 +43,7 @@ export default function AgentsRailSwitch({
   // Settled agents wait quietly: the badge counts Needs you only.
   const needsYou = inbox.needsYou;
   const tabRefs = useRef(new Map<RailView, HTMLButtonElement>());
+  const sessionsTip = useTip("Resume a session", "sessions.openPicker");
 
   const onTabKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const index = VIEWS.findIndex((entry) => entry.id === view);
@@ -99,8 +101,8 @@ export default function AgentsRailSwitch({
         <button
           type="button"
           className="spark-icon-btn rail-view-switch__sessions"
-          aria-label="Past sessions in this workspace"
-          title="Past sessions in this workspace"
+          aria-label="Resume a session"
+          {...sessionsTip}
           data-testid="rail-sessions-button"
           onClick={() => requestSessionSearch("", "workspace")}
         >

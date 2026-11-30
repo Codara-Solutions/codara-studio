@@ -173,7 +173,7 @@ test("a relayed message reaches a session only after the user presses Send", asy
     });
 
     await test.step("the notification shows sender, target and the exact text as text", async () => {
-      await page.locator('button[title="Notifications"]').click();
+      await page.locator('button.nc-bell').click();
       const card = page.locator(`[data-relay-id="${relayId}"]`);
       await expect(card).toBeVisible({ timeout: 10_000 });
       await expect(card.locator(".nc-relay-who")).toHaveText("From Grok Bot to \u201cFix the docs\u201d in Notes");
@@ -334,7 +334,7 @@ test("a phone answer goes in without Send only from outside Codara, at an idle p
     });
 
     await test.step("the setting is one toggle and the assistant's name", async () => {
-      await page.getByTitle("Settings").click({ force: true });
+      await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
       const dialog = page.getByRole("dialog", { name: "Settings" });
       await dialog.locator("nav").getByRole("button", { name: "Notifications" }).click({ force: true });
       const toggle = dialog.getByRole("switch", { name: "Answers from your phone" });
@@ -400,7 +400,7 @@ setTimeout(() => {
     });
 
     await test.step("the notification center shows who, where and the exact text, and opens the session", async () => {
-      await page.locator('button[title="Notifications"]').click();
+      await page.locator('button.nc-bell').click();
       const row = page.locator(".nc-row", { hasText: "Grok Bot answered for you in “Fix the docs”" });
       await expect(row).toBeVisible({ timeout: 10_000 });
       await expect(row).toContainText("use option two");

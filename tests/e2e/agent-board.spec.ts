@@ -419,7 +419,7 @@ test("a waiting Cora chat opens from its row, by keyboard, and the view is remem
 
     await test.step("a new folder from the Agents view shows the list to name it in", async () => {
       await viewTab(page, "Agents").click();
-      await page.getByTitle("New…").click({ force: true });
+      await page.getByRole("button", { name: "New…", exact: true }).click({ force: true });
       await page.getByRole("menuitem", { name: "New folder", exact: true }).click({ force: true });
       await expect(viewTab(page, "Workspaces")).toHaveAttribute("aria-selected", "true");
       await expect(page.getByLabel("Workspace folder name")).toBeFocused();
@@ -437,7 +437,7 @@ test("a waiting Cora chat opens from its row, by keyboard, and the view is remem
       }).toPass({ timeout: 20_000 });
       await viewTab(page, "Agents").click();
       await expect(viewTab(page, "Agents")).toHaveAttribute("aria-selected", "true");
-      await page.getByTitle("New…").click({ force: true });
+      await page.getByRole("button", { name: "New…", exact: true }).click({ force: true });
       await page.getByRole("menuitem", { name: "New workspace…", exact: true }).click({ force: true });
       await expect(viewTab(page, "Workspaces")).toHaveAttribute("aria-selected", "true");
       // The new row's name box is open and focused, not hidden behind the view.
