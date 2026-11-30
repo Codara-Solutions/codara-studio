@@ -840,7 +840,9 @@ async function pickerTests(m, work) {
     assert.equal(codex.command, `codex fork ${id} --yolo`);
     assert.equal(codex.pointer, null, "Codex mints the id; discovery finds it");
     assert.equal(m.runtimeFromAgentSessionLaunchCommand(codex.command), "codex");
-    assert.equal(m.sessionForkLaunch({ runtime: "pi", cwd: "/w", sessionId: id }, "now"), null);
+    const pi = m.sessionForkLaunch({ runtime: "pi", cwd: "/w", sessionId: id }, "now");
+    assert.equal(pi.command, `pi --fork ${id}`, "Pi copies the session into the folder under a new id");
+    assert.equal(pi.pointer, null, "pi-session-tracker attributes Pi's new id");
     assert.equal(m.sessionForkLaunch({ runtime: "claude", cwd: "/w", sessionId: "x; rm -rf /" }, "now"), null);
   });
 
