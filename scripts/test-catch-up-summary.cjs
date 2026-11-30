@@ -1,0 +1,233 @@
+#!/usr/bin/env node
+"use strict";
+
+// Unit tests for the summary Finished shows first in the Catch-up panel
+// (src/shared/catch-up-summary.ts): one line per subject (a pull request,
+// else a bold lead phrase, else the session), the newest report about it
+// wins, at most five lines, the count of updates, the order, and Got it.
+// Every report here is invented.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const MIN = 60_000;
+
+const TESTS = [];
+function test(name, fn) {
+  TESTS.push({ name, fn });
+}
+
+function item(text, at, items) {
+  return { key: `${text}@${at}`, text, at, ...(items ? { items } : {}) };
+}
+
+function pane(id, finished, sessionId = `session-${id}`, gotItAt = null) {
+  return {
+    paneId: `pane-${id}`,
+    workspaceId: "ws-1",
+    tabId: `tab-${id}`,
+    title: `Agent ${id}`,
+    sessionId,
+    questions: [],
+    finished,
+    running: [],
+    answered: false,
+    updatedAt: 0,
+    gotItAt,
+  };
+}
+
+test("the same pull request in several reports is one subject, and the newest wins", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([
+    pane("a", [
+      item("The checks on #41 are red: the date parser fails.", 1 * MIN),
+      item("Fixed the date parser; #41 is green again.", 2 * MIN),
+      item("The reviewer approved #41. Two notes left for later.", 3 * MIN),
+    ]),
+  ]);
+  assert.equal(summary.subjects.length, 1);
+  const [subject] = summary.subjects;
+  assert.equal(subject.kind, "pull");
+  assert.equal(subject.text, "The reviewer approved #41.");
+  assert.equal(subject.state, "approved");
+  assert.equal(subject.tag, null, "the sentence already names it");
+  assert.deepEqual(subject.reports.map((report) => report.item.at), [3 * MIN, 2 * MIN, 1 * MIN]);
+  assert.equal(summary.reports, 3);
+  assert.equal(summary.sessions, 1);
+});
+
+test("a reference in the item's lines or a GitHub address counts; the repository comes from any reference to that number", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([
+    pane("a", [
+      item("Release notes are written", 1 * MIN, ["Release notes are written for [#7](https://github.com/acme/notes/pull/7)"]),
+      item("Merged the notes", 2 * MIN, ["Merged the notes, https://github.com/Acme/Notes/pull/7"]),
+    ]),
+  ]);
+  assert.equal(summary.subjects.length, 1);
+  assert.equal(summary.subjects[0].key, "pull:acme/notes#7");
+  assert.equal(summary.subjects[0].tag, "#7");
+  assert.equal(summary.subjects[0].state, "merged");
+});
+
+test("two repositories with the same number are two subjects", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([
+    pane("a", [
+      item("acme/shop#12 has its tests", 1 * MIN),
+      item("acme/blog#12 is waiting for review", 2 * MIN),
+      item("acme/shop#12 merged", 3 * MIN),
+    ]),
+  ]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => [subject.key, subject.reports.length, subject.state]),
+    [
+      ["pull:acme/shop#12", 2, "merged"],
+      ["pull:acme/blog#12", 1, "waiting"],
+    ],
+  );
+  // A bare #12 next to two repositories with a #12 is neither of them.
+  const bare = sum.catchUpFinishedSummary([pane("a", [item("acme/shop#12 opened", 1 * MIN), item("acme/blog#12 opened", 2 * MIN), item("#12 needs a rebase", 3 * MIN)])]);
+  assert.equal(bare.subjects.length, 3);
+  // With one repository, a bare #12 is that one.
+  const one = sum.catchUpFinishedSummary([pane("a", [item("acme/shop#12 opened", 1 * MIN), item("#12 needs a rebase", 2 * MIN)])]);
+  assert.equal(one.subjects.length, 1);
+  // A path with a # and a colour are no reference.
+  const none = sum.catchUpFinishedSummary([pane("a", [item("Moved src/main/file#12 and the #fff border", 1 * MIN)])]);
+  assert.equal(none.subjects[0].kind, "session");
+});
+
+test("the bold lead phrase is the subject when no pull request is named", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([
+    pane("a", [
+      item("Intern access: the group is made", 1 * MIN, ["**Intern access**: the group is made"]),
+      item("Backups run nightly", 2 * MIN, ["**Backups** run nightly"]),
+      item("Intern access is live for three people", 3 * MIN, ["**Intern access:** is live for three people"]),
+    ]),
+  ]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => [subject.key, subject.kind, subject.reports.length]),
+    [
+      ["lead:intern access", "lead", 2],
+      ["lead:backups", "lead", 1],
+    ],
+  );
+});
+
+test("else the session is the subject", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary([
+    pane("a", [item("Watered beds 1 to 4.", 1 * MIN), item("Pruned the roses.", 4 * MIN)]),
+    pane("b", [item("Sorted the seed list.", 2 * MIN)]),
+    // A pane whose hooks gave no session id is its own session.
+    pane("c", [item("Raked the paths.", 3 * MIN)], null),
+  ]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => [subject.key, subject.text]),
+    [
+      ["session:session-a", "Pruned the roses."],
+      ["session:pane:pane-c", "Raked the paths."],
+      ["session:session-b", "Sorted the seed list."],
+    ],
+  );
+  assert.equal(summary.sessions, 3);
+});
+
+test("at most five lines: more subjects become four and one 'and N more'", ({ sum }) => {
+  const five = sum.catchUpFinishedSummary([pane("a", [1, 2, 3, 4, 5].map((n) => item(`#${n} opened`, n * MIN)))]);
+  assert.equal(five.subjects.length, 5);
+  assert.equal(five.rest.length, 0);
+  const eight = sum.catchUpFinishedSummary([pane("a", [1, 2, 3, 4, 5, 6, 7, 8].map((n) => item(`#${n} opened`, n * MIN)))]);
+  assert.equal(eight.subjects.length, 4);
+  assert.deepEqual(
+    eight.rest.map((subject) => subject.key),
+    ["pull:?#4", "pull:?#3", "pull:?#2", "pull:?#1"],
+  );
+});
+
+test("the count of updates, the order, the header", ({ sum }) => {
+  const summary = sum.catchUpFinishedSummary(
+    [
+      pane("a", [item("#3 opened", 1 * MIN), item("#3 tests pass", 5 * MIN), item("#3 merged", 9 * MIN)], "session-a", 30 * 1000),
+      pane("b", [item("#4 opened", 7 * MIN), item("Sorted the seed list.", 8 * MIN)], "session-b", 50 * 1000),
+    ],
+  );
+  // Newest subject first: #3 (9 min), the session (8), #4 (7).
+  assert.deepEqual(
+    summary.subjects.map((subject) => [subject.key, subject.reports.length]),
+    [
+      ["pull:?#3", 3],
+      ["session:session-b", 1],
+      ["pull:?#4", 1],
+    ],
+  );
+  assert.equal(sum.catchUpSummaryCount(summary), "5 reports from 2 sessions");
+  assert.equal(sum.catchUpSummaryCount({ reports: 1, sessions: 1 }), "1 report from 1 session");
+  // Since the last Got it; with none, since the oldest report.
+  assert.equal(summary.since, 50 * 1000);
+  assert.equal(sum.catchUpFinishedSummary([pane("a", [item("x", 4 * MIN), item("y", 2 * MIN)])]).since, 2 * MIN);
+});
+
+test("where it stands: the first sentence, a state only when the text says it plainly", ({ sum }) => {
+  assert.equal(sum.catchUpFirstSentence("Fixed six review findings. Tests pass."), "Fixed six review findings.");
+  assert.equal(sum.catchUpFirstSentence("Bumped v1.2 and more"), "Bumped v1.2 and more");
+  assert.equal(sum.catchUpSubjectState("The pull request is merged"), "merged");
+  assert.equal(sum.catchUpSubjectState("Not merged yet"), null);
+  assert.equal(sum.catchUpSubjectState("The reviewer approved it"), "approved");
+  assert.equal(sum.catchUpSubjectState("The build failed on Windows"), "failed");
+  assert.equal(sum.catchUpSubjectState("The failing test is fixed"), null);
+  assert.equal(sum.catchUpSubjectState("Waiting for the second builder"), "waiting");
+  assert.equal(sum.catchUpSubjectState("Moved the button"), null);
+});
+
+test("Got it clears the summary and its history", ({ sum, mod }) => {
+  const panes = [pane("a", [item("#3 opened", 1 * MIN), item("#3 merged", 2 * MIN)]), pane("b", [item("Sorted the seed list.", 3 * MIN)])];
+  assert.equal(sum.catchUpFinishedSummary(panes).subjects.length, 2);
+  const seen = panes.map((entry) => ({ paneId: entry.paneId, questions: [], finished: entry.finished.map((x) => x.key) }));
+  const after = panes.map((entry, index) => mod.applyCatchUpGotIt(entry, seen[index], 10 * MIN));
+  const summary = sum.catchUpFinishedSummary(after);
+  assert.deepEqual([summary.subjects.length, summary.rest.length, summary.reports], [0, 0, 0]);
+});
+
+test("a report that arrived after the screen was drawn stays after Got it", ({ sum, mod }) => {
+  const drawn = pane("a", [item("#3 opened", 1 * MIN)]);
+  const seen = { paneId: drawn.paneId, questions: [], finished: drawn.finished.map((x) => x.key) };
+  const later = { ...drawn, finished: [...drawn.finished, item("#3 merged", 2 * MIN)] };
+  const summary = sum.catchUpFinishedSummary([mod.applyCatchUpGotIt(later, seen, 3 * MIN)]);
+  assert.deepEqual(summary.subjects.map((subject) => [subject.text, subject.reports.length]), [["#3 merged", 1]]);
+});
+
+async function build(entry, outfile) {
+  await esbuild.build({ entryPoints: [entry], outfile, bundle: true, platform: "node", format: "cjs", logLevel: "silent" });
+  return require(outfile);
+}
+
+(async () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "catch-up-summary-test-"));
+  let failed = 0;
+  try {
+    const sum = await build(path.join(ROOT, "src", "shared", "catch-up-summary.ts"), path.join(out, "summary.cjs"));
+    const mod = await build(path.join(ROOT, "src", "shared", "catch-up.ts"), path.join(out, "shared.cjs"));
+    for (const { name, fn } of TESTS) {
+      try {
+        await fn({ sum, mod });
+        console.log(`ok - ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.error(`not ok - ${name}`);
+        console.error(err);
+      }
+    }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+  if (failed) {
+    console.error(`${failed} of ${TESTS.length} failed`);
+    process.exit(1);
+  }
+  console.log(`${TESTS.length} passed`);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
