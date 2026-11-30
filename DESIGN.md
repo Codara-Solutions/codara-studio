@@ -630,6 +630,17 @@ parent folder read "Not a Git repository" and an agent's repository never showed
   folder upward with a `.git`, as git finds it. A pick the scan no longer lists holds
   while it is still a repository.
 - Explorer decorations follow the repository shown when it sits inside the tree.
+- Explorer: when the active pane works outside the workspace folder, one row at the
+  top says so with Show it, and the tree then shows that folder (its repository when
+  it is in one) with Back to the workspace. Main finds the folder from the pane and
+  allows reading it for this run only; the renderer never names a folder to allow.
+  The row only names a folder main knows (an agent's hook or the foreground process),
+  the one it then opens: main grants only when the folder the row named is its own
+  choice, and otherwise answers with that choice, which the row names before it opens. Main never opens the disk root, a folder holding the home
+  folder or the Codara home, or anything inside the Codara home but a worktree; a
+  refused folder is not offered again. Where the file system ignores case (macOS,
+  Windows), the refusals ignore it too. A parent folder's tree lists its folders as any folder does (in a fixture with two
+  repositories it always did; the empty tree reported was not reproduced).
 
 ## Worktrees in the rail (2026-10)
 

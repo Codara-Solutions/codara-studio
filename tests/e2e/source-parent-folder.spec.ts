@@ -201,8 +201,9 @@ test("Source Control shows the repository a pane works in, inside a parent folde
     await test.step("a workspace that is a repository keeps showing itself, with a hint", async () => {
       await page.locator('[data-workspace-id="ws-alpha"]').dispatchEvent("click");
       await expect(row(page, "alpha-notes.txt")).toBeVisible({ timeout: 20_000 });
-      // One repository and nothing else: no line, no hint.
+      // One repository and nothing else: no line, no hint, no Explorer row.
       await expect(page.getByTestId("scm-repo")).toHaveCount(0);
+      await expect(page.getByTestId("explorer-follow")).toHaveCount(0);
       const agent = (await request("terminal.create", { cwd: alpha, title: "worktree agent" })).paneId as string;
       await front("worktree agent");
       await hook(agent, fix);
@@ -211,6 +212,25 @@ test("Source Control shows the repository a pane works in, inside a parent folde
       await expect(line).toHaveAccessibleName("Repository shown: alpha on main. Pick another");
       await expect(row(page, "alpha-notes.txt")).toBeVisible();
       await shot(page, "after-hint");
+
+      // The Explorer offers the pane's folder too, outside the workspace, and the way back.
+      const follow = page.getByTestId("explorer-follow");
+      await expect(follow).toContainText("The active pane works in alpha-fix.");
+      await follow.getByRole("button", { name: "Show it" }).click();
+      await expect(page.locator(`[data-fs-path="${join(fix, "README.md")}"]`)).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator(`[data-fs-path="${join(alpha, "alpha-notes.txt")}"]`)).toHaveCount(0);
+      await expect(follow).toContainText("Showing where the active pane works.");
+      await shot(page, "after-explorer");
+      // Another workspace shows its own folder; coming back shows the pane's folder again.
+      await page.locator('[data-workspace-id="ws-work"]').dispatchEvent("click");
+      await expect(page.locator(`[data-fs-path="${join(work, "beta")}"]`)).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator(`[data-fs-path="${join(fix, "README.md")}"]`)).toHaveCount(0);
+      await page.locator('[data-workspace-id="ws-alpha"]').dispatchEvent("click");
+      await expect(page.locator(`[data-fs-path="${join(fix, "README.md")}"]`)).toBeVisible({ timeout: 20_000 });
+      await follow.getByRole("button", { name: "Back to alpha" }).click();
+      await expect(page.locator(`[data-fs-path="${join(alpha, "alpha-notes.txt")}"]`)).toBeVisible({ timeout: 20_000 });
+      await expect(follow).toContainText("The active pane works in alpha-fix.");
+
       await hint.getByRole("button", { name: "Show it" }).click();
       await expect(line).toHaveAccessibleName("Repository shown: alpha-fix on fix/rows. Pick another", { timeout: 20_000 });
       await expect(row(page, "alpha-notes.txt")).toHaveCount(0);

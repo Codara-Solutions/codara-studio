@@ -9,7 +9,15 @@ import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
 import { buildIntegratedShellLaunch } from "./shell-init";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
-import { assertAllowedReadPathResolved, grantReadFile, grantResolvedFile, isInsideWorkspaceRoot, setAllowedRoots } from "./fs-sandbox";
+import {
+  assertAllowedReadPathResolved,
+  grantReadFile,
+  grantResolvedFile,
+  isInsideWorkspaceRoot,
+  setAllowedRoots,
+  showPaneFolder,
+} from "./fs-sandbox";
+import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
 import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
@@ -2095,7 +2103,8 @@ export function registerIpc(): void {
 
   // Import external files/folders dropped onto the Explorer. The DESTINATION
   // is gated by the read sandbox so a hostile renderer can't make Codara write
-  // a copy outside the open workspaces; the sources can live anywhere on disk
+  // a copy outside the folders it allows (the open workspaces, and a pane's
+  // folder the user had the Explorer show); the sources can live anywhere on disk
   // (that's the whole point of importing them in).
   handle(
     "fs:importEntries",
@@ -2115,7 +2124,8 @@ export function registerIpc(): void {
   // MOVE). Both the destination AND every source are gated by the read sandbox:
   // unlike importEntries — whose sources may live anywhere on disk because it
   // only copies — a move DELETES from the source location, so each source must
-  // already sit inside an allowed workspace root.
+  // already sit inside a folder the read sandbox allows (a workspace root, or a
+  // pane's folder the Explorer shows, whose tree moves files like any other).
   handle(
     "fs:moveEntries",
     async (_event, args: { destDir: string; sourcePaths: string[] }): Promise<FsEntry[]> => {
@@ -3484,6 +3494,17 @@ export function registerIpc(): void {
     if (!Array.isArray(ids)) return {};
     const wanted = ids.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(0, 256);
     return Object.fromEntries(wanted.map((id) => [id, paneWorkCwd(id)]));
+  });
+  // The Explorer shows the folder a pane works in (its repository when it is
+  // in one). Main finds the folder from the pane; the renderer only says which
+  // folder its row named, and main grants nothing but its own choice.
+  handle("fs:showPaneFolder", async (_e, paneId: unknown, named: unknown): Promise<PaneFolderAnswer> => {
+    if (typeof paneId !== "string" || paneId.length === 0 || paneId.length > 256) return { status: "unknown", folder: null };
+    // The same folder pty:workCwds gives the row, never where the pane started.
+    const cwd = paneWorkCwd(paneId);
+    if (!cwd || !isAbsolute(cwd) || isRemotePath(cwd)) return { status: "unknown", folder: null };
+    const { repoRootOf } = await import("./source-repos");
+    return showPaneFolder(cwd, await repoRootOf(cwd), named);
   });
   handle("pty:resourceSnapshot", async () => {
     return pty.resourceSnapshot();

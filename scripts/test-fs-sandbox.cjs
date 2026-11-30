@@ -164,6 +164,72 @@ async function main() {
   fs.unlinkSync(linkedWs);
   fs.rmSync(realWs, { recursive: true, force: true });
 
+  console.log("the folder a pane works in (Explorer, Show it):");
+  const paneDir = fs.mkdtempSync(path.join(os.tmpdir(), "codara-fs-sandbox-pane-"));
+  check("a pane folder is rejected before the grant", !allowed(path.join(paneDir, "a.md")));
+  check("a pane folder is granted", sandbox.grantPaneFolder(paneDir) === true);
+  check("and then readable", allowed(path.join(paneDir, "a.md")));
+  check("the disk root is refused", sandbox.grantPaneFolder(path.parse(paneDir).root) === false);
+  check("the home folder is refused", sandbox.grantPaneFolder(os.homedir()) === false);
+  check("a folder holding the home folder is refused", sandbox.grantPaneFolder(path.dirname(os.homedir())) === false);
+  check("the Codara home is refused", sandbox.grantPaneFolder(home) === false);
+  check("a folder holding the Codara home is refused", sandbox.grantPaneFolder(path.dirname(home)) === false);
+  for (const sealed of ["remote", "pi-agent", "share", path.join("memory", "x")]) {
+    fs.mkdirSync(path.join(home, sealed), { recursive: true });
+    check(`a folder inside the Codara home (${sealed}) is refused`, sandbox.grantPaneFolder(path.join(home, sealed)) === false);
+  }
+  check("the pi-agent token stays unreadable", !allowed(path.join(home, "pi-agent", "auth.json")));
+  check("the worktrees folder itself is refused", sandbox.grantPaneFolder(path.join(home, "worktrees")) === false);
+  const homeWorktree = path.join(home, "worktrees", "repo-1", "feat-x");
+  fs.mkdirSync(homeWorktree, { recursive: true });
+  check("a worktree inside the Codara home is granted", sandbox.grantPaneFolder(homeWorktree) === true);
+  check("a relative folder is refused", sandbox.grantPaneFolder("fake/relative") === false);
+  check("nothing refused became readable", !allowed(path.join(path.dirname(home), "elsewhere.txt")));
+  const linkedToHome = `${paneDir}-home-link`;
+  fs.symlinkSync(home, linkedToHome);
+  check("a link to the Codara home is refused by its real spelling", sandbox.grantPaneFolder(linkedToHome) === false);
+  fs.unlinkSync(linkedToHome);
+
+  console.log("a case variant where the file system ignores case:");
+  const realPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  const upper = (p) => p.replace(/[a-z]/, (c) => c.toUpperCase());
+  for (const platform of ["darwin", "win32"]) {
+    Object.defineProperty(process, "platform", { value: platform });
+    try {
+      check(`${platform}: the home folder in another case is refused`, sandbox.grantPaneFolder(upper(os.homedir())) === false);
+      check(`${platform}: the Codara home in another case is refused`, sandbox.grantPaneFolder(upper(home)) === false);
+      check(`${platform}: a folder in it in another case is refused`, sandbox.grantPaneFolder(upper(path.join(home, "pi-agent"))) === false);
+    } finally {
+      Object.defineProperty(process, "platform", realPlatform);
+    }
+  }
+  check("the pi-agent token stays unreadable in any case", !allowed(path.join(upper(home), "pi-agent", "auth.json")));
+
+  console.log("Show it grants only the folder the row named, when it is main's choice:");
+  const showDir = fs.mkdtempSync(path.join(os.tmpdir(), "codara-fs-sandbox-show-"));
+  const homeRepoDir = path.join(showDir, "repo-holding-home");
+  const paneElsewhere = path.join(showDir, "elsewhere-pane");
+  fs.mkdirSync(paneElsewhere, { recursive: true });
+  const otherPane = path.join(showDir, "other-pane");
+  fs.mkdirSync(otherPane, { recursive: true });
+  // The pane's repository holds the home folder (a dotfiles repository in ~): the row named it.
+  let answer = sandbox.showPaneFolder(otherPane, os.homedir(), os.homedir());
+  check("a refused repository answers with the pane's folder", answer.status === "moved" && answer.folder === otherPane, JSON.stringify(answer));
+  check("and grants nothing yet", !allowed(path.join(otherPane, "a.md")));
+  answer = sandbox.showPaneFolder(otherPane, os.homedir(), otherPane);
+  check("the pane's folder, once named, is shown", answer.status === "shown" && answer.folder === otherPane, JSON.stringify(answer));
+  check("and readable", allowed(path.join(otherPane, "a.md")));
+  // The pane moved between drawing the row and the click.
+  answer = sandbox.showPaneFolder(paneElsewhere, null, homeRepoDir);
+  check("a folder the pane left is not granted", answer.status === "moved" && answer.folder === paneElsewhere, JSON.stringify(answer));
+  check("neither the named folder nor the new one became readable", !allowed(path.join(homeRepoDir, "a.md")) && !allowed(path.join(paneElsewhere, "a.md")));
+  check("a missing name grants nothing", sandbox.showPaneFolder(paneElsewhere, null, undefined).status === "moved");
+  check("a relative name grants nothing", sandbox.showPaneFolder(paneElsewhere, null, "elsewhere-pane").status === "moved");
+  check("a pane in the home folder is refused", sandbox.showPaneFolder(os.homedir(), null, os.homedir()).status === "refused");
+  check("an unknown pane folder is unknown", sandbox.showPaneFolder(null, null, paneElsewhere).status === "unknown");
+  fs.rmSync(showDir, { recursive: true, force: true });
+  fs.rmSync(paneDir, { recursive: true, force: true });
+
   console.log("a Codara home reached through a symlink:");
   // The runs root has two spellings then (a linked ~ or ~/.codarastudio, or a
   // home under macOS /var/folders), and the allowlist admits both. A link a

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isRemotePath } from "@shared/remote";
-import { chooseSourceRepo, pickToRemember, type SourceRepoFacts, type SourceRepoScan, type SourceRepoView } from "@shared/source-repo";
+import { chooseSourceRepo, pickToRemember, respell, type SourceRepoFacts, type SourceRepoScan, type SourceRepoView } from "@shared/source-repo";
 import type { Workspace } from "@shared/types";
 import { collectTerminalLeaves } from "../tabs/dock";
 import type { Tab } from "../tabs/types";
@@ -27,6 +27,10 @@ function readPick(workspaceId: string): string | null {
 export interface SourceRepo extends SourceRepoView {
   /** Show `path`, or go back to the default with null. Remembered per workspace. */
   pick: (path: string | null) => void;
+  /** The active terminal pane, the folder main knows it works in (null when none), and that folder's repository. */
+  activePaneId: string | null;
+  activeFolder: string | null;
+  activeRepo: string | null;
 }
 
 const EMPTY_SCAN: SourceRepoScan = { workspaceRepo: null, found: [], panes: {} };
@@ -149,5 +153,21 @@ export function useSourceRepo(workspace: Workspace | null, tabs: readonly Tab[],
     [local, facts],
   );
 
-  return useMemo(() => ({ ...view, pick }), [view, pick]);
+  // The Explorer row only names a folder main knows for the pane (its agent's
+  // hook or its foreground process): the one main grants when asked to show it.
+  // Spelled as the workspace is when it sits inside it through a link.
+  const active = useMemo(() => {
+    const paneId = facts?.activePaneId ?? null;
+    const known = facts && paneId && scan ? (scan.workCwds[paneId] ?? null) : null;
+    return {
+      paneId,
+      folder: known && facts ? respell(known, facts.scan.workspaceReal, facts.workspaceCwd) : null,
+      repo: known && facts ? (facts.scan.panes[known] ?? null) : null,
+    };
+  }, [facts, scan]);
+
+  return useMemo(
+    () => ({ ...view, pick, activePaneId: active.paneId, activeFolder: active.folder, activeRepo: active.repo }),
+    [view, pick, active],
+  );
 }
