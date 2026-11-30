@@ -7,7 +7,7 @@ import { usePreferences } from "../../preferences/usePreferences";
 // undefined, which leaves the board exactly as it was.
 
 export function useCatchUpOpenQuestions(): Readonly<Record<string, string>> | undefined {
-  const on = usePreferences().preferences.catchUpPanel === true;
+  const on = usePreferences().preferences.catchUpPanel !== false;
   const [open, setOpen] = useState<Record<string, string> | undefined>(undefined);
   useEffect(() => {
     if (!on) {

@@ -17,6 +17,14 @@ interface ResizeHandleProps {
   // Workspace accent, used for the dragging state only.
   accent?: string;
   ariaLabel: string;
+  // Opt-in keyboard resizing: the divider takes focus and the arrow keys
+  // move it by `delta` px (Shift for a bigger step), with the value read out.
+  keyboard?: {
+    onStep: (delta: number) => void;
+    value: number;
+    min: number;
+    max: number;
+  };
 }
 
 // A draggable divider. The visible part is a hairline rule centred inside a
@@ -34,6 +42,7 @@ export function ResizeHandle({
   disabled = false,
   accent,
   ariaLabel,
+  keyboard,
 }: ResizeHandleProps) {
   const isCol = orientation === "col";
   const hitSize = isCol ? WIDTH_HANDLE : SPLIT_HANDLE;
@@ -42,6 +51,7 @@ export function ResizeHandle({
 
   const [dragging, setDragging] = useState(false);
   const [hover, setHover] = useState(false);
+  const [focused, setFocused] = useState(false);
   const startRef = useRef(0);
 
   // Latest callbacks via refs so the window-listener effect never resubscribes
@@ -105,8 +115,8 @@ export function ResizeHandle({
     );
   }
 
-  const active = dragging || hover;
-  const lineColor = dragging
+  const active = dragging || hover || focused;
+  const lineColor = dragging || focused
     ? accentColor
     : hover
       ? "var(--rule-strong)"
@@ -120,6 +130,24 @@ export function ResizeHandle({
       role="separator"
       aria-orientation={isCol ? "vertical" : "horizontal"}
       aria-label={ariaLabel}
+      tabIndex={keyboard ? 0 : undefined}
+      aria-valuenow={keyboard ? Math.round(keyboard.value) : undefined}
+      aria-valuemin={keyboard ? Math.round(keyboard.min) : undefined}
+      aria-valuemax={keyboard && Number.isFinite(keyboard.max) ? Math.round(keyboard.max) : undefined}
+      onKeyDown={
+        keyboard
+          ? (event) => {
+              const forward = isCol ? "ArrowRight" : "ArrowDown";
+              const back = isCol ? "ArrowLeft" : "ArrowUp";
+              if (event.key !== forward && event.key !== back) return;
+              event.preventDefault();
+              const step = event.shiftKey ? 64 : 16;
+              keyboard.onStep(event.key === forward ? step : -step);
+            }
+          : undefined
+      }
+      onFocus={(event) => setFocused(event.currentTarget.matches(":focus-visible"))}
+      onBlur={() => setFocused(false)}
       onPointerDown={(event) => {
         event.preventDefault();
         startRef.current = isCol ? event.clientX : event.clientY;
@@ -136,6 +164,7 @@ export function ResizeHandle({
         justifyContent: "center",
         cursor,
         touchAction: "none",
+        outline: "none",
         zIndex: 6,
         background: dragging
           ? `color-mix(in oklch, ${accentColor} 9%, transparent)`

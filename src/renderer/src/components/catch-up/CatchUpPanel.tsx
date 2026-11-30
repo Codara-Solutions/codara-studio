@@ -13,7 +13,7 @@ import {
 } from "@shared/catch-up";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
-import { SectionHeader } from "../../panels/SectionHeader";
+import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
@@ -26,16 +26,6 @@ import "./catch-up.css";
 // it raised) from the rail's agent lines, changing at most once a minute.
 // While the pointer or the keyboard is in the panel what is on screen holds,
 // and what came after waits behind one "N newer · show" line.
-
-const COLLAPSED_KEY = "codara.catchUp.collapsed";
-
-function readCollapsed(): boolean {
-  try {
-    return window.localStorage.getItem(COLLAPSED_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
 
 function ago(at: number, now: number): string {
   const span = formatAgentSpan(now - at);
@@ -58,8 +48,21 @@ function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
   }));
 }
 
-export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+export default function CatchUpPanel({
+  workspaceId,
+  collapsed,
+  onToggleCollapse,
+  headerDrag,
+  onEmptyChange,
+}: {
+  workspaceId: string;
+  // The fold, the height and the place are the panel layout's, like every
+  // section of the side panels (usePanelLayout).
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  headerDrag: SectionHeaderDragProps;
+  onEmptyChange: (empty: boolean) => void;
+}) {
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
   const [shown, setShown] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
@@ -123,17 +126,6 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     void window.spark.catchUp.gotIt(workspaceId, seen).then(setLatest);
   }, [shown, workspaceId]);
 
-  const toggle = () => {
-    setCollapsed((current) => {
-      try {
-        window.localStorage.setItem(COLLAPSED_KEY, current ? "0" : "1");
-      } catch {
-        /* the fold is best-effort */
-      }
-      return !current;
-    });
-  };
-
   const now = Date.now();
   const groups = useMemo(() => {
     const needs: Row[] = [];
@@ -182,12 +174,14 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   };
 
   const empty = groups.needs.length + groups.finished.length + groups.running.length === 0;
+  useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
+  const folded = collapsed || empty;
   // Got it is for what the reports said; a live line goes by itself.
   const canAck = shown.some((pane) => pane.finished.length > 0 || pane.questions.some((question) => question.seenAt === null));
 
   return (
     <div
-      className={`catch-up${collapsed ? " is-collapsed" : ""}`}
+      className={`catch-up${folded ? " is-collapsed" : ""}`}
       ref={rootRef}
       data-testid="catch-up-panel"
       onPointerEnter={() => setPointerIn(true)}
@@ -201,20 +195,24 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     >
       <SectionHeader
         label="Catch-up"
-        collapsed={collapsed}
-        onToggleCollapse={toggle}
+        collapsed={folded}
+        // With nothing to show there is nothing to unfold: one header line.
+        collapsible={!empty}
+        onToggleCollapse={onToggleCollapse}
+        {...headerDrag}
         meta={
-          unseen > 0 ? (
+          empty ? (
+            <span className="catch-up__quiet">Nothing new</span>
+          ) : unseen > 0 ? (
             <span className="catch-up__badge" aria-label={`${unseen} unseen question${unseen === 1 ? "" : "s"}`}>
               {unseen > 99 ? "99+" : unseen}
             </span>
           ) : undefined
         }
       />
-      {!collapsed && (
+      {!folded && (
         <div className="catch-up__body">
           <div className="catch-up__scroll">
-            {empty && <p className="catch-up__empty">Nothing new from the agents here.</p>}
             <Group label="Needs you" tone="needs" rows={groups.needs} onOpen={open} />
             <Group label="Finished" tone="finished" rows={groups.finished} onOpen={open} />
             <Group label="Running" tone="running" rows={groups.running} onOpen={open} />

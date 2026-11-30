@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The Catch-up panel under the Explorer's file tree, against a throwaway
-// Codara home holding invented reports: absent with the setting off; on, its
+// Codara home holding invented reports: absent once switched off; on, its
 // three groups, the unseen count, a question asked three times, Got it, the
 // state after a restart, newer items waiting while the pointer is on it, and
 // a row opening its agent's pane.
@@ -126,9 +126,10 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.locator('[data-testid="catch-up-panel"]').screenshot({ path: join(SHOTS, name) });
 }
 
-test("off by default: no Catch-up panel and no state file", async () => {
+test("switched off in Settings: no Catch-up panel and no state file", async () => {
   test.setTimeout(90_000);
   const fixture = await prepare();
+  await writeFile(join(fixture.home, "spark-preferences.json"), JSON.stringify({ catchUpPanel: false }), "utf8");
   const { app, page } = await launch(fixture);
   try {
     await page.waitForTimeout(1_000);

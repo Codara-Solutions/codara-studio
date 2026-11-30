@@ -45,10 +45,10 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
   });
   const live = store;
   void loadPreferences()
-    .then((prefs) => live.setEnabled(prefs.catchUpPanel === true))
+    .then((prefs) => live.setEnabled(prefs.catchUpPanel !== false))
     .catch(() => undefined);
   onPreferenceChange((key, prefs) => {
-    if (key === "catchUpPanel") live.setEnabled(prefs.catchUpPanel === true);
+    if (key === "catchUpPanel") live.setEnabled(prefs.catchUpPanel !== false);
   });
   handle("catchUp:list", async (_event, workspaceId: unknown): Promise<CatchUpPane[]> =>
     typeof workspaceId === "string" ? live.list(workspaceId) : [],

@@ -362,7 +362,9 @@ function normalize(
       typeof src.restoreTerminalOutput === "boolean"
         ? src.restoreTerminalOutput
         : DEFAULT_PREFERENCES.restoreTerminalOutput,
-    catchUpPanel: src.catchUpPanel === true,
+    // On unless the person switched it off: a missing or invalid value is on.
+    catchUpPanel:
+      typeof src.catchUpPanel === "boolean" ? src.catchUpPanel : DEFAULT_PREFERENCES.catchUpPanel,
     // Agent hibernation: one of the Settings presets (0 = off); anything else
     // falls back to the default.
     agentHibernationMinutes: normalizeAgentHibernationMinutes(src.agentHibernationMinutes),

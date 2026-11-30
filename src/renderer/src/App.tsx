@@ -7280,7 +7280,9 @@ export default function App() {
           >
           <WorkspaceRail
             side="left"
-            catchUpEnabled={preferences.catchUpPanel === true}
+            catchUpEnabled={preferences.catchUpPanel !== false}
+            catchUpHeight={panels.catchUpHeight}
+            onCatchUpHeightChange={panels.setCatchUpHeight}
             toneByWorkspaceId={toneByWorkspaceId}
             workingByWorkspaceId={workingByWorkspaceId}
             agentsByWorkspaceId={agentsByWorkspaceId}
@@ -7436,7 +7438,9 @@ export default function App() {
             />
           <WorkspaceRail
             side="right"
-            catchUpEnabled={preferences.catchUpPanel === true}
+            catchUpEnabled={preferences.catchUpPanel !== false}
+            catchUpHeight={panels.catchUpHeight}
+            onCatchUpHeightChange={panels.setCatchUpHeight}
             toneByWorkspaceId={toneByWorkspaceId}
             workingByWorkspaceId={workingByWorkspaceId}
             agentsByWorkspaceId={agentsByWorkspaceId}

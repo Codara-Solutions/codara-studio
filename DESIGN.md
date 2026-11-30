@@ -1477,7 +1477,8 @@ the Explorer's file tree, the way Source Control sits under the workspace list.
 It is a section of the Explorer column with the shared header band: "Catch-up",
 the count of open questions not yet seen, then three groups, Needs you, Finished
 and Running, a **Got it** button and, while held, one "2 newer · show" line.
-Off by default (Settings, Sessions, Catch-up).
+On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
+can use what it records. Only a stored "off" keeps it off.
 
 **Why:** a person running several agents comes back after half an hour to about
 eight new agent messages, and in about a third of those returns the newest
@@ -1530,6 +1531,18 @@ was rejected too: the panel follows the workspace in view.
   Needs you in the Agents tab and on the rail, with that question as its line
   (`openQuestions` in `buildAgentBoard`). The tab's design does not change; off,
   the board is built exactly as before.
+- It is a section of the side panels like Workspaces, Source Control and
+  Explorer, with their header, divider and drop indicator: the header folds
+  it, dragging the header moves it within or across the two panels, and the
+  line above it sets its height (16px per arrow key, 64 with Shift, once
+  focused; the other dividers have no keys yet). Its height is its own, in
+  pixels, not a share of the split, so the sections beside it divide their
+  panel as before. It is at least 96px open, and never leaves an open
+  neighbour under 140px (the strip an attached folder leaves the Explorer).
+  Fold, height and place are saved with the panel layout, for all
+  workspaces, as the other sections' are.
+- With nothing to show it is its header line, "Nothing new", with no
+  chevron and no divider to drag.
 - Got it writes the session's record to
   `<codara home>/workspace-data/<workspace>/catch-up/<session id>.json`
   (format in docs/on-your-machine.md), so the agent can see what was read.
