@@ -179,6 +179,31 @@ async function main() {
       rebuilt.close();
     });
 
+    await check("Rebuild never deletes an index it could not read for a passing reason; a damaged one is replaced", async () => {
+      const { index, files, dbPath, sync } = await setup();
+      fs.rmSync(files.otter);
+      await sync(index, true);
+      index.close();
+      // Another connection holds the file exclusively: SQLite answers busy.
+      const { DatabaseSync } = require("node:sqlite");
+      const holder = new DatabaseSync(dbPath);
+      holder.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE meta SET value = value;");
+      await assert.rejects(m.SessionIndex.replaceKeepingKept(dbPath, "linux"), (err) => !/not a database/.test(String(err)));
+      holder.exec("ROLLBACK");
+      holder.close();
+      assert.equal(fs.existsSync(`${dbPath}.next`), false, "the half-built file is cleaned up");
+      const kept = await m.SessionIndex.open(dbPath, "linux");
+      assert.equal(search(kept, "otterfjord")[0].kept, true, "the old index is whole");
+      kept.close();
+
+      await m.SessionIndex.removeFiles(dbPath);
+      fs.writeFileSync(dbPath, "not a database ".repeat(300));
+      assert.equal(await m.SessionIndex.replaceKeepingKept(dbPath, "linux"), 0);
+      const fresh = await m.SessionIndex.open(dbPath, "linux");
+      assert.equal(fresh.stats().sessions, 0);
+      fresh.close();
+    });
+
     await check("A schema change keeps kept copies; schema 2 gains its column in place and keeps everything", async () => {
       const { index, files, dbPath, sync } = await setup();
       fs.rmSync(files.otter);

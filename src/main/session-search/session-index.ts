@@ -288,18 +288,33 @@ export class SessionIndex {
       if (await fs.stat(dbPath).then(() => true, () => false)) {
         try {
           carried = fresh.carryKept(dbPath);
-        } catch {
-          // A file SQLite cannot read has nothing that could be carried.
+        } catch (err) {
+          // Only a file SQLite says is damaged has nothing to carry. Anything
+          // else (busy, out of space) stops here and leaves the old file whole.
+          if (!SessionIndex.isDamaged(err)) throw err;
         }
       }
       fresh.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    } finally {
+    } catch (err) {
       fresh.db.close();
+      await SessionIndex.removeFiles(next);
+      throw err;
     }
-    await SessionIndex.removeFiles(dbPath);
+    fresh.db.close();
+    // The old file's WAL and shared memory go first: the copy above already
+    // read through them, and a stale WAL must never meet the new file. The
+    // rename then replaces the old file in one step, so a crash at any point
+    // leaves either the old index or the new one, never neither.
+    await Promise.all(["-wal", "-shm", "-journal"].map((suffix) => fs.rm(`${dbPath}${suffix}`, { force: true })));
     await fs.rename(next, dbPath);
     await SessionIndex.removeFiles(next);
     return carried;
+  }
+
+  /** SQLITE_CORRUPT (11) or SQLITE_NOTADB (26): the file itself is unreadable. */
+  private static isDamaged(err: unknown): boolean {
+    const code = (err as { errcode?: unknown } | null)?.errcode;
+    return typeof code === "number" && ((code & 0xff) === 11 || (code & 0xff) === 26);
   }
 
   /** Copies the kept sessions of the index at `oldPath`, whatever columns both schemas share. */
