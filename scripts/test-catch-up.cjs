@@ -162,6 +162,23 @@ test("review round 1: running clears, distinct questions stay distinct", ({ mod 
   assert.equal(state.questions.length, 2);
 });
 
+test("review round 2: text after a list, opposite questions, real asks starting with No", ({ mod }) => {
+  const polite = mod.parseCatchUpReport("**Need from you**\n1. Keep rows?\n\nLet me know if you want anything else.");
+  assert.deepEqual(polite.needs, ["Keep rows?"]);
+  assert.deepEqual(polite.asks, []);
+  const closing = mod.parseCatchUpReport("**Changed**\n- Fixed it\n\nWant me to also open the pull request?");
+  assert.deepEqual(closing.finished, ["Fixed it"]);
+  assert.deepEqual(closing.asks, ["Want me to also open the pull request?"]);
+  assert.deepEqual(mod.parseCatchUpReport("**Changed**\n\nRewrote the importer.").finished, ["Rewrote the importer."], "a heading's own paragraph stays");
+  assert.equal(mod.sameQuestion(mod.questionKey("Should I delete the old staging bucket on S3?"), mod.questionKey("Should I keep the old staging bucket on S3?")), false);
+  assert.equal(mod.sameQuestion(mod.questionKey("Keep rows with a missing date?"), mod.questionKey("Should the importer keep rows with a missing date?")), true);
+  assert.deepEqual(mod.parseCatchUpReport("**Need from you**\n- No rush: pick a name for the new bucket.").needs, ["No rush: pick a name for the new bucket."]);
+  assert.deepEqual(
+    mod.parseCatchUpReport("**Need from you**\n- Nothing blocks the merge, but confirm the deploy window.").needs,
+    ["Nothing blocks the merge, but confirm the deploy window."],
+  );
+});
+
 test("no blocks at all: first sentence finished, a closing question asked", ({ mod }) => {
   const plain = mod.parseCatchUpReport("Moved the docs into the new folder. Links are updated too.\n\nThere is one leftover page.");
   assert.equal(plain.structured, false);

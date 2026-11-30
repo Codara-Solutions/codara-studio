@@ -96,20 +96,18 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   }, [held, latest]);
 
   const lines = useWorkspaceAgentLines(workspaceId);
-  const { wanted, targets } = useMemo(() => {
+  const wanted = useMemo(() => {
     const wanted: CatchUpLive[] = [];
-    const targets = new Map<string, NavigationTarget>();
     for (const line of lines) {
       if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
-      targets.set(line.key, line.target);
       wanted.push(
         line.state === "working"
           ? // Its own note, else the task it was given: never the last turn's message, which is old news.
-            { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since }
-          : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since },
+            { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since, target: line.target }
+          : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
       );
     }
-    return { wanted, targets };
+    return wanted;
   }, [lines]);
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
@@ -156,7 +154,7 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     // An agent mid-turn shows its live line; its last report's Running rows are old.
     const live = new Set(liveShown.filter((entry) => entry.kind === "running").map((entry) => entry.key));
     for (const entry of liveShown) {
-      const target = targets.get(entry.key);
+      const target = entry.target;
       if (!target) continue;
       const span = formatAgentSpan(now - entry.since);
       if (entry.kind === "asking") {
@@ -187,7 +185,7 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     return { needs, finished, running };
     // `now` is read when the list changes; the ages do not tick on their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, liveShown, targets]);
+  }, [shown, liveShown]);
 
   const open = (target: NavigationTarget) => {
     getAgentBoardSources().navigate?.(target);
