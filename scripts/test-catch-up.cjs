@@ -333,6 +333,11 @@ test("a running agent's line is its own words, never the user's prompt", ({ mod 
   const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
   const [live] = mod.catchUpLiveLines([{ key: "pane:p", workspaceId: "ws-1", name: "Claude Code", state: "working", text: null, fromNote: false, task: prompt, tabTitle: "Login", since: 1, target }]);
   assert.equal(live.text, "Login");
+  assert.equal(
+    text({ text: "An older turn's answer", fromNote: false, task: prompt, tabTitle: "Login", target }),
+    "Login",
+    "a terminal agent's message is its last turn's, not what it does now",
+  );
 });
 
 test("Got it clears Finished shown and keeps questions as seen", ({ mod }) => {

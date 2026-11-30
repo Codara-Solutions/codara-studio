@@ -569,13 +569,16 @@ export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
 /**
  * What a working agent is doing, in its own words: its note, else its newest
  * message of its own, else its tab's title. Never the user's prompt, which
- * says what he asked, not what the agent does.
+ * says what he asked, not what the agent does. A terminal agent's message is
+ * its last finished turn's (its hooks carry nothing mid-turn), so it is not
+ * what it does now.
  */
-export function catchUpRunningText(line: Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle">): string {
+export function catchUpRunningText(line: Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle" | "target">): string {
   if (line.fromNote && line.text) return line.text;
   // A task that is not the tab's title is the user's last prompt.
   const prompt = line.task && line.task !== line.tabTitle ? questionKey(line.task) : null;
-  for (const candidate of [line.fromNote ? null : line.text, line.tabTitle]) {
+  const own = line.fromNote || line.target?.type === "terminal" ? null : line.text;
+  for (const candidate of [own, line.tabTitle]) {
     if (candidate && candidate.trim() && questionKey(candidate) !== prompt) return candidate;
   }
   return "Working";

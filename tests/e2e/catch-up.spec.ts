@@ -6,9 +6,9 @@ import { join } from "node:path";
 
 // The Catch-up panel under the Explorer's file tree, against a throwaway
 // Codara home holding invented reports: absent once switched off; on, its
-// three groups, the unseen count, a question asked three times, Got it, the
-// state after a restart, newer items waiting while the pointer is on it, and
-// a row opening its agent's pane.
+// three groups, the count of open asks, a question asked three times, Got
+// it, the state after a restart, newer items waiting while the pointer is on
+// it, and a row's Go to session opening its agent's pane.
 //
 // CATCH_UP_SHOTS=<dir> saves the screenshots the pull request shows.
 
@@ -152,7 +152,8 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     await expect(panel.getByRole("region", { name: "Needs you" })).toBeVisible();
     await expect(panel.getByRole("region", { name: "Finished" })).toBeVisible();
     await expect(panel.getByRole("region", { name: "Running" })).toBeVisible();
-    await expect(panel.getByLabel("3 unseen questions")).toBeVisible();
+    await expect(panel.getByLabel("3 open asks")).toBeVisible();
+    await expect(panel.getByTestId("catch-up-count")).not.toHaveClass(/is-seen/);
     await expect(panel.getByText(/Checkout flow · asked 3 times since 2h/)).toBeVisible();
     await expect(panel.getByText("End-to-end checkout suite on CI")).toBeVisible();
     // Under the file tree, in the same column.
@@ -165,7 +166,8 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
 
     await panel.getByRole("button", { name: "Got it" }).click();
     await expect(panel.getByRole("region", { name: "Finished" })).toHaveCount(0);
-    await expect(panel.getByLabel(/unseen question/)).toHaveCount(0);
+    // Seen asks are still open: the count stays, greyed.
+    await expect(panel.getByTestId("catch-up-count")).toHaveClass(/is-seen/);
     await expect(panel.getByText(/Can I remove the old payment form\?/)).toBeVisible();
     await expect(panel.getByText(/· seen$/).first()).toBeVisible();
     await page.mouse.move(5, 5);
@@ -177,7 +179,7 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     const again = page.locator('[data-testid="catch-up-panel"]');
     await expect(again.getByText(/Can I remove the old payment form\?/)).toBeVisible();
     await expect(again.getByRole("region", { name: "Finished" })).toHaveCount(0);
-    await expect(again.getByLabel(/unseen question/)).toHaveCount(0);
+    await expect(again.getByTestId("catch-up-count")).toHaveClass(/is-seen/);
 
     // A turn ends while the pointer is on the panel: the list holds.
     const paneId = await page.locator(".codara-terminal-session[data-pane-id]").first().getAttribute("data-pane-id");
@@ -210,9 +212,11 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
         ipcMain.handle("agentBoard:activity", async () => [activity]);
         for (const win of BrowserWindow.getAllWindows()) win.webContents.send("agent-board:changed");
       }, working);
-      await expect(again.getByRole("region", { name: "Running" }).getByText("Add coupon codes to the checkout")).toBeVisible({ timeout: 3_000 });
+      await expect(again.getByRole("region", { name: "Running" }).getByText("Coupons", { exact: true })).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 20_000 });
     await expect(again.getByText(/working for 12m/)).toBeVisible();
+    // Not the prompt it was sent, nor the answer to an older turn.
+    await expect(again.getByText("Add coupon codes to the checkout")).toHaveCount(0);
     await expect(again.getByText("An older turn's answer")).toHaveCount(0);
     await page.mouse.move(5, 5);
     await shot(page, "catch-up-running.png");
@@ -249,10 +253,13 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     await expect(again.getByText("Index brand names as well?")).toBeVisible();
     await expect(again.getByRole("button", { name: /newer · show/ })).toHaveCount(0);
 
-    // Another tab in front; a row brings the agent's pane back.
+    // Another tab in front; a row opens in place, and its Go to session
+    // brings the agent's pane back.
     await page.getByText("README.md", { exact: true }).dblclick();
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "false");
     await again.getByText("Ship the coupon change behind a flag?").click();
+    await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "false");
+    await again.getByRole("button", { name: "Go to session" }).click();
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "true");
 
     // With the setting on, a finished agent whose last report still asks
