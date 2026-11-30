@@ -1,0 +1,238 @@
+// Keep sessions the agent removed: with the setting off a session whose
+// transcript is deleted leaves the index, as it always did; with it on the
+// session stays as a kept copy that search finds and the transcript view
+// reads. Kept copies survive Rebuild and a schema change, an unreadable folder
+// still drops nothing, a transcript that comes back replaces its copy, and
+// Forget leaves no trace of the text in the file.
+//
+//   node scripts/test-session-search-kept.cjs
+//
+// Every transcript is an invented fixture in a temp folder.
+
+"use strict";
+
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+
+let passed = 0;
+async function check(name, fn) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    console.error(`FAIL ${name}`);
+    throw err;
+  }
+}
+
+async function load(work) {
+  const outfile = path.join(work, "session-search-kept-test.cjs");
+  await esbuild.build({
+    stdin: {
+      contents: [
+        'export * from "./src/main/session-search/session-index";',
+        'export * from "./src/shared/session-search";',
+      ].join("\n"),
+      resolveDir: ROOT,
+      loader: "ts",
+    },
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    outfile,
+    logLevel: "silent",
+    tsconfig: path.join(ROOT, "tsconfig.node.json"),
+  });
+  return require(outfile);
+}
+
+const at = (minute) => new Date(Date.UTC(2026, 0, 1, 10, minute)).toISOString();
+const noPause = { checkpoint: async () => undefined };
+const claude = new Set(["claude"]);
+
+function writeSession(root, folder, id, user, reply) {
+  const cwd = `/work/${folder}`;
+  const file = path.join(root, `-work-${folder}`, `${id}.jsonl`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lines = [
+    { type: "user", cwd, timestamp: at(1), message: { role: "user", content: user } },
+    { type: "assistant", timestamp: at(2), message: { role: "assistant", model: "claude-test", content: [{ type: "text", text: reply }] } },
+  ];
+  fs.writeFileSync(file, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
+  return file;
+}
+
+async function main() {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "codara-session-kept-test-"));
+  try {
+    const m = await load(work);
+    let n = 0;
+    // A fresh home with two sessions, indexed once with the setting off.
+    const setup = async () => {
+      n += 1;
+      const root = path.join(work, `home-${n}`, "projects");
+      const ids = { otter: crypto.randomUUID(), lynx: crypto.randomUUID() };
+      const files = {
+        otter: writeSession(root, "otter", ids.otter, "Where did the otterfjord notes go?", "They are in the otterfjord appendix."),
+        lynx: writeSession(root, "lynx", ids.lynx, "Rename the lynxwing module", "Renamed lynxwing to lynx-core."),
+      };
+      const dbPath = path.join(work, `index-${n}`, "sessions.sqlite");
+      const index = await m.SessionIndex.open(dbPath, "linux");
+      const roots = [{ agent: "claude", dir: root }];
+      await index.sync(roots, claude, noPause);
+      const sync = (idx, keepRemoved, agents = claude) => idx.sync(roots, agents, noPause, undefined, { keepRemoved });
+      return { root, ids, files, dbPath, index, roots, sync };
+    };
+    const search = (index, query) =>
+      index.search({ query, agents: ["claude"], scopeKeys: null, limit: 20, offset: 0, now: Date.now(), snippetTokens: 10 }).hits;
+
+    await check("Setting off (the default): a transcript deleted between two passes leaves the index", async () => {
+      assert.equal(m.normalizeSessionSearchPreferences({}).keepRemoved, false);
+      const { index, files, sync } = await setup();
+      assert.equal(search(index, "otterfjord").length, 1);
+      fs.rmSync(files.otter);
+      const pass = await sync(index, false);
+      assert.equal(pass.removedFiles, 1);
+      assert.deepEqual(search(index, "otterfjord"), []);
+      assert.equal(index.stats().keptSessions, 0);
+      index.close();
+    });
+
+    await check("Setting on: a session already indexed whose file is gone is kept, found, marked and readable", async () => {
+      const { index, ids, files, sync } = await setup();
+      // Deleted while the setting was off and no pass had run yet.
+      fs.rmSync(files.otter);
+      await sync(index, true);
+      const [hit] = search(index, "otterfjord");
+      assert.equal(hit?.sessionId, ids.otter, "search finds the kept text");
+      assert.equal(hit.kept, true);
+      assert.equal(search(index, "lynxwing")[0].kept, false, "a session with its file is not a kept copy");
+      assert.equal(index.transcript(`claude:${ids.otter}`, 10).messages[1].text, "They are in the otterfjord appendix.");
+      assert.equal(index.session(`claude:${ids.otter}`).transcriptPath, null, "nothing to reveal");
+      const stats = index.stats();
+      assert.equal(stats.keptSessions, 1);
+      assert.ok(stats.keptBytes > 40 && stats.keptBytes < 400, `kept bytes ${stats.keptBytes}`);
+      // Another pass keeps it as it is.
+      await sync(index, true);
+      await sync(index, false);
+      assert.equal(search(index, "otterfjord")[0].kept, true, "turning the setting off forgets nothing by itself");
+      index.close();
+    });
+
+    await check("An unreadable folder drops nothing and keeps nothing; an agent taken out of search still leaves", async () => {
+      const { root, index, sync } = await setup();
+      fs.renameSync(root, `${root}-away`);
+      await sync(index, true);
+      assert.equal(search(index, "otterfjord")[0].kept, false, "a missing folder is not a deleted transcript");
+      fs.renameSync(`${root}-away`, root);
+      await sync(index, true, new Set(["codex"]));
+      assert.deepEqual(search(index, "otterfjord"), [], "left-out agents' sessions leave even with the setting on");
+      assert.equal(index.stats().keptSessions, 0);
+      index.close();
+    });
+
+    await check("A transcript that comes back replaces its kept copy, with no message twice", async () => {
+      const { index, ids, files, sync } = await setup();
+      const saved = fs.readFileSync(files.otter);
+      fs.rmSync(files.otter);
+      await sync(index, true);
+      fs.writeFileSync(files.otter, saved);
+      await sync(index, true);
+      const [hit] = search(index, "otterfjord");
+      assert.equal(hit.kept, false);
+      assert.equal(hit.messageCount, 2);
+      assert.equal(index.transcript(`claude:${ids.otter}`, 10).total, 2);
+      index.close();
+    });
+
+    await check("Rebuild carries kept copies into the new file, owner-only, and reads the rest again", async () => {
+      const { index, ids, files, dbPath, sync } = await setup();
+      fs.rmSync(files.otter);
+      await sync(index, true);
+      index.close();
+      const carried = await m.SessionIndex.replaceKeepingKept(dbPath, "linux");
+      assert.equal(carried, 1);
+      const rebuilt = await m.SessionIndex.open(dbPath, "linux");
+      assert.deepEqual(search(rebuilt, "lynxwing"), [], "live sessions are read again, not copied");
+      assert.equal(search(rebuilt, "otterfjord")[0].kept, true);
+      assert.equal(rebuilt.transcript(`claude:${ids.otter}`, 10).total, 2);
+      await sync(rebuilt, true);
+      assert.equal(search(rebuilt, "lynxwing").length, 1);
+      assert.equal(search(rebuilt, "otterfjord")[0].kept, true);
+      if (process.platform !== "win32") {
+        assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
+        assert.equal(fs.statSync(path.dirname(dbPath)).mode & 0o777, 0o700);
+      }
+      assert.equal(fs.existsSync(`${dbPath}.next`), false);
+      rebuilt.close();
+    });
+
+    await check("A schema change keeps kept copies; schema 2 gains its column in place and keeps everything", async () => {
+      const { index, files, dbPath, sync } = await setup();
+      fs.rmSync(files.otter);
+      await sync(index, true);
+      index.close();
+      const { DatabaseSync } = require("node:sqlite");
+      let db = new DatabaseSync(dbPath);
+      db.exec("UPDATE meta SET value = '99' WHERE key = 'schema'");
+      db.close();
+      const replaced = await m.SessionIndex.open(dbPath, "linux");
+      assert.equal(search(replaced, "otterfjord")[0].kept, true);
+      assert.deepEqual(search(replaced, "lynxwing"), []);
+      await sync(replaced, false);
+      replaced.close();
+
+      db = new DatabaseSync(dbPath);
+      db.exec("UPDATE sessions SET kept_at = NULL; ALTER TABLE sessions DROP COLUMN kept_at; UPDATE meta SET value = '2' WHERE key = 'schema'");
+      db.close();
+      const migrated = await m.SessionIndex.open(dbPath, "linux");
+      assert.equal(search(migrated, "lynxwing").length, 1, "nothing is read again");
+      assert.equal(search(migrated, "otterfjord").length, 1);
+      migrated.close();
+      db = new DatabaseSync(dbPath);
+      assert.equal(db.prepare("SELECT value FROM meta WHERE key = 'schema'").get().value, "3");
+      db.close();
+    });
+
+    await check("Forget removes a kept copy for good, leaves live sessions alone, and Forget all empties the rest", async () => {
+      const { index, ids, files, dbPath, sync } = await setup();
+      fs.rmSync(files.otter);
+      fs.rmSync(files.lynx);
+      await sync(index, true);
+      assert.equal(index.stats().keptSessions, 2);
+      assert.equal(index.forget(`claude:${ids.otter}`), true);
+      assert.equal(index.forget(`claude:${ids.otter}`), false);
+      assert.deepEqual(search(index, "otterfjord"), []);
+      assert.equal(index.transcript(`claude:${ids.otter}`, 10), null);
+      const onDisk = Buffer.concat(["", "-wal"].map((suffix) => (fs.existsSync(dbPath + suffix) ? fs.readFileSync(dbPath + suffix) : Buffer.alloc(0))));
+      assert.equal(onDisk.includes(Buffer.from("otterfjord")), false, "the word is nowhere in the file or its WAL");
+      assert.equal(onDisk.includes(Buffer.from("lynxwing")), true, "the other kept copy is still there");
+      assert.equal(index.forgetKept(), 1);
+      assert.equal(index.stats().keptSessions, 0);
+      assert.deepEqual(search(index, "lynxwing"), []);
+      index.close();
+
+      const live = await setup();
+      assert.equal(live.index.forget(`claude:${live.ids.otter}`), false, "Forget never touches a session that has its file");
+      assert.equal(search(live.index, "otterfjord").length, 1);
+      live.index.close();
+    });
+
+    console.log(`\n${passed} kept-session checks passed`);
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

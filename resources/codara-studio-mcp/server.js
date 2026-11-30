@@ -521,7 +521,7 @@ const SESSION_RELAY_TOOL_TO_RPC = {
 const SESSION_SEARCH_TOOL = {
   name: "codara_session_search",
   description:
-    "Search what was said in past agent sessions on this computer (this project's unless the user allowed all). Returns titles, excerpts and session ids.",
+    "Search what was said in past agent sessions on this computer (this project's unless the user allowed all). Returns titles, excerpts and session ids; `kept` marks a copy whose file the agent removed (not resumable).",
   inputSchema: {
     type: "object",
     properties: {

@@ -13,8 +13,12 @@
 //   and no transaction stays open across a pause, so searches answer while
 //   a pass runs.
 //
-// The index is a cache: a schema change or a damaged file rebuilds it from
-// the transcripts.
+// The index is a cache of the transcripts, with one exception: with "Keep
+// sessions the agent removed" on, a session whose transcript the agent
+// deleted stays as a kept copy (kept_at set, no file rows, its messages on
+// file_row 0). Nothing on disk can rebuild those, so a schema change and
+// Rebuild carry them into the new file, and only Forget or deleting the
+// index removes them.
 
 import { createRequire } from "node:module";
 import { promises as fs } from "node:fs";
@@ -50,7 +54,9 @@ import {
   type TranscriptState,
 } from "./transcript-parsers";
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
+/** Schema 2 lacks only sessions.kept_at, which is added in place. */
+const SCHEMA_ADDS_KEPT = "2";
 
 /** One FTS row holds at most this much of a message; longer ones are split. */
 const CHUNK_CHARS = 8_000;
@@ -138,8 +144,16 @@ export interface IndexStats {
   messages: number;
   byAgent: Partial<Record<SessionSearchAgent, { sessions: number; messages: number }>>;
   bytes: number;
+  keptSessions: number;
+  /** The size of the kept copies' text. */
+  keptBytes: number;
   lastSyncAt: number | null;
   built: boolean;
+}
+
+export interface SyncOptions {
+  /** A session whose last file is gone becomes a kept copy instead of leaving. */
+  keepRemoved?: boolean;
 }
 
 export interface IndexSearchInput {
@@ -233,20 +247,90 @@ export class SessionIndex {
     this.db = db;
   }
 
-  /** Opens (or creates) the index. A file from another schema is replaced. */
+  /**
+   * Opens (or creates) the index. Schema 2 gains its one new column in place;
+   * a file from any other schema is replaced by a new one holding its kept
+   * copies.
+   */
   static async open(dbPath: string, platform: string = process.platform): Promise<SessionIndex> {
     await fs.mkdir(dirname(dbPath), { recursive: true, mode: 0o700 });
     const { DatabaseSync } = loadSqlite();
     let db = new DatabaseSync(dbPath);
-    if (!SessionIndex.schemaMatches(db)) {
+    const schema = SessionIndex.schemaOf(db);
+    if (schema === SCHEMA_ADDS_KEPT) {
+      db.exec("ALTER TABLE sessions ADD COLUMN kept_at INTEGER");
+      db.prepare("UPDATE meta SET value = ? WHERE key = 'schema'").run(String(SCHEMA_VERSION));
+    } else if (schema !== String(SCHEMA_VERSION)) {
       db.close();
-      await SessionIndex.removeFiles(dbPath);
+      await SessionIndex.replaceKeepingKept(dbPath, platform);
       db = new DatabaseSync(dbPath);
     }
     const index = new SessionIndex(dbPath, platform, db);
     index.configure();
     await index.restrictPermissions();
     return index;
+  }
+
+  /**
+   * Swaps the file for an empty index holding only the old one's kept
+   * copies: Rebuild, and a schema this version cannot read. Built beside it
+   * and renamed over it, so a crash leaves one file or the other.
+   */
+  static async replaceKeepingKept(dbPath: string, platform: string = process.platform): Promise<number> {
+    await fs.mkdir(dirname(dbPath), { recursive: true, mode: 0o700 });
+    const next = `${dbPath}.next`;
+    await SessionIndex.removeFiles(next);
+    const { DatabaseSync } = loadSqlite();
+    const fresh = new SessionIndex(next, platform, new DatabaseSync(next));
+    let carried = 0;
+    try {
+      fresh.configure();
+      if (await fs.stat(dbPath).then(() => true, () => false)) {
+        try {
+          carried = fresh.carryKept(dbPath);
+        } catch {
+          // A file SQLite cannot read has nothing that could be carried.
+        }
+      }
+      fresh.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    } finally {
+      fresh.db.close();
+    }
+    await SessionIndex.removeFiles(dbPath);
+    await fs.rename(next, dbPath);
+    await SessionIndex.removeFiles(next);
+    return carried;
+  }
+
+  /** Copies the kept sessions of the index at `oldPath`, whatever columns both schemas share. */
+  private carryKept(oldPath: string): number {
+    this.db.prepare("ATTACH DATABASE ? AS old").run(oldPath);
+    try {
+      const columns = (schema: string) =>
+        this.db.prepare(`PRAGMA ${schema}.table_info(sessions)`).all().map((row) => String(row.name));
+      const old = new Set(columns("old"));
+      if (!old.has("kept_at")) return 0;
+      const shared = columns("main").filter((name) => old.has(name)).join(", ");
+      this.begin();
+      try {
+        this.db.exec(`INSERT INTO main.sessions (${shared}) SELECT ${shared} FROM old.sessions WHERE kept_at IS NOT NULL`);
+        this.db.exec(`
+          INSERT INTO main.messages (id, session_row, file_row, role, part, ts)
+          SELECT m.id, m.session_row, 0, m.role, m.part, m.ts FROM old.messages m JOIN main.sessions s ON s.id = m.session_row
+        `);
+        this.db.exec(`
+          INSERT INTO main.messages_fts (rowid, text)
+          SELECT m.id, (SELECT f.text FROM old.messages_fts f WHERE f.rowid = m.id) FROM main.messages m
+        `);
+        this.commit();
+      } catch (err) {
+        this.rollback();
+        throw err;
+      }
+      return num(this.db.prepare("SELECT COUNT(*) AS n FROM main.sessions").get()?.n);
+    } finally {
+      this.db.exec("DETACH DATABASE old");
+    }
   }
 
   /** The database file and its WAL companions. */
@@ -256,18 +340,18 @@ export class SessionIndex {
     );
   }
 
-  private static schemaMatches(db: SqlDatabase): boolean {
+  /** The file's schema version; a brand new file counts as current, anything unreadable as null. */
+  private static schemaOf(db: SqlDatabase): string | null {
     try {
       const table = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'").get();
       if (!table) {
         // A brand new file is fine; anything else without our meta is not ours.
         const any = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master").get();
-        return num(any?.n) === 0;
+        return num(any?.n) === 0 ? String(SCHEMA_VERSION) : null;
       }
-      const row = db.prepare("SELECT value FROM meta WHERE key='schema'").get();
-      return row?.value === String(SCHEMA_VERSION);
+      return strOrNull(db.prepare("SELECT value FROM meta WHERE key='schema'").get()?.value);
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -301,6 +385,7 @@ export class SessionIndex {
         last_at INTEGER,
         transcript TEXT,
         workspace_id TEXT,
+        kept_at INTEGER,
         UNIQUE (agent, session_id)
       );
       CREATE INDEX IF NOT EXISTS sessions_by_last ON sessions (last_at);
@@ -338,6 +423,7 @@ export class SessionIndex {
 
   private async restrictPermissions(): Promise<void> {
     if (this.platform === "win32") return;
+    await fs.chmod(dirname(this.dbPath), 0o700).catch(() => undefined);
     for (const suffix of ["", "-wal", "-shm"]) {
       await fs.chmod(`${this.dbPath}${suffix}`, 0o600).catch(() => undefined);
     }
@@ -499,13 +585,15 @@ export class SessionIndex {
    * Brings the index up to date with the transcripts under `roots`. Files of
    * agents left out of `agents` are dropped from the index; files that are
    * gone are dropped only when their folder could be read this time, so an
-   * unmounted or unreadable folder never empties the index.
+   * unmounted or unreadable folder never empties the index. With
+   * `keepRemoved`, a session whose files are all gone stays as a kept copy.
    */
   async sync(
     roots: readonly SessionSourceRoot[],
     agents: ReadonlySet<SessionSearchAgent>,
     pacer: IndexPacer,
     onProgress: (progress: SyncProgress) => void = () => undefined,
+    options: SyncOptions = {},
   ): Promise<SyncSummary> {
     const found: DiscoveredFile[] = [];
     const readRoots: string[] = [];
@@ -553,7 +641,7 @@ export class SessionIndex {
         done += 1;
         onProgress({ filesTotal: found.length, filesDone: done });
       }
-      summary.removedFiles = await this.removeVanished(found, readRoots, agents, pacer);
+      summary.removedFiles = await this.removeVanished(found, readRoots, agents, pacer, options.keepRemoved === true);
       this.setMeta("lastSyncAt", String(Date.now()));
       this.setMeta("built", "1");
       this.commit();
@@ -596,7 +684,15 @@ export class SessionIndex {
 
   private sessionRow(agent: SessionSearchAgent, sessionId: string): number {
     this.stmt("INSERT OR IGNORE INTO sessions (agent, session_id) VALUES (?, ?)").run(agent, sessionId);
-    return num(this.stmt("SELECT id FROM sessions WHERE agent = ? AND session_id = ?").get(agent, sessionId)?.id);
+    const row = this.stmt("SELECT id, kept_at FROM sessions WHERE agent = ? AND session_id = ?").get(agent, sessionId);
+    const id = num(row?.id);
+    if (numOrNull(row?.kept_at) !== null) {
+      // Its transcript is back: what the file says replaces the kept copy.
+      this.stmt("DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE session_row = ? AND part >= 0)").run(id);
+      this.stmt("DELETE FROM messages WHERE session_row = ? AND part >= 0").run(id);
+      this.stmt("UPDATE sessions SET kept_at = NULL WHERE id = ?").run(id);
+    }
+    return id;
   }
 
   private deleteFileMessages(fileRow: number): void {
@@ -888,25 +984,84 @@ export class SessionIndex {
     readRoots: readonly string[],
     agents: ReadonlySet<SessionSearchAgent>,
     pacer: IndexPacer,
+    keepRemoved: boolean,
   ): Promise<number> {
     const present = new Set(found.map((file) => file.path));
     const rows = this.stmt("SELECT id, path, agent, session_row FROM files").all();
-    let removed = 0;
+    // Per session, so a session in several files is kept whole or not at all.
+    const bySession = new Map<number, { files: number[]; vanished: boolean }>();
     for (const row of rows) {
       const path = String(row.path);
       if (present.has(path)) continue;
       const agent = row.agent as SessionSearchAgent;
       const underReadRoot = readRoots.some((root) => path.startsWith(root.endsWith(sep) ? root : root + sep));
       if (agents.has(agent) && !underReadRoot) continue;
+      const entry = bySession.get(num(row.session_row)) ?? { files: [], vanished: agents.has(agent) };
+      entry.files.push(num(row.id));
+      bySession.set(num(row.session_row), entry);
+    }
+    let removed = 0;
+    for (const [sessionRow, { files, vanished }] of bySession) {
       this.begin();
-      this.deleteFileMessages(num(row.id));
-      this.stmt("DELETE FROM files WHERE id = ?").run(num(row.id));
-      this.dropSessionIfEmpty(num(row.session_row));
+      const facts = this.stmt(
+        "SELECT message_count, (SELECT COUNT(*) FROM files WHERE session_row = sessions.id) AS files FROM sessions WHERE id = ?",
+      ).get(sessionRow);
+      // An agent taken out of search is not a removed transcript: its sessions leave.
+      const keep = keepRemoved && vanished && num(facts?.files) === files.length && num(facts?.message_count) > 0;
+      for (const fileRow of files) {
+        if (keep) this.stmt("UPDATE messages SET file_row = 0 WHERE file_row = ?").run(fileRow);
+        else this.deleteFileMessages(fileRow);
+        this.stmt("DELETE FROM files WHERE id = ?").run(fileRow);
+      }
+      if (keep) {
+        this.stmt("UPDATE sessions SET kept_at = COALESCE(kept_at, ?), transcript = NULL WHERE id = ?").run(Date.now(), sessionRow);
+      } else {
+        this.dropSessionIfEmpty(sessionRow);
+      }
       this.commit();
-      removed += 1;
-      if (removed % 50 === 0) await pacer.checkpoint();
+      removed += files.length;
+      await pacer.checkpoint();
     }
     return removed;
+  }
+
+  /** Removes one kept copy for good; a session that still has its transcript is left alone. */
+  forget(key: string): boolean {
+    const parsed = parseSessionKey(key);
+    if (!parsed) return false;
+    return this.eraseKept("agent = ? AND session_id = ?", [parsed.agent, parsed.sessionId]) > 0;
+  }
+
+  /** Removes every kept copy for good. */
+  forgetKept(): number {
+    return this.eraseKept("1", []);
+  }
+
+  private eraseKept(where: string, params: SqlValue[]): number {
+    const rows = this.db.prepare(`SELECT id FROM sessions WHERE kept_at IS NOT NULL AND ${where}`).all(...params);
+    if (rows.length === 0) return 0;
+    // A deleted row leaves its bytes in free space, and FTS5 keeps a deleted
+    // row's words in old segments until they merge. Merged segments, a
+    // rewritten file and an emptied WAL: nothing of the text stays readable.
+    // The caller stops any pass first, so no transaction is open here.
+    if (this.inTransaction) throw new Error("A pass is still writing the index.");
+    this.begin();
+    try {
+      for (const row of rows) {
+        const id = num(row.id);
+        this.stmt("DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE session_row = ?)").run(id);
+        this.stmt("DELETE FROM messages WHERE session_row = ?").run(id);
+        this.stmt("DELETE FROM sessions WHERE id = ?").run(id);
+      }
+      this.db.exec("INSERT INTO messages_fts (messages_fts) VALUES ('optimize')");
+      this.commit();
+    } catch (err) {
+      this.rollback();
+      throw err;
+    }
+    this.db.exec("VACUUM");
+    this.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    return rows.length;
   }
 
   // ── Reading ─────────────────────────────────────────────────────────────
@@ -922,11 +1077,18 @@ export class SessionIndex {
     ).all()) {
       byAgent[row.agent as SessionSearchAgent] = { sessions: num(row.n), messages: num(row.m) };
     }
+    const kept = this.stmt(`
+      SELECT COUNT(DISTINCT s.id) AS n, COALESCE(SUM(LENGTH(CAST(f.text AS BLOB))), 0) AS b
+      FROM sessions s JOIN messages m ON m.session_row = s.id JOIN messages_fts f ON f.rowid = m.id
+      WHERE s.kept_at IS NOT NULL AND s.message_count > 0 AND m.part >= 0
+    `).get();
     return {
       sessions: num(sessions?.n),
       messages: num(sessions?.m),
       byAgent,
       bytes: num(pages?.page_count) * num(pageSize?.page_size),
+      keptSessions: num(kept?.n),
+      keptBytes: num(kept?.b),
       lastSyncAt: lastSync ? Number(lastSync) : null,
       built: this.meta("built") === "1",
     };
@@ -1080,6 +1242,7 @@ export class SessionIndex {
       startedAt: numOrNull(row.started_at),
       lastAt: numOrNull(row.last_at),
       workspaceId: strOrNull(row.workspace_id),
+      kept: numOrNull(row.kept_at) !== null,
     };
   }
 

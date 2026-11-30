@@ -26,6 +26,10 @@ export const sessionSearchApi = {
     ipcRenderer.invoke("sessionSearch:set-label", key, patch),
   reveal: (key: string): Promise<boolean> => ipcRenderer.invoke("sessionSearch:reveal", key),
   rebuild: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:rebuild"),
+  /** Removes one kept copy's text for good. */
+  forget: (key: string): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:forget", key),
+  /** Removes every kept copy, search on or off. */
+  forgetKept: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:forget-kept"),
   deleteIndex: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:delete"),
   dismissIntro: (): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:dismiss-intro"),
   onStatus: subscribe<SessionSearchStatus>("sessionSearch:status"),

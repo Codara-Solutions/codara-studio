@@ -59,6 +59,12 @@ export interface SessionSearchPreferences {
    * workspace's project, or every indexed session.
    */
   agentToolScope: "project" | "all";
+  /**
+   * A session whose transcript the agent deleted stays in the index as a
+   * kept copy, searchable and readable but not resumable. Off by default: the
+   * index then holds nothing the agent no longer has.
+   */
+  keepRemoved: boolean;
 }
 
 export const DEFAULT_SESSION_SEARCH_PREFERENCES: SessionSearchPreferences = {
@@ -67,6 +73,7 @@ export const DEFAULT_SESSION_SEARCH_PREFERENCES: SessionSearchPreferences = {
   knownAgents: [...SESSION_SEARCH_AGENTS],
   introSeen: false,
   agentToolScope: "project",
+  keepRemoved: false,
 };
 
 export function normalizeSessionSearchPreferences(raw: unknown): SessionSearchPreferences {
@@ -81,6 +88,7 @@ export function normalizeSessionSearchPreferences(raw: unknown): SessionSearchPr
     knownAgents: [...SESSION_SEARCH_AGENTS],
     introSeen: src.introSeen === true,
     agentToolScope: src.agentToolScope === "all" ? "all" : "project",
+    keepRemoved: src.keepRemoved === true,
   };
 }
 
@@ -137,6 +145,8 @@ export interface SessionSearchHit {
   lastAt: number | null;
   /** Cora chats: the workspace the run belongs to. */
   workspaceId: string | null;
+  /** A kept copy: the agent removed its transcript, so it can be read but not resumed. */
+  kept: boolean;
 }
 
 export interface SessionSearchResult {
@@ -161,6 +171,9 @@ export interface SessionSearchStatus {
   sessions: number;
   messages: number;
   indexBytes: number;
+  /** Sessions the agent removed that the index keeps, and the size of their text. */
+  keptSessions: number;
+  keptBytes: number;
   lastSyncAt: number | null;
   error: string | null;
   /** The one-time intro dialog may open now. */
@@ -177,6 +190,8 @@ export const EMPTY_SESSION_SEARCH_STATUS: SessionSearchStatus = {
   sessions: 0,
   messages: 0,
   indexBytes: 0,
+  keptSessions: 0,
+  keptBytes: 0,
   lastSyncAt: null,
   error: null,
   introPending: false,

@@ -432,6 +432,8 @@ function applyStats(stats: IndexStats): void {
     messages: stats.messages,
     firstBuild: !stats.built,
     lastSyncAt: stats.lastSyncAt,
+    keptSessions: stats.keptSessions,
+    keptBytes: stats.keptBytes,
   });
   void measureIndexBytes();
 }
@@ -525,7 +527,9 @@ function runPass(pace: IndexPace): Promise<void> {
     try {
       await ensureOpen();
       const roots = await resolveSessionRoots();
-      await call({ type: "sync", roots, agents: prefs.agents, pace: current.pace });
+      // Read when the pass starts: a session turned into a kept copy is never
+      // decided on by a setting that changed under it.
+      await call({ type: "sync", roots, agents: prefs.agents, pace: current.pace, keepRemoved: preferences().keepRemoved });
       lastPassAt = Date.now();
       applyStats(await call<IndexStats>({ type: "stats" }));
       setStatus({ phase: "idle", pausedReason: null });
@@ -643,7 +647,8 @@ export async function stopSessionSearch(): Promise<void> {
  */
 export function sessionSearchStatus(load = false): SessionSearchStatus {
   const prefs = preferences();
-  if (load && prefs.enabled && !statsLoaded && started) {
+  // Off too: kept copies stay until forgotten, and Settings counts them.
+  if (load && !statsLoaded && started) {
     statsLoaded = true;
     void indexFileExists().then((exists) => (exists ? ensureOpen().catch(() => undefined) : undefined));
   }
@@ -781,12 +786,42 @@ export async function revealSessionTranscript(key: unknown): Promise<boolean> {
 export async function rebuildSessionIndex(): Promise<SessionSearchStatus> {
   if (!preferences().enabled) return sessionSearchStatus();
   await stopPass();
-  if (opened) await call({ type: "remove" }).catch(() => undefined);
   opened = null;
-  await removeIndexFiles();
+  // Everything but the kept copies, which no transcript can give back.
+  try {
+    const stats = await call<IndexStats>({ type: "rebuild", dbPath: sessionIndexPath(), platform: process.platform });
+    setStatus({ error: null, firstBuild: true });
+    applyStats(stats);
+  } catch (err) {
+    setStatus({ phase: "error", error: messageOf(err) });
+    return sessionSearchStatus();
+  }
   lastPassAt = 0;
-  setStatus({ sessions: 0, messages: 0, indexBytes: 0, firstBuild: true, lastSyncAt: null, error: null });
   void runPass("interactive");
+  return sessionSearchStatus();
+}
+
+/** Removes one kept copy's text from the index for good. */
+export async function forgetKeptSession(key: unknown): Promise<SessionSearchStatus> {
+  if (!isSessionLabelKey(key)) throw new Error("Not a session.");
+  // The file is rewritten without the text, which a pass must not be writing to.
+  await stopPass();
+  await ensureOpen();
+  if (await call<boolean>({ type: "forget", key })) {
+    await sessionLabelStore().update(key, { name: null, pinned: false }).catch(() => undefined);
+    await sendLabels().catch(() => undefined);
+  }
+  applyStats(await call<IndexStats>({ type: "stats" }));
+  return sessionSearchStatus();
+}
+
+/** Removes every kept copy; works with search off, where they otherwise wait to be told. */
+export async function forgetKeptSessions(): Promise<SessionSearchStatus> {
+  if (!(await indexFileExists())) return sessionSearchStatus();
+  await stopPass();
+  await ensureOpen();
+  await call<number>({ type: "forget-kept" });
+  applyStats(await call<IndexStats>({ type: "stats" }));
   return sessionSearchStatus();
 }
 
@@ -829,6 +864,7 @@ export async function dismissSessionSearchIntro(): Promise<SessionSearchStatus> 
 // ── The agent tool ────────────────────────────────────────────────────────
 
 const AGENT_SNIPPET_CHARS = 240;
+const KEPT_COPY_NOTE = "Kept copy: the agent removed this session's file, so it cannot be resumed.";
 
 /**
  * codara_session_search: the calling workspace's project only, unless the
@@ -857,6 +893,7 @@ export const searchSessionsForAgent: AgentSessionSearch = async (input) => {
       cwd: hit.cwd,
       lastAt: hit.lastAt ? new Date(hit.lastAt).toISOString() : null,
       messageCount: hit.messageCount,
+      ...(hit.kept ? { kept: KEPT_COPY_NOTE } : {}),
     })),
   };
 };
@@ -876,6 +913,8 @@ export function registerSessionSearchIpc(handle: IpcHandle): void {
   handle("sessionSearch:set-label", (_event, key: unknown, patch: unknown) => setSessionLabel(key, patch));
   handle("sessionSearch:reveal", (_event, key: unknown) => revealSessionTranscript(key));
   handle("sessionSearch:rebuild", () => rebuildSessionIndex());
+  handle("sessionSearch:forget", (_event, key: unknown) => forgetKeptSession(key));
+  handle("sessionSearch:forget-kept", () => forgetKeptSessions());
   handle("sessionSearch:delete", () => deleteSessionIndex());
   handle("sessionSearch:dismiss-intro", () => dismissSessionSearchIntro());
 }

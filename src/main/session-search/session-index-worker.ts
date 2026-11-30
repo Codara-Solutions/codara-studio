@@ -24,13 +24,16 @@ export type IndexPace = "background" | "interactive";
 
 export type SessionIndexJob =
   | { id: number; type: "open"; dbPath: string; platform: string }
-  | { id: number; type: "sync"; roots: SessionSourceRoot[]; agents: SessionSearchAgent[]; pace: IndexPace }
+  | { id: number; type: "sync"; roots: SessionSourceRoot[]; agents: SessionSearchAgent[]; pace: IndexPace; keepRemoved: boolean }
   | { id: number; type: "search"; input: IndexSearchInput }
   | { id: number; type: "stats" }
   | { id: number; type: "session"; key: string }
   | { id: number; type: "transcript"; key: string; limit: number }
   | { id: number; type: "preview"; key: string; limit: number; clipChars: number }
   | { id: number; type: "labels"; labels: SessionLabels }
+  | { id: number; type: "forget"; key: string }
+  | { id: number; type: "forget-kept" }
+  | { id: number; type: "rebuild"; dbPath: string; platform: string }
   | { id: number; type: "remove" }
   | { id: number; type: "close" };
 
@@ -115,8 +118,12 @@ function startThread(): void {
         const current = requireIndex();
         if (pacer) throw new Error("A pass is already running.");
         pacer = new Pacer(job.pace);
-        running = current.sync(job.roots, new Set(job.agents), pacer, (progress) =>
-          post({ type: "progress", ...progress }),
+        running = current.sync(
+          job.roots,
+          new Set(job.agents),
+          pacer,
+          (progress) => post({ type: "progress", ...progress }),
+          { keepRemoved: job.keepRemoved },
         );
         try {
           return await running;
@@ -145,6 +152,21 @@ function startThread(): void {
         labels = job.labels;
         requireIndex().applyLabels(labels);
         return null;
+      case "forget":
+        return requireIndex().forget(job.key);
+      case "forget-kept":
+        return requireIndex().forgetKept();
+      case "rebuild": {
+        // Kept copies cannot be read again from disk, so they move to the new file.
+        if (pacer) pacer.aborted = true;
+        await running?.catch(() => undefined);
+        index?.close();
+        index = null;
+        await SessionIndex.replaceKeepingKept(job.dbPath, job.platform);
+        index = await SessionIndex.open(job.dbPath, job.platform);
+        index.applyLabels(labels);
+        return index.stats();
+      }
       case "remove": {
         // Let a running pass reach its next checkpoint and roll back first.
         if (pacer) pacer.aborted = true;
