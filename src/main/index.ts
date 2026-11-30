@@ -2207,7 +2207,7 @@ app.on("before-quit", (event) => {
       // Checked again: a reload in flight may have booted the window during cleanup.
       if (quitBackstopWanted && rendererCannotBoot()) {
         const watcher = armQuitBackstop({ pid: process.pid, logFile: mainLogPath(), why: "a broken instance handed over to a new launch; backstop" });
-        logMainSync("lifecycle", watcher ? `quit backstop armed (watcher pid ${watcher})` : "quit backstop unavailable on this platform");
+        logMainSync("lifecycle", watcher ? `quit backstop armed (watcher pid ${watcher})` : process.platform === "win32" ? "quit backstop unavailable on this platform" : "quit backstop failed to start");
       }
     } catch (err) {
       console.error("[main] quit cleanup failed:", err);

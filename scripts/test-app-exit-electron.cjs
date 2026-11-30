@@ -306,7 +306,7 @@ async function newLaunchReplacesBrokenInstance() {
   // Evidence, not assertions: how long the exit took, and whether the backstop
   // (app-exit.ts) had to end it.
   if (firstGone) {
-    const backstop = /quit backstop: pid \d+ still alive[^\n]*/.exec(mainLog(home));
+    const backstop = new RegExp(`quit backstop: pid ${first.child.pid} still alive[^\\n]*`).exec(mainLog(home));
     console.log(`  NOTE the broken instance exited ${Date.now() - firstQuitAt} ms after its quit cleanup was seen (${first.child.signalCode ?? `code ${first.child.exitCode}`})${backstop ? `; the backstop ended it: ${backstop[0]}${afterQuitLines(home, first.child.pid)}` : ""}`);
   }
   // macOS never finishes launching a process whose first lock request lost,

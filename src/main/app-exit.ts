@@ -299,11 +299,14 @@ export function shouldArmQuitBackstop(input: QuitBackstopInput): boolean {
 }
 
 // $1 pid, $2 main.log, $3 seconds, $4 why. A zombie has exited already (its
-// parent has not reaped it yet): nothing to kill and nothing to report.
+// parent has not reaped it yet): nothing to kill and nothing to report. A
+// different start time means the pid was reused by another process.
 export const QUIT_BACKSTOP_SCRIPT = `pid=$1; log=$2; limit=$3; why=$4; waited=0
+started=$(ps -o lstart= -p "$pid" 2>/dev/null)
 while kill -0 "$pid" 2>/dev/null; do
   state=$(ps -o stat= -p "$pid" 2>/dev/null | tr -d ' ')
   case "$state" in Z*) exit 0 ;; esac
+  [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$started" ] || exit 0
   if [ "$waited" -ge "$limit" ]; then
     printf '%s [lifecycle] quit backstop: pid %s still alive %s s after quit cleanup done (state %s): forcing exit (%s)\\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$pid" "$limit" "\${state:-unknown}" "$why" >> "$log"
     kill -9 "$pid" 2>/dev/null
