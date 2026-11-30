@@ -397,6 +397,68 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   assert.equal(mod.newerCatchUpLiveCount([live("Back at it")], step.shown), 1);
 });
 
+test("a Finished entry keeps a bounded number of lines; the headline is not repeated in the body", ({ mod }) => {
+  const many = ["**Changed**", ...Array.from({ length: 40 }, (_, i) => `- Result number ${i + 1}`), "", "**Verified**", "- One check"].join("\n");
+  const [row] = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(many), MIN).finished;
+  assert.equal(row.items.length, 24);
+  assert.match(row.items[23], /…$/, "the last kept line says more was left out");
+  assert.deepEqual(row.proof, ["One check"]);
+  const long = ["**Changed**", ...Array.from({ length: 10 }, (_, i) => `- ${String(i).repeat(1400)}`)].join("\n");
+  const [big] = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(long), MIN).finished;
+  assert.ok(big.items.join("").length <= 6000 + 10, "a few long lines stay inside the entry's budget");
+  const linked = mod.parseCatchUpReport("See [the setup docs](https://example.com/guides/setup) for the new flow. Then more.");
+  const [one] = mod.applyCatchUpReport(pane(mod), linked, MIN).finished;
+  assert.equal(one.text, "See the setup docs for the new flow.");
+  assert.equal(one.body, "Then more.", "a full stop inside the link is no cut");
+});
+
+test("links: balanced parentheses, a path with a # is no pull request, only web links", ({ body }) => {
+  const links = (line) => body.parseCatchUpInline(line).filter((part) => part.kind === "link").map((part) => part.href);
+  assert.deepEqual(links("Read https://en.wikipedia.org/wiki/Foo_(bar), then stop."), ["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+  assert.deepEqual(links("(see https://example.com/a)"), ["https://example.com/a"]);
+  assert.deepEqual(links("edit src/main/file#12 and example-org/garden#7"), ["https://github.com/example-org/garden/pull/7"]);
+  assert.deepEqual(links("[click](javascript:alert(1)) and [data](data:text/html,x)"), [], "only http and https are links");
+  assert.deepEqual(links("[guide](https://example.com/a_(b))"), ["https://example.com/a_(b)"]);
+});
+
+test("the state file: the oldest panes go before it passes its limit; a file it cannot read is set aside, not overwritten", ({ store: mod, temp }) => {
+  const now = { at: 10 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  const line = "x".repeat(1400);
+  const report = ["**Changed**", ...Array.from({ length: 4 }, (_, i) => `- ${i} ${line}`)].join("\n");
+  for (let p = 0; p < 30; p += 1) {
+    for (let r = 0; r < 20; r += 1) {
+      now.at += 1000;
+      fx.emit({ kind: "report", message: report.replace("- 0 ", `- pane ${p} report ${r} `), paneId: `pane-${p}`, sessionId: `s-${p}` });
+    }
+  }
+  const size = fs.statSync(fx.file).size;
+  assert.ok(size <= 3 * 1024 * 1024, `the file stays under 3 MB (${size})`);
+  const kept = fx.store.list("ws-1").map((entry) => entry.paneId);
+  assert.ok(kept.includes("pane-29") && !kept.includes("pane-0"), "the newest pane is kept, the oldest dropped");
+
+  const dir = path.join(temp, "unread");
+  fs.mkdirSync(path.join(dir, "home"), { recursive: true });
+  const file = path.join(dir, "home", "catch-up.json");
+  fs.writeFileSync(file, JSON.stringify({ version: 99, panes: [] }));
+  const other = storeFixture(mod, dir);
+  other.store.setEnabled(true);
+  other.emit({ kind: "report", message: FOUR_BLOCKS });
+  assert.equal(JSON.parse(fs.readFileSync(`${file}.unread`, "utf8")).version, 99, "a newer version's file is kept aside");
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).version, 1);
+});
+
+test("a message from another session in the pane answers nothing", ({ store: mod, temp }) => {
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  fx.emit({ kind: "prompt", message: null, sessionId: "nested-run" });
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 2);
+  fx.emit({ kind: "prompt", message: null, sessionId: null });
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 0, "a prompt with no session id (Codex) is the pane's own");
+});
+
 function storeFixture(mod, temp, now = { at: 10 * MIN }) {
   const listeners = new Set();
   const changed = [];

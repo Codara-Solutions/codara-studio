@@ -174,6 +174,8 @@ interface AgentTurn {
   sessionId: string | null;
   announced: boolean;
   announcedAt: number;
+  /** The Catch-up feed already heard this turn's prompt (Codex, at Enter). */
+  promptReported?: boolean;
 }
 
 // "held": a turn held for its background work, announced once that work is
@@ -1248,6 +1250,8 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // in the input box. Text typed into a dialog's own field goes with the
   // dialog, which holds the pane as waiting-on-user while it is up.
   const answersDialog = w.state === "blocked" || screenDialogOpen(w, now);
+  // Text typed before this key and not yet sent or cleared, for the Catch-up feed.
+  const draftBefore = w.lastComposerEditAt > Math.max(w.lastSubmitAt, w.lastComposerClearAt);
   w.lastUserInputAt = now;
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) w.lastComposerClearAt = now;
@@ -1257,6 +1261,9 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // Any key while a prompt is up is the user answering it.
   if (w.state === "blocked") rearm(paneSourceKey(paneId));
   if (data !== undefined && !isSubmit(data)) return;
+  // A prompt sent in, or text typed before or with this Enter: a message.
+  const typedNow = data !== undefined && /[^\r\n]/.test(data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, ""));
+  const sentText = !answersDialog && (data === undefined || typedNow || draftBefore);
   w.lastSubmitAt = now;
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
@@ -1264,6 +1271,13 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // the turn being timed is the one this submit starts.
   if (turnActive(w) && (w.state !== "idle" || w.pendingDone !== null)) return;
   startTurn(w, now, "input", null);
+  // Codex has no prompt hook: a message sent at its prompt answers what it
+  // asked now, not when the turn it starts ends (Claude's comes from
+  // UserPromptSubmit).
+  if (w.runtime === "codex" && sentText && w.turn && !w.replayingTail) {
+    w.turn.promptReported = true;
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  }
 }
 
 // The host slept: the wall-clock gap is not byte silence. Restart the quiet
@@ -1613,7 +1627,7 @@ function codexCompleted(
   // input; the session file names none, and it can report the turn first or
   // be the only source. A turn opened by an Enter in this pane counts too.
   const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
-  if (!repeat && submitted) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  if (!repeat && submitted && !w.turn?.promptReported) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
   if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;

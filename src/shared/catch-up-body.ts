@@ -36,9 +36,12 @@ const LABEL_RE = /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?([^*_`]{1,60}?)\s*:?\s*(?:\*\*|_
 const MAX_BLOCKS = 80;
 
 // Bold, inline code, a Markdown link, a web address, and a pull request or
-// issue written as owner/repo#123 (made a GitHub link: it names its repo).
+// issue written as owner/repo#123 (made a GitHub link: it names its repo;
+// a longer path such as src/main/file#12 is not one). An address keeps its
+// balanced parentheses (a wiki page's "_(bar)") and drops a closing full
+// stop or comma.
 const INLINE_RE =
-  /\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|(https?:\/\/[^\s<>()`]*[^\s<>()`.,;:!?'"*_])|\b([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b/g;
+  /\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|(https?:\/\/(?:[^\s<>()`]|\([^\s<>()`]*\))*(?:[^\s<>()`.,;:!?'"*_]|\([^\s<>()`]*\)))|(?<![\w./-])([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b/g;
 
 /** One line's text, with bold, inline code and links kept apart. */
 export function parseCatchUpInline(line: string): CatchUpInline[] {
