@@ -260,7 +260,9 @@
 
 .scm-repo-show {
   appearance: none;
+  flex: 0 0 auto;
   margin-left: auto;
+  white-space: nowrap;
   padding: 1px 6px;
   border: 1px solid var(--rule-strong);
   border-radius: 5px;
