@@ -9,7 +9,7 @@
 // Deliberately minimal: fire-and-forget, append-only, serialized through one
 // promise chain, size-capped with a single .1 rotation. Never throws.
 
-import { promises as fs } from "node:fs";
+import { appendFileSync, promises as fs } from "node:fs";
 import { join } from "node:path";
 import { codaraHome } from "./codara-home";
 import { recordBreadcrumb } from "./diagnostics/breadcrumbs";
@@ -21,6 +21,22 @@ let dirEnsured = false;
 
 function logPath(): string {
   return join(codaraHome(), "logs", "main.log");
+}
+
+export function mainLogPath(): string {
+  return logPath();
+}
+
+/**
+ * Appends at once, outside the chain, for the last steps of a quit: after
+ * them Node is torn down and a queued write never lands. No rotation.
+ */
+export function logMainSync(category: string, message: string): void {
+  try {
+    appendFileSync(logPath(), `${new Date().toISOString()} [${category}] ${message}\n`, "utf8");
+  } catch {
+    /* best-effort, like logMain */
+  }
 }
 
 /** Resolves once every line logged so far is on disk (or failed to land). */
