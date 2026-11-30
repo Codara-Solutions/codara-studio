@@ -1,0 +1,210 @@
+// Main's side of the Catch-up panel (DESIGN.md, "Catch-up panel"): each
+// agent pane's open questions, finished results and running work, parsed
+// from the agent's own end-of-turn messages (src/shared/catch-up.ts) and
+// kept in <codara home>/catch-up.json so they survive a restart.
+//
+// Off by default. While the setting is off the store holds no listener on
+// the terminal notifier, so a turn that ends does no work for it at all.
+// Kept free of electron imports (the wiring is in ipc.ts) so
+// scripts/test-catch-up.cjs can run it in plain node.
+
+import * as fs from "node:fs";
+import * as path from "node:path";
+import {
+  applyCatchUpGotIt,
+  applyCatchUpPrompt,
+  applyCatchUpReport,
+  emptyCatchUpPane,
+  parseCatchUpReport,
+  type CatchUpPane,
+  type CatchUpSeen,
+} from "@shared/catch-up";
+import type { TerminalAgentReport } from "./terminal-agent-notify";
+
+export const CATCH_UP_FILE = "catch-up.json";
+const FILE_VERSION = 1;
+const MAX_PANES = 200;
+const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const MAX_SEEN_KEYS = 200;
+const REPEAT_MS = 10_000;
+
+export interface CatchUpStoreDeps {
+  file: string;
+  /** The terminal notifier's report feed (onTerminalAgentReport). */
+  subscribe: (listener: (event: TerminalAgentReport) => void) => () => void;
+  /** A workspace's panes changed because a turn ended or Got it was pressed. */
+  changed: (workspaceId: string) => void;
+  now?: () => number;
+  log?: (line: string) => void;
+}
+
+function validPane(value: unknown): value is CatchUpPane {
+  if (!value || typeof value !== "object") return false;
+  const pane = value as Partial<CatchUpPane>;
+  return (
+    typeof pane.paneId === "string" &&
+    typeof pane.workspaceId === "string" &&
+    typeof pane.tabId === "string" &&
+    typeof pane.title === "string" &&
+    Array.isArray(pane.questions) &&
+    Array.isArray(pane.finished) &&
+    Array.isArray(pane.running) &&
+    typeof pane.updatedAt === "number"
+  );
+}
+
+function stringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is string => typeof entry === "string").slice(0, MAX_SEEN_KEYS);
+}
+
+/** What the renderer sent as Got it, with anything malformed dropped. */
+export function parseCatchUpSeen(value: unknown): CatchUpSeen[] {
+  if (!Array.isArray(value)) return [];
+  const out: CatchUpSeen[] = [];
+  for (const entry of value.slice(0, MAX_PANES)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { paneId, questions, finished } = entry as Record<string, unknown>;
+    if (typeof paneId !== "string") continue;
+    out.push({ paneId, questions: stringList(questions), finished: stringList(finished) });
+  }
+  return out;
+}
+
+export class CatchUpStore {
+  private panes = new Map<string, CatchUpPane>();
+  private loaded = false;
+  private off: (() => void) | null = null;
+  /** Each pane's last report, to drop a Stop the agent sent twice. */
+  private lastReport = new Map<string, { message: string; at: number }>();
+
+  constructor(private readonly deps: CatchUpStoreDeps) {}
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
+  }
+
+  get enabled(): boolean {
+    return this.off !== null;
+  }
+
+  setEnabled(on: boolean): void {
+    if (on === this.enabled) return;
+    if (!on) {
+      this.off?.();
+      this.off = null;
+      return;
+    }
+    this.load();
+    this.off = this.deps.subscribe((event) => this.onReport(event));
+  }
+
+  /** The panes of one workspace (every pane without one), newest first. */
+  list(workspaceId?: string): CatchUpPane[] {
+    this.load();
+    return [...this.panes.values()]
+      .filter((pane) => !workspaceId || pane.workspaceId === workspaceId)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  gotIt(workspaceId: string, seen: readonly CatchUpSeen[]): CatchUpPane[] {
+    this.load();
+    const at = this.now();
+    let touched = false;
+    for (const entry of seen) {
+      const pane = this.panes.get(entry.paneId);
+      if (!pane || pane.workspaceId !== workspaceId) continue;
+      this.panes.set(pane.paneId, applyCatchUpGotIt(pane, entry, at));
+      touched = true;
+    }
+    if (touched) {
+      this.save();
+      this.deps.changed(workspaceId);
+    }
+    return this.list(workspaceId);
+  }
+
+  /**
+   * The user closed the pane: what it asked goes with it, also while the
+   * setting is off, so a pane closed then does not come back when it is
+   * turned on again. Off, with no file, this only looks for the file once.
+   */
+  forget(paneId: string): void {
+    this.load();
+    const pane = this.panes.get(paneId);
+    this.lastReport.delete(paneId);
+    if (!pane) return;
+    this.panes.delete(paneId);
+    this.save();
+    if (this.enabled) this.deps.changed(pane.workspaceId);
+  }
+
+  private onReport(event: TerminalAgentReport): void {
+    const before = this.panes.get(event.paneId);
+    if (event.kind === "prompt") {
+      this.lastReport.delete(event.paneId);
+      // An answer changes nothing on screen until the agent's turn ends.
+      if (!before) return;
+      const next = applyCatchUpPrompt(before);
+      if (next === before) return;
+      this.panes.set(event.paneId, next);
+      this.save();
+      return;
+    }
+    if (typeof event.message !== "string" || !event.message.trim()) return;
+    const last = this.lastReport.get(event.paneId);
+    this.lastReport.set(event.paneId, { message: event.message, at: event.at });
+    // The same message again within seconds is one turn reported twice, not
+    // a question asked again.
+    if (last && last.message === event.message && event.at - last.at < REPEAT_MS) return;
+    const base = before ?? emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
+    const next = applyCatchUpReport(
+      { ...base, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId: event.sessionId ?? base.sessionId },
+      parseCatchUpReport(event.message),
+      event.at,
+    );
+    this.panes.set(event.paneId, next);
+    this.prune(event.at);
+    this.save();
+    this.deps.changed(event.workspaceId);
+    if (before && before.workspaceId !== event.workspaceId) this.deps.changed(before.workspaceId);
+  }
+
+  private prune(now: number): void {
+    for (const [paneId, pane] of this.panes) if (now - pane.updatedAt > MAX_AGE_MS) this.panes.delete(paneId);
+    if (this.panes.size <= MAX_PANES) return;
+    const oldest = [...this.panes.values()].sort((a, b) => a.updatedAt - b.updatedAt);
+    for (const pane of oldest.slice(0, this.panes.size - MAX_PANES)) this.panes.delete(pane.paneId);
+  }
+
+  private load(): void {
+    if (this.loaded) return;
+    this.loaded = true;
+    try {
+      const stat = fs.statSync(this.deps.file);
+      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return;
+      const parsed = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as { version?: unknown; panes?: unknown };
+      if (parsed.version !== FILE_VERSION || !Array.isArray(parsed.panes)) return;
+      for (const pane of parsed.panes) if (validPane(pane)) this.panes.set(pane.paneId, pane);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.deps.log?.(`could not read ${CATCH_UP_FILE}: ${String(err)}`);
+    }
+  }
+
+  private save(): void {
+    const temp = `${this.deps.file}.${process.pid}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(this.deps.file), { recursive: true });
+      fs.writeFileSync(temp, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }), "utf8");
+      fs.renameSync(temp, this.deps.file);
+    } catch (err) {
+      this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
+      try {
+        fs.rmSync(temp, { force: true });
+      } catch {
+        /* nothing left to clean */
+      }
+    }
+  }
+}
