@@ -94,6 +94,9 @@ import {
   acquireLockAfterHandoff,
   armQuitBackstop,
   armQuitStallReport,
+  describeSessionSockets,
+  describeSlowLock,
+  describeUnrequestedQuit,
   HANDOFF_HOLDER_EXIT_WAIT_MS,
   HANDOVER_QUIT_REASON,
   shouldArmQuitBackstop,
@@ -102,6 +105,7 @@ import {
   isProcessAlive,
   readHandoffAnswer,
   readHandoffHolderPid,
+  readSingletonLockPid,
   shouldWatchDevParent,
   waitForProcessExit,
   watchParentProcess,
@@ -250,6 +254,16 @@ if (process.platform === "win32") {
   app.setAppUserModelId(app.isPackaged ? "com.codara.app" : process.execPath);
 }
 
+// Every exit Studio makes itself goes through here, so its reason is on disk
+// before the process ends and the quit handler can tell it from an exit
+// Electron started on its own (describeUnrequestedQuit in app-exit.ts).
+let studioExitReason: string | null = null;
+function exitWithReason(reason: string): void {
+  studioExitReason = reason;
+  logMainSync("lifecycle", `${reason}: exiting (pid ${process.pid})`);
+  app.exit(0);
+}
+
 // Single-instance lock: a second launch should focus the existing window, not
 // spin up a rival process that writes the SAME spark-state.json / preferences /
 // userData concurrently (a real risk after a sleep-freeze when the user, seeing
@@ -264,9 +278,18 @@ if (process.platform === "win32") {
 // newcomer through the hand-off file (app-exit.ts): when it is broken it
 // quits, and the newcomer waits for the lock instead of quitting.
 const handoffNonce = randomUUID();
+const lockHolderBefore = process.env.SPARK_ALLOW_MULTI === "1" ? null : readSingletonLockPid(app.getPath("userData"));
+const lockRequestedAt = Date.now();
 let ownsSingleInstanceLock =
   process.env.SPARK_ALLOW_MULTI === "1" ||
   app.requestSingleInstanceLock({ codaraHandoff: handoffNonce });
+const slowLock = describeSlowLock({
+  ms: Date.now() - lockRequestedAt,
+  owned: ownsSingleInstanceLock,
+  holderPid: lockHolderBefore,
+  holderAlive: lockHolderBefore !== null && isProcessAlive(lockHolderBefore),
+});
+if (slowLock) logMainSync("lifecycle", `${slowLock} (pid ${process.pid})`);
 const lockHandoff: Promise<boolean> | null = ownsSingleInstanceLock
   ? null
   : acquireLockAfterHandoff({
@@ -281,7 +304,8 @@ const lockHandoff: Promise<boolean> | null = ownsSingleInstanceLock
 void lockHandoff?.then(async (owned) => {
   if (!owned) {
     console.warn("[single-instance] the running instance kept the lock; quitting");
-    app.exit(0);
+    const answer = readHandoffAnswer(app.getPath("userData"), handoffNonce) ?? "no answer";
+    exitWithReason(`a new launch found Studio running, which kept the single-instance lock (its answer: ${answer})`);
     return;
   }
   console.warn("[single-instance] the running instance handed the lock over");
@@ -290,7 +314,7 @@ void lockHandoff?.then(async (owned) => {
   if (holder) await waitForProcessExit(holder, HANDOFF_HOLDER_EXIT_WAIT_MS);
   app.releaseSingleInstanceLock();
   app.relaunch();
-  app.exit(0);
+  exitWithReason("the running instance handed the single-instance lock over: relaunching as a fresh launch");
 });
 if (process.env.SPARK_ALLOW_MULTI !== "1") {
   app.on("second-instance", (_event, _argv, _cwd, additionalData) => {
@@ -600,7 +624,7 @@ function onBootFailure(reason: string): void {
     logMain("boot", "escalating to full app relaunch");
     app.relaunch({ args: [...process.argv.slice(1), RELAUNCHED_FLAG] });
     // Skip quit-path cleanup semantics on purpose: nothing useful is running.
-    app.exit(0);
+    exitWithReason("the renderer kept failing to boot: relaunching the app");
     return;
   }
   logMain("boot", "relaunch unavailable (dev mode or already relaunched); surfacing dialog");
@@ -950,6 +974,12 @@ function createWindow(): void {
   markFirstWindowCreated();
   windowForEvents.once("closed", () => {
     if (mainWindow === windowForEvents || mainWindow === null) markRendererNotReady();
+    // Written at once: when Electron ends the app itself it destroys the
+    // windows first, and Node is gone right after.
+    if (!isQuitting) {
+      const others = BrowserWindow.getAllWindows().filter((win) => win !== windowForEvents && !win.isDestroyed()).length;
+      logMainSync("lifecycle", `main window closed while Studio was not quitting (pid ${process.pid}, other windows: ${others})`);
+    }
   });
 
   windowForEvents.on("maximize", () => sendWindowState(windowForEvents));
@@ -1917,6 +1947,14 @@ app.on("will-quit", () => {
   logMainSync("lifecycle", `will-quit (pid ${process.pid})`);
 });
 app.on("quit", (_event, exitCode) => {
+  // Every quit Studio makes runs its cleanup first (before-quit below).
+  const unrequested = describeUnrequestedQuit({
+    beforeQuit: cleanupRan,
+    studioExit: studioExitReason,
+    platform: process.platform,
+    sockets: () => describeSessionSockets({ platform: process.platform, display: usesNativeWayland ? "wayland" : "x11", env: process.env }),
+  });
+  if (unrequested) logMainSync("lifecycle", `${unrequested} (pid ${process.pid})`);
   quitStep = "quit";
   logMainSync("lifecycle", `quit (pid ${process.pid}, exit code ${exitCode}): Chromium's shutdown follows`);
 });
@@ -1936,11 +1974,13 @@ app.on("window-all-closed", () => {
     getPreferenceCached("keepRunningInBackground") &&
     (tray || process.platform === "darwin")
   ) {
+    logMain("lifecycle", "every window closed while not quitting: running on in the background");
     return;
   }
   // Last window gone with background running off: quit for real. before-quit
   // runs the full guarded cleanup (worker drain, PTY flush, store flush, 5s
   // hard-exit fallback).
+  logMain("lifecycle", "every window closed while not quitting: quitting");
   app.quit();
 });
 
@@ -2107,7 +2147,8 @@ app.on("before-quit", (event) => {
   // branch's exit-grace idiom.
   const hardExitTimer = setTimeout(() => {
     process.stderr.write("spark: forcing process.exit(0) after quit-cleanup grace\n");
-    process.exit(0);
+    // process.exit is app.exit(0) in Electron's main process.
+    exitWithReason("the quit cleanup was still running after 5 s: forcing the exit");
   }, 5000);
   hardExitTimer.unref();
 
@@ -2223,7 +2264,7 @@ app.on("before-quit", (event) => {
       const plainQuit = (): void => {
         const lastResort = setTimeout(() => {
           process.stderr.write("spark: forcing exit after the window did not close\n");
-          app.exit(0);
+          exitWithReason("the window did not close 3 s after the quit cleanup: forcing the exit");
         }, 3000);
         lastResort.unref();
         app.quit();
