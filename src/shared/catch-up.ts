@@ -179,19 +179,55 @@ function firstSentence(message: string): string {
 const ITEM_MD_MAX_CHARS = 1500;
 const BODY_MAX_CHARS = 3000;
 
+// One Finished entry keeps at most this many lines and characters of
+// results and proof, so 20 entries in 200 panes stay well under the file's
+// 4 MB (the store also drops its oldest panes before it would pass it).
+const ENTRY_LINES_MAX = 24;
+const ENTRY_MD_MAX_CHARS = 6000;
+
+/** The first lines that fit in the budget, the last one marked when lines were left out. */
+function boundedLines(lines: readonly string[], budget: number): string[] {
+  const out: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    if (out.length >= ENTRY_LINES_MAX || used + line.length > budget) {
+      if (out.length) out[out.length - 1] = `${out[out.length - 1]} …`;
+      break;
+    }
+    out.push(line);
+    used += line.length;
+  }
+  return out;
+}
+
 function itemMarkdown(raw: string): string {
   const text = raw.trim();
   return text.length > ITEM_MD_MAX_CHARS ? `${text.slice(0, ITEM_MD_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
-/** A message without blocks after its first sentence (the row's headline). */
-function afterFirstSentence(message: string): string | null {
+/**
+ * A message without blocks after its first sentence (the row's headline,
+ * `firstSentence`). The cut is found on the line as written where it gives
+ * that same headline, so a full stop inside a link or code is no cut.
+ */
+function afterFirstSentence(message: string, headline: string): string | null {
   const lines = message.split(/\r?\n/);
   const first = lines.findIndex((entry) => entry.trim() && !/^[#>|`-]{1,3}$/.test(entry.trim()));
   if (first < 0) return null;
-  const line = lines[first].trim();
-  const end = line.search(/[.!?](?:\s|$)/);
-  const rest = [end > 20 ? line.slice(end + 1).trim() : "", ...lines.slice(first + 1)].join("\n").trim();
+  const line = lines[first].trim().replace(/^#+\s*/, "");
+  let tail = "";
+  if (cleanText(line) !== headline) {
+    // The whole line again when no cut matches: shown twice, never lost.
+    tail = line;
+    for (const match of line.matchAll(/[.!?](?=\s|$)/g)) {
+      const end = (match.index ?? 0) + 1;
+      if (cleanText(line.slice(0, end)) === headline) {
+        tail = line.slice(end).trim();
+        break;
+      }
+    }
+  }
+  const rest = [tail, ...lines.slice(first + 1)].join("\n").trim();
   if (!rest) return null;
   return rest.length > BODY_MAX_CHARS ? `${rest.slice(0, BODY_MAX_CHARS - 1).trimEnd()}…` : rest;
 }
@@ -339,7 +375,7 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       asks,
       running: weak.has("running") ? items.running : null,
       md: { finished: [], needs: [], asks: asksMd, verified: [] },
-      body: finished.length ? afterFirstSentence(message) : null,
+      body: finished.length ? afterFirstSentence(message, finished[0]) : null,
     };
   }
   const closing = outside ? lastQuestion(outside) : null;
@@ -445,8 +481,10 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   const headline = report.finished[0];
   if (headline) {
     const key = questionKey(headline);
-    const items = report.md.finished.length > 1 ? { items: report.md.finished } : {};
-    const proof = report.md.verified.length ? { proof: report.md.verified } : {};
+    const kept = boundedLines(report.md.finished, ENTRY_MD_MAX_CHARS);
+    const items = kept.length > 1 ? { items: kept } : {};
+    const proofLines = boundedLines(report.md.verified, ENTRY_MD_MAX_CHARS - kept.reduce((sum, line) => sum + line.length, 0));
+    const proof = proofLines.length ? { proof: proofLines } : {};
     const body = report.body ? { body: report.body } : {};
     finished = [...finished.filter((item) => item.key !== key), { key, text: headline, at, ...items, ...proof, ...body }];
   }

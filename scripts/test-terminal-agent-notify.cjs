@@ -564,6 +564,9 @@ async function main() {
   mod.noteTerminalHookEvent("h1", "SessionEnd", { session_id: "99999999-other", reason: "other" });
   check("background: another session ending changes nothing", chipOf("h1") === "background");
   mod.noteTerminalHookEvent("h1", "SessionEnd", { ...session, reason: "prompt_input_exit" });
+  const endedByUser = ended.length;
+  mod.noteTerminalHookEvent("h1", "SessionEnd", { ...session, reason: "other" });
+  check("catch-up feed: the session ending for Codara (reason other) is not reported", ended.length === endedByUser);
   stopEnded();
   check("catch-up feed: only a session the user ended is reported as ended", ended.join() === `ended:${session.session_id}`);
   await sleep(6000);
@@ -1285,6 +1288,7 @@ async function main() {
     { paneId: "r-appr", tabId: "tr5", tabTitle: "Approvals", excluded: false },
     { paneId: "r-feed", tabId: "tr6", tabTitle: "Codex feed", excluded: false },
     { paneId: "r-feed-auto", tabId: "tr7", tabTitle: "Codex feed auto", excluded: false },
+    { paneId: "r-feed-empty", tabId: "tr8", tabTitle: "Codex feed empty", excluded: false },
   ] });
   const beforeReview = alertCount();
   // A submit that starts no work (an empty prompt, a local slash command)
@@ -1365,10 +1369,15 @@ async function main() {
   // still their answer, reported before that turn's own report.
   const codexFeed = [];
   const stopCodexFeed = mod.onTerminalAgentReport((event) => {
-    if (event.paneId === "r-feed" || event.paneId === "r-feed-auto") codexFeed.push(`${event.paneId}:${event.kind}`);
+    if (/^r-feed/.test(event.paneId)) codexFeed.push(`${event.paneId}:${event.kind}`);
   });
+  // An Enter with nothing typed is no message.
+  feed("r-feed-empty", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  mod.noteTerminalUserInput("r-feed-empty", "\r");
+  check("catch-up feed, Codex: an Enter with nothing typed answers nothing", codexFeed.join() === "");
   feed("r-feed", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
   mod.noteTerminalUserInput("r-feed", "yes, open it\r");
+  check("catch-up feed, Codex: a message sent at the prompt answers at once, before the turn ends", codexFeed.join() === "r-feed:prompt");
   mod.noteTerminalHookEvent("r-feed", "CodexNotify", {
     type: "agent-turn-complete",
     "turn-id": "feed-1",

@@ -1548,9 +1548,7 @@ was rejected too: the panel follows the workspace in view.
   times since 2h ago". A message the user sends to that session clears its
   asks at once, as does a session he ends (or an agent that hands the pane back
   to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
-  The count is the open asks.
-- One report is one Finished row: its first result (cut to two lines) with
-  "+N" for the rest.
+- One report is one Finished row, its first result as the headline.
 - Got it marks what is on screen as read: Finished items go, questions stay,
   shown as seen, with a grey dot instead of yellow. Nothing that arrived after
   the screen was drawn is marked.

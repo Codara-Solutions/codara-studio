@@ -29,6 +29,7 @@ const FILE_VERSION = 1;
 const MAX_PANES = 200;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const SAVE_MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SEEN_KEYS = 200;
 const REPEAT_MS = 10_000;
 
@@ -177,8 +178,9 @@ export class CatchUpStore {
       // A message the user sent answers what was asked before it, and an
       // ended session asks nothing any more: either clears the asks at once.
       if (!before) return;
-      // A nested session ending in the same pane (a `claude -p` run) is not its agent's.
-      if (event.kind === "ended" && event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
+      // A nested session in the same pane (a `claude -p` run) neither answers
+      // nor ends what its agent asked.
+      if (event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
       const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
       if (next === before) return;
       this.panes.set(event.paneId, next);
@@ -293,18 +295,46 @@ export class CatchUpStore {
   private load(): void {
     if (this.loaded) return;
     this.loaded = true;
+    let why: string;
     try {
       const stat = fs.statSync(this.deps.file);
-      if (!stat.isFile() || stat.size > MAX_FILE_BYTES) return;
-      const parsed = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as { version?: unknown; panes?: unknown };
-      if (parsed.version !== FILE_VERSION || !Array.isArray(parsed.panes)) return;
-      for (const pane of parsed.panes) if (validPane(pane)) this.panes.set(pane.paneId, pane);
+      if (!stat.isFile()) return;
+      if (stat.size > MAX_FILE_BYTES) why = `it is ${stat.size} bytes`;
+      else {
+        const parsed = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as { version?: unknown; panes?: unknown };
+        if (parsed.version === FILE_VERSION && Array.isArray(parsed.panes)) {
+          for (const pane of parsed.panes) if (validPane(pane)) this.panes.set(pane.paneId, pane);
+          return;
+        }
+        why = `version ${String(parsed.version)} is not ${FILE_VERSION}`;
+      }
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.deps.log?.(`could not read ${CATCH_UP_FILE}: ${String(err)}`);
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+      why = String(err);
+    }
+    // A file this run cannot read is set aside, never overwritten by the next save.
+    try {
+      fs.renameSync(this.deps.file, `${this.deps.file}.unread`);
+      this.deps.log?.(`did not read ${CATCH_UP_FILE} (${why}); kept it as ${CATCH_UP_FILE}.unread`);
+    } catch (err) {
+      this.deps.log?.(`did not read ${CATCH_UP_FILE} (${why}) and could not set it aside: ${String(err)}`);
     }
   }
 
   private save(): void {
+    // The oldest panes go before the file would pass what load() reads.
+    const sizes = new Map([...this.panes.values()].map((pane) => [pane, Buffer.byteLength(JSON.stringify(pane))]));
+    let total = [...sizes.values()].reduce((sum, size) => sum + size + 1, 64);
+    if (total > SAVE_MAX_BYTES) {
+      for (const [pane, size] of [...sizes].sort(([a], [b]) => a.updatedAt - b.updatedAt)) {
+        if (total <= SAVE_MAX_BYTES) break;
+        this.panes.delete(pane.paneId);
+        this.lastReport.delete(pane.paneId);
+        this.dropRecord(pane);
+        total -= size + 1;
+      }
+      this.deps.log?.(`${CATCH_UP_FILE} was near its size limit; dropped the oldest panes`);
+    }
     try {
       writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }));
     } catch (err) {
