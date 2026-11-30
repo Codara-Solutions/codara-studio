@@ -5,8 +5,8 @@
 // A subject is what a report is about: the first pull request or issue it
 // names (the same number in the same repository is one subject), else the
 // bold phrase it opens with (within its session), else the session it came
-// from. The newest
-// report about a subject says where it stands; the older ones are history.
+// from. The newest report about a subject says where it stands; the older
+// ones are history.
 //
 // Pure and shared: the renderer draws it, scripts/test-catch-up-summary.cjs
 // runs it without the app.
