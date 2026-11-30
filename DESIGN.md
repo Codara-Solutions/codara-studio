@@ -459,6 +459,7 @@ VS Code (the commit box as part of the source control view).
   did they change, and what next".
 - Diff size is everything since the branch left its base, committed or not, so an
   agent that committed does not read as +0. Commits the base gained later do not count.
+  The row shows its code part; the split is under "Branch size split" below.
 - The commit box always commits the active checkout. Amend and Split wait in its
   ⋯ menu, Generate is a sparkle inside the message box.
 - Failed checks are never a green tick: the journey's step reads failed, ✕ in
@@ -488,6 +489,32 @@ with changes.
   progress shows on the lane as "Reviewing · Codex"; clicking it stops waiting.
 - New agent offers Claude Code and Codex only, because a session cannot run Cora. Cora
   can review through a new chat.
+
+**Branch size split (2026-11-30):** a lane's number is its lines of code, green,
+then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,
+Docs and generated, Total, each with lines added and removed, and the base under
+them. Picked on 30 Nov 2026 from a drawing of the panel. Reference: Linear's pull
+request size, split on hover, as seen in a public video (ideas only, no code).
+
+- A file's kind comes from its path alone, in `lane-size.ts`, first match wins: a
+  test folder (`test`, `tests`, `__tests__`, `spec`, `e2e`, `fixtures`,
+  `__snapshots__`, `testdata` and the like), then generated (lockfiles, `dist/`,
+  `__generated__/`, minified files, source maps, `*.generated.*`), then markdown,
+  then a test file name (`*.test.*`, `*_test.*`, `test_*`, `test-*`,
+  `FooTest.java`, `*.snap`), then a file in a docs folder that is not code;
+  everything else is code. No file is read and no model is asked.
+- `build/` is not generated: a committed one is usually hand-written packaging
+  (this repository's installer script and entitlements), and real build output is
+  ignored, so it never reaches a diff.
+- A branch with no code shows a dim `+0` and the mark, so the box says what it did.
+- The split is taken from the numstat the lane already runs, over every file (not
+  only the 200 the lane sends), so Code, Tests and Docs and generated always add up
+  to Total. A binary file counts zero, as it does in the total.
+- The box is the lane's own small tooltip for now; it moves to the shared tooltip
+  once that lands. The number sits outside the row's button so it can take focus,
+  over a hidden copy that keeps the agent line from running under it.
+- The rail shows no line count for a worktree, so it has nothing to follow.
+- Not built: a settings page for the path rules, a toggle between code and total.
 
 **Collision warning (2026-11):** one quiet line under a lane in `--warn`, "session.ts
 clashes with feat/dark-charts if both merge.", between running lanes only. It reads

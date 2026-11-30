@@ -58,6 +58,11 @@
   line-height: 14px;
 }
 
+/* Fixed, so a pull request mark cannot move line 2 away from the size laid over it. */
+.lane-row > .lane-line:first-child {
+  height: 15px;
+}
+
 .lane-line-2 {
   padding-left: 15px;
 }
@@ -99,6 +104,109 @@
   font-family: var(--font-mono);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+}
+
+/* The size sits over a hidden copy of itself in the row (SourceLanesList.tsx):
+   the copy keeps the agent line from running under it, and the real one stays
+   outside the row's button so it can take focus. 21px is the row's top padding,
+   first line and gap. */
+.lane {
+  position: relative;
+}
+
+.lane-size-spacer {
+  visibility: hidden;
+  align-self: stretch;
+  align-items: center;
+}
+
+.lane-size {
+  appearance: none;
+  position: absolute;
+  top: 21px;
+  right: 8px;
+  align-items: center;
+  height: 15px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  line-height: 14px;
+  cursor: default;
+}
+
+.lane-size:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.lane:has(.lane-size:hover) .lane-row {
+  background: var(--hover);
+}
+
+.lane-size-add {
+  color: var(--ok);
+}
+
+.lane-size-none {
+  color: var(--muted);
+}
+
+.lane-size-del {
+  color: var(--danger);
+}
+
+.lane-size-mark {
+  align-self: flex-start;
+  margin-left: -4px;
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 9px;
+}
+
+.lane-size-box {
+  position: fixed;
+  z-index: 1000;
+  width: 176px;
+  padding: 6px 9px 5px;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: var(--panel-2);
+  box-shadow: var(--shadow-2);
+  color: var(--ink-dim);
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  line-height: 18px;
+  pointer-events: none;
+}
+
+.lane-size-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lane-size-row.is-total {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--rule-soft);
+  color: var(--ink);
+}
+
+.lane-size-counts {
+  display: inline-flex;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lane-size-base {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 14px;
 }
 
 .lane-body {

@@ -9,6 +9,7 @@
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 
+import { emptyLaneSize, laneSize } from "@shared/lane-size";
 import { isRemotePath } from "@shared/remote";
 import {
   MAX_LANE_FILES,
@@ -93,7 +94,7 @@ function fileStatus(status: string | undefined): LaneFileStatus {
 }
 
 export async function computeLaneChanges(cwd: string, deps: LaneBaseDeps = {}): Promise<LaneChanges> {
-  const empty: LaneChanges = { base: null, additions: 0, deletions: 0, fileCount: 0, files: [] };
+  const empty: LaneChanges = { base: null, additions: 0, deletions: 0, fileCount: 0, size: emptyLaneSize(), files: [] };
   if (isRemotePath(cwd)) return { ...empty, error: "Lanes read local checkouts only." };
   try {
     const compare = await resolveCompare(cwd, deps);
@@ -127,6 +128,7 @@ export async function computeLaneChanges(cwd: string, deps: LaneBaseDeps = {}): 
       additions,
       deletions,
       fileCount: files.length,
+      size: laneSize(files),
       files: sortLaneFiles(files).slice(0, MAX_LANE_FILES),
     };
   } catch (cause) {
