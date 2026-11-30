@@ -660,6 +660,39 @@ work is open.
 - A folded project still says an agent works in one of its worktrees: the
   row stays busy (`aria-busy`) and its tile keeps the working ring.
 
+## Row actions on hover in the rail (2026-11)
+
+**Chosen:** a rail row's "…" shows only on the row under the pointer, the
+row holding keyboard focus and the row whose menu is open. Every other row
+hides it, the selected workspace too. Picked on 2026-11-30 from a drawing
+on the real rail: "the '…' on each row only shows on the row under your
+mouse".
+
+**Why:** every folder header, workspace and worktree row drew its "…" all
+the time, about fifteen on one screen, a column of dots that said nothing.
+
+**References:** Linear's sidebar, as seen in a public video (a row's "…"
+appears when you point at it or reach it with the keyboard). Ideas only;
+none of its code.
+
+**Rules:**
+
+- Hidden with opacity, never `display: none` or `visibility: hidden`: the
+  button keeps its 18px slot, so nothing shifts when it appears, and it stays
+  in the Tab order and the accessibility tree.
+- Shown on `:hover` of its row, on a `:focus-visible` inside the row (not
+  `:focus-within`: a mouse click that leaves focus on a row must not pin it),
+  while its menu or the status or icon picker it opens is open
+  (`aria-expanded`, `data-pinned`), and while renaming, where it is the Done
+  check.
+- Counts and badges at a row's right edge ("2", "1/3") stay visible always.
+- On a device with no hover (`@media (hover: none)`) it is always visible.
+  The fade is 100 ms; with reduced motion there is none.
+- One class pair carries the rule: `.spark-rail-row` on the row,
+  `.spark-rail-row-more` on its "…" (`styles.css`).
+  `scripts/test-rail-row-actions.cjs` checks each state from the computed
+  style.
+
 ## One home for agent counts (2026-10)
 
 Superseded on 2026-11-20 by "Tab counts in the rail": the number counts
