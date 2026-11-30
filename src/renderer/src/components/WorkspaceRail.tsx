@@ -1,6 +1,5 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties } from "react";
 import type {
   ChatBackendKind,
   CopyBranchCreator,
@@ -42,9 +41,12 @@ import { WorkspaceIconGlyph } from "./workspace-icons";
 import { resolveWorkspaceAccent } from "../lib/workspace-accent";
 import { useTheme } from "../theme/theme-context";
 import {
+  CATCH_UP_MIN_H,
   PANEL_HEADER_H,
   PANEL_SECTION_KEYS,
-  sectionSlotStyles,
+  catchUpMaxHeight,
+  clampCatchUpHeight,
+  panelStackStyles,
   type PanelSectionKey,
   type PanelSide,
 } from "../panels/usePanelLayout";
@@ -54,7 +56,7 @@ import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
 import { useTip } from "./tooltip/Tooltip";
 import { useRailView } from "./agent-board/railView";
 
-// Off by default, so its code loads only once the setting is on.
+// Its code loads only while the setting is on.
 const CatchUpPanel = React.lazy(() => import("./catch-up/CatchUpPanel"));
 import {
   beforeItemForVerticalPlan,
@@ -93,6 +95,7 @@ const SECTION_LABELS: Record<PanelSectionKey, string> = {
   workspaces: "Workspaces",
   graph: "Source Control",
   explorer: "Explorer",
+  catchUp: "Catch-up",
 };
 
 // User-dragged heights for external Explorer folder trees, keyed by folder
@@ -234,6 +237,9 @@ interface RailProps {
   onRunPlan: (entry: FsEntry, backend?: ChatBackendKind) => void;
   // The Catch-up panel under the file tree (Settings, Sessions, Catch-up).
   catchUpEnabled?: boolean;
+  // Its open height in px, shared by both panels (usePanelLayout).
+  catchUpHeight: number;
+  onCatchUpHeightChange: (height: number) => void;
   // Shared git status (owned by App) — feeds the Source Control panel and
   // the explorer's changed-file decorations from one poll.
   git: SharedGitStatus;
@@ -314,7 +320,7 @@ function useMissingWorkspaces(workspaces: Workspace[]): Set<string> {
 function WorkspaceRail(props: RailProps) {
   const {
     side,
-    sections,
+    sections: layoutSections,
     draggingSection,
     workspaces,
     width,
@@ -328,6 +334,17 @@ function WorkspaceRail(props: RailProps) {
     onSectionDragEnd,
   } = props;
   const [dropIndex, setDropIndex] = useState<number | null>(null);
+  // Catch-up keeps its place in the layout while it is off (or there is no
+  // workspace to catch up on), but is not drawn; drops land by the sections shown.
+  const showCatchUp = props.catchUpEnabled === true && props.activeWorkspace !== null;
+  const sections = useMemo(
+    () => (showCatchUp ? layoutSections : layoutSections.filter((section) => section !== "catchUp")),
+    [showCatchUp, layoutSections],
+  );
+  const layoutIndex = (index: number): number =>
+    index < sections.length ? layoutSections.indexOf(sections[index]) : layoutSections.length;
+  // Nothing to catch up on folds the section to its header line.
+  const [catchUpEmpty, setCatchUpEmpty] = useState(true);
   const missingWorkspaceIds = useMissingWorkspaces(workspaces);
   // Worktrees whose project is in the rail hang under it rather than in the
   // top-level list or a folder (see WorkspaceFamily).
@@ -416,6 +433,19 @@ function WorkspaceRail(props: RailProps) {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const splitAtDragStart = useRef(split);
   const bodyHeightAtDragStart = useRef(1);
+  const catchUpAtDragStart = useRef(0);
+  // The panel body's height, measured only while Catch-up is in it: its
+  // height is capped so the sections beside it keep their minimum.
+  const [bodyHeight, setBodyHeight] = useState(0);
+  const measuresBody = showCatchUp && layoutSections.includes("catchUp");
+  useEffect(() => {
+    const node = bodyRef.current;
+    if (!measuresBody || !node) return undefined;
+    setBodyHeight(node.clientHeight);
+    const observer = new ResizeObserver(() => setBodyHeight(node.clientHeight));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [measuresBody]);
 
   // External-folder tree heights, dragged via the divider above each attached
   // folder. State drives layout live during the drag; the ref mirror lets the
@@ -445,8 +475,25 @@ function WorkspaceRail(props: RailProps) {
     if (!seenRailIds.has(id)) topLevelItemIds.push(id);
   }
   const compactWorkspaceHeader = width < COMPACT_WORKSPACE_HEADER_WIDTH;
-  const slots = sectionStackStyles(sections, split, collapsed);
-  const canResizePair = sections.length === 2;
+  const pairSections = sections.filter((section) => section !== "catchUp");
+  const catchUpHere = sections.includes("catchUp");
+  const catchUpFolded = collapsed.catchUp || catchUpEmpty;
+  const catchUpMax = catchUpMaxHeight(sections, collapsed, bodyHeight);
+  const catchUpHeight = clampCatchUpHeight(props.catchUpHeight, catchUpMax);
+  const slots = panelStackStyles(sections, split, collapsed, { height: catchUpHeight, folded: catchUpFolded });
+  const canResizePair = pairSections.length === 2;
+  // The divider next to Catch-up sets its height. Above it, dragging down
+  // makes it shorter; below it (Catch-up moved to the top), taller.
+  const catchUpResizable = catchUpHere && !catchUpFolded && pairSections.some((section) => !collapsed[section]);
+  // Updated eagerly as well as on render: two key presses can land before
+  // the next render, and the second must start from the first.
+  const catchUpLive = useRef(catchUpHeight);
+  catchUpLive.current = catchUpHeight;
+  const resizeCatchUp = (from: number, delta: number, catchUpBelow: boolean) => {
+    const next = clampCatchUpHeight(from + (catchUpBelow ? -delta : delta), catchUpMax);
+    catchUpLive.current = next;
+    props.onCatchUpHeightChange(next);
+  };
 
   const canAcceptPanelSection = (event: React.DragEvent): boolean => {
     if (draggingSection) return true;
@@ -471,7 +518,7 @@ function WorkspaceRail(props: RailProps) {
     event.preventDefault();
     event.stopPropagation();
     const section = sectionFromEvent(event);
-    if (section) onMoveSection(section, side, index);
+    if (section) onMoveSection(section, side, layoutIndex(index));
     setDropIndex(null);
     onSectionDragEnd();
   };
@@ -1265,12 +1312,23 @@ function WorkspaceRail(props: RailProps) {
                 />
               </React.Fragment>
             ))}
-            {props.catchUpEnabled && !collapsed.explorer && (
-              <React.Suspense fallback={null}>
-                <CatchUpPanel key={ws.id} workspaceId={ws.id} />
-              </React.Suspense>
-            )}
           </>
+        );
+      }
+      case "catchUp": {
+        const ws = props.activeWorkspace;
+        if (!ws) return null;
+        const header = {
+          collapsed: collapsed.catchUp,
+          onToggleCollapse: () => onToggleSection("catchUp"),
+          headerDrag: headerDrag("catchUp"),
+        };
+        return (
+          <React.Suspense
+            fallback={<SectionHeader label="Catch-up" collapsed collapsible={false} onToggleCollapse={() => undefined} {...header.headerDrag} />}
+          >
+            <CatchUpPanel key={ws.id} workspaceId={ws.id} {...header} onEmptyChange={setCatchUpEmpty} />
+          </React.Suspense>
         );
       }
     }
@@ -1311,6 +1369,7 @@ function WorkspaceRail(props: RailProps) {
           <React.Fragment key={section}>
             {dropIndex === index && <PanelDropIndicator accent={accent} />}
             <section
+              data-panel-section={section}
               onDragOver={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 const insertIndex = event.clientY < rect.top + rect.height / 2 ? index : index + 1;
@@ -1331,19 +1390,41 @@ function WorkspaceRail(props: RailProps) {
               {renderSection(section)}
             </section>
 
-            {index < sections.length - 1 && (
+            {index < sections.length - 1 && (section === "catchUp" || sections[index + 1] === "catchUp") ? (
+              <ResizeHandle
+                orientation="row"
+                disabled={!catchUpResizable}
+                accent={accent}
+                ariaLabel="Resize Catch-up"
+                onResizeStart={() => {
+                  catchUpAtDragStart.current = catchUpHeight;
+                }}
+                onResize={(delta) => resizeCatchUp(catchUpAtDragStart.current, delta, section !== "catchUp")}
+                keyboard={{
+                  onStep: (delta) => resizeCatchUp(catchUpLive.current, delta, section !== "catchUp"),
+                  value: catchUpHeight,
+                  min: Math.min(CATCH_UP_MIN_H, catchUpMax),
+                  max: catchUpMax,
+                }}
+              />
+            ) : index < sections.length - 1 && (
               <ResizeHandle
                 orientation="row"
                 disabled={
                   !canResizePair ||
-                  collapsed[sections[0]] ||
-                  collapsed[sections[1]]
+                  collapsed[pairSections[0]] ||
+                  collapsed[pairSections[1]]
                 }
                 accent={accent}
-                ariaLabel={`Resize ${SECTION_LABELS[sections[0]]} and ${SECTION_LABELS[sections[1]]}`}
+                ariaLabel={`Resize ${SECTION_LABELS[pairSections[0]]} and ${SECTION_LABELS[pairSections[1]]}`}
                 onResizeStart={() => {
                   splitAtDragStart.current = split;
-                  bodyHeightAtDragStart.current = bodyRef.current?.clientHeight ?? 1;
+                  // The pair shares what Catch-up leaves of the panel.
+                  bodyHeightAtDragStart.current = Math.max(
+                    1,
+                    (bodyRef.current?.clientHeight ?? 1) -
+                      (catchUpHere ? (catchUpFolded ? PANEL_HEADER_H : catchUpHeight) : 0),
+                  );
                 }}
                 onResize={(delta) => {
                   onSplitChange(splitAtDragStart.current + delta / bodyHeightAtDragStart.current);
@@ -1362,21 +1443,6 @@ export default React.memo(WorkspaceRail);
 
 function isPanelSectionKey(value: string): value is PanelSectionKey {
   return PANEL_SECTION_KEYS.includes(value as PanelSectionKey);
-}
-
-function sectionStackStyles(
-  sections: PanelSectionKey[],
-  split: number,
-  collapsed: Record<PanelSectionKey, boolean>,
-): CSSProperties[] {
-  const collapsedSlot: CSSProperties = { flex: `0 0 ${PANEL_HEADER_H}px`, minHeight: 0 };
-  const fillSlot: CSSProperties = { flex: "1 1 0", minHeight: 0 };
-  if (sections.length === 0) return [];
-  if (sections.length === 1) return [collapsed[sections[0]] ? collapsedSlot : fillSlot];
-  if (sections.length === 2) {
-    return sectionSlotStyles(split, collapsed[sections[0]], collapsed[sections[1]]);
-  }
-  return sections.map((section) => (collapsed[section] ? collapsedSlot : fillSlot));
 }
 
 function WorkspaceFolder({

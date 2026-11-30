@@ -1472,9 +1472,9 @@ export interface AppPreferences {
   // folder, bounded, deleted with the pane) and show it again when the pane
   // is restored after a quit, an update or a crash. Off deletes it all.
   restoreTerminalOutput?: boolean;
-  // Default off: the Catch-up panel under the Explorer's file tree, what
+  // Default on: the Catch-up panel under the Explorer's file tree, what
   // each agent pane asked and finished since Got it (src/main/catch-up.ts).
-  // Off, nothing reads the agents' reports.
+  // Only a stored false turns it off; off, nothing reads the agents' reports.
   catchUpPanel?: boolean;
   // Agent hibernation (src/main/agent-hibernation.ts): minutes a finished,
   // untouched agent terminal may sit before Codara stops it to save memory;
@@ -1699,7 +1699,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   agentWorktreeRegenerableIgnoredByRepo: {},
   restoreAgentSessions: false,
   restoreTerminalOutput: true,
-  catchUpPanel: false,
+  catchUpPanel: true,
   // DEFAULT_AGENT_HIBERNATION_MINUTES in shared/agent-hibernation.ts.
   agentHibernationMinutes: 30,
   agentHibernationWorkspaces: {},

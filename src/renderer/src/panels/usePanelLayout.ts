@@ -30,13 +30,23 @@ export const LEFT_WIDTH_RANGE = { min: 196, max: 460 } as const;
 export const RIGHT_WIDTH_RANGE = { min: 300, max: 640 } as const;
 const SPLIT_RANGE = { min: 0.2, max: 0.8 } as const;
 
-export type PanelSectionKey = "workspaces" | "graph" | "explorer";
+// The Catch-up section keeps a height of its own in pixels instead of a share
+// of the split, so adding it never changes how the other sections divide
+// their panel. Its smallest open size holds the header and one two-line row.
+export const CATCH_UP_MIN_H = 96;
+export const CATCH_UP_DEFAULT_H = 200;
+const CATCH_UP_MAX_H = 4000;
+// Before the Catch-up fold joined the panel layout it had a key of its own.
+const LEGACY_CATCH_UP_COLLAPSED_KEY = "codara.catchUp.collapsed";
+
+export type PanelSectionKey = "workspaces" | "graph" | "explorer" | "catchUp";
 export type PanelSide = "left" | "right";
 
 export const PANEL_SECTION_KEYS: readonly PanelSectionKey[] = [
   "workspaces",
   "graph",
   "explorer",
+  "catchUp",
 ] as const;
 
 export interface PanelSectionPlacement {
@@ -51,6 +61,7 @@ export interface PanelLayout {
   rightSplit: number; // First section's share of the right panel body (0..1)
   collapsed: Record<PanelSectionKey, boolean>;
   sections: PanelSectionPlacement;
+  catchUpHeight: number; // The Catch-up section's open height in px
 }
 
 const DEFAULT_LAYOUT: PanelLayout = {
@@ -58,11 +69,12 @@ const DEFAULT_LAYOUT: PanelLayout = {
   rightWidth: 360,
   leftSplit: 0.52,
   rightSplit: 0.64,
-  collapsed: { workspaces: false, graph: false, explorer: false },
+  collapsed: { workspaces: false, graph: false, explorer: false, catchUp: false },
   sections: {
     left: ["workspaces", "graph"],
-    right: ["explorer"],
+    right: ["explorer", "catchUp"],
   },
+  catchUpHeight: CATCH_UP_DEFAULT_H,
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -100,15 +112,31 @@ function sanitizeSections(raw: unknown): PanelSectionPlacement {
   };
   for (const key of PANEL_SECTION_KEYS) {
     if (seen.has(key)) continue;
+    // A layout saved before Catch-up was a section gets it under the
+    // Explorer, wherever the Explorer was moved.
+    if (key === "catchUp") {
+      const side: PanelSide = sections.left.includes("explorer") ? "left" : "right";
+      const at = sections[side].indexOf("explorer");
+      sections[side].splice(at < 0 ? sections[side].length : at + 1, 0, key);
+      continue;
+    }
     const defaultSide = DEFAULT_LAYOUT.sections.left.includes(key) ? "left" : "right";
     sections[defaultSide].push(key);
   }
   return sections;
 }
 
+function legacyCatchUpCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(LEGACY_CATCH_UP_COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 // Coerce an arbitrary parsed blob into a valid layout. Every field is range-
 // checked so a hand-edited or stale localStorage entry can't wedge the UI.
-function sanitize(raw: Partial<PanelLayout> | null | undefined): PanelLayout {
+export function sanitize(raw: Partial<PanelLayout> | null | undefined): PanelLayout {
   if (!raw || typeof raw !== "object") return DEFAULT_LAYOUT;
   const c = (raw.collapsed ?? {}) as Partial<Record<PanelSectionKey, boolean>>;
   return {
@@ -120,16 +148,21 @@ function sanitize(raw: Partial<PanelLayout> | null | undefined): PanelLayout {
       workspaces: Boolean(c.workspaces),
       graph: Boolean(c.graph),
       explorer: Boolean(c.explorer),
+      catchUp: typeof c.catchUp === "boolean" ? c.catchUp : legacyCatchUpCollapsed(),
     },
     sections: sanitizeSections((raw as { sections?: unknown }).sections),
+    catchUpHeight: clamp(
+      Number(raw.catchUpHeight ?? DEFAULT_LAYOUT.catchUpHeight),
+      CATCH_UP_MIN_H,
+      CATCH_UP_MAX_H,
+    ),
   };
 }
 
 function loadLayout(): PanelLayout {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_LAYOUT;
-    return sanitize(JSON.parse(raw) as Partial<PanelLayout>);
+    return sanitize(raw ? (JSON.parse(raw) as Partial<PanelLayout>) : {});
   } catch {
     return DEFAULT_LAYOUT;
   }
@@ -143,6 +176,7 @@ export interface UsePanelLayoutApi extends PanelLayout {
   toggleCollapse: (key: PanelSectionKey) => void;
   revealSection: (key: PanelSectionKey) => void;
   moveSection: (key: PanelSectionKey, side: PanelSide, index: number) => void;
+  setCatchUpHeight: (height: number) => void;
 }
 
 export function usePanelLayout(): UsePanelLayoutApi {
@@ -216,6 +250,13 @@ export function usePanelLayout(): UsePanelLayoutApi {
     });
   }, []);
 
+  const setCatchUpHeight = useCallback((height: number) => {
+    setLayout((l) => {
+      const next = Math.round(clamp(height, CATCH_UP_MIN_H, CATCH_UP_MAX_H));
+      return next === l.catchUpHeight ? l : { ...l, catchUpHeight: next };
+    });
+  }, []);
+
   // Memoized API object: identity changes only when `layout` does, so the
   // memoized panels downstream re-render on a real layout change and nothing
   // else. The callbacks are all stable for the hook's lifetime.
@@ -229,6 +270,7 @@ export function usePanelLayout(): UsePanelLayoutApi {
       toggleCollapse,
       revealSection,
       moveSection,
+      setCatchUpHeight,
     }),
     [
       layout,
@@ -239,6 +281,7 @@ export function usePanelLayout(): UsePanelLayoutApi {
       toggleCollapse,
       revealSection,
       moveSection,
+      setCatchUpHeight,
     ],
   );
 }
@@ -261,4 +304,59 @@ export function sectionSlotStyles(
     { flex: `${ratioA} 1 0`, minHeight: 0 },
     { flex: `${1 - ratioA} 1 0`, minHeight: 0 },
   ];
+}
+
+// An open section beside Catch-up keeps at least this much of the panel (the
+// same strip an attached folder's tree leaves the Explorer's own tree).
+export const SECTION_KEEP_H = 140;
+
+/**
+ * The tallest the Catch-up section may be in a panel `bodyHeight` px tall:
+ * every other open section keeps SECTION_KEEP_H, a folded one its header, and
+ * each divider its own height. Infinity while the panel is not measured yet.
+ */
+export function catchUpMaxHeight(
+  sections: readonly PanelSectionKey[],
+  collapsed: Record<PanelSectionKey, boolean>,
+  bodyHeight: number,
+): number {
+  if (!(bodyHeight > 0)) return Number.POSITIVE_INFINITY;
+  let kept = Math.max(0, sections.length - 1) * SPLIT_HANDLE;
+  for (const section of sections) {
+    if (section === "catchUp") continue;
+    kept += collapsed[section] ? PANEL_HEADER_H : SECTION_KEEP_H;
+  }
+  return Math.max(PANEL_HEADER_H, bodyHeight - kept);
+}
+
+/** A Catch-up height inside its minimum and the room the panel leaves it. */
+export function clampCatchUpHeight(height: number, max: number): number {
+  return Math.round(Math.min(Math.max(height, Math.min(CATCH_UP_MIN_H, max)), max));
+}
+
+// Flex styles for every section stacked in one panel. Catch-up, when there,
+// takes its own height (or its header when folded) and the other sections
+// share the rest exactly as they would without it: two of them by `split`,
+// otherwise evenly. With every other section folded, Catch-up fills.
+export function panelStackStyles(
+  sections: readonly PanelSectionKey[],
+  split: number,
+  collapsed: Record<PanelSectionKey, boolean>,
+  catchUp: { height: number; folded: boolean } = { height: CATCH_UP_DEFAULT_H, folded: false },
+): CSSProperties[] {
+  const collapsedSlot: CSSProperties = { flex: `0 0 ${PANEL_HEADER_H}px`, minHeight: 0 };
+  const fillSlot: CSSProperties = { flex: "1 1 0", minHeight: 0 };
+  const others = sections.filter((section) => section !== "catchUp");
+  let otherSlots: CSSProperties[];
+  if (others.length === 1) otherSlots = [collapsed[others[0]] ? collapsedSlot : fillSlot];
+  else if (others.length === 2) otherSlots = sectionSlotStyles(split, collapsed[others[0]], collapsed[others[1]]);
+  else otherSlots = others.map((section) => (collapsed[section] ? collapsedSlot : fillSlot));
+  const othersFolded = others.every((section) => collapsed[section]);
+  const catchUpSlot: CSSProperties = catchUp.folded
+    ? collapsedSlot
+    : othersFolded
+      ? fillSlot
+      : { flex: `0 0 ${catchUp.height}px`, minHeight: 0 };
+  let next = 0;
+  return sections.map((section) => (section === "catchUp" ? catchUpSlot : otherSlots[next++]));
 }
