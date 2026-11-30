@@ -9,6 +9,8 @@ import type { Workspace } from "@shared/types";
 // The folder each workspace's Explorer shows instead of the workspace, for
 // this run of the app only.
 const shownRoots = new Map<string, string>();
+// Folders main refused to show, for this run: their row would offer a button that does nothing.
+const refusedFolders = new Set<string>();
 
 /**
  * The Explorer's root for `workspace` and its follow row. Main resolves and
@@ -23,25 +25,28 @@ export function useExplorerRoot(
   const local = workspace && !workspace.remote ? workspace : null;
   // Read during render, keyed by workspace: switching workspaces never shows
   // the previous one's folder, not even for one frame.
-  const [, redraw] = useReducer((count: number) => count + 1, 0);
+  const [drawn, redraw] = useReducer((count: number) => count + 1, 0);
   const root = local ? (shownRoots.get(local.id) ?? null) : null;
   const treeRoot = root ?? workspace?.cwd ?? null;
-  const follow = useMemo(
-    () => (local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder, activeRepo) : null),
-    [local, treeRoot, activeFolder, activeRepo],
-  );
+  // A folder main would not open (the home folder, the disk root) is not
+  // offered again; `drawn` re-reads the refusals right after one.
+  const follow = useMemo(() => {
+    const next = local && treeRoot ? explorerFollow(local.cwd, treeRoot, activeFolder, activeRepo) : null;
+    return next?.kind === "show" && refusedFolders.has(next.folder) ? null : next;
+  }, [local, treeRoot, activeFolder, activeRepo, drawn]);
+  const offered = follow?.kind === "show" ? follow.folder : null;
   const show = useCallback(() => {
     if (!local || !activePaneId) return;
     const id = local.id;
     void window.spark.pty
       .showFolder(activePaneId)
       .then((folder) => {
-        if (!folder) return;
-        shownRoots.set(id, folder);
+        if (folder) shownRoots.set(id, folder);
+        else if (offered) refusedFolders.add(offered);
         redraw();
       })
       .catch(() => undefined);
-  }, [local, activePaneId]);
+  }, [local, activePaneId, offered]);
   const back = useCallback(() => {
     if (local) shownRoots.delete(local.id);
     redraw();
@@ -53,10 +58,12 @@ const folderName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).
 
 export default function ExplorerFollowRow({
   follow,
+  workspaceName,
   onShow,
   onBack,
 }: {
   follow: ExplorerFollow;
+  workspaceName?: string;
   onShow: () => void;
   onBack: () => void;
 }) {
@@ -103,7 +110,7 @@ export default function ExplorerFollowRow({
           cursor: "default",
         }}
       >
-        {follow.kind === "show" ? "Show it" : `Back to ${name}`}
+        {follow.kind === "show" ? "Show it" : `Back to ${workspaceName || name}`}
       </button>
     </div>
   );

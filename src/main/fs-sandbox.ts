@@ -120,10 +120,10 @@ export function grantResolvedFile(file: string, real: string): void {
 // Folders a terminal pane works in, outside every workspace root, that the
 // user asked the Explorer to show (DESIGN.md, "Parent folders and agents
 // elsewhere"). Main resolves the folder from the pane itself (its agent's last
-// hook, its foreground process, where it started); the renderer only names the
-// pane. Only for this run of the app, and a few at most.
+// hook or its foreground process); the renderer only names the pane. Only for
+// this run of the app, and a few at most (each folder may take two spellings).
 const paneRoots: string[] = [];
-const MAX_PANE_ROOTS = 16;
+const MAX_PANE_ROOTS = 32;
 
 const holds = (outer: string, inner: string): boolean => {
   const rel = path.relative(outer, inner);
@@ -134,15 +134,20 @@ const holds = (outer: string, inner: string): boolean => {
  * Lets the Explorer read the folder a pane works in. Refuses, and returns
  * false for, a folder that is the file system root or holds the user's home
  * folder or the Codara home (a pane sitting in ~ must not open every file in
- * it), by either spelling.
+ * it), and any folder inside the Codara home but a worktree (its key and token
+ * folders stay sealed), by either spelling.
  */
 export function grantPaneFolder(folder: string): boolean {
   if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return false;
   const spellings = withRealSpelling(path.resolve(folder));
-  const guarded = [os.homedir(), codaraHome()].flatMap((dir) => withRealSpelling(path.resolve(dir)));
+  const codara = withRealSpelling(path.resolve(codaraHome()));
+  const guarded = [...withRealSpelling(path.resolve(os.homedir())), ...codara];
+  const worktrees = codara.map((dir) => path.join(dir, "worktrees"));
   for (const spelling of spellings) {
     if (path.parse(spelling).root === spelling) return false;
     if (guarded.some((dir) => holds(spelling, dir))) return false;
+    const inWorktree = worktrees.some((dir) => spelling !== dir && holds(dir, spelling));
+    if (codara.some((dir) => holds(dir, spelling)) && !inWorktree) return false;
   }
   for (const spelling of spellings) {
     const at = paneRoots.indexOf(spelling);

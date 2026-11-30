@@ -3496,7 +3496,8 @@ export function registerIpc(): void {
   // in one). Main finds the folder from the pane; the renderer cannot name one.
   handle("fs:showPaneFolder", async (_e, paneId: unknown): Promise<string | null> => {
     if (typeof paneId !== "string" || paneId.length === 0 || paneId.length > 256) return null;
-    const cwd = paneWorkCwd(paneId) ?? pty.sessionCwd(paneId);
+    // The same folder pty:workCwds gives the row, never where the pane started.
+    const cwd = paneWorkCwd(paneId);
     if (!cwd || !isAbsolute(cwd) || isRemotePath(cwd)) return null;
     const { repoRootOf } = await import("./source-repos");
     // The pane's repository, else its own folder when the repository is refused

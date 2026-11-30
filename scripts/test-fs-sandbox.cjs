@@ -174,6 +174,15 @@ async function main() {
   check("a folder holding the home folder is refused", sandbox.grantPaneFolder(path.dirname(os.homedir())) === false);
   check("the Codara home is refused", sandbox.grantPaneFolder(home) === false);
   check("a folder holding the Codara home is refused", sandbox.grantPaneFolder(path.dirname(home)) === false);
+  for (const sealed of ["remote", "pi-agent", "share", path.join("memory", "x")]) {
+    fs.mkdirSync(path.join(home, sealed), { recursive: true });
+    check(`a folder inside the Codara home (${sealed}) is refused`, sandbox.grantPaneFolder(path.join(home, sealed)) === false);
+  }
+  check("the pi-agent token stays unreadable", !allowed(path.join(home, "pi-agent", "auth.json")));
+  check("the worktrees folder itself is refused", sandbox.grantPaneFolder(path.join(home, "worktrees")) === false);
+  const homeWorktree = path.join(home, "worktrees", "repo-1", "feat-x");
+  fs.mkdirSync(homeWorktree, { recursive: true });
+  check("a worktree inside the Codara home is granted", sandbox.grantPaneFolder(homeWorktree) === true);
   check("a relative folder is refused", sandbox.grantPaneFolder("fake/relative") === false);
   check("nothing refused became readable", !allowed(path.join(path.dirname(home), "elsewhere.txt")));
   const linkedToHome = `${paneDir}-home-link`;

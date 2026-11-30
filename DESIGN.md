@@ -634,7 +634,10 @@ parent folder read "Not a Git repository" and an agent's repository never showed
   top says so with Show it, and the tree then shows that folder (its repository when
   it is in one) with Back to the workspace. Main finds the folder from the pane and
   allows reading it for this run only; the renderer never names a folder to allow.
-  A parent folder's tree lists its folders as any folder does (in a fixture with two
+  The row only names a folder main knows (an agent's hook or the foreground process),
+  the one it then opens. Main never opens the disk root, a folder holding the home
+  folder or the Codara home, or anything inside the Codara home but a worktree; a
+  refused folder is not offered again. A parent folder's tree lists its folders as any folder does (in a fixture with two
   repositories it always did; the empty tree reported was not reproduced).
 
 ## Worktrees in the rail (2026-10)

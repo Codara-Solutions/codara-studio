@@ -1180,7 +1180,14 @@ function WorkspaceRail(props: RailProps) {
               onToggleCollapse={() => onToggleSection("explorer")}
               headerDrag={headerDrag("explorer")}
               onAddExternalFolder={props.onAddExternalFolder}
-              topRow={<ExplorerFollowRow follow={explorerRoot.follow} onShow={explorerRoot.show} onBack={explorerRoot.back} />}
+              topRow={
+                <ExplorerFollowRow
+                  follow={explorerRoot.follow}
+                  workspaceName={ws.name}
+                  onShow={explorerRoot.show}
+                  onBack={explorerRoot.back}
+                />
+              }
             />
             {/* External folders attached to this workspace: each is its own
                 single-root tree stacked under the primary one, sharing the
