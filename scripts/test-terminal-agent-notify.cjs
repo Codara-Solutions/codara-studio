@@ -342,6 +342,10 @@ async function main() {
   feed("h1", "\x1b]633;E;claude\x07Claude Code v2.1.296\r\n");
   mod.noteTerminalHookEvent("h1", "SessionStart", { ...session, source: "startup" });
   const beforeHookTurn = alertCount();
+  // The Catch-up panel's feed: every lead Stop's whole message and every
+  // prompt the user submitted, nothing from subagents or a nested session.
+  const reports = [];
+  const stopReports = mod.onTerminalAgentReport((event) => reports.push(event));
   mod.noteTerminalUserInput("h1", "refactor the parser\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "refactor the parser" });
   feed("h1", "✻ Pondering… (2s · ↓ 10 tokens)");
@@ -394,6 +398,16 @@ async function main() {
   mod.noteTerminalUserInput("h1", "\x1b[A");
   await sleep(1100);
   check("hooks: idle reminder, repeated Stop and non-submit keys add no alert", alertCount() === beforeHookTurn + 1);
+  stopReports();
+  check(
+    "catch-up feed: the prompt, then each lead Stop with its whole message",
+    JSON.stringify(reports.map((event) => [event.kind, event.message, event.sessionId, event.workspaceId, event.tabTitle])) ===
+      JSON.stringify([
+        ["prompt", null, "11111111-aaaa", "ws-hooks", "Claude hooks"],
+        ["report", "**Done.** I refactored the parser and all 42 tests pass.\n\n```ts\nconst x = 1;\n```", "11111111-aaaa", "ws-hooks", "Claude hooks"],
+        ["report", "again", "11111111-aaaa", "ws-hooks", "Claude hooks"],
+      ]),
+  );
 
   // ── Hooks: permission prompts need a pending tool call ──
   const beforePrompt = alertCount();
@@ -475,6 +489,8 @@ async function main() {
   check("background: once answered, the pane is back in the background", chipOf("h1") === "background");
   // The shell reports back: Claude runs a follow-up nobody submitted, and
   // the agent still runs after it.
+  const wakeUps = [];
+  const stopWakeUps = mod.onTerminalAgentReport((event) => wakeUps.push(event.kind));
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "<task-notification>\n<task-id>b1</task-id>" });
   check("background: a follow-up works", chipOf("h1") === "working");
   mod.noteTerminalHookEvent("h1", "Stop", {
@@ -482,6 +498,8 @@ async function main() {
     last_assistant_message: "Tests pass; waiting on the review.",
     background_tasks: [{ id: "a7", type: "local_agent", status: "running" }],
   });
+  stopWakeUps();
+  check("catch-up feed: a wake-up's Stop is a report, its task notification no prompt", wakeUps.join() === "report");
   await sleep(1100);
   check("background: a follow-up with work left stays quiet", alertCount() === beforeBackground + 1 && chipOf("h1") === "background");
   // The agent reports back too; its follow-up's end is the real finish.

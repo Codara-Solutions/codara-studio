@@ -3358,6 +3358,16 @@ function SessionsSettings({
         ) : null}
       </SettingsSection>
 
+      <SettingsSection title="Catch-up">
+        {hydrated ? (
+          <ToggleRow
+            title="Catch-up panel"
+            desc="Adds a section under the Explorer's file tree with what the agents of the workspace asked you and finished since you last pressed Got it, read from their own end-of-turn messages. It changes only when a turn ends, never while your pointer is on it."
+            {...bindToggle("catchUpPanel", preferences, setPreference)}
+          />
+        ) : null}
+      </SettingsSection>
+
       <SessionSearchSettings />
 
       <SettingsSection

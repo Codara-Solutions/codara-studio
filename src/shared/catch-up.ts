@@ -1,0 +1,342 @@
+// The Catch-up panel (DESIGN.md, "Catch-up panel"): what each agent pane of
+// a workspace asked and finished since the user last pressed Got it, read
+// from the agent's own end-of-turn message. No model call: a report is
+// parsed by its headings, and a question is the same question when its
+// words are.
+//
+// Pure and shared: main applies reports as turns end and persists the
+// result (src/main/catch-up.ts), the renderer applies Got it to what it
+// shows, and scripts/test-catch-up.cjs runs both without the app.
+
+/** What one end-of-turn message says. */
+export interface CatchUpReport {
+  /** The message had at least one heading this parser knows. */
+  structured: boolean;
+  finished: string[];
+  /** The whole list of open asks; null when the message has no such block. */
+  needs: string[] | null;
+  /** Asks that add to the open ones without closing any ("Still waiting:"). */
+  asks: string[];
+  /** What still runs; null when the message does not say. */
+  running: string[] | null;
+}
+
+export interface CatchUpQuestion {
+  key: string;
+  text: string;
+  asked: number;
+  firstAt: number;
+  lastAt: number;
+  /** When the user pressed Got it with it on screen; null while unseen. */
+  seenAt: number | null;
+}
+
+export interface CatchUpItem {
+  key: string;
+  text: string;
+  at: number;
+}
+
+export interface CatchUpPane {
+  paneId: string;
+  workspaceId: string;
+  tabId: string;
+  /** The pane's tab, as the agent's name. */
+  title: string;
+  /** The agent session the last report came from, when its hooks say. */
+  sessionId: string | null;
+  questions: CatchUpQuestion[];
+  finished: CatchUpItem[];
+  running: CatchUpItem[];
+  /** The user submitted in the pane since its last report. */
+  answered: boolean;
+  updatedAt: number;
+  gotItAt: number | null;
+}
+
+/** What the panel had on screen when Got it was pressed, per pane. */
+export interface CatchUpSeen {
+  paneId: string;
+  questions: string[];
+  finished: string[];
+}
+
+const ITEM_MAX_CHARS = 280;
+const FINISHED_MAX = 20;
+const QUESTIONS_MAX = 20;
+
+type Block = "needs" | "finished" | "running" | "verified" | "other";
+
+// Heading words, lower case with punctuation dropped. Several spellings of
+// the same block, since agents vary the words between reports.
+const HEADINGS: Record<string, Block> = {};
+for (const [block, words] of [
+  ["needs", ["need from you", "needs from you", "needs you", "need you", "needed from you", "questions", "question", "open questions", "questions for you", "decisions", "decision needed", "decisions needed", "waiting on you", "blocked on you", "action needed", "actions needed", "your call", "asks", "for you", "next from you"]],
+  ["finished", ["changed", "what changed", "changes", "done", "summary", "result", "results", "shipped", "finished", "completed", "outcome", "what i did"]],
+  ["running", ["still running", "running", "in progress", "background", "pending", "in flight"]],
+  ["verified", ["verified", "verification", "evidence", "tests", "proof", "checks"]],
+] as const) {
+  for (const word of words) HEADINGS[word] = block;
+}
+
+const EMPTY_ITEM_RE = /^(?:nothing|none|n\/?a|no(?:thing)? (?:else|more|new)|nothing (?:else|new|more)|-|—)[.!]?$/i;
+const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;
+const ITEM_RE = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.*)$/;
+const BOLD_HEADING_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)([^*_]{1,48}?)\s*:?\s*(?:\*\*|__)\s*:?\s*(.*)$/;
+const HASH_HEADING_RE = /^\s*#{1,6}\s+(.{1,48}?)\s*:?\s*$/;
+const PLAIN_HEADING_RE = /^\s*([A-Za-z][A-Za-z ]{1,30}):\s*(.*)$/;
+
+function headingWord(raw: string): string {
+  return raw.toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function cleanText(raw: string): string {
+  const text = raw
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length > ITEM_MAX_CHARS ? `${text.slice(0, ITEM_MAX_CHARS - 1).trimEnd()}…` : text;
+}
+
+function heading(line: string): { block: Block; rest: string } | null {
+  const bold = BOLD_HEADING_RE.exec(line);
+  if (bold) {
+    // A bold phrase opening a sentence is emphasis, not a heading, unless
+    // its words are a known heading.
+    const block = HEADINGS[headingWord(bold[1])];
+    if (block) return { block, rest: bold[2] };
+    if (!bold[2].trim() || /^\s*(?:#|\*\*|__)/.test(line) || /:\s*(?:\*\*|__)|(?:\*\*|__)\s*:/.test(line)) {
+      return { block: "other", rest: bold[2] };
+    }
+    return null;
+  }
+  const hash = HASH_HEADING_RE.exec(line);
+  if (hash) return { block: HEADINGS[headingWord(hash[1])] ?? "other", rest: "" };
+  const plain = PLAIN_HEADING_RE.exec(line);
+  if (plain) {
+    const block = HEADINGS[headingWord(plain[1])];
+    if (block) return { block, rest: plain[2] };
+  }
+  return null;
+}
+
+function firstSentence(message: string): string {
+  const line = message.split(/\r?\n/).map((entry) => entry.trim()).find((entry) => entry && !/^[#>|`-]{1,3}$/.test(entry)) ?? "";
+  const text = cleanText(line.replace(/^#+\s*/, ""));
+  const end = text.search(/[.!?](?:\s|$)/);
+  return end > 20 ? text.slice(0, end + 1) : text;
+}
+
+function lastQuestion(message: string): string | null {
+  const lines = message.split(/\r?\n/).map((entry) => entry.trim()).filter(Boolean);
+  const last = lines[lines.length - 1];
+  if (!last || !/\?\s*(?:\*\*|_)?\s*$/.test(last)) return null;
+  const text = cleanText(last.replace(ITEM_RE, "$1"));
+  // The question is the last sentence of the line.
+  const sentences = text.match(/[^.!?]+[.!?]+/g);
+  return (sentences ? sentences[sentences.length - 1] : text).trim() || null;
+}
+
+/**
+ * Reads the common end-of-turn report: bold headings (Changed, Verified,
+ * Still running, Need from you) with numbered or bulleted items, and single
+ * "Still waiting:" lines. A message with no such heading still yields its
+ * first sentence as finished and a closing question as an ask.
+ */
+export function parseCatchUpReport(message: string): CatchUpReport {
+  const items: Record<Block, string[]> = { needs: [], finished: [], running: [], verified: [], other: [] };
+  const seen = new Set<Block>();
+  const asks: string[] = [];
+  let block: Block | null = null;
+  let open: string | null = null;
+  const flush = () => {
+    if (block && open !== null) {
+      const text = cleanText(open);
+      if (text && !EMPTY_ITEM_RE.test(text)) items[block].push(text);
+    }
+    open = null;
+  };
+  let fenced = false;
+  for (const line of message.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    const waiting = STILL_WAITING_RE.exec(line);
+    if (waiting) {
+      flush();
+      const text = cleanText(waiting[1]);
+      if (text && !EMPTY_ITEM_RE.test(text)) asks.push(text);
+      continue;
+    }
+    const head = heading(line);
+    if (head) {
+      flush();
+      block = head.block;
+      seen.add(block);
+      if (head.rest.trim()) open = head.rest;
+      continue;
+    }
+    if (!block) continue;
+    if (!line.trim()) {
+      flush();
+      continue;
+    }
+    const item = ITEM_RE.exec(line);
+    if (item) {
+      flush();
+      open = item[1];
+    } else {
+      open = open === null ? line : `${open} ${line}`;
+    }
+  }
+  flush();
+  const structured = seen.has("needs") || seen.has("finished") || seen.has("running") || seen.has("verified");
+  if (!structured) {
+    const question = lastQuestion(message);
+    if (question) asks.push(question);
+    const summary = firstSentence(message);
+    const finished = summary && !(question && questionKey(summary) === questionKey(question)) && !asks.length ? [summary] : [];
+    return { structured: false, finished, needs: null, asks, running: null };
+  }
+  return {
+    structured: true,
+    finished: items.finished,
+    needs: seen.has("needs") ? items.needs : null,
+    asks,
+    running: seen.has("running") ? items.running : null,
+  };
+}
+
+/** The words of a question, for matching it across reports. */
+export function questionKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/^\s*(?:\d{1,2}[.)]|[-*•])\s+/, "")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+const STOP_WORDS = new Set(["the", "a", "an", "to", "of", "or", "and", "on", "for", "in", "is", "it", "this", "that", "your", "you", "me", "i", "we", "do", "should", "can", "please", "still", "waiting"]);
+
+function words(key: string): Set<string> {
+  return new Set(key.split(" ").filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
+}
+
+/** Two asks are the same when most of their words are. */
+export function sameQuestion(a: string, b: string): boolean {
+  if (a === b) return true;
+  const short = a.length < b.length ? a : b;
+  const long = a.length < b.length ? b : a;
+  if (short.length >= 16 && long.includes(short)) return true;
+  const wa = words(a);
+  const wb = words(b);
+  if (wa.size < 3 || wb.size < 3) return false;
+  let common = 0;
+  for (const word of wa) if (wb.has(word)) common += 1;
+  return common / (wa.size + wb.size - common) >= 0.6;
+}
+
+export function emptyCatchUpPane(paneId: string, workspaceId: string, tabId: string, title: string, at: number): CatchUpPane {
+  return { paneId, workspaceId, tabId, title, sessionId: null, questions: [], finished: [], running: [], answered: false, updatedAt: at, gotItAt: null };
+}
+
+function ask(questions: CatchUpQuestion[], text: string, at: number): CatchUpQuestion {
+  const key = questionKey(text);
+  const before = questions.find((question) => sameQuestion(question.key, key));
+  // The newest wording is shown; the key stays, so what the user saw keeps matching.
+  if (before) return { ...before, text, asked: before.asked + 1, lastAt: at };
+  return { key, text, asked: 1, firstAt: at, lastAt: at, seenAt: null };
+}
+
+/**
+ * One end-of-turn report applied to its pane. A list of open asks replaces
+ * the open ones (an ask it drops is closed); "Still waiting" and a closing
+ * question add to them; a report that says nothing about asks keeps them.
+ * A user prompt in the pane since the last report answered what was open.
+ */
+export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at: number): CatchUpPane {
+  let questions = pane.answered ? [] : pane.questions;
+  if (report.needs) {
+    const next: CatchUpQuestion[] = [];
+    for (const text of report.needs) {
+      const entry = ask(questions, text, at);
+      if (!next.some((question) => question.key === entry.key)) next.push(entry);
+    }
+    questions = next;
+  }
+  for (const text of report.asks) {
+    const entry = ask(questions, text, at);
+    const index = questions.findIndex((question) => question.key === entry.key);
+    // An ask already counted by this report's own list is not asked twice.
+    if (index >= 0 && questions[index].lastAt === at) continue;
+    questions = index >= 0 ? questions.map((question, i) => (i === index ? entry : question)) : [...questions, entry];
+  }
+  let finished = pane.finished;
+  for (const text of report.finished) {
+    const key = questionKey(text);
+    finished = [...finished.filter((item) => item.key !== key), { key, text, at }];
+  }
+  let running = pane.running;
+  if (report.running) running = report.running.map((text) => ({ key: questionKey(text), text, at }));
+  else if (report.structured) running = [];
+  return {
+    ...pane,
+    questions: questions.slice(-QUESTIONS_MAX),
+    finished: finished.slice(-FINISHED_MAX),
+    running,
+    answered: false,
+    updatedAt: at,
+  };
+}
+
+/** The user submitted something in the pane. */
+export function applyCatchUpPrompt(pane: CatchUpPane): CatchUpPane {
+  return pane.answered || pane.questions.length === 0 ? pane : { ...pane, answered: true };
+}
+
+/**
+ * Got it: what was on screen is read. Finished items shown go, questions
+ * shown stay as seen. Anything that arrived after the screen was drawn is
+ * left as it was.
+ */
+export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: number): CatchUpPane {
+  const questions = new Set(seen.questions);
+  const finished = new Set(seen.finished);
+  return {
+    ...pane,
+    questions: pane.questions.map((question) =>
+      questions.has(question.key) && question.seenAt === null ? { ...question, seenAt: at } : question,
+    ),
+    finished: pane.finished.filter((item) => !finished.has(item.key)),
+    gotItAt: at,
+  };
+}
+
+/** Open questions of these panes the user has not marked as read. */
+export function unseenQuestionCount(panes: readonly CatchUpPane[]): number {
+  let count = 0;
+  for (const pane of panes) for (const question of pane.questions) if (question.seenAt === null) count += 1;
+  return count;
+}
+
+/** Items in `next` the screen showing `shown` does not have yet. */
+export function newerCatchUpCount(shown: readonly CatchUpPane[], next: readonly CatchUpPane[]): number {
+  const byPane = new Map(shown.map((pane) => [pane.paneId, pane]));
+  let count = 0;
+  for (const pane of next) {
+    const before = byPane.get(pane.paneId);
+    const questions = new Set(before?.questions.map((question) => `${question.key}\u0000${question.asked}`));
+    const finished = new Set(before?.finished.map((item) => `${item.key}\u0000${item.at}`));
+    for (const question of pane.questions) if (!questions.has(`${question.key}\u0000${question.asked}`)) count += 1;
+    for (const item of pane.finished) if (!finished.has(`${item.key}\u0000${item.at}`)) count += 1;
+  }
+  return count;
+}
+
+/** Whether a pane has anything for the panel. */
+export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
+  return pane.questions.length > 0 || pane.finished.length > 0 || pane.running.length > 0;
+}

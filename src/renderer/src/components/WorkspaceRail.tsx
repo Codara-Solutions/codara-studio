@@ -50,6 +50,9 @@ import ResizeHandle from "../panels/ResizeHandle";
 import SectionHeader from "../panels/SectionHeader";
 import AgentsRailSwitch from "./agent-board/AgentsRailSwitch";
 import { useRailView } from "./agent-board/railView";
+
+// Off by default, so its code loads only once the setting is on.
+const CatchUpPanel = React.lazy(() => import("./catch-up/CatchUpPanel"));
 import {
   beforeItemForVerticalPlan,
   planVerticalReorder,
@@ -226,6 +229,8 @@ interface RailProps {
   onDeleteFile: (path: string) => void;
   onRenameFile: (oldPath: string, entry: FsEntry) => void;
   onRunPlan: (entry: FsEntry, backend?: ChatBackendKind) => void;
+  // The Catch-up panel under the file tree (Settings, Sessions, Catch-up).
+  catchUpEnabled?: boolean;
   // Shared git status (owned by App) — feeds the Source Control panel and
   // the explorer's changed-file decorations from one poll.
   git: SharedGitStatus;
@@ -1239,6 +1244,11 @@ function WorkspaceRail(props: RailProps) {
                 />
               </React.Fragment>
             ))}
+            {props.catchUpEnabled && !collapsed.explorer && (
+              <React.Suspense fallback={null}>
+                <CatchUpPanel workspaceId={ws.id} />
+              </React.Suspense>
+            )}
           </>
         );
       }
