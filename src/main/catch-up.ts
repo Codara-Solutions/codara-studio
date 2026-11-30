@@ -161,6 +161,7 @@ export class CatchUpStore {
     if (!pane) return;
     this.panes.delete(paneId);
     this.save();
+    this.dropRecord(pane);
     if (this.enabled) this.deps.changed(pane.workspaceId);
   }
 
@@ -168,12 +169,14 @@ export class CatchUpStore {
     const before = this.panes.get(event.paneId);
     if (event.kind === "prompt") {
       this.lastReport.delete(event.paneId);
-      // An answer changes nothing on screen until the agent's turn ends.
+      // An answer changes nothing in the panel until the agent's turn ends,
+      // but the Agents tab and the rail stop counting it as waiting on the user.
       if (!before) return;
       const next = applyCatchUpPrompt(before);
       if (next === before) return;
       this.panes.set(event.paneId, next);
       this.save();
+      this.deps.changed(event.workspaceId);
       return;
     }
     if (typeof event.message !== "string" || !event.message.trim()) return;
@@ -204,6 +207,16 @@ export class CatchUpStore {
       writeAtomic(path.join(this.deps.recordDir(after.workspaceId), name), `${JSON.stringify(record, null, 2)}\n`);
     } catch (err) {
       this.deps.log?.(`could not write the Got it record: ${String(err)}`);
+    }
+  }
+
+  private dropRecord(pane: CatchUpPane): void {
+    const name = catchUpRecordName(pane.sessionId);
+    if (!this.deps.recordDir || !name) return;
+    try {
+      fs.rmSync(path.join(this.deps.recordDir(pane.workspaceId), name), { force: true });
+    } catch (err) {
+      this.deps.log?.(`could not remove the Got it record: ${String(err)}`);
     }
   }
 

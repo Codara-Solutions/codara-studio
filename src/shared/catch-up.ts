@@ -8,6 +8,8 @@
 // result (src/main/catch-up.ts), the renderer applies Got it to what it
 // shows, and scripts/test-catch-up.cjs runs both without the app.
 
+import type { NavigationTarget } from "./types";
+
 /** What one end-of-turn message says. */
 export interface CatchUpReport {
   /** The message had at least one heading this parser knows. */
@@ -79,14 +81,15 @@ for (const [block, words] of [
   for (const word of words) HEADINGS[word] = block;
 }
 
-const EMPTY_ITEM_RE = /^(?:nothing|none|n\/?a|no(?:thing)? (?:else|more|new)|nothing (?:else|new|more)|-|—)[.!]?$/i;
+const EMPTY_ITEM_RE = /^(?:nothing|none|n\/?a|no(?:thing)? (?:else|more|new)|nothing (?:else|new|more)|-|\u2014)[.!]?$/i;
 // In a list of asks or of running work, "Nothing right now." and "None for
 // now" say there is none; only a real question starting that way is kept.
-const EMPTY_ASK_RE = /^(?:nothing|none|no|n\/?a)\b/i;
+// A longer line ("No rush: pick a name for the bucket.") is a real ask.
+const EMPTY_ASK_RE = /^(?:nothing|none|no|n\/?a)\b[^?]{0,20}$/i;
 
 function emptyItem(block: Block | "asks", text: string): boolean {
   if (EMPTY_ITEM_RE.test(text)) return true;
-  return (block === "needs" || block === "running" || block === "asks") && EMPTY_ASK_RE.test(text) && !text.includes("?");
+  return (block === "needs" || block === "running" || block === "asks") && EMPTY_ASK_RE.test(text);
 }
 const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;
 const ITEM_RE = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.*)$/;
@@ -183,6 +186,11 @@ export function parseCatchUpReport(message: string): CatchUpReport {
     subs = [];
   };
   const weak = new Set<Block>();
+  // Whether the block has text yet, the line before was blank, and the
+  // last line outside any block (a closing question after the report).
+  let filled = false;
+  let blank = false;
+  let outside: string | null = null;
   let fenced = false;
   for (const line of message.split(/\r?\n/)) {
     if (/^\s*```/.test(line)) {
@@ -206,6 +214,9 @@ export function parseCatchUpReport(message: string): CatchUpReport {
     if (head) {
       flush();
       block = head.block;
+      filled = Boolean(head.rest.trim());
+      blank = false;
+      outside = null;
       if (head.strong) seen.add(block);
       else weak.add(block);
       if (head.rest.trim()) {
@@ -214,13 +225,23 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       }
       continue;
     }
-    if (!block) continue;
     if (!line.trim()) {
       flush();
+      blank = true;
       continue;
     }
     const item = ITEM_RE.exec(line);
     const indent = line.length - line.trimStart().length;
+    // After a blank line, an unindented sentence that is not an item ends
+    // the block: "Let me know if you want anything else." is no question.
+    if (block && blank && !item && indent === 0 && filled) block = null;
+    blank = false;
+    if (!block) {
+      outside = line;
+      continue;
+    }
+    outside = null;
+    filled = true;
     if (item && open !== null && indent > openIndent) {
       // An indented bullet under an item is part of it (its options, say).
       subs.push(item[1]);
@@ -243,6 +264,8 @@ export function parseCatchUpReport(message: string): CatchUpReport {
     const finished = summary && !(question && questionKey(summary) === questionKey(question)) && !asks.length ? [summary] : [];
     return { structured: false, finished, needs: null, asks, running: weak.has("running") ? items.running : null };
   }
+  const closing = outside ? lastQuestion(outside) : null;
+  if (closing && !asks.some((entry) => questionKey(entry) === questionKey(closing))) asks.push(closing);
   return {
     structured: true,
     finished: items.finished,
@@ -282,6 +305,9 @@ export function sameQuestion(a: string, b: string): boolean {
   if (wa.size < 3 || wb.size < 3) return false;
   let common = 0;
   for (const word of wa) if (wb.has(word)) common += 1;
+  // One wording may add words to the other; when each has words the other
+  // lacks ("delete the bucket" and "keep the bucket") they are two questions.
+  if (common !== wa.size && common !== wb.size) return false;
   return common / (wa.size + wb.size - common) >= 0.6;
 }
 
@@ -412,6 +438,8 @@ export interface CatchUpLive {
   name: string;
   text: string;
   since: number;
+  /** Where a click goes, kept with the line so it outlives the agent's state. */
+  target?: NavigationTarget;
 }
 
 export interface CatchUpLiveShown {
@@ -486,7 +514,8 @@ export function newerCatchUpLiveCount(shown: readonly CatchUpLive[], next: reado
 export function catchUpOpenQuestions(panes: readonly CatchUpPane[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pane of panes) {
-    if (pane.questions.length === 0) continue;
+    // Answered in the pane: it no longer waits on the user.
+    if (pane.questions.length === 0 || pane.answered) continue;
     const newest = [...pane.questions].sort((a, b) => Number(a.seenAt !== null) - Number(b.seenAt !== null) || b.lastAt - a.lastAt);
     out[pane.paneId] = newest[0].text;
   }

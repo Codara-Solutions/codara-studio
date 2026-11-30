@@ -162,6 +162,23 @@ test("review round 1: running clears, distinct questions stay distinct", ({ mod 
   assert.equal(state.questions.length, 2);
 });
 
+test("review round 2: text after a list, opposite questions, real asks starting with No", ({ mod }) => {
+  const polite = mod.parseCatchUpReport("**Need from you**\n1. Keep rows?\n\nLet me know if you want anything else.");
+  assert.deepEqual(polite.needs, ["Keep rows?"]);
+  assert.deepEqual(polite.asks, []);
+  const closing = mod.parseCatchUpReport("**Changed**\n- Fixed it\n\nWant me to also open the pull request?");
+  assert.deepEqual(closing.finished, ["Fixed it"]);
+  assert.deepEqual(closing.asks, ["Want me to also open the pull request?"]);
+  assert.deepEqual(mod.parseCatchUpReport("**Changed**\n\nRewrote the importer.").finished, ["Rewrote the importer."], "a heading's own paragraph stays");
+  assert.equal(mod.sameQuestion(mod.questionKey("Should I delete the old staging bucket on S3?"), mod.questionKey("Should I keep the old staging bucket on S3?")), false);
+  assert.equal(mod.sameQuestion(mod.questionKey("Keep rows with a missing date?"), mod.questionKey("Should the importer keep rows with a missing date?")), true);
+  assert.deepEqual(mod.parseCatchUpReport("**Need from you**\n- No rush: pick a name for the new bucket.").needs, ["No rush: pick a name for the new bucket."]);
+  assert.deepEqual(
+    mod.parseCatchUpReport("**Need from you**\n- Nothing blocks the merge, but confirm the deploy window.").needs,
+    ["Nothing blocks the merge, but confirm the deploy window."],
+  );
+});
+
 test("no blocks at all: first sentence finished, a closing question asked", ({ mod }) => {
   const plain = mod.parseCatchUpReport("Moved the docs into the new folder. Links are updated too.\n\nThere is one leftover page.");
   assert.equal(plain.structured, false);
@@ -282,7 +299,8 @@ test("on: a report is kept, sent once, and survives a restart", ({ store: mod, t
   fx.emit({ kind: "report", message: FOUR_BLOCKS });
   assert.deepEqual(fx.changed, ["ws-1"]);
   fx.emit({ kind: "prompt", message: null });
-  assert.deepEqual(fx.changed, ["ws-1"], "an answer waits for the turn to end");
+  assert.deepEqual(fx.changed, ["ws-1", "ws-1"], "an answer tells the Agents tab, the panel waits for the turn to end");
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "the questions stay until the next report");
   const after = fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [], finished: fx.store.list("ws-1")[0].finished.map((f) => f.key) }]);
   assert.equal(after[0].finished.length, 0);
   assert.equal(after[0].gotItAt, 10 * MIN);
@@ -324,6 +342,8 @@ test("Got it writes the session's record where its agent can read it", ({ store:
   odd.emit({ kind: "report", message: FOUR_BLOCKS, sessionId: "../../x" });
   odd.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [], finished: [] }]);
   assert.equal(fs.existsSync(path.join(temp, "odd", "workspace-data")), false, "no record without a safe session id");
+  fx.store.forget("pane-1");
+  assert.equal(fs.existsSync(record), false, "closing the pane removes its record");
 });
 
 test("open questions for the Agents tab: the newest unseen one per pane", ({ mod }) => {
@@ -335,6 +355,7 @@ test("open questions for the Agents tab: the newest unseen one per pane", ({ mod
     { p: "new" },
   );
   assert.deepEqual(mod.catchUpOpenQuestions([{ ...pane, questions: [q("a", 1, 2), q("b", 3, 4)] }]), { p: "b" });
+  assert.deepEqual(mod.catchUpOpenQuestions([{ ...pane, answered: true, questions: [q("a", 1)] }]), {}, "answered in the pane, it waits no more");
 });
 
 test("a pane closed while off does not come back; a Stop sent twice counts once", ({ store: mod, temp }) => {

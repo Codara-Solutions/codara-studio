@@ -69,9 +69,10 @@ One JSON file per agent session, replaced whole at each Got it:
 Times are milliseconds since 1970. `seen` are the open questions the user
 has marked as read, `unseen` the ones still open and not read. An agent can
 read it to tell that a question it keeps asking has been seen, and not ask it
-again in the same words. A question leaves both lists when a later report no
-longer asks it or the user answers in the pane. The file is written only while
-the setting is on and is never read back by Codara.
+again in the same words. The file is a snapshot taken at Got it: it is
+rewritten at the next Got it, not when a report or an answer changes the open
+questions, so `gotItAt` says how old it is. It is removed when its pane is
+closed, and stays (unread by Codara) if the setting is turned off.
 
 ## How Codara sessions get its tools
 
