@@ -101,6 +101,11 @@ const props = {
   activePath: null,
   git: { status: null, log: null, loading: false, readError: null, gitVersion: 0, refresh: async () => undefined, bumpVersion: noop, notifyChanged: noop },
   activeDiffTarget: null,
+  // The rail reads this on every render (the Explorer follows the active pane's folder).
+  sourceRepo: {
+    shown: null, picked: false, choices: [], elsewhere: null, truncated: false,
+    pick: noop, activePaneId: null, activeFolder: null, activeRepo: null,
+  },
   onCreateWorkspaceGroup: () => "g-new",
 };
 const handlers = Object.fromEntries([
