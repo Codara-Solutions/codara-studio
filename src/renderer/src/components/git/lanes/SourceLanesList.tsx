@@ -18,6 +18,7 @@ import { MergePullRequestDialog } from "../GitHubSection";
 import { splitPath, statusColor, statusGlyph, statusLabel } from "../git-ui";
 import { useLaneCollisions } from "./LaneCollisions";
 import LaneReviewButton from "./LaneReviewButton";
+import LaneSize, { hasLaneSize, LaneSizeFace } from "./LaneSize";
 import NewAgentDialog from "./NewAgentDialog";
 import "./lanes.css";
 
@@ -47,17 +48,6 @@ function openLane(lane: SourceLane, actions: LaneActions): void {
   }
   const entry = actions.externalWorktrees?.find((item) => item.path === lane.path);
   if (entry?.branch) actions.onOpenExternalWorktree?.(entry);
-}
-
-function LaneStat({ lane }: { lane: SourceLane }): React.ReactElement | null {
-  const changes = lane.changes;
-  if (!changes || (changes.additions === 0 && changes.deletions === 0)) return null;
-  return (
-    <span className="lane-stat" title={changes.base ? `Since ${changes.base}` : "Uncommitted changes"}>
-      {changes.additions > 0 && <span style={{ color: "var(--ok)" }}>+{changes.additions}</span>}
-      {changes.deletions > 0 && <span style={{ color: "var(--danger)" }}>−{changes.deletions}</span>}
-    </span>
-  );
 }
 
 function LaneFileRow({ file, onOpen }: { file: LaneFile; onOpen: () => void }): React.ReactElement {
@@ -212,9 +202,15 @@ function LaneRow({
               active={false}
             />
           </span>
-          <LaneStat lane={lane} />
+          {hasLaneSize(lane.changes) ? (
+            <span aria-hidden="true" className="lane-stat lane-size-spacer">
+              <LaneSizeFace changes={lane.changes} />
+            </span>
+          ) : null}
         </span>
       </button>
+      {/* Over its spacer, outside the row's button: a control inside a button is not reachable. */}
+      {hasLaneSize(lane.changes) ? <LaneSize changes={lane.changes} /> : null}
       {collision ? <div className="lane-collision" data-testid="source-lane-collision">{collision}</div> : null}
       {open && children}
     </div>
