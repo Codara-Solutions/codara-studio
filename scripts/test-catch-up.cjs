@@ -119,6 +119,49 @@ test("a report that drops a question closes it", ({ mod }) => {
   assert.deepEqual(state.questions, []);
 });
 
+test("review round 1: shapes agents really write", ({ mod }) => {
+  // "Nothing right now." under Need from you is no question.
+  for (const none of ["Nothing right now.", "None for now.", "No, all clear", "nothing"]) {
+    assert.deepEqual(mod.parseCatchUpReport(`**Changed**\n- x\n\n**Need from you:** ${none}`).needs, [], none);
+  }
+  assert.deepEqual(mod.parseCatchUpReport("**Need from you**\n1. No backups before Friday?").needs, ["No backups before Friday?"]);
+  // Indented options belong to their question.
+  assert.deepEqual(
+    mod.parseCatchUpReport("**Need from you**\n1. Which database should I use?\n   - Postgres\n   - SQLite\n2. Ship it today?").needs,
+    ["Which database should I use? (Postgres, SQLite)", "Ship it today?"],
+  );
+  // A plain "Tests: ..." line is a sentence, not a report heading.
+  const plain = mod.parseCatchUpReport("I fixed the login bug.\nTests: all 40 pass.\nShould I open the pull request?");
+  assert.equal(plain.structured, false);
+  assert.deepEqual(plain.asks, ["Should I open the pull request?"]);
+  assert.deepEqual(mod.parseCatchUpReport("Done with the docs.\nStill running: the nightly export").running, ["the nightly export"]);
+  // A bold label inside the list does not end it.
+  assert.deepEqual(
+    mod.parseCatchUpReport("**Need from you**\n1. Keep the old flag?\n**Why:** it is still read by the mobile app\n2. Approve the deploy?").needs,
+    ["Keep the old flag? it is still read by the mobile app", "Approve the deploy?"],
+  );
+});
+
+test("review round 1: running clears, distinct questions stay distinct", ({ mod }) => {
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport("**Changed**\n- x\n\n**Still running**\n- The nightly build"), MIN);
+  assert.equal(state.running.length, 1);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("The build finished and is green."), 2 * MIN);
+  assert.deepEqual(state.running, [], "a later report with no Still running clears it");
+  state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Merge pull request 358 into main now?"])), MIN);
+  state = mod.applyCatchUpReport(
+    state,
+    mod.parseCatchUpReport(report(["Merge pull request 358 into main now?", "Merge pull request 359 into main now?"])),
+    2 * MIN,
+  );
+  assert.deepEqual(
+    state.questions.map((q) => [q.text, q.asked]),
+    [["Merge pull request 358 into main now?", 2], ["Merge pull request 359 into main now?", 1]],
+  );
+  // Two near-identical asks in one list are two rows, matched once each.
+  state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Rename the billing export job?", "Rename the billing export job now?"])), MIN);
+  assert.equal(state.questions.length, 2);
+});
+
 test("no blocks at all: first sentence finished, a closing question asked", ({ mod }) => {
   const plain = mod.parseCatchUpReport("Moved the docs into the new folder. Links are updated too.\n\nThere is one leftover page.");
   assert.equal(plain.structured, false);
@@ -252,6 +295,25 @@ test("on: a report is kept, sent once, and survives a restart", ({ store: mod, t
   assert.deepEqual(mod.parseCatchUpSeen([{ paneId: 1 }, { paneId: "p", questions: ["a", 2], finished: "x" }]), [
     { paneId: "p", questions: ["a"], finished: [] },
   ]);
+});
+
+test("a pane closed while off does not come back; a Stop sent twice counts once", ({ store: mod, temp }) => {
+  const now = { at: 10 * MIN };
+  const fx = storeFixture(mod, temp, now);
+  fx.store.setEnabled(true);
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  now.at += 3_000;
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  assert.equal(fx.store.list("ws-1")[0].questions[0].asked, 1, "the same Stop again within seconds is one turn");
+  now.at += MIN;
+  fx.emit({ kind: "report", message: FOUR_BLOCKS });
+  assert.equal(fx.store.list("ws-1")[0].questions[0].asked, 2, "a later turn asking again counts");
+  fx.store.setEnabled(false);
+  fx.store.forget("pane-1");
+  assert.equal(fx.changed.length, 2, "off, nothing is sent");
+  const later = storeFixture(mod, temp);
+  later.store.setEnabled(true);
+  assert.deepEqual(later.store.list("ws-1"), []);
 });
 
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {

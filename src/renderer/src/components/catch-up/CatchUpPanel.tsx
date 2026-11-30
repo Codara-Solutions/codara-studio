@@ -66,6 +66,12 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   const held = pointerIn || focusIn;
   const heldRef = useRef(held);
   heldRef.current = held;
+  const rootRef = useRef<HTMLDivElement>(null);
+  // A focused button that goes (Got it, "N newer · show") sends no blur, so
+  // after each render the hold lets go if focus is no longer inside.
+  useEffect(() => {
+    if (focusIn && !rootRef.current?.contains(document.activeElement)) setFocusIn(false);
+  });
 
   useEffect(() => {
     let alive = true;
@@ -147,6 +153,8 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     const needs: Row[] = [];
     const finished: Row[] = [];
     const running: Row[] = [];
+    // An agent mid-turn shows its live line; its last report's Running rows are old.
+    const live = new Set(liveShown.filter((entry) => entry.kind === "running").map((entry) => entry.key));
     for (const entry of liveShown) {
       const target = targets.get(entry.key);
       if (!target) continue;
@@ -170,6 +178,7 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
       for (const item of pane.finished) {
         finished.push({ key: `${pane.paneId}:f:${item.key}`, target, text: item.text, meta: `${name} · ${ago(item.at, now)}` });
       }
+      if (live.has(`pane:${pane.paneId}`)) continue;
       for (const item of pane.running) {
         running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name });
       }
@@ -191,10 +200,13 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
   return (
     <div
       className={`catch-up${collapsed ? " is-collapsed" : ""}`}
+      ref={rootRef}
       data-testid="catch-up-panel"
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}
-      onFocus={() => setFocusIn(true)}
+      // Keyboard focus holds the list; a mouse click's focus does not, or it
+      // would stay frozen after the pointer left.
+      onFocus={(event) => setFocusIn(event.target.matches(":focus-visible"))}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false);
       }}
