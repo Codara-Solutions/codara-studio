@@ -2,21 +2,29 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   applyCatchUpGotIt,
   newerCatchUpCount,
+  newerCatchUpLiveCount,
+  throttleCatchUpLive,
   unseenQuestionCount,
+  type CatchUpLive,
+  type CatchUpLiveMemo,
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
 import { formatAgentSpan } from "@shared/agent-board";
+import type { NavigationTarget } from "@shared/types";
 import { SectionHeader } from "../../panels/SectionHeader";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
 // panel"): for the agent panes of the workspace in view, what they asked
 // that is still open, what they finished since Got it, and what still runs.
-// Main sends a new list only when a turn ends or Got it is pressed; while
-// the pointer or the keyboard is in the panel the list on screen holds, and
-// what came after waits behind one "N newer · show" line.
+// Main sends a new list only when a turn ends or Got it is pressed. While a
+// turn runs, each agent adds one live line (what it is doing, or the prompt
+// it raised) from the rail's agent lines, changing at most once a minute.
+// While the pointer or the keyboard is in the panel what is on screen holds,
+// and what came after waits behind one "N newer · show" line.
 
 const COLLAPSED_KEY = "codara.catchUp.collapsed";
 
@@ -35,7 +43,7 @@ function ago(at: number, now: number): string {
 
 interface Row {
   key: string;
-  pane: CatchUpPane;
+  target: NavigationTarget;
   text: string;
   meta: string;
   seen?: boolean;
@@ -81,8 +89,40 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     if (!held) setShown(latest);
   }, [held, latest]);
 
-  const newer = held ? newerCatchUpCount(shown, latest) : 0;
-  const unseen = unseenQuestionCount(shown);
+  const lines = useWorkspaceAgentLines(workspaceId);
+  const { wanted, targets } = useMemo(() => {
+    const wanted: CatchUpLive[] = [];
+    const targets = new Map<string, NavigationTarget>();
+    for (const line of lines) {
+      if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
+      targets.set(line.key, line.target);
+      wanted.push(
+        line.state === "working"
+          ? // Its own note, else the task it was given: never the last turn's message, which is old news.
+            { key: line.key, kind: "running", name: line.name, text: (line.fromNote ? line.text : line.task) || "Working", since: line.since }
+          : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since },
+      );
+    }
+    return { wanted, targets };
+  }, [lines]);
+  const liveMemo = useRef<CatchUpLiveMemo>({});
+  const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
+  const [liveShown, setLiveShown] = useState<CatchUpLive[]>([]);
+  const [wake, setWake] = useState(0);
+  useEffect(() => {
+    const result = throttleCatchUpLive(liveMemo.current, wanted, Date.now());
+    liveMemo.current = result.memo;
+    setLiveLatest(result.shown);
+    if (result.wakeAt === null) return;
+    const timer = window.setTimeout(() => setWake((value) => value + 1), Math.max(0, result.wakeAt - Date.now()) + 50);
+    return () => window.clearTimeout(timer);
+  }, [wanted, wake]);
+  useEffect(() => {
+    if (!held) setLiveShown(liveLatest);
+  }, [held, liveLatest]);
+
+  const newer = held ? newerCatchUpCount(shown, latest) + newerCatchUpLiveCount(liveShown, liveLatest) : 0;
+  const unseen = unseenQuestionCount(shown) + liveShown.filter((entry) => entry.kind === "asking").length;
 
   const gotIt = useCallback(() => {
     const seen = seenOf(shown);
@@ -107,34 +147,46 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
     const needs: Row[] = [];
     const finished: Row[] = [];
     const running: Row[] = [];
+    for (const entry of liveShown) {
+      const target = targets.get(entry.key);
+      if (!target) continue;
+      const span = formatAgentSpan(now - entry.since);
+      if (entry.kind === "asking") {
+        needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · waiting now` });
+      } else {
+        running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · working${entry.since ? ` for ${span}` : ""}` });
+      }
+    }
     for (const pane of shown) {
+      const target: NavigationTarget = { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId };
       const name = pane.title || "Agent";
       for (const question of pane.questions) {
         const when =
           question.asked > 1
             ? `asked ${question.asked} times since ${ago(question.firstAt, now)}`
             : ago(question.lastAt, now);
-        needs.push({ key: `${pane.paneId}:q:${question.key}`, pane, text: question.text, meta: `${name} · ${when}`, seen: question.seenAt !== null });
+        needs.push({ key: `${pane.paneId}:q:${question.key}`, target, text: question.text, meta: `${name} · ${when}`, seen: question.seenAt !== null });
       }
       for (const item of pane.finished) {
-        finished.push({ key: `${pane.paneId}:f:${item.key}`, pane, text: item.text, meta: `${name} · ${ago(item.at, now)}` });
+        finished.push({ key: `${pane.paneId}:f:${item.key}`, target, text: item.text, meta: `${name} · ${ago(item.at, now)}` });
       }
       for (const item of pane.running) {
-        running.push({ key: `${pane.paneId}:r:${item.key}`, pane, text: item.text, meta: name });
+        running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name });
       }
     }
-    needs.sort((a, b) => Number(a.seen) - Number(b.seen));
+    needs.sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen)));
     return { needs, finished, running };
     // `now` is read when the list changes; the ages do not tick on their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown]);
+  }, [shown, liveShown, targets]);
 
-  const open = (pane: CatchUpPane) => {
-    getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId });
+  const open = (target: NavigationTarget) => {
+    getAgentBoardSources().navigate?.(target);
   };
 
   const empty = groups.needs.length + groups.finished.length + groups.running.length === 0;
-  const canAck = groups.finished.length > 0 || groups.needs.some((row) => !row.seen);
+  // Got it is for what the reports said; a live line goes by itself.
+  const canAck = shown.some((pane) => pane.finished.length > 0 || pane.questions.some((question) => question.seenAt === null));
 
   return (
     <div
@@ -175,7 +227,14 @@ export default function CatchUpPanel({ workspaceId }: { workspaceId: string }) {
                 </button>
               )}
               {newer > 0 && (
-                <button type="button" className="catch-up__newer" onClick={() => setShown(latest)}>
+                <button
+                  type="button"
+                  className="catch-up__newer"
+                  onClick={() => {
+                    setShown(latest);
+                    setLiveShown(liveLatest);
+                  }}
+                >
                   {newer} newer · show
                 </button>
               )}
@@ -196,7 +255,7 @@ function Group({
   label: string;
   tone: "needs" | "finished" | "running";
   rows: Row[];
-  onOpen: (pane: CatchUpPane) => void;
+  onOpen: (target: NavigationTarget) => void;
 }) {
   if (rows.length === 0) return null;
   return (
@@ -205,7 +264,7 @@ function Group({
       <ul className="catch-up__rows">
         {rows.map((row) => (
           <li key={row.key} className={`catch-up__row${row.seen ? " is-seen" : ""}`}>
-            <button type="button" className="catch-up__open" title={row.text} onClick={() => onOpen(row.pane)}>
+            <button type="button" className="catch-up__open" title={row.text} onClick={() => onOpen(row.target)}>
               <span className="catch-up__mark" aria-hidden>
                 {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
               </span>

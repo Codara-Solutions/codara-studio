@@ -168,6 +168,36 @@ test("newer items are counted against what is on screen", ({ mod }) => {
   assert.equal(mod.newerCatchUpCount(next, next), 0);
 });
 
+test("a live line shows at once, then changes at most once a minute", ({ mod }) => {
+  const live = (text, kind = "running", since = 0) => ({ key: "pane:p1", kind, name: "Importer", text, since });
+  let step = mod.throttleCatchUpLive({}, [live("Running the migration")], 0);
+  assert.deepEqual(step.shown.map((e) => e.text), ["Running the migration"]);
+  assert.equal(step.wakeAt, null);
+  step = mod.throttleCatchUpLive(step.memo, [live("Running the migration", "running", 5_000)], 10_000);
+  assert.equal(step.wakeAt, null, "the same words with a newer timer change nothing");
+  step = mod.throttleCatchUpLive(step.memo, [live("Writing the report")], 20_000);
+  assert.deepEqual(step.shown.map((e) => e.text), ["Running the migration"], "a change within the minute waits");
+  assert.equal(step.wakeAt, MIN);
+  step = mod.throttleCatchUpLive(step.memo, [live("Checking the totals")], 40_000);
+  assert.deepEqual(step.shown.map((e) => e.text), ["Running the migration"]);
+  step = mod.throttleCatchUpLive(step.memo, [live("Checking the totals")], MIN);
+  assert.deepEqual(step.shown.map((e) => e.text), ["Checking the totals"], "a minute on, the newest shows");
+  step = mod.throttleCatchUpLive(step.memo, [live("Which table first?", "asking")], MIN + 1_000);
+  assert.equal(step.shown[0].kind, "running", "a prompt raised within the minute waits too");
+  step = mod.throttleCatchUpLive(step.memo, [], MIN + 2_000);
+  assert.equal(step.shown.length, 1, "so does the line going");
+  step = mod.throttleCatchUpLive(step.memo, [], 2 * MIN);
+  assert.deepEqual(step.shown, []);
+  step = mod.throttleCatchUpLive(step.memo, [], 3 * MIN);
+  assert.deepEqual(step.memo, {}, "gone for a minute, it is forgotten");
+  step = mod.throttleCatchUpLive(step.memo, [live("Back at it")], 3 * MIN + 1);
+  assert.deepEqual(step.shown.map((e) => e.text), ["Back at it"]);
+  const other = { key: "pane:p2", kind: "running", name: "Search", text: "Indexing", since: 0 };
+  step = mod.throttleCatchUpLive(step.memo, [live("Back at it"), other], 3 * MIN + 2);
+  assert.equal(step.shown.length, 2, "each agent has its own minute");
+  assert.equal(mod.newerCatchUpLiveCount([live("Back at it")], step.shown), 1);
+});
+
 function storeFixture(mod, temp, now = { at: 10 * MIN }) {
   const listeners = new Set();
   const changed = [];

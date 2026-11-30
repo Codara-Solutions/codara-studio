@@ -340,3 +340,81 @@ export function newerCatchUpCount(shown: readonly CatchUpPane[], next: readonly 
 export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
   return pane.questions.length > 0 || pane.finished.length > 0 || pane.running.length > 0;
 }
+
+// ── While a turn runs ─────────────────────────────────────────────────────
+// What an agent is doing or waiting on right now, from what Studio already
+// holds (the agent's own rail note, its state and timer, a prompt it raised
+// mid-turn), never from its screen and never from a model.
+
+/** How often one agent's live line may change on screen. */
+export const CATCH_UP_LIVE_MIN_MS = 60_000;
+
+export interface CatchUpLive {
+  key: string;
+  kind: "running" | "asking";
+  name: string;
+  text: string;
+  since: number;
+}
+
+export interface CatchUpLiveShown {
+  entry: CatchUpLive | null;
+  /** When this agent's line last changed on screen. */
+  at: number;
+}
+
+export type CatchUpLiveMemo = Readonly<Record<string, CatchUpLiveShown>>;
+
+function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.kind === b.kind && a.text === b.text && a.name === b.name;
+}
+
+/**
+ * The live lines to show, each agent's changing at most once a minute: an
+ * agent's first line shows at once, a later change (new text, a new kind,
+ * or the line going) waits until a minute after the last one. `wakeAt` is
+ * when a held change may show, or null when nothing waits.
+ */
+export function throttleCatchUpLive(
+  memo: CatchUpLiveMemo,
+  next: readonly CatchUpLive[],
+  now: number,
+  minMs = CATCH_UP_LIVE_MIN_MS,
+): { memo: Record<string, CatchUpLiveShown>; shown: CatchUpLive[]; wakeAt: number | null } {
+  const out: Record<string, CatchUpLiveShown> = {};
+  let wakeAt: number | null = null;
+  const wanted = new Map(next.map((entry) => [entry.key, entry]));
+  for (const key of new Set([...Object.keys(memo), ...wanted.keys()])) {
+    const before = memo[key];
+    const want = wanted.get(key) ?? null;
+    if (!before) {
+      if (want) out[key] = { entry: want, at: now };
+      continue;
+    }
+    if (sameLive(before.entry, want)) {
+      // The same words with a newer timer: the line itself has not changed.
+      out[key] = want ? { entry: { ...want, since: before.entry?.since ?? want.since }, at: before.at } : before;
+    } else if (now - before.at >= minMs) {
+      out[key] = { entry: want, at: now };
+    } else {
+      out[key] = before;
+      const at = before.at + minMs;
+      wakeAt = wakeAt === null ? at : Math.min(wakeAt, at);
+    }
+    // A line gone for a minute is forgotten, so it shows at once if it returns.
+    if (out[key].entry === null && now - out[key].at >= minMs) delete out[key];
+  }
+  const shown = Object.values(out)
+    .map((value) => value.entry)
+    .filter((entry): entry is CatchUpLive => entry !== null);
+  return { memo: out, shown, wakeAt };
+}
+
+/** Live lines in `next` the screen showing `shown` does not have yet. */
+export function newerCatchUpLiveCount(shown: readonly CatchUpLive[], next: readonly CatchUpLive[]): number {
+  const before = new Map(shown.map((entry) => [entry.key, entry]));
+  let count = 0;
+  for (const entry of next) if (!sameLive(before.get(entry.key) ?? null, entry)) count += 1;
+  return count;
+}

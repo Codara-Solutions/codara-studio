@@ -1246,7 +1246,7 @@ function WorkspaceRail(props: RailProps) {
             ))}
             {props.catchUpEnabled && !collapsed.explorer && (
               <React.Suspense fallback={null}>
-                <CatchUpPanel workspaceId={ws.id} />
+                <CatchUpPanel key={ws.id} workspaceId={ws.id} />
               </React.Suspense>
             )}
           </>
