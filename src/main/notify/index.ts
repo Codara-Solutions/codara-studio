@@ -1,6 +1,6 @@
 import type { BrowserWindow } from "electron";
 import { makeId } from "@shared/ids";
-import { notifySoundKind } from "@shared/notify-center";
+import { notificationLink, notifySoundKind } from "@shared/notify-center";
 import type {
   NavigationTarget,
   NotifyEvent,
@@ -108,6 +108,12 @@ export function publish(input: PublishInput): void {
     const name = workspaceNameFor(event.target);
     if (name) event.workspaceName = name;
   }
+  const url = notificationLink(event.url);
+  if (url) event.url = url;
+  else delete event.url;
+  const foldUrl = notificationLink(event.foldUrl);
+  if (foldUrl) event.foldUrl = foldUrl;
+  else delete event.foldUrl;
   const watching = watchingTarget(input);
   const dnd = getPreferenceCached("notificationsDnd") === true;
   const muted = isEventMuted(event);

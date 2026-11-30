@@ -5,7 +5,13 @@ import type {
   NotifyEvent,
   NotifyKind,
 } from "@shared/types";
-import { isNeedsYouKind, isOpenQuestion, isTargetViewed, targetWorkspaceId } from "@shared/notify-center";
+import {
+  isNeedsYouKind,
+  isOpenQuestion,
+  isTargetViewed,
+  notificationLink,
+  targetWorkspaceId,
+} from "@shared/notify-center";
 
 // Pure list operations behind the notification center (center-store.ts owns
 // the state, persistence and pushes). No Electron or fs imports, so
@@ -56,6 +62,12 @@ export function sanitizeEntry(raw: unknown): NotificationCenterEntry | null {
   }
   if (typeof e.firstAt !== "string" || !Number.isFinite(Date.parse(e.firstAt))) delete entry.firstAt;
   if (e.settled !== true) delete entry.settled;
+  const url = notificationLink(e.url);
+  if (url) entry.url = url;
+  else delete entry.url;
+  const foldUrl = notificationLink(e.foldUrl);
+  if (foldUrl) entry.foldUrl = foldUrl;
+  else delete entry.foldUrl;
   const kindCounts = sanitizeKindCounts(e.kindCounts, entry.kind);
   if (kindCounts) entry.kindCounts = kindCounts;
   else delete entry.kindCounts;
@@ -174,6 +186,9 @@ export function insertEntry(
     event.earlier,
   );
   addKindCounts(tallies, event.kindCounts);
+  // Set when a folded row pointed somewhere else, so one link no longer covers
+  // the row.
+  let mixedLinks = false;
   // Newest first, so the bodies kept are the most recent ones.
   for (let i = 0; i < list.length; i += 1) {
     const prior = list[i];
@@ -182,6 +197,7 @@ export function insertEntry(
     if (prior.read && !recent) continue;
     list.splice(i, 1);
     i -= 1;
+    if ((prior.url ?? "") !== (event.url ?? "")) mixedLinks = true;
     addTally(tallies, prior.kind, entryCount(prior), prior.firstAt ?? prior.createdAt, [
       prior.body,
       ...(prior.earlier ?? []),
@@ -195,6 +211,7 @@ export function insertEntry(
   delete entry.earlier;
   delete entry.suppressed;
   delete entry.settled;
+  if (mixedLinks && entry.foldUrl) entry.url = entry.foldUrl;
   if (opts.suppressed) entry.suppressed = opts.suppressed;
   const own = tallies.get(event.kind)!;
   tallies.delete(event.kind);

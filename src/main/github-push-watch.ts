@@ -213,6 +213,31 @@ export function formatPushNotification(
   return { title, body: `${count} to ${shown.join(", ")}${tail}` };
 }
 
+const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
+
+// The repository's activity page: every push, for a row that folds several.
+export function repoActivityLink(repo: RepoRef): string {
+  return `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/activity`;
+}
+
+// The page that shows what a push alert is about: the commits of one
+// branch's range (the one commit when the branch is new), or the
+// repository's activity when several branches moved. Null when a commit id
+// is not one, so a malformed event never builds a link.
+export function pushLink(
+  repo: RepoRef,
+  ranges: ReadonlyArray<{ before: string; head: string }>,
+): string | null {
+  const base = `https://github.com/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`;
+  if (ranges.length === 0) return null;
+  if (ranges.length > 1) return repoActivityLink(repo);
+  const [{ before, head }] = ranges;
+  if (!COMMIT_ID.test(head)) return null;
+  if (/^0*$/.test(before)) return `${base}/commit/${head}`;
+  if (!COMMIT_ID.test(before)) return null;
+  return `${base}/compare/${before}...${head}`;
+}
+
 // ── Runtime state ───────────────────────────────────────────────────────────
 
 interface WatchedRepo {
@@ -722,6 +747,7 @@ async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string
       title,
       body,
       target: { type: "workspace", workspaceId: target.id, panel: "git" },
+      ...(pr.url ? { url: pr.url } : {}),
     });
   }
   if (fresh.length === 0) return;
@@ -743,10 +769,13 @@ async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string
   const { title, body } = formatPushNotification(repo.displayName, actors, described);
   const target = pickTargetWorkspace(repo, [...byBranch.keys()]);
   const sourceKey = `github-push:${repo.key}`;
+  const url = pushLink(repo, [...byBranch.values()]);
   // The policy's no-repeat rule would swallow the second push to a repository;
   // we only reach here for genuinely new event ids, so stand it down first.
   deps.rearm(sourceKey);
   deps.publish({
+    ...(url ? { url } : {}),
+    foldUrl: repoActivityLink(repo),
     kind: "git.teammate-push",
     sourceKey,
     tone: "success",

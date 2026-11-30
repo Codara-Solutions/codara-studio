@@ -61,6 +61,24 @@ export function targetWorkspaceId(target: NavigationTarget): string | undefined 
     : undefined;
 }
 
+const MAX_LINK = 2_048;
+
+// The web page a notification links to, or null. Only http and https: an
+// entry is JSON on disk any build or hand can write, and the center hands
+// the link to a browser, so a file, script or app scheme is never kept.
+export function notificationLink(value: unknown): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_LINK) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (!url.hostname) return null;
+  return url.href;
+}
+
 export const workspaceMuteKey = (workspaceId: string): string => `workspace:${workspaceId}`;
 export const sourceMuteKey = (sourceKey: string): string => `source:${sourceKey}`;
 export const agentMuteKey = (agentId: string): string => `agent:${agentId}`;

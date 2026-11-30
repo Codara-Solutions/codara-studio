@@ -104,6 +104,19 @@ export interface CiNotifyInput {
   soundKind: "failed" | "done";
   silent?: boolean;
   target: { type: "workspace"; workspaceId: string; panel: "git" };
+  /** The pull request's checks when they failed, the pull request when they pass. */
+  url?: string;
+}
+
+/** Where a CI alert links: the failing checks, or the pull request once green. */
+export function ciLink(pr: Pick<CiPullRequestSnapshot, "url">, kind: CiNotifyInput["kind"]): string | undefined {
+  if (!/^https?:\/\//i.test(pr.url)) return undefined;
+  const base = pr.url.replace(/\/+$/, "");
+  return kind === "git.ci-failed" ? `${base}/checks` : base;
+}
+
+function withLink(url: string | undefined): { url?: string } {
+  return url ? { url } : {};
 }
 
 export interface GitHubCiWatchDeps {
@@ -302,6 +315,7 @@ export function createGitHubCiWatch(deps: GitHubCiWatchDeps): GitHubCiWatch {
           soundKind: "done",
           silent: true,
           target: { type: "workspace", workspaceId: workspace.id, panel: "git" },
+          ...withLink(ciLink(pr, "git.ci-passed")),
         });
       }
       return false;
@@ -329,6 +343,7 @@ export function createGitHubCiWatch(deps: GitHubCiWatchDeps): GitHubCiWatch {
       tone: "danger",
       soundKind: "failed",
       target: { type: "workspace", workspaceId: workspace.id, panel: "git" },
+      ...withLink(ciLink(pr, "git.ci-failed")),
     });
     return nudging;
   }
