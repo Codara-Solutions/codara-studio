@@ -14,12 +14,14 @@ import { dispatchDrag } from "./drag";
 //
 // CATCH_UP_SHOTS=<dir> saves the pictures the pull request shows (the window
 // at 2x, close-ups of the header and the line above it at 4x);
-// CATCH_UP_THEME=<theme id> picks the theme they are taken in.
+// CATCH_UP_THEME=<theme id> picks the theme they are taken in, and
+// CATCH_UP_NARROW=1 sets both side panels to their smallest width.
 
 const MIN = 60_000;
 const SHOTS = process.env.CATCH_UP_SHOTS;
 const THEME = process.env.CATCH_UP_THEME;
-const SET = THEME ?? "default";
+const NARROW = process.env.CATCH_UP_NARROW === "1";
+const SET = `${THEME ?? "default"}${NARROW ? "-narrow" : ""}`;
 const WS = "ws-garden";
 const HEADER_H = 34;
 const SECTION_KEEP_H = 140;
@@ -116,6 +118,16 @@ async function launch(fixture: Fixture): Promise<{ app: ElectronApplication; pag
   await page.setViewportSize({ width: 1400, height: 900 });
   await page.waitForLoadState("domcontentloaded");
   await expect(page.getByText("README.md", { exact: true })).toBeVisible({ timeout: 20_000 });
+  const narrowed = () => page.evaluate(() => JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}").rightWidth === 300);
+  if (NARROW && !(await narrowed())) {
+    // The panel layout's own smallest widths (LEFT_WIDTH_RANGE, RIGHT_WIDTH_RANGE).
+    await page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}");
+      localStorage.setItem("spark.panels:v1", JSON.stringify({ ...saved, leftWidth: 196, rightWidth: 300 }));
+    });
+    await page.reload();
+    await expect(page.getByText("README.md", { exact: true })).toBeVisible({ timeout: 20_000 });
+  }
   return { app, page };
 }
 
@@ -144,22 +156,24 @@ async function dragLine(page: Page, dy: number): Promise<void> {
 async function shots(page: Page, name: string): Promise<void> {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
+  // At rest: no focus ring left by a key the test pressed.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.mouse.move(700, 6);
   await page.waitForTimeout(350);
   await page.screenshot({ path: join(SHOTS, `${SET}-${name}-window.png`), scale: "css" });
   const section = (await page.locator(CATCH_UP).boundingBox())!;
   // 2x: the panel with the section above it; 4x: the header and the line
   // above it, next to the bottom of the neighbouring section.
+  // The window runs at a device scale of 2, so a clip at scale 1 is 2x and
+  // at scale 2 is 4x.
   const top = Math.max(0, section.y - 90);
-  await page.screenshot({
-    path: join(SHOTS, `${SET}-${name}-2x.png`),
-    clip: { x: section.x, y: top, width: section.width, height: Math.min(900 - top, section.y + section.height - top) },
-    scale: "device",
-  });
   const cdp = await page.context().newCDPSession(page);
-  const clip = { x: section.x, y: Math.max(0, section.y - 30), width: section.width, height: 30 + HEADER_H + 8, scale: 2 };
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
-  await writeFile(join(SHOTS, `${SET}-${name}-4x.png`), Buffer.from(data, "base64"));
+  const capture = async (file: string, clip: { x: number; y: number; width: number; height: number; scale: number }) => {
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
+    await writeFile(join(SHOTS, `${SET}-${name}-${file}.png`), Buffer.from(data, "base64"));
+  };
+  await capture("2x", { x: section.x, y: top, width: section.width, height: Math.min(900 - top, section.y + section.height - top), scale: 1 });
+  await capture("4x", { x: section.x, y: Math.max(0, section.y - 30), width: section.width, height: 30 + HEADER_H + 8, scale: 2 });
   await cdp.detach();
 }
 
