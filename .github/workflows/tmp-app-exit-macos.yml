@@ -1,0 +1,48 @@
+name: TEMPORARY app-exit macOS evidence
+
+# TEMPORARY, drop before this pull request is marked ready. ci.yml skips
+# drafts, and the hang this branch addresses only shows on the macOS runner,
+# so this runs scripts/test-app-exit-electron.cjs there several times on the
+# draft and prints each run's NOTE lines (exit time, backstop).
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: tmp-app-exit-macos-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  app-exit-macos:
+    if: ${{ github.head_ref == 'fix/quit-broken-instance-hang' }}
+    name: app-exit macOS (${{ matrix.slot }})
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        slot: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: test-app-exit-electron, three times
+        run: |
+          failed=0
+          for run in 1 2 3; do
+            echo "=== run $run"
+            node scripts/test-app-exit-electron.cjs || failed=$((failed + 1))
+          done
+          echo "failed runs: $failed"
+          [ "$failed" = 0 ]
