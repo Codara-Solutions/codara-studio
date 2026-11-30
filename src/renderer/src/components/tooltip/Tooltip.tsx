@@ -22,21 +22,27 @@ export interface TipProps {
   "data-tip": string;
   "data-tip-keys"?: string;
   "aria-keyshortcuts"?: string;
+  title: "";
 }
 
 /** Props for a control that shows `label` and, given a command, its keys. Replaces `title`. */
 export function useTip(label: string, command?: CommandId): TipProps {
   const table = useBindingTable();
   return useMemo(() => {
-    if (!command) return { [TIP_ATTR]: label };
+    // An empty title stops the browser showing an ancestor's title (a tab's
+    // path behind its close button) next to this tooltip.
+    if (!command) return { [TIP_ATTR]: label, title: "" };
     const keys = commandKeys(table, command);
     return {
       [TIP_ATTR]: label,
       [KEYS_ATTR]: keys.length ? keys.join(" ") : undefined,
       "aria-keyshortcuts": commandAriaKeys(table, command),
+      title: "",
     };
   }, [label, command, table]);
 }
+
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
 
 function tipTarget(node: EventTarget | null): HTMLElement | null {
   return node instanceof Element ? (node.closest(`[${TIP_ATTR}]`) as HTMLElement | null) : null;
@@ -46,8 +52,12 @@ export default function TooltipHost() {
   const [target, setTarget] = useState<HTMLElement | null>(null);
   const tipRef = useRef<HTMLDivElement>(null);
 
+  const [, setRevision] = useState(0);
+  const dismissRef = useRef<() => void>(() => undefined);
+
   useEffect(() => {
     const timer = createTipTimer<HTMLElement>(setTarget);
+    dismissRef.current = () => timer.dismiss();
     // A pressed or Escaped control stays quiet until the pointer or focus
     // leaves it, so the tooltip does not come back over the menu it opened.
     let quiet: HTMLElement | null = null;
@@ -87,8 +97,10 @@ export default function TooltipHost() {
       quiet = timer.shown() ?? hovered;
       timer.dismiss();
     };
+    // Any key but a lone modifier is a press too (Enter or Space on a focused
+    // control, Escape, a shortcut that closes the tab under the pointer).
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") silence();
+      if (!MODIFIER_KEYS.has(event.key)) silence();
     };
     const onScroll = (event: Event) => {
       const shown = timer.shown();
@@ -119,6 +131,19 @@ export default function TooltipHost() {
     };
   }, []);
 
+  // While a tooltip is up: it goes with its control (a closed tab's ×), and
+  // follows a name that changes under it (an automation starting).
+  useEffect(() => {
+    if (!target) return;
+    const observer = new MutationObserver((records) => {
+      if (!target.isConnected) dismissRef.current();
+      else if (records.some((record) => record.type === "attributes")) setRevision((n) => n + 1);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    observer.observe(target, { attributes: true, attributeFilter: [TIP_ATTR, KEYS_ATTR] });
+    return () => observer.disconnect();
+  }, [target]);
+
   // Below the control, or above it when the window ends first; never past an
   // edge of the window.
   useLayoutEffect(() => {
@@ -135,7 +160,7 @@ export default function TooltipHost() {
         : Math.max(EDGE_PX, anchor.top - GAP_PX - height);
     tip.style.left = `${Math.round(left)}px`;
     tip.style.top = `${Math.round(top)}px`;
-  }, [target]);
+  });
 
   if (!target || !target.isConnected) return null;
   const label = target.getAttribute(TIP_ATTR) ?? "";

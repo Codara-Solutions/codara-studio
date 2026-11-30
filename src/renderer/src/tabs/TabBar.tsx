@@ -1215,8 +1215,10 @@ const TabItem = React.memo(function TabItem({
   closeOnMiddleClick,
 }: TabItemProps) {
   const [closeHover, setCloseHover] = useState(false);
-  // The close shortcut acts on the tab on screen, so only its × names it.
-  const closeTip = useTip("Close tab", active ? "tab.close" : undefined);
+  // The close shortcut acts on the tab on screen, so only its × names it, and
+  // not on a split terminal, where the shortcut closes one pane.
+  const closesWholeTab = active && !(tab.kind === "terminal" && tab.root.kind !== "leaf");
+  const closeTip = useTip("Close tab", closesWholeTab ? "tab.close" : undefined);
   const [dropActive, setDropActive] = useState(false);
   const isPreviewEditor =
     (tab.kind === "editor" && Boolean(tab.preview)) ||

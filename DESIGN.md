@@ -1320,8 +1320,9 @@ name).
 **Rules:**
 
 - One system: a control opts in with `useTip(label, commandId)`
-  (`components/tooltip/Tooltip.tsx`) and drops its `title`, so two tooltips
-  never show. A plain name without keys uses the same tooltip.
+  (`components/tooltip/Tooltip.tsx`), which sets an empty `title` in place
+  of its own and blocks an ancestor's (a tab's title behind its ×), so two
+  tooltips never show. A plain name without keys uses the same tooltip.
 - The keys come from the binding table by command id, with the user's
   rebinding and the platform's labels (Ctrl and Shift on Linux and Windows,
   the Mac symbols on macOS). No component types key text. An unbound command
@@ -1329,8 +1330,9 @@ name).
 - The first tooltip waits 500 ms. While one is up, or within 300 ms of one
   going away, the next control shows at once; after that pause the wait
   applies again (`tooltip-timing.ts`, `test-tooltip-shortcuts.cjs`).
-- It shows on hover and on keyboard focus, and goes on leave, a press,
-  Escape, a scroll under it and the window losing focus. It never takes a
+- It shows on hover and on keyboard focus, and goes on leave, a press or
+  any key but a lone modifier (Escape included), a scroll under it, the
+  window losing focus and its control leaving the page. It never takes a
   click (`pointer-events: none`) and stays inside the window: under the
   control, above it when the window ends first.
 - It is decoration: the control keeps its `aria-label`, and

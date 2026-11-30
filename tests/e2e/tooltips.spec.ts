@@ -87,7 +87,7 @@ test("icon buttons show their name and their command's keys in one shared toolti
     // The accessible name stays on the control; the native title is gone.
     await expect(history).toHaveAttribute("aria-label", "Resume a session");
     await expect(history).toHaveAttribute("aria-keyshortcuts", MAC ? "Shift+Meta+H" : "Control+Shift+H");
-    expect(await history.getAttribute("title")).toBeNull();
+    expect(await history.getAttribute("title")).toBe("");
 
     const tooltip = page.getByTestId("tooltip");
     await history.hover();
@@ -108,12 +108,34 @@ test("icon buttons show their name and their command's keys in one shared toolti
     await settings.hover();
     await expect(tooltip.locator(".spark-tip__label")).toHaveText("Settings", { timeout: 400 });
     expect(await keyCaps(page)).toEqual(MAC ? ["⌃", "⌥", "P"] : ["Ctrl", "Alt", "P"]);
-    expect(await settings.getAttribute("title")).toBeNull();
+    expect(await settings.getAttribute("title")).toBe("");
     const settingsBox = await tipBox(page);
     expect(settingsBox.right).toBeLessThanOrEqual(settingsBox.width);
 
     await page.keyboard.press("Escape");
     await expect(tooltip).toHaveCount(0);
+
+    // A tab's × shows only this tooltip: its empty title keeps the tab's own
+    // title (the native tooltip) from showing through.
+    const close = page.getByRole("button", { name: /^Close (tab|chat)$/ }).first();
+    await close.hover({ force: true });
+    await expect(tooltip).toBeVisible({ timeout: 3_000 });
+    await expect(close).toHaveAttribute("title", "");
+
+    // Keyboard focus shows it too, and a key press hides it.
+    await page.mouse.move(400, 400);
+    await page.waitForTimeout(600);
+    await expect(tooltip).toHaveCount(0);
+    await page.locator("#rail-view-tab-workspaces").focus();
+    await page.keyboard.press("Tab");
+    await expect(history).toBeFocused();
+    await expect(tooltip.locator(".spark-tip__label")).toHaveText("Resume a session", { timeout: 3_000 });
+    await page.keyboard.press("Enter");
+    await expect(tooltip).toHaveCount(0);
+    const picker = page.getByTestId("session-picker");
+    await expect(picker).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
 
     // Back on the history button after a pause, then a press hides it.
     await page.mouse.move(400, 400);
