@@ -1300,3 +1300,51 @@ and buttons are unchanged.
   terminals, so nothing behind it shows through, with glass on or off.
 - A dialog focused by script keeps its shadow, not the focus ring; its
   controls show their own (`test-dialog-glass-surface.cjs`).
+
+## Catch-up panel (2026-11)
+
+**Chosen:** option F of six drawn on a real window on 2026-11-30, a panel under
+the Explorer's file tree, the way Source Control sits under the workspace list.
+It is a section of the Explorer column with the shared header band: "Catch-up",
+the count of open questions not yet seen, then three groups, Needs you, Finished
+and Running, a **Got it** button and, while held, one "2 newer · show" line.
+Off by default (Settings, Sessions, Catch-up).
+
+**Why:** a person running several agents comes back after half an hour to about
+eight new agent messages, and in about a third of those returns the newest
+message is a background wake-up that hides a question still open, so the agent
+asks the same thing three or four times. The panel answers "what did they ask
+and what did they finish while I was away" in one place that does not move.
+
+**Rejected:** a card over the pane (covers the chat it summarises), a list in
+the Agents tab (that tab is "where is everyone", and the session picker and the
+tab change on other branches), a bar above the input and a slimmer line above
+the input (both change with every turn and sit where the user types), a tab of
+its own (one more tab to open, so it is not seen). A list across all workspaces
+was rejected too: the panel follows the workspace in view.
+
+**Rules:**
+
+- No model call and no tokens: everything comes from the agent's own
+  end-of-turn message (`src/shared/catch-up.ts`). The parser reads bold
+  headings Changed, Verified, Still running and Need from you with numbered or
+  bulleted items, other words for the same blocks (Summary, Open questions, In
+  progress), and single `Still waiting:` lines. A message with no such block
+  gives its first sentence as finished, and a closing question as an ask.
+- It changes only when an agent turn ends (each lead Stop, wake-ups after
+  background work included), never during a turn, and never while the pointer
+  or the keyboard is in it. What arrived meanwhile waits behind "N newer ·
+  show". The ages are drawn with the list and do not tick.
+- A question asked again is one row, "asked 3 times since 2h ago". A report
+  whose Need from you list drops a question closes it; a wake-up that says
+  nothing about questions keeps them; a prompt the user submits in that pane
+  answers them, at the end of the agent's next turn.
+- Got it marks what is on screen as read: Finished items go, questions stay,
+  shown as seen, with a grey dot instead of yellow. Nothing that arrived after
+  the screen was drawn is marked.
+- Colour only for what needs the user: the count and the dot of an unseen
+  question in `--warn`, finished ticks in `--ok`, everything else muted ink.
+  Rows reuse the Agents tab's spacing and the rail's badge.
+- Off, nothing listens to the agents' reports and the panel's code is not
+  loaded. On, its state lives in `<codara home>/catch-up.json` and survives a
+  restart; closing a pane removes its entries.
