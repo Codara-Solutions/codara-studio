@@ -183,10 +183,11 @@
        --raise-shadow  : the soft drop under a raised chip (the active tab).
        --pane-focus-edge: the focused pane's outline, half-strength accent,
                          no glow.
-       --mark-*        : the marker of the current row (the checkout's lane,
-                         a toast's status): a short straight bar with round
+       --mark-*        : a status marker on a card (a toast's status, a
+                         failed result): a short straight bar with round
                          ends, inset from the edge and from the top and
-                         bottom, so it never bends around a rounded corner. */
+                         bottom, so it never bends around a rounded corner.
+                         The current row of a list is a tint, not a bar. */
   --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
   --group-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
   --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
@@ -346,7 +347,7 @@
   --muted-2: color-mix(in oklab, var(--muted) 55%, var(--ink));
 }
 
-/* The current row's marker (--mark-*): a bar beside the content, never a
+/* A card's status marker (--mark-*): a bar beside the content, never a
    stripe along the edge, which on a rounded surface follows the corner and
    reads as a fin. The host is positioned and sets --mark-color. */
 .edge-mark::after {

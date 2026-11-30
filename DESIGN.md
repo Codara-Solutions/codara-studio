@@ -1588,12 +1588,17 @@ workspace colours stay the default and the neutral palette is a choice.
   the panel. Each lane paints its own slice of the lanes surface, 4px in
   from the panel's edges so the text keeps its place; the first slice rounds
   the top and the last the bottom.
-- A marker never bends around a corner. The current row's marker (the
-  checkout's lane, a toast's status, a failed automation result) is a short
-  straight bar with round ends, inset from the edge and from the row's top
-  and bottom: `.edge-mark` with `--mark-color`, `--mark-inset`,
-  `--mark-width` and `--mark-left`. No inset left stripe on anything with
-  rounded corners, in any row position.
+- A marker never bends around a corner. A status marker on a card (a
+  toast's status, a failed automation result) is a short straight bar with
+  round ends, inset from the edge and from the top and bottom: `.edge-mark`
+  with `--mark-color`, `--mark-inset`, `--mark-width` and `--mark-left`. No
+  inset left stripe on anything with rounded corners, in any row position.
+- The current row in a list is shown by a tint, not a bar. This checkout's
+  lane in Source Control gets `--accent-soft` 2px inside its row
+  (`.lane-row.is-own::after`), the way the rail shows its selected row. The
+  owner rejected the bar there on 30 Nov 2026 ("this looks weird tho", the
+  bar squeezed between the edge and the chevron) and picked the tinted row
+  from three rendered options (tinted row, edge line, tag only).
 - The tokens: `--group-surface`, `--group-shadow`, `--group-hair`,
   `--group-veil` (the same step on a see-through surface: the session
   picker's list), `--raise-shadow` (the active tab), `--pane-focus-edge`,

@@ -101,13 +101,23 @@
   box-shadow: var(--focus-ring);
 }
 
-/* This checkout's lane: a short bar beside its text (.edge-mark in
-   styles.css), inset from the surface's edge and the row's top and bottom,
-   so it never follows a rounded corner. */
+/* This checkout's lane: a soft tint of the accent inside the row, the way the
+   rail shows its selected row. No bar and no stripe: a bar beside the chevron
+   reads as squeezed in, and a stripe along the edge bends with the surface's
+   corner (DESIGN.md, "Soft depth, edge to edge"). The tint sits 2px inside
+   the row, so it never meets a corner of the surface. */
 .lane-row.is-own {
   position: relative;
-  --mark-left: 3px;
-  --mark-color: var(--accent);
+}
+
+.lane-row.is-own::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  border-radius: calc(var(--radius-control) - 2px);
+  background: var(--accent-soft);
+  pointer-events: none;
 }
 
 .lane-line {

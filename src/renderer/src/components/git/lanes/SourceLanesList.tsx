@@ -181,7 +181,7 @@ function LaneRow({
       <div className="lane-head">
         <button
           type="button"
-          className={lane.own ? "lane-row is-own edge-mark" : "lane-row"}
+          className={lane.own ? "lane-row is-own" : "lane-row"}
           // Nothing of this lane follows the row on the lanes surface.
           data-ends={!collision && !(open && (lane.own ? head : children)) ? "" : undefined}
           aria-expanded={open}
