@@ -161,6 +161,7 @@ test("the headline is the opening paragraph; a note that opens on a block has no
   assert.equal(splitCatchUpMarkdown("> quoted").head, null);
   assert.equal(splitCatchUpMarkdown("## Heading").head, null);
   assert.equal(splitCatchUpMarkdown("- item").head, null);
+  for (const hidden of ["\u200B# Seed tray heading", "\u034F| Bed | Rows |", "\u3164> quoted"]) assert.equal(splitCatchUpMarkdown(hidden).head, null, "an unseen character in front hides no mark");
 });
 
 (async () => {

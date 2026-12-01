@@ -279,8 +279,9 @@ export function remarkCatchUpLinks() {
 
 // A line that opens a block of its own: a list item, a quote, a heading, a
 // table row, a code fence or an indented line.
-const BLOCK_START_RE = /^(?:\s{4,}|\s*(?:[-*+•]\s|\d{1,9}[.)](?:\s|$)|>|#{1,6}(?:\s|$)|\||```|~~~))/;
-const DELIMITER_RE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$|^\s*=+\s*$/;
+// Characters that go unseen in front hide no mark.
+const BLOCK_START_RE = /^(?:\s{4,}|[\s\p{Cf}\p{Default_Ignorable_Code_Point}]*(?:[-*+•]\s|\d{1,9}[.)](?:\s|$)|>|#{1,6}(?:\s|$)|\||```|~~~))/u;
+const DELIMITER_RE = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}]*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$|^\s*=+\s*$/u;
 
 /**
  * A note's Markdown as its headline and the rest. The headline is its
