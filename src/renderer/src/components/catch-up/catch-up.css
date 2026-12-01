@@ -505,47 +505,13 @@
   white-space: nowrap;
 }
 
-/* A note's own actions: in its open row's detail, else at the right end of
-   its row while the row is hovered or holds focus, in a column of their
-   own. The headline ends with an ellipsis before them, nothing runs under
-   them, and it keeps the lines it had (useHeldLines in CatchUpPanel.tsx). */
+/* A note's own actions, only in its open row's detail, after the where
+   line; a closed row has none. A double click on a row never presses them
+   (notePress in CatchUpPanel.tsx). */
 .catch-up__actions {
   display: flex;
   gap: 6px;
   margin-top: 8px;
-}
-
-.catch-up__row:has(> .catch-up__note-actions) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  border-radius: var(--radius-control, 7px);
-}
-
-.catch-up__note-actions {
-  display: none;
-  gap: 4px;
-  padding: 2px 2px 0 4px;
-}
-
-.catch-up__row:hover > .catch-up__note-actions,
-.catch-up__row:focus-within > .catch-up__note-actions {
-  display: flex;
-}
-
-.catch-up__row:has(> .catch-up__note-actions):hover,
-.catch-up__row:has(> .catch-up__note-actions):focus-within {
-  background: var(--hover);
-}
-
-.catch-up__row:has(> .catch-up__note-actions):hover > .catch-up__open,
-.catch-up__row:has(> .catch-up__note-actions):focus-within > .catch-up__open {
-  background: transparent;
-}
-
-.catch-up__row:has(> .catch-up__note-actions):hover > .catch-up__open .catch-up__what,
-.catch-up__row:has(> .catch-up__note-actions):focus-within > .catch-up__open .catch-up__what {
-  -webkit-line-clamp: var(--catch-up-lines, 2);
 }
 
 .catch-up__act {
@@ -625,7 +591,6 @@
 }
 
 .catch-up__refused {
-  grid-column: 1 / -1;
   margin: 2px 8px 4px 26px;
   color: var(--muted);
   font-size: 11px;

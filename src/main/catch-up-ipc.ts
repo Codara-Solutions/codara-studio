@@ -8,7 +8,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
-import { catchUpExplainRefusal } from "@shared/catch-up-notes";
+import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
 import { codaraHome } from "./codara-home";
 import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult } from "./catch-up";
 import { logMain } from "./file-log";
@@ -51,8 +51,9 @@ async function explainInPane(paneId: string, line: string): Promise<string | nul
   const claude = terminalAgentHibernationEvidence(paneId)?.runtime === "claude";
   // Typed, a Claude draft left alone a while is stashed and comes back after.
   // Asked again before typing: an untaken mailbox message takes seconds.
-  const sent = await deliver(paneId, line, { claude, stashDraft: claude, wanted: () => refusalNow() === null });
-  return sent ? null : (refusalNow() ?? "Its agent is not running.");
+  let unsure = false;
+  const sent = await deliver(paneId, line, { claude, stashDraft: claude, wanted: () => refusalNow() === null, onUnsure: () => (unsure = true) });
+  return sent ? null : catchUpExplainUndelivered(refusalNow(), unsure);
 }
 
 /** The user closed a pane (pty:dispose). */

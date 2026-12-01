@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   applyCatchUpExplain,
   applyCatchUpGotIt,
@@ -38,9 +38,11 @@ import "./catch-up.css";
 // A row is a button: a press opens it in place, structured (its steps and
 // results as lists, the proof under a label, where it came from) and never
 // in a tooltip. One row is open at a time, not saved. In a list of several
-// sessions a press also goes to that row's pane, where it stays open. A note
-// has its own Got it, shown while its row is open, hovered or focused: it
-// takes that note off the panel and tells its agent nothing.
+// sessions a press also goes to that row's pane, where it stays open. A
+// closed row is only that press: a note's own Got it and Explain more are in
+// its open row alone (owner, 1 Dec 2026: a Got it beside a closed row was
+// pressed when the row was meant to open). Got it takes that note off the
+// panel and tells its agent nothing.
 //
 // Finished is a summary first: one line per subject, where it stands now
 // (src/shared/catch-up-summary.ts, no Markdown parsed). A line opens like any
@@ -423,45 +425,58 @@ function arrowKeys(event: KeyboardEvent<HTMLUListElement>) {
   buttons[Math.max(0, Math.min(buttons.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))].focus();
 }
 
-/**
- * A note's own actions: in the open row's detail, else beside the row while
- * it is hovered or focused. Got it takes `notes`; Explain more asks about
- * the first, the one the row shows.
- */
-function NoteActions({ notes, onGotIt, onExplain, open }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; onExplain?: OnExplain; open: boolean }) {
+// The last press on a row, where and when. Opening a row can bring a note's
+// actions under that point: the row closing above it moves it up, and in a
+// list of several sessions the list narrows to the one pressed. A second
+// press there soon after (a double click) is that same gesture, not a press
+// on the actions.
+let rowPress: { x: number; y: number; at: number } | null = null;
+const ROW_PRESS_MS = 1_000;
+const ROW_PRESS_SLOP_PX = 4;
+
+function notePress(event: MouseEvent): boolean {
+  // A key press on a focused button is a click with no count.
+  if (event.detail === 0) return true;
+  if (event.detail > 1) return false;
+  const press = rowPress;
   return (
-    <span className={open ? "catch-up__actions" : "catch-up__note-actions"} data-testid="catch-up-note-actions">
-      <button type="button" className="spark-btn catch-up__act" onClick={(event) => onGotIt(notes, event.currentTarget)}>
+    !press ||
+    event.timeStamp - press.at >= ROW_PRESS_MS ||
+    Math.abs(event.clientX - press.x) > ROW_PRESS_SLOP_PX ||
+    Math.abs(event.clientY - press.y) > ROW_PRESS_SLOP_PX
+  );
+}
+
+/**
+ * A note's own actions, at the end of its open row's detail, after the where
+ * line. Got it takes `notes`; Explain more asks about the first, the one the
+ * row shows. Neither takes the row press's second click (notePress).
+ */
+function NoteActions({ notes, onGotIt, onExplain }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; onExplain?: OnExplain }) {
+  return (
+    <span className="catch-up__actions" data-testid="catch-up-note-actions">
+      <button
+        type="button"
+        className="spark-btn catch-up__act"
+        onClick={(event) => {
+          if (notePress(event)) onGotIt(notes, event.currentTarget);
+        }}
+      >
         Got it
       </button>
       {onExplain && (
-        <button type="button" className="spark-btn catch-up__act" onClick={() => onExplain(notes[0])}>
+        <button
+          type="button"
+          className="spark-btn catch-up__act"
+          onClick={(event) => {
+            if (notePress(event)) onExplain(notes[0]);
+          }}
+        >
           Explain more
         </button>
       )}
     </span>
   );
-}
-
-/**
- * While a row's actions show, its headline is narrower: it keeps the lines
- * it had without them, cut with an ellipsis, so the row does not grow under
- * the pointer. The count is read whenever the headline's box changes; with
- * the actions shown that box is already held to it, so the count stays.
- */
-function useHeldLines(ref: RefObject<HTMLElement | null>, on: boolean) {
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!on || !node || typeof ResizeObserver === "undefined") return;
-    const hold = () => {
-      const lineHeight = parseFloat(getComputedStyle(node).lineHeight) || 16;
-      node.style.setProperty("--catch-up-lines", String(Math.max(1, Math.round(node.getBoundingClientRect().height / lineHeight))));
-    };
-    hold();
-    const observer = new ResizeObserver(hold);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [ref, on]);
 }
 
 /**
@@ -502,8 +517,6 @@ function RowItem({
   const asked = row.explaining ? "asked to explain" : "";
   const meta = [row.meta, row.seen ? "seen" : "", asked].filter(Boolean).join(" · ");
   const refusal = notes?.length && refused?.key === `${notes[0].paneId}:${notes[0].key}` ? refused.reason : null;
-  const whatRef = useRef<HTMLSpanElement>(null);
-  useHeldLines(whatRef, Boolean(actions) && !isOpen && !line);
   return (
     <li className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}`} data-testid={testId}>
       <button
@@ -511,7 +524,10 @@ function RowItem({
         className="catch-up__open"
         aria-expanded={isOpen}
         aria-controls={isOpen ? detailId : undefined}
-        onClick={onPress}
+        onClick={(event) => {
+          rowPress = event.detail > 0 ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null;
+          onPress();
+        }}
       >
         <span className="catch-up__mark" aria-hidden>
           {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
@@ -523,7 +539,7 @@ function RowItem({
           </span>
         ) : (
           <span className="catch-up__text">
-            <span className="catch-up__what" ref={whatRef}>
+            <span className="catch-up__what">
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
             {row.note && (
@@ -538,7 +554,6 @@ function RowItem({
           </span>
         )}
       </button>
-      {actions && !isOpen && <NoteActions {...actions} open={false} />}
       {refusal && !isOpen && (
         <p className="catch-up__refused" role="status">
           Not sent: {refusal}
@@ -568,7 +583,7 @@ function RowItem({
             {row.where}
             {asked ? ` · ${asked}` : ""}
           </p>
-          {actions && <NoteActions {...actions} open />}
+          {actions && <NoteActions {...actions} />}
           {refusal && (
             <p className="catch-up__refused" role="status">
               Not sent: {refusal}
