@@ -1,8 +1,9 @@
-// What an open Catch-up row shows (DESIGN.md, "Catch-up panel"): the
-// Markdown of an agent's ask or report read into a few plain shapes,
-// paragraphs, bulleted and numbered lists one level deep, and a bold label
-// on its own line, with bold, inline code and links kept inside a line.
-// Anything else (tables, quotes, headings of other levels) reads as text.
+// What an open Catch-up row shows (DESIGN.md, "Catch-up panel"). Its text is
+// Markdown drawn by the renderer the preview uses (CatchUpMarkdown.tsx); this
+// file keeps the rules that renderer cannot know: which addresses become
+// links and what a link shows (parseCatchUpInline, also the row's headline,
+// and remarkCatchUpLinks, the same rules over the parsed note), and where
+// the headline ends and the rest begins (splitCatchUpMarkdown).
 // Pure and shared, so scripts/test-catch-up.cjs runs it without the app.
 
 export type CatchUpInline =
@@ -10,30 +11,6 @@ export type CatchUpInline =
   | { kind: "bold"; text: string }
   | { kind: "code"; text: string }
   | { kind: "link"; text: string; href: string };
-
-export interface CatchUpListItem {
-  parts: CatchUpInline[];
-  /** Its own steps or options, one level down. */
-  children: CatchUpList | null;
-}
-
-export interface CatchUpList {
-  kind: "list";
-  ordered: boolean;
-  /** The first number of a numbered list. */
-  start: number;
-  items: CatchUpListItem[];
-}
-
-export type CatchUpBlock =
-  | { kind: "paragraph"; parts: CatchUpInline[] }
-  | { kind: "label"; text: string }
-  | { kind: "code"; text: string }
-  | CatchUpList;
-
-const ITEM_RE = /^(\s*)(\d{1,3})?([.)]|[-*•+])\s+(.*)$/;
-const LABEL_RE = /^\s*(?:#{1,6}\s+)?(?:\*\*|__)?([^*_`]{1,60}?)\s*:?\s*(?:\*\*|__)?\s*:?\s*$/;
-const MAX_BLOCKS = 80;
 
 // Bold, inline code, a Markdown link, a web address, and a pull request or
 // issue written as owner/repo#123 (made a GitHub link: it names its repo;
@@ -79,109 +56,6 @@ export function parseCatchUpInline(line: string, marks = true): CatchUpInline[] 
   }
   text(line.slice(at));
   return out;
-}
-
-/** The words of inline parts, without their marks. */
-export function catchUpPlain(parts: readonly CatchUpInline[]): string {
-  return parts.map((part) => part.text).join("");
-}
-
-function label(line: string): string | null {
-  // A bold phrase or a # heading alone on its line ("**Verified**", "## Steps").
-  if (!/^\s*(?:#{1,6}\s+|\*\*|__)/.test(line)) return null;
-  if (/^\s*(?:\*\*|__)/.test(line) && !/(?:\*\*|__)\s*:?\s*$/.test(line)) return null;
-  const match = LABEL_RE.exec(line);
-  return match ? match[1].trim() : null;
-}
-
-/** An ask, a report or a list of report lines, as blocks to draw. */
-export function parseCatchUpBody(markdown: string): CatchUpBlock[] {
-  const blocks: CatchUpBlock[] = [];
-  let paragraph: string[] = [];
-  let list: CatchUpList | null = null;
-  let item: { lines: string[]; target: CatchUpListItem } | null = null;
-  let code: string[] | null = null;
-  let listIndent = 0;
-  const closeItem = () => {
-    if (item) item.target.parts = parseCatchUpInline(item.lines.join(" "));
-    item = null;
-  };
-  const closeList = () => {
-    closeItem();
-    list = null;
-  };
-  const closeParagraph = () => {
-    if (paragraph.length) blocks.push({ kind: "paragraph", parts: parseCatchUpInline(paragraph.join(" ")) });
-    paragraph = [];
-  };
-  for (const raw of markdown.split(/\r?\n/)) {
-    if (/^\s*```/.test(raw)) {
-      if (code) {
-        blocks.push({ kind: "code", text: code.join("\n") });
-        code = null;
-      } else {
-        closeParagraph();
-        closeList();
-        code = [];
-      }
-      continue;
-    }
-    if (code) {
-      code.push(raw);
-      continue;
-    }
-    if (!raw.trim()) {
-      closeParagraph();
-      closeItem();
-      continue;
-    }
-    const match = ITEM_RE.exec(raw);
-    if (match && (match[2] !== undefined) === /[.)]/.test(match[3])) {
-      closeParagraph();
-      const indent = match[1].length;
-      const ordered = match[2] !== undefined;
-      const owner = list as CatchUpList | null;
-      if (owner && indent > listIndent && owner.items.length > 0) {
-        // A step under the item above it.
-        const parent = owner.items[owner.items.length - 1];
-        closeItem();
-        parent.children ??= { kind: "list", ordered, start: ordered ? Number(match[2]) : 1, items: [] };
-        const child: CatchUpListItem = { parts: [], children: null };
-        parent.children.items.push(child);
-        item = { lines: [match[4]], target: child };
-        continue;
-      }
-      closeItem();
-      if (!owner || owner.ordered !== ordered) {
-        list = { kind: "list", ordered, start: ordered ? Number(match[2]) : 1, items: [] };
-        listIndent = indent;
-        blocks.push(list);
-      }
-      const next: CatchUpListItem = { parts: [], children: null };
-      (list as CatchUpList).items.push(next);
-      item = { lines: [match[4]], target: next };
-      continue;
-    }
-    const heading = label(raw);
-    if (heading) {
-      closeParagraph();
-      closeList();
-      blocks.push({ kind: "label", text: heading });
-      continue;
-    }
-    const open = item as { lines: string[]; target: CatchUpListItem } | null;
-    if (open) {
-      // The item's text goes on over the next line.
-      open.lines.push(raw.trim());
-      continue;
-    }
-    closeList();
-    paragraph.push(raw.trim().replace(/^#{1,6}\s+/, ""));
-  }
-  if (code) blocks.push({ kind: "code", text: (code as string[]).join("\n") });
-  closeParagraph();
-  closeList();
-  return blocks.slice(0, MAX_BLOCKS);
 }
 
 /** Whether `href` may be opened from a note: a web address with no invisible character. */
