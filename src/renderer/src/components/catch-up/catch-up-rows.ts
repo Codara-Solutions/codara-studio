@@ -208,7 +208,7 @@ export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
       head: [{ kind: "text", text: item.headline }],
       body: "",
       proof: "",
-      asked: { question: whole, answer: item.answer ?? "", none: item.state === "answered" ? "" : catchUpAskedLine(item) },
+      asked: { question: whole, answer: item.answer ?? item.answerLine ?? "", none: item.state === "answered" ? "" : catchUpAskedLine(item) },
     };
   } else {
     const item = source.item;

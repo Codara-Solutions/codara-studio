@@ -27,7 +27,7 @@ import {
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
-import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskEnded, validCatchUpAsked } from "@shared/catch-up-asked";
+import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskedExpiry, applyCatchUpAskEnded, catchUpAskedAt, validCatchUpAsked } from "@shared/catch-up-asked";
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
 import { studioTypedMessage } from "@shared/studio-message";
 import type { TerminalAgentReport } from "./terminal-agent-notify";
@@ -226,7 +226,8 @@ export class CatchUpStore {
       if (!pane || pane.workspaceId !== workspaceId) continue;
       const next = applyCatchUpGotIt(pane, entry, at);
       this.panes.set(pane.paneId, next);
-      this.record(pane, next, at);
+      // A Got it that took only the user's own questions tells the agent nothing.
+      if (entry.questions.length || entry.finished.length) this.record(pane, next, at);
       touched = true;
     }
     if (touched) {
@@ -382,8 +383,18 @@ export class CatchUpStore {
    */
   private askedPane(event: TerminalAgentReport, before: CatchUpPane | undefined): CatchUpPane | undefined {
     if (event.kind !== "prompt" || typeof event.prompt !== "string") return before;
-    if (before && event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return before;
-    const base = before ?? { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionId: event.sessionId, sessionSince: event.at };
+    let adopted = false;
+    let base = before ?? { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionId: event.sessionId, sessionSince: event.at };
+    if (before && event.sessionId && before.sessionId && event.sessionId !== before.sessionId) {
+      // Another session's prompt in this pane. A nested `claude -p` run is
+      // never typed from the keyboard; a typed one is the session that took
+      // over the pane (after /clear or a restart), as its first report would.
+      if (event.typed !== true) return before;
+      this.dropRecord(before);
+      base = { ...applyCatchUpAskEnded(before, event.at), sessionId: event.sessionId, questions: [], answered: false, sessionSince: event.at };
+      adopted = true;
+      this.lastReport.delete(event.paneId);
+    }
     const next = applyCatchUpAsk(base, {
       prompt: event.prompt,
       at: event.at,
@@ -391,7 +402,7 @@ export class CatchUpStore {
       typed: event.typed === true,
       ...(event.interruptAt ? { interruptAt: event.interruptAt } : {}),
     });
-    return next === base ? before : next;
+    return next === base && !adopted ? before : next;
   }
 
   private onReport(event: TerminalAgentReport): void {
@@ -420,7 +431,7 @@ export class CatchUpStore {
     }
     if (typeof event.message !== "string" || !event.message.trim()) {
       // A turn that ended with no message: a question waiting on it gets none.
-      const silent = before ? applyCatchUpAnswer(before, null, event.sessionId, event.at).pane : before;
+      const silent = before ? applyCatchUpAnswer(before, null, event.sessionId, event.at, event.interruptAt).pane : before;
       if (!silent || silent === before) return;
       this.panes.set(event.paneId, silent);
       this.save();
@@ -443,12 +454,13 @@ export class CatchUpStore {
         ? { ...before, questions: [], answered: false, sessionSince: event.at }
         : before
       : { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionSince: event.at };
-    // The answer to the user's question is on its row: the turn adds no Finished row as well.
-    const answer = applyCatchUpAnswer(base, event.message, event.sessionId, event.at);
+    // The answer to the user's question is on its row: the turn adds no Finished row
+    // as well, unless it is a work report with Finished lines of its own.
+    const answer = applyCatchUpAnswer(base, event.message, event.sessionId, event.at, event.interruptAt);
     const report = parseCatchUpReport(event.message);
     const next = applyCatchUpReport(
       { ...answer.pane, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
-      answer.answered ? { ...report, finished: [], md: { ...report.md, finished: [], verified: [] }, body: null } : report,
+      answer.answered && !(report.structured && report.finished.length) ? { ...report, finished: [], md: { ...report.md, finished: [], verified: [] }, body: null } : report,
       event.at,
     );
     this.panes.set(event.paneId, next);
@@ -486,7 +498,11 @@ export class CatchUpStore {
       this.lastReport.delete(pane.paneId);
       this.dropRecord(pane);
     };
-    for (const pane of [...this.panes.values()]) if (now - pane.updatedAt > MAX_AGE_MS) drop(pane);
+    for (const pane of [...this.panes.values()]) {
+      // A question the user asked lately keeps the pane, however old its last report.
+      if (now - Math.max(pane.updatedAt, catchUpAskedAt(pane)) > MAX_AGE_MS) drop(pane);
+      else this.panes.set(pane.paneId, applyCatchUpAskedExpiry(pane, now));
+    }
     if (this.panes.size <= MAX_PANES) return;
     const oldest = [...this.panes.values()].sort((a, b) => a.updatedAt - b.updatedAt);
     for (const pane of oldest.slice(0, this.panes.size - MAX_PANES)) drop(pane);

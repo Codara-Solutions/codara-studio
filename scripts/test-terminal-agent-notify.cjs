@@ -686,6 +686,21 @@ async function main() {
       JSON.stringify([["prompt", false, null], ["report", null, "Answered."], ["prompt", false, null], ["report", null, null], ["prompt", true, null], ["report", null, "Yes."]]),
   );
   await sleep(1100);
+  // The Enter that started a session (a command typed in the shell) does not
+  // make the brief it was given typed; a Stop says when Esc was last pressed.
+  const h2Start = [];
+  const stopH2Start = mod.onTerminalAgentReport((event) => h2Start.push(event));
+  mod.noteTerminalUserInput("h2", "claude is it warm\r");
+  mod.noteTerminalHookEvent("h2", "SessionStart", { session_id: "44444444", source: "startup" });
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "44444444", prompt: "is it warm?" });
+  mod.noteTerminalUserInput("h2", "\x1b");
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "44444444", last_assistant_message: "Warm." });
+  stopH2Start();
+  check(
+    "catch-up feed: a brief after the shell's Enter is not typed; the Stop carries the Esc",
+    h2Start.find((event) => event.kind === "prompt")?.typed === false && h2Start.find((event) => event.kind === "report")?.interruptAt > 0,
+  );
+  await sleep(1100);
 
   // ── OSC 7501 program status ──
   // The pane answers the support query; Claude then reports its own state.

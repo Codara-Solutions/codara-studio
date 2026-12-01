@@ -771,10 +771,13 @@ export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: numb
   const questions = new Set(seen.questions);
   const finished = new Set(seen.finished);
   const asked = new Set(seen.asked ?? []);
+  // A question still waiting for its answer stays.
+  const keptAsked = pane.asked ? { asked: pane.asked.filter((entry) => entry.state === "waiting" || !asked.has(entry.key)) } : {};
+  // Only the user's own questions: the agent's notes, and its record, are untouched.
+  if (seen.questions.length === 0 && seen.finished.length === 0) return { ...pane, ...keptAsked };
   return {
     ...pane,
-    // A question still waiting for its answer stays.
-    ...(pane.asked ? { asked: pane.asked.filter((entry) => entry.state === "waiting" || !asked.has(entry.key)) } : {}),
+    ...keptAsked,
     questions: pane.questions.map((question) =>
       questions.has(question.key) && question.seenAt === null ? { ...question, seenAt: at } : question,
     ),

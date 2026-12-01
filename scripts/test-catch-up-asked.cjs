@@ -149,7 +149,8 @@ test("an answer that asks back: the ask stays under Needs you alone", ({ store: 
   pane = fx.pane();
   assert.equal(pane.asked.at(-1).answer, "**Changed**\n- Beds 1 to 3 water at six");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Keep bed 4 on the old plan?"]);
-  assert.equal(pane.finished.length, 0);
+  // A work report with result lines keeps its Finished row as well.
+  assert.equal(pane.finished.length, 1);
 });
 
 test("a stopped turn: Esc or Ctrl+C before the answer closes the row when the next prompt comes", ({ store: mod, temp }) => {
@@ -209,8 +210,67 @@ test("the agent hears nothing: its read tool and its Got it record leave the que
   assert.equal(JSON.stringify(read).includes("lettuce"), false);
   const [row] = fx.pane().asked;
   fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [], finished: [], asked: [row.key] }]);
+  // A Got it that took only his own questions writes no record at all.
   const recordFile = path.join(temp, "workspace-data", "ws-1", "catch-up", "s-1.json");
-  if (fs.existsSync(recordFile)) assert.equal(fs.readFileSync(recordFile, "utf8").includes("lettuce"), false);
+  assert.equal(fs.existsSync(recordFile), false);
+  assert.equal(fx.pane().gotItAt ?? null, null);
+});
+
+test("the headline keeps paths, versions, code and addresses as words", ({ asked }) => {
+  assert.equal(asked.catchUpAskedHeadline("Does src/main/beds.ts handle it?"), "Does src/main/beds.ts handle it?");
+  assert.equal(asked.catchUpAskedHeadline("Is 3.5 litres enough?"), "Is 3.5 litres enough?");
+  assert.equal(asked.catchUpAskedHeadline("Can you check e.g. the vents?"), "Can you check e.g. the vents?");
+  assert.equal(asked.catchUpAskedHeadline("Why does `npm test` fail?"), "Why does npm test fail?");
+  assert.equal(asked.catchUpAskedHeadline("Why does https://beds.test/a fail?"), "Why does https://beds.test/a fail?");
+  assert.equal(asked.catchUpAskedHeadline("Open https://beds.test/plan?week=3. Is week 3 right?"), "Is week 3 right?");
+});
+
+test("after /clear or a restart in the same pane, the new session's first question has its row", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.emit({ kind: "report", message: "Sorted the seed trays." });
+  fx.ask("Is the hose long enough?");
+  fx.emit({ kind: "ended" });
+  fx.ask("Why is the greenhouse warm?", { sessionId: "s-2" });
+  assert.equal(fx.pane().sessionId, "s-2");
+  assert.deepEqual(fx.pane().asked.map((entry) => entry.state), ["ended", "waiting"]);
+  fx.emit({ kind: "report", message: "Because the vents close early.", sessionId: "s-2" });
+  assert.equal(fx.pane().asked[1].state, "answered");
+  assert.deepEqual(fx.pane().finished.map((item) => item.text), ["Sorted the seed trays."]);
+  // A prompt of another session not typed from the keyboard is a nested run: it takes nothing over.
+  fx.emit({ kind: "prompt", prompt: "Summarise the beds?", sessionId: "s-nested", typed: false });
+  assert.equal(fx.pane().sessionId, "s-2");
+});
+
+test("a work report with Finished lines keeps its Finished row as it answers", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("Can you fix the drip line and check it?");
+  fx.emit({ kind: "report", message: "**Changed**\n- Drip line 2 reconnected\n\n**Verified**\n- It drips at every plant" });
+  assert.equal(fx.pane().asked[0].state, "answered");
+  assert.equal(fx.pane().finished.length, 1);
+});
+
+test("Esc before the answer, then a turn the user did not start: the row is stopped, the turn an ordinary report", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("How warm did it get today?");
+  const askedAt = fx.now.at;
+  fx.now.at += 30_000;
+  fx.emit({ kind: "report", message: "The soil sensor finished its upload.", interruptAt: askedAt + 4_000 });
+  assert.equal(fx.pane().asked[0].state, "stopped");
+  assert.equal(fx.pane().finished.length, 1);
+});
+
+test("a question asked lately keeps a pane whose last report is old; closed rows expire on any report", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("Is the compost turned?");
+  fx.emit({ kind: "report", message: "Turned on Monday." });
+  fx.now.at += 13 * DAY;
+  fx.ask("Is the compost warm?");
+  fx.now.at += 2 * DAY;
+  // Another pane's report prunes the store.
+  fx.emit({ kind: "report", paneId: "pane-2", message: "Swept the path." });
+  const pane = fx.store.list("ws-1").find((entry) => entry.paneId === "pane-1");
+  assert.ok(pane, "the pane with a waiting question stays");
+  assert.deepEqual(pane.asked.map((entry) => entry.headline), ["Is the compost warm?"]);
 });
 
 test("limits and expiry: ten per session, a closed one goes after 14 days, kept across a restart", ({ store: mod, temp, shared }) => {

@@ -16,12 +16,16 @@
 //   during the turn, or after one the user stopped without Esc) joins that
 //   row, and the next final message answers both.
 // - Esc or Ctrl+C in the pane after the question's last prompt and before an
-//   answer: Claude Code reports nothing for a stopped turn, so when the next
-//   prompt comes the row says it was stopped, and that prompt starts afresh.
+//   answer: Claude Code reports nothing for a stopped turn, so the row says it
+//   was stopped when the next prompt or turn end comes, and that prompt
+//   starts afresh (that turn's message is an ordinary report).
 // - The final message is the answer, without what it asks back (Needs you
 //   lists that). A message that only asks back leaves no answer: the row
 //   goes, and the ask under Needs you is the reply. A turn that answered a
-//   question adds no Finished row of its own.
+//   question adds no Finished row, unless its message is a work report with
+//   Finished lines (the caller keeps those).
+// - A waiting row taken with its own Got it: the answer, when it comes, is an
+//   ordinary report under Finished.
 // - A turn that ends with no message, or a session that ends, closes the row
 //   with a line saying so. A runtime that reports no prompt text (Codex) has
 //   no rows.
@@ -87,15 +91,29 @@ function bounded(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
-/** The row's headline: the prompt's first sentence with a question mark, one plain line. */
+// A short word that ends with a full stop but not a sentence.
+const ABBREVIATION_RE = /(?:^|\s)(?:e\.g|i\.e|etc|vs|cf|approx|no|Mr|Ms|Mrs|Dr|St)\.$/i;
+
+/** The prompt's sentences: a stop ends one only before a space or the end, so paths, versions and addresses stay whole. */
+function sentencesOf(flat: string): string[] {
+  const out: string[] = [];
+  for (const piece of flat.split(/(?<=[.!?？])\s+/)) {
+    const last = out.length - 1;
+    if (last >= 0 && ABBREVIATION_RE.test(out[last])) out[last] = `${out[last]} ${piece}`;
+    else out.push(piece);
+  }
+  return out;
+}
+
+/** The row's headline: the prompt's first sentence with a question mark, one plain line, its code and addresses kept as words. */
 export function catchUpAskedHeadline(prompt: string): string {
-  const flat = catchUpPlainText(prose(ownText(prompt)))
+  const flat = catchUpPlainText(ownText(prompt).replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`([^`\n]*)`/g, "$1"))
     .replace(/\*\*|__/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
-  const sentences = flat.match(/[^.!?？]+(?:[.!?？]+|$)/g) ?? [flat];
-  const question = sentences.find((sentence) => QUESTION_MARK_RE.test(sentence)) ?? sentences[0] ?? flat;
+  const sentences = sentencesOf(flat);
+  const question = sentences.find((sentence) => QUESTION_MARK_RE.test(prose(sentence))) ?? sentences[0] ?? flat;
   return cutAtWord(question.trim() || flat, HEADLINE_MAX_CHARS);
 }
 
@@ -112,9 +130,24 @@ export function catchUpWaitingAsk(pane: CatchUpPane): CatchUpAsked | null {
   return pane.asked?.find((entry) => entry.state === "waiting") ?? null;
 }
 
+function fresh(list: readonly CatchUpAsked[], now: number): CatchUpAsked[] {
+  return list.filter((entry) => entry.state === "waiting" || now - (entry.doneAt ?? entry.at) <= CATCH_UP_ASKED_MAX_AGE_MS);
+}
+
+/** The pane without its closed questions past their age (the same pane when none are). */
+export function applyCatchUpAskedExpiry(pane: CatchUpPane, now: number): CatchUpPane {
+  const asked = fresh(pane.asked ?? [], now);
+  return asked.length === (pane.asked ?? []).length ? pane : withAsked(pane, asked);
+}
+
+/** When the user last asked this pane's session something: a pane is as recent as that. */
+export function catchUpAskedAt(pane: CatchUpPane): number {
+  return (pane.asked ?? []).reduce((latest, entry) => Math.max(latest, entry.lastAt), 0);
+}
+
 /** A prompt the session received: a new question, one joining the waiting one, or nothing. */
 export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): CatchUpPane {
-  let asked = (pane.asked ?? []).filter((entry) => entry.state === "waiting" || event.at - (entry.doneAt ?? entry.at) <= CATCH_UP_ASKED_MAX_AGE_MS);
+  let asked = fresh(pane.asked ?? [], event.at);
   let waiting = asked.find((entry) => entry.state === "waiting") ?? null;
   if (waiting && event.interruptAt !== undefined && event.interruptAt >= waiting.lastAt) {
     asked = swap(asked, waiting, { ...waiting, state: "stopped", doneAt: event.at });
@@ -142,13 +175,22 @@ export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): C
 
 /**
  * The turn ended with `message` (null: with none). Returns the pane and
- * whether the message answered a question, so it adds no Finished row.
+ * whether the message answered a question. `interruptAt` is the pane's last
+ * Esc or Ctrl+C: one after the question means its turn was stopped, so this
+ * turn (a background task's follow-up) answers something else.
  */
-export function applyCatchUpAnswer(pane: CatchUpPane, message: string | null, sessionId: string | null, at: number): { pane: CatchUpPane; answered: boolean } {
+export function applyCatchUpAnswer(
+  pane: CatchUpPane,
+  message: string | null,
+  sessionId: string | null,
+  at: number,
+  interruptAt?: number,
+): { pane: CatchUpPane; answered: boolean } {
   const waiting = catchUpWaitingAsk(pane);
   // A nested session in the same pane (a `claude -p` run) answers nothing.
   if (!waiting || (sessionId && waiting.sessionId && sessionId !== waiting.sessionId)) return { pane, answered: false };
   const asked = pane.asked ?? [];
+  if (interruptAt !== undefined && interruptAt >= waiting.lastAt) return { pane: withAsked(pane, swap(asked, waiting, { ...waiting, state: "stopped", doneAt: at })), answered: false };
   if (!message || !message.trim()) return { pane: withAsked(pane, swap(asked, waiting, { ...waiting, state: "silent", doneAt: at })), answered: true };
   const answer = catchUpAnswerMarkdown(message);
   // It only asked back: that ask is the reply, under Needs you.

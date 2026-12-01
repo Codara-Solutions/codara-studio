@@ -1525,6 +1525,10 @@ export function noteTerminalHookEvent(
       const source = stringField(payload, "source") ?? "";
       // compact fires inside a turn.
       if (source === "compact") return;
+      // The Enter that started this session (a command typed in the shell,
+      // or /clear) does not make its first prompt typed: a brief given on
+      // the command line is not the user's question.
+      w.lastSubmitSource = null;
       closeTurnSilently(w, now, `session ${source || "start"}`);
       w.turn = null;
       w.pendingToolCalls = 0;
@@ -1579,7 +1583,12 @@ function handleClaudeStop(
   if (said) w.finalMessage = payload.last_assistant_message as string;
   // A turn that ended with no words of its own (an error, a Claude Code that
   // sends none) is reported with none: a question asked in it gets no answer.
-  emitAgentReport(w, { kind: "report", sessionId: stringField(payload, "session_id"), message: said && hookName === "Stop" ? w.finalMessage : null });
+  emitAgentReport(w, {
+    kind: "report",
+    sessionId: stringField(payload, "session_id"),
+    message: said && hookName === "Stop" ? w.finalMessage : null,
+    ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}),
+  });
   const followUp = w.hookFollowUp;
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
