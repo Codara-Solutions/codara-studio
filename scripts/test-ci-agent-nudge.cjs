@@ -107,7 +107,7 @@ test("the line opens by saying Codara Studio wrote it, not the user", ({ shared 
   }
 });
 
-test("an idle agent is told at once, exactly once per failing commit",({ nudge }) => {
+test("an idle agent is told at once, exactly once per failing commit", ({ nudge }) => {
   const h = harness(nudge, [pane("p1", "idle")]);
   h.nudger.failing(WS, failure());
   assert.deepEqual(h.typed, [{ paneId: "p1", line: LINE }]);
