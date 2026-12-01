@@ -13,7 +13,9 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // link goes through the app's link routing. One report is one Finished row.
 // A newer report replaces the session's older asks, a message sent to the
 // session clears them and lowers the count, and a running agent's row never
-// reads as the prompt it was sent.
+// reads as the prompt it was sent. An open note is drawn as Markdown: a
+// table as records in a narrow panel and as a grid in a wide one, never as
+// pipes, and its HTML as text.
 //
 // CATCH_UP_SHOTS=<dir> saves the pictures (2x, and a 4x close-up of an open
 // row), CATCH_UP_THEME=<theme id> picks the theme, CATCH_UP_NARROW=1 the
@@ -107,7 +109,7 @@ process.stdin.on("data", (data) => {
 setTimeout(() => { clearInterval(timer); process.exit(0); }, 170000);
 `;
 
-async function setup() {
+async function setup(reports = { first: FIRST_REPORT, wake: WAKE_REPORT }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "codara-catch-up-rows-")));
   const home = join(root, "home");
   const userHome = join(root, "user-home");
@@ -119,7 +121,7 @@ async function setup() {
     join(bin, "claude"),
     FAKE_CLAUDE.replace("__HOOKS__", JSON.stringify(join(home, "hooks"))).replace(
       "__REPORTS__",
-      JSON.stringify({ first: FIRST_REPORT, wake: WAKE_REPORT }),
+      JSON.stringify(reports),
     ),
   );
   await chmod(join(bin, "claude"), 0o755);
@@ -382,5 +384,170 @@ test("rows open on a press, one row per report, asks that keep themselves curren
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+const TABLE_NOTE = [
+  "Two kinds of seed history are kept now.",
+  "",
+  "| Kind | How far back | How we know |",
+  "|---|---|---|",
+  "| First kind | Since the first season | Counted in the shed |",
+  "| Second kind | Two seasons | Read in the planting log |",
+  "",
+  "> The planting log was started in March.",
+  "",
+  "### Next steps",
+  "",
+  "- Sort the beds",
+  "  - Bed one first",
+  "- Water them, see https://example.com/watering",
+  "",
+  "```sh",
+  "npm run plant -- --beds 1,2",
+  "```",
+  "",
+  'Ends here, <b class="x">not bold</b>.',
+].join("\n");
+
+test("an open note is Markdown: a table as records or a grid, never pipes", async () => {
+  test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");
+  test.setTimeout(240_000);
+  const { root, home, garden, env } = await setup({ first: TABLE_NOTE, wake: WAKE_REPORT });
+  const request = async (method: string, params: Record<string, unknown> = {}) => {
+    const response = (await rpcRaw({ home }, method, params, { timeoutMs: 60_000 })) as { result?: any; error?: { message: string } };
+    if (response.error) throw new Error(response.error.message);
+    return response.result;
+  };
+  const { app, page } = await launch(env);
+  // The Explorer side at a width, the section tall enough to show the note.
+  const width = async (rightWidth: number) => {
+    await page.evaluate((value) => {
+      const saved = JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}");
+      localStorage.setItem("spark.panels:v1", JSON.stringify({ ...saved, rightWidth: value, catchUpHeight: 640 }));
+    }, rightWidth);
+    await page.reload();
+    await expect(page.locator('[data-workspace-id="ws-garden"]')).toBeVisible({ timeout: 30_000 });
+  };
+  try {
+    const pidFile = join(root, "starter.pid");
+    await request("terminal.create", { cwd: garden, title: "starter", command: `sh -c 'echo $$ > "${pidFile}"; exec sleep 600'` });
+    await expect.poll(async () => (await readFile(pidFile, "utf8").catch(() => "")).trim(), { timeout: 20_000 }).not.toBe("");
+    const starter = { callerRole: "studio", callerClient: "claude-code", callerPid: Number((await readFile(pidFile, "utf8")).trim()) };
+    await request("session.start", { ...starter, brief: "keep the seed history", runtime: "claude", title: "Seed keeper" });
+    await width(300);
+    const panel = page.locator('[data-testid="catch-up-panel"]');
+    const finished = panel.getByRole("region", { name: "Finished" });
+    const note = finished.getByRole("button", { name: /Two kinds of seed history are kept now/ });
+    await letGo(page);
+    await expect(note).toBeVisible({ timeout: 30_000 });
+    const detail = finished.locator(".catch-up__detail");
+
+    await test.step("opening shows the plain lines at once, then the Markdown", async () => {
+      // What enters the row, in order: the fallback first (with text), then the renderer.
+      await page.evaluate(() => {
+        const seen: string[] = [];
+        (window as unknown as { __catchUpSeen: string[] }).__catchUpSeen = seen;
+        new MutationObserver((records) => {
+          for (const record of records) {
+            for (const node of Array.from(record.addedNodes)) {
+              if (!(node instanceof HTMLElement)) continue;
+              for (const id of ["catch-up-plain", "catch-up-markdown"]) {
+                const hit = node.matches(`[data-testid="${id}"]`) ? node : node.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+                if (hit && hit.textContent?.trim()) seen.push(id);
+              }
+            }
+          }
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      await note.click();
+      await expect(detail.getByTestId("catch-up-markdown")).toBeVisible();
+      const seen = await page.evaluate(() => (window as unknown as { __catchUpSeen: string[] }).__catchUpSeen);
+      expect(seen[0]).toBe("catch-up-plain");
+      expect(seen).toContain("catch-up-markdown");
+      await expect(detail.getByTestId("catch-up-plain")).toHaveCount(0);
+    });
+
+    await test.step("a quote, a heading, a nested list, code, and the HTML as text", async () => {
+      const markdown = detail.getByTestId("catch-up-markdown");
+      await expect(markdown.locator("blockquote")).toHaveText("The planting log was started in March.");
+      await expect(markdown.getByRole("heading", { level: 3, name: "Next steps" })).toBeVisible();
+      await expect(markdown.locator("ul > li > ul > li")).toHaveText("Bed one first");
+      await expect(markdown.locator("pre code")).toHaveText("npm run plant -- --beds 1,2");
+      await expect(markdown.locator("b")).toHaveCount(0);
+      await expect(markdown).toContainText('Ends here, <b class="x">not bold</b>.');
+    });
+
+    const table = detail.locator(".catch-up-md__table");
+    const records = table.locator(".catch-up-md__records");
+    const grid = table.locator(".catch-up-md__grid");
+    const noPipes = async () => {
+      const shown = await detail.evaluate((node) => (node as HTMLElement).innerText);
+      expect(shown).not.toMatch(/\||---/);
+    };
+
+    await test.step("at 300 px the table is records: the first cell as title, each column named", async () => {
+      expect(Math.round((await panel.boundingBox())!.width)).toBeLessThan(420);
+      await expect(records).toBeVisible();
+      await expect(grid).toBeHidden();
+      const first = records.locator(".catch-up-md__record").first();
+      await expect(first.locator(".catch-up-md__record-title")).toHaveText("First kind");
+      await expect(first.locator(".catch-up-md__field")).toHaveText(["How far back Since the first season", "How we know Counted in the shed"]);
+      await expect(first.locator(".catch-up-md__field-name").first()).toHaveCSS("color", await mutedColor(panel));
+      await noPipes();
+      // Nothing scrolls sideways but the code block.
+      expect(await detail.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    });
+    await shotAt("300", "markdown-300");
+
+    await test.step("a link in the note opens the panel's link menu", async () => {
+      const link = detail.getByRole("link", { name: "https://example.com/watering" });
+      await link.click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.keyboard.press("Escape");
+    });
+
+    await test.step("at 520 px it is a grid", async () => {
+      await width(520);
+      await letGo(page);
+      await note.click();
+      await expect(detail.getByTestId("catch-up-markdown")).toBeVisible();
+      expect(Math.round((await panel.boundingBox())!.width)).toBeGreaterThanOrEqual(420);
+      await expect(grid).toBeVisible();
+      await expect(records).toBeHidden();
+      await expect(grid.locator("th")).toHaveText(["Kind", "How far back", "How we know"]);
+      await expect(grid.locator("tbody tr").first().locator("td")).toHaveText(["First kind", "Since the first season", "Counted in the shed"]);
+      await noPipes();
+    });
+    await shotAt("520", "markdown-520");
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+
+  async function mutedColor(panel: ReturnType<Page["locator"]>): Promise<string> {
+    return panel.evaluate((node) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--muted)";
+      node.appendChild(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+  }
+
+  async function shotAt(_width: string, name: string): Promise<void> {
+    if (!SHOTS) return;
+    await mkdir(SHOTS, { recursive: true });
+    await page.mouse.move(700, 6);
+    await page.locator(".catch-up__row.is-open").scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    const box = (await page.locator(".catch-up__row.is-open").boundingBox())!;
+    const section = (await page.locator('[data-panel-section="catchUp"]').boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    const top = Math.max(section.y, box.y - 30);
+    const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { x: section.x, y: top, width: section.width, height: Math.min(section.y + section.height, box.y + box.height + 8) - top, scale: 1 } });
+    await writeFile(join(SHOTS, `${THEME ?? "default"}-${name}.png`), Buffer.from(data, "base64"));
+    await cdp.detach();
   }
 });

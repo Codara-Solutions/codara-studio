@@ -557,11 +557,11 @@ function RowItem({
               ))}
             </p>
           )}
-          <CatchUpBody blocks={detail.blocks} onLink={onLink} />
-          {detail.proof.length > 0 && (
+          <CatchUpBody markdown={detail.body} onLink={onLink} />
+          {detail.proof && (
             <>
               <h4 className="catch-up__label">Verified</h4>
-              <CatchUpBody blocks={detail.proof} onLink={onLink} />
+              <CatchUpBody markdown={detail.proof} onLink={onLink} />
             </>
           )}
           <p className="catch-up__where">

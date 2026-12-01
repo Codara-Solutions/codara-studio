@@ -1,13 +1,17 @@
-import { useState, type MouseEvent } from "react";
-import type { CatchUpBlock, CatchUpInline, CatchUpList } from "@shared/catch-up-body";
+import { lazy, Suspense, useState, type MouseEvent } from "react";
+import { catchUpPlainText } from "@shared/catch-up";
+import type { CatchUpInline } from "@shared/catch-up-body";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "../Terminal/TerminalLinkMenu";
 import { resolveTerminalLinkClick } from "../Terminal/terminalLinks";
 import { terminalLinkMenuEnabled } from "../Terminal/terminalPrefs";
 
-// The inside of an open Catch-up row: an agent's ask or report as lists and
-// short paragraphs (src/shared/catch-up-body.ts). A link behaves as one in a
-// terminal does: a plain click opens the link menu, Ctrl or Cmd+click opens
-// it where Settings says links open (main's link routing).
+// The inside of an open Catch-up row: an agent's ask or report drawn as
+// Markdown (CatchUpMarkdown.tsx, loaded with the first row opened). A link
+// behaves as one in a terminal does: a plain click opens the link menu, Ctrl
+// or Cmd+click opens it where Settings says links open (main's link routing).
+
+// A chunk that cannot load leaves the plain lines, never an empty row.
+const CatchUpMarkdown = lazy(() => import("./CatchUpMarkdown").catch(() => ({ default: PlainBody })));
 
 /**
  * Bold, code and links of one line. Without onLink (a row's headline, which
@@ -41,20 +45,6 @@ export function CatchUpInlineText({ parts, onLink }: { parts: readonly CatchUpIn
   );
 }
 
-function List({ list, onLink }: { list: CatchUpList; onLink: (event: MouseEvent, href: string) => void }) {
-  const Tag = list.ordered ? "ol" : "ul";
-  return (
-    <Tag className={`catch-up__list${list.ordered ? " is-ordered" : ""}`} start={list.ordered && list.start !== 1 ? list.start : undefined}>
-      {list.items.map((item, index) => (
-        <li key={index}>
-          <CatchUpInlineText parts={item.parts} onLink={onLink} />
-          {item.children && <List list={item.children} onLink={onLink} />}
-        </li>
-      ))}
-    </Tag>
-  );
-}
-
 export function useCatchUpLinks() {
   const [menu, setMenu] = useState<TerminalLinkMenuRequest | null>(null);
   const onLink = (event: MouseEvent, href: string) => {
@@ -77,20 +67,53 @@ export function useCatchUpLinks() {
   return { onLink, menuNode, menuOpen: menu !== null };
 }
 
-export function CatchUpBody({ blocks, onLink }: { blocks: readonly CatchUpBlock[]; onLink: (event: MouseEvent, href: string) => void }) {
-  if (blocks.length === 0) return null;
+/**
+ * While the renderer loads, the note as plain lines: no table pipes,
+ * delimiter rows or block marks, so a row never opens empty or on raw syntax.
+ */
+const LIST_ITEM_RE = /^\s*(?:[-*+•]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/;
+
+function PlainBody({ markdown }: { markdown: string }) {
+  // Each paragraph as one plain line (a table's rows read as cells), a code
+  // block's lines as written (a "# comment" is no heading), its fences dropped.
+  const lines: string[] = [];
+  let code = false;
+  let paragraph: string[] = [];
+  const end = () => {
+    const text = catchUpPlainText(paragraph.join("\n")).replace(/\*\*|__|`/g, "");
+    if (text) lines.push(text);
+    paragraph = [];
+  };
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      end();
+      code = !code;
+    } else if (code) {
+      if (line.trim()) lines.push(line);
+    } else if (LIST_ITEM_RE.test(line)) {
+      // A list item is a line of its own, without its marker.
+      end();
+      paragraph.push(line.replace(LIST_ITEM_RE, ""));
+    } else if (line.trim()) paragraph.push(line);
+    else end();
+  }
+  end();
   return (
-    <div className="catch-up__body-text">
-      {blocks.map((block, index) => {
-        if (block.kind === "list") return <List key={index} list={block} onLink={onLink} />;
-        if (block.kind === "label") return <h4 key={index} className="catch-up__label">{block.text}</h4>;
-        if (block.kind === "code") return <pre key={index} className="catch-up__code">{block.text}</pre>;
-        return (
-          <p key={index} className="catch-up__para">
-            <CatchUpInlineText parts={block.parts} onLink={onLink} />
-          </p>
-        );
-      })}
+    <div className="catch-up__body-text catch-up__plain" data-testid="catch-up-plain">
+      {lines.map((line, index) => (
+        <p key={index} className="catch-up__para">
+          {line}
+        </p>
+      ))}
     </div>
+  );
+}
+
+export function CatchUpBody({ markdown, onLink }: { markdown: string; onLink: (event: MouseEvent, href: string) => void }) {
+  if (!markdown.trim()) return null;
+  return (
+    <Suspense fallback={<PlainBody markdown={markdown} />}>
+      <CatchUpMarkdown markdown={markdown} onLink={onLink} />
+    </Suspense>
   );
 }
