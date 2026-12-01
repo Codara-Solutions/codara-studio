@@ -66,7 +66,7 @@ const seams = {
       const counted =
         args.path === "catch-up-summary"
           ? { catchUpFinishedSummary: "__summaryBuilds" }
-          : { parseCatchUpBody: "__parses", parseCatchUpInline: "__parses" };
+          : { splitCatchUpMarkdown: "__parses", parseCatchUpInline: "__parses" };
       const lines = [`import * as real from ${real};`, `export * from ${real};`];
       for (const [fn, counter] of Object.entries(counted)) {
         lines.push(`export function ${fn}(...args) { window.${counter} = (window.${counter} ?? 0) + 1; return real.${fn}(...args); }`);
