@@ -366,6 +366,19 @@ test("a message that opens on a table: no headline, summary line or quote starts
   assert.deepEqual(mod.parseCatchUpReport(hidden).finished, ["Topic, Weeks"]);
   plain(notes.catchUpExplainText({ kind: "report", text: hidden, at: MIN }).split(': "')[1]);
   plain(mod.catchUpPlainText("Topic | Weeks\n--- | ---\nFirst | 3"));
+  // A table without leading pipes that is all there is: its first row's cells.
+  const bareOnly = mod.parseCatchUpReport("Step | State\n--- | ---\nbuild | ok");
+  assert.deepEqual(bareOnly.finished, ["Step, State"]);
+  // Characters that go unseen hide no mark, in the headline or the quote typed.
+  for (const lead of ["\u034F## Heading words", "\u3164> quoted line", "\u3164| a | b |"]) {
+    plain(mod.parseCatchUpReport(lead).finished[0]);
+    plain(notes.catchUpExplainText({ kind: "report", text: lead, at: MIN }).split(': "')[1]);
+  }
+  // Prose with a pipe is no table, and a closing # is a heading's only.
+  const prose = mod.parseCatchUpReport("**Changed**\n- Fixed the bug where\n  |x| went negative");
+  assert.deepEqual(prose.finished, ["Fixed the bug where |x| went negative"]);
+  assert.equal(mod.catchUpPlainText("Ported the parser to C #"), "Ported the parser to C #");
+  assert.equal(mod.catchUpPlainText("## Title ##"), "Title");
 });
 
 test("a running agent's line is its own words, never the user's prompt", ({ mod }) => {

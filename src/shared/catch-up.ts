@@ -160,16 +160,23 @@ function headingWord(raw: string): string {
 // A table's delimiter row ("|---|:--:|") and a thematic break are no text.
 const TABLE_DELIMITER_RE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 const FENCE_RE = /^\s*(?:```|~~~)/;
+// What goes unseen in front of a line: no mark hides behind it.
+const UNSEEN_LEAD_RE = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/u;
+
+/** A line without what goes unseen in front of it, or its quote marks. */
+function bare(raw: string): string {
+  return raw.replace(UNSEEN_LEAD_RE, "").replace(/^(?:>\s?)+/, "").trim();
+}
 
 /**
- * Which lines are a table's: a row that starts with a pipe, and a table
- * written without them (a header with a "|" over a delimiter row, then its
- * rows up to a blank line or a line with no "|").
+ * Which lines are a table's: a row between pipes ("| a | b |"), and a table
+ * backed by a delimiter row (its header with a "|" over it, then its rows up
+ * to a blank line or a line with no "|").
  */
 function tableLines(lines: readonly string[]): boolean[] {
-  const out = lines.map((line) => /^[\s\p{Cf}]*\|/u.test(line));
+  const out = lines.map((line) => /^\|.*(?<!\\)\|$/.test(bare(line)) && !TABLE_DELIMITER_RE.test(bare(line)));
   for (let index = 1; index < lines.length; index += 1) {
-    const row = lines[index].trim();
+    const row = bare(lines[index]);
     if (!row.includes("|") || !TABLE_DELIMITER_RE.test(row) || !lines[index - 1].includes("|")) continue;
     out[index - 1] = true;
     for (let next = index; next < lines.length && lines[next].includes("|"); next += 1) out[next] = true;
@@ -179,16 +186,11 @@ function tableLines(lines: readonly string[]): boolean[] {
 
 /** One line of Markdown without its block marks: a quote's, a heading's, a table row's pipes. */
 function plainLine(raw: string, inTable = false): { text: string; table: boolean } {
-  const line = raw
-    // An invisible character in front hides no mark.
-    .replace(/^[\s\p{Cf}]+/u, "")
-    .trim()
-    .replace(/^(?:>\s?)+/, "")
-    .replace(/^#{1,6}(?:\s+|$)/, "")
-    .replace(/\s+#+$/, "")
-    .trim();
+  let line = bare(raw);
+  // A heading's marks, and its closing ones ("## Title ##").
+  if (/^#{1,6}(?:\s|$)/.test(line)) line = line.replace(/^#{1,6}\s*/, "").replace(/\s+#+$/, "").trim();
   if (TABLE_DELIMITER_RE.test(line)) return { text: "", table: false };
-  if (!inTable && !line.startsWith("|")) return { text: line, table: false };
+  if (!inTable) return { text: line, table: false };
   const cells = line
     .replace(/^\|/, "")
     .replace(/(?<!\\)\|$/, "")
@@ -284,7 +286,7 @@ function headlineLine(lines: readonly string[]): number {
 function firstSentence(message: string): string {
   const lines = message.split(/\r?\n/);
   const at = headlineLine(lines);
-  const text = at < 0 ? "" : cleanText(lines[at]);
+  const text = at < 0 ? "" : cleanText(plainLine(lines[at], tableLines(lines)[at]).text);
   const end = text.search(/[.!?](?:\s|$)/);
   return end > 20 ? text.slice(0, end + 1) : text;
 }
