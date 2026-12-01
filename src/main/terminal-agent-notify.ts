@@ -29,6 +29,7 @@ import { signalAgentBoardChanged } from "./agent-board-signal";
 import { BackgroundWork, claudeBackgroundPaths, probeBackgroundFiles } from "./agent-background-work";
 import { ScheduledWork } from "./agent-scheduled-work";
 import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-board";
+import { agentStepText } from "@shared/agent-step";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
 import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
@@ -1409,8 +1410,9 @@ export function noteTerminalHookEvent(
       const prompt = stringField(payload, "prompt") ?? "";
       followBackgroundSession(w, sessionId, now);
       w.pendingToolCalls = 0;
-      // No call is pending, so no tool is running (a follow-up too).
-      noteActivity(w, { tool: null });
+      // No call is pending, so no tool is running (a follow-up too), and the
+      // last turn's step is not this one's.
+      noteActivity(w, { tool: null, step: null });
       recoverFromFailure(w, now, "prompt submitted");
       if (/^\s*<task-notification>/.test(prompt)) {
         // A background task reporting back. Claude works on it, but nobody
@@ -1438,7 +1440,9 @@ export function noteTerminalHookEvent(
       const scheduledNote = w.scheduled.toolStarted(tool, input, now);
       if (scheduledNote) tanLog(`pane=${w.paneId} ${scheduledNote}`);
       w.lastToolDetail = describeToolCall(tool, input);
-      noteActivity(w, { tool: w.lastToolDetail });
+      // The lead's step stays the headline while a subagent it started works.
+      const step = agentId ? null : agentStepText(tool, input);
+      noteActivity(w, step ? { tool: w.lastToolDetail, step } : { tool: w.lastToolDetail });
       if (!agentId) {
         cancelPendingDone(w, `lead tool call ${tool}`);
         recoverFromFailure(w, now, `lead tool call ${tool}`);
@@ -2643,10 +2647,15 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState): void {
   const now = Date.now();
   noteClockState(w, chipState, now);
   const workingSince = nextWorkingSince(previousState, chipState, w.activity.workingSince, now);
-  // A prompt answered or gone takes its question with it.
+  // A prompt answered or gone takes its question with it, and a pane that
+  // stopped working (its turn ended, Esc, a failure) its step: work that
+  // starts again without a new prompt has no step of its own yet.
+  const working = chipState === "working" || chipState === "stalled";
   noteActivity(
     w,
-    chipState === "blocked" ? { stateSince: now, workingSince } : { stateSince: now, workingSince, question: null },
+    chipState === "blocked"
+      ? { stateSince: now, workingSince }
+      : { stateSince: now, workingSince, question: null, ...(working ? {} : { step: null }) },
   );
   tanLog(`pane=${w.paneId} chip-state -> ${chipState} (runtime=${w.runtime})`);
   emitTerminalAgentState({
@@ -2846,11 +2855,13 @@ interface PaneActivity {
   message: string | null;
   question: string | null;
   tool: string | null;
+  /** The lead's newest step this turn (agentStepText); unlike `tool`, kept between calls. */
+  step: string | null;
 }
 
 function emptyActivity(): PaneActivity {
   const now = Date.now();
-  return { stateSince: now, workingSince: null, sessionSince: now, prompt: null, message: null, question: null, tool: null };
+  return { stateSince: now, workingSince: null, sessionSince: now, prompt: null, message: null, question: null, tool: null, step: null };
 }
 
 // Screen readers report the same prompt on every repaint; only a real change
@@ -2899,6 +2910,7 @@ export function terminalAgentActivitySnapshot(): TerminalAgentActivity[] {
       sessionSince: w.activity.sessionSince,
       turnStartedAt: w.turn && !w.turn.announced ? w.turn.startedAt : null,
       tool: active ? w.activity.tool : null,
+      step: active ? w.activity.step : null,
       prompt: w.activity.prompt,
       message: summarizeAgentMessage(w.activity.message),
       question: state === "blocked" ? w.activity.question : null,

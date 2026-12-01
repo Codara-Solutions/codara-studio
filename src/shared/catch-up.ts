@@ -628,8 +628,9 @@ export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
 
 // ── While a turn runs ─────────────────────────────────────────────────────
 // What an agent is doing or waiting on right now, from what Studio already
-// holds (the agent's own rail note, its state and timer, a prompt it raised
-// mid-turn), never from its screen and never from a model.
+// holds (the step its newest tool call says, its own rail note, its state
+// and timer, a prompt it raised mid-turn), never from its screen and never
+// from a model.
 
 /** How often one agent's live line may change on screen. */
 export const CATCH_UP_LIVE_MIN_MS = 60_000;
@@ -639,6 +640,10 @@ export interface CatchUpLive {
   kind: "running" | "asking";
   name: string;
   text: string;
+  /** The headline is the agent's step: plain text, never read as Markdown. */
+  step?: true;
+  /** The agent's note under a running line whose headline is its step. */
+  note?: string;
   since: number;
   /** Where a click goes, kept with the line so it outlives the agent's state. */
   target?: NavigationTarget;
@@ -663,42 +668,62 @@ export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
   for (const line of lines) {
     if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
     if (line.state === "needs-you" && line.fromOpenQuestion) continue;
-    wanted.push(
-      line.state === "working"
-        ? { key: line.key, kind: "running", name: line.name, text: catchUpRunningText(line), since: line.since, target: line.target }
-        : { key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target },
-    );
+    if (line.state === "working") {
+      const note = catchUpRunningNote(line);
+      wanted.push({
+        key: line.key,
+        kind: "running",
+        name: line.name,
+        text: catchUpRunningText(line),
+        ...(line.step ? { step: true as const } : {}),
+        ...(note ? { note } : {}),
+        since: line.since,
+        target: line.target,
+      });
+    } else {
+      wanted.push({ key: line.key, kind: "asking", name: line.name, text: line.text || "Waiting for you in its pane", since: line.since, target: line.target });
+    }
   }
   return wanted;
 }
 
+type RunningLine = Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle" | "target" | "step">;
+
 /**
- * What a working agent is doing, in its own words: its note, else its newest
- * message of its own, else its tab's title. Never the user's prompt, which
- * says what he asked, not what the agent does. A terminal agent's message is
- * its last finished turn's (its hooks carry nothing mid-turn), so it is not
- * what it does now.
+ * What a working agent is doing: the step its newest tool call says, else
+ * its note, else its newest message of its own, else "Working". Never the
+ * user's prompt, which says what he asked, not what the agent does, and
+ * never its tab's title, which the row's meta line already shows. A terminal
+ * agent's message is its last finished turn's, so it is not what it does now.
  */
-export function catchUpRunningText(line: Pick<AgentLine, "text" | "fromNote" | "task" | "tabTitle" | "target">): string {
+export function catchUpRunningText(line: RunningLine): string {
+  if (line.step) return line.step;
   if (line.fromNote && line.text) return line.text;
   // A task that is not the tab's title is the user's last prompt.
   const prompt = line.task && line.task !== line.tabTitle ? questionKey(line.task) : null;
   const own = line.fromNote || line.target?.type === "terminal" ? null : line.text;
-  for (const candidate of [own, line.tabTitle]) {
-    if (candidate && candidate.trim() && questionKey(candidate) !== prompt) return candidate;
-  }
+  if (own && own.trim() && questionKey(own) !== prompt) return own;
   return "Working";
 }
 
+/** The agent's note, when the headline is its step: the row's quiet second line. */
+export function catchUpRunningNote(line: RunningLine): string | null {
+  if (!line.step || !line.fromNote || !line.text || line.text === line.step) return null;
+  return line.text;
+}
+
+export { agentStepLine, agentStepText } from "./agent-step";
+
 function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
   if (a === null || b === null) return a === b;
-  return a.kind === b.kind && a.text === b.text && a.name === b.name;
+  return a.kind === b.kind && a.text === b.text && (a.note ?? null) === (b.note ?? null) && a.name === b.name;
 }
 
 /**
  * The live lines to show, each agent's changing at most once a minute: an
  * agent's first line shows at once, a later change (new text, a new kind,
- * or the line going) waits until a minute after the last one. `wakeAt` is
+ * or the line going) waits until a minute after the last one, except that a
+ * step goes at once with its turn or its working stretch. `wakeAt` is
  * when a held change may show, or null when nothing waits.
  */
 export function throttleCatchUpLive(
@@ -720,6 +745,11 @@ export function throttleCatchUpLive(
     if (sameLive(before.entry, want)) {
       // The same words with a newer timer: the line itself has not changed.
       out[key] = want ? { entry: { ...want, since: before.entry?.since ?? want.since }, at: before.at } : before;
+    } else if (before.entry?.step && (want === null || want.since !== before.entry.since || !want.step)) {
+      // A step says what the agent is doing in this stretch of work: once
+      // its turn is over, its step cleared or a new stretch began, it is not
+      // held for the minute. What comes after it waits for the minute again.
+      out[key] = { entry: want, at: now };
     } else if (now - before.at >= minMs) {
       out[key] = { entry: want, at: now };
     } else {

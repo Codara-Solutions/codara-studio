@@ -20,7 +20,7 @@ import { catchUpOthersText, catchUpScope, catchUpScopeSession } from "./catch-up
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoardSources";
-import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
+import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
@@ -116,7 +116,7 @@ export default function CatchUpPanel({
     if (!held) setShown(latest);
   }, [held, latest]);
 
-  const lines = useWorkspaceAgentLines(workspaceId);
+  const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
@@ -323,7 +323,7 @@ export default function CatchUpPanel({
                         isOpen={openKey === row.key}
                         onPress={() => pressRow(row.key, row.target, true)}
                         onLink={links.onLink}
-                        notes={row.note ? [row.note] : undefined}
+                        notes={row.noteRef ? [row.noteRef] : undefined}
                         onGotIt={noteGotIt}
                       />
                     ))}
@@ -450,6 +450,9 @@ function RowItem({
             <span className="catch-up__what">
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
+            {row.note && (
+              <span className="catch-up__note">{detail?.note ? <CatchUpInlineText parts={detail.note} /> : row.note}</span>
+            )}
             {!isOpen && (row.more || meta) && (
               <span className="catch-up__meta">
                 {row.more ? <span className="catch-up__more">+{row.more}</span> : null}
@@ -503,7 +506,7 @@ function Group({ label, tone, rows, ...handlers }: { label: string; tone: "needs
             isOpen={handlers.openKey === row.key}
             onPress={() => handlers.onPress(row.key, row.target)}
             onLink={handlers.onLink}
-            notes={row.note ? [row.note] : undefined}
+            notes={row.noteRef ? [row.noteRef] : undefined}
             onGotIt={handlers.onGotIt}
           />
         ))}
@@ -561,7 +564,7 @@ function FinishedSummary({
         isOpen={openKey === entry.key}
         onPress={() => onPress(entry.key, newest.target)}
         onLink={onLink}
-        notes={entry.rows.flatMap((row) => row.note ?? [])}
+        notes={entry.rows.flatMap((row) => row.noteRef ?? [])}
         onGotIt={onGotIt}
         testId="catch-up-subject"
         line={
@@ -586,7 +589,7 @@ function FinishedSummary({
                   isOpen={openEarlier === row.key}
                   onPress={() => setOpenEarlier((current) => (current === row.key ? null : row.key))}
                   onLink={onLink}
-                  notes={row.note ? [row.note] : undefined}
+                  notes={row.noteRef ? [row.noteRef] : undefined}
                   onGotIt={onGotIt}
                   line={
                     <>

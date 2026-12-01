@@ -32,8 +32,29 @@ function sameLines(a: readonly AgentLine[], b: readonly AgentLine[]): boolean {
   return a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
 }
 
+// A working agent's step changes with every tool call and only the Catch-up
+// panel shows it, so it is kept apart: the rail's rows re-render when an
+// agent's state or note changes, not on each tool call.
+const NO_STEPS: Readonly<Record<string, string>> = {};
+let steps: Record<string, Readonly<Record<string, string>>> = {};
+const stepListeners = new Set<() => void>();
+
+function subscribeSteps(listener: () => void): () => void {
+  stepListeners.add(listener);
+  return () => stepListeners.delete(listener);
+}
+
 /** Keeps every workspace's unchanged array, so only rows whose lines changed re-render. */
-function publishLines(next: Record<string, AgentLine[]>): void {
+function publishLines(withSteps: Record<string, AgentLine[]>): void {
+  const next: Record<string, AgentLine[]> = {};
+  const nextSteps: Record<string, Record<string, string>> = {};
+  for (const [workspaceId, list] of Object.entries(withSteps)) {
+    next[workspaceId] = list.map(({ step, ...line }) => {
+      if (step) (nextSteps[workspaceId] ??= {})[line.key] = step;
+      return line;
+    });
+  }
+  publishSteps(nextSteps);
   let changed = Object.keys(lines).some((id) => !next[id]);
   const kept: Record<string, readonly AgentLine[]> = {};
   for (const [workspaceId, list] of Object.entries(next)) {
@@ -47,6 +68,22 @@ function publishLines(next: Record<string, AgentLine[]>): void {
   if (!changed) return;
   lines = kept;
   emit();
+}
+
+function publishSteps(next: Record<string, Record<string, string>>): void {
+  let changed = Object.keys(steps).some((id) => !next[id]);
+  const kept: Record<string, Readonly<Record<string, string>>> = {};
+  for (const [workspaceId, map] of Object.entries(next)) {
+    const prior = steps[workspaceId];
+    if (prior && JSON.stringify(prior) === JSON.stringify(map)) kept[workspaceId] = prior;
+    else {
+      kept[workspaceId] = map;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  steps = kept;
+  for (const listener of stepListeners) listener();
 }
 
 function notePanes(layouts: readonly AgentBoardLayout[]): Record<string, AgentNotePane> {
@@ -78,6 +115,13 @@ export function usePublishAgentLines(board: AgentBoardModel): void {
 /** One workspace's agent lines, needs-you first. */
 export function useWorkspaceAgentLines(workspaceId: string): readonly AgentLine[] {
   return useSyncExternalStore(subscribe, () => lines[workspaceId] ?? NO_LINES);
+}
+
+/** One workspace's agent lines with each working agent's step, for the Catch-up panel. */
+export function useWorkspaceAgentLinesWithSteps(workspaceId: string): readonly AgentLine[] {
+  const own = useWorkspaceAgentLines(workspaceId);
+  const byKey = useSyncExternalStore(subscribeSteps, () => steps[workspaceId] ?? NO_STEPS);
+  return useMemo(() => (byKey === NO_STEPS ? own : own.map((line) => (byKey[line.key] ? { ...line, step: byKey[line.key] } : line))), [own, byKey]);
 }
 
 /**
