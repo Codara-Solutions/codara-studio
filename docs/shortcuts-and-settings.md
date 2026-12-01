@@ -531,10 +531,14 @@ run fails. Clicking the alert opens Source Control.
 Alerts, on by default) puts each branch's pull request on its row in the
 rail: `#42`, draft, merged or closed, and ✓, ✕ or a dot while checks run.
 When the checks fail, the agent working on that branch gets one line:
-'[From Codara Studio, not typed by you] CI failed on PR #42 (branch
-feat/widgets in /path/to/worktree): "build". Fix it with the fix-ci skill,
-push, and watch the checks.' The agent's session shows it like a prompt
-you typed; the opening bracket says Codara Studio wrote it. The line goes
+'CI failed on PR #42 (branch feat/widgets in /path/to/worktree): "build".
+Fix it with the fix-ci skill, push, and watch the checks.' A Claude Code
+session Codara started reads it from its own mailbox, as a message from
+Codara Studio: nothing is typed in its prompt, its terminal shows a "Stop
+hook feedback" line, and the agent answers it. Any other agent (Codex, or a
+Claude Code that does not take the message within a few seconds) gets the
+line typed, opening with '[From Codara Studio, not typed by you]', and its
+session shows it like a prompt you typed. The line goes
 to the agent that created the worktree; when there is none, to an agent
 in the workspace's panes; when there is none of those either, to one whose
 terminal opened in its folder (not in a worktree nested inside it). It
@@ -1027,8 +1031,10 @@ past the note's links). A closed row has neither: pressing it only opens it,
 and a double click on it never presses them. Got it takes that note
 alone and tells the agent nothing. Explain more sends the agent one line that names the note by
 kind and time and quotes it, `Explain more, simply, your ask from 12:05:
-"..."` (or `your report from ...`), as if you typed it: an agent at work gets it
-when its turn ends. The row says "asked to explain" until the agent's next
+"..."` (or `your report from ...`), the same way as the CI line above: a
+Claude Code session Codara started reads it as Codara Studio's message, any
+other agent gets it typed with the '[From Codara Studio, not typed by you]'
+opening, and an agent at work gets it when its turn ends. The row says "asked to explain" until the agent's next
 report; a second press within a minute sends nothing. It is not sent while
 the agent asks you something on screen, or while you are typing in its tab:
 the row says why.

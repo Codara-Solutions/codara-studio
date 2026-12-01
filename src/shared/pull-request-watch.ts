@@ -2,6 +2,8 @@
 // each workspace's branch, for the rail row and the agent working there. No
 // Electron, DOM or fs imports: unit suites bundle this file on its own.
 
+import { STUDIO_TYPED_MARKER } from "./studio-message";
+
 export type PullRequestWatchPhase = "open" | "draft" | "merged" | "closed";
 
 /** none: no checks reported yet. */
@@ -76,11 +78,11 @@ export interface AgentCiFailurePlace {
 }
 
 /**
- * Opens the CI failure line. The agent's session shows the line like a
- * prompt the user typed; without it the user reads it later as a message
- * they never wrote.
+ * Opens the CI failure line. Where the line is typed, the agent's session
+ * shows it like a prompt the user typed; without it the user reads it later
+ * as a message they never wrote. The mailbox route swaps it for its own label.
  */
-export const AGENT_CI_FAILURE_MARKER = "[From Codara Studio, not typed by you] ";
+export const AGENT_CI_FAILURE_MARKER = STUDIO_TYPED_MARKER;
 
 /**
  * The one line typed into an agent whose branch's checks failed. It names
