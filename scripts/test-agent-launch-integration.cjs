@@ -208,6 +208,19 @@ async function main() {
     }
   });
 
+  await check("the pane mailbox's hooks only while the gate says the Claude Code knows them; off again, the file of before", async () => {
+    const before = fs.readFileSync(settingsPath, "utf8");
+    assert.equal(JSON.parse(before).hooks.FileChanged, undefined, "off until the version is read");
+    await launch.setClaudeMailbox(true);
+    const on = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    assert.ok(on.hooks.FileChanged[0].hooks[0].asyncRewake && on.hooks.CwdChanged);
+    assert.match(on.hooks.SessionStart[0].hooks[0].command, / SessionStart mailbox$/);
+    assert.deepEqual(on.env, { FORCE_HYPERLINK: "1" });
+    assert.deepEqual(launch.claudeLaunchArgs({ userArgs: [] }).slice(0, 2), ["--settings", settingsPath]);
+    await launch.setClaudeMailbox(false);
+    assert.equal(fs.readFileSync(settingsPath, "utf8"), before);
+  });
+
   // Claude Code declares `--mcp-config <configs...>` with commander, which
   // keeps feeding a variadic option every following word that is not a flag
   // and ends it only at a flag; `--opt=value` takes exactly one value.

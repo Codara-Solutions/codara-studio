@@ -1360,6 +1360,8 @@ app.whenReady().then(async () => {
           separateBrowserTools: await keep.separateBrowserToolsGuardForLaunch().catch(() => null),
         });
         noteCodexNotifyInstalled(summary.codexNotify);
+        // The pane mailbox's hooks once the Claude Code version is read; not awaited.
+        void import("./claude-mailbox-gate-live").then((gate) => gate.claudeMailboxGate.check()).catch(() => undefined);
         // A browser server added in the Capability Center is off for the
         // next session too.
         const { onAgentAssetsChanged } = await import("./agent-sync");

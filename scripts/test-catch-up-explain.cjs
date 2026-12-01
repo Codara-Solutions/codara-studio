@@ -268,6 +268,14 @@ test("Explain more never types into a question on screen, a sleeping pane or ano
   assert.match(notes.catchUpExplainRefusal(null, true, 0, 0), /No agent/);
 });
 
+test("a line Studio could not take back from the mailbox is not blamed on a stopped agent", ({ notes }) => {
+  const unsure = notes.catchUpExplainUndelivered(null, true);
+  assert.equal(unsure, "Studio could not deliver it right now; try again in a moment.");
+  assert.doesNotMatch(unsure, /not running/);
+  assert.equal(notes.catchUpExplainUndelivered(null, false), "Its agent is not running.");
+  assert.match(notes.catchUpExplainUndelivered("That session is asleep; open its tab first.", true), /asleep/, "a refusal that holds now still comes first");
+});
+
 test("codara_catch_up_read: the caller's own notes only, with their state, capped", async ({ notes, store, tool, temp }) => {
   const fx = fixture(store, temp);
   fx.emit({ kind: "report", message: REPORT });

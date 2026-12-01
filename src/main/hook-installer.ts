@@ -63,7 +63,8 @@ export interface ClaudeHookCommand {
 type MailboxHookEvent = "FileChanged" | "CwdChanged";
 
 export interface ClaudeHookSettings {
-  hooks: Record<HookEventName | MailboxHookEvent, Array<{ hooks: ClaudeHookCommand[] }>>;
+  hooks: Partial<Record<MailboxHookEvent, Array<{ hooks: ClaudeHookCommand[] }>>> &
+    Record<HookEventName, Array<{ hooks: ClaudeHookCommand[] }>>;
 }
 
 // Resolve symlinks as far as the path actually exists, then re-append the
@@ -182,14 +183,20 @@ export function buildHookCommand(
 
 /**
  * The `--settings` file content: hooks only, one catch-all entry per event.
- * The mailbox's FileChanged entry runs in the background; its exit 2 wakes the
- * session (asyncRewake). CwdChanged names the mailbox again after a `cd`.
+ * With `mailbox` (a Claude Code that knows these hooks, claude-mailbox-gate.ts)
+ * SessionStart is told to open the pane's mailbox, the FileChanged entry runs
+ * in the background and its exit 2 wakes the session (asyncRewake), and
+ * CwdChanged names the mailbox again after a `cd`. Without it, the hooks of
+ * builds before the mailbox, unchanged.
  */
-export function claudeHookSettings(python: string, scriptPath: string): ClaudeHookSettings {
+export function claudeHookSettings(python: string, scriptPath: string, mailbox = false): ClaudeHookSettings {
   const hooks = {} as ClaudeHookSettings["hooks"];
   for (const event of HOOK_EVENTS) {
     hooks[event] = [{ hooks: [buildHookCommand(python, scriptPath, event)] }];
   }
+  if (!mailbox) return { hooks };
+  const start = buildHookCommand(python, scriptPath, "SessionStart");
+  hooks.SessionStart = [{ hooks: [{ ...start, command: `${start.command} mailbox` }] }];
   hooks.FileChanged = [{ hooks: [{ ...buildHookCommand(python, scriptPath, "FileChanged"), asyncRewake: true, timeout: 30 }] }];
   hooks.CwdChanged = [{ hooks: [buildHookCommand(python, scriptPath, "CwdChanged")] }];
   return { hooks };

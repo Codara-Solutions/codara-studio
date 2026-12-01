@@ -81,8 +81,8 @@ function readyDir(temp, mark = "{}") {
 }
 
 /** Runs one of Studio's generated hook commands through /bin/sh, as Claude Code does. */
-function hookRunner(installer, home, paneId) {
-  const settings = installer.claudeHookSettings("python3", SCRIPT);
+function hookRunner(installer, home, paneId, mailbox = true) {
+  const settings = installer.claudeHookSettings("python3", SCRIPT, mailbox);
   const env = { ...process.env, SPARK_PANE_ID: paneId, SPARK_HOME_DIR: home };
   delete env.CODARA_HOME_DIR;
   delete env.SPARK_USER_DATA_DIR;
@@ -165,10 +165,14 @@ test("Codex (mailbox not tried), a session not Studio's, an old Claude Code, a r
   }
 });
 
-test("unsure: a message that could not be withdrawn may still be read, so it is neither typed nor counted as sent", async ({ nudge }) => {
-  const d = scripted(nudge, "unsure");
-  assert.equal(await d.deliver("pane-3", "CI failed.", { claude: true }), false);
-  assert.deepEqual(d.typed, []);
+test("unsure: a message that could not be withdrawn may still be read, so it is neither typed nor counted as sent, and the caller is told", async ({ nudge }) => {
+  let told = 0;
+  for (const outcome of ["unsure", "not-taken", "taken"]) {
+    const d = scripted(nudge, outcome);
+    assert.equal(await d.deliver("pane-3", "CI failed.", { claude: true, onUnsure: () => (told += 1) }), outcome !== "unsure");
+    assert.equal(d.typed.length, outcome === "not-taken" ? 1 : 0);
+  }
+  assert.equal(told, 1);
 });
 
 test("a line withdrawn before it goes is not left in the mailbox; the typer, which asks again, decides", async ({ nudge }) => {
@@ -199,6 +203,19 @@ test("a pane that got busy while its mailbox went untaken gets nothing typed; th
 });
 
 // ── The mailbox on disk ──
+
+test("a Claude Code below the mailbox's version gets the hooks of before: SessionStart opens no mailbox, and the line is typed at once", async ({ installer, mailbox, nudge, temp }) => {
+  const home = path.join(temp, "home");
+  const start = hookRunner(installer, home, "pane-6", false)("SessionStart", { session_id: "s-1", source: "startup" });
+  assert.ok(start.status === 0 && start.stdout === "", start.stdout + start.stderr);
+  assert.ok(!fs.existsSync(path.join(mailboxDir(home), "pane-6.ready")));
+  const injected = [];
+  const started = Date.now();
+  const deliver = live(nudge, mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 }), injected);
+  assert.equal(await deliver("pane-6", "CI failed.", { claude: true }), true);
+  assert.ok(Date.now() - started < 1_000, "not left in a mailbox nobody watches");
+  assert.deepEqual(injected, [`${MARK}CI failed.`]);
+}, true);
 
 test("no ready mark (not Studio's hooks, a pane id that could leave the folder): not-ready, nothing written", async ({ mailbox, temp }) => {
   const dir = readyDir(temp, null);

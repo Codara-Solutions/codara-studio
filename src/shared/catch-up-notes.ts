@@ -109,6 +109,15 @@ export function catchUpExplainRefusal(evidence: CatchUpExplainEvidence | null, r
   return null;
 }
 
+/**
+ * Why Explain more's line did not go out, asked after the attempt. `unsure`:
+ * Studio could not clear the message it left for the session, so it neither
+ * knows it was read nor typed it as well.
+ */
+export function catchUpExplainUndelivered(refusal: string | null, unsure: boolean): string {
+  return refusal ?? (unsure ? "Studio could not deliver it right now; try again in a moment." : "Its agent is not running.");
+}
+
 export interface CatchUpReadNote {
   kind: "ask" | "report";
   text: string;

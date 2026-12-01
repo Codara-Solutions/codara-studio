@@ -233,6 +233,11 @@ def _mailbox_mark(payload, event: str) -> None:
     rest = [s for s in sessions if s != me]
     try:
         if event == "SessionStart":
+            # Only when Studio's settings say this Claude Code knows the
+            # mailbox's hooks (`SessionStart mailbox`): otherwise no mark, and
+            # Studio types its line at once.
+            if sys.argv[2:3] != ["mailbox"]:
+                return
             os.makedirs(os.path.dirname(message), mode=0o700, exist_ok=True)
             _atomic_write(ready, json.dumps({"sessions": (rest + [me])[-8:], "at": _iso_now()}))
         elif me not in sessions:

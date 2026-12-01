@@ -10,6 +10,7 @@ import { BrowserWindow } from "electron";
 import { AGENT_CLI_LABELS, type AgentCliUpdatesSnapshot } from "@shared/agent-cli-updates";
 
 import { forgetResolvedBinary, resolveBinary } from "../binary-resolver";
+import { claudeMailboxGate } from "../claude-mailbox-gate-live";
 import { codaraHome, defaultCodaraHome } from "../codara-home";
 import { writeFileAtomic } from "../fs-atomic";
 import { runSetupCommand } from "../onboarding";
@@ -82,7 +83,12 @@ function broadcast(snapshot: AgentCliUpdatesSnapshot): void {
 
 function createService(log: (line: string) => void, fake: Awaited<ReturnType<typeof fakeDependencies>> | null): AgentCliUpdateService {
   return createAgentCliUpdateService({
-    inspect: (tool) => inspectInstalledTool(tool, inspectDeps),
+    inspect: async (tool) => {
+      const installed = await inspectInstalledTool(tool, inspectDeps);
+      // The pane mailbox follows the Claude Code read here (claude-mailbox-gate.ts).
+      if (tool === "claude" && installed) void claudeMailboxGate.note(installed.realPath, installed.version).catch(() => undefined);
+      return installed;
+    },
     latest: async (tool, method) =>
       fetchLatestVersion({ tool, method, ...(tool === "claude" ? { claudeChannel: await claudeChannel() } : {}) }),
     run: (command, timeoutMs, onStart) => runSetupCommand(spawnableCommand(command, process.platform), timeoutMs, undefined, onStart),

@@ -253,7 +253,11 @@ export interface AgentPaneDeliveryDeps {
  */
 export function createAgentPaneDelivery(
   deps: AgentPaneDeliveryDeps,
-): (paneId: string, line: string, opts: { claude: boolean; stashDraft?: boolean; wanted?: () => boolean }) => Promise<boolean> {
+): (
+  paneId: string,
+  line: string,
+  opts: { claude: boolean; stashDraft?: boolean; wanted?: () => boolean; onUnsure?: () => void },
+) => Promise<boolean> {
   return async (paneId, line, opts) => {
     if (opts.claude && opts.wanted?.() !== false) {
       const outcome = await deps.mailbox(paneId, studioMailboxText(line)).catch((err: unknown) => {
@@ -263,7 +267,10 @@ export function createAgentPaneDelivery(
       if (outcome === "taken") return true;
       deps.log(`pane ${paneId} did not take its mailbox message (${outcome})`);
       // Not withdrawn, so it may still be read: never typed as well.
-      if (outcome === "unsure") return false;
+      if (outcome === "unsure") {
+        opts.onUnsure?.();
+        return false;
+      }
     }
     return deps.type(paneId, studioTypedLine(line), { stashDraft: opts.stashDraft, wanted: opts.wanted });
   };
