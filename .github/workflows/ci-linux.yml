@@ -74,7 +74,7 @@ jobs:
           tests/e2e/file-tree-marquee.spec.ts
           tests/e2e/agent-cli-updates.spec.ts
           tests/e2e/firefox-connect-card.spec.ts
-          tests/e2e/browser-page-backdrop.spec.ts
+          tests/e2e/browser-sandboxed-text.spec.ts
           tests/e2e/cora-direct-chat.spec.ts
           tests/e2e/close-agent-confirm.spec.ts
           tests/e2e/pptx-file-preview.spec.ts
