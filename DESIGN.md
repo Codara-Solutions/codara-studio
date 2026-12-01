@@ -1587,9 +1587,13 @@ was rejected too: the panel follows the workspace in view.
   pane (a shell, a file, a diff), every session is listed, each row named,
   and opening a row also goes to its pane. No row has a Go to session button.
 - Every ask and every Finished line (a subject's line, and each report under
-  Earlier) has its own Got it and Explain more: in the open row, else over
-  the row's right end while it is hovered or holds focus, so Tab from the row
-  reaches them. It
+  Earlier) has its own Got it and Explain more, in its open row only, at the
+  end of the note: Enter opens the row, then Tab reaches them. A closed row is
+  only a press to open (its text, its mark, its counters), with no button on
+  it, pointed at or focused (owner, 1 Dec 2026: a Got it beside a closed row
+  was pressed when the row was meant to open). They come after the opened
+  headline and the where line, so they are never under the pointer that
+  opened the row. Got it
   takes that note alone (a subject's line takes its reports): a report goes,
   an ask stays out of the list while it is the same ask. It tells the agent
   nothing; the panel's state keeps which note and when. Focus goes to the row
