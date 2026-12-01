@@ -5,11 +5,12 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// A plain-text page served with a sandbox policy (raw file hosts send one) runs
-// no script, so the pane cannot ask the page for its canvas colour. In a dark
-// system scheme Chromium's text viewer draws light text on no background of its
-// own, and the pane behind it must still be dark for the words to show.
-// The pictures are taken from the window itself, not from the page.
+// In a dark system scheme Chromium's text and XML viewers draw light text and
+// set no background of their own, so the page must paint its own dark canvas
+// (BrowserPane's transparent=no): a plain-text page served with a sandbox
+// policy (raw file hosts send one) runs no script that could tell the pane
+// which colour to paint. The pictures are taken from the window itself, not
+// from the page.
 
 const TEXT = "Plain words on a sandboxed page.\n".repeat(12);
 const SANDBOXED = {
@@ -115,6 +116,11 @@ for (const { theme, look } of LOOKS) {
         res.end(TEXT);
         return;
       }
+      if (req.url === "/feed.xml") {
+        res.writeHead(200, { "content-type": "text/xml", "cache-control": "no-store" });
+        res.end(`<?xml version="1.0"?><feed>${"<entry>Plain words in a feed.</entry>".repeat(12)}</feed>`);
+        return;
+      }
       res.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" });
       res.end(LIGHT_PAGE);
     });
@@ -155,7 +161,12 @@ for (const { theme, look } of LOOKS) {
         await go(page, tab, `${base}/README.md`);
         await expect.poll(() => guestUrl(page, tab), { timeout: 20_000 }).toBe(`${base}/README.md`);
         await expectReadable(tab, system, `sandboxed-text-studio-${look}-system-${system}`);
-        if (system === "light") {
+        if (system === "dark") {
+          // Chromium's XML viewer is just as bare.
+          await go(page, tab, `${base}/feed.xml`);
+          await expect.poll(() => guestUrl(page, tab), { timeout: 20_000 }).toBe(`${base}/feed.xml`);
+          await expectReadable(tab, "dark", `xml-studio-${look}-system-dark`);
+        } else {
           // The system turns dark with the page open: it follows with no reload.
           await setSystemScheme(app, page, tab, "dark");
           await expectReadable(tab, "dark", `sandboxed-text-studio-${look}-system-turns-dark`);
