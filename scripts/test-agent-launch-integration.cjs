@@ -216,7 +216,8 @@ async function main() {
     assert.ok(on.hooks.FileChanged[0].hooks[0].asyncRewake && on.hooks.CwdChanged && on.env.FORCE_HYPERLINK === "1");
     assert.match(on.hooks.SessionStart[0].hooks[0].command, / SessionStart mailbox$/);
     await launch.setClaudeMailbox(false);
-    assert.equal(fs.readFileSync(settingsPath, "utf8"), before);
+    await Promise.all([launch.setClaudeMailbox(true), launch.setClaudeMailbox(false)]);
+    assert.equal(fs.readFileSync(settingsPath, "utf8"), before, "switches close together leave the last one's file");
   });
 
   // Claude Code declares `--mcp-config <configs...>` with commander, which

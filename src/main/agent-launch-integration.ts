@@ -112,7 +112,7 @@ interface IntegrationState {
   dir: string;
   /** Null when there is no hook script to point Claude at (no Python). */
   claudeHooks: Record<string, unknown> | null;
-  /** The same with the pane mailbox's hooks, used while `claudeMailbox` is on. */
+  /** The same with the pane mailbox's hooks, used while `claudeMailbox` is on (claude-mailbox-gate.ts; off until it reads the version). */
   claudeMailboxHooks: Record<string, unknown> | null;
   claudeMailbox: boolean;
   separateBrowserTools: SeparateBrowserToolsGuard | null;
@@ -281,7 +281,6 @@ export async function writeIntegrationFiles(
   const claudeSettingsPath = join(dir, "claude", "settings.json");
   const claudeHooks = hookScript ? { ...claudeHookSettings(python, hookScript) } : null;
   const claudeMailboxHooks = hookScript ? { ...claudeHookSettings(python, hookScript, true) } : null;
-  // Off until claude-mailbox-gate.ts has read the Claude Code version.
   const claudeMailbox = state?.claudeMailbox ?? false;
   const separateBrowserTools = options.separateBrowserTools ?? null;
   await writeClaudeSettings(claudeSettingsPath, claudeMailbox ? claudeMailboxHooks : claudeHooks, separateBrowserTools);
@@ -345,20 +344,23 @@ async function writeClaudeSettings(
 export async function setSeparateBrowserToolsGuard(guard: SeparateBrowserToolsGuard | null): Promise<void> {
   if (!state) return;
   state.separateBrowserTools = guard;
-  await writeClaudeSettings(state.claudeSettingsFile, claudeHooksNow(state), guard);
+  await rewriteClaudeSettings();
   state.claudeSettingsPath = state.claudeSettingsFile;
   await writeShellArgsFiles();
 }
 
-function claudeHooksNow(current: IntegrationState): Record<string, unknown> | null {
-  return current.claudeMailbox ? current.claudeMailboxHooks : current.claudeHooks;
+// One rewrite at a time, each from the state at its turn, so the last switch's file is the one left.
+let settingsWrites: Promise<void> = Promise.resolve();
+function rewriteClaudeSettings(): Promise<void> {
+  const write = async () => void (state && (await writeClaudeSettings(state.claudeSettingsFile, state.claudeMailbox ? state.claudeMailboxHooks : state.claudeHooks, state.separateBrowserTools)));
+  return (settingsWrites = settingsWrites.then(write, write));
 }
 
 /** The Claude Code Studio launches knows the pane mailbox's hooks (claude-mailbox-gate.ts): new sessions follow. */
 export async function setClaudeMailbox(mailbox: boolean): Promise<void> {
   if (!state || state.claudeMailbox === mailbox) return;
   state.claudeMailbox = mailbox;
-  await writeClaudeSettings(state.claudeSettingsFile, claudeHooksNow(state), state.separateBrowserTools);
+  await rewriteClaudeSettings();
 }
 
 /** The `-c` value that starts one of the user's Codex servers disabled. */

@@ -11,7 +11,6 @@ const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const BINARIES = { "/bin/claude": ["/v/333", "2.1.333"], "/old/claude": ["/v/300", "2.1.300"], "/broken/claude": ["/v/broken", null] };
-
 function fake(version) {
   const t = { binary: "/bin/claude", reads: [], applied: [] };
   t.deps = {
