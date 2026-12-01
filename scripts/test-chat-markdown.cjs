@@ -366,7 +366,7 @@ async function main() {
   test("chat and preview markdown attach the shared highlighter", () => {
     assert.match(markdown, /const REHYPE_PLUGINS = \[rehypeHighlightShared\];/);
     assert.doesNotMatch(markdown, /from "rehype-highlight"/);
-    const pipeline = read("src/renderer/src/components/markdown-preview/pipeline.ts");
+    const pipeline = read("src/renderer/src/components/markdown-preview/pipeline-rehype.ts");
     assert.match(pipeline, /\.\.\.afterSanitize, rehypeHighlightShared\]/);
     assert.doesNotMatch(pipeline, /from "rehype-highlight"/);
   });

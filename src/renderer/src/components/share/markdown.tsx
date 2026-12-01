@@ -6,7 +6,8 @@
 
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
-import { markdownRehypePlugins, markdownRemarkPlugins } from "../markdown-preview/pipeline";
+import { markdownRemarkPlugins } from "../markdown-preview/pipeline";
+import { markdownRehypePlugins } from "../markdown-preview/pipeline-rehype";
 import { SHARED_MARKDOWN_CSS } from "./page-style";
 
 /** SVG markup for a diagram, or null to show its source instead. */
