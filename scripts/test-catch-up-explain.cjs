@@ -141,6 +141,9 @@ test("a long note is cut at a word with an ellipsis; the whole line stays capped
   const long = notes.catchUpExplainText({ kind: "ask", text: "x".repeat(400), at });
   assert.ok(Array.from(long).length <= notes.CATCH_UP_EXPLAIN_MAX);
   assert.match(long, /x…"$/);
+  // A long address after the first word is cut inside it, not after "Opened".
+  const address = notes.catchUpExplainText({ kind: "report", text: `Opened https://example.com/${"seed-archive/".repeat(20)} for review.`, at });
+  assert.match(address, /: "Opened https:\/\/example\.com\/seed-archive\/.{100,}…"$/, address);
   // Within the cap it is whole.
   assert.equal(notes.catchUpExplainText({ kind: "ask", text: "Gravel or bark?", at }), 'Explain more, simply, your ask from 23:59: "Gravel or bark?"');
 });

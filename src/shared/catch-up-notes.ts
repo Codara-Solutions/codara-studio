@@ -35,13 +35,17 @@ function cut(text: string, max: number): string {
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
-/** Cut at the last word that fits, with an ellipsis; one long word is cut where it must. */
+/**
+ * Cut at the last word that fits, with an ellipsis. A long word (an address)
+ * that would leave less than half is cut where it must, so the quote still
+ * names the note.
+ */
 function cutAtWord(text: string, max: number): string {
   const chars = Array.from(text);
   if (chars.length <= max) return text;
   const head = chars.slice(0, max - 1).join("");
   const space = chars[max - 1] === " " ? head.length : head.lastIndexOf(" ");
-  const kept = space > 0 ? head.slice(0, space) : head;
+  const kept = space >= head.length / 2 ? head.slice(0, space) : head;
   return `${kept.replace(/[\s,;:]+$/u, "")}…`;
 }
 
