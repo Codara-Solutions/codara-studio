@@ -103,8 +103,8 @@ test("rows name their session only in a list of several", ({ rows }) => {
   const own = rows.catchUpRowGroups(panes, [], "Garden", 10 * MIN, false);
   assert.doesNotMatch(own.needs[0].meta, /Agent a/);
   assert.match(own.needs[0].where, /^Agent a · Garden/, "the open row still says where it came from");
-  assert.deepEqual(own.needs[0].note, { paneId: "pane-a", key: "q0-a" });
-  assert.deepEqual(own.finished[0].note, { paneId: "pane-a", key: "f0-a@0" });
+  assert.deepEqual(own.needs[0].noteRef, { paneId: "pane-a", key: "q0-a" });
+  assert.deepEqual(own.finished[0].noteRef, { paneId: "pane-a", key: "f0-a@0" });
 });
 
 test("a note's own Got it takes that note off and leaves the rest", ({ mod, rows }) => {

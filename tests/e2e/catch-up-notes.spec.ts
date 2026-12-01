@@ -250,6 +250,14 @@ test("the focused session's notes, the others' asks behind one line, and a note'
       await archive.hover();
       const act = archive.locator('> [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Got it" });
       await expect(act).toBeVisible();
+      // The headline ends before the actions, nothing of it under them; with
+      // both actions it no longer fits its one line and ends in an ellipsis.
+      const what = archive.locator("> button .catch-up__what");
+      const head = (await what.boundingBox())!;
+      const acts = (await archive.locator('> [data-testid="catch-up-note-actions"]').boundingBox())!;
+      expect(head.x + head.width).toBeLessThanOrEqual(acts.x + 0.5);
+      expect(head.height).toBe(16);
+      expect(await what.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
       await shot(page, "2-row-actions", archive.locator("> button"));
       await archive.hover();
       await act.click();

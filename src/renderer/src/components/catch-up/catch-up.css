@@ -146,6 +146,21 @@
   color: var(--ink-dim);
 }
 
+/* A running agent's note under its step: one quiet line. */
+.catch-up__note {
+  overflow: hidden;
+  color: color-mix(in oklab, var(--ink-dim) 55%, var(--muted));
+  font-size: 11.5px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.catch-up__row.is-open .catch-up__note {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .catch-up__meta {
   overflow: hidden;
   color: var(--muted);
@@ -386,28 +401,27 @@
   white-space: nowrap;
 }
 
-.catch-up__row {
-  position: relative;
-}
-
-/* A note's own actions: in its open row's detail, else over the right end
-   of its row while the row is hovered or holds focus, on the row's hover
-   surface so the text under them fades out instead of showing through. */
+/* A note's own actions: in its open row's detail, else at the right end of
+   its row while the row is hovered or holds focus, in a column of their
+   own. The headline ends with an ellipsis before them, nothing runs under
+   them, and it keeps the lines it had (useHeldLines in CatchUpPanel.tsx). */
 .catch-up__actions {
   display: flex;
   gap: 6px;
   margin-top: 8px;
 }
 
+.catch-up__row:has(> .catch-up__note-actions) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  border-radius: var(--radius-control, 7px);
+}
+
 .catch-up__note-actions {
-  position: absolute;
-  top: 2px;
-  right: 2px;
   display: none;
   gap: 4px;
-  padding-left: 14px;
-  background: linear-gradient(to right, transparent, var(--hover) 14px);
-  border-radius: 0 var(--radius-control, 7px) var(--radius-control, 7px) 0;
+  padding: 2px 2px 0 4px;
 }
 
 .catch-up__row:hover > .catch-up__note-actions,
@@ -415,9 +429,19 @@
   display: flex;
 }
 
+.catch-up__row:has(> .catch-up__note-actions):hover,
+.catch-up__row:has(> .catch-up__note-actions):focus-within {
+  background: var(--hover);
+}
+
 .catch-up__row:has(> .catch-up__note-actions):hover > .catch-up__open,
 .catch-up__row:has(> .catch-up__note-actions):focus-within > .catch-up__open {
-  background: var(--hover);
+  background: transparent;
+}
+
+.catch-up__row:has(> .catch-up__note-actions):hover > .catch-up__open .catch-up__what,
+.catch-up__row:has(> .catch-up__note-actions):focus-within > .catch-up__open .catch-up__what {
+  -webkit-line-clamp: var(--catch-up-lines, 2);
 }
 
 .catch-up__act {
@@ -497,6 +521,7 @@
 }
 
 .catch-up__refused {
+  grid-column: 1 / -1;
   margin: 2px 8px 4px 26px;
   color: var(--muted);
   font-size: 11px;

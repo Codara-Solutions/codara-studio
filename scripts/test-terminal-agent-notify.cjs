@@ -409,6 +409,52 @@ async function main() {
       ]),
   );
 
+  // ── Hooks: the step the Catch-up panel's running row shows ──
+  // The newest lead tool call in words, kept between calls, never a command,
+  // cleared when the turn ends or a new prompt starts.
+  const stepOf = () => mod.terminalAgentActivitySnapshot().find((entry) => entry.paneId === "h1")?.step ?? null;
+  mod.noteTerminalUserInput("h1", "run the importer tests\r");
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "run the importer tests" });
+  feed("h1", "✻ Pondering… (1s · ↓ 3 tokens)");
+  check("step: none before the first tool call", stepOf() === null);
+  mod.noteTerminalHookEvent("h1", "PreToolUse", {
+    ...session,
+    tool_name: "Bash",
+    tool_input: { command: "FAKE_SECRET=abc npm test -- importer", description: "Run the importer tests" },
+  });
+  check("step: a Bash call is its own description", stepOf() === "Run the importer tests");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, tool_name: "Bash" });
+  check("step: kept between tool calls", stepOf() === "Run the importer tests");
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, agent_id: "sub-1", tool_name: "Read", tool_input: { file_path: "/srv/app/src/other.ts" } });
+  check("step: a subagent's call does not replace the lead's step", stepOf() === "Run the importer tests");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, agent_id: "sub-1", tool_name: "Read" });
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Read", tool_input: { file_path: "/srv/app/src/importer.ts" } });
+  check("step: the newest call wins, by its file's name", stepOf() === "Reading importer.ts");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, tool_name: "Read" });
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Bash", tool_input: { command: "FAKE_SECRET=abc make" } });
+  check("step: a Bash call without a description reads Running a command", stepOf() === "Running a command");
+  mod.noteTerminalHookEvent("h1", "PostToolUse", { ...session, tool_name: "Bash" });
+  mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "The importer tests pass." });
+  check("step: cleared when the turn ends", stepOf() === null);
+  await sleep(1100);
+  // Busy again without a new prompt (a key, a repaint): the last turn's step is gone, not hidden.
+  mod.noteTerminalUserInput("h1", "\r");
+  feed("h1", "✻ Pondering… (2s · ↓ 5 tokens)");
+  await sleep(50);
+  check("step: a busy screen after the turn shows no old step", stepOf() === null);
+  check("step: that pane is working again", mod.terminalAgentActivitySnapshot().find((entry) => entry.paneId === "h1")?.state === "working");
+  mod.noteTerminalUserInput("h1", "and the exporter\r");
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "and the exporter" });
+  feed("h1", "✻ Pondering… (1s · ↓ 3 tokens)");
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Grep", tool_input: { pattern: "export", path: "/srv/app" } });
+  check("step: a new turn's first call", stepOf() === "Searching for export");
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "<task-notification>done</task-notification>" });
+  check("step: a new prompt clears the last turn's step", stepOf() === null);
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Read", tool_input: { file_path: "/srv/app/src/exporter.ts" } });
+  check("step: the follow-up's own call", stepOf() === "Reading exporter.ts");
+  mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Exporter checked." });
+  await sleep(1100);
+
   // ── Hooks: permission prompts need a pending tool call ──
   const beforePrompt = alertCount();
   mod.noteTerminalUserInput("h1", "deploy it\r");
@@ -579,6 +625,8 @@ async function main() {
   mod.noteTerminalUserInput("h1", "write the docs\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "write the docs" });
   feed("h1", "✻ Writing… (3s · ↓ 30 tokens)");
+  mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Write", tool_input: { file_path: "/srv/app/docs/guide.md" } });
+  check("step: the turn Esc will stop has a step", stepOf() === "Writing guide.md");
   mod.noteTerminalUserInput("h1", "\x1b");
   feed("h1", "\r\n⎿  Interrupted · What should Claude do instead?\r\n✻ Worked for 3s · done 1:40 PM\r\n> ");
   await sleep(1100);
@@ -587,6 +635,10 @@ async function main() {
     "hooks: the chip leaves working after an interrupt",
     mod.terminalAgentStateSnapshot().find((c) => c.paneId === "h1")?.state === "idle",
   );
+  mod.noteTerminalUserInput("h1", "\r");
+  feed("h1", "✻ Writing… (1s · ↓ 2 tokens)");
+  await sleep(50);
+  check("step: busy again after Esc, the stopped turn's step is gone", stepOf() === null);
 
   // ── Hooks: duration comes from the prompt, not from a stuck phase ──
   feed("h2", "\x1b]633;E;claude\x07Claude Code v2.1.296\r\n");

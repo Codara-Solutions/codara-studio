@@ -282,8 +282,40 @@ async function main() {
     fs.rmSync(logDir, { recursive: true, force: true });
   }
 
+  // ── exits nobody logged ─────────────────────────────────────────────────
+  check("the lock holder is read from SingletonLock", mod.readSingletonLockPid("/fake-user-data", (p) => (p === path.join("/fake-user-data", "SingletonLock") ? "fake-host-name-4242" : "")) === 4242);
+  check("no lock, or a lock without a pid, names no holder", mod.readSingletonLockPid("/fake-user-data", () => { throw new Error("ENOENT"); }) === null && mod.readSingletonLockPid("/fake-user-data", () => "fake-host") === null);
+  check("a quick lock request says nothing", mod.describeSlowLock({ ms: mod.SLOW_LOCK_MS - 1, owned: true, holderPid: 4242, holderAlive: false }) === null);
+  const slow = mod.describeSlowLock({ ms: 20_150, owned: true, holderPid: 4242, holderAlive: false });
+  check("a slow one names the wait, the outcome and the holder Chromium killed", /^the single-instance lock request took 20150 ms \(taken; holder pid 4242 gone\): Chromium waits up to 20 s for a holder that does not answer, then kills it$/.test(slow ?? ""), slow);
+  check("and says when nothing named a holder", /\(not taken; no holder named in the lock\)/.test(mod.describeSlowLock({ ms: 3000, owned: false, holderPid: null, holderAlive: false }) ?? ""));
+
+  const present = new Set(["/fake-run/wayland-1", "/fake-run/bus", "/tmp/.X11-unix/X7", "/fake-bus/socket"]);
+  const exists = (p) => present.has(p);
+  check("the Wayland socket is found under XDG_RUNTIME_DIR, the bus at its default", mod.describeSessionSockets({ platform: "linux", display: "wayland", env: { WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/fake-run" }, exists }) === "wayland display socket present, session bus socket present");
+  check("a socket that went away reads gone", mod.describeSessionSockets({ platform: "linux", display: "wayland", env: { WAYLAND_DISPLAY: "wayland-2", XDG_RUNTIME_DIR: "/fake-run", DBUS_SESSION_BUS_ADDRESS: "unix:path=/fake-bus/gone,guid=00" }, exists }) === "wayland display socket gone, session bus socket gone");
+  check("a local X display and a bus path from the address", mod.describeSessionSockets({ platform: "linux", display: "x11", env: { DISPLAY: ":7.0", DBUS_SESSION_BUS_ADDRESS: "unix:path=/fake-bus/socket" }, exists }) === "x11 display socket present, session bus socket present");
+  check("a remote display and an abstract bus cannot be looked at", mod.describeSessionSockets({ platform: "linux", display: "x11", env: { DISPLAY: "fake-host:10.0", DBUS_SESSION_BUS_ADDRESS: "unix:abstract=/tmp/dbus-fake" }, exists }) === "x11 display socket unknown, session bus socket unknown");
+  check("the line names no paths", !/\//.test(mod.describeSessionSockets({ platform: "linux", display: "wayland", env: { WAYLAND_DISPLAY: "wayland-1", XDG_RUNTIME_DIR: "/fake-run" }, exists })));
+
+  const sockets = () => "wayland display socket present, session bus socket present";
+  check("Studio's own quit is not reported as unrequested", mod.describeUnrequestedQuit({ beforeQuit: true, studioExit: null, sockets, platform: "linux" }) === null);
+  check("nor an exit Studio called with its reason", mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: "fake reason", sockets, platform: "linux" }) === null);
+  const unrequested = mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets, platform: "linux" });
+  check("a quit nobody in Studio started names Electron's session-loss exit and the sockets", /^quit not started by Studio \(no before-quit, no will-quit, no exit call of its own\): Electron ends the app this way when the display server or session bus connection is lost \(wayland display socket present, session bus socket present\)$/.test(unrequested ?? ""), unrequested);
+  check("a failing socket probe still leaves the line", /\(sockets unknown\)$/.test(mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets: () => { throw new Error("probe"); }, platform: "linux" }) ?? ""));
+  check("elsewhere it names no Linux cause", /: Electron or a dependency ended the app$/.test(mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets, platform: "darwin" }) ?? ""));
+
   // ── wiring in index.ts ──────────────────────────────────────────────────
   const index = fs.readFileSync(INDEX_TS, "utf8");
+  // An exit that writes nothing leaves main.log ending on a bare quit line.
+  const exitCalls = index.match(/^\s*(?:app|process)\.exit\(/gm) ?? [];
+  check("every exit Studio makes goes through exitWithReason", exitCalls.length === 1 &&/function exitWithReason\(reason: string\): void \{\s*studioExitReason = reason;\s*logMainSync\("lifecycle", `\$\{reason\}: exiting \(pid \$\{process\.pid\}\)`\);\s*app\.exit\(0\);/.test(index), `${exitCalls.length} exit calls`);
+  check("the quit handler reports a quit Studio did not start, before the quit line", /app\.on\("quit", \(_event, exitCode\) => \{[\s\S]{0,200}describeUnrequestedQuit\(\{\s*beforeQuit: cleanupRan,\s*studioExit: studioExitReason,[\s\S]{0,300}if \(unrequested\) logMainSync\("lifecycle", [\s\S]{0,80}quitStep = "quit";\s*logMainSync\(/.test(index));
+  check("a main window destroyed while not quitting is written at once", /windowForEvents\.once\("closed", \(\) => \{[\s\S]{0,400}if \(!isQuitting && !studioExitReason\) \{[\s\S]{0,200}logMainSync\("lifecycle", `main window closed while Studio was not quitting/.test(index));
+  const allClosed = index.slice(index.indexOf('app.on("window-all-closed"'), index.indexOf("const codexSessionTracker"));
+  check("every window closed while not quitting says what follows", /logMain\("lifecycle", "every window closed while not quitting: running on in the background"\);\s*return;/.test(allClosed) && /logMain\("lifecycle", "every window closed while not quitting: quitting"\);\s*app\.quit\(\);/.test(allClosed));
+  check("a slow lock request is logged with its holder", /const lockHolderBefore = [^;]*readSingletonLockPid\(app\.getPath\("userData"\)\);\s*const lockRequestedAt = Date\.now\(\);/.test(index) && /if \(slowLock\) logMainSync\("lifecycle", /.test(index));
   const ready = index.slice(index.indexOf("app.whenReady().then(async () => {"));
   check("the signal handlers are installed after ready (Chromium's would win before)", ready.indexOf("installQuitSignals(onQuitSignal);") !== -1 && index.indexOf("installQuitSignals(onQuitSignal)") > index.indexOf("app.whenReady().then(async () => {"));
   // A second install closes the handle a caught signal is waiting on, and the
@@ -297,8 +329,8 @@ async function main() {
   check("the dev launcher watch is gated on the dev renderer URL", /shouldWatchDevParent\(\{\s*isPackaged: app\.isPackaged,\s*rendererUrl: process\.env\.ELECTRON_RENDERER_URL,/.test(index));
   check("the boot parent is recorded at load", /const bootParentPid = process\.ppid;/.test(index));
   const handoff = index.slice(index.indexOf("void lockHandoff?.then("), index.indexOf("app.on(\"second-instance\""));
-  check("a launch that lost the lock exits without waiting for ready (macOS never sends it)", /if \(!owned\) \{[^}]*app\.exit\(0\);/.test(handoff));
-  check("on macOS a launch handed the lock starts over once the holder is gone", handoff.indexOf("waitForProcessExit(holder") < handoff.indexOf("app.releaseSingleInstanceLock();") && handoff.indexOf("app.releaseSingleInstanceLock();") < handoff.indexOf("app.relaunch();"));
+  check("a launch that lost the lock exits without waiting for ready (macOS never sends it), saying why", /if \(!owned\) \{[^}]*exitWithReason\(`a new launch found Studio running, which kept the single-instance lock \(its answer: \$\{answer\}\)`\);/.test(handoff));
+  check("on macOS a launch handed the lock starts over once the holder is gone", handoff.indexOf("waitForProcessExit(holder") < handoff.indexOf("app.releaseSingleInstanceLock();") && handoff.indexOf("app.releaseSingleInstanceLock();") < handoff.indexOf("app.relaunch();") && handoff.indexOf("app.relaunch();") < handoff.lastIndexOf("exitWithReason("));
   check("a launch before ready (a macOS relaunch wait) never opens the window", /function showMainWindow\(\): void \{[^}]*if \(!app\.isReady\(\)\) return;/.test(index));
   check("the lock carries the hand-off nonce", /app\.requestSingleInstanceLock\(\{ codaraHandoff: handoffNonce \}\)/.test(index));
   check("SPARK_ALLOW_MULTI still skips the lock and the hand-off", /process\.env\.SPARK_ALLOW_MULTI === "1" \|\|\s*app\.requestSingleInstanceLock/.test(index) && /if \(process\.env\.SPARK_ALLOW_MULTI !== "1"\) \{\s*app\.on\("second-instance"/.test(index));
@@ -322,8 +354,9 @@ async function main() {
   const afterDone = cleanup.slice(cleanup.indexOf("quit cleanup done (pid"), cleanup.indexOf("} catch (err) {"));
   check("after the cleanup is on disk, the stall report is armed for every quit", afterDone.indexOf("await flushMainLog();") < afterDone.indexOf("armQuitStallReport({") && afterDone.includes("resources: () => process.getActiveResourcesInfo(),"));
   check("and the backstop only when wanted and the window still cannot load", /if \(quitBackstopWanted && rendererCannotBoot\(\)\) \{\s*const watcher = armQuitBackstop\(/.test(afterDone) && afterDone.indexOf("await flushMainLog();") < afterDone.indexOf("armQuitBackstop("));
-  check("will-quit and quit are written at once (Node is gone right after)", /app\.on\("will-quit", \(\) => \{\s*quitStep = "will-quit";\s*logMainSync\(/.test(index) && /app\.on\("quit", \(_event, exitCode\) => \{\s*quitStep = "quit";\s*logMainSync\(/.test(index));
-  check("the final close after cleanup is time-boxed", /const lastResort = setTimeout\(\(\) => \{[\s\S]{0,160}app\.exit\(0\);\s*\}, 3000\);/.test(index));
+  check("will-quit and quit are written at once (Node is gone right after)", /app\.on\("will-quit", \(\) => \{\s*quitStep = "will-quit";\s*logMainSync\(/.test(index) && /app\.on\("quit", \(_event, exitCode\) => \{[\s\S]{0,700}quitStep = "quit";\s*logMainSync\(/.test(index));
+  check("the final close after cleanup is time-boxed", /const lastResort = setTimeout\(\(\) => \{[\s\S]{0,160}exitWithReason\("the window did not close 3 s after the quit cleanup: forcing the exit"\);\s*\}, 3000\);/.test(index));
+  check("and so is the cleanup itself", /const hardExitTimer = setTimeout\(\(\) => \{[\s\S]{0,200}exitWithReason\("the quit cleanup was still running after 5 s: forcing the exit"\);\s*\}, 5000\);/.test(index));
 
   fs.rmSync(outDir, { recursive: true, force: true });
   if (failures) {

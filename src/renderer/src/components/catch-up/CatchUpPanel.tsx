@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
   applyCatchUpExplain,
   applyCatchUpGotIt,
@@ -21,7 +21,7 @@ import { catchUpOthersText, catchUpScope, catchUpScopeSession } from "./catch-up
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoardSources";
-import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
+import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
@@ -117,7 +117,7 @@ export default function CatchUpPanel({
     if (!held) setShown(latest);
   }, [held, latest]);
 
-  const lines = useWorkspaceAgentLines(workspaceId);
+  const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
@@ -352,7 +352,7 @@ export default function CatchUpPanel({
                         isOpen={openKey === row.key}
                         onPress={() => pressRow(row.key, row.target, true)}
                         onLink={links.onLink}
-                        notes={row.note ? [row.note] : undefined}
+                        notes={row.noteRef ? [row.noteRef] : undefined}
                         {...noteProps}
                       />
                     ))}
@@ -444,6 +444,27 @@ function NoteActions({ notes, onGotIt, onExplain, open }: { notes: CatchUpNoteRe
 }
 
 /**
+ * While a row's actions show, its headline is narrower: it keeps the lines
+ * it had without them, cut with an ellipsis, so the row does not grow under
+ * the pointer. The count is read whenever the headline's box changes; with
+ * the actions shown that box is already held to it, so the count stays.
+ */
+function useHeldLines(ref: RefObject<HTMLElement | null>, on: boolean) {
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!on || !node || typeof ResizeObserver === "undefined") return;
+    const hold = () => {
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight) || 16;
+      node.style.setProperty("--catch-up-lines", String(Math.max(1, Math.round(node.getBoundingClientRect().height / lineHeight))));
+    };
+    hold();
+    const observer = new ResizeObserver(hold);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref, on]);
+}
+
+/**
  * One row that opens in place on a press. Closed it shows its headline and where it came from,
  * or `line` when given (a summary line); open, the text in full, its lists
  * and proof, where it came from, the note's own actions, then `children`.
@@ -481,6 +502,8 @@ function RowItem({
   const asked = row.explaining ? "asked to explain" : "";
   const meta = [row.meta, row.seen ? "seen" : "", asked].filter(Boolean).join(" · ");
   const refusal = notes?.length && refused?.key === `${notes[0].paneId}:${notes[0].key}` ? refused.reason : null;
+  const whatRef = useRef<HTMLSpanElement>(null);
+  useHeldLines(whatRef, Boolean(actions) && !isOpen && !line);
   return (
     <li className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}`} data-testid={testId}>
       <button
@@ -500,9 +523,12 @@ function RowItem({
           </span>
         ) : (
           <span className="catch-up__text">
-            <span className="catch-up__what">
+            <span className="catch-up__what" ref={whatRef}>
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
+            {row.note && (
+              <span className="catch-up__note">{detail?.note ? <CatchUpInlineText parts={detail.note} /> : row.note}</span>
+            )}
             {!isOpen && (row.more || meta) && (
               <span className="catch-up__meta">
                 {row.more ? <span className="catch-up__more">+{row.more}</span> : null}
@@ -569,7 +595,7 @@ function Group({ label, tone, rows, ...handlers }: { label: string; tone: "needs
             isOpen={handlers.openKey === row.key}
             onPress={() => handlers.onPress(row.key, row.target)}
             onLink={handlers.onLink}
-            notes={row.note ? [row.note] : undefined}
+            notes={row.noteRef ? [row.noteRef] : undefined}
             onGotIt={handlers.onGotIt}
             onExplain={handlers.onExplain}
             refused={handlers.refused}
@@ -630,7 +656,7 @@ function FinishedSummary({
         isOpen={openKey === entry.key}
         onPress={() => onPress(entry.key, newest.target)}
         onLink={onLink}
-        notes={entry.rows.flatMap((row) => row.note ?? [])}
+        notes={entry.rows.flatMap((row) => row.noteRef ?? [])}
         {...noteProps}
         testId="catch-up-subject"
         line={
@@ -655,7 +681,7 @@ function FinishedSummary({
                   isOpen={openEarlier === row.key}
                   onPress={() => setOpenEarlier((current) => (current === row.key ? null : row.key))}
                   onLink={onLink}
-                  notes={row.note ? [row.note] : undefined}
+                  notes={row.noteRef ? [row.noteRef] : undefined}
                   {...noteProps}
                   line={
                     <>

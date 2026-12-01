@@ -1,6 +1,6 @@
 import { spawn as spawnChild } from "node:child_process";
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readlinkSync, renameSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 // The ways Codara is told to go away that must never wait on a person: the
 // dev launcher dying, a termination signal, and a newer launch finding this
@@ -175,6 +175,28 @@ export function readHandoffHolderPid(userDataDir: string, nonce: string): number
   }
 }
 
+// Chromium's lock request waits up to 20 s for a holder that does not answer
+// (one stopped, or stuck in its shutdown), then SIGKILLs it and takes the
+// lock. The holder cannot log that, so the newcomer does.
+export const SLOW_LOCK_MS = 2_000;
+
+/** The pid in userData's SingletonLock ("host-pid"), or null. */
+export function readSingletonLockPid(userDataDir: string, readlink: (path: string) => string = readlinkSync): number | null {
+  try {
+    const match = /-(\d+)$/.exec(readlink(join(userDataDir, "SingletonLock")));
+    return match ? Number(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A main.log line for a lock request that took SLOW_LOCK_MS or more, or null. */
+export function describeSlowLock(input: { ms: number; owned: boolean; holderPid: number | null; holderAlive: boolean }): string | null {
+  if (input.ms < SLOW_LOCK_MS) return null;
+  const holder = input.holderPid === null ? "no holder named in the lock" : `holder pid ${input.holderPid} ${input.holderAlive ? "still running" : "gone"}`;
+  return `the single-instance lock request took ${input.ms} ms (${input.owned ? "taken" : "not taken"}; ${holder}): Chromium waits up to 20 s for a holder that does not answer, then kills it`;
+}
+
 /** Resolves once `pid` is gone, or after maxMs. */
 export async function waitForProcessExit(pid: number, maxMs: number, stepMs = 100): Promise<boolean> {
   const deadline = Date.now() + maxMs;
@@ -342,4 +364,72 @@ export function armQuitBackstop(options: QuitBackstopOptions): number | null {
   } catch {
     return null;
   }
+}
+
+// ── Exits Studio did not start ─────────────────────────────────────────────
+// Every exit Studio makes itself writes its reason first. Electron also ends
+// the app on its own, the way app.exit(0) does (windows destroyed, then
+// `quit` with exit code 0, no before-quit and no will-quit): on Linux when the
+// display server connection or the session bus connection is lost
+// (ExitOnSessionLoss in Electron's browser main parts). main.log then showed
+// only the quit line. The sockets' state tells a server that went away from a
+// connection the server dropped; the line names no paths.
+
+export type DisplayKind = "wayland" | "x11";
+
+export interface SessionSocketsInput {
+  platform: NodeJS.Platform;
+  display: DisplayKind;
+  /** Read: WAYLAND_DISPLAY, DISPLAY, XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS. */
+  env: Readonly<Record<string, string | undefined>>;
+  exists?: (path: string) => boolean;
+}
+
+type SocketState = "present" | "gone" | "unknown";
+
+function displaySocketPath(input: SessionSocketsInput): string | null {
+  if (input.display === "wayland") {
+    const name = input.env.WAYLAND_DISPLAY || "wayland-0";
+    if (isAbsolute(name)) return name;
+    return input.env.XDG_RUNTIME_DIR ? join(input.env.XDG_RUNTIME_DIR, name) : null;
+  }
+  // Only a local display has a socket to look at (":1", ":1.0", "unix:1").
+  const local = /^(?:unix)?:(\d+)(?:\.\d+)?$/.exec(input.env.DISPLAY ?? "");
+  return local ? `/tmp/.X11-unix/X${local[1]}` : null;
+}
+
+function busSocketPath(input: SessionSocketsInput): string | null {
+  const address = input.env.DBUS_SESSION_BUS_ADDRESS;
+  if (!address) return input.env.XDG_RUNTIME_DIR ? join(input.env.XDG_RUNTIME_DIR, "bus") : null;
+  // Abstract sockets and other transports have no file to look at.
+  const path = /(?:^|;)unix:(?:[^;]*,)?path=([^,;]+)/.exec(address);
+  return path ? decodeURIComponent(path[1]) : null;
+}
+
+function socketState(path: string | null, exists: (path: string) => boolean): SocketState {
+  if (!path) return "unknown";
+  try {
+    return exists(path) ? "present" : "gone";
+  } catch {
+    return "unknown";
+  }
+}
+
+export function describeSessionSockets(input: SessionSocketsInput): string {
+  const exists = input.exists ?? existsSync;
+  return `${input.display} display socket ${socketState(displaySocketPath(input), exists)}, session bus socket ${socketState(busSocketPath(input), exists)}`;
+}
+
+/** The main.log line for a quit Studio neither asked for nor started, or null when it did. */
+export function describeUnrequestedQuit(input: { beforeQuit: boolean; studioExit: string | null; sockets: () => string; platform: NodeJS.Platform }): string | null {
+  if (input.beforeQuit || input.studioExit) return null;
+  const head = "quit not started by Studio (no before-quit, no will-quit, no exit call of its own)";
+  if (input.platform !== "linux") return `${head}: Electron or a dependency ended the app`;
+  let sockets = "sockets unknown";
+  try {
+    sockets = input.sockets();
+  } catch {
+    /* the line still says who quit */
+  }
+  return `${head}: Electron ends the app this way when the display server or session bus connection is lost (${sockets})`;
 }
