@@ -496,8 +496,11 @@ with changes.
 
 **Branch size split (2026-11-30):** a lane's number is its lines of code, green,
 then a small dim `*`. Pointing at it or focusing it opens a small box: Code, Tests,
-Docs and generated, Total, each with lines added and removed, and the base under
-them. Picked on 30 Nov 2026 from a drawing of the panel. Reference: Linear's pull
+Docs and generated, Total, each with lines added and removed, and under them what
+is counted: "Lines changed on this branch since it left origin/main, plus
+uncommitted changes. The row shows Code." An untracked file the lane does not read
+(over 256 KB, or past the first 100) makes its part a floor, `+N+`, and the box
+says how many such files there are. Picked on 30 Nov 2026 from a drawing of the panel. Reference: Linear's pull
 request size, split on hover, as seen in a public video (ideas only, no code).
 
 - A file's kind comes from its path alone, in `lane-size.ts`, first match wins: a
@@ -1705,6 +1708,9 @@ workspace colours stay the default and the neutral palette is a choice.
   owner rejected the bar there on 30 Nov 2026 ("this looks weird tho", the
   bar squeezed between the edge and the chevron) and picked the tinted row
   from three rendered options (tinted row, edge line, tag only).
+  Its hover, press and focus ring are drawn on that tint, not on the row's
+  box around it: on 1 Dec 2026 a square focus ring around the rounded tint
+  read as two boxes ("the outline doesnt match the thingy").
 - The tokens: `--group-surface`, `--group-shadow`, `--group-hair`,
   `--group-veil` (the same step on a see-through surface: the session
   picker's list), `--raise-shadow` (the active tab), `--pane-focus-edge`,

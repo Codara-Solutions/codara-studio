@@ -261,6 +261,24 @@ test("this checkout's tint, the focus outline and the hover band are one shape",
         await page.mouse.move(1000, 400);
         await other.blur();
       });
+
+      await test.step(`${width}px: the split says what the number counts`, async () => {
+        await own.getByTestId("source-lane-size").hover();
+        const box = page.getByTestId("source-lane-size-box");
+        await expect(box).toContainText("Lines changed on this branch since it left origin/main, plus uncommitted changes. The row shows Code.");
+        if (dir && cdp) {
+          const lanesBox = (await lanes.boundingBox())!;
+          const sizeBox = (await box.boundingBox())!;
+          const top = Math.min(lanesBox.y + 120, sizeBox.y) - 60;
+          const right = Math.max(lanesBox.x + lanesBox.width, sizeBox.x + sizeBox.width) + 6;
+          const { data } = await cdp.send("Page.captureScreenshot", {
+            format: "png",
+            clip: { x: Math.max(0, lanesBox.x - 2), y: top, width: right - lanesBox.x + 2, height: sizeBox.y + sizeBox.height + 8 - top, scale: 2 },
+          });
+          await writeFile(join(dir, `${set}-${theme}-${width}-split.png`), Buffer.from(data, "base64"));
+        }
+        await page.mouse.move(1000, 400);
+      });
     }
   } finally {
     await app?.close().catch(() => undefined);
