@@ -7,9 +7,9 @@ import { delimiter, join } from "node:path";
 
 // A Source Control lane's row (DESIGN.md, "Source Control"): this checkout's
 // tint, the focus outline and the hover band are one shape, at the panel's
-// narrowest and default widths, with a long count at the right edge.
-// ROW_SHOTS=<dir> (and ROW_THEME=<theme id>, ROW_SET=<name>) also saves the
-// lanes in each state at 4x.
+// narrowest and default widths, with a long count at the right edge, in one
+// dark and one light theme. ROW_SHOTS=<dir> (and ROW_THEME=<theme id> for one
+// theme, ROW_SET=<name>) also saves the lanes in each state at 4x.
 
 const lines = (count: number, word: string) => Array.from({ length: count }, (_, index) => `${word}${index}`).join("\n") + "\n";
 
@@ -21,6 +21,7 @@ async function prepare(theme: string) {
   const repo = join(root, "projects", "orbit");
   const own = join(root, "trees", "price-history");
   const other = join(root, "trees", "chart-labels");
+  const dump = join(root, "trees", "raw-dump");
   await Promise.all([home, userHome, binDir, repo, join(root, "trees")].map((dir) => mkdir(dir, { recursive: true })));
   const gitConfig = join(root, "gitconfig");
   await writeFile(gitConfig, "[user]\n\tname = Codara E2E\n\temail = e2e@example.invalid\n");
@@ -51,6 +52,14 @@ async function prepare(theme: string) {
   await writeFile(join(other, "src", "chart.ts"), lines(52, "chart"));
   git(other, "commit", "-q", "-am", "labels");
 
+  // Only an untracked file too big to read: the row still says there is something, "+0+".
+  git(repo, "worktree", "add", "-q", "-b", "chore/raw-dump", dump);
+  // A change of its own, so the branch does not read as merged; a binary file counts no lines.
+  await writeFile(join(dump, "logo.png"), Buffer.from([137, 80, 78, 71, 0, 1, 2, 3]));
+  git(dump, "add", "logo.png");
+  git(dump, "commit", "-q", "-m", "logo");
+  await writeFile(join(dump, "dump.json"), lines(40_000, "dump-row-"));
+
   const gh = join(binDir, "gh");
   await writeFile(gh, `#!/bin/sh\n[ "$1" = "--version" ] && { echo "gh version 2.102.1 (2026-10-20)"; exit 0; }\necho "offline" >&2\nexit 1\n`);
   await chmod(gh, 0o755);
@@ -67,6 +76,7 @@ async function prepare(theme: string) {
         { id: "ws-orbit", name: "orbit", cwd: repo, color: "#E8B45A", workers: [] },
         { id: "wt-own", name: "orbit · feat/price-history", cwd: own, color: "#E8B45A", workers: [], copyBranch: copy("feat/price-history", "wt-own") },
         { id: "wt-other", name: "orbit · fix/chart-labels", cwd: other, color: "#E8B45A", workers: [], copyBranch: copy("fix/chart-labels", "wt-other") },
+        { id: "wt-dump", name: "orbit · chore/raw-dump", cwd: dump, color: "#E8B45A", workers: [], copyBranch: copy("chore/raw-dump", "wt-dump") },
       ],
     }),
   );
@@ -121,6 +131,7 @@ async function paint(page: Page, branch: string) {
             bottom: r.bottom - px(after.bottom),
             radii: radii(after),
             ring: after.boxShadow,
+            image: after.backgroundImage,
           }
         : null;
     return {
@@ -136,8 +147,9 @@ async function paint(page: Page, branch: string) {
   }, branch);
 }
 
-const same = (a: Painted, b: Painted) =>
-  Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5 && Math.abs(a.right - b.right) < 0.5 && Math.abs(a.bottom - b.bottom) < 0.5 && a.radii === b.radii;
+/** `inner` is `outer` brought in by `by` on every side. */
+const insetBy = (outer: Painted, inner: Painted, by: number) =>
+  [inner.left - outer.left, inner.top - outer.top, outer.right - inner.right, outer.bottom - inner.bottom].every((gap) => Math.abs(gap - by) < 0.5);
 
 // The panel is the list plus its resize handle; the handle is dragged, as a user would.
 async function setRailWidth(page: Page, width: number) {
@@ -158,10 +170,10 @@ async function setRailWidth(page: Page, width: number) {
   await expect.poll(listWidth, { timeout: 10_000 }).toBe(width);
 }
 
-test("this checkout's tint, the focus outline and the hover band are one shape", async () => {
+for (const theme of process.env.ROW_THEME ? [process.env.ROW_THEME] : ["graphite", "codara-daylight"])
+test(`${theme}: this checkout's tint, the focus outline and the hover band are one shape`, async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");
   test.setTimeout(240_000);
-  const theme = process.env.ROW_THEME ?? "graphite";
   const set = process.env.ROW_SET ?? "after";
   const dir = process.env.ROW_SHOTS;
   if (dir) await mkdir(dir, { recursive: true });
@@ -181,6 +193,7 @@ test("this checkout's tint, the focus outline and the hover band are one shape",
       const ownRow = own.locator(".lane-row");
       await expect(own.getByTestId("source-lane-size")).toHaveText("+783,968−797*", { timeout: 60_000 });
       await expect(own.locator(".lane-tag")).toHaveText("this checkout");
+      await expect(page.locator('[data-testid="source-lane"][data-lane-branch="chore/raw-dump"]').getByTestId("source-lane-size")).toHaveText("+0+*");
       await page.evaluate(() => {
         for (const token of ["--motion-fast", "--motion"]) document.documentElement.style.setProperty(token, "0s");
       });
@@ -202,7 +215,7 @@ test("this checkout's tint, the focus outline and the hover band are one shape",
         await page.waitForTimeout(150);
         const box = (await lanes.boundingBox())!;
         const panel = await page.evaluate(() => document.querySelector<HTMLElement>('[data-responsive-panel="left"]')!.getBoundingClientRect().right);
-        const clip = { x: Math.max(0, box.x - 2), y: Math.max(0, box.y - 6), width: Math.ceil(panel - box.x + 6), height: Math.ceil(Math.min(box.height, 190) + 12), scale: 2 };
+        const clip = { x: Math.max(0, box.x - 2), y: Math.max(0, box.y - 6), width: Math.ceil(panel - box.x + 6), height: Math.ceil(Math.min(box.height, 250) + 12), scale: 2 };
         const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip });
         await writeFile(join(dir, `${set}-${theme}-${width}-${name}.png`), Buffer.from(data, "base64"));
         await page.evaluate(() => {
@@ -223,11 +236,11 @@ test("this checkout's tint, the focus outline and the hover band are one shape",
         const painted = await paint(page, "feat/price-history");
         expect.soft(painted.focusVisible).toBe(true);
         expect.soft(painted.tint).not.toBeNull();
-        // Exactly one of the two draws the ring, and it has the tint's box and corners.
-        const ringOnRow = painted.row.ring !== "none";
-        const ringOnTint = painted.tint!.ring !== "none";
-        expect.soft(ringOnRow !== ringOnTint, "one element draws the outline").toBe(true);
-        expect.soft(same(ringOnRow ? painted.row : painted.tint!, painted.tint!), JSON.stringify(painted)).toBe(true);
+        // The tint draws the ring, so it has the tint's box and corners; the
+        // button's square box around it draws none.
+        expect.soft(painted.row.ring, `the button draws no ring: ${JSON.stringify(painted)}`).toBe("none");
+        expect.soft(painted.tint!.ring, "the tint draws the ring").not.toBe("none");
+        expect.soft(insetBy(painted.row, painted.tint!, 2), JSON.stringify(painted)).toBe(true);
         // The count stays inside the tint, so the outline never runs into it.
         expect.soft(painted.size!.right).toBeLessThanOrEqual(painted.tint!.right + 0.5);
         await shot("focus");
@@ -235,10 +248,19 @@ test("this checkout's tint, the focus outline and the hover band are one shape",
 
       await test.step(`${width}px: hovering this checkout's row fills the tint's shape`, async () => {
         await ownRow.blur();
+        const rest = await paint(page, "feat/price-history");
         await ownRow.hover();
         const painted = await paint(page, "feat/price-history");
         expect.soft(painted.row.fill, "the hover band is not a second box around the tint").toBe("rgba(0, 0, 0, 0)");
+        expect.soft(painted.tint?.image, "the tint shows the hover").not.toBe(rest.tint?.image);
         await shot("hover");
+        await page.mouse.down();
+        const pressed = await paint(page, "feat/price-history");
+        expect.soft(pressed.row.fill, "nor is the press").toBe("rgba(0, 0, 0, 0)");
+        expect.soft(pressed.tint?.image, "the tint shows the press").not.toBe(painted.tint?.image);
+        // Released off the row, so it does not fold.
+        await page.mouse.move(1000, 400);
+        await page.mouse.up();
         await ownRow.focus();
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Tab");
@@ -266,7 +288,12 @@ test("this checkout's tint, the focus outline and the hover band are one shape",
         await own.getByTestId("source-lane-size").hover();
         const box = page.getByTestId("source-lane-size-box");
         await expect(box).toContainText("Lines changed on this branch since it left origin/main, plus uncommitted changes. The row shows Code.");
+        // Placed after it is measured: hidden until then.
+        await expect(box).toBeVisible();
         if (dir && cdp) {
+          // A background window paints the placed box only on its next frame.
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+          await page.waitForTimeout(300);
           const lanesBox = (await lanes.boundingBox())!;
           const sizeBox = (await box.boundingBox())!;
           const top = Math.min(lanesBox.y + 120, sizeBox.y) - 60;

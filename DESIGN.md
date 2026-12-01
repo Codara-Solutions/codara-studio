@@ -500,7 +500,8 @@ Docs and generated, Total, each with lines added and removed, and under them wha
 is counted: "Lines changed on this branch since it left origin/main, plus
 uncommitted changes. The row shows Code." An untracked file the lane does not read
 (over 256 KB, or past the first 100) makes its part a floor, `+N+`, and the box
-says how many such files there are. Picked on 30 Nov 2026 from a drawing of the panel. Reference: Linear's pull
+says how many such files there are (a large binary among them would have counted
+0; telling them apart would mean reading it). Picked on 30 Nov 2026 from a drawing of the panel. Reference: Linear's pull
 request size, split on hover, as seen in a public video (ideas only, no code).
 
 - A file's kind comes from its path alone, in `lane-size.ts`, first match wins: a

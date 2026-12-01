@@ -59,7 +59,8 @@ export function LaneSizeFace({ changes }: { changes: LaneChanges }): React.React
 }
 
 export function hasLaneSize(changes: LaneChanges | null): changes is LaneChanges {
-  return !!changes && (changes.additions > 0 || changes.deletions > 0);
+  // A lane whose only change is an unread untracked file still shows "+0+".
+  return !!changes && (changes.additions > 0 || changes.deletions > 0 || uncountedIn(changes.uncounted, ALL_KINDS) > 0);
 }
 
 export default function LaneSize({ changes }: { changes: LaneChanges }): React.ReactElement {
