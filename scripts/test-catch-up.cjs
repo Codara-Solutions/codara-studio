@@ -379,6 +379,12 @@ test("a message that opens on a table: no headline, summary line or quote starts
   assert.deepEqual(prose.finished, ["Fixed the bug where |x| went negative"]);
   assert.equal(mod.catchUpPlainText("Ported the parser to C #"), "Ported the parser to C #");
   assert.equal(mod.catchUpPlainText("## Title ##"), "Title");
+  // A table under a step stays a table, indented under that step.
+  const step = mod.parseCatchUpReport("**Verified**\n- Benchmarked both caches\n  - on the staging box\n| case | ms |\n|---|---|\n| cold | 120 |");
+  assert.equal(step.md.verified[0], "Benchmarked both caches\n  - on the staging box\n\n    | case | ms |\n    |---|---|\n    | cold | 120 |");
+  // Quote marks mixed with unseen characters, and what stands above a headline only when it is a table.
+  plain(mod.parseCatchUpReport("**Changed**\n- >\u200b> \u200b> Deploy finished on all regions.").finished[0]);
+  assert.equal(mod.parseCatchUpReport("---\nDeployed the fix to staging tonight.\nMore notes follow here.").body, "More notes follow here.");
 });
 
 test("a running agent's line is its own words, never the user's prompt", ({ mod }) => {

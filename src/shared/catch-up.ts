@@ -160,12 +160,12 @@ function headingWord(raw: string): string {
 // A table's delimiter row ("|---|:--:|") and a thematic break are no text.
 const TABLE_DELIMITER_RE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 const FENCE_RE = /^\s*(?:```|~~~)/;
-// What goes unseen in front of a line: no mark hides behind it.
-const UNSEEN_LEAD_RE = /^[\s\p{Cf}\p{Default_Ignorable_Code_Point}]+/u;
+// What goes unseen in front of a line, and quote marks, however they mix: no mark hides behind them.
+const UNSEEN_LEAD_RE = /^(?:[\s\p{Cf}\p{Default_Ignorable_Code_Point}]|>)+/u;
 
 /** A line without what goes unseen in front of it, or its quote marks. */
 function bare(raw: string): string {
-  return raw.replace(UNSEEN_LEAD_RE, "").replace(/^(?:>\s?)+/, "").trim();
+  return raw.replace(UNSEEN_LEAD_RE, "").trim();
 }
 
 /**
@@ -346,7 +346,7 @@ function afterFirstSentence(message: string, headline: string): string | null {
     }
   }
   // A table above the headline stays above the rest, a blank line apart, so it ends there.
-  const before = lines.slice(0, first).join("\n").trim();
+  const before = tableLines(lines).slice(0, first).some(Boolean) ? lines.slice(0, first).join("\n").trim() : "";
   const rest = [before, [tail, ...lines.slice(first + 1)].join("\n").trim()].filter(Boolean).join("\n\n");
   return bounded(rest);
 }
@@ -478,7 +478,8 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       // and a table and the text around it are paragraphs of their own.
       const join = tables[index] ? (tables[index - 1] ? "\n" : "\n\n") : tables[index - 1] ? "\n\n" : " ";
       open = open === null ? line : `${open}${join}${line}`;
-      if (subsMd.length) subsMd[subsMd.length - 1] += ` ${line.trim()}`;
+      // Under a step, a table is part of that step, indented under it.
+      if (subsMd.length) subsMd[subsMd.length - 1] += join === " " ? ` ${line.trim()}` : `${join}    ${line.trim()}`;
       else openMd = openMd ? `${openMd}${join}${line.trim()}` : line.trim();
     }
   }
