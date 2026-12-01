@@ -1633,8 +1633,9 @@ was rejected too: the panel follows the workspace in view.
   message" and "Answer". What the reply asks back stays under Needs you
   alone: the answer leaves out its Need from you block, Still waiting lines
   and closing question, and a reply that only asks back takes the row away.
-  Esc or Ctrl+C before the answer closes it as stopped at the next prompt or
-  turn end (Claude Code reports nothing for a stopped turn); a turn with no
+  Esc or Ctrl+C before the answer closes it as stopped at the next prompt, or
+  when a turn no prompt started ends (Claude Code reports nothing for a
+  stopped turn); a turn with no
   message or an ended session closes it with a line saying so. The turn that
   answers adds no Finished row unless it is a work report with Finished
   lines. After /clear or a restart, the first typed prompt starts the new
