@@ -5,7 +5,7 @@
 // does not parse it again).
 
 import type { CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
-import { catchUpExplainPending, catchUpListedQuestions, unseenQuestionCount } from "@shared/catch-up";
+import { catchUpExplainPending, catchUpListedQuestions, catchUpPlainText, unseenQuestionCount } from "@shared/catch-up";
 import { catchUpListMarkdown, parseCatchUpBody, parseCatchUpInline, type CatchUpBlock, type CatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
@@ -100,7 +100,7 @@ export function catchUpRowGroups(
       needs.push({
         key: `${pane.paneId}:q:${question.key}`,
         target,
-        text: question.text,
+        text: catchUpPlainText(question.text),
         meta: meta(when),
         seen: question.seenAt !== null,
         where: where(when),
@@ -114,7 +114,7 @@ export function catchUpRowGroups(
       finished.push({
         key: `${pane.paneId}:f:${item.key}`,
         target,
-        text: item.text,
+        text: catchUpPlainText(item.text),
         meta: meta(ago(item.at, now)),
         more: item.items ? item.items.length - 1 : 0,
         where: where(ago(item.at, now)),
@@ -145,7 +145,8 @@ function split(md: string | undefined, text: string): { head: CatchUpInline[]; b
   if (!md) return { head: parseCatchUpInline(text), blocks: [] };
   const blocks = parseCatchUpBody(md);
   const first = blocks[0];
-  if (first?.kind === "paragraph") return { head: first.parts, blocks: blocks.slice(1) };
+  // A note that opens on a table row has no headline of its own: the plain line is it.
+  if (first?.kind === "paragraph" && !/^\s*\|/.test(md)) return { head: first.parts, blocks: blocks.slice(1) };
   return { head: parseCatchUpInline(text), blocks };
 }
 
@@ -173,10 +174,10 @@ export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   parses += 1;
   let detail: CatchUpRowDetail;
   if (source.kind === "question") {
-    detail = { ...split(source.item.body, source.item.text), proof: [] };
+    detail = { ...split(source.item.body, catchUpPlainText(source.item.text)), proof: [] };
   } else {
     const item = source.item;
-    const first = split(item.items?.[0], item.text);
+    const first = split(item.items?.[0], catchUpPlainText(item.text));
     const rest = item.items && item.items.length > 1 ? parseCatchUpBody(catchUpListMarkdown(item.items.slice(1))) : [];
     const body = item.body ? parseCatchUpBody(item.body) : [];
     detail = {

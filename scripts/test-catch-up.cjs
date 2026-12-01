@@ -7,7 +7,8 @@
 // report that drops a question, a message with no headings, Got it, an
 // answer in the pane, a restart, and the setting off doing no work at all;
 // a report as one Finished row, the Markdown an open row shows
-// (src/shared/catch-up-body.ts), and a running agent's line.
+// (src/shared/catch-up-body.ts), a message that opens on a table, and a
+// running agent's line.
 // Every message here is invented. Temporary files only.
 
 const assert = require("node:assert/strict");
@@ -319,6 +320,71 @@ test("the body parser: blocks, lists, steps, labels, bold, code and links", ({ b
   assert.deepEqual(body.parseCatchUpBody("Just one paragraph, nothing else."), [
     { kind: "paragraph", parts: [{ kind: "text", text: "Just one paragraph, nothing else." }] },
   ]);
+});
+
+test("a message that opens on a table: no headline, summary line or quote starts with table syntax", ({ mod, summary, notes }) => {
+  const TABLE = ["| Topic | How far back | How I know |", "|---|---|---|", "| First kind | Since the start | Measured today |"];
+  const marks = /^\s*(?:\||>|#)|\|\s*:?-{2,}|^\s*:?-{3,}/;
+  const plain = (text) => assert.doesNotMatch(text, marks, text);
+  // A plain line after the table gives the headline; the table stays in the note, above it.
+  const after = mod.parseCatchUpReport([...TABLE, "", "The first kind goes back to the start. More on that later."].join("\n"));
+  assert.deepEqual(after.finished, ["The first kind goes back to the start."]);
+  assert.match(after.body, /^\| Topic \| How far back \| How I know \|\n\|---\|---\|---\|\n\| First kind \| Since the start \| Measured today \|\n\nMore on that later\.$/);
+  // A table is all there is: its first row's cells, joined.
+  const only = mod.parseCatchUpReport(TABLE.join("\n"));
+  assert.deepEqual(only.finished, ["Topic, How far back, How I know"]);
+  assert.equal(only.body, TABLE.join("\n"), "the table itself is the note");
+  // Quote and heading marks open no headline either.
+  assert.deepEqual(mod.parseCatchUpReport("> Note: the beds are watered.\n\nNothing else.").finished, ["Note: the beds are watered."]);
+  assert.deepEqual(mod.parseCatchUpReport("### The beds are watered\n\nNothing else.").finished, ["The beds are watered"]);
+  // In a report's block, the table's rows keep their lines for the open row, and its text reads as cells.
+  const report = mod.parseCatchUpReport(["**Changed**", ...TABLE, "", "**Need from you**", "1. Keep the first kind?"].join("\n"));
+  assert.deepEqual(report.finished, ["Topic, How far back, How I know; First kind, Since the start, Measured today"]);
+  assert.equal(report.md.finished[0], TABLE.join("\n"));
+  const asks = mod.parseCatchUpReport(["**Need from you**", "1. Which kind goes first?", "| Kind | Weeks |", "|---|---|", "| First | 3 |"].join("\n"));
+  plain(asks.needs[0]);
+  // The row's headline, the summary line and the Explain more quote, from each of them.
+  for (const message of [TABLE.join("\n"), [...TABLE, "", "The first kind goes back to the start."].join("\n"), ["**Changed**", ...TABLE].join("\n")]) {
+    const state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(message), MIN);
+    const [item] = state.finished;
+    plain(item.text);
+    plain(summary.catchUpFinishedSummary([state]).subjects[0].text);
+    plain(notes.catchUpExplainText({ kind: "report", text: item.text, at: MIN }).split(': "')[1]);
+  }
+  // A note stored before this change, its headline a table row, reads plain too.
+  const stored = { ...pane(mod), finished: [{ key: "old", text: "| Topic | How far back | |---|---| | First kind | Since the start |", at: MIN }] };
+  assert.equal(summary.catchUpFinishedSummary([stored]).subjects[0].text, "Topic, How far back, First kind, Since the start");
+  assert.equal(notes.catchUpExplainText({ kind: "report", text: "| Topic | How far back |", at: MIN }).split(': "')[1], 'Topic, How far back"');
+  assert.equal(mod.catchUpPlainText("> ## Quoted heading"), "Quoted heading");
+  // A table written without leading pipes, and one behind an invisible character.
+  const bare = mod.parseCatchUpReport("Topic | Weeks\n--- | ---\nFirst | 3\n\nThe first goes first, by far.");
+  assert.deepEqual(bare.finished, ["The first goes first, by far."]);
+  const under = mod.parseCatchUpReport("**Changed**\nTopic | Weeks\n--- | ---\nFirst | 3\nSecond | 4");
+  assert.deepEqual(under.finished, ["Topic, Weeks; First, 3; Second, 4"]);
+  assert.equal(under.md.finished[0], "Topic | Weeks\n--- | ---\nFirst | 3\nSecond | 4", "its rows stay one table");
+  const hidden = "\u200B| Topic | Weeks |\n|---|---|\n| First | 3 |";
+  assert.deepEqual(mod.parseCatchUpReport(hidden).finished, ["Topic, Weeks"]);
+  plain(notes.catchUpExplainText({ kind: "report", text: hidden, at: MIN }).split(': "')[1]);
+  plain(mod.catchUpPlainText("Topic | Weeks\n--- | ---\nFirst | 3"));
+  // A table without leading pipes that is all there is: its first row's cells.
+  const bareOnly = mod.parseCatchUpReport("Step | State\n--- | ---\nbuild | ok");
+  assert.deepEqual(bareOnly.finished, ["Step, State"]);
+  // Characters that go unseen hide no mark, in the headline or the quote typed.
+  for (const lead of ["\u034F## Heading words", "\u3164> quoted line", "\u3164| a | b |"]) {
+    plain(mod.parseCatchUpReport(lead).finished[0]);
+    plain(notes.catchUpExplainText({ kind: "report", text: lead, at: MIN }).split(': "')[1]);
+  }
+  // Prose with a pipe is no table, and a closing # is a heading's only.
+  const prose = mod.parseCatchUpReport("**Changed**\n- Fixed the bug where\n  |x| went negative");
+  assert.deepEqual(prose.finished, ["Fixed the bug where |x| went negative"]);
+  assert.equal(mod.catchUpPlainText("Ported the parser to C #"), "Ported the parser to C #");
+  assert.equal(mod.catchUpPlainText("## Title ##"), "Title");
+  // A table under a step stays a table, indented under that step.
+  const step = mod.parseCatchUpReport("**Verified**\n- Benchmarked both caches\n  - on the staging box\n| case | ms |\n|---|---|\n| cold | 120 |");
+  assert.equal(step.md.verified[0], "Benchmarked both caches\n  - on the staging box\n\n    | case | ms |\n    |---|---|\n    | cold | 120 |");
+  // Quote marks mixed with unseen characters, and what stands above a headline only when it is a table.
+  plain(mod.parseCatchUpReport("**Changed**\n- >\u200b> \u200b> Deploy finished on all regions.").finished[0]);
+  assert.equal(mod.parseCatchUpReport("---\nDeployed the fix to staging tonight.\nMore notes follow here.").body, "More notes follow here.");
 });
 
 test("a running agent's line is its own words, never the user's prompt", ({ mod }) => {
@@ -880,10 +946,12 @@ async function build(entry, outfile) {
     const mod = await build(path.join(ROOT, "src", "shared", "catch-up.ts"), path.join(out, "shared.cjs"));
     const store = await build(path.join(ROOT, "src", "main", "catch-up.ts"), path.join(out, "store.cjs"));
     const body = await build(path.join(ROOT, "src", "shared", "catch-up-body.ts"), path.join(out, "body.cjs"));
+    const summary = await build(path.join(ROOT, "src", "shared", "catch-up-summary.ts"), path.join(out, "summary.cjs"));
+    const notes = await build(path.join(ROOT, "src", "shared", "catch-up-notes.ts"), path.join(out, "notes.cjs"));
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, store, body, temp });
+        await fn({ mod, store, body, summary, notes, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

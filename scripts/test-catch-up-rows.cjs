@@ -79,6 +79,14 @@ test("building the rows parses nothing; the open row is parsed once per item", (
   assert.equal(rows.catchUpRowParses() - before, 2);
 });
 
+test("a headline stored as a table row is shown as its cells", ({ rows }) => {
+  const now = 10 * MIN;
+  const pane = { ...heavyPane("pane-1", now), questions: [], finished: [{ key: "old", text: "| Topic | How far back |", at: now, items: ["| Topic | How far back |"] }] };
+  const [stored] = rows.catchUpRowGroups([pane], [], "Garden", now).finished;
+  assert.equal(stored.text, "Topic, How far back");
+  assert.equal(rows.catchUpRowDetail(stored).head.map((part) => part.text).join(""), "Topic, How far back");
+});
+
 test("a running row's step is its headline as written, its note the line under it", ({ rows }) => {
   const now = 10 * MIN;
   const target = { type: "terminal", workspaceId: "ws-1", tabId: "t1", paneId: "pane-1" };
