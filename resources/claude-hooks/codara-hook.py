@@ -260,10 +260,12 @@ def _mailbox_take(payload) -> int:
         # Gone already: Studio withdrew it, or this is the unlink of a take.
         return 0
     try:
-        info = os.lstat(taken)
+        fd = os.open(taken, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or (hasattr(os, "getuid") and info.st_uid != os.getuid()):
+            os.close(fd)
             return 0
-        with open(taken, encoding="utf-8", errors="replace") as fh:
+        with open(fd, encoding="utf-8", errors="replace") as fh:
             text = fh.read(_MAILBOX_TEXT_CAP).strip()
     except OSError:
         return 0

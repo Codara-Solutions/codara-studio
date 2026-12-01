@@ -1,8 +1,6 @@
 // Tells the agent working on a branch that its pull request's checks failed,
 // so the user does not have to relay it: one short line (agentCiFailureLine),
-// at most once per failing head commit. A Claude Code session Studio launched
-// reads it from its mailbox; any other agent gets it typed into its pane
-// (createAgentPaneDelivery).
+// at most once per failing head commit, sent by createAgentPaneDelivery.
 //
 // The line waits while the agent is mid-turn, asking for a permission, or
 // starting, and while the user typed into that pane in the last few seconds

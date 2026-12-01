@@ -222,6 +222,7 @@ test("an untaken message that cannot be withdrawn is reported unsure", async ({ 
   const leave = mailbox.createPaneMailbox({ dir, takeMs: 100, pollMs: 50, sleep: async () => fs.chmodSync(dir, 0o500) });
   try {
     assert.equal(await leave("pane-1", "hello"), "unsure");
+    assert.equal(await leave("pane-1", "again"), "unsure", "the next try does not go past the message still there");
   } finally {
     fs.chmodSync(dir, 0o700);
   }

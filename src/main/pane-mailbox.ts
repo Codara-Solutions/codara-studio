@@ -1,18 +1,12 @@
-// The mailbox of a Claude Code session Studio launched: one file per pane under
-// <codara-home>/pane-mailbox, which Studio's own hooks (the `--settings` file,
-// hook-installer.ts, run by codara-hook.py) watch. SessionStart names
-// `<pane>.msg` to Claude's file watcher and adds the session to `<pane>.ready`
-// (oldest first); when Studio drops a message there, the newest session's
-// FileChanged hook (asyncRewake) takes the file and exits 2, so Claude wakes
-// and hands the text to the model as a hook notice, never as a prompt the
-// user typed. SessionEnd takes the session off `<pane>.ready`.
-//
-// The hook takes the file by renaming it, and Studio withdraws an untaken one
-// the same way, so exactly one side wins: taken (delivered) or withdrawn (the
-// caller falls back to typing). Nothing takes it when the session is not one
-// Studio launched with these hooks or Claude Code is too old to watch files:
-// the wait ends after PANE_MAILBOX_TAKE_MS, and later messages skip the wait
-// until the ready mark changes (a session starts or ends in the pane).
+// The mailbox of a Claude Code session Studio launched: `<pane>.msg` under
+// <codara-home>/pane-mailbox, watched by Studio's own hooks (codara-hook.py),
+// which list the pane's sessions in `<pane>.ready`. The newest session's
+// FileChanged hook (asyncRewake) takes the file by renaming it and exits 2:
+// Claude hands the text to the model as a hook notice, not as the user's
+// prompt. Studio withdraws an untaken one by a rename too, so exactly one side
+// wins. Nothing takes it when the session lacks these hooks or its Claude Code
+// cannot watch files: the wait ends after PANE_MAILBOX_TAKE_MS, and later
+// messages skip it until the ready mark changes.
 
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -64,8 +58,8 @@ export function createPaneMailbox(deps: PaneMailboxDeps): (paneId: string, text:
     const paths = paneMailboxPaths(deps.dir, paneId);
     const mark = paths ? await fs.readFile(paths.ready, "utf8").catch(() => null) : null;
     if (!paths || mark === null || deaf.get(paneId) === mark) return "not-ready";
-    // One left behind by a crash: whatever it said is old news.
-    await fs.rm(paths.message, { force: true });
+    // One left behind by a crash is old news; one that cannot go may still be read.
+    if (!(await fs.rm(paths.message, { force: true }).then(() => true, () => false))) return "unsure";
     const temp = join(deps.dir, `.${paneId}.${randomBytes(6).toString("hex")}.tmp`);
     await fs.writeFile(temp, `${text}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
     await fs.rename(temp, paths.message).catch(async (err: unknown) => {

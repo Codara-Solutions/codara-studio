@@ -456,8 +456,13 @@ async function main() {
   await sleep(1100);
   // Studio's message from the pane's mailbox wakes Claude: a turn, as a typed line was.
   const beforeMailbox = alertCount();
-  const studioWake = "Message from Codara Studio, the app this terminal runs in (the user did not type it): CI failed on PR #54.";
-  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: `<task-notification>\n</task-notification>\n<system-reminder>\n${studioWake}\n</system-reminder>` });
+  const label = "Message from Codara Studio, the app this terminal runs in (the user did not type it): CI failed on PR #54.";
+  const wake = (body) => mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: `<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\n${body}\n</system-reminder>` });
+  wake(`Background command "grep" completed: ${label}`); // a task's output that quotes the label
+  mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Noted the grep output." });
+  await sleep(1100);
+  check("mailbox: a background task quoting Studio's label is still a follow-up", alertCount() === beforeMailbox);
+  wake(`Stop hook blocking error from command "FileChanged": ${label}`);
   mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Fixed the build and pushed." });
   await sleep(1100);
   check("mailbox: Studio's message starts a turn, announced when it ends", alertCount() === beforeMailbox + 1 && /Fixed the build/.test(T.alerts.at(-1).body));

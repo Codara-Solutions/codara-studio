@@ -1419,7 +1419,7 @@ export function noteTerminalHookEvent(
         // A background task reporting back. Claude works on it, but nobody
         // submitted anything. Studio's own message from the pane's mailbox
         // (pane-mailbox.ts) starts a turn, as the line it typed before did.
-        if (prompt.includes(STUDIO_MAILBOX_LABEL) && !turnActive(w)) startTurn(w, now, "prompt", sessionId);
+        if (prompt.includes(`FileChanged": ${STUDIO_MAILBOX_LABEL}`) && !turnActive(w)) startTurn(w, now, "prompt", sessionId);
         else w.hookFollowUp = true;
         if (!w.signals.programStatus) enterWorking(w, now);
         return;
