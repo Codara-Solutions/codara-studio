@@ -82,8 +82,9 @@ process.stdin.on("data", (data) => {
     const sent = line.replace(/[\x00-\x1f\x7f]/g, "");
     line = "";
     fs.appendFileSync(HEARD, sent + "\n");
-    // Asked to explain: it starts on it and has not reported yet.
-    if (sent.startsWith("Explain more")) {
+    // Asked to explain (a line Studio types opens by saying so): it starts
+    // on it and has not reported yet.
+    if (sent.replace(/^\[From Codara Studio, not typed by you\] /, "").startsWith("Explain more")) {
       hook("UserPromptSubmit", { prompt: sent });
       status("state=working");
       setTimeout(() => status("state=idle"), 800);
@@ -227,7 +228,7 @@ test("the focused session's notes, the others' asks behind one line, and a note'
       await edging.locator("> button").click();
       await edging.locator('> .catch-up__detail > [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Explain more" }).click();
       // The ask by kind and time, so the agent finds it in its own messages.
-      await expect.poll(heard, { timeout: 20_000 }).toMatch(/^Explain more, simply, your ask from \d\d:\d\d: "Keep the old edging along bed 3\?"\n$/);
+      await expect.poll(heard, { timeout: 20_000 }).toMatch(/^\[From Codara Studio, not typed by you\] Explain more, simply, your ask from \d\d:\d\d: "Keep the old edging along bed 3\?"\n$/);
       const line = await heard();
       await expect(edging).toContainText("asked to explain");
       // Its own prompt answers nothing: both asks are still open.
