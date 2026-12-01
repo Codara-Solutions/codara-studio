@@ -150,6 +150,7 @@ function fakeSpark() {
       // Main's side of Explain more: sent, the note marked; or refused.
       explainMore: async (_workspaceId, note) => {
         window.__calls = [...(window.__calls ?? []), ["explainMore", note]];
+        if (window.__ipcDown) throw new Error("no handler");
         if (window.__refuse) return { sent: false, reason: window.__refuse, panes: window.__panes };
         const mark = (entry) => (entry.key === note.key ? { ...entry, explainAt: Date.now() } : entry);
         window.__panes = window.__panes.map((entry) =>
@@ -454,6 +455,13 @@ test("Explain more by mouse and keyboard: one call per press, the note stays, ma
   const open = page.locator('[data-testid="catch-up-subject"].is-open .catch-up__detail');
   await open.getByRole("button", { name: "Explain more" }).click();
   await page.getByRole("status").filter({ hasText: "Not sent: It is waiting on a question in its tab." }).waitFor({ timeout: 5_000 });
+  // Main out of reach: the row says so, and nothing is left unhandled.
+  const unhandled = [];
+  page.on("pageerror", (error) => unhandled.push(error.message));
+  await page.evaluate(() => (window.__ipcDown = true));
+  await open.getByRole("button", { name: "Explain more" }).click();
+  await page.getByRole("status").filter({ hasText: "Not sent: Codara could not reach that session." }).waitFor({ timeout: 5_000 });
+  assert.deepEqual(unhandled, []);
   await page.close();
 });
 

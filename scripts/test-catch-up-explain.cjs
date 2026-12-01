@@ -166,7 +166,7 @@ test("Explain more never types into a question on screen, a sleeping pane or ano
   const refusal = (patch, running = true, now = 100_000) => notes.catchUpExplainRefusal({ ...idle, ...patch }, running, now, 20_000);
   assert.equal(refusal({}), null);
   assert.equal(refusal({ state: "working" }), null, "a running turn queues it, as a typed message");
-  assert.equal(refusal({ runtime: "codex", state: "working" }), null);
+  assert.match(refusal({ runtime: "codex", state: "working" }), /Codex is working/, "Codex would report the queued line only when its turn ends");
   assert.match(refusal({ state: "blocked" }), /waiting on a question/);
   assert.match(refusal({ screenDialog: true }), /waiting on a question/);
   assert.match(refusal({}, false), /asleep/);
@@ -261,9 +261,34 @@ test("codara_catch_up_read after /clear or an agent restart: none of the earlier
   const fresh = fixture(store, temp);
   const [loaded] = fresh.store.list("ws-1").filter((entry) => entry.paneId === "pane-1");
   assert.deepEqual(loaded.acks, [], "a malformed ack goes, and one with a time that is no number");
-  assert.equal(loaded.sessionSince, undefined);
+  assert.equal(typeof loaded.sessionSince, "number", "a time that is no number is replaced");
   assert.equal(loaded.finished[0].explainAt, undefined);
   assert.doesNotThrow(() => fresh.store.readNotes("pane-1", "s-2"));
+});
+
+test("a pane saved before sessions were dated: the read tool starts at its newest report; an end with nothing new changes nothing", async ({ store, temp }) => {
+  const fx = fixture(store, temp);
+  fx.emit({ kind: "report", message: "**Changed**\n- Watered the beds." });
+  fx.clock.now += MIN;
+  fx.emit({ kind: "report", message: "**Changed**\n- Planted the onions." });
+  const file = path.join(temp, "home", "catch-up.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  for (const entry of saved.panes) delete entry.sessionSince;
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const fresh = fixture(store, temp);
+  const view = JSON.stringify(fresh.store.readNotes("pane-1", "s-1"));
+  assert.match(view, /onions/);
+  assert.doesNotMatch(view, /Watered/, "an older report may be a cleared session's");
+  // Two ends in a row: the second saves nothing and the panel hears of neither.
+  fresh.clock.now = fx.clock.now + MIN;
+  fresh.emit({ kind: "ended" });
+  const since = fresh.store.list("ws-1")[0].sessionSince;
+  const written = fs.statSync(file).mtimeMs;
+  fresh.clock.now += MIN;
+  fresh.emit({ kind: "ended" });
+  assert.equal(fresh.store.list("ws-1")[0].sessionSince, since);
+  assert.equal(fs.statSync(file).mtimeMs, written);
+  assert.deepEqual(fresh.changed, []);
 });
 
 async function build(dir, entry, name) {

@@ -64,6 +64,10 @@ export function catchUpExplainRefusal(evidence: CatchUpExplainEvidence | null, r
   const runtime = evidence.runtime;
   if (runtime !== "claude" && runtime !== "codex") return "Explain more reaches Claude Code and Codex sessions.";
   if (evidence.state === "blocked" || evidence.screenDialog) return "It is waiting on a question in its tab.";
+  // Codex tells of a line queued mid-turn only when that turn ends, as a
+  // prompt with no text: past the window it would pass for the user's own
+  // answer and clear the asks. The session message path refuses it too.
+  if (runtime === "codex" && evidence.state === "working") return "Codex is working; try again when it stops.";
   const draft = evidence.lastUserInputAt > evidence.lastSubmitAt;
   if (draft && (runtime !== "claude" || now - evidence.lastUserInputAt < quietMs)) return "Something is being typed in its tab; send or clear it first.";
   return null;

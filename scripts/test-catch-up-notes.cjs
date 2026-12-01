@@ -184,14 +184,16 @@ test("the store keeps a note's Got it across a restart and writes nothing for th
   assert.deepEqual(store.parseCatchUpNoteRefs("x"), []);
 });
 
-test("a pane whose acknowledgements are not a list is dropped when the file is read", ({ store, temp }) => {
+test("a pane whose acknowledgements are not a list keeps its asks; only the acknowledgements go", ({ store, temp }) => {
   const fx = storeFixture(store, temp);
   fs.mkdirSync(path.dirname(fx.file), { recursive: true });
   const bad = pane("a");
   bad.acks = "not a list";
   fs.writeFileSync(fx.file, JSON.stringify({ version: 1, panes: [bad, pane("b")] }));
   fx.store.setEnabled(true);
-  assert.deepEqual(fx.store.list("ws-1").map((entry) => entry.paneId), ["pane-b"], "the malformed pane is dropped");
+  const listed = fx.store.list("ws-1");
+  assert.deepEqual(listed.map((entry) => entry.paneId), ["pane-a", "pane-b"], "the pane stays");
+  assert.equal(listed[0].acks, undefined);
 });
 
 async function build(dir, entry, name) {

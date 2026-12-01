@@ -93,8 +93,7 @@ function validPane(value: unknown): value is CatchUpPane {
     Array.isArray(pane.questions) &&
     Array.isArray(pane.finished) &&
     Array.isArray(pane.running) &&
-    typeof pane.updatedAt === "number" &&
-    (pane.acks === undefined || Array.isArray(pane.acks))
+    typeof pane.updatedAt === "number"
   );
 }
 
@@ -120,13 +119,22 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
     for (const field of bad) delete copy[field];
     return copy as unknown as T;
   };
-  const clean = time({ ...pane, acks: pane.acks?.filter(validAck) }, "sessionSince");
+  const clean = time({ ...pane, acks: Array.isArray(pane.acks) ? pane.acks.filter(validAck) : undefined }, "sessionSince");
   if (clean.acks === undefined) delete clean.acks;
+  // A pane saved before panes kept when their session began: its earlier
+  // reports may be a cleared session's, so the read tool starts at the newest.
+  if (clean.sessionSince === undefined) clean.sessionSince = newestNoteAt(clean);
   return {
     ...clean,
     questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
     finished: clean.finished.map((item) => time(item, "explainAt")),
   };
+}
+
+/** When the pane's newest report or ask came, or when it was last changed. */
+function newestNoteAt(pane: CatchUpPane): number {
+  const times = [...pane.finished.map((item) => item.at), ...pane.questions.map((question) => question.lastAt)].filter((at) => typeof at === "number");
+  return times.length ? Math.max(...times) : pane.updatedAt;
 }
 
 function stringList(value: unknown): string[] {
@@ -353,12 +361,15 @@ export class CatchUpStore {
       // A nested session in the same pane (a `claude -p` run) neither answers
       // nor ends what its agent asked.
       if (event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
-      // What comes after an end is another session's, for the read tool.
-      const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : { ...applyCatchUpEnded(before), sessionSince: event.at };
+      let next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
+      const shown = next !== before;
+      // What comes after an end is another session's, for the read tool;
+      // an end with nothing reported since the last one changes nothing.
+      if (event.kind === "ended" && (before.sessionSince === undefined || newestNoteAt(before) >= before.sessionSince)) next = { ...next, sessionSince: event.at };
       if (next === before) return;
       this.panes.set(event.paneId, next);
       this.save();
-      this.deps.changed(event.workspaceId);
+      if (shown) this.deps.changed(event.workspaceId);
       return;
     }
     if (typeof event.message !== "string" || !event.message.trim()) return;
@@ -377,7 +388,7 @@ export class CatchUpStore {
       ? newSession
         ? { ...before, questions: [], answered: false, sessionSince: event.at }
         : before
-      : emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
+      : { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionSince: event.at };
     const next = applyCatchUpReport(
       { ...base, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
       parseCatchUpReport(event.message),

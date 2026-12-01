@@ -199,16 +199,20 @@ export default function CatchUpPanel({
   }, [refused]);
   const explainMore = useCallback(
     (note: CatchUpNoteRef) => {
-      void window.spark.catchUp.explainMore(workspaceId, note).then((result) => {
-        setLatest(result.panes);
-        if (!result.sent) {
-          setRefused({ key: `${note.paneId}:${note.key}`, reason: result.reason });
-          return;
-        }
-        setRefused(null);
-        const at = Date.now();
-        setShown((current) => current.map((pane) => (pane.paneId === note.paneId ? applyCatchUpExplain(pane, note.key, at) : pane)));
-      });
+      const key = `${note.paneId}:${note.key}`;
+      void window.spark.catchUp.explainMore(workspaceId, note).then(
+        (result) => {
+          setLatest(result.panes);
+          if (!result.sent) {
+            setRefused({ key, reason: result.reason });
+            return;
+          }
+          setRefused(null);
+          const at = Date.now();
+          setShown((current) => current.map((pane) => (pane.paneId === note.paneId ? applyCatchUpExplain(pane, note.key, at) : pane)));
+        },
+        () => setRefused({ key, reason: "Codara could not reach that session." }),
+      );
     },
     [workspaceId],
   );
