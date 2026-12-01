@@ -249,8 +249,15 @@ test("a symlink left in the mailbox is never read to the model", async ({ instal
   const secret = path.join(temp, "secret.txt");
   fs.writeFileSync(secret, "not for the model");
   const link = path.join(mailboxDir(home), "pane-8.msg");
-  fs.symlinkSync(secret, link);
-  for (let waited = 0; waited < 3_000 && claude.exits.length === 0; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+  // fs.watch may not be listening yet when fakeClaude returns (seen on macOS
+  // in CI): leave the link again each second until the hook has run.
+  for (let waited = 0; waited < 8_000 && claude.exits.length === 0; waited += 50) {
+    if (waited % 1_000 === 0) {
+      fs.rmSync(link, { force: true });
+      fs.symlinkSync(secret, link);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
   claude.end();
   assert.deepEqual(claude.exits.slice(0, 1), [0], "the hook ran and woke nothing");
   assert.deepEqual(claude.model, []);
