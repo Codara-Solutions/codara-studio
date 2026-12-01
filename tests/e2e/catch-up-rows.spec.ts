@@ -311,7 +311,18 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await page.waitForTimeout(300);
       await expect(count).toHaveText("1");
       await expect(ask).toHaveCount(1);
-      if ((await ask.getAttribute("aria-expanded")) === "true") await ask.click();
+      // With the ask open above, a double click on the Finished line moves it
+      // up as it opens; its Got it may come under the pointer, and takes nothing.
+      if ((await ask.getAttribute("aria-expanded")) === "false") await ask.click();
+      await expect(ask).toHaveAttribute("aria-expanded", "true");
+      await line.scrollIntoViewIfNeeded();
+      const lineBox = (await line.boundingBox())!;
+      await page.mouse.dblclick(lineBox.x + lineBox.width / 2, lineBox.y + lineBox.height / 2);
+      await page.waitForTimeout(300);
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      await expect(finished.getByTestId("catch-up-subject")).toHaveCount(1);
+      if ((await line.getAttribute("aria-expanded")) === "true") await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "false");
       await expect(ask).toHaveAttribute("aria-expanded", "false");
       // Open, Tab from the row reaches its Got it, then Explain more.
       await ask.focus();

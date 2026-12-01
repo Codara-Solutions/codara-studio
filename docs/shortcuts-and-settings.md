@@ -1022,8 +1022,9 @@ With no agent in the focused pane (a shell, a file), every session is listed,
 each row named, and opening a row also takes you to its pane.
 
 Each ask and each Finished line has its own **Got it** and **Explain more**, at
-the end of the row once it is open (press the row, or Enter on it, then Tab).
-A closed row has neither: pressing it only opens it. Got it takes that note
+the end of the row once it is open (press the row, or Enter on it, then Tab
+past the note's links). A closed row has neither: pressing it only opens it,
+and a double click on it never presses them. Got it takes that note
 alone and tells the agent nothing. Explain more sends the agent one line that names the note by
 kind and time and quotes it, `Explain more, simply, your ask from 12:05:
 "..."` (or `your report from ...`), as if you typed it: an agent at work gets it

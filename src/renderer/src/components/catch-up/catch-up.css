@@ -506,9 +506,8 @@
 }
 
 /* A note's own actions, only in its open row's detail, after the where
-   line: a closed row has none, and the opened headline plus the where line
-   are taller than what the closed row lost (its one-line meta), so they are
-   never under the pointer that opened the row. */
+   line; a closed row has none. A double click on a row never presses them
+   (notePress in CatchUpPanel.tsx). */
 .catch-up__actions {
   display: flex;
   gap: 6px;
@@ -592,7 +591,6 @@
 }
 
 .catch-up__refused {
-  grid-column: 1 / -1;
   margin: 2px 8px 4px 26px;
   color: var(--muted);
   font-size: 11px;

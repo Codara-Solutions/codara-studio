@@ -10,7 +10,9 @@
 //     pushes it past the five lines;
 //   - an open line keeps its focus when the list sorts again under it;
 //   - a closed row is only a press to open: no Got it or Explain more on
-//     it, hovered or focused, and a double click on it presses neither;
+//     it, hovered or focused, and a double click on it presses neither, also
+//     when it moves up as it opens (the open row above closes, or the list
+//     narrows to its session);
 //   - a note's own Got it by mouse and keyboard, and where focus goes after;
 //   - Explain more by mouse and keyboard, its mark, and a refusal;
 //   - the focused pane's session alone, the other sessions' asks behind one
@@ -501,6 +503,59 @@ test("a pane with no agent in front: every session listed, each row named, a pre
   await page.getByTestId("catch-up-scope").filter({ hasText: "Agent b" }).waitFor({ timeout: 5_000 });
   assert.equal(await page.locator(".catch-up__row.is-open", { hasText: "Gravel or bark" }).count(), 1, "it opens there");
   await page.close();
+});
+
+test("a double click on a row that moves up as it opens presses nothing: the open row above closes, or the list narrows to its session", async (browser, directory) => {
+  const now = Date.now();
+  const steps = ["- Sorted the seed list by week", "- Moved the archive to the shed", "- Raked the east path"];
+  const spots = [0.2, 0.5, 0.8].flatMap((fx) => [0.1, 0.5, 0.9].map((fy) => ({ fx, fy })));
+  let moved = 0;
+  let page;
+  // The open line above holds 0 to 3 steps: one of them closes by about the
+  // height that brings the line below's actions under the press.
+  for (let held = 0; held <= steps.length; held += 1) {
+    page = await openPage(browser, directory, [
+      pane("a", [report("#4 frost alerts go out at six", now - 9 * MIN), report("#5 seed export writes one file per bed", now - 5 * MIN, ["#5 seed export writes one file per bed", ...(held ? [steps.slice(0, held).join("\n")] : [])])]),
+    ]);
+    for (const { fx, fy } of spots) {
+      await lineButton(page, "seed export").click();
+      await page.locator(".catch-up__row.is-open", { hasText: "seed export" }).waitFor({ timeout: 5_000 });
+      const box = await lineButton(page, "frost alerts").boundingBox();
+      const press = { x: box.x + box.width * fx, y: box.y + box.height * fy };
+      await page.mouse.dblclick(press.x, press.y);
+      await page.waitForTimeout(150);
+      if (await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest("[data-testid='catch-up-note-actions']")), press)) moved += 1;
+      assert.deepEqual(await page.evaluate(() => window.__calls ?? []), [], `${held} steps above, a double click at ${Math.round(press.x)},${Math.round(press.y)} took or asked nothing`);
+      assert.equal(await page.locator('[data-testid="catch-up-subject"]').count(), 2, "both lines are still listed");
+      if (await page.locator(".catch-up__row.is-open").count()) await page.locator(".catch-up__row.is-open > button").click();
+      await page.mouse.move(800, 700);
+    }
+    if (held < steps.length) await page.close();
+  }
+  assert.ok(moved > 0, "the line below moved up under the pointer at least once, so the case was met");
+  const lower = lineButton(page, "frost alerts");
+  // A deliberate press on the action, at another point, still takes the note.
+  await lower.click();
+  await page.waitForTimeout(150);
+  await actions(page, "frost alerts").getByRole("button", { name: "Got it" }).click();
+  await page.locator('[data-testid="catch-up-subject"]', { hasText: "frost alerts" }).waitFor({ state: "detached", timeout: 5_000 });
+  await page.close();
+
+  // Every session listed: opening b's ask goes to b, and the list narrows to it.
+  const many = await openPage(browser, directory, [
+    asks(pane("a", []), ["Approve the archive move?", "Keep the old edging?"]),
+    asks(pane("b", []), ["Gravel or bark on the paths?"]),
+  ], ".catch-up__row");
+  await many.evaluate(() => window.__focus("pane-shell"));
+  await many.getByTestId("catch-up-scope").filter({ hasText: "All sessions" }).waitFor({ timeout: 5_000 });
+  const ask = row(many, "Gravel or bark").locator("> button");
+  const box = await ask.boundingBox();
+  await many.mouse.dblclick(box.x + box.width * 0.3, box.y + box.height - 2);
+  await many.getByTestId("catch-up-scope").filter({ hasText: "Agent b" }).waitFor({ timeout: 5_000 });
+  await many.waitForTimeout(150);
+  assert.deepEqual(await many.evaluate(() => (window.__calls ?? []).filter((call) => call[0] !== "gotIt")), [], "nothing taken or asked");
+  assert.equal(await many.locator(".catch-up__row", { hasText: "Gravel or bark" }).count(), 1, "b's ask is still listed");
+  await many.close();
 });
 
 test("Explain more by mouse and keyboard: one call per press, the note stays, marked; a refusal says why", async (browser, directory) => {

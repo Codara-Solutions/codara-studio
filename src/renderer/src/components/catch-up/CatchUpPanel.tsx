@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   applyCatchUpExplain,
   applyCatchUpGotIt,
@@ -425,20 +425,53 @@ function arrowKeys(event: KeyboardEvent<HTMLUListElement>) {
   buttons[Math.max(0, Math.min(buttons.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))].focus();
 }
 
+// The last press on a row, where and when. Opening a row can bring a note's
+// actions under that point: the row closing above it moves it up, and in a
+// list of several sessions the list narrows to the one pressed. A second
+// press there soon after (a double click) is that same gesture, not a press
+// on the actions.
+let rowPress: { x: number; y: number; at: number } | null = null;
+const ROW_PRESS_MS = 1_000;
+const ROW_PRESS_SLOP_PX = 4;
+
+function notePress(event: MouseEvent): boolean {
+  // A key press on a focused button is a click with no count.
+  if (event.detail === 0) return true;
+  if (event.detail > 1) return false;
+  const press = rowPress;
+  return (
+    !press ||
+    performance.now() - press.at >= ROW_PRESS_MS ||
+    Math.abs(event.clientX - press.x) > ROW_PRESS_SLOP_PX ||
+    Math.abs(event.clientY - press.y) > ROW_PRESS_SLOP_PX
+  );
+}
+
 /**
- * A note's own actions, at the end of its open row's detail: below the
- * opened headline and the where line, so never under the pointer that opened
- * the row. Got it takes `notes`; Explain more asks about the first, the one
- * the row shows.
+ * A note's own actions, at the end of its open row's detail, after the where
+ * line. Got it takes `notes`; Explain more asks about the first, the one the
+ * row shows. Neither takes the row press's second click (notePress).
  */
 function NoteActions({ notes, onGotIt, onExplain }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; onExplain?: OnExplain }) {
   return (
     <span className="catch-up__actions" data-testid="catch-up-note-actions">
-      <button type="button" className="spark-btn catch-up__act" onClick={(event) => onGotIt(notes, event.currentTarget)}>
+      <button
+        type="button"
+        className="spark-btn catch-up__act"
+        onClick={(event) => {
+          if (notePress(event)) onGotIt(notes, event.currentTarget);
+        }}
+      >
         Got it
       </button>
       {onExplain && (
-        <button type="button" className="spark-btn catch-up__act" onClick={() => onExplain(notes[0])}>
+        <button
+          type="button"
+          className="spark-btn catch-up__act"
+          onClick={(event) => {
+            if (notePress(event)) onExplain(notes[0]);
+          }}
+        >
           Explain more
         </button>
       )}
@@ -491,7 +524,10 @@ function RowItem({
         className="catch-up__open"
         aria-expanded={isOpen}
         aria-controls={isOpen ? detailId : undefined}
-        onClick={onPress}
+        onClick={(event) => {
+          rowPress = event.detail > 0 ? { x: event.clientX, y: event.clientY, at: performance.now() } : null;
+          onPress();
+        }}
       >
         <span className="catch-up__mark" aria-hidden>
           {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
