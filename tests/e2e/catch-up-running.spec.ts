@@ -217,6 +217,9 @@ test("the running row's headline is the agent's step, with its note under it", a
     await shot(page, "running-open");
 
     await test.step("the turn ends: no running row for it", async () => {
+      // The panel holds its rows while the pointer or the focus is on it.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.mouse.move(700, 450);
       await writeFile(join(home, "finish"), "");
       // The line going waits out the panel's minute at most.
       await expect(running).toHaveCount(0, { timeout: 90_000 });
