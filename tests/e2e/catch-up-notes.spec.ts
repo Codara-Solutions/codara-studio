@@ -225,7 +225,9 @@ test("the focused session's notes, the others' asks behind one line, and a note'
     await test.step("Explain more types one line to the agent; the ask stays, marked; a second press within a minute sends nothing", async () => {
       await edging.hover();
       await edging.locator('> [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Explain more" }).click();
-      await expect.poll(heard, { timeout: 20_000 }).toBe("Explain more, simply: Keep the old edging along bed 3?\n");
+      // The ask by kind and time, so the agent finds it in its own messages.
+      await expect.poll(heard, { timeout: 20_000 }).toMatch(/^Explain more, simply, your ask from \d\d:\d\d: "Keep the old edging along bed 3\?"\n$/);
+      const line = await heard();
       await expect(edging).toContainText("asked to explain");
       // Its own prompt answers nothing: both asks are still open.
       await page.waitForTimeout(1_500);
@@ -239,7 +241,7 @@ test("the focused session's notes, the others' asks behind one line, and a note'
       await page.keyboard.press("Enter");
       await expect(edging.getByRole("status")).toHaveText("Not sent: Already asked a moment ago.");
       await page.waitForTimeout(1_000);
-      expect(await heard()).toBe("Explain more, simply: Keep the old edging along bed 3?\n");
+      expect(await heard()).toBe(line);
       await letGo(page);
     });
 

@@ -27,7 +27,7 @@ import {
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
-import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpRead } from "@shared/catch-up-notes";
+import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
 import type { TerminalAgentReport } from "./terminal-agent-notify";
 
 export const CATCH_UP_FILE = "catch-up.json";
@@ -283,15 +283,23 @@ export class CatchUpStore {
     this.load();
     const pane = this.panes.get(note.paneId);
     if (!pane || pane.workspaceId !== workspaceId) return refuse("That note is gone.");
-    const target = pane.questions.find((question) => question.key === note.key && question.gotItAt === undefined) ?? pane.finished.find((item) => item.key === note.key);
-    if (!target) return refuse("That note is gone.");
+    const question = pane.questions.find((entry) => entry.key === note.key && entry.gotItAt === undefined);
+    const item = question ? undefined : pane.finished.find((entry) => entry.key === note.key);
+    // A subject line's Explain more names its newest report, so its time is that report's.
+    const about: CatchUpExplainNote | null = question
+      ? { kind: "ask", text: question.text, at: question.lastAt }
+      : item
+        ? { kind: "report", text: item.text, at: item.at }
+        : null;
+    const target = question ?? item;
+    if (!target || !about) return refuse("That note is gone.");
     const id = `${note.paneId}\n${note.key}`;
     const now = this.now();
     if (this.explaining.has(id) || (target.explainAt !== undefined && now - target.explainAt < CATCH_UP_EXPLAIN_REPEAT_MS)) {
       return refuse("Already asked a moment ago.");
     }
     if (!this.deps.explain) return refuse("Explain more cannot reach that session.");
-    const line = catchUpExplainText(target.text);
+    const line = catchUpExplainText(about);
     this.explaining.add(id);
     // Waited for before the line goes: Codex's prompt event comes with the submit itself.
     const sent = { line, at: now };
