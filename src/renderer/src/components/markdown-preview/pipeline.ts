@@ -1,11 +1,12 @@
 import type { Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import rehypeRaw from "rehype-raw";
-import rehypeSanitize, { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
-import { rehypeHighlightShared } from "../../lib/rehype-highlight-shared";
+import { defaultSchema, type Options as SanitizeSchema } from "rehype-sanitize";
 
 // The markdown pipeline, shared by the preview pane and the Share packager so
-// a shared page is rendered by exactly the code the user previewed.
+// a shared page is rendered by exactly the code the user previewed. Its
+// rehype half is in pipeline-rehype.ts, so the Catch-up panel takes the
+// remark plugins and the schema here without loading rehype-raw or the
+// highlighter.
 //
 // Sanitizer schema for the raw HTML that rehype-raw expands. The preview
 // renders fully untrusted markdown (model-generated plans, arbitrary repo
@@ -35,13 +36,3 @@ export const markdownSanitizeSchema: SanitizeSchema = {
 };
 
 export const markdownRemarkPlugins: NonNullable<Options["remarkPlugins"]> = [remarkGfm];
-
-type RehypePlugins = NonNullable<Options["rehypePlugins"]>;
-
-// `afterSanitize` runs between the sanitizer and the highlighter: the preview
-// adds its source-line marks there, which the sanitizer would strip.
-export function markdownRehypePipeline(afterSanitize: RehypePlugins = []): RehypePlugins {
-  return [rehypeRaw, [rehypeSanitize, markdownSanitizeSchema], ...afterSanitize, rehypeHighlightShared];
-}
-
-export const markdownRehypePlugins: RehypePlugins = markdownRehypePipeline();
