@@ -306,13 +306,14 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       for (const x of [at.x, closed.x + closed.width - 12]) {
         expect(await page.evaluate(([px, py]) => Boolean(document.elementFromPoint(px, py)?.closest('[data-testid="catch-up-note-actions"]')), [x, at.y])).toBe(false);
       }
-      // A second press there, as in a double click, takes nothing.
+      // A second press there lands on the open row, not on its buttons.
       await page.mouse.click(at.x, at.y);
       await page.waitForTimeout(300);
       await expect(count).toHaveText("1");
       await expect(ask).toHaveCount(1);
-      // With the ask open above, a double click on the Finished line moves it
-      // up as it opens; its Got it may come under the pointer, and takes nothing.
+      // With the ask open above, a double click on the Finished line, which
+      // moves up as it opens, leaves it listed (test-catch-up-panel.cjs
+      // checks the press that lands on its Got it).
       if ((await ask.getAttribute("aria-expanded")) === "false") await ask.click();
       await expect(ask).toHaveAttribute("aria-expanded", "true");
       await line.scrollIntoViewIfNeeded();

@@ -441,7 +441,7 @@ function notePress(event: MouseEvent): boolean {
   const press = rowPress;
   return (
     !press ||
-    performance.now() - press.at >= ROW_PRESS_MS ||
+    event.timeStamp - press.at >= ROW_PRESS_MS ||
     Math.abs(event.clientX - press.x) > ROW_PRESS_SLOP_PX ||
     Math.abs(event.clientY - press.y) > ROW_PRESS_SLOP_PX
   );
@@ -525,7 +525,7 @@ function RowItem({
         aria-expanded={isOpen}
         aria-controls={isOpen ? detailId : undefined}
         onClick={(event) => {
-          rowPress = event.detail > 0 ? { x: event.clientX, y: event.clientY, at: performance.now() } : null;
+          rowPress = event.detail > 0 ? { x: event.clientX, y: event.clientY, at: event.timeStamp } : null;
           onPress();
         }}
       >
