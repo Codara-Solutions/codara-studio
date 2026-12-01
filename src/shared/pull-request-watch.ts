@@ -76,6 +76,13 @@ export interface AgentCiFailurePlace {
 }
 
 /**
+ * Opens the CI failure line. The agent's session shows the line like a
+ * prompt the user typed; without it the user reads it later as a message
+ * they never wrote.
+ */
+export const AGENT_CI_FAILURE_MARKER = "[From Codara Studio, not typed by you] ";
+
+/**
  * The one line typed into an agent whose branch's checks failed. It names
  * the branch and folder: the agent that created several worktrees from one
  * pane has to know which checkout to fix.
@@ -88,5 +95,5 @@ export function agentCiFailureLine(number: number, failed: readonly string[], pl
   const branch = place.branch ? cleanBranchName(place.branch) : "";
   const folder = place.folder ? cleanLocalText(place.folder, 200) : "";
   const where = [branch && `branch ${branch}`, folder && `in ${folder}`].filter(Boolean).join(" ");
-  return `CI failed on PR #${number}${where ? ` (${where})` : ""}: ${what}. Fix it with the fix-ci skill, push, and watch the checks.`;
+  return `${AGENT_CI_FAILURE_MARKER}CI failed on PR #${number}${where ? ` (${where})` : ""}: ${what}. Fix it with the fix-ci skill, push, and watch the checks.`;
 }
