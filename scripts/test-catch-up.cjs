@@ -7,7 +7,8 @@
 // report that drops a question, a message with no headings, Got it, an
 // answer in the pane, a restart, and the setting off doing no work at all;
 // a report as one Finished row, the Markdown an open row shows
-// (src/shared/catch-up-body.ts), and a running agent's line.
+// (src/shared/catch-up-body.ts), a message that opens on a table, and a
+// running agent's line.
 // Every message here is invented. Temporary files only.
 
 const assert = require("node:assert/strict");
@@ -319,6 +320,42 @@ test("the body parser: blocks, lists, steps, labels, bold, code and links", ({ b
   assert.deepEqual(body.parseCatchUpBody("Just one paragraph, nothing else."), [
     { kind: "paragraph", parts: [{ kind: "text", text: "Just one paragraph, nothing else." }] },
   ]);
+});
+
+test("a message that opens on a table: no headline, summary line or quote starts with table syntax", ({ mod, summary, notes }) => {
+  const TABLE = ["| Topic | How far back | How I know |", "|---|---|---|", "| First kind | Since the start | Measured today |"];
+  const marks = /^\s*(?:\||>|#)|\|\s*:?-{2,}|^\s*:?-{3,}/;
+  const plain = (text) => assert.doesNotMatch(text, marks, text);
+  // A plain line after the table gives the headline; the table stays in the note, above it.
+  const after = mod.parseCatchUpReport([...TABLE, "", "The first kind goes back to the start. More on that later."].join("\n"));
+  assert.deepEqual(after.finished, ["The first kind goes back to the start."]);
+  assert.match(after.body, /^\| Topic \| How far back \| How I know \|\n\|---\|---\|---\|\n\| First kind \| Since the start \| Measured today \|\n\nMore on that later\.$/);
+  // A table is all there is: its first row's cells, joined.
+  const only = mod.parseCatchUpReport(TABLE.join("\n"));
+  assert.deepEqual(only.finished, ["Topic, How far back, How I know"]);
+  assert.equal(only.body, TABLE.join("\n"), "the table itself is the note");
+  // Quote and heading marks open no headline either.
+  assert.deepEqual(mod.parseCatchUpReport("> Note: the beds are watered.\n\nNothing else.").finished, ["Note: the beds are watered."]);
+  assert.deepEqual(mod.parseCatchUpReport("### The beds are watered\n\nNothing else.").finished, ["The beds are watered"]);
+  // In a report's block, the table's rows keep their lines for the open row, and its text reads as cells.
+  const report = mod.parseCatchUpReport(["**Changed**", ...TABLE, "", "**Need from you**", "1. Keep the first kind?"].join("\n"));
+  assert.deepEqual(report.finished, ["Topic, How far back, How I know; First kind, Since the start, Measured today"]);
+  assert.equal(report.md.finished[0], TABLE.join("\n"));
+  const asks = mod.parseCatchUpReport(["**Need from you**", "1. Which kind goes first?", "| Kind | Weeks |", "|---|---|", "| First | 3 |"].join("\n"));
+  plain(asks.needs[0]);
+  // The row's headline, the summary line and the Explain more quote, from each of them.
+  for (const message of [TABLE.join("\n"), [...TABLE, "", "The first kind goes back to the start."].join("\n"), ["**Changed**", ...TABLE].join("\n")]) {
+    const state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(message), MIN);
+    const [item] = state.finished;
+    plain(item.text);
+    plain(summary.catchUpFinishedSummary([state]).subjects[0].text);
+    plain(notes.catchUpExplainText({ kind: "report", text: item.text, at: MIN }).split(': "')[1]);
+  }
+  // A note stored before this change, its headline a table row, reads plain too.
+  const stored = { ...pane(mod), finished: [{ key: "old", text: "| Topic | How far back | |---|---| | First kind | Since the start |", at: MIN }] };
+  assert.equal(summary.catchUpFinishedSummary([stored]).subjects[0].text, "Topic, How far back, First kind, Since the start");
+  assert.equal(notes.catchUpExplainText({ kind: "report", text: "| Topic | How far back |", at: MIN }).split(': "')[1], 'Topic, How far back"');
+  assert.equal(mod.catchUpPlainText("> ## Quoted heading"), "Quoted heading");
 });
 
 test("a running agent's line is its own words, never the user's prompt", ({ mod }) => {
@@ -880,10 +917,12 @@ async function build(entry, outfile) {
     const mod = await build(path.join(ROOT, "src", "shared", "catch-up.ts"), path.join(out, "shared.cjs"));
     const store = await build(path.join(ROOT, "src", "main", "catch-up.ts"), path.join(out, "store.cjs"));
     const body = await build(path.join(ROOT, "src", "shared", "catch-up-body.ts"), path.join(out, "body.cjs"));
+    const summary = await build(path.join(ROOT, "src", "shared", "catch-up-summary.ts"), path.join(out, "summary.cjs"));
+    const notes = await build(path.join(ROOT, "src", "shared", "catch-up-notes.ts"), path.join(out, "notes.cjs"));
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, store, body, temp });
+        await fn({ mod, store, body, summary, notes, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

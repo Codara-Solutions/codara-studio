@@ -5,7 +5,7 @@
 // only, when the agent asks for it: nothing is pushed. Pure, so
 // scripts/test-catch-up-explain.cjs runs it without the app.
 
-import { catchUpListedQuestions, type CatchUpPane } from "./catch-up";
+import { catchUpListedQuestions, catchUpPlainText, type CatchUpPane } from "./catch-up";
 
 export const CATCH_UP_EXPLAIN_PREFIX = "Explain more, simply, ";
 /** The whole line typed into the agent's pane, prefix included, in characters. */
@@ -27,7 +27,8 @@ const BREAKS = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 const UNSEEN = /[\p{Cc}\p{Cf}]|\p{Default_Ignorable_Code_Point}/gu;
 
 function plain(text: string): string {
-  return text.replace(BREAKS, " ").replace(UNSEEN, "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+  // A table row, a quote mark or heading marks never open the line typed.
+  return catchUpPlainText(text).replace(BREAKS, " ").replace(UNSEEN, "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
 }
 
 function cut(text: string, max: number): string {
