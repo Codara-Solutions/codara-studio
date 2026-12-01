@@ -693,12 +693,20 @@ async function main() {
   mod.noteTerminalUserInput("h2", "claude is it warm\r");
   mod.noteTerminalHookEvent("h2", "SessionStart", { session_id: "44444444", source: "startup" });
   mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "44444444", prompt: "is it warm?" });
+  // An Esc that stopped nothing (a picker closed mid-turn) costs no answer:
+  // the prompted turn's Stop does not carry it; a background task's turn does.
   mod.noteTerminalUserInput("h2", "\x1b");
   mod.noteTerminalHookEvent("h2", "Stop", { session_id: "44444444", last_assistant_message: "Warm." });
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "44444444", prompt: "<task-notification>\n<status>completed</status>\n</task-notification>" });
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "44444444", last_assistant_message: "The sensor upload finished." });
   stopH2Start();
+  const h2Reports = h2Start.filter((event) => event.kind === "report");
   check(
-    "catch-up feed: a brief after the shell's Enter is not typed; the Stop carries the Esc",
-    h2Start.find((event) => event.kind === "prompt")?.typed === false && h2Start.find((event) => event.kind === "report")?.interruptAt > 0,
+    "catch-up feed: a brief after the shell's Enter is not typed; only an unprompted turn's Stop carries the Esc",
+    h2Start.find((event) => event.kind === "prompt")?.typed === false &&
+      h2Reports.length === 2 &&
+      h2Reports[0].interruptAt === undefined &&
+      h2Reports[1].interruptAt > 0,
   );
   await sleep(1100);
 

@@ -17,8 +17,10 @@
 //   row, and the next final message answers both.
 // - Esc or Ctrl+C in the pane after the question's last prompt and before an
 //   answer: Claude Code reports nothing for a stopped turn, so the row says it
-//   was stopped when the next prompt or turn end comes, and that prompt
-//   starts afresh (that turn's message is an ordinary report).
+//   was stopped when the next prompt comes (that prompt starts afresh) or a
+//   turn no prompt started ends (its message is an ordinary report).
+// - A prompt of a later session in the pane (after /clear, a restart, a
+//   crash) closes a question an earlier one left waiting, as ended.
 // - The final message is the answer, without what it asks back (Needs you
 //   lists that). A message that only asks back leaves no answer: the row
 //   goes, and the ask under Needs you is the reply. A turn that answered a
@@ -107,14 +109,21 @@ function sentencesOf(flat: string): string[] {
 
 /** The row's headline: the prompt's first sentence with a question mark, one plain line, its code and addresses kept as words. */
 export function catchUpAskedHeadline(prompt: string): string {
-  const flat = catchUpPlainText(ownText(prompt).replace(/```[\s\S]*?(?:```|$)/g, " ").replace(/`([^`\n]*)`/g, "$1"))
+  // Inline code is held aside as a token while sentences are found, so a "?"
+  // or ". " inside it neither ends a sentence nor makes one a question.
+  const codes: string[] = [];
+  const masked = ownText(prompt)
+    .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/`([^`\n]*)`/g, (_, code: string) => `${codes.push(code) - 1}`);
+  const flat = catchUpPlainText(masked)
     .replace(/\*\*|__/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
   const sentences = sentencesOf(flat);
   const question = sentences.find((sentence) => QUESTION_MARK_RE.test(prose(sentence))) ?? sentences[0] ?? flat;
-  return cutAtWord(question.trim() || flat, HEADLINE_MAX_CHARS);
+  const words = (question.trim() || flat).replace(/(\d+)/g, (_, index: string) => codes[Number(index)] ?? "");
+  return cutAtWord(words, HEADLINE_MAX_CHARS);
 }
 
 function withAsked(pane: CatchUpPane, asked: CatchUpAsked[]): CatchUpPane {
@@ -151,6 +160,11 @@ export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): C
   let waiting = asked.find((entry) => entry.state === "waiting") ?? null;
   if (waiting && event.interruptAt !== undefined && event.interruptAt >= waiting.lastAt) {
     asked = swap(asked, waiting, { ...waiting, state: "stopped", doneAt: event.at });
+    waiting = null;
+  }
+  // A question an earlier session left waiting (it died with no end) is not this one's to join.
+  if (waiting && event.sessionId && waiting.sessionId && waiting.sessionId !== event.sessionId) {
+    asked = swap(asked, waiting, { ...waiting, state: "ended", doneAt: event.at });
     waiting = null;
   }
   const text = event.typed ? ownText(event.prompt) : "";

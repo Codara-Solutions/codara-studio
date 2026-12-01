@@ -284,6 +284,8 @@ interface PaneWatcher {
   // takes it: from the keyboard, or injected (a session message, a line
   // Studio typed). A prompt with none was given on the command line.
   lastSubmitSource: "typed" | "injected" | null;
+  // The running turn came from a task notification or a mailbox wake, not a prompt (the Catch-up feed).
+  unpromptedTurn: boolean;
   lastHookEventAt: number;
   // Claude tool calls announced by PreToolUse and not yet answered by
   // PostToolUse. A permission dialog can only be on screen while one is
@@ -474,6 +476,7 @@ export function syncTerminalNotifyPanes(input: {
       dialogWindowUntil: 0,
       lastInterruptKeyAt: 0,
       lastSubmitSource: null,
+      unpromptedTurn: false,
       lastHookEventAt: 0,
       pendingToolCalls: 0,
       lastToolDetail: null,
@@ -1422,6 +1425,7 @@ export function noteTerminalHookEvent(
       noteActivity(w, { tool: null, step: null });
       recoverFromFailure(w, now, "prompt submitted");
       if (/^\s*<task-notification>/.test(prompt)) {
+        w.unpromptedTurn = true;
         // A background task reporting back. Claude works on it, but nobody
         // submitted anything. Studio's own message from the pane's mailbox
         // (pane-mailbox.ts) starts a turn, as the line it typed before did.
@@ -1431,6 +1435,7 @@ export function noteTerminalHookEvent(
         return;
       }
       w.hookFollowUp = false;
+      w.unpromptedTurn = false;
       const typed = w.lastSubmitSource === "typed";
       w.lastSubmitSource = null;
       emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
@@ -1583,13 +1588,21 @@ function handleClaudeStop(
   if (said) w.finalMessage = payload.last_assistant_message as string;
   // A turn that ended with no words of its own (an error, a Claude Code that
   // sends none) is reported with none: a question asked in it gets no answer.
+  const followUp = w.hookFollowUp;
+  const unprompted = w.unpromptedTurn;
+  w.unpromptedTurn = false;
+  // Claude Code sends no Stop for a turn the user stopped, so a Stop is never
+  // the stopped turn's own. Only a turn no prompt started (a background task
+  // reporting back, a mailbox wake) says when Esc was last pressed: a
+  // question that Esc stopped before it is not answered by that turn.
+  // Mid-turn keys that stop nothing (Esc closing a picker, Ctrl+C clearing a
+  // draft) then never cost a real answer.
   emitAgentReport(w, {
     kind: "report",
     sessionId: stringField(payload, "session_id"),
     message: said && hookName === "Stop" ? w.finalMessage : null,
-    ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}),
+    ...(unprompted && w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}),
   });
-  const followUp = w.hookFollowUp;
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
   w.screenIdleSince = null;

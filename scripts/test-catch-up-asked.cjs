@@ -223,6 +223,44 @@ test("the headline keeps paths, versions, code and addresses as words", ({ asked
   assert.equal(asked.catchUpAskedHeadline("Why does `npm test` fail?"), "Why does npm test fail?");
   assert.equal(asked.catchUpAskedHeadline("Why does https://beds.test/a fail?"), "Why does https://beds.test/a fail?");
   assert.equal(asked.catchUpAskedHeadline("Open https://beds.test/plan?week=3. Is week 3 right?"), "Is week 3 right?");
+  assert.equal(asked.catchUpAskedHeadline("Check `what?` here. Why is it slow?"), "Why is it slow?");
+  assert.equal(asked.catchUpAskedHeadline("Is `a ? b : c. d` the rule here?"), "Is a ? b : c. d the rule here?");
+});
+
+test("a session that died with a question waiting: the next session's typed question closes it", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("Why is it warm?");
+  // Claude Code died with no end; a new session starts on a brief and reports.
+  fx.emit({ kind: "prompt", prompt: "Water the beds.", sessionId: "s-2", typed: false });
+  fx.emit({ kind: "report", message: "Watered.", sessionId: "s-2" });
+  fx.ask("Did the vents close?", { sessionId: "s-2" });
+  fx.emit({ kind: "report", message: "Yes, at six.", sessionId: "s-2" });
+  assert.deepEqual(fx.pane().asked.map((entry) => [entry.state, entry.headline]), [["ended", "Why is it warm?"], ["answered", "Did the vents close?"]]);
+  // A nested run's report in the pane ends nothing while a question waits.
+  fx.ask("Is the gate shut?", { sessionId: "s-2" });
+  fx.emit({ kind: "report", message: "one-shot output", sessionId: "s-nested" });
+  fx.emit({ kind: "report", message: "It is shut.", sessionId: "s-2" });
+  assert.equal(fx.pane().asked.at(-1).state, "answered");
+});
+
+test("a Got it of only his own questions leaves every agent's Got it time and record alone", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.emit({ kind: "report", message: "Shall I order more mulch?" });
+  const [ask] = fx.pane().questions;
+  fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [ask.key], finished: [] }]);
+  const firstGotIt = fx.pane().gotItAt;
+  const recordFile = path.join(temp, "workspace-data", "ws-1", "catch-up", "s-1.json");
+  const record = fs.readFileSync(recordFile, "utf8");
+  fx.now.at += MIN;
+  fx.ask("How much mulch is left?");
+  fx.emit({ kind: "report", message: "Two bags." });
+  const row = fx.pane().asked[0];
+  // The panel lists the seen ask again with the answered row.
+  fx.now.at += MIN;
+  fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [ask.key], finished: [], asked: [row.key] }]);
+  assert.deepEqual(fx.pane().asked, []);
+  assert.equal(fx.pane().gotItAt, firstGotIt);
+  assert.equal(fs.readFileSync(recordFile, "utf8"), record);
 });
 
 test("after /clear or a restart in the same pane, the new session's first question has its row", ({ store: mod, temp }) => {

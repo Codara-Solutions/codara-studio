@@ -767,6 +767,13 @@ export function applyCatchUpEnded(pane: CatchUpPane): CatchUpPane {
  * shown stay as seen. Anything that arrived after the screen was drawn is
  * left as it was.
  */
+/** Whether a Got it marks one of the agent's notes: an ask not seen yet, or a report it takes. */
+export function catchUpGotItTakesNotes(pane: CatchUpPane, seen: CatchUpSeen): boolean {
+  const questions = new Set(seen.questions);
+  const finished = new Set(seen.finished);
+  return pane.questions.some((question) => question.seenAt === null && questions.has(question.key)) || pane.finished.some((item) => finished.has(item.key));
+}
+
 export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: number): CatchUpPane {
   const questions = new Set(seen.questions);
   const finished = new Set(seen.finished);

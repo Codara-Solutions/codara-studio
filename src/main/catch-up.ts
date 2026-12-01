@@ -18,6 +18,7 @@ import {
   applyCatchUpPrompt,
   applyCatchUpReport,
   catchUpGotItRecord,
+  catchUpGotItTakesNotes,
   catchUpPlainPane,
   catchUpRecordName,
   emptyCatchUpPane,
@@ -36,6 +37,11 @@ export const CATCH_UP_FILE = "catch-up.json";
 const FILE_VERSION = 1;
 const MAX_PANES = 200;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
+
+/** When the pane last had a report, or a question the user typed: it is as recent as either. */
+function lastActive(pane: CatchUpPane): number {
+  return Math.max(pane.updatedAt, catchUpAskedAt(pane));
+}
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SAVE_MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SEEN_KEYS = 200;
@@ -221,13 +227,18 @@ export class CatchUpStore {
     this.load();
     const at = this.now();
     let touched = false;
+    // A Got it that took only the user's own questions tells no agent
+    // anything: no Got it time, no record, in any pane it listed.
+    const notes = seen.some((entry) => {
+      const pane = this.panes.get(entry.paneId);
+      return pane !== undefined && pane.workspaceId === workspaceId && catchUpGotItTakesNotes(pane, entry);
+    });
     for (const entry of seen) {
       const pane = this.panes.get(entry.paneId);
       if (!pane || pane.workspaceId !== workspaceId) continue;
-      const next = applyCatchUpGotIt(pane, entry, at);
+      const next = applyCatchUpGotIt(pane, notes ? entry : { ...entry, questions: [], finished: [] }, at);
       this.panes.set(pane.paneId, next);
-      // A Got it that took only the user's own questions tells the agent nothing.
-      if (entry.questions.length || entry.finished.length) this.record(pane, next, at);
+      if (notes) this.record(pane, next, at);
       touched = true;
     }
     if (touched) {
@@ -391,7 +402,7 @@ export class CatchUpStore {
       // over the pane (after /clear or a restart), as its first report would.
       if (event.typed !== true) return before;
       this.dropRecord(before);
-      base = { ...applyCatchUpAskEnded(before, event.at), sessionId: event.sessionId, questions: [], answered: false, sessionSince: event.at };
+      base = { ...before, sessionId: event.sessionId, questions: [], answered: false, sessionSince: event.at };
       adopted = true;
       this.lastReport.delete(event.paneId);
     }
@@ -500,11 +511,11 @@ export class CatchUpStore {
     };
     for (const pane of [...this.panes.values()]) {
       // A question the user asked lately keeps the pane, however old its last report.
-      if (now - Math.max(pane.updatedAt, catchUpAskedAt(pane)) > MAX_AGE_MS) drop(pane);
+      if (now - lastActive(pane) > MAX_AGE_MS) drop(pane);
       else this.panes.set(pane.paneId, applyCatchUpAskedExpiry(pane, now));
     }
     if (this.panes.size <= MAX_PANES) return;
-    const oldest = [...this.panes.values()].sort((a, b) => a.updatedAt - b.updatedAt);
+    const oldest = [...this.panes.values()].sort((a, b) => lastActive(a) - lastActive(b));
     for (const pane of oldest.slice(0, this.panes.size - MAX_PANES)) drop(pane);
   }
 
@@ -617,7 +628,7 @@ export class CatchUpStore {
     let total = 64;
     for (const pane of this.panes.values()) total += size(pane);
     if (total <= SAVE_MAX_BYTES) return;
-    const oldest = [...this.panes.values()].sort((a, b) => a.updatedAt - b.updatedAt);
+    const oldest = [...this.panes.values()].sort((a, b) => lastActive(a) - lastActive(b));
     for (const pane of oldest) {
       if (total <= SAVE_MAX_BYTES) break;
       const plain = catchUpPlainPane(pane);
@@ -625,7 +636,7 @@ export class CatchUpStore {
       this.panes.set(pane.paneId, plain);
     }
     const touched = new Set<string>();
-    const byAsks = [...this.panes.values()].sort((a, b) => Number(a.questions.length > 0) - Number(b.questions.length > 0) || a.updatedAt - b.updatedAt);
+    const byAsks = [...this.panes.values()].sort((a, b) => Number(a.questions.length > 0) - Number(b.questions.length > 0) || lastActive(a) - lastActive(b));
     for (const pane of byAsks) {
       if (total <= SAVE_MAX_BYTES) break;
       total -= size(pane);
