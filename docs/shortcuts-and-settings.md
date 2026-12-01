@@ -997,10 +997,15 @@ is one header line. For the agents of the workspace in view it lists:
   line to read its newest report in full, with the older ones under
   **Earlier**, each of which opens the same way.
 - **Running**: one quiet line for each thing a report says still runs, and,
-  while an agent is mid-turn, one line with its own status note (else its own
-  newest message, else its tab's title, never your prompt) and how long it has
-  worked. A prompt it raises mid-turn shows under Needs you. These live lines
-  change at most once a minute per agent.
+  while an agent is mid-turn, one line with what it is doing and how long it
+  has worked. For Claude Code that is the step its newest tool call says, in
+  words ("Run the unit tests", "Reading cart.ts", "Agent: Review the
+  summary"; a command's own description, never the command), with its status
+  note quieter under it. Without a step it is the agent's note, else (a Cora
+  chat) its own newest message, else "Working"; never your prompt and never
+  the tab's title. A prompt it raises mid-turn shows under Needs you. These
+  live lines change at most once a minute per agent; a line goes at once when
+  its turn ends.
 
 The header counts the open asks. Click a row (or press Enter or Space on it)
 to open it in place: the whole text with its lists, code and links, the

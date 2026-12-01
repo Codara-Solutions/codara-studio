@@ -147,6 +147,12 @@ function perAgentState(mod) {
     activity: [activity("s1", "working", { tabId: "t", tabTitle: "api" }), activity("s2", "working", { tabId: "t", tabTitle: "api" })],
   })["ws-a"];
   assert.deepEqual(split.map((line) => line.name), ["Claude Code", "Claude Code"], "a tab title two agents share names neither");
+  const stepped = lines(mod, { activity: [activity("s1", "working", { step: "Run the api tests" }), activity("s2", "working")] })["ws-a"];
+  assert.deepEqual(
+    stepped.map((line) => line.step),
+    ["Run the api tests", undefined],
+    "a working agent's line carries its step, for the Catch-up panel",
+  );
 
   // A Cora chat is an agent too.
   const withRun = lines(mod, {
