@@ -72,11 +72,26 @@ export function useCatchUpLinks() {
  * delimiter rows or block marks, so a row never opens empty or on raw syntax.
  */
 function PlainBody({ markdown }: { markdown: string }) {
-  const lines = markdown
-    .split(/\r?\n/)
-    .filter((line) => !/^\s*(?:```|~~~)/.test(line))
-    .map((line) => catchUpPlainText(line).replace(/\*\*|__|`/g, ""))
-    .filter(Boolean);
+  // Each paragraph as one plain line (a table's rows read as cells), a code
+  // block's lines as written (a "# comment" is no heading), its fences dropped.
+  const lines: string[] = [];
+  let code = false;
+  let paragraph: string[] = [];
+  const end = () => {
+    const text = catchUpPlainText(paragraph.join("\n")).replace(/\*\*|__|`/g, "");
+    if (text) lines.push(text);
+    paragraph = [];
+  };
+  for (const line of markdown.split(/\r?\n/)) {
+    if (/^\s*(?:```|~~~)/.test(line)) {
+      end();
+      code = !code;
+    } else if (code) {
+      if (line.trim()) lines.push(line);
+    } else if (line.trim()) paragraph.push(line);
+    else end();
+  }
+  end();
   return (
     <div className="catch-up__body-text catch-up__plain" data-testid="catch-up-plain">
       {lines.map((line, index) => (
