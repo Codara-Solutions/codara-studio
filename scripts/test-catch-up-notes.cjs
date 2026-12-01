@@ -126,7 +126,7 @@ test("a note's own Got it takes that note off and leaves the rest", ({ mod, rows
   const report = entry.finished[0];
   const after = mod.applyCatchUpNoteGotIt(entry, [report.key], 4 * MIN);
   assert.equal(after.finished.length, 0);
-  assert.deepEqual(after.acks, [{ key: report.key, text: report.text, gotItAt: 4 * MIN }]);
+  assert.deepEqual(after.acks, [{ key: report.key, text: report.text, gotItAt: 4 * MIN, at: report.at }]);
   assert.equal(mod.applyCatchUpNoteGotIt(after, [report.key, "no-such-note"], 5 * MIN), after, "a note already gone changes nothing");
   // The panel's own Got it keeps the reports it takes too, bounded.
   let many = { ...after, finished: Array.from({ length: 30 }, (_, n) => ({ key: `r${n}@${n}`, text: `Report ${n}`, at: n })) };
@@ -179,19 +179,21 @@ test("the store keeps a note's Got it across a restart and writes nothing for th
   again.store.setEnabled(true);
   const [restored] = again.store.list("ws-1");
   assert.equal(restored.questions.find((question) => question.key === ask.key).gotItAt, 10 * MIN);
-  assert.deepEqual(restored.acks, [{ key: report.key, text: report.text, gotItAt: 10 * MIN }]);
+  assert.deepEqual(restored.acks, [{ key: report.key, text: report.text, gotItAt: 10 * MIN, at: report.at }]);
   assert.deepEqual(store.parseCatchUpNoteRefs([{ paneId: "p", key: "k" }, { paneId: 1, key: "k" }, "x", { paneId: "p" }]), [{ paneId: "p", key: "k" }]);
   assert.deepEqual(store.parseCatchUpNoteRefs("x"), []);
 });
 
-test("a pane whose acknowledgements are not a list is dropped when the file is read", ({ store, temp }) => {
+test("a pane whose acknowledgements are not a list keeps its asks; only the acknowledgements go", ({ store, temp }) => {
   const fx = storeFixture(store, temp);
   fs.mkdirSync(path.dirname(fx.file), { recursive: true });
   const bad = pane("a");
   bad.acks = "not a list";
   fs.writeFileSync(fx.file, JSON.stringify({ version: 1, panes: [bad, pane("b")] }));
   fx.store.setEnabled(true);
-  assert.deepEqual(fx.store.list("ws-1").map((entry) => entry.paneId), ["pane-b"], "the malformed pane is dropped");
+  const listed = fx.store.list("ws-1");
+  assert.deepEqual(listed.map((entry) => entry.paneId), ["pane-a", "pane-b"], "the pane stays");
+  assert.equal(listed[0].acks, undefined);
 });
 
 async function build(dir, entry, name) {

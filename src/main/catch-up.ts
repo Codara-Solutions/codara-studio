@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   applyCatchUpEnded,
+  applyCatchUpExplain,
   applyCatchUpGotIt,
   applyCatchUpNoteGotIt,
   applyCatchUpPrompt,
@@ -21,10 +22,12 @@ import {
   catchUpRecordName,
   emptyCatchUpPane,
   parseCatchUpReport,
+  type CatchUpAck,
   type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
+import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpRead } from "@shared/catch-up-notes";
 import type { TerminalAgentReport } from "./terminal-agent-notify";
 
 export const CATCH_UP_FILE = "catch-up.json";
@@ -35,6 +38,13 @@ const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SAVE_MAX_BYTES = 3 * 1024 * 1024;
 const MAX_SEEN_KEYS = 200;
 const REPEAT_MS = 10_000;
+/** How long the prompt event of a line Explain more typed is waited for (a queued line is submitted when the turn ends). */
+const EXPLAIN_PROMPT_MS = 30 * 60_000;
+/** A prompt event with no text (Codex) is taken as that line only this soon after it. */
+const EXPLAIN_BARE_PROMPT_MS = 2 * 60_000;
+
+/** What Explain more did: sent, or why not. */
+export type CatchUpExplainResult = { sent: true; panes: CatchUpPane[] } | { sent: false; reason: string; panes: CatchUpPane[] };
 
 export interface CatchUpStoreDeps {
   file: string;
@@ -46,6 +56,12 @@ export interface CatchUpStoreDeps {
   recordDir?: (workspaceId: string) => string;
   /** Every workspace's Got it record folder on disk, to sweep records no pane owns. */
   recordDirs?: () => string[];
+  /**
+   * Types `line` into the pane's agent as a message the user typed, queued
+   * behind a running turn and never interrupting it; resolves null once
+   * sent, else why it was not.
+   */
+  explain?: (paneId: string, line: string) => Promise<string | null>;
   now?: () => number;
   log?: (line: string) => void;
 }
@@ -77,9 +93,48 @@ function validPane(value: unknown): value is CatchUpPane {
     Array.isArray(pane.questions) &&
     Array.isArray(pane.finished) &&
     Array.isArray(pane.running) &&
-    typeof pane.updatedAt === "number" &&
-    (pane.acks === undefined || Array.isArray(pane.acks))
+    typeof pane.updatedAt === "number"
   );
+}
+
+const optionalTime = (value: unknown): value is number | undefined => value === undefined || (typeof value === "number" && Number.isFinite(value));
+
+function validAck(value: unknown): value is CatchUpAck {
+  if (!value || typeof value !== "object") return false;
+  const ack = value as Partial<CatchUpAck>;
+  return typeof ack.key === "string" && typeof ack.text === "string" && typeof ack.gotItAt === "number" && optionalTime(ack.explainAt) && optionalTime(ack.at);
+}
+
+/**
+ * A pane from the file with what the per-note state added made safe: a
+ * malformed ack goes, and a time that is no number is dropped, so the panel
+ * and the read tool never compare against text.
+ */
+function cleanPane(pane: CatchUpPane): CatchUpPane {
+  const time = <T extends object>(entry: T, ...fields: string[]): T => {
+    const values = entry as unknown as Record<string, unknown>;
+    const bad = fields.filter((field) => !optionalTime(values[field]));
+    if (!bad.length) return entry;
+    const copy = { ...values };
+    for (const field of bad) delete copy[field];
+    return copy as unknown as T;
+  };
+  const clean = time({ ...pane, acks: Array.isArray(pane.acks) ? pane.acks.filter(validAck) : undefined }, "sessionSince");
+  if (clean.acks === undefined) delete clean.acks;
+  // A pane saved before panes kept when their session began: its earlier
+  // reports may be a cleared session's, so the read tool starts at the newest.
+  if (clean.sessionSince === undefined) clean.sessionSince = newestNoteAt(clean);
+  return {
+    ...clean,
+    questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
+    finished: clean.finished.map((item) => time(item, "explainAt")),
+  };
+}
+
+/** When the pane's newest report or ask came, or when it was last changed. */
+function newestNoteAt(pane: CatchUpPane): number {
+  const times = [...pane.finished.map((item) => item.at), ...pane.questions.map((question) => question.lastAt)].filter((at) => typeof at === "number");
+  return times.length ? Math.max(...times) : pane.updatedAt;
 }
 
 function stringList(value: unknown): string[] {
@@ -119,6 +174,10 @@ export class CatchUpStore {
   /** Each pane's last report, to drop a Stop the agent sent twice. */
   private lastReport = new Map<string, { message: string; at: number }>();
   private swept = false;
+  /** The lines Explain more typed per pane, until the agent's prompt event for each arrives. */
+  private explained = new Map<string, Array<{ line: string; at: number }>>();
+  /** Notes whose Explain more is on its way, so a second press does not send it again. */
+  private explaining = new Set<string>();
 
   constructor(private readonly deps: CatchUpStoreDeps) {}
 
@@ -214,8 +273,98 @@ export class CatchUpStore {
     if (this.enabled) this.deps.changed(pane.workspaceId);
   }
 
+  /**
+   * Explain more on one note: one line to its agent through `deps.explain`,
+   * then the note keeps when. A second press within a minute sends nothing.
+   */
+  async explainMore(workspaceId: string, note: CatchUpNoteRef): Promise<CatchUpExplainResult> {
+    const refuse = (reason: string): CatchUpExplainResult => ({ sent: false, reason, panes: this.list(workspaceId) });
+    if (!this.enabled) return { sent: false, reason: "The Catch-up panel is off.", panes: [] };
+    this.load();
+    const pane = this.panes.get(note.paneId);
+    if (!pane || pane.workspaceId !== workspaceId) return refuse("That note is gone.");
+    const target = pane.questions.find((question) => question.key === note.key && question.gotItAt === undefined) ?? pane.finished.find((item) => item.key === note.key);
+    if (!target) return refuse("That note is gone.");
+    const id = `${note.paneId}\n${note.key}`;
+    const now = this.now();
+    if (this.explaining.has(id) || (target.explainAt !== undefined && now - target.explainAt < CATCH_UP_EXPLAIN_REPEAT_MS)) {
+      return refuse("Already asked a moment ago.");
+    }
+    if (!this.deps.explain) return refuse("Explain more cannot reach that session.");
+    const line = catchUpExplainText(target.text);
+    this.explaining.add(id);
+    // Waited for before the line goes: Codex's prompt event comes with the submit itself.
+    const sent = { line, at: now };
+    this.explained.set(note.paneId, [...(this.explained.get(note.paneId) ?? []).filter((entry) => now - entry.at < EXPLAIN_PROMPT_MS), sent]);
+    let reason: string | null;
+    try {
+      reason = await this.deps.explain(note.paneId, line);
+    } catch (err) {
+      reason = err instanceof Error ? err.message : String(err);
+    } finally {
+      this.explaining.delete(id);
+    }
+    if (reason) {
+      const left = (this.explained.get(note.paneId) ?? []).filter((entry) => entry !== sent);
+      if (left.length) this.explained.set(note.paneId, left);
+      else this.explained.delete(note.paneId);
+      return refuse(reason);
+    }
+    const at = this.now();
+    const current = this.panes.get(note.paneId);
+    if (current) {
+      this.panes.set(note.paneId, applyCatchUpExplain(current, note.key, at));
+      this.save();
+      this.deps.changed(workspaceId);
+    }
+    return { sent: true, panes: this.list(workspaceId) };
+  }
+
+  /**
+   * codara_catch_up_read for the agent in `paneId`: its own notes only, and
+   * none when they came from another session in that pane.
+   */
+  readNotes(paneId: string, sessionId: string | null = null): CatchUpRead {
+    if (!this.enabled) return { openAsks: [], notes: [] };
+    this.load();
+    const pane = this.panes.get(paneId);
+    if (!pane || (sessionId && pane.sessionId && pane.sessionId !== sessionId)) return { openAsks: [], notes: [] };
+    return catchUpReadView([pane], paneId);
+  }
+
+  /**
+   * Whether this prompt event is a line Explain more typed: asking for more
+   * answers nothing, so the asks stay. Each line is matched once. Lines
+   * queued behind one turn may come as one prompt, a line each: it is ours
+   * only when every line of it is.
+   */
+  private ownPrompt(event: TerminalAgentReport): boolean {
+    const sent = this.explained.get(event.paneId);
+    if (!sent?.length) return false;
+    const live = sent.filter((entry) => event.at - entry.at < EXPLAIN_PROMPT_MS);
+    const text = event.prompt?.trim();
+    const lines = text ? text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
+    const left = [...live];
+    const ours = text
+      ? lines.every((line) => {
+          const index = left.findIndex((entry) => entry.line === line);
+          if (index >= 0) left.splice(index, 1);
+          return index >= 0;
+        })
+      : (() => {
+          const index = left.findIndex((entry) => event.at - entry.at < EXPLAIN_BARE_PROMPT_MS);
+          if (index >= 0) left.splice(index, 1);
+          return index >= 0;
+        })();
+    const keep = ours ? left : live;
+    if (keep.length) this.explained.set(event.paneId, keep);
+    else this.explained.delete(event.paneId);
+    return ours;
+  }
+
   private onReport(event: TerminalAgentReport): void {
     const before = this.panes.get(event.paneId);
+    if (event.kind === "prompt" && this.ownPrompt(event)) return;
     if (event.kind === "prompt" || event.kind === "ended") {
       this.lastReport.delete(event.paneId);
       // A message the user sent answers what was asked before it, and an
@@ -224,11 +373,15 @@ export class CatchUpStore {
       // A nested session in the same pane (a `claude -p` run) neither answers
       // nor ends what its agent asked.
       if (event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
-      const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
+      let next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
+      const shown = next !== before;
+      // What comes after an end is another session's, for the read tool;
+      // an end with nothing reported since the last one changes nothing.
+      if (event.kind === "ended" && (before.sessionSince === undefined || newestNoteAt(before) >= before.sessionSince)) next = { ...next, sessionSince: event.at };
       if (next === before) return;
       this.panes.set(event.paneId, next);
       this.save();
-      this.deps.changed(event.workspaceId);
+      if (shown) this.deps.changed(event.workspaceId);
       return;
     }
     if (typeof event.message !== "string" || !event.message.trim()) return;
@@ -245,9 +398,9 @@ export class CatchUpStore {
     if (before && (newSession || before.workspaceId !== event.workspaceId)) this.dropRecord(before);
     const base = before
       ? newSession
-        ? { ...before, questions: [], answered: false }
+        ? { ...before, questions: [], answered: false, sessionSince: event.at }
         : before
-      : emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
+      : { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionSince: event.at };
     const next = applyCatchUpReport(
       { ...base, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
       parseCatchUpReport(event.message),
@@ -365,7 +518,7 @@ export class CatchUpStore {
         if (parsed && parsed.version === FILE_VERSION && Array.isArray(parsed.panes)) {
           // A pane already held (a report that came while the file could not
           // be read) is newer than the file's copy and stays.
-          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, pane);
+          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, cleanPane(pane));
           this.loaded = true;
           return;
         }

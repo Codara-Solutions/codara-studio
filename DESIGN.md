@@ -1570,8 +1570,8 @@ was rejected too: the panel follows the workspace in view.
 - A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
   at a time, not saved: the text in full with its lists, bold, code and links
   (through the terminal's link menu and routing), the Verified lines under a
-  label, where it came from, and the note's own Got it. Nothing answers for
-  the user.
+  label, where it came from, and the note's own Got it and Explain more.
+  Nothing answers for the user.
 - It lists the notes of the session in the focused pane, its name on one
   quiet line at the top (owner, 1 Dec 2026: the notes of every session at
   once read as noise). The count is the open asks of what is listed. When
@@ -1581,12 +1581,23 @@ was rejected too: the panel follows the workspace in view.
   pane (a shell, a file, a diff), every session is listed, each row named,
   and opening a row also goes to its pane. No row has a Go to session button.
 - Every ask and every Finished line (a subject's line, and each report under
-  Earlier) has its own Got it: in the open row, else over the row's right end
-  while it is hovered or holds focus, so Tab from the row reaches it. It
+  Earlier) has its own Got it and Explain more: in the open row, else over
+  the row's right end while it is hovered or holds focus, so Tab from the row
+  reaches them. It
   takes that note alone (a subject's line takes its reports): a report goes,
   an ask stays out of the list while it is the same ask. It tells the agent
   nothing; the panel's state keeps which note and when. Focus goes to the row
   now in its place. The Got it at the foot is every listed note.
+- Explain more types one line into the session, "Explain more, simply: " and
+  the note's first sentence (one line, at most 240 characters, no control,
+  bidi or invisible characters), through the path a session message takes:
+  queued behind a running turn like a typed message, never an interrupt. Not
+  into a question the agent shows on screen, a sleeping pane or a draft Codex
+  would send with it; the row then says why. A second press within a minute
+  sends nothing. The row says "asked to explain" until that session's next
+  report, and the line's own prompt answers none of its asks.
+- An agent reads its own notes when it wants, never pushed:
+  `codara_catch_up_read` (docs/mcp-tools.md).
 - No tooltip carries a row's content: what a row says is on the row or in it
   once open.
 - Got it at the foot marks what is listed as read: Finished items go, questions stay,

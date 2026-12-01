@@ -5,7 +5,7 @@
 // does not parse it again).
 
 import type { CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
-import { catchUpListedQuestions, unseenQuestionCount } from "@shared/catch-up";
+import { catchUpExplainPending, catchUpListedQuestions, unseenQuestionCount } from "@shared/catch-up";
 import { catchUpListMarkdown, parseCatchUpBody, parseCatchUpInline, type CatchUpBlock, type CatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
@@ -25,6 +25,8 @@ export interface CatchUpRow {
   where: string;
   /** The stored note a row's own Got it acts on; none for a live line or running work. */
   noteRef?: CatchUpNoteRef;
+  /** Explain more was asked on it since its session's last report. */
+  explaining?: boolean;
   /** What the open row is read from: the stored item, or nothing but its line. */
   source: { kind: "question"; item: CatchUpQuestion } | { kind: "finished"; item: CatchUpItem } | { kind: "plain"; literal?: true };
 }
@@ -103,6 +105,7 @@ export function catchUpRowGroups(
         seen: question.seenAt !== null,
         where: where(when),
         noteRef: { paneId: pane.paneId, key: question.key },
+        explaining: catchUpExplainPending(pane, question),
         source: { kind: "question", item: question },
       });
     }
@@ -116,6 +119,7 @@ export function catchUpRowGroups(
         more: item.items ? item.items.length - 1 : 0,
         where: where(ago(item.at, now)),
         noteRef: { paneId: pane.paneId, key: item.key },
+        explaining: catchUpExplainPending(pane, item),
         source: { kind: "finished", item },
       });
     }

@@ -510,3 +510,20 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* Explain more was asked: a quiet mark until the session's next report. */
+.catch-up__asked {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 11px;
+  font-style: italic;
+  white-space: nowrap;
+}
+
+.catch-up__refused {
+  grid-column: 1 / -1;
+  margin: 2px 8px 4px 26px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 15px;
+}

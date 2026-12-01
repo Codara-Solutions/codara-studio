@@ -2,20 +2,51 @@
 // notifier's report feed while the setting is on, its calls, and the
 // "changed" ping, which goes out only when a turn ended or Got it was pressed.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
+// Explain more types one line into the agent's pane through the path a
+// session message takes (pty.inject, then the submit noted), never a key
+// that interrupts; codara_catch_up_read reads the caller's own notes.
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
+import { catchUpExplainRefusal } from "@shared/catch-up-notes";
 import { codaraHome } from "./codara-home";
-import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen } from "./catch-up";
+import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult } from "./catch-up";
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
+import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
+import { createAgentPaneTyper } from "./ci-agent-nudge";
 import { activeWindow } from "./notify/deliver";
+import { provideCatchUpRead } from "./preview-tools/catch-up";
+import * as pty from "./pty-manager";
 import { loadPreferences, onPreferenceChange } from "./preferences-store";
-import { onTerminalAgentReport } from "./terminal-agent-notify";
+import { noteTerminalUserInput, onTerminalAgentReport, terminalAgentHibernationEvidence } from "./terminal-agent-notify";
+import { foregroundProcessGroup } from "./terminal-foreground";
 import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
 
 let store: CatchUpStore | null = null;
+
+const typeLine = createAgentPaneTyper({
+  hasSession: pty.hasSession,
+  shellPid: (paneId) => pty.hibernationSessionInfo(paneId)?.pid ?? null,
+  foregroundGroup: (pid) => foregroundProcessGroup(pid),
+  inject: (paneId, line, opts) => pty.inject(paneId, line, opts),
+  noteSubmit: (paneId) => noteTerminalUserInput(paneId),
+});
+
+/**
+ * Explain more's line to the agent in `paneId`, typed as the user would type
+ * it (catchUpExplainRefusal says when not): one paste and Enter, never a key
+ * that interrupts.
+ */
+async function explainInPane(paneId: string, line: string): Promise<string | null> {
+  const evidence = terminalAgentHibernationEvidence(paneId);
+  const refusal = catchUpExplainRefusal(evidence, pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
+  if (refusal) return refusal;
+  // A Claude draft left alone a while is stashed and comes back after.
+  const sent = await typeLine(paneId, line, { stashDraft: evidence?.runtime === "claude" });
+  return sent ? null : "Its agent is not running.";
+}
 
 /** The user closed a pane (pty:dispose). */
 export function forgetCatchUpPane(paneId: string): void {
@@ -41,9 +72,11 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
         return [];
       }
     },
+    explain: explainInPane,
     log: (line) => logMain("catch-up", line),
   });
   const live = store;
+  provideCatchUpRead((paneId, sessionId) => live.readNotes(paneId, sessionId));
   void loadPreferences()
     .then((prefs) => live.setEnabled(prefs.catchUpPanel !== false))
     .catch(() => undefined);
@@ -66,5 +99,11 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
     const { workspaceId, notes } = (input ?? {}) as { workspaceId?: unknown; notes?: unknown };
     if (typeof workspaceId !== "string") return [];
     return live.noteGotIt(workspaceId, parseCatchUpNoteRefs(notes));
+  });
+  handle("catchUp:explainMore", async (_event, input: unknown): Promise<CatchUpExplainResult> => {
+    const { workspaceId, note } = (input ?? {}) as { workspaceId?: unknown; note?: unknown };
+    const [ref] = parseCatchUpNoteRefs([note]);
+    if (typeof workspaceId !== "string" || !ref) return { sent: false, reason: "That note is gone.", panes: [] };
+    return live.explainMore(workspaceId, ref);
   });
 }

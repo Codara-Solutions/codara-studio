@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
+  applyCatchUpExplain,
   applyCatchUpGotIt,
   applyCatchUpNoteGotIt,
   catchUpListedPane,
@@ -188,6 +189,33 @@ export default function CatchUpPanel({
     },
     [workspaceId],
   );
+  // Explain more: the mark shows at once on the rows on screen; a refusal
+  // says why on the row for a few seconds.
+  const [refused, setRefused] = useState<{ key: string; reason: string } | null>(null);
+  useEffect(() => {
+    if (!refused) return;
+    const timer = window.setTimeout(() => setRefused(null), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [refused]);
+  const explainMore = useCallback(
+    (note: CatchUpNoteRef) => {
+      const key = `${note.paneId}:${note.key}`;
+      void window.spark.catchUp.explainMore(workspaceId, note).then(
+        (result) => {
+          setLatest(result.panes);
+          if (!result.sent) {
+            setRefused({ key, reason: result.reason });
+            return;
+          }
+          setRefused(null);
+          const at = Date.now();
+          setShown((current) => current.map((pane) => (pane.paneId === note.paneId ? applyCatchUpExplain(pane, note.key, at) : pane)));
+        },
+        () => setRefused({ key, reason: "Codara could not reach that session." }),
+      );
+    },
+    [workspaceId],
+  );
   useEffect(() => {
     const index = refocus.current;
     if (index === null) return;
@@ -253,7 +281,8 @@ export default function CatchUpPanel({
   const folded = collapsed || empty;
   // Got it is for what the reports said; a live line goes by itself.
   const canAck = scope.panes.some((pane) => pane.finished.length > 0 || pane.questions.some((question) => question.seenAt === null));
-  const rowProps = { openKey, onPress: pressRow, onLink: links.onLink, onGotIt: noteGotIt };
+  const noteProps = { onGotIt: noteGotIt, onExplain: explainMore, refused };
+  const rowProps = { openKey, onPress: pressRow, onLink: links.onLink, ...noteProps };
 
   return (
     <div
@@ -301,7 +330,7 @@ export default function CatchUpPanel({
             </p>
             <Group label="Needs you" tone="needs" rows={groups.needs} {...rowProps} />
             <FinishedSummary {...groups.finished} {...rowProps} named={!session} />
-            <Group label="Running" tone="running" rows={groups.running} {...rowProps} onGotIt={undefined} />
+            <Group label="Running" tone="running" rows={groups.running} {...rowProps} onGotIt={undefined} onExplain={undefined} />
             {others > 0 && (
               <section className="catch-up__group is-needs is-others" aria-label="Other sessions">
                 <button
@@ -324,7 +353,7 @@ export default function CatchUpPanel({
                         onPress={() => pressRow(row.key, row.target, true)}
                         onLink={links.onLink}
                         notes={row.noteRef ? [row.noteRef] : undefined}
-                        onGotIt={noteGotIt}
+                        {...noteProps}
                       />
                     ))}
                   </ul>
@@ -362,15 +391,24 @@ export default function CatchUpPanel({
 
 type OnLink = Parameters<typeof CatchUpBody>[0]["onLink"];
 type OnGotIt = (notes: CatchUpNoteRef[], from: HTMLElement) => void;
+type OnExplain = (note: CatchUpNoteRef) => void;
+type Refused = { key: string; reason: string } | null;
+
+/** A note's own actions, from the panel. */
+interface NoteHandlers {
+  /** Absent for rows that are no note (running work). */
+  onGotIt?: OnGotIt;
+  onExplain?: OnExplain;
+  /** The note whose Explain more was just refused, and why. */
+  refused?: Refused;
+}
 
 /** What every list of rows takes from the panel. */
-interface RowHandlers {
+interface RowHandlers extends NoteHandlers {
   openKey: string | null;
   /** Opens or closes a row in place (in a list of several, opening it also goes to its pane). */
   onPress: (key: string, target?: NavigationTarget) => void;
   onLink: OnLink;
-  /** A note's own Got it; absent for rows that are no note (running work). */
-  onGotIt?: OnGotIt;
 }
 
 /** Up and Down move between the rows of one list, as a menu's arrows do. */
@@ -385,13 +423,22 @@ function arrowKeys(event: KeyboardEvent<HTMLUListElement>) {
   buttons[Math.max(0, Math.min(buttons.length - 1, at + (event.key === "ArrowDown" ? 1 : -1)))].focus();
 }
 
-/** A note's own actions: in the open row's detail, else beside the row while it is hovered or focused. */
-function NoteActions({ notes, onGotIt, open }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; open: boolean }) {
+/**
+ * A note's own actions: in the open row's detail, else beside the row while
+ * it is hovered or focused. Got it takes `notes`; Explain more asks about
+ * the first, the one the row shows.
+ */
+function NoteActions({ notes, onGotIt, onExplain, open }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; onExplain?: OnExplain; open: boolean }) {
   return (
     <span className={open ? "catch-up__actions" : "catch-up__note-actions"} data-testid="catch-up-note-actions">
       <button type="button" className="spark-btn catch-up__act" onClick={(event) => onGotIt(notes, event.currentTarget)}>
         Got it
       </button>
+      {onExplain && (
+        <button type="button" className="spark-btn catch-up__act" onClick={() => onExplain(notes[0])}>
+          Explain more
+        </button>
+      )}
     </span>
   );
 }
@@ -430,6 +477,8 @@ function RowItem({
   onLink,
   notes,
   onGotIt,
+  onExplain,
+  refused,
   line,
   testId,
   children,
@@ -441,17 +490,18 @@ function RowItem({
   onLink: OnLink;
   /** What its own Got it takes off the panel: the note, or a summary line's reports. */
   notes?: CatchUpNoteRef[];
-  onGotIt?: OnGotIt;
   line?: ReactNode;
   testId?: string;
   children?: ReactNode;
-}) {
+} & NoteHandlers) {
   // Only the open row is parsed (catch-up-rows.ts).
   const detail = isOpen ? catchUpRowDetail(row) : null;
   const headLinks = detail ? detail.head.filter((part) => part.kind === "link") : [];
   const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const actions = notes?.length && onGotIt ? { notes, onGotIt } : null;
-  const meta = [row.meta, row.seen ? "seen" : ""].filter(Boolean).join(" · ");
+  const actions = notes?.length && onGotIt ? { notes, onGotIt, onExplain } : null;
+  const asked = row.explaining ? "asked to explain" : "";
+  const meta = [row.meta, row.seen ? "seen" : "", asked].filter(Boolean).join(" · ");
+  const refusal = notes?.length && refused?.key === `${notes[0].paneId}:${notes[0].key}` ? refused.reason : null;
   const whatRef = useRef<HTMLSpanElement>(null);
   useHeldLines(whatRef, Boolean(actions) && !isOpen && !line);
   return (
@@ -467,7 +517,10 @@ function RowItem({
           {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
         </span>
         {line && !isOpen ? (
-          <span className="catch-up__line">{line}</span>
+          <span className="catch-up__line">
+            {line}
+            {asked && <span className="catch-up__asked">{asked}</span>}
+          </span>
         ) : (
           <span className="catch-up__text">
             <span className="catch-up__what" ref={whatRef}>
@@ -486,6 +539,11 @@ function RowItem({
         )}
       </button>
       {actions && !isOpen && <NoteActions {...actions} open={false} />}
+      {refusal && !isOpen && (
+        <p className="catch-up__refused" role="status">
+          Not sent: {refusal}
+        </p>
+      )}
       {detail && (
         <div className="catch-up__detail" id={detailId}>
           {headLinks.length > 0 && (
@@ -506,8 +564,16 @@ function RowItem({
               <CatchUpBody blocks={detail.proof} onLink={onLink} />
             </>
           )}
-          <p className="catch-up__where">{row.where}</p>
+          <p className="catch-up__where">
+            {row.where}
+            {asked ? ` · ${asked}` : ""}
+          </p>
           {actions && <NoteActions {...actions} open />}
+          {refusal && (
+            <p className="catch-up__refused" role="status">
+              Not sent: {refusal}
+            </p>
+          )}
           {children}
         </div>
       )}
@@ -531,6 +597,8 @@ function Group({ label, tone, rows, ...handlers }: { label: string; tone: "needs
             onLink={handlers.onLink}
             notes={row.noteRef ? [row.noteRef] : undefined}
             onGotIt={handlers.onGotIt}
+            onExplain={handlers.onExplain}
+            refused={handlers.refused}
           />
         ))}
       </ul>
@@ -557,7 +625,8 @@ function FinishedSummary({
   /** Each line names its session: a list of several. */
   named: boolean;
 } & RowHandlers) {
-  const { openKey, onPress, onLink, onGotIt } = handlers;
+  const { openKey, onPress, onLink, onGotIt, onExplain, refused } = handlers;
+  const noteProps = { onGotIt, onExplain, refused };
   const [showRest, setShowRest] = useState(false);
   // One earlier report open at a time, inside the open line.
   const [openEarlier, setOpenEarlier] = useState<string | null>(null);
@@ -588,7 +657,7 @@ function FinishedSummary({
         onPress={() => onPress(entry.key, newest.target)}
         onLink={onLink}
         notes={entry.rows.flatMap((row) => row.noteRef ?? [])}
-        onGotIt={onGotIt}
+        {...noteProps}
         testId="catch-up-subject"
         line={
           <>
@@ -613,7 +682,7 @@ function FinishedSummary({
                   onPress={() => setOpenEarlier((current) => (current === row.key ? null : row.key))}
                   onLink={onLink}
                   notes={row.noteRef ? [row.noteRef] : undefined}
-                  onGotIt={onGotIt}
+                  {...noteProps}
                   line={
                     <>
                       <span className="catch-up__time">{catchUpClock(subject.reports[index + 1].item.at, now)}</span>

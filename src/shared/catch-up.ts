@@ -47,6 +47,8 @@ export interface CatchUpQuestion {
    * stays out while it is the same ask, kept for the agent's own reading.
    */
   gotItAt?: number;
+  /** When the user last pressed Explain more on it (one message sent to its agent). */
+  explainAt?: number;
 }
 
 /** A report the user pressed Got it on, kept for the agent's own reading. */
@@ -54,6 +56,9 @@ export interface CatchUpAck {
   key: string;
   text: string;
   gotItAt: number;
+  explainAt?: number;
+  /** When the report came; older acks have none. */
+  at?: number;
 }
 
 /** One note of one pane: an ask's key or a report's key. */
@@ -75,6 +80,8 @@ export interface CatchUpItem {
   items?: string[];
   proof?: string[];
   body?: string;
+  /** When the user last pressed Explain more on it (one message sent to its agent). */
+  explainAt?: number;
 }
 
 export interface CatchUpPane {
@@ -94,6 +101,12 @@ export interface CatchUpPane {
   gotItAt: number | null;
   /** The reports Got it took off the panel, oldest first, at most CATCH_UP_ACKS_MAX. */
   acks?: CatchUpAck[];
+  /**
+   * When the pane's current agent session began (a new session id, or the
+   * last one ended). Notes from before are an earlier session's: the panel
+   * keeps them, codara_catch_up_read leaves them out.
+   */
+  sessionSince?: number;
 }
 
 /** What the panel had on screen when Got it was pressed, per pane. */
@@ -569,7 +582,8 @@ export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: numb
 
 function withAcks(pane: CatchUpPane, gone: readonly CatchUpItem[], at: number): CatchUpAck[] | undefined {
   if (gone.length === 0) return pane.acks;
-  return [...(pane.acks ?? []), ...gone.map((item) => ({ key: item.key, text: item.text, gotItAt: at }))].slice(-CATCH_UP_ACKS_MAX);
+  const acks = gone.map((item): CatchUpAck => ({ key: item.key, text: item.text, gotItAt: at, at: item.at, ...(item.explainAt ? { explainAt: item.explainAt } : {}) }));
+  return [...(pane.acks ?? []), ...acks].slice(-CATCH_UP_ACKS_MAX);
 }
 
 /**
@@ -588,6 +602,23 @@ export function applyCatchUpNoteGotIt(pane: CatchUpPane, keys: readonly string[]
   const gone = pane.finished.filter((item) => wanted.has(item.key));
   if (!asks && gone.length === 0) return pane;
   return { ...pane, questions, finished: pane.finished.filter((item) => !wanted.has(item.key)), acks: withAcks(pane, gone, at) };
+}
+
+/**
+ * The note `key` of the pane after its Explain more was sent at `at`: the
+ * same pane when it holds no such note on the panel.
+ */
+export function applyCatchUpExplain(pane: CatchUpPane, key: string, at: number): CatchUpPane {
+  const question = pane.questions.find((entry) => entry.key === key && entry.gotItAt === undefined);
+  if (question) return { ...pane, questions: pane.questions.map((entry) => (entry === question ? { ...entry, explainAt: at } : entry)) };
+  const item = pane.finished.find((entry) => entry.key === key);
+  if (item) return { ...pane, finished: pane.finished.map((entry) => (entry === item ? { ...entry, explainAt: at } : entry)) };
+  return pane;
+}
+
+/** Whether a note shows "asked to explain": asked since its session's last report. */
+export function catchUpExplainPending(pane: Pick<CatchUpPane, "updatedAt">, note: { explainAt?: number }): boolean {
+  return note.explainAt !== undefined && note.explainAt > pane.updatedAt;
 }
 
 /** The asks the panel lists: not those the user pressed their own Got it on. */

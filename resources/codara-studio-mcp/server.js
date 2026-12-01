@@ -533,6 +533,16 @@ const SESSION_SEARCH_TOOL = {
   },
 };
 
+// The caller's own notes in the Catch-up panel and what the user did with
+// each, read when the agent wants them: Codara pushes none of it
+// (src/main/preview-tools/catch-up.ts).
+const CATCH_UP_READ_TOOL = {
+  name: "codara_catch_up_read",
+  description:
+    "Your own notes in the user's Catch-up panel: open asks, and per note showing, got it at, or explain more asked at. Use before repeating an ask or report the user may have acknowledged.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+};
+
 // An agent that wrote a page meant for someone else can offer to share it.
 // The call only shows the user Codara's Share prompt for the file; nothing is
 // uploaded unless the user clicks Share there.
@@ -2124,6 +2134,7 @@ if (IS_AUTOMATION_MODE) {
     ...SESSION_TOOLS,
     ...SESSION_RELAY_TOOLS,
     SESSION_SEARCH_TOOL,
+    CATCH_UP_READ_TOOL,
     SHARE_TOOL,
     OPEN_FILE_TOOL,
     FEEDBACK_TOOL,
@@ -2137,6 +2148,7 @@ if (IS_AUTOMATION_MODE) {
     ...SESSION_TOOL_TO_RPC,
     ...SESSION_RELAY_TOOL_TO_RPC,
     codara_session_search: "session.search",
+    codara_catch_up_read: "catchUp.read",
     codara_share_offer: "share.offer",
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
@@ -2181,6 +2193,7 @@ const READ_ONLY_TOOL_NAMES = new Set([
   "codara_workflow_status",
   "codara_workflow_wait",
   "codara_session_search",
+  "codara_catch_up_read",
   "codara_session_status",
   "codara_session_wait",
   "codara_session_list_all",
@@ -2471,6 +2484,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "agent.notify",
   "workspace.status",
   "session.search",
+  "catchUp.read",
   "share.offer",
   "file.open",
   "task.add",
@@ -3278,7 +3292,7 @@ function toolManifest() {
     orchestration: names(EXECUTE_TOOLS),
     automation: names(AUTOMATION_TOOLS),
     workflow: names(WORKFLOW_TOOLS),
-    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL]),
+    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, CATCH_UP_READ_TOOL]),
   };
 }
 

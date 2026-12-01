@@ -1019,9 +1019,18 @@ in other sessions": press it to list them, and press one to go to its pane.
 With no agent in the focused pane (a shell, a file), every session is listed,
 each row named, and opening a row also takes you to its pane.
 
-Each ask and each Finished line has its own **Got it**: in the open row, or at
-the row's right end while you point at it or it has the focus (press Tab from
-the row). It takes that note alone and tells the agent nothing.
+Each ask and each Finished line has its own **Got it** and **Explain more**: in
+the open row, or at the row's right end while you point at it or it has the
+focus (press Tab from the row). Got it takes that note alone and tells the
+agent nothing. Explain more sends the agent one line, "Explain more, simply:"
+and the note's first sentence, as if you typed it: an agent at work gets it
+when its turn ends. The row says "asked to explain" until the agent's next
+report; a second press within a minute sends nothing. It is not sent while
+the agent asks you something on screen, or while you are typing in its tab:
+the row says why.
+
+An agent can read its own notes and what you did with them
+(`codara_catch_up_read`), for instance before it asks again.
 
 It is read from each agent's own end-of-turn message (headings such as
 **Changed**, **Still running** and **Need from you**, or a `Still waiting:`

@@ -292,9 +292,10 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await expect(detail.locator("ol > li")).toHaveCount(3);
       await expect(detail.locator("code")).toHaveText("archive/2025");
       await expect(detail.getByText("Bed planner · Garden", { exact: false })).toBeVisible();
-      // Nothing on an ask answers for the user: its own Got it is its only button.
-      await expect(detail.getByRole("button")).toHaveCount(1);
+      // Nothing on an ask answers for the user: its own Got it and Explain more are its only buttons.
+      await expect(detail.getByRole("button")).toHaveCount(2);
       await expect(detail.getByRole("button", { name: "Got it" })).toBeVisible();
+      await expect(detail.getByRole("button", { name: "Explain more" })).toBeVisible();
     });
     await shots(page, "2-open-ask", "ask");
 
