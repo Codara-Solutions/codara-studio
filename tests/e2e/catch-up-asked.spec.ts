@@ -234,7 +234,7 @@ test("a question typed to a session waits on its row, then shows its answer, ope
     await test.step("opened: the question in full and the answer as Markdown, with Got it alone", async () => {
       await row.locator("> button").click();
       const detail = row.locator("> .catch-up__detail");
-      await expect(detail.getByRole("heading", { name: "You asked" })).toBeVisible();
+      await expect(detail.getByRole("heading", { name: "Your message" })).toBeVisible();
       await expect(detail).toContainText("It was fine last week.");
       await expect(detail.getByRole("heading", { name: "Answer" })).toBeVisible();
       await expect(detail.locator(".catch-up-md li")).toHaveCount(2, { timeout: 20_000 });

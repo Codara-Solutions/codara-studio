@@ -601,7 +601,7 @@ function RowItem({
             <>
               {detail.asked.question && (
                 <>
-                  <h4 className="catch-up__label">You asked</h4>
+                  <h4 className="catch-up__label">Your message</h4>
                   <CatchUpBody markdown={detail.asked.question} onLink={onLink} />
                 </>
               )}

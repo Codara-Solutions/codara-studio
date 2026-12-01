@@ -1614,6 +1614,29 @@ was rejected too: the panel follows the workspace in view.
   report, and the line's own prompt answers none of its asks.
 - An agent reads its own notes when it wants, never pushed:
   `codara_catch_up_read` (docs/mcp-tools.md).
+- You asked (owner, 1 Dec 2026: "what I asked and the answer appears once the
+  model answers me"): a group under Needs you, newest first, with the
+  questions the user typed to the session himself
+  (`src/shared/catch-up-asked.ts`, plain rules). A question is a prompt he
+  sent with Enter from the keyboard in that pane (no line Studio typed, no
+  session message, no brief on the command line, no mailbox wake) whose text,
+  code and web addresses aside, has a "?" ending a sentence; not a slash
+  command or a shell line. A long message with several questions is one row,
+  its first question the headline. The row says "waiting for the answer"
+  while the turn runs; a prompt sent before the answer joins it, and the
+  turn's final message answers them together, its first sentence on the row
+  (two lines at most), the whole as Markdown when opened under "Your
+  message" and "Answer". What the reply asks back stays under Needs you
+  alone: the answer leaves out its Need from you block, Still waiting lines
+  and closing question, and a reply that only asks back takes the row away.
+  Esc or Ctrl+C before the answer closes it as stopped at the next prompt
+  (Claude Code reports nothing for a stopped turn); a turn with no message
+  or an ended session closes it with a line saying so. That turn adds no
+  Finished row. Only its open row has a Got it, no Explain more; nothing is
+  sent to the agent, and its read tool and Got it record leave the group out.
+  At most 10 per session, kept in `catch-up.json`; a closed one goes after
+  14 days. Codex reports no prompt text, so it has none. The other placement,
+  the top of Finished with a mark, is drawn in pull request 390 for the owner.
 - No tooltip carries a row's content: what a row says is on the row or in it
   once open.
 - Got it at the foot marks what is listed as read: Finished items go, questions stay,
