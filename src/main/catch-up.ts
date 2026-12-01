@@ -28,6 +28,7 @@ import {
   type CatchUpSeen,
 } from "@shared/catch-up";
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
+import { studioTypedMessage } from "@shared/studio-message";
 import type { TerminalAgentReport } from "./terminal-agent-notify";
 
 export const CATCH_UP_FILE = "catch-up.json";
@@ -344,7 +345,7 @@ export class CatchUpStore {
    * Whether this prompt event is a line Explain more typed: asking for more
    * answers nothing, so the asks stay. Each line is matched once. Lines
    * queued behind one turn may come as one prompt, a line each: it is ours
-   * only when every line of it is.
+   * only when every line of it is, marker aside. A mailbox wake is no prompt event.
    */
   private ownPrompt(event: TerminalAgentReport): boolean {
     const sent = this.explained.get(event.paneId);
@@ -355,7 +356,7 @@ export class CatchUpStore {
     const left = [...live];
     const ours = text
       ? lines.every((line) => {
-          const index = left.findIndex((entry) => entry.line === line);
+          const index = left.findIndex((entry) => entry.line === (studioTypedMessage(line) ?? line));
           if (index >= 0) left.splice(index, 1);
           return index >= 0;
         })

@@ -1594,7 +1594,7 @@ was rejected too: the panel follows the workspace in view.
   an ask stays out of the list while it is the same ask. It tells the agent
   nothing; the panel's state keeps which note and when. Focus goes to the row
   now in its place. The Got it at the foot is every listed note.
-- Explain more types one line into the session that names the note by kind
+- Explain more sends one line to the session (mailbox or typed, see docs) that names the note by kind
   and local time and quotes its headline: `Explain more, simply, your ask
   from 12:05: "..."`, or `your report from ...` (a subject's line: its newest
   report). The quote goes past a short or empty first sentence ("Nothing

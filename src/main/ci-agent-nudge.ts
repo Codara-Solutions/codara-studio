@@ -1,6 +1,6 @@
 // Tells the agent working on a branch that its pull request's checks failed,
-// so the user does not have to relay it: one short line typed into the
-// agent's pane (agentCiFailureLine), at most once per failing head commit.
+// so the user does not have to relay it: one short line (agentCiFailureLine),
+// at most once per failing head commit, sent by createAgentPaneDelivery.
 //
 // The line waits while the agent is mid-turn, asking for a permission, or
 // starting, and while the user typed into that pane in the last few seconds
@@ -24,6 +24,8 @@
 
 import type { RuntimeState, Workspace } from "@shared/types";
 import { agentCiFailureLine } from "@shared/pull-request-watch";
+import { studioMailboxText, studioTypedLine } from "@shared/studio-message";
+import type { PaneMailboxOutcome } from "./pane-mailbox";
 
 export const CI_NUDGE_RETRY_MS = 5_000;
 // Typed in the last few seconds: the user may be writing to that agent.
@@ -58,8 +60,9 @@ export interface CiAgentNudgeDeps {
   panesFor(workspace: Workspace): CiAgentPane[];
   /**
    * Types the line and submits it; false when the pane cannot take it.
-   * `wanted` says whether the line is still queued: one that has to look
-   * something up first asks it again right before typing.
+   * `wanted` says whether the line is still queued and the pane still free:
+   * one that has to look something up or wait first asks it again right
+   * before typing.
    */
   type(paneId: string, line: string, wanted: () => boolean): boolean | Promise<boolean>;
   now(): number;
@@ -86,6 +89,10 @@ interface Queued {
   line: string;
   /** Since when no agent was there to hear it; 0 while one is. */
   aloneSince: number;
+}
+
+function isFree(pane: CiAgentPane, now: number): boolean {
+  return FREE_STATES.has(pane.state) && !pane.draft && now - pane.lastInputAt >= CI_NUDGE_QUIET_INPUT_MS;
 }
 
 function pullRequestKey(repository: string, number: number): string {
@@ -134,12 +141,12 @@ export function createCiAgentNudger(deps: CiAgentNudgeDeps): CiAgentNudger {
         }
         item.aloneSince = 0;
         const best = Math.min(...panes.map((pane) => pane.rank));
-        const free = panes.find(
-          (pane) =>
-            pane.rank === best && FREE_STATES.has(pane.state) && !pane.draft && now - pane.lastInputAt >= CI_NUDGE_QUIET_INPUT_MS,
-        );
+        const free = panes.find((pane) => pane.rank === best && isFree(pane, now));
         if (!free) continue;
-        const answer = deps.type(free.paneId, item.line, () => queue.get(key) === item);
+        // Still queued, and that pane still free: a delivery can take seconds.
+        const wanted = (): boolean =>
+          queue.get(key) === item && deps.panesFor(item.workspace).some((pane) => pane.paneId === free.paneId && isFree(pane, deps.now()));
+        const answer = deps.type(free.paneId, item.line, wanted);
         if (typeof answer === "boolean") {
           if (answer) record(key, item, free.paneId);
           continue;
@@ -223,5 +230,41 @@ export function createAgentPaneTyper(
     deps.inject(paneId, line, opts.stashDraft ? { submit: true, stashDraft: true } : { submit: true });
     deps.noteSubmit(paneId);
     return true;
+  };
+}
+
+export interface AgentPaneDeliveryDeps {
+  /** Leaves the text in the mailbox of the Claude Code session in the pane (pane-mailbox.ts). */
+  mailbox(paneId: string, text: string): Promise<PaneMailboxOutcome>;
+  /** createAgentPaneTyper's typer. */
+  type(paneId: string, line: string, opts: { stashDraft?: boolean; wanted?: () => boolean }): Promise<boolean>;
+  log(message: string): void;
+}
+
+/**
+ * Studio's message to the agent in a pane, by the route that does not write
+ * in the user's name where there is one: a Claude Code session Studio
+ * launched reads it from its mailbox. Anything else (Codex, a `claude` started
+ * with its own settings, a Claude Code too old to watch files, a session
+ * that does not take it in time) gets the line typed, marked as Studio's.
+ * When to send stays the caller's; this only chooses how. `wanted` says
+ * whether the line may still go: asked before each route, as the wait for
+ * an untaken message may have changed the pane.
+ */
+export function createAgentPaneDelivery(
+  deps: AgentPaneDeliveryDeps,
+): (paneId: string, line: string, opts: { claude: boolean; stashDraft?: boolean; wanted?: () => boolean }) => Promise<boolean> {
+  return async (paneId, line, opts) => {
+    if (opts.claude && opts.wanted?.() !== false) {
+      const outcome = await deps.mailbox(paneId, studioMailboxText(line)).catch((err: unknown) => {
+        deps.log(`mailbox of pane ${paneId} failed: ${err instanceof Error ? err.message : String(err)}`);
+        return "not-taken" as const;
+      });
+      if (outcome === "taken") return true;
+      deps.log(`pane ${paneId} did not take its mailbox message (${outcome})`);
+      // Not withdrawn, so it may still be read: never typed as well.
+      if (outcome === "unsure") return false;
+    }
+    return deps.type(paneId, studioTypedLine(line), { stashDraft: opts.stashDraft, wanted: opts.wanted });
   };
 }

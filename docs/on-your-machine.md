@@ -27,6 +27,7 @@ a `spark-` prefix keep the product's old name for compatibility.
 | `agent-socket.json` | The loopback address and token of the running app (mode 0600), rewritten on every start. |
 | `hooks/`, `hooks/processed/` | Claude Code hook events and Codex turn-complete events, one JSON file each. Processed files are kept for 24 hours. |
 | `claude-hooks/` | A durable copy of the hook script, so the hook survives app updates. |
+| `pane-mailbox/` | For each Claude Code session Codara started, a mark that its hooks listen (`<pane>.ready`, removed when the session ends) and, for a second or two, a message from Codara to it (the CI failure line, Explain more) until its hook takes it. Readable only by you. |
 | `codex-hooks/` | A durable copy of the Codex notify script (`codara-codex-notify.py`), for the same reason. |
 | `builtin-mcp.json` | The CLIs you switched the Codara Studio MCP server off for. |
 | `skill-origins/receipts/`, `skill-origins/backups/` | Where each skill you imported in the Capability Center came from (the git address, branch or tag, commit and folder, or the folder or zip), one JSON file per skill folder (mode 0600), with the last update check. `backups/` keeps the version the last update replaced, so **Roll back** can restore it. Nothing is written inside the skill folders. |
