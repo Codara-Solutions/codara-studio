@@ -334,20 +334,32 @@ export class CatchUpStore {
 
   /**
    * Whether this prompt event is a line Explain more typed: asking for more
-   * answers nothing, so the asks stay. Each line is matched once.
+   * answers nothing, so the asks stay. Each line is matched once. Lines
+   * queued behind one turn may come as one prompt, a line each: it is ours
+   * only when every line of it is.
    */
   private ownPrompt(event: TerminalAgentReport): boolean {
     const sent = this.explained.get(event.paneId);
     if (!sent?.length) return false;
     const live = sent.filter((entry) => event.at - entry.at < EXPLAIN_PROMPT_MS);
     const text = event.prompt?.trim();
-    const index = text
-      ? live.findIndex((entry) => entry.line === text)
-      : live.findIndex((entry) => event.at - entry.at < EXPLAIN_BARE_PROMPT_MS);
-    if (index >= 0) live.splice(index, 1);
-    if (live.length) this.explained.set(event.paneId, live);
+    const lines = text ? text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
+    const left = [...live];
+    const ours = text
+      ? lines.every((line) => {
+          const index = left.findIndex((entry) => entry.line === line);
+          if (index >= 0) left.splice(index, 1);
+          return index >= 0;
+        })
+      : (() => {
+          const index = left.findIndex((entry) => event.at - entry.at < EXPLAIN_BARE_PROMPT_MS);
+          if (index >= 0) left.splice(index, 1);
+          return index >= 0;
+        })();
+    const keep = ours ? left : live;
+    if (keep.length) this.explained.set(event.paneId, keep);
     else this.explained.delete(event.paneId);
-    return index >= 0;
+    return ours;
   }
 
   private onReport(event: TerminalAgentReport): void {

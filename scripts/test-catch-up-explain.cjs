@@ -161,6 +161,21 @@ test("Explain more's own prompt answers no ask; the mark stays until the next re
   assert.equal(mod.catchUpExplainPending(after, older), false, "a newer report clears the mark");
 });
 
+test("two Explain more lines queued behind one turn and sent as one prompt answer no ask; the user's words with them do", async ({ store, temp }) => {
+  const fx = fixture(store, temp);
+  fx.emit({ kind: "report", message: REPORT });
+  const [entry] = fx.store.list("ws-1");
+  fx.clock.now += MIN;
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[0].key });
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[1].key });
+  fx.emit({ kind: "prompt", prompt: `${fx.typed[0].line}\n${fx.typed[1].line}` });
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "both asks stay");
+  fx.clock.now += 2 * MIN;
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[0].key });
+  fx.emit({ kind: "prompt", prompt: `${fx.typed[2].line}\nUse disk B.` });
+  assert.equal(fx.store.list("ws-1")[0].questions.length, 0, "the user's words answer the asks");
+});
+
 test("Explain more never types into a question on screen, a sleeping pane or another's draft", ({ notes }) => {
   const idle = { excluded: false, disposing: false, runtime: "claude", state: "idle", screenDialog: false, lastUserInputAt: 0, lastSubmitAt: 0 };
   const refusal = (patch, running = true, now = 100_000) => notes.catchUpExplainRefusal({ ...idle, ...patch }, running, now, 20_000);
