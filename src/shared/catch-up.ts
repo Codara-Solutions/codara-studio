@@ -57,6 +57,8 @@ export interface CatchUpAck {
   text: string;
   gotItAt: number;
   explainAt?: number;
+  /** When the report came; older acks have none. */
+  at?: number;
 }
 
 /** One note of one pane: an ask's key or a report's key. */
@@ -99,6 +101,12 @@ export interface CatchUpPane {
   gotItAt: number | null;
   /** The reports Got it took off the panel, oldest first, at most CATCH_UP_ACKS_MAX. */
   acks?: CatchUpAck[];
+  /**
+   * When the pane's current agent session began (a new session id, or the
+   * last one ended). Notes from before are an earlier session's: the panel
+   * keeps them, codara_catch_up_read leaves them out.
+   */
+  sessionSince?: number;
 }
 
 /** What the panel had on screen when Got it was pressed, per pane. */
@@ -574,7 +582,7 @@ export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: numb
 
 function withAcks(pane: CatchUpPane, gone: readonly CatchUpItem[], at: number): CatchUpAck[] | undefined {
   if (gone.length === 0) return pane.acks;
-  const acks = gone.map((item): CatchUpAck => ({ key: item.key, text: item.text, gotItAt: at, ...(item.explainAt ? { explainAt: item.explainAt } : {}) }));
+  const acks = gone.map((item): CatchUpAck => ({ key: item.key, text: item.text, gotItAt: at, at: item.at, ...(item.explainAt ? { explainAt: item.explainAt } : {}) }));
   return [...(pane.acks ?? []), ...acks].slice(-CATCH_UP_ACKS_MAX);
 }
 

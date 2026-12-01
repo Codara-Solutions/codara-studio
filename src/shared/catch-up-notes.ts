@@ -110,13 +110,19 @@ function note(kind: CatchUpReadNote["kind"], text: string, at: number, gotItAt?:
 export function catchUpReadView(panes: readonly CatchUpPane[], paneId: string): CatchUpRead {
   const pane = panes.find((entry) => entry.paneId === paneId);
   if (!pane) return { openAsks: [], notes: [] };
-  const open = catchUpListedQuestions(pane);
+  // An earlier agent session's notes (before /clear, or another agent run in
+  // the same pane) are not the caller's. An ack from before `at` was kept
+  // has only its Got it time, which is never earlier than its report.
+  const since = pane.sessionSince ?? -Infinity;
+  const open = catchUpListedQuestions(pane).filter((question) => question.lastAt >= since);
   const dated: Array<{ at: number; note: CatchUpReadNote }> = [
     ...pane.questions
-      .filter((question) => question.gotItAt !== undefined)
+      .filter((question) => question.gotItAt !== undefined && question.lastAt >= since)
       .map((question) => ({ at: question.lastAt, note: note("ask", question.text, question.lastAt, question.gotItAt, question.explainAt) })),
-    ...pane.finished.map((item) => ({ at: item.at, note: note("report", item.text, item.at, null, item.explainAt) })),
-    ...(pane.acks ?? []).map((ack) => ({ at: ack.gotItAt, note: note("report", ack.text, ack.gotItAt, ack.gotItAt, ack.explainAt) })),
+    ...pane.finished.filter((item) => item.at >= since).map((item) => ({ at: item.at, note: note("report", item.text, item.at, null, item.explainAt) })),
+    ...(pane.acks ?? [])
+      .filter((ack) => (ack.at ?? ack.gotItAt) >= since)
+      .map((ack) => ({ at: ack.gotItAt, note: note("report", ack.text, ack.gotItAt, ack.gotItAt, ack.explainAt) })),
   ];
   // Explain more asked on an open ask is said with it.
   const asks = open.map((question) => cut(plain(question.text), READ_TEXT_MAX) + (question.explainAt ? ` (explain more asked at ${iso(question.explainAt)})` : ""));

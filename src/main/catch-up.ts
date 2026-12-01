@@ -22,6 +22,7 @@ import {
   catchUpRecordName,
   emptyCatchUpPane,
   parseCatchUpReport,
+  type CatchUpAck,
   type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
@@ -95,6 +96,37 @@ function validPane(value: unknown): value is CatchUpPane {
     typeof pane.updatedAt === "number" &&
     (pane.acks === undefined || Array.isArray(pane.acks))
   );
+}
+
+const optionalTime = (value: unknown): value is number | undefined => value === undefined || (typeof value === "number" && Number.isFinite(value));
+
+function validAck(value: unknown): value is CatchUpAck {
+  if (!value || typeof value !== "object") return false;
+  const ack = value as Partial<CatchUpAck>;
+  return typeof ack.key === "string" && typeof ack.text === "string" && typeof ack.gotItAt === "number" && optionalTime(ack.explainAt) && optionalTime(ack.at);
+}
+
+/**
+ * A pane from the file with what the per-note state added made safe: a
+ * malformed ack goes, and a time that is no number is dropped, so the panel
+ * and the read tool never compare against text.
+ */
+function cleanPane(pane: CatchUpPane): CatchUpPane {
+  const time = <T extends object>(entry: T, ...fields: string[]): T => {
+    const values = entry as unknown as Record<string, unknown>;
+    const bad = fields.filter((field) => !optionalTime(values[field]));
+    if (!bad.length) return entry;
+    const copy = { ...values };
+    for (const field of bad) delete copy[field];
+    return copy as unknown as T;
+  };
+  const clean = time({ ...pane, acks: pane.acks?.filter(validAck) }, "sessionSince");
+  if (clean.acks === undefined) delete clean.acks;
+  return {
+    ...clean,
+    questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
+    finished: clean.finished.map((item) => time(item, "explainAt")),
+  };
 }
 
 function stringList(value: unknown): string[] {
@@ -321,7 +353,8 @@ export class CatchUpStore {
       // A nested session in the same pane (a `claude -p` run) neither answers
       // nor ends what its agent asked.
       if (event.sessionId && before.sessionId && event.sessionId !== before.sessionId) return;
-      const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpEnded(before);
+      // What comes after an end is another session's, for the read tool.
+      const next = event.kind === "prompt" ? applyCatchUpPrompt(before) : { ...applyCatchUpEnded(before), sessionSince: event.at };
       if (next === before) return;
       this.panes.set(event.paneId, next);
       this.save();
@@ -342,7 +375,7 @@ export class CatchUpStore {
     if (before && (newSession || before.workspaceId !== event.workspaceId)) this.dropRecord(before);
     const base = before
       ? newSession
-        ? { ...before, questions: [], answered: false }
+        ? { ...before, questions: [], answered: false, sessionSince: event.at }
         : before
       : emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at);
     const next = applyCatchUpReport(
@@ -462,7 +495,7 @@ export class CatchUpStore {
         if (parsed && parsed.version === FILE_VERSION && Array.isArray(parsed.panes)) {
           // A pane already held (a report that came while the file could not
           // be read) is newer than the file's copy and stays.
-          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, pane);
+          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, cleanPane(pane));
           this.loaded = true;
           return;
         }

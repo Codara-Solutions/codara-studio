@@ -222,6 +222,50 @@ test("codara_catch_up_read: the caller's own notes only, with their state, cappe
   assert.equal(asked.length, 1);
 });
 
+test("codara_catch_up_read after /clear or an agent restart: none of the earlier session's notes; a bad file entry is cleaned", async ({ store, temp }) => {
+  const fx = fixture(store, temp);
+  const old = /seed list|Watered|Approve|Which disk/;
+  fx.emit({ kind: "report", message: REPORT });
+  fx.clock.now += MIN;
+  fx.emit({ kind: "report", message: "**Changed**\n- Watered the beds." });
+  const [entry] = fx.store.list("ws-1");
+  fx.store.noteGotIt("ws-1", [{ paneId: "pane-1", key: entry.finished[0].key }]);
+  // /clear in Claude Code: the next report has another session id.
+  fx.clock.now += MIN;
+  fx.emit({ kind: "report", sessionId: "s-2", message: "**Changed**\n- Planted the onions." });
+  // The earlier session's report, acknowledged only now, is still not the new session's.
+  fx.store.noteGotIt("ws-1", [{ paneId: "pane-1", key: entry.finished[1].key }]);
+  const view = JSON.stringify(fx.store.readNotes("pane-1", "s-2"));
+  assert.match(view, /onions/);
+  assert.doesNotMatch(view, old, view);
+
+  // Codex names no session: the agent leaving its pane ends what came before.
+  const codex = { paneId: "pane-3", tabId: "tab-3", sessionId: null };
+  fx.emit({ ...codex, kind: "report", message: REPORT });
+  fx.clock.now += MIN;
+  fx.emit({ ...codex, kind: "ended" });
+  fx.clock.now += MIN;
+  fx.emit({ ...codex, kind: "report", message: "**Changed**\n- Planted the onions." });
+  const codexView = JSON.stringify(fx.store.readNotes("pane-3", null));
+  assert.match(codexView, /onions/);
+  assert.doesNotMatch(codexView, old, codexView);
+
+  // A file with a malformed ack and times that are no numbers loads clean.
+  const file = path.join(temp, "home", "catch-up.json");
+  const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+  const pane = saved.panes.find((entry) => entry.paneId === "pane-1");
+  pane.acks = [{ key: 7 }, { key: "k", text: "Kept.", gotItAt: fx.clock.now, explainAt: "soon" }];
+  pane.sessionSince = "yesterday";
+  pane.finished[0].explainAt = { at: 1 };
+  fs.writeFileSync(file, JSON.stringify(saved));
+  const fresh = fixture(store, temp);
+  const [loaded] = fresh.store.list("ws-1").filter((entry) => entry.paneId === "pane-1");
+  assert.deepEqual(loaded.acks, [], "a malformed ack goes, and one with a time that is no number");
+  assert.equal(loaded.sessionSince, undefined);
+  assert.equal(loaded.finished[0].explainAt, undefined);
+  assert.doesNotThrow(() => fresh.store.readNotes("pane-1", "s-2"));
+});
+
 async function build(dir, entry, name) {
   const outfile = path.join(dir, `${name}.cjs`);
   await esbuild.build({
