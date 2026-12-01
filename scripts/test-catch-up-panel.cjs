@@ -184,14 +184,14 @@ function working(id, text, since) {
   };
 }
 
-async function openPage(browser, directory, panes) {
+async function openPage(browser, directory, panes, ready = '[data-testid="catch-up-subject"]') {
   const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
   await page.addInitScript(fakeSpark);
   await page.addInitScript((initial) => {
     window.__panes = initial;
   }, panes);
   await page.goto("file://" + path.join(directory, "harness.html"));
-  await page.locator('[data-testid="catch-up-subject"]').first().waitFor({ timeout: 10_000 });
+  await page.locator(ready).first().waitFor({ timeout: 10_000 });
   await page.mouse.move(800, 700);
   return page;
 }
@@ -334,6 +334,33 @@ test("a note's own Got it by keyboard, open or closed; focus goes to the row in 
   await page.keyboard.press("Space");
   await page.locator(".catch-up__row", { hasText: "Which disk gets it" }).waitFor({ state: "detached", timeout: 5_000 });
   assert.match(await page.evaluate(() => document.activeElement?.textContent ?? ""), /#5 frost alerts/, "then on the first line of Finished");
+  await page.close();
+});
+
+test("the last note's Got it by keyboard: focus goes to the others line, and the panel itself holds nothing", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(
+    browser,
+    directory,
+    [asks(pane("a", []), ["Approve the archive move?"]), asks(pane("b", [report("Raked the paths.", now - 8 * MIN)]), ["Gravel or bark on the paths?"])],
+    ".catch-up__row",
+  );
+  await row(page, "Approve the archive move?").locator("> button").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.locator(".catch-up__row", { hasText: "Approve the archive move?" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "catch-up-others", "focus lands on the others line");
+  // With no others either, focus falls to the panel; it must not keep the list still.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate((panes) => window.__push(panes), [asks(pane("a", []), ["Keep the old edging?"]), pane("b", [])]);
+  await row(page, "Keep the old edging?").waitFor({ timeout: 5_000 });
+  await row(page, "Keep the old edging?").locator("> button").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.locator(".catch-up__row", { hasText: "Keep the old edging?" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "catch-up-panel");
+  await page.evaluate((panes) => window.__push(panes), [pane("a", [report("Sorted the seed list.", now - MIN)])]);
+  await page.locator('[data-testid="catch-up-subject"]', { hasText: "Sorted the seed list." }).waitFor({ timeout: 5_000 });
   await page.close();
 });
 

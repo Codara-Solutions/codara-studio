@@ -195,7 +195,8 @@ export default function CatchUpPanel({
     const root = rootRef.current;
     if (!root) return;
     const rows = [...root.querySelectorAll<HTMLElement>(".catch-up__open")];
-    (rows[Math.min(index, rows.length - 1)] ?? root.querySelector<HTMLElement>(".catch-up__ack") ?? root).focus();
+    const next = rows[Math.min(index, rows.length - 1)] ?? root.querySelector<HTMLElement>(".catch-up__ack") ?? root.querySelector<HTMLElement>(".catch-up__others");
+    (next ?? root).focus();
   });
 
   // A live line changes every minute; the summary reads only the reports.
@@ -264,8 +265,9 @@ export default function CatchUpPanel({
       onPointerEnter={() => setPointerIn(true)}
       onPointerLeave={() => setPointerIn(false)}
       // Keyboard focus holds the list; a mouse click's focus does not, or it
-      // would stay frozen after the pointer left.
-      onFocus={(event) => setFocusIn(event.target.matches(":focus-visible"))}
+      // would stay frozen after the pointer left. The panel itself, the last
+      // place focus lands, holds nothing: no row is left to keep still.
+      onFocus={(event) => setFocusIn(event.target !== event.currentTarget && event.target.matches(":focus-visible"))}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusIn(false);
       }}

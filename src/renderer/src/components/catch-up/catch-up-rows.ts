@@ -72,7 +72,7 @@ export function catchUpRowGroups(
       needs.push({ key: `live:${entry.key}`, target, text: entry.text, meta: named ? `${entry.name} · waiting now` : "waiting now", where: `${where} · waiting now`, source: plain });
     } else {
       const working = `working${entry.since ? ` for ${formatAgentSpan(now - entry.since)}` : ""}`;
-      running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: named ? `${entry.name} · ${working}` : working, where: `${where} · ${working}`, source: plain });
+      running.push({ key: `live:${entry.key}`, target, text: entry.text, meta: `${entry.name} · ${working}`, where: `${where} · ${working}`, source: plain });
     }
   }
   for (const pane of shown) {
@@ -108,7 +108,7 @@ export function catchUpRowGroups(
     }
     if (live.has(`pane:${pane.paneId}`)) continue;
     for (const item of pane.running) {
-      running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: named ? name : "", where: `${name} · ${workspaceName}`, source: plain });
+      running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name, where: `${name} · ${workspaceName}`, source: plain });
     }
   }
   needs.sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen)));
