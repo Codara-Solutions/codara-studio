@@ -823,7 +823,7 @@ async function spawnWithSessionLock(
     // answer its trust prompt before Codara's autorun starts.
     const injected =
       parsedStartup.runtime === "claude"
-        ? claudeLaunchArgs({ userArgs })
+        ? claudeLaunchArgs({ userArgs, studioBinary: true })
         : parsedStartup.runtime === "codex"
           ? codexLaunchArgs({ userArgs, trustCwd: opts.cwd })
           : plainAgentLaunchArgs("grok", { userArgs });
