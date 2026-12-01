@@ -2,13 +2,16 @@
 // test-runner: heavy (launches Chromium through Playwright)
 "use strict";
 
-// The Catch-up panel's Finished summary in a browser, with the real
-// component and its hooks (src/renderer/src/components/catch-up/CatchUpPanel.tsx):
+// The Catch-up panel in a browser, with the real component and its hooks
+// (src/renderer/src/components/catch-up/CatchUpPanel.tsx):
 //   - closed summary lines run no Markdown parser; an open one does;
 //   - a live line changing does not build the summary again;
 //   - an open line stays in sight, open and focused, when a sixth subject
 //     pushes it past the five lines;
-//   - an open line keeps its focus when the list sorts again under it.
+//   - an open line keeps its focus when the list sorts again under it;
+//   - a note's own Got it by mouse and keyboard, and where focus goes after;
+//   - the focused pane's session alone, the other sessions' asks behind one
+//     line, and every session (each row named) with no agent in front.
 // The app's bridge (window.spark) and the rail's agent lines are fakes the
 // test drives. Every report here is invented. Temporary files only.
 //
@@ -89,6 +92,10 @@ async function bundle(directory) {
       contents: `import React from "react";
         import { createRoot } from "react-dom/client";
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
+        import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
+        // The pane in front, as App publishes it; null is a file or a shell.
+        window.__focus = (paneId) => publishAgentBoardSources({ workspaces: [], runs: [], layouts: [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__went = [...(window.__went ?? []), target]; window.__focus(target.paneId); }, branches: {}, closePane: null, worktreeStates: {} });
+        window.__focus(window.__initialFocus === undefined ? "pane-a" : window.__initialFocus);
         createRoot(document.getElementById("root")).render(
           <CatchUpPanel workspaceId="ws-1" workspaceName="Garden" collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />,
         );`,
@@ -128,7 +135,21 @@ function fakeSpark() {
         window.__listeners.push(listener);
         return () => {};
       },
-      gotIt: async () => window.__panes,
+      gotIt: async (_workspaceId, seen) => {
+        window.__calls = [...(window.__calls ?? []), ["gotIt", seen]];
+        return window.__panes;
+      },
+      // Main's side of a note's own Got it, on the fake list.
+      noteGotIt: async (_workspaceId, notes) => {
+        window.__calls = [...(window.__calls ?? []), ["noteGotIt", notes]];
+        const keys = new Set(notes.map((note) => note.key));
+        window.__panes = window.__panes.map((entry) => ({
+          ...entry,
+          questions: entry.questions.map((question) => (keys.has(question.key) ? { ...question, gotItAt: 1 } : question)),
+          finished: entry.finished.filter((item) => !keys.has(item.key)),
+        }));
+        return window.__panes;
+      },
     },
     openExternal: async () => {},
   };
@@ -167,14 +188,14 @@ function working(id, text, since) {
   };
 }
 
-async function openPage(browser, directory, panes) {
+async function openPage(browser, directory, panes, ready = '[data-testid="catch-up-subject"]') {
   const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
   await page.addInitScript(fakeSpark);
   await page.addInitScript((initial) => {
     window.__panes = initial;
   }, panes);
   await page.goto("file://" + path.join(directory, "harness.html"));
-  await page.locator('[data-testid="catch-up-subject"]').first().waitFor({ timeout: 10_000 });
+  await page.locator(ready).first().waitFor({ timeout: 10_000 });
   await page.mouse.move(800, 700);
   return page;
 }
@@ -212,6 +233,9 @@ test("closed summary lines run no Markdown parser; an open one does", async (bro
 test("a live line changing does not build the summary again", async (browser, directory) => {
   const now = Date.now();
   const page = await openPage(browser, directory, [pane("a", [report("#3 opened", now - 30 * MIN), report("#3 merged", now - 20 * MIN), report("Sorted the seed list.", now - 10 * MIN)])]);
+  // Every session listed (a shell in front), so the other agents' live lines show.
+  await page.evaluate(() => window.__focus("pane-shell"));
+  await page.getByTestId("catch-up-scope").filter({ hasText: "All sessions" }).waitFor({ timeout: 5_000 });
   const builds = await page.evaluate(() => window.__summaryBuilds);
   assert.ok(builds >= 1);
   await page.evaluate((line) => window.__setLines([line]), working("b", "Sorting the beds", now - 5 * MIN));
@@ -262,6 +286,185 @@ test("an open line keeps its focus when the list sorts again under it", async (b
   await page.evaluate((panes) => window.__push(panes), [pane("a", [...reports, report("#1 the paths are gravelled", now - MIN), report("#2 the roses are tied", now - 30_000)])]);
   await page.locator('[data-testid="catch-up-subject"]').first().filter({ hasText: "#2 the roses" }).waitFor({ timeout: 5_000 });
   assert.match((await focusedText(page)) ?? "", /#2 the roses/, "focus stays when it moves up");
+  await page.close();
+});
+
+function asks(entry, texts) {
+  return { ...entry, questions: texts.map((text, n) => ({ key: `${entry.paneId}-q${n}`, text, asked: 1, firstAt: 0, lastAt: 0, seenAt: null })) };
+}
+
+const row = (page, text) => page.locator(".catch-up__row", { hasText: text }).last();
+const actions = (page, text) => row(page, text).locator('> [data-testid="catch-up-note-actions"]');
+
+test("a note's own Got it by mouse: that note goes, the rest stay, and only its key goes to main", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("#4 the seed list sorts by week", now - 9 * MIN), report("Frost alerts go out at six.", now - 5 * MIN)]), ["Approve the archive move?", "Which disk gets it, A or B?"]),
+  ]);
+  const ask = row(page, "Approve the archive move?");
+  assert.equal(await actions(page, "Approve the archive move?").isVisible(), false, "hidden until the row is hovered");
+  await ask.hover();
+  await actions(page, "Approve the archive move?").getByRole("button", { name: "Got it" }).click();
+  await page.locator(".catch-up__row", { hasText: "Approve the archive move?" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.locator(".catch-up__row", { hasText: "Which disk gets it, A or B?" }).count(), 1, "the other ask stays");
+  assert.equal(await page.locator('[data-testid="catch-up-subject"]').count(), 2, "the reports stay");
+  assert.equal(await page.getByTestId("catch-up-count").textContent(), "1");
+  assert.deepEqual(await page.evaluate(() => window.__calls), [["noteGotIt", [{ paneId: "pane-a", key: "pane-a-q0" }]]]);
+  // A summary line's own Got it takes its reports together.
+  await page.locator('[data-testid="catch-up-subject"]', { hasText: "Frost alerts" }).hover();
+  await actions(page, "Frost alerts").getByRole("button", { name: "Got it" }).click();
+  await page.locator('[data-testid="catch-up-subject"]', { hasText: "Frost alerts" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-subject"]').count(), 1);
+  await page.close();
+});
+
+test("a row's actions take a column of their own: its headline ends before them, cut, with the lines it had", async (browser, directory) => {
+  const now = Date.now();
+  // One word more each: whatever the font, one of them fills its line, and
+  // with the actions shown would wrap if its lines were not held.
+  const words = "Approve the move of the seed archive to the shed by the gate before the frost, or keep it where the path crew left it last spring".split(" ");
+  const texts = Array.from({ length: words.length - 3 }, (_, n) => words.slice(0, n + 4).join(" "));
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("Frost alerts go out at six every morning for each of the beds by the shed.", now - 5 * MIN)]), texts),
+  ]);
+  const ends = async (head, acts, what) => {
+    const [headBox, actsBox] = [await head.boundingBox(), await acts.boundingBox()];
+    assert.ok(headBox.x + headBox.width <= actsBox.x + 0.5, `${what}: the headline's box (right ${headBox.x + headBox.width}) ends before the actions' (left ${actsBox.x})`);
+  };
+  const cut = { one: 0, two: 0 };
+  for (let n = 0; n < texts.length; n += 1) {
+    const ask = page.locator('[aria-label="Needs you"] .catch-up__row').nth(n);
+    const what = ask.locator("> button .catch-up__what");
+    const acts = ask.locator('> [data-testid="catch-up-note-actions"]');
+    const [rowBefore, whatBefore] = [await ask.boundingBox(), await what.boundingBox()];
+    await ask.hover();
+    await acts.waitFor({ state: "visible", timeout: 5_000 });
+    await ends(what, acts, texts[n]);
+    assert.equal((await what.boundingBox()).height, whatBefore.height, `${texts[n]}: the headline keeps its lines`);
+    assert.equal((await ask.boundingBox()).height, rowBefore.height, `${texts[n]}: the row does not grow under the pointer`);
+    const lines = Math.round(whatBefore.height / 16);
+    if (await what.evaluate((node) => node.scrollHeight > node.clientHeight)) cut[lines === 1 ? "one" : "two"] += 1;
+  }
+  assert.ok(cut.one > 0, "a one-line headline that no longer fits beside the actions is cut on its one line");
+  assert.ok(cut.two > 0, "a two-line headline is cut on its second line");
+  const line = page.locator('[data-testid="catch-up-subject"]', { hasText: "Frost alerts" });
+  await line.hover();
+  await actions(page, "Frost alerts").waitFor({ state: "visible", timeout: 5_000 });
+  await ends(line.locator(".catch-up__line-text"), actions(page, "Frost alerts"), "a summary line");
+  assert.ok(await line.locator(".catch-up__line-text").evaluate((node) => node.scrollWidth > node.clientWidth), "the summary line is cut");
+  await page.close();
+});
+
+test("a note's own Got it by keyboard, open or closed; focus goes to the row in its place", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("#4 the seed list sorts by week", now - 9 * MIN), report("#5 frost alerts go out at six", now - 5 * MIN)]), ["Approve the archive move?", "Which disk gets it, A or B?"]),
+  ]);
+  const first = row(page, "Approve the archive move?").locator("> button");
+  await first.focus();
+  await page.keyboard.press("Tab");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Got it", "Tab from a row reaches its Got it");
+  await page.keyboard.press("Enter");
+  await page.locator(".catch-up__row", { hasText: "Approve the archive move?" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.closest(".catch-up__row")?.textContent?.includes("Which disk gets it")), true, "focus is on the next ask");
+  // Open, its Got it sits in the open row.
+  await page.keyboard.press("Enter");
+  const open = page.locator(".catch-up__row.is-open");
+  await open.waitFor({ timeout: 5_000 });
+  await open.locator(".catch-up__detail").getByRole("button", { name: "Got it" }).focus();
+  await page.keyboard.press("Space");
+  await page.locator(".catch-up__row", { hasText: "Which disk gets it" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.match(await page.evaluate(() => document.activeElement?.textContent ?? ""), /#5 frost alerts/, "then on the first line of Finished");
+  await page.close();
+});
+
+test("the last note's Got it by keyboard: focus goes to the others line, and the panel itself holds nothing", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(
+    browser,
+    directory,
+    [asks(pane("a", []), ["Approve the archive move?"]), asks(pane("b", [report("Raked the paths.", now - 8 * MIN)]), ["Gravel or bark on the paths?"])],
+    ".catch-up__row",
+  );
+  await row(page, "Approve the archive move?").locator("> button").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.locator(".catch-up__row", { hasText: "Approve the archive move?" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "catch-up-others", "focus lands on the others line");
+  // With no others either, focus falls to the panel; it must not keep the list still.
+  await page.evaluate(() => document.activeElement.blur());
+  await page.evaluate((panes) => window.__push(panes), [asks(pane("a", []), ["Keep the old edging?"]), pane("b", [])]);
+  await row(page, "Keep the old edging?").waitFor({ timeout: 5_000 });
+  await row(page, "Keep the old edging?").locator("> button").focus();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await page.locator(".catch-up__row", { hasText: "Keep the old edging?" }).waitFor({ state: "detached", timeout: 5_000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "catch-up-panel");
+  await page.evaluate((panes) => window.__push(panes), [pane("a", [report("Sorted the seed list.", now - MIN)])]);
+  await page.locator('[data-testid="catch-up-subject"]', { hasText: "Sorted the seed list." }).waitFor({ timeout: 5_000 });
+  await page.close();
+});
+
+test("the foot's Got it takes only the listed session's notes; the others' are not sent", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("Sorted the seed list.", now - 9 * MIN)]), ["Approve the archive move?"]),
+    asks(pane("b", [report("Raked the paths.", now - 8 * MIN)]), ["Gravel or bark on the paths?"]),
+  ]);
+  await page.locator(".catch-up__ack").click();
+  const calls = await page.evaluate(() => window.__calls.filter((call) => call[0] === "gotIt"));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][1].map((entry) => entry.paneId), ["pane-a"], "only the session in front");
+  assert.equal(await page.getByTestId("catch-up-others").textContent(), "1 ask in other sessions", "b's ask is still open");
+  await page.close();
+});
+
+test("the other sessions' asks: one quiet line that opens to list them; a press goes to that pane", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    pane("a", [report("Sorted the seed list.", now - 9 * MIN)]),
+    asks(pane("b", [report("Raked the paths.", now - 8 * MIN)]), ["Gravel or bark on the paths?", "Keep the old edging?"]),
+  ]);
+  assert.equal(await page.getByTestId("catch-up-scope").textContent(), "Agent a");
+  assert.equal(await page.getByTestId("catch-up-count").count(), 0, "the count is the asks listed, none here");
+  assert.equal(await page.getByText("Raked the paths.").count(), 0, "another session's report is not listed");
+  const others = page.getByTestId("catch-up-others");
+  assert.equal(await others.textContent(), "2 asks in other sessions");
+  assert.equal(await others.getAttribute("aria-expanded"), "false");
+  await others.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await others.getAttribute("aria-expanded"), "true");
+  const listed = page.getByRole("region", { name: "Other sessions" }).locator(".catch-up__row");
+  assert.equal(await listed.count(), 2);
+  assert.match(await listed.first().textContent(), /Agent b/, "each names its session");
+  await listed.first().locator("> button").click();
+  assert.deepEqual(await page.evaluate(() => window.__went), [{ type: "terminal", workspaceId: "ws-1", tabId: "tab-b", paneId: "pane-b" }]);
+  // Now b is in front: its notes are listed, the ask pressed open, and a's are gone.
+  await page.getByTestId("catch-up-scope").filter({ hasText: "Agent b" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator(".catch-up__row.is-open", { hasText: "Gravel or bark" }).count(), 1);
+  assert.equal(await page.getByText("Sorted the seed list.").count(), 0);
+  assert.equal(await page.getByTestId("catch-up-others").count(), 0, "a has no ask");
+  await page.close();
+});
+
+test("a pane with no agent in front: every session listed, each row named, a press goes to its pane", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    pane("a", [report("Sorted the seed list.", now - 9 * MIN)]),
+    asks(pane("b", [report("Raked the paths.", now - 8 * MIN)]), ["Gravel or bark on the paths?"]),
+  ]);
+  await page.evaluate(() => window.__focus("pane-shell"));
+  await page.getByTestId("catch-up-scope").filter({ hasText: "All sessions" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-subject"]').count(), 2);
+  assert.equal(await page.getByTestId("catch-up-count").textContent(), "1");
+  assert.equal(await page.getByTestId("catch-up-others").count(), 0, "nothing is left out");
+  assert.match(await page.locator('[data-testid="catch-up-subject"]', { hasText: "Raked the paths." }).textContent(), /Agent b/);
+  const ask = row(page, "Gravel or bark").locator("> button");
+  assert.match(await ask.textContent(), /Agent b/);
+  await ask.click();
+  assert.deepEqual(await page.evaluate(() => window.__went.map((target) => target.paneId)), ["pane-b"]);
+  await page.getByTestId("catch-up-scope").filter({ hasText: "Agent b" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator(".catch-up__row.is-open", { hasText: "Gravel or bark" }).count(), 1, "it opens there");
   await page.close();
 });
 

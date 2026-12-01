@@ -73,3 +73,11 @@ export function publishAgentBoardSources(next: AgentBoardSources | null): void {
 export function useAgentBoardSources(): AgentBoardSources {
   return useSyncExternalStore(subscribe, snapshot);
 }
+
+/**
+ * The terminal pane in front while `workspaceId` is the one in view, else
+ * null. Only a change of that pane re-renders the caller (the Catch-up panel).
+ */
+export function useActivePaneOf(workspaceId: string): string | null {
+  return useSyncExternalStore(subscribe, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
+}

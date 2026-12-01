@@ -194,6 +194,15 @@ test("the running row's headline is the agent's step, with its note under it", a
       await expect(row.locator(".catch-up__note")).toHaveText(NOTE);
       await expect(row.locator(".catch-up__meta")).toContainText(TAB);
     });
+
+    await test.step("with its pane in front, the panel lists that session alone, its running row still the step", async () => {
+      await page.getByRole("tab", { name: new RegExp(TAB) }).click();
+      await page.mouse.move(700, 450);
+      await expect(panel.getByTestId("catch-up-scope")).toHaveText(new RegExp(TAB), { timeout: 30_000 });
+      await expect(running.locator(".catch-up__row")).toHaveCount(1);
+      await expect(row.locator(".catch-up__what")).toHaveText(STEP);
+      await expect(row.locator(".catch-up__note")).toHaveText(NOTE);
+    });
     await shot(page, "running");
 
     await test.step("never the command, never the tab's title as the headline", async () => {
@@ -210,7 +219,9 @@ test("the running row's headline is the agent's step, with its note under it", a
 
     await test.step("open, the row still reads the step as written", async () => {
       await row.getByRole("button").first().click();
-      await expect(row.getByRole("button", { name: "Go to session" })).toBeVisible();
+      await expect(row.locator(".catch-up__detail")).toBeVisible();
+      // Running work is no note: the row is its only button.
+      await expect(row.getByRole("button")).toHaveCount(1);
       await expect(row.locator(".catch-up__what")).toHaveText(STEP);
       await expect(row.locator(".catch-up__note")).toHaveText(NOTE);
     });

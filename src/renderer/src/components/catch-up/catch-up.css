@@ -389,16 +389,95 @@
   margin-top: 10px;
 }
 
+/* Whose notes are listed: the focused pane's session, or all of them. */
+.catch-up__scope {
+  margin: 0;
+  padding: 2px 8px 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A note's own actions: in its open row's detail, else at the right end of
+   its row while the row is hovered or holds focus, in a column of their
+   own. The headline ends with an ellipsis before them, nothing runs under
+   them, and it keeps the lines it had (useHeldLines in CatchUpPanel.tsx). */
 .catch-up__actions {
   display: flex;
   gap: 6px;
   margin-top: 8px;
 }
 
-.catch-up__go {
-  height: 24px;
-  padding: 0 9px;
-  font-size: 11.5px;
+.catch-up__row:has(> .catch-up__note-actions) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  border-radius: var(--radius-control, 7px);
+}
+
+.catch-up__note-actions {
+  display: none;
+  gap: 4px;
+  padding: 2px 2px 0 4px;
+}
+
+.catch-up__row:hover > .catch-up__note-actions,
+.catch-up__row:focus-within > .catch-up__note-actions {
+  display: flex;
+}
+
+.catch-up__row:has(> .catch-up__note-actions):hover,
+.catch-up__row:has(> .catch-up__note-actions):focus-within {
+  background: var(--hover);
+}
+
+.catch-up__row:has(> .catch-up__note-actions):hover > .catch-up__open,
+.catch-up__row:has(> .catch-up__note-actions):focus-within > .catch-up__open {
+  background: transparent;
+}
+
+.catch-up__row:has(> .catch-up__note-actions):hover > .catch-up__open .catch-up__what,
+.catch-up__row:has(> .catch-up__note-actions):focus-within > .catch-up__open .catch-up__what {
+  -webkit-line-clamp: var(--catch-up-lines, 2);
+}
+
+.catch-up__act {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+
+/* The asks of the other sessions: one quiet line that opens to list them. */
+.catch-up__group.is-others {
+  margin-top: 8px;
+}
+
+.catch-up__others {
+  appearance: none;
+  width: 100%;
+  padding: 3px 8px 3px 26px;
+  border: 0;
+  border-radius: var(--radius-control, 7px);
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 15px;
+  text-align: left;
+  cursor: default;
+}
+
+.catch-up__others:hover {
+  background: var(--hover);
+  color: var(--ink-dim);
+}
+
+.catch-up__others:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 .catch-up__foot {

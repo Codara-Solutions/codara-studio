@@ -1,5 +1,5 @@
 // The Catch-up panel's wiring: the store (catch-up.ts) on the terminal
-// notifier's report feed while the setting is on, its two calls, and the
+// notifier's report feed while the setting is on, its calls, and the
 // "changed" ping, which goes out only when a turn ended or Got it was pressed.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
 
@@ -7,7 +7,7 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { codaraHome } from "./codara-home";
-import { CATCH_UP_FILE, CatchUpStore, parseCatchUpSeen } from "./catch-up";
+import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen } from "./catch-up";
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
 import { activeWindow } from "./notify/deliver";
@@ -60,5 +60,11 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
     const { workspaceId, seen } = (input ?? {}) as { workspaceId?: unknown; seen?: unknown };
     if (typeof workspaceId !== "string") return [];
     return live.gotIt(workspaceId, parseCatchUpSeen(seen));
+  });
+  // One note's own Got it: kept here, never sent to its agent.
+  handle("catchUp:noteGotIt", async (_event, input: unknown): Promise<CatchUpPane[]> => {
+    const { workspaceId, notes } = (input ?? {}) as { workspaceId?: unknown; notes?: unknown };
+    if (typeof workspaceId !== "string") return [];
+    return live.noteGotIt(workspaceId, parseCatchUpNoteRefs(notes));
   });
 }

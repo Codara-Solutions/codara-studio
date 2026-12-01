@@ -3,7 +3,7 @@
 
 import { ipcRenderer } from "electron";
 
-import type { CatchUpPane, CatchUpSeen } from "@shared/catch-up";
+import type { CatchUpNoteRef, CatchUpPane, CatchUpSeen } from "@shared/catch-up";
 import { subscribe } from "../subscribe";
 
 export const catchUpApi = {
@@ -12,6 +12,9 @@ export const catchUpApi = {
   /** Marks what the panel showed as read; returns the workspace's panes after. */
   gotIt: (workspaceId: string, seen: CatchUpSeen[]): Promise<CatchUpPane[]> =>
     ipcRenderer.invoke("catchUp:gotIt", { workspaceId, seen }),
+  /** One note's own Got it (a summary line's reports together); nothing goes to the agent. */
+  noteGotIt: (workspaceId: string, notes: CatchUpNoteRef[]): Promise<CatchUpPane[]> =>
+    ipcRenderer.invoke("catchUp:noteGotIt", { workspaceId, notes }),
   /** Pane id to the question its last report left open, every workspace; empty while off. */
   openQuestions: (): Promise<Record<string, string>> => ipcRenderer.invoke("catchUp:openQuestions"),
   /** A workspace's panes changed: a turn ended or Got it was pressed. */

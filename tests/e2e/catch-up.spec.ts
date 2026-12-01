@@ -8,7 +8,9 @@ import { join } from "node:path";
 // Codara home holding invented reports: absent once switched off; on, its
 // three groups, the count of open asks, a question asked three times, Got
 // it, the state after a restart, newer items waiting while the pointer is on
-// it, and a row's Go to session opening its agent's pane.
+// it, the focused agent's session listed alone with the other sessions'
+// asks behind one line, and a row pressed with a file in front opening its
+// agent's pane.
 //
 // CATCH_UP_SHOTS=<dir> saves the screenshots the pull request shows.
 
@@ -164,7 +166,7 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     await shot(page, "catch-up-panel.png");
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "catch-up-window.png") });
 
-    await panel.getByRole("button", { name: "Got it" }).click();
+    await panel.locator(".catch-up__ack").click();
     await expect(panel.getByRole("region", { name: "Finished" })).toHaveCount(0);
     // Seen asks are still open: the count stays, greyed.
     await expect(panel.getByTestId("catch-up-count")).toHaveClass(/is-seen/);
@@ -212,7 +214,8 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
         ipcMain.handle("agentBoard:activity", async () => [activity]);
         for (const win of BrowserWindow.getAllWindows()) win.webContents.send("agent-board:changed");
       }, working);
-      await expect(again.getByRole("region", { name: "Running" }).getByText("Coupons", { exact: true })).toBeVisible({ timeout: 3_000 });
+      // No step and no note: the headline says it works, the meta line names the tab.
+      await expect(again.getByRole("region", { name: "Running" }).locator(".catch-up__meta", { hasText: "Coupons" })).toBeVisible({ timeout: 3_000 });
     }).toPass({ timeout: 20_000 });
     await expect(again.getByText(/working for 12m/)).toBeVisible();
     // Not the prompt it was sent, nor the answer to an older turn.
@@ -235,8 +238,10 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
     const newer = again.getByRole("button", { name: /newer · show/ });
     await expect(newer).toBeVisible();
     await expect(again.getByText("Ship the coupon change behind a flag?")).toHaveCount(0);
-    // The rows hold, the count does not: it is the open asks right now.
-    const openAsks = next.reduce((sum, pane) => sum + pane.questions.length, 0);
+    // The rows hold, the count does not: it is the open asks right now, of
+    // the session in front (the pane the activity above puts an agent in).
+    await expect(again.getByTestId("catch-up-scope")).toHaveText(/Coupons$/);
+    const openAsks = next[0].questions.length;
     await expect(again.getByTestId("catch-up-count")).toHaveAttribute("aria-label", `${openAsks} open asks`);
     await expect(again.getByTestId("catch-up-count")).not.toHaveClass(/is-seen/);
     await shot(page, "catch-up-newer.png");
@@ -254,17 +259,24 @@ test("on: groups, Got it, a restart, newer items wait, a row opens its pane", as
       },
       { next, ws: WS },
     );
+    // Another session's asks are one line under the lists, which opens to list them.
+    const others = again.getByTestId("catch-up-others");
+    await expect(others).toHaveText("2 asks in other sessions");
+    await expect(again.getByText("Index brand names as well?")).toHaveCount(0);
+    await others.click();
     await expect(again.getByText("Index brand names as well?")).toBeVisible();
     await expect(again.getByRole("button", { name: /newer · show/ })).toHaveCount(0);
 
-    // Another tab in front; a row opens in place, and its Go to session
-    // brings the agent's pane back.
+    // Another tab in front: every session is listed, and pressing a row
+    // brings its agent's pane back, where the row stays open.
     await page.getByText("README.md", { exact: true }).dblclick();
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "false");
+    await expect(again.getByTestId("catch-up-scope")).toHaveText("All sessions");
+    await expect(again.getByText("Index brand names as well?")).toBeVisible();
     await again.getByText("Ship the coupon change behind a flag?").click();
-    await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "false");
-    await again.getByRole("button", { name: "Go to session" }).click();
     await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "true");
+    await expect(again.getByTestId("catch-up-scope")).toHaveText(/Coupons$/);
+    await expect(again.getByRole("button", { name: /Ship the coupon change behind a flag\?/ })).toHaveAttribute("aria-expanded", "true");
 
     // With the setting on, a finished agent whose last report still asks
     // something counts as Needs you in the Agents tab, with that question.
