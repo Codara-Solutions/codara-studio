@@ -9,7 +9,7 @@
 import { lstat, open } from "node:fs/promises";
 import { join } from "node:path";
 
-import { emptyLaneSize, laneSize } from "@shared/lane-size";
+import { emptyLaneSize, laneFileKind, laneSize, UNTRACKED_COUNTED, type LaneUncounted } from "@shared/lane-size";
 import { isRemotePath } from "@shared/remote";
 import {
   MAX_LANE_FILES,
@@ -24,9 +24,9 @@ import { isSafeRefName, parseNameStatusZ, parseNumstatZ } from "./review/review-
 
 const CACHE_MS = 5_000;
 const MAX_PARALLEL = 3;
-/** Untracked files whose lines are counted. The rest still list, with no count. */
-const MAX_COUNTED_UNTRACKED = 100;
-const MAX_COUNTED_BYTES = 256 * 1024;
+/** Untracked files whose lines are counted. The rest still list, with no count, as uncounted. */
+const MAX_COUNTED_UNTRACKED = UNTRACKED_COUNTED.files;
+const MAX_COUNTED_BYTES = UNTRACKED_COUNTED.kilobytes * 1024;
 const MAX_UNTRACKED = 2_000;
 
 export interface LaneBaseDeps {
@@ -70,10 +70,12 @@ async function resolveCompare(cwd: string, deps: LaneBaseDeps): Promise<{ commit
   return { commit: head, base: null };
 }
 
-async function countLines(path: string): Promise<number | null> {
+/** null: not a text file, so no lines, as git counts a binary file. "unread": too big to read. */
+async function countLines(path: string): Promise<number | "unread" | null> {
   // A link is shown by its name and never followed out of the worktree.
   const info = await lstat(path).catch(() => null);
-  if (!info?.isFile() || info.size > MAX_COUNTED_BYTES) return null;
+  if (!info?.isFile()) return null;
+  if (info.size > MAX_COUNTED_BYTES) return "unread";
   const handle = await open(path, "r").catch(() => null);
   if (!handle) return null;
   try {
@@ -109,13 +111,20 @@ export async function computeLaneChanges(cwd: string, deps: LaneBaseDeps = {}): 
         files.push({ ...entry, status: fileStatus(statusByPath.get(entry.path)) });
       }
     }
-    const untracked = (await text(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
+    const allUntracked = (await text(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
       .split("\0")
-      .filter(Boolean)
-      .slice(0, MAX_UNTRACKED);
+      .filter(Boolean);
+    const untracked = allUntracked.slice(0, MAX_UNTRACKED);
+    const uncounted: LaneUncounted = {};
+    const skip = (path: string) => {
+      const kind = laneFileKind(path);
+      uncounted[kind] = (uncounted[kind] ?? 0) + 1;
+    };
+    for (const path of allUntracked.slice(MAX_UNTRACKED)) skip(path);
     for (const [index, path] of untracked.entries()) {
-      const lines = index < MAX_COUNTED_UNTRACKED ? await countLines(join(cwd, path)) : null;
-      files.push({ path, additions: lines ?? 0, deletions: 0, binary: false, status: "untracked" });
+      const lines = index < MAX_COUNTED_UNTRACKED ? await countLines(join(cwd, path)) : "unread";
+      if (lines === "unread") skip(path);
+      files.push({ path, additions: typeof lines === "number" ? lines : 0, deletions: 0, binary: false, status: "untracked" });
     }
     let additions = 0;
     let deletions = 0;
@@ -129,6 +138,7 @@ export async function computeLaneChanges(cwd: string, deps: LaneBaseDeps = {}): 
       deletions,
       fileCount: files.length,
       size: laneSize(files),
+      ...(Object.keys(uncounted).length > 0 ? { uncounted } : {}),
       files: sortLaneFiles(files).slice(0, MAX_LANE_FILES),
     };
   } catch (cause) {

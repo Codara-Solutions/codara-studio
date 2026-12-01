@@ -79,6 +79,33 @@ export function emptyLaneSize(): LaneSize {
   };
 }
 
+/**
+ * Untracked files have no numstat, so the lane reads their lines itself, and
+ * only these (git-lanes.ts): reading every large file would make the panel
+ * slow on a big repository.
+ */
+export const UNTRACKED_COUNTED = { files: 100, kilobytes: 256 } as const;
+
+/**
+ * Untracked files listed with no line count, by kind (past UNTRACKED_COUNTED),
+ * so a part with any is "at least" its number.
+ */
+export type LaneUncounted = Partial<Record<LaneFileKind, number>>;
+
+export function uncountedIn(uncounted: LaneUncounted | undefined, kinds: readonly LaneFileKind[]): number {
+  return kinds.reduce((total, kind) => total + (uncounted?.[kind] ?? 0), 0);
+}
+
+/** What the lane's number counts, for its box and its spoken label. */
+export function laneSizeNote(base: string | null, uncounted: number): string {
+  const what = base
+    ? `Lines changed on this branch since it left ${base}, plus uncommitted changes.`
+    : "Lines in uncommitted changes.";
+  if (uncounted === 0) return what;
+  const files = uncounted === 1 ? "1 untracked file is" : `${uncounted.toLocaleString("en-US")} untracked files are`;
+  return `${what} ${files} not counted: over ${UNTRACKED_COUNTED.kilobytes} KB or past the first ${UNTRACKED_COUNTED.files}.`;
+}
+
 /** A binary file's numstat counts are zero, so it adds nothing to any part. */
 export function laneSize(files: Iterable<{ path: string; additions: number; deletions: number }>): LaneSize {
   const size = emptyLaneSize();
