@@ -112,9 +112,11 @@ interface IntegrationState {
   dir: string;
   /** Null when there is no hook script to point Claude at (no Python). */
   claudeHooks: Record<string, unknown> | null;
-  /** The same with the pane mailbox's hooks, used while `claudeMailbox` is on (claude-mailbox-gate.ts; off until it reads the version). */
+  /** The same with the pane mailbox's hooks, kept in their own file (claude-mailbox-gate.ts). */
   claudeMailboxHooks: Record<string, unknown> | null;
+  /** The gate read the `claude` Studio resolves and it knows those hooks; off until then. */
   claudeMailbox: boolean;
+  claudeMailboxSettingsFile: string;
   separateBrowserTools: SeparateBrowserToolsGuard | null;
   claudeSettingsFile: string;
   /** The `--settings` file, or null while it has nothing to say. */
@@ -283,7 +285,12 @@ export async function writeIntegrationFiles(
   const claudeMailboxHooks = hookScript ? { ...claudeHookSettings(python, hookScript, true) } : null;
   const claudeMailbox = state?.claudeMailbox ?? false;
   const separateBrowserTools = options.separateBrowserTools ?? null;
-  await writeClaudeSettings(claudeSettingsPath, claudeMailbox ? claudeMailboxHooks : claudeHooks, separateBrowserTools);
+  // Two files: the gate read one binary, and only a launch of that binary may
+  // get the mailbox's hooks. A `claude` typed in a pane runs whatever that
+  // shell finds, so the file the pane functions name never carries them.
+  const claudeMailboxSettingsFile = join(dir, "claude", "settings-mailbox.json");
+  await writeClaudeSettings(claudeSettingsPath, claudeHooks, separateBrowserTools);
+  if (claudeMailboxHooks) await writeClaudeSettings(claudeMailboxSettingsFile, claudeMailboxHooks, separateBrowserTools);
   const claudeMcpConfigPaths: Partial<Record<AgentMcpMode, string>> = {};
   for (const mode of MCP_MODES) {
     const path = join(dir, "claude", `mcp-${mode}.json`);
@@ -302,6 +309,7 @@ export async function writeIntegrationFiles(
     claudeHooks,
     claudeMailboxHooks,
     claudeMailbox,
+    claudeMailboxSettingsFile,
     separateBrowserTools,
     claudeSettingsFile: claudeSettingsPath,
     claudeSettingsPath,
@@ -352,15 +360,21 @@ export async function setSeparateBrowserToolsGuard(guard: SeparateBrowserToolsGu
 // One rewrite at a time, each from the state at its turn, so the last switch's file is the one left.
 let settingsWrites: Promise<void> = Promise.resolve();
 function rewriteClaudeSettings(): Promise<void> {
-  const write = async () => void (state && (await writeClaudeSettings(state.claudeSettingsFile, state.claudeMailbox ? state.claudeMailboxHooks : state.claudeHooks, state.separateBrowserTools)));
+  const write = async () => {
+    if (!state) return;
+    await writeClaudeSettings(state.claudeSettingsFile, state.claudeHooks, state.separateBrowserTools);
+    if (state.claudeMailboxHooks) await writeClaudeSettings(state.claudeMailboxSettingsFile, state.claudeMailboxHooks, state.separateBrowserTools);
+  };
   return (settingsWrites = settingsWrites.then(write, write));
 }
 
-/** The Claude Code Studio launches knows the pane mailbox's hooks (claude-mailbox-gate.ts): new sessions follow. */
+/**
+ * The Claude Code Studio resolves knows the pane mailbox's hooks
+ * (claude-mailbox-gate.ts): new sessions Studio starts with that binary follow.
+ * No file changes: both settings files are always written.
+ */
 export async function setClaudeMailbox(mailbox: boolean): Promise<void> {
-  if (!state || state.claudeMailbox === mailbox) return;
-  state.claudeMailbox = mailbox;
-  await rewriteClaudeSettings();
+  if (state) state.claudeMailbox = mailbox;
 }
 
 /** The `-c` value that starts one of the user's Codex servers disabled. */
@@ -426,7 +440,12 @@ function hasFlag(args: readonly string[], flag: string): boolean {
 }
 
 /** The arguments Codara inserts after `claude`; empty for management subcommands. */
-export function claudeLaunchArgs(input: { userArgs: readonly string[]; mode?: AgentMcpMode }): string[] {
+export function claudeLaunchArgs(input: {
+  userArgs: readonly string[];
+  mode?: AgentMcpMode;
+  /** The launch runs the `claude` Studio resolves, the one the mailbox gate read. */
+  studioBinary?: boolean;
+}): string[] {
   if (!state) return [];
   const first = input.userArgs[0];
   if (first !== undefined && CLAUDE_PASS_THROUGH.has(first)) return [];
@@ -434,7 +453,8 @@ export function claudeLaunchArgs(input: { userArgs: readonly string[]; mode?: Ag
   // Claude keeps only the last --settings it is given, so a user's own one
   // wins and Codara's hooks stay out of that session.
   if (state.claudeSettingsPath && !hasFlag(input.userArgs, "--settings")) {
-    out.push("--settings", state.claudeSettingsPath);
+    const mailbox = input.studioBinary === true && state.claudeMailbox && state.claudeMailboxHooks !== null;
+    out.push("--settings", mailbox ? state.claudeMailboxSettingsFile : state.claudeSettingsPath);
   }
   const mcp = state.claudeMcpConfigPaths[input.mode ?? "studio"];
   if (mcp && !readSparkBuiltinOptOuts().has("claude") && !hasFlag(input.userArgs, "--strict-mcp-config")) {

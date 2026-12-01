@@ -208,16 +208,26 @@ async function main() {
     }
   });
 
-  await check("the pane mailbox's hooks only while the gate says the Claude Code knows them; off again, the file of before", async () => {
+  await check("the pane mailbox's hooks reach only a launch of the binary the gate read; a typed claude keeps the file of before", async () => {
     const before = fs.readFileSync(settingsPath, "utf8");
-    assert.equal(JSON.parse(before).hooks.FileChanged, undefined, "off until the version is read");
+    const argsPath = path.join(path.dirname(path.dirname(settingsPath)), "claude", "args.txt");
+    const argsBefore = fs.readFileSync(argsPath, "utf8");
+    const mailboxPath = path.join(path.dirname(settingsPath), "settings-mailbox.json");
+    const settingsOf = (args) => args[args.indexOf("--settings") + 1];
+    assert.equal(JSON.parse(before).hooks.FileChanged, undefined, "the pane functions' file never names the mailbox's events");
+    assert.equal(settingsOf(launch.claudeLaunchArgs({ userArgs: [], studioBinary: true })), settingsPath, "off until the version is read");
     await launch.setClaudeMailbox(true);
-    const on = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
+    const on = JSON.parse(fs.readFileSync(mailboxPath, "utf8"));
     assert.ok(on.hooks.FileChanged[0].hooks[0].asyncRewake && on.hooks.CwdChanged && on.env.FORCE_HYPERLINK === "1");
     assert.match(on.hooks.SessionStart[0].hooks[0].command, / SessionStart mailbox$/);
+    assert.equal(settingsOf(launch.claudeLaunchArgs({ userArgs: [], studioBinary: true })), mailboxPath, "Studio's own launch gets the mailbox file");
+    assert.equal(settingsOf(launch.claudeLaunchArgs({ userArgs: [] })), settingsPath, "any other launch keeps the plain file");
+    await launch.writeShellArgsFiles();
+    assert.equal(fs.readFileSync(settingsPath, "utf8"), before, "the plain file is the same with the gate on");
+    assert.equal(fs.readFileSync(argsPath, "utf8"), argsBefore, "a claude typed in a pane is given the plain file");
+    assert.ok(!argsBefore.includes("settings-mailbox"));
     await launch.setClaudeMailbox(false);
-    await Promise.all([launch.setClaudeMailbox(true), launch.setClaudeMailbox(false)]);
-    assert.equal(fs.readFileSync(settingsPath, "utf8"), before, "switches close together leave the last one's file");
+    assert.equal(settingsOf(launch.claudeLaunchArgs({ userArgs: [], studioBinary: true })), settingsPath, "off again: the plain file");
   });
 
   // Claude Code declares `--mcp-config <configs...>` with commander, which
