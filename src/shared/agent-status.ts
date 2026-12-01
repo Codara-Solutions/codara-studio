@@ -85,6 +85,8 @@ export interface AgentLine {
   task?: string;
   /** The terminal tab the agent runs in; absent for a Cora chat. */
   tabTitle?: string;
+  /** What its newest tool call of the turn does, in words; set while it works and its hooks say. */
+  step?: string;
   /** When the agent entered its state; 0 when unknown. */
   since: number;
   target: NavigationTarget | null;
@@ -175,6 +177,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       fromNote: note !== null,
       task: card.title,
       ...(card.tabTitle ? { tabTitle: card.tabTitle } : {}),
+      ...(card.step ? { step: card.step } : {}),
       since: card.since,
       // A background agent's own workspace shows nothing of it.
       target: card.origin?.target ?? card.target,

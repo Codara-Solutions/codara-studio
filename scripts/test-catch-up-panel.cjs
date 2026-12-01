@@ -75,7 +75,8 @@ const seams = {
         const listeners = new Set();
         window.__setLines = (next) => { lines = next; for (const listener of listeners) listener(); };
         const subscribe = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
-        export function useWorkspaceAgentLines() { return useSyncExternalStore(subscribe, () => lines); }`,
+        export function useWorkspaceAgentLines() { return useSyncExternalStore(subscribe, () => lines); }
+        export const useWorkspaceAgentLinesWithSteps = useWorkspaceAgentLines;`,
       loader: "js",
       resolveDir: ROOT,
     }));
