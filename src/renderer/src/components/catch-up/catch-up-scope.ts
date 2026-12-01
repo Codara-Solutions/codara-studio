@@ -39,7 +39,7 @@ export function catchUpScope(panes: readonly CatchUpPane[], live: readonly Catch
   const key = paneKey(session.paneId);
   const otherPanes = panes
     .filter((pane) => pane.paneId !== session.paneId)
-    .map((pane) => ({ ...pane, questions: catchUpListedQuestions(pane), finished: [], running: [] }))
+    .map((pane) => ({ ...pane, questions: catchUpListedQuestions(pane), finished: [], running: [], asked: [] }))
     .filter((pane) => pane.questions.length > 0);
   const otherLive = live.filter((entry) => entry.key !== key && entry.kind === "asking" && entry.target);
   return {

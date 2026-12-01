@@ -408,6 +408,7 @@ async function main() {
         ["report", "again", "11111111-aaaa", "ws-hooks", "Claude hooks"],
       ]),
   );
+  check("catch-up feed: a prompt sent with Enter from the keyboard says so", reports[0].typed === true);
 
   // ── Hooks: the step the Catch-up panel's running row shows ──
   // The newest lead tool call in words, kept between calls, never a command,
@@ -651,6 +652,13 @@ async function main() {
   feed("h1", "✻ Writing… (1s · ↓ 2 tokens)");
   await sleep(50);
   check("step: busy again after Esc, the stopped turn's step is gone", stepOf() === null);
+  // The Catch-up panel closes a question whose turn Esc stopped: the next
+  // prompt says when the key was pressed.
+  const escFeed = [];
+  const stopEscFeed = mod.onTerminalAgentReport((event) => escFeed.push(event));
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "write the docs again" });
+  stopEscFeed();
+  check("catch-up feed: a prompt after Esc carries when the key was pressed", escFeed.length === 1 && escFeed[0].interruptAt > 0);
 
   // ── Hooks: duration comes from the prompt, not from a stuck phase ──
   feed("h2", "\x1b]633;E;claude\x07Claude Code v2.1.296\r\n");
@@ -658,6 +666,26 @@ async function main() {
   mod.noteTerminalHookEvent("h2", "Stop", { session_id: "33333333", last_assistant_message: "Quick answer." });
   await sleep(1100);
   check("hooks: a short turn's alert has no inflated duration", !/took/.test(T.alerts.at(-1).body) && T.alerts.at(-1).target.paneId === "h2");
+  // Only a prompt sent with Enter from the keyboard is the user's own: not a
+  // command-line prompt, not an injected one (a session message). A Stop
+  // with no words is still a report, with none.
+  const h2Feed = [];
+  const stopH2Feed = mod.onTerminalAgentReport((event) => h2Feed.push(event));
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "33333333", prompt: "given on the command line?" });
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "33333333", last_assistant_message: "Answered." });
+  mod.noteTerminalUserInput("h2");
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "33333333", prompt: "a message from another agent?" });
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "33333333" });
+  mod.noteTerminalUserInput("h2", "is it typed?\r");
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "33333333", prompt: "is it typed?" });
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "33333333", last_assistant_message: "Yes." });
+  stopH2Feed();
+  check(
+    "catch-up feed: typed only from the keyboard; a Stop with no words reports none",
+    JSON.stringify(h2Feed.map((event) => [event.kind, event.typed ?? null, event.message])) ===
+      JSON.stringify([["prompt", false, null], ["report", null, "Answered."], ["prompt", false, null], ["report", null, null], ["prompt", true, null], ["report", null, "Yes."]]),
+  );
+  await sleep(1100);
 
   // ── OSC 7501 program status ──
   // The pane answers the support query; Claude then reports its own state.

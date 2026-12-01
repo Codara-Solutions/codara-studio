@@ -121,8 +121,17 @@
   background: var(--muted);
 }
 
-.catch-up__group.is-finished .catch-up__mark {
+.catch-up__group.is-finished .catch-up__mark,
+.catch-up__group.is-asked .is-done > .catch-up__open > .catch-up__mark {
   color: var(--ok);
+}
+
+/* Why one of the user's own questions has no answer: a quiet line. */
+.catch-up__none {
+  margin: 4px 0 0;
+  color: var(--ink-dim);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .catch-up__text {

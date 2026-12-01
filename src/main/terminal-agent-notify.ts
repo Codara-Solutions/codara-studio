@@ -280,6 +280,10 @@ interface PaneWatcher {
   // text (claude --resume prints the whole transcript at every relaunch).
   dialogWindowUntil: number;
   lastInterruptKeyAt: number;
+  // How the newest submit with text reached the pane, until a prompt event
+  // takes it: from the keyboard, or injected (a session message, a line
+  // Studio typed). A prompt with none was given on the command line.
+  lastSubmitSource: "typed" | "injected" | null;
   lastHookEventAt: number;
   // Claude tool calls announced by PreToolUse and not yet answered by
   // PostToolUse. A permission dialog can only be on screen while one is
@@ -469,6 +473,7 @@ export function syncTerminalNotifyPanes(input: {
       screenDialogAt: 0,
       dialogWindowUntil: 0,
       lastInterruptKeyAt: 0,
+      lastSubmitSource: null,
       lastHookEventAt: 0,
       pendingToolCalls: 0,
       lastToolDetail: null,
@@ -1272,6 +1277,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // slash command (/status goes to Codex, not to the agent): a message.
   const sentText = !answersDialog && (data === undefined || ((typed !== "" || draftBefore) && !w.draftSlash));
   w.lastSubmitAt = now;
+  if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
   // slash command, a turn the user stopped) leaves an idle turn behind, and
@@ -1425,7 +1431,9 @@ export function noteTerminalHookEvent(
         return;
       }
       w.hookFollowUp = false;
-      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt });
+      const typed = w.lastSubmitSource === "typed";
+      w.lastSubmitSource = null;
+      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
         w.turn.source = "prompt";
@@ -1567,12 +1575,11 @@ function handleClaudeStop(
   payload: Record<string, unknown> | null,
 ): void {
   const message = summarizeAgentMessage(payload?.last_assistant_message);
-  if (typeof payload?.last_assistant_message === "string") {
-    w.finalMessage = payload.last_assistant_message;
-    if (hookName === "Stop") {
-      emitAgentReport(w, { kind: "report", sessionId: stringField(payload, "session_id"), message: w.finalMessage });
-    }
-  }
+  const said = typeof payload?.last_assistant_message === "string";
+  if (said) w.finalMessage = payload.last_assistant_message as string;
+  // A turn that ended with no words of its own (an error, a Claude Code that
+  // sends none) is reported with none: a question asked in it gets no answer.
+  emitAgentReport(w, { kind: "report", sessionId: stringField(payload, "session_id"), message: said && hookName === "Stop" ? w.finalMessage : null });
   const followUp = w.hookFollowUp;
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
@@ -2741,6 +2748,10 @@ export interface TerminalAgentReport {
   message: string | null;
   /** A prompt's text, when the agent's hook says it (Claude's UserPromptSubmit). */
   prompt?: string | null;
+  /** The prompt was sent with Enter from the keyboard in the pane, not injected or given on the command line. */
+  typed?: boolean;
+  /** The pane's last Esc or Ctrl+C before the prompt (ms), when there was one. */
+  interruptAt?: number;
   at: number;
 }
 
@@ -2753,7 +2764,7 @@ export function onTerminalAgentReport(listener: (event: TerminalAgentReport) => 
 
 function emitAgentReport(
   w: PaneWatcher,
-  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt">,
+  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "interruptAt">,
 ): void {
   if (reportListeners.size === 0 || w.excluded) return;
   const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, ...report, at: Date.now() };

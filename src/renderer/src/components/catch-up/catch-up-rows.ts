@@ -4,8 +4,9 @@
 // open row is read, once per item (a live line changing every minute does
 // not read it again), into its headline and the Markdown drawn under it.
 
-import type { CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
+import type { CatchUpAsked, CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
 import { catchUpExplainPending, catchUpListedQuestions, catchUpPlainText, unseenQuestionCount } from "@shared/catch-up";
+import { catchUpAskedLine } from "@shared/catch-up-asked";
 import { catchUpListMarkdown, parseCatchUpInline, splitCatchUpMarkdown, type CatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
@@ -27,8 +28,14 @@ export interface CatchUpRow {
   noteRef?: CatchUpNoteRef;
   /** Explain more was asked on it since its session's last report. */
   explaining?: boolean;
+  /** The user's own question, still waiting for its answer. */
+  waiting?: boolean;
   /** What the open row is read from: the stored item, or nothing but its line. */
-  source: { kind: "question"; item: CatchUpQuestion } | { kind: "finished"; item: CatchUpItem } | { kind: "plain"; literal?: true };
+  source:
+    | { kind: "question"; item: CatchUpQuestion }
+    | { kind: "finished"; item: CatchUpItem }
+    | { kind: "asked"; item: CatchUpAsked }
+    | { kind: "plain"; literal?: true };
 }
 
 export interface CatchUpRowDetail {
@@ -40,10 +47,14 @@ export interface CatchUpRowDetail {
   proof: string;
   /** A running row's note under its step, read as the rail note it is. */
   note?: CatchUpInline[];
+  /** The user's own question: what he typed in full (when the headline is not all of it), and the answer or why none came. */
+  asked?: { question: string; answer: string; none: string };
 }
 
 export interface CatchUpRowGroups {
   needs: CatchUpRow[];
+  /** The user's own questions, newest first. */
+  asked: CatchUpRow[];
   finished: CatchUpRow[];
   running: CatchUpRow[];
 }
@@ -65,6 +76,7 @@ export function catchUpRowGroups(
   named = true,
 ): CatchUpRowGroups {
   const needs: CatchUpRow[] = [];
+  const asked: CatchUpRow[] = [];
   const finished: CatchUpRow[] = [];
   const running: CatchUpRow[] = [];
   const plain = { kind: "plain" } as const;
@@ -109,6 +121,22 @@ export function catchUpRowGroups(
         source: { kind: "question", item: question },
       });
     }
+    for (const entry of [...(pane.asked ?? [])].reverse()) {
+      const waiting = entry.state === "waiting";
+      const when = waiting ? `waiting for the answer · asked ${ago(entry.at, now)}` : entry.state === "answered" ? `answered ${ago(entry.doneAt ?? entry.at, now)}` : ago(entry.doneAt ?? entry.at, now);
+      const line = catchUpAskedLine(entry);
+      asked.push({
+        key: `${pane.paneId}:a:${entry.key}`,
+        target,
+        text: entry.headline,
+        ...(line ? { note: line } : {}),
+        meta: meta(when),
+        where: where(when),
+        noteRef: { paneId: pane.paneId, key: entry.key },
+        ...(waiting ? { waiting: true } : {}),
+        source: { kind: "asked", item: entry },
+      });
+    }
     // One row per report: its first result is the headline, the rest a list.
     for (const item of [...pane.finished].reverse()) {
       finished.push({
@@ -129,7 +157,7 @@ export function catchUpRowGroups(
     }
   }
   needs.sort((a, b) => Number(Boolean(a.seen)) - Number(Boolean(b.seen)));
-  return { needs, finished, running };
+  return { needs, asked, finished, running };
 }
 
 /** The open asks in the newest list, held or not: the panel's count. */
@@ -172,6 +200,16 @@ export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   let detail: CatchUpRowDetail;
   if (source.kind === "question") {
     detail = { ...split(source.item.body, catchUpPlainText(source.item.text)), proof: "" };
+  } else if (source.kind === "asked") {
+    const item = source.item;
+    // The prompt in full only when the headline is not all of it.
+    const whole = item.text.replace(/\s+/g, " ").trim() === item.headline ? "" : item.text;
+    detail = {
+      head: [{ kind: "text", text: item.headline }],
+      body: "",
+      proof: "",
+      asked: { question: whole, answer: item.answer ?? "", none: item.state === "answered" ? "" : catchUpAskedLine(item) },
+    };
   } else {
     const item = source.item;
     const first = split(item.items?.[0], catchUpPlainText(item.text));
