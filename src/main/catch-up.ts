@@ -28,7 +28,7 @@ import {
   type CatchUpSeen,
 } from "@shared/catch-up";
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
-import { studioMailboxTextIn, studioTypedMessage } from "@shared/studio-message";
+import { studioTypedMessage } from "@shared/studio-message";
 import type { TerminalAgentReport } from "./terminal-agent-notify";
 
 export const CATCH_UP_FILE = "catch-up.json";
@@ -345,26 +345,21 @@ export class CatchUpStore {
    * Whether this prompt event is a line Explain more typed: asking for more
    * answers nothing, so the asks stay. Each line is matched once. Lines
    * queued behind one turn may come as one prompt, a line each: it is ours
-   * only when every line of it is. A line left in a Claude session's mailbox
-   * comes back as the prompt of the wake, inside Claude's notice.
+   * only when every line of it is, marker aside. A mailbox wake is no prompt event.
    */
   private ownPrompt(event: TerminalAgentReport): boolean {
     const sent = this.explained.get(event.paneId);
     if (!sent?.length) return false;
     const live = sent.filter((entry) => event.at - entry.at < EXPLAIN_PROMPT_MS);
     const text = event.prompt?.trim();
-    const woke = text ? studioMailboxTextIn(text) : null;
     const lines = text ? text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean) : [];
     const left = [...live];
-    const take = (match: (line: string) => boolean): boolean => {
-      const index = left.findIndex((entry) => match(entry.line));
-      if (index >= 0) left.splice(index, 1);
-      return index >= 0;
-    };
-    const ours = woke !== null
-      ? take((line) => woke.startsWith(line))
-      : text
-      ? lines.every((line) => take((sentLine) => sentLine === (studioTypedMessage(line) ?? line)))
+    const ours = text
+      ? lines.every((line) => {
+          const index = left.findIndex((entry) => entry.line === (studioTypedMessage(line) ?? line));
+          if (index >= 0) left.splice(index, 1);
+          return index >= 0;
+        })
       : (() => {
           const index = left.findIndex((entry) => event.at - entry.at < EXPLAIN_BARE_PROMPT_MS);
           if (index >= 0) left.splice(index, 1);

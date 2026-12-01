@@ -59,11 +59,11 @@ export interface ClaudeHookCommand {
   timeout?: number;
 }
 
-/** The pane's mailbox (pane-mailbox.ts): read by the script, never recorded as an event. */
-export const MAILBOX_HOOK_EVENT = "FileChanged";
+/** The pane's mailbox (pane-mailbox.ts): run by the script, never recorded as events. */
+type MailboxHookEvent = "FileChanged" | "CwdChanged";
 
 export interface ClaudeHookSettings {
-  hooks: Record<HookEventName | typeof MAILBOX_HOOK_EVENT, Array<{ hooks: ClaudeHookCommand[] }>>;
+  hooks: Record<HookEventName | MailboxHookEvent, Array<{ hooks: ClaudeHookCommand[] }>>;
 }
 
 // Resolve symlinks as far as the path actually exists, then re-append the
@@ -170,7 +170,7 @@ const LEGACY_HOOK_LAUNCHER_CODE = HOOK_LAUNCHER_CODE.replace(
 export function buildHookCommand(
   python: string,
   scriptPath: string,
-  hookName: HookEventName | typeof MAILBOX_HOOK_EVENT,
+  hookName: HookEventName | MailboxHookEvent,
 ): ClaudeHookCommand {
   return {
     type: "command",
@@ -182,18 +182,16 @@ export function buildHookCommand(
 
 /**
  * The `--settings` file content: hooks only, one catch-all entry per event.
- * The mailbox's FileChanged entry runs in the background (asyncRewake): its
- * exit 2 wakes an idle session with the message. It has no matcher, so it
- * hears every file the session watches and takes only its own pane's mailbox.
+ * The mailbox's FileChanged entry runs in the background; its exit 2 wakes the
+ * session (asyncRewake). CwdChanged names the mailbox again after a `cd`.
  */
 export function claudeHookSettings(python: string, scriptPath: string): ClaudeHookSettings {
   const hooks = {} as ClaudeHookSettings["hooks"];
   for (const event of HOOK_EVENTS) {
     hooks[event] = [{ hooks: [buildHookCommand(python, scriptPath, event)] }];
   }
-  hooks[MAILBOX_HOOK_EVENT] = [
-    { hooks: [{ ...buildHookCommand(python, scriptPath, MAILBOX_HOOK_EVENT), asyncRewake: true, timeout: 30 }] },
-  ];
+  hooks.FileChanged = [{ hooks: [{ ...buildHookCommand(python, scriptPath, "FileChanged"), asyncRewake: true, timeout: 30 }] }];
+  hooks.CwdChanged = [{ hooks: [buildHookCommand(python, scriptPath, "CwdChanged")] }];
   return { hooks };
 }
 

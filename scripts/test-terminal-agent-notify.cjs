@@ -454,6 +454,13 @@ async function main() {
   check("step: the follow-up's own call", stepOf() === "Reading exporter.ts");
   mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Exporter checked." });
   await sleep(1100);
+  // Studio's message from the pane's mailbox wakes Claude: a turn, as a typed line was.
+  const beforeMailbox = alertCount();
+  const studioWake = "Message from Codara Studio, the app this terminal runs in (the user did not type it): CI failed on PR #54.";
+  mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: `<task-notification>\n</task-notification>\n<system-reminder>\n${studioWake}\n</system-reminder>` });
+  mod.noteTerminalHookEvent("h1", "Stop", { ...session, last_assistant_message: "Fixed the build and pushed." });
+  await sleep(1100);
+  check("mailbox: Studio's message starts a turn, announced when it ends", alertCount() === beforeMailbox + 1 && /Fixed the build/.test(T.alerts.at(-1).body));
 
   // ── Hooks: permission prompts need a pending tool call ──
   const beforePrompt = alertCount();

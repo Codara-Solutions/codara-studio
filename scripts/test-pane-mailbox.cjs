@@ -1,16 +1,10 @@
 #!/usr/bin/env node
 "use strict";
 
-// Unit and integration tests for how Studio's own messages reach an agent
-// (src/main/pane-mailbox.ts, createAgentPaneDelivery in src/main/ci-agent-nudge.ts,
-// src/shared/studio-message.ts and the mailbox half of
-// resources/claude-hooks/codara-hook.py). A Claude Code session Studio
-// launched reads them from its mailbox, so nothing is typed in the user's name;
-// Codex, a foreign or old Claude, and a session that does not take the
-// message in time get the typed line, marked as Studio's. The fake receiver
-// runs the shipped hook commands the way Claude Code runs them (SessionStart
-// names the file to watch; FileChanged runs when it changes; exit 2 wakes).
-// Temporary folders only.
+// How Studio's own messages reach an agent: src/main/pane-mailbox.ts,
+// createAgentPaneDelivery (ci-agent-nudge.ts) and the mailbox half of
+// codara-hook.py, whose generated hook commands the fake receiver runs the way
+// Claude Code does. Temporary folders only.
 
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
@@ -23,8 +17,8 @@ const ROOT = path.resolve(__dirname, "..");
 const SCRIPT = path.join(ROOT, "resources", "claude-hooks", "codara-hook.py");
 const MARK = "[From Codara Studio, not typed by you] ";
 const LABEL = "Message from Codara Studio, the app this terminal runs in (the user did not type it): ";
-const CAN_RUN_HOOK =
-  process.platform !== "win32" && spawnSync("python3", ["-c", "import sys"], { stdio: "ignore" }).status === 0;
+const CAN_RUN_HOOK = process.platform !== "win32" && spawnSync("python3", ["-c", "import sys"], { stdio: "ignore" }).status === 0;
+const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 async function build(out, entry, name) {
   const outfile = path.join(out, `${name}.cjs`);
@@ -45,154 +39,210 @@ async function build(out, entry, name) {
 }
 
 const TESTS = [];
-function test(name, fn) {
-  TESTS.push({ name, fn });
+function test(name, fn, needsHook = false) {
+  TESTS.push({ name, fn, needsHook });
 }
 
 /** createAgentPaneDelivery with a scripted mailbox and typer. */
-function delivery(nudge, outcome) {
-  const d = { mailboxed: [], typed: [], logs: [] };
+function scripted(nudge, outcome) {
+  const d = { mailboxed: [], typed: [] };
   d.deliver = nudge.createAgentPaneDelivery({
     mailbox: async (paneId, text) => {
       d.mailboxed.push({ paneId, text });
       if (outcome instanceof Error) throw outcome;
       return outcome;
     },
-    type: async (paneId, line, opts) => {
-      d.typed.push({ paneId, line, opts });
-      return true;
-    },
-    log: (message) => d.logs.push(message),
+    type: async (paneId, line, opts) => (d.typed.push({ paneId, line, opts }), true),
+    log: () => undefined,
   });
   return d;
 }
 
-/**
- * A stand-in for Claude Code in one pane: runs Studio's generated hook
- * commands through /bin/sh as Claude does, watches what SessionStart names,
- * and counts what a FileChanged exit 2 hands to the model.
- */
-function fakeClaude(installer, home, paneId) {
+/** createAgentPaneDelivery with Studio's own typer on a fake pty. */
+function live(nudge, mailbox, injected) {
+  return nudge.createAgentPaneDelivery({
+    mailbox,
+    type: nudge.createAgentPaneTyper({
+      hasSession: () => true,
+      shellPid: () => null,
+      foregroundGroup: async () => null,
+      inject: (paneId, line) => injected.push(line),
+      noteSubmit: () => undefined,
+    }),
+    log: () => undefined,
+  });
+}
+
+function readyDir(temp, mark = "{}") {
+  const dir = path.join(temp, "pane-mailbox");
+  fs.mkdirSync(dir, { recursive: true });
+  if (mark !== null) fs.writeFileSync(path.join(dir, "pane-1.ready"), mark);
+  return dir;
+}
+
+/** Runs one of Studio's generated hook commands through /bin/sh, as Claude Code does. */
+function hookRunner(installer, home, paneId) {
   const settings = installer.claudeHookSettings("python3", SCRIPT);
   const env = { ...process.env, SPARK_PANE_ID: paneId, SPARK_HOME_DIR: home };
   delete env.CODARA_HOME_DIR;
   delete env.SPARK_USER_DATA_DIR;
-  const run = (event, payload) =>
-    spawnSync("/bin/sh", ["-c", settings.hooks[event][0].hooks[0].command], { env, input: JSON.stringify(payload), encoding: "utf8" });
-  const start = run("SessionStart", { hook_event_name: "SessionStart", session_id: "s-1", source: "startup" });
+  return (event, payload) =>
+    spawnSync("/bin/sh", ["-c", settings.hooks[event][0].hooks[0].command], { env, input: JSON.stringify({ hook_event_name: event, ...payload }), encoding: "utf8" });
+}
+
+/** A stand-in for Claude Code in one pane: watches what SessionStart names and counts what a FileChanged exit 2 hands the model. */
+function fakeClaude(installer, home, paneId) {
+  const run = hookRunner(installer, home, paneId);
+  const start = run("SessionStart", { session_id: "s-1", source: "startup" });
   assert.equal(start.status, 0, start.stderr);
-  const watchPaths = JSON.parse(start.stdout.trim()).hookSpecificOutput.watchPaths;
-  const fake = { model: [], exits: [], watchPaths, closed: false };
-  const [watched] = watchPaths;
-  let busy = false;
-  const fire = () => {
-    if (busy || fake.closed || !fs.existsSync(watched)) return;
-    busy = true;
-    const proc = run("FileChanged", { hook_event_name: "FileChanged", file_path: watched, event: "add", session_id: "s-1" });
-    busy = false;
+  const fake = { model: [], exits: [], watchPaths: JSON.parse(start.stdout).hookSpecificOutput.watchPaths, run };
+  const [watched] = fake.watchPaths;
+  const watcher = fs.watch(path.dirname(watched), (_type, name) => {
+    if (name !== path.basename(watched) || fake.closed || !fs.existsSync(watched)) return;
+    const proc = run("FileChanged", { file_path: watched, event: "add", session_id: "s-1" });
     fake.exits.push(proc.status);
     if (proc.status === 2) fake.model.push(proc.stderr.trim());
-  };
-  const watcher = fs.watch(path.dirname(watched), (_type, name) => {
-    if (name === path.basename(watched)) fire();
   });
   fake.end = () => {
     fake.closed = true;
     watcher.close();
-    return run("SessionEnd", { hook_event_name: "SessionEnd", session_id: "s-1", reason: "exit" });
+    return run("SessionEnd", { session_id: "s-1", reason: "exit" });
   };
   return fake;
 }
 
+function catchUpStore(store, temp, explain) {
+  const listeners = new Set();
+  const catchUp = new store.CatchUpStore({
+    file: path.join(temp, "catch-up.json"),
+    now: () => 20 * 60_000,
+    subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
+    changed: () => undefined,
+    recordDir: (workspaceId) => path.join(temp, "workspace-data", workspaceId),
+    recordDirs: () => [],
+    explain,
+  });
+  catchUp.setEnabled(true);
+  const emit = (paneId, event) => {
+    for (const listener of listeners) listener({ paneId, workspaceId: "ws-1", tabId: "t", tabTitle: "t", sessionId: "s-1", at: 20 * 60_000, ...event });
+  };
+  return { catchUp, emit };
+}
+
+/** The CI watcher's path: the nudger's waiting rules, then `deliver`, for one pane. */
+function ciNudger(nudge, pane, deliver) {
+  const answers = [];
+  const timers = [];
+  const nudger = nudge.createCiAgentNudger({
+    panesFor: () => [{ ...pane }],
+    type: (paneId, line, wanted) => (answers.push(deliver(paneId, line, { claude: true, stashDraft: true, wanted })), answers.at(-1)),
+    now: () => 10_000_000,
+    setTimeout: (fn) => timers.push(fn),
+    clearTimeout: () => undefined,
+    log: () => undefined,
+  });
+  return { nudger, answers, timers };
+}
+
 const mailboxDir = (home) => path.join(home, "pane-mailbox");
+const WS = { id: "ws-wt", name: "wt", cwd: "/wt/a", color: "#000", workers: [] };
 
 // ── Choosing the route ──
 
 test("a Claude Code session Studio launched gets the line through its mailbox, named as Studio's; nothing is typed", async ({ nudge }) => {
-  const d = delivery(nudge, "taken");
-  const sent = await d.deliver("pane-1", `${MARK}CI failed on PR #54: "build".`, { claude: true, stashDraft: true });
-  assert.equal(sent, true);
+  const d = scripted(nudge, "taken");
+  assert.equal(await d.deliver("pane-1", `${MARK}CI failed on PR #54: "build".`, { claude: true, stashDraft: true }), true);
   assert.deepEqual(d.mailboxed, [{ paneId: "pane-1", text: `${LABEL}CI failed on PR #54: "build".` }]);
   assert.deepEqual(d.typed, []);
 });
 
-test("Codex gets the typed line, opening with the marker once; its mailbox is not tried", async ({ nudge }) => {
-  const d = delivery(nudge, "taken");
-  await d.deliver("pane-2", "Explain more, simply, your ask: \"Disk A or B?\"", { claude: false });
-  await d.deliver("pane-2", `${MARK}CI failed on PR #54: "build".`, { claude: false });
-  assert.deepEqual(d.mailboxed, []);
-  assert.deepEqual(
-    d.typed.map((entry) => entry.line),
-    [`${MARK}Explain more, simply, your ask: "Disk A or B?"`, `${MARK}CI failed on PR #54: "build".`],
-  );
-});
-
-test("a session that is not Studio's, an old Claude Code, a refused or failed mailbox: the typed line, marked", async ({ nudge }) => {
-  for (const outcome of ["not-ready", "not-taken", new Error("EACCES")]) {
-    const d = delivery(nudge, outcome);
-    const sent = await d.deliver("pane-3", "Explain more, simply, your report.", { claude: true, stashDraft: true });
-    assert.equal(sent, true, String(outcome));
-    assert.equal(d.mailboxed.length, 1);
-    assert.deepEqual(d.typed, [{ paneId: "pane-3", line: `${MARK}Explain more, simply, your report.`, opts: { stashDraft: true, wanted: undefined } }]);
+test("Codex (mailbox not tried), a session not Studio's, an old Claude Code, a refused or failed mailbox: the typed line, marked once", async ({ nudge }) => {
+  for (const [claude, outcome] of [[false, "taken"], [true, "not-ready"], [true, "not-taken"], [true, new Error("EACCES")]]) {
+    const d = scripted(nudge, outcome);
+    assert.equal(await d.deliver("pane-3", `${claude ? "" : MARK}Explain more, simply, your report.`, { claude, stashDraft: claude }), true, String(outcome));
+    assert.equal(d.mailboxed.length, claude ? 1 : 0);
+    assert.deepEqual(d.typed, [{ paneId: "pane-3", line: `${MARK}Explain more, simply, your report.`, opts: { stashDraft: claude, wanted: undefined } }]);
   }
 });
 
-test("a line withdrawn before it goes is neither left in the mailbox nor typed by the mailbox step", async ({ nudge }) => {
-  const d = delivery(nudge, "taken");
+test("unsure: a message that could not be withdrawn may still be read, so it is neither typed nor counted as sent", async ({ nudge }) => {
+  const d = scripted(nudge, "unsure");
+  assert.equal(await d.deliver("pane-3", "CI failed.", { claude: true }), false);
+  assert.deepEqual(d.typed, []);
+});
+
+test("a line withdrawn before it goes is not left in the mailbox; the typer, which asks again, decides", async ({ nudge }) => {
+  const d = scripted(nudge, "taken");
   await d.deliver("pane-1", "x", { claude: true, wanted: () => false });
   assert.deepEqual(d.mailboxed, []);
-  assert.equal(d.typed.length, 1, "the typer still decides, and it checks wanted itself");
   assert.equal(d.typed[0].opts.wanted(), false);
+});
+
+test("a pane that got busy while its mailbox went untaken gets nothing typed; the line waits and goes once it is free", async ({ mailbox, nudge, temp }) => {
+  const pane = { paneId: "pane-1", state: "idle", lastInputAt: 0, rank: 0 };
+  const injected = [];
+  // The user starts a turn while Studio waits for the session to take it.
+  const leave = mailbox.createPaneMailbox({ dir: readyDir(temp), takeMs: 100, pollMs: 50, sleep: async () => void (pane.state = "working") });
+  const { nudger, answers, timers } = ciNudger(nudge, pane, live(nudge, leave, injected));
+  nudger.failing(WS, { repository: "a/b", number: 5, headOid: "c1", failed: ["build"] });
+  assert.equal(await answers[0], false);
+  assert.deepEqual(injected, [], "nothing typed into a turn");
+  assert.equal(nudger.queued(), 1, "the line still waits");
+  // Free again: this listener already let a message go, so the line is typed at once.
+  pane.state = "idle";
+  await tick();
+  timers.shift()();
+  assert.equal(await answers[1], true);
+  assert.ok(injected.length === 1 && injected[0].startsWith(`${MARK}CI failed on PR #5`), injected.join("\n"));
+  await tick();
+  assert.equal(nudger.queued(), 0);
 });
 
 // ── The mailbox on disk ──
 
-test("no ready mark (not Studio's hooks, or a pane id that could leave the folder): not-ready, nothing written", async ({ mailbox, temp }) => {
-  const dir = path.join(temp, "pane-mailbox");
-  fs.mkdirSync(dir, { recursive: true });
+test("no ready mark (not Studio's hooks, a pane id that could leave the folder): not-ready, nothing written", async ({ mailbox, temp }) => {
+  const dir = readyDir(temp, null);
   const leave = mailbox.createPaneMailbox({ dir, takeMs: 300, pollMs: 50 });
-  assert.equal(await leave("pane-1", "hello"), "not-ready");
   fs.writeFileSync(path.join(temp, "x.ready"), "{}");
-  assert.equal(await leave("../x", "hello"), "not-ready");
-  assert.deepEqual(fs.readdirSync(dir), []);
-});
-
-test("ready but nobody takes it (Claude Code too old to watch files, or gone): withdrawn after the wait, nothing left", async ({ mailbox, temp }) => {
-  const dir = path.join(temp, "pane-mailbox");
-  fs.mkdirSync(dir, { recursive: true });
+  assert.deepEqual([await leave("pane-1", "hello"), await leave("../x", "hello"), fs.readdirSync(dir)], ["not-ready", "not-ready", []]);
+  // Ready, but nobody takes it (Claude Code too old to watch files, or gone): withdrawn, and not waited for again until the mark changes.
   fs.writeFileSync(path.join(dir, "pane-1.ready"), "{}");
-  const leave = mailbox.createPaneMailbox({ dir, takeMs: 300, pollMs: 50 });
   assert.equal(await leave("pane-1", "hello"), "not-taken");
   assert.deepEqual(fs.readdirSync(dir), ["pane-1.ready"]);
+  const started = Date.now();
+  assert.equal(await leave("pane-1", "again"), "not-ready");
+  assert.ok(Date.now() - started < 100);
+  fs.writeFileSync(path.join(dir, "pane-1.ready"), '{"sessions":["s-2"]}');
+  assert.equal(await leave("pane-1", "again"), "not-taken", "a new session in the pane is tried again");
+});
+
+test("an untaken message that cannot be withdrawn is reported unsure", async ({ mailbox, temp }) => {
+  if (process.platform === "win32" || process.getuid?.() === 0) return console.log("  skipped: needs folder permissions");
+  const dir = readyDir(temp);
+  const leave = mailbox.createPaneMailbox({ dir, takeMs: 100, pollMs: 50, sleep: async () => fs.chmodSync(dir, 0o500) });
+  try {
+    assert.equal(await leave("pane-1", "hello"), "unsure");
+  } finally {
+    fs.chmodSync(dir, 0o700);
+  }
 });
 
 test("the shipped hook: SessionStart names the mailbox and marks it ready; FileChanged takes it and exits 2 with the text; SessionEnd unmarks", async ({ installer, mailbox, temp }) => {
-  if (!CAN_RUN_HOOK) return console.log("  skipped: needs /bin/sh and python3");
   const home = path.join(temp, "home");
   const claude = fakeClaude(installer, home, "pane-7");
   assert.deepEqual(claude.watchPaths, [path.join(mailboxDir(home), "pane-7.msg")]);
   assert.equal((fs.statSync(mailboxDir(home)).mode & 0o777).toString(8), "700");
-  assert.ok(fs.existsSync(path.join(mailboxDir(home), "pane-7.ready")));
   const leave = mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 });
   assert.equal(await leave("pane-7", `${LABEL}hello`), "taken");
   assert.deepEqual(claude.model, [`${LABEL}hello`]);
-  // The unlink of the take, or any other file the session watches, wakes nothing.
-  assert.ok(claude.exits.every((code) => code === 0 || code === 2));
-  const other = spawnSync("/bin/sh", ["-c", installer.claudeHookSettings("python3", SCRIPT).hooks.FileChanged[0].hooks[0].command], {
-    env: { ...process.env, SPARK_PANE_ID: "pane-7", SPARK_HOME_DIR: home },
-    input: JSON.stringify({ file_path: path.join(temp, ".envrc"), event: "change" }),
-    encoding: "utf8",
-  });
-  assert.equal(other.status, 0);
-  assert.equal(other.stderr, "");
-  const end = claude.end();
-  assert.equal(end.status, 0, end.stderr);
-  assert.ok(!fs.existsSync(path.join(mailboxDir(home), "pane-7.ready")));
-  assert.deepEqual(fs.readdirSync(mailboxDir(home)).filter((name) => !name.startsWith(".")), []);
-});
+  // Any other file the session watches wakes nothing.
+  const other = claude.run("FileChanged", { file_path: path.join(temp, ".envrc"), event: "change", session_id: "s-1" });
+  assert.ok(other.status === 0 && other.stderr === "");
+  assert.equal(claude.end().status, 0);
+  assert.deepEqual(fs.readdirSync(mailboxDir(home)), []);
+}, true);
 
 test("a symlink left in the mailbox is never read to the model", async ({ installer, temp }) => {
-  if (!CAN_RUN_HOOK) return console.log("  skipped: needs /bin/sh and python3");
   const home = path.join(temp, "home");
   const claude = fakeClaude(installer, home, "pane-8");
   const secret = path.join(temp, "secret.txt");
@@ -205,74 +255,63 @@ test("a symlink left in the mailbox is never read to the model", async ({ instal
   assert.deepEqual(claude.model, []);
   assert.throws(() => fs.lstatSync(link), "the link was taken away");
   assert.equal(fs.readFileSync(secret, "utf8"), "not for the model");
-});
+}, true);
+
+test("two sessions in one pane (a claude started inside another, or /clear in either order): only the newest takes", async ({ installer, temp }) => {
+  const home = path.join(temp, "home");
+  const run = hookRunner(installer, home, "pane-4");
+  const msg = path.join(mailboxDir(home), "pane-4.msg");
+  const ready = path.join(mailboxDir(home), "pane-4.ready");
+  const sessions = () => JSON.parse(fs.readFileSync(ready, "utf8")).sessions;
+  const take = (session_id) => (fs.writeFileSync(msg, "hello\n"), run("FileChanged", { file_path: msg, event: "add", session_id }).status);
+  run("SessionStart", { session_id: "outer" });
+  run("SessionStart", { session_id: "inner" });
+  assert.deepEqual(sessions(), ["outer", "inner"]);
+  assert.equal(take("outer"), 0, "the outer session leaves the inner one's message");
+  assert.equal(take("inner"), 2);
+  run("SessionEnd", { session_id: "inner", reason: "prompt_input_exit" });
+  assert.equal(take("outer"), 2, "back to the outer session once the inner one ends");
+  // /clear: the new session may start before or after the old one ends.
+  run("SessionStart", { session_id: "new-1" });
+  run("SessionEnd", { session_id: "outer", reason: "clear" });
+  assert.deepEqual(sessions(), ["new-1"]);
+  run("SessionEnd", { session_id: "new-1", reason: "clear" });
+  assert.ok(!fs.existsSync(ready));
+  run("SessionStart", { session_id: "new-2" });
+  assert.deepEqual([sessions(), take("new-1"), take("new-2")], [["new-2"], 0, 2]);
+}, true);
+
+test("a cd replaces the files a session watches: CwdChanged names the mailbox again, for the pane's own sessions only", async ({ installer, temp }) => {
+  const home = path.join(temp, "home");
+  const run = hookRunner(installer, home, "pane-5");
+  run("SessionStart", { session_id: "s-1" });
+  const [mine, other] = ["s-1", "s-9"].map((session_id) => run("CwdChanged", { session_id, old_cwd: temp, new_cwd: home }));
+  assert.deepEqual(JSON.parse(mine.stdout), { hookSpecificOutput: { hookEventName: "CwdChanged", watchPaths: [path.join(mailboxDir(home), "pane-5.msg")] } });
+  assert.ok(other.status === 0 && other.stdout === "");
+}, true);
 
 // ── End to end with a fake receiver ──
 
 test("integration: one CI line and one Explain more line each arrive once in the session's mailbox, and nothing is typed into the pane", async ({ installer, mailbox, nudge, store, temp }) => {
-  if (!CAN_RUN_HOOK) return console.log("  skipped: needs /bin/sh and python3");
   const home = path.join(temp, "home");
   const claude = fakeClaude(installer, home, "pane-9");
   const injected = [];
-  const deliver = nudge.createAgentPaneDelivery({
-    mailbox: mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 }),
-    type: nudge.createAgentPaneTyper({
-      hasSession: () => true,
-      shellPid: () => null,
-      foregroundGroup: async () => null,
-      inject: (paneId, line) => injected.push({ paneId, line }),
-      noteSubmit: () => undefined,
-    }),
-    log: () => undefined,
-  });
+  const deliver = live(nudge, mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 }), injected);
 
-  // The CI watcher's path: the nudger's waiting rules, then this delivery.
-  const answers = [];
-  const timers = [];
-  const nudger = nudge.createCiAgentNudger({
-    panesFor: () => [{ paneId: "pane-9", state: "idle", lastInputAt: 0, rank: 0 }],
-    type: (paneId, line, wanted) => {
-      const answer = deliver(paneId, line, { claude: true, stashDraft: true, wanted });
-      answers.push(answer);
-      return answer;
-    },
-    now: () => 10_000_000,
-    setTimeout: (fn) => timers.push(fn),
-    clearTimeout: () => undefined,
-    log: () => undefined,
-  });
-  const ws = { id: "ws-wt", name: "wt", cwd: "/wt/a", color: "#000", workers: [] };
+  const { nudger, answers } = ciNudger(nudge, { paneId: "pane-9", state: "idle", lastInputAt: 0, rank: 0 }, deliver);
   const failure = { repository: "Acme/Widgets", number: 54, headOid: "a".repeat(40), failed: ["build"], branch: "feat/v2" };
-  nudger.failing(ws, failure);
+  nudger.failing(WS, failure);
   await Promise.all(answers);
-  nudger.failing(ws, failure);
+  nudger.failing(WS, failure);
   await Promise.all(answers);
   assert.equal(answers.length, 1, "once per failing commit");
 
-  // The Catch-up panel's path: Explain more, then the wake's prompt event.
-  const listeners = new Set();
-  const emit = (event) => {
-    for (const listener of listeners) listener({ paneId: "pane-9", workspaceId: "ws-1", tabId: "t", tabTitle: "t", sessionId: "s-1", at: 20 * 60_000, ...event });
-  };
-  const catchUp = new store.CatchUpStore({
-    file: path.join(temp, "catch-up.json"),
-    now: () => 20 * 60_000,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    changed: () => undefined,
-    recordDir: (workspaceId) => path.join(temp, "workspace-data", workspaceId),
-    recordDirs: () => [],
-    explain: async (paneId, line) => ((await deliver(paneId, line, { claude: true, stashDraft: true })) ? null : "not sent"),
-  });
-  catchUp.setEnabled(true);
-  emit({ kind: "report", message: "**Need from you**\n1. Which disk gets the archive, A or B?" });
-  const [entry] = catchUp.list("ws-1");
-  const first = await catchUp.explainMore("ws-1", { paneId: "pane-9", key: entry.questions[0].key });
-  const again = await catchUp.explainMore("ws-1", { paneId: "pane-9", key: entry.questions[0].key });
-  assert.equal(first.sent, true);
-  assert.equal(again.sent, false, "the once-a-minute rule still holds");
+  // The Catch-up panel's path, with its once-a-minute rule.
+  const { catchUp, emit } = catchUpStore(store, temp, async (paneId, line) => ((await deliver(paneId, line, { claude: true, stashDraft: true })) ? null : "not sent"));
+  emit("pane-9", { kind: "report", message: "**Need from you**\n1. Which disk gets the archive, A or B?" });
+  const note = { paneId: "pane-9", key: catchUp.list("ws-1")[0].questions[0].key };
+  assert.equal((await catchUp.explainMore("ws-1", note)).sent, true);
+  assert.equal((await catchUp.explainMore("ws-1", note)).sent, false, "the once-a-minute rule still holds");
 
   claude.end();
   assert.equal(claude.model.length, 2, claude.model.join("\n"));
@@ -280,40 +319,16 @@ test("integration: one CI line and one Explain more line each arrive once in the
   assert.ok(claude.model[1].startsWith(`${LABEL}Explain more, simply, your ask`), claude.model[1]);
   assert.ok(claude.model.every((text) => !text.includes(MARK)), "the typed marker is not in the mailbox text");
   assert.deepEqual(injected, [], "nothing typed into the pane");
-
-  // Claude reports the wake as a prompt holding the text: it is not the user answering the ask.
-  emit({ kind: "prompt", prompt: `<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command "FileChanged": ${claude.model[1]}\n\n` });
-  assert.equal(catchUp.list("ws-1")[0].questions.length, 1, "the ask stays open");
-});
+}, true);
 
 test("Explain more's typed line, now marked, still answers no ask; the user's own words still do", async ({ store, temp }) => {
-  const listeners = new Set();
-  const emit = (event) => {
-    for (const listener of listeners) listener({ paneId: "pane-1", workspaceId: "ws-1", tabId: "t", tabTitle: "t", sessionId: "s-1", at: 20 * 60_000, ...event });
-  };
   const sent = [];
-  const catchUp = new store.CatchUpStore({
-    file: path.join(temp, "catch-up.json"),
-    now: () => 20 * 60_000,
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    changed: () => undefined,
-    recordDir: (workspaceId) => path.join(temp, "workspace-data", workspaceId),
-    recordDirs: () => [],
-    explain: async (_paneId, line) => {
-      sent.push(line);
-      return null;
-    },
-  });
-  catchUp.setEnabled(true);
-  emit({ kind: "report", message: "**Need from you**\n1. Approve the move?\n2. Disk A or B?" });
-  const [entry] = catchUp.list("ws-1");
-  await catchUp.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[0].key });
-  emit({ kind: "prompt", prompt: `${MARK}${sent[0]}` });
+  const { catchUp, emit } = catchUpStore(store, temp, async (_paneId, line) => (sent.push(line), null));
+  emit("pane-1", { kind: "report", message: "**Need from you**\n1. Approve the move?\n2. Disk A or B?" });
+  await catchUp.explainMore("ws-1", { paneId: "pane-1", key: catchUp.list("ws-1")[0].questions[0].key });
+  emit("pane-1", { kind: "prompt", prompt: `${MARK}${sent[0]}` });
   assert.equal(catchUp.list("ws-1")[0].questions.length, 2);
-  emit({ kind: "prompt", prompt: "Use disk B." });
+  emit("pane-1", { kind: "prompt", prompt: "Use disk B." });
   assert.equal(catchUp.list("ws-1")[0].questions.length, 0);
 });
 
@@ -321,11 +336,14 @@ test("Explain more's typed line, now marked, still answers no ask; the user's ow
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "pane-mailbox-test-"));
   let failed = 0;
   try {
-    const nudge = await build(out, "src/main/ci-agent-nudge.ts", "nudge");
-    const mailbox = await build(out, "src/main/pane-mailbox.ts", "mailbox");
-    const store = await build(out, "src/main/catch-up.ts", "store");
-    const installer = await build(out, "src/main/hook-installer.ts", "installer");
-    for (const { name, fn } of TESTS) {
+    const [nudge, mailbox, store, installer] = await Promise.all(
+      ["ci-agent-nudge", "pane-mailbox", "catch-up", "hook-installer"].map((name) => build(out, `src/main/${name}.ts`, name)),
+    );
+    for (const { name, fn, needsHook } of TESTS) {
+      if (needsHook && !CAN_RUN_HOOK) {
+        console.log(`ok - ${name} (skipped: needs /bin/sh and python3)`);
+        continue;
+      }
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
         await fn({ nudge, mailbox, store, installer, temp });

@@ -1,17 +1,18 @@
 // The mailbox of a Claude Code session Studio launched: one file per pane under
 // <codara-home>/pane-mailbox, which Studio's own hooks (the `--settings` file,
-// hook-installer.ts) watch. The SessionStart hook names `<pane>.msg` to
-// Claude's file watcher and leaves `<pane>.ready`; when Studio drops a message
-// there, the FileChanged hook (asyncRewake) takes the file and exits 2, so
-// Claude wakes and hands the text to the model as a hook notice, never as a
-// prompt the user typed (codara-hook.py). SessionEnd removes `<pane>.ready`.
+// hook-installer.ts, run by codara-hook.py) watch. SessionStart names
+// `<pane>.msg` to Claude's file watcher and adds the session to `<pane>.ready`
+// (oldest first); when Studio drops a message there, the newest session's
+// FileChanged hook (asyncRewake) takes the file and exits 2, so Claude wakes
+// and hands the text to the model as a hook notice, never as a prompt the
+// user typed. SessionEnd takes the session off `<pane>.ready`.
 //
 // The hook takes the file by renaming it, and Studio withdraws an untaken one
-// the same way, so exactly one side wins: a message is either taken (and
-// counted as delivered) or withdrawn (and the caller falls back to typing).
-// Nothing takes it when the session is not one Studio launched with these
-// hooks, the pane runs no Claude any more, or Claude Code is too old to
-// watch files: the wait ends after PANE_MAILBOX_TAKE_MS.
+// the same way, so exactly one side wins: taken (delivered) or withdrawn (the
+// caller falls back to typing). Nothing takes it when the session is not one
+// Studio launched with these hooks or Claude Code is too old to watch files:
+// the wait ends after PANE_MAILBOX_TAKE_MS, and later messages skip the wait
+// until the ready mark changes (a session starts or ends in the pane).
 
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -21,8 +22,12 @@ export const PANE_MAILBOX_DIR = "pane-mailbox";
 export const PANE_MAILBOX_TAKE_MS = 4_000;
 const POLL_MS = 100;
 
-/** "taken": the session's hook took it; otherwise nothing reached the session. */
-export type PaneMailboxOutcome = "taken" | "not-ready" | "not-taken";
+/**
+ * "taken": the session's hook took it. "not-ready" and "not-taken": nothing
+ * reached the session. "unsure": it could not be withdrawn and may still be
+ * taken, so the caller must not send it another way now.
+ */
+export type PaneMailboxOutcome = "taken" | "not-ready" | "not-taken" | "unsure";
 
 // Pane ids are Studio's own; one that could leave the folder is refused, not
 // escaped. codara-hook.py applies the same rule.
@@ -40,14 +45,7 @@ export interface PaneMailboxDeps {
   sleep?: (ms: number) => Promise<void>;
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await fs.lstat(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const code = (err: unknown): string | undefined => (err as NodeJS.ErrnoException).code;
 
 /**
  * Leaves `text` in the pane's mailbox and waits for the session to take it.
@@ -59,32 +57,36 @@ export function createPaneMailbox(deps: PaneMailboxDeps): (paneId: string, text:
   const pollMs = deps.pollMs ?? POLL_MS;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const lanes = new Map<string, Promise<unknown>>();
+  // The ready mark as it was when nobody took a message.
+  const deaf = new Map<string, string>();
 
   async function leave(paneId: string, text: string): Promise<PaneMailboxOutcome> {
     const paths = paneMailboxPaths(deps.dir, paneId);
-    if (!paths || !(await exists(paths.ready))) return "not-ready";
+    const mark = paths ? await fs.readFile(paths.ready, "utf8").catch(() => null) : null;
+    if (!paths || mark === null || deaf.get(paneId) === mark) return "not-ready";
     // One left behind by a crash: whatever it said is old news.
     await fs.rm(paths.message, { force: true });
     const temp = join(deps.dir, `.${paneId}.${randomBytes(6).toString("hex")}.tmp`);
     await fs.writeFile(temp, `${text}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
-    try {
-      await fs.rename(temp, paths.message);
-    } catch (err) {
+    await fs.rename(temp, paths.message).catch(async (err: unknown) => {
       await fs.rm(temp, { force: true });
       throw err;
-    }
+    });
     for (let waited = 0; waited < takeMs; waited += pollMs) {
       await sleep(pollMs);
-      if (!(await exists(paths.message))) return "taken";
+      if (!(await fs.lstat(paths.message).then(() => true, () => false))) return "taken";
     }
     const withdrawn = `${paths.message}.withdrawn`;
     try {
       await fs.rename(paths.message, withdrawn);
+      await fs.rm(withdrawn, { force: true }).catch(() => undefined);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ENOENT") return "taken";
-      throw err;
+      if (code(err) === "ENOENT") return "taken";
+      // Not renamed: remove it outright, or say it may still be read.
+      const removed = await fs.rm(paths.message).then(() => "removed", (again: unknown) => code(again));
+      if (removed !== "removed") return removed === "ENOENT" ? "taken" : "unsure";
     }
-    await fs.rm(withdrawn, { force: true });
+    deaf.set(paneId, mark);
     return "not-taken";
   }
 

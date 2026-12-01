@@ -2,10 +2,8 @@
 // notifier's report feed while the setting is on, its calls, and the
 // "changed" ping, which goes out only when a turn ended or Got it was pressed.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
-// Explain more leaves one line in a Claude Code session's mailbox, or types it
-// into the agent's pane through the path a session message takes (pty.inject,
-// then the submit noted), never a key that interrupts; codara_catch_up_read
-// reads the caller's own notes.
+// Explain more sends one line to the agent (createAgentPaneDelivery), never a
+// key that interrupts; codara_catch_up_read reads the caller's own notes.
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -46,13 +44,15 @@ const deliver = createAgentPaneDelivery({
  * otherwise one paste and Enter, never a key that interrupts.
  */
 async function explainInPane(paneId: string, line: string): Promise<string | null> {
-  const evidence = terminalAgentHibernationEvidence(paneId);
-  const refusal = catchUpExplainRefusal(evidence, pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
+  const refusalNow = (): string | null =>
+    catchUpExplainRefusal(terminalAgentHibernationEvidence(paneId), pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
+  const refusal = refusalNow();
   if (refusal) return refusal;
-  const claude = evidence?.runtime === "claude";
+  const claude = terminalAgentHibernationEvidence(paneId)?.runtime === "claude";
   // Typed, a Claude draft left alone a while is stashed and comes back after.
-  const sent = await deliver(paneId, line, { claude, stashDraft: claude });
-  return sent ? null : "Its agent is not running.";
+  // Asked again before typing: an untaken mailbox message takes seconds.
+  const sent = await deliver(paneId, line, { claude, stashDraft: claude, wanted: () => refusalNow() === null });
+  return sent ? null : (refusalNow() ?? "Its agent is not running.");
 }
 
 /** The user closed a pane (pty:dispose). */

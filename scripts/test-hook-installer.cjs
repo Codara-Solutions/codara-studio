@@ -101,7 +101,7 @@ async function main() {
   const script = path.join(scriptDir, "codara-hook.py");
   const settings = hooks.claudeHookSettings("python3", script);
   const events = Object.keys(settings.hooks);
-  check("one entry per Claude event, then the mailbox's", events.join(",") === [...hooks.HOOK_EVENTS, "FileChanged"].join(","), events.join(","));
+  check("one entry per Claude event, then the mailbox's", events.join(",") === [...hooks.HOOK_EVENTS, "FileChanged", "CwdChanged"].join(","), events.join(","));
   check(
     "each entry is one catch-all command handler",
     events.every((event) => settings.hooks[event].length === 1 && settings.hooks[event][0].hooks.length === 1 && settings.hooks[event][0].hooks[0].type === "command" && !("matcher" in settings.hooks[event][0])),
@@ -110,7 +110,7 @@ async function main() {
   check(
     "only the mailbox hook runs in the background and may wake the session",
     mailboxHook.asyncRewake === true && mailboxHook.timeout === 30 && / FileChanged$/.test(mailboxHook.command) &&
-      hooks.HOOK_EVENTS.every((event) => settings.hooks[event][0].hooks[0].asyncRewake === undefined),
+      [...hooks.HOOK_EVENTS, "CwdChanged"].every((event) => settings.hooks[event][0].hooks[0].asyncRewake === undefined),
   );
   check("the content is hooks only", Object.keys(settings).join(",") === "hooks");
   check("the module has no settings writer left", hooks.installClaudeHooks === undefined);
