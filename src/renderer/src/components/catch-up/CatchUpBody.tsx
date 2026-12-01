@@ -71,6 +71,8 @@ export function useCatchUpLinks() {
  * While the renderer loads, the note as plain lines: no table pipes,
  * delimiter rows or block marks, so a row never opens empty or on raw syntax.
  */
+const LIST_ITEM_RE = /^\s*(?:[-*+•]|\d{1,9}[.)])\s+(?:\[[ xX]\]\s+)?/;
+
 function PlainBody({ markdown }: { markdown: string }) {
   // Each paragraph as one plain line (a table's rows read as cells), a code
   // block's lines as written (a "# comment" is no heading), its fences dropped.
@@ -88,6 +90,10 @@ function PlainBody({ markdown }: { markdown: string }) {
       code = !code;
     } else if (code) {
       if (line.trim()) lines.push(line);
+    } else if (LIST_ITEM_RE.test(line)) {
+      // A list item is a line of its own, without its marker.
+      end();
+      paragraph.push(line.replace(LIST_ITEM_RE, ""));
     } else if (line.trim()) paragraph.push(line);
     else end();
   }

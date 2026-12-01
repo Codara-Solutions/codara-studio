@@ -398,6 +398,16 @@
   background: none;
 }
 
+/* The "Footnotes" heading GFM adds is for screen readers only. */
+.catch-up-md .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* A table: a grid while the panel (.catch-up, the container) has room,
    else one record per row, its first cell as the title, then one quiet
    column name and its value per line. Four columns are always records. */

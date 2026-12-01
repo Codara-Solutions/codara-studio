@@ -18,6 +18,7 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
+const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
 
 async function load(dir) {
   const outfile = path.join(dir, "markdown.cjs");
@@ -155,14 +156,19 @@ test("quotes, headings of every level, nested lists, code, strike and task lists
   assert.match(html, /<pre class="catch-up-md__pre"><code class="language-ts">const garden = 1;\n<\/code><\/pre>/);
   assert.match(html, /<code class="language-mermaid">graph TD; A--&gt;B\n<\/code>/, "a diagram is its text, never drawn");
   assert.doesNotMatch(html, /<svg|hljs/);
+  assert.match(render("Text[^1]\n\n[^1]: a note"), /<h2 class="sr-only"[^>]*>Footnotes<\/h2>/, "the footnotes heading is for screen readers (catch-up.css hides it)");
+  assert.match(read("src/renderer/src/components/catch-up/catch-up.css"), /\.catch-up-md \.sr-only \{[^}]*clip-path: inset\(50%\)/);
 });
 
 test("until the renderer loads, the row shows plain lines: cells for a table, code as written", ({ fallback }) => {
-  const html = fallback("Topic | Weeks\n--- | ---\nFirst | 3\n\n> ## A quoted heading\n\n```sh\n# install the beds\nnpm run plant\n```");
+  const html = fallback("Topic | Weeks\n--- | ---\nFirst | 3\n\n> ## A quoted heading\n\n- one\n- two\n  - nested\n\n```sh\n# install the beds\nnpm run plant\n```");
   assert.match(html, /data-testid="catch-up-plain"/);
   assert.deepEqual([...html.matchAll(/<p class="catch-up__para">(.*?)<\/p>/g)].map((match) => decode(match[1])), [
     "Topic, Weeks; First, 3",
     "A quoted heading",
+    "one",
+    "two",
+    "nested",
     "# install the beds",
     "npm run plant",
   ]);
