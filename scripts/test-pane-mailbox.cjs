@@ -159,20 +159,18 @@ test("a Claude Code session Studio launched gets the line through its mailbox, n
 test("Codex (mailbox not tried), a session not Studio's, an old Claude Code, a refused or failed mailbox: the typed line, marked once", async ({ nudge }) => {
   for (const [claude, outcome] of [[false, "taken"], [true, "not-ready"], [true, "not-taken"], [true, new Error("EACCES")]]) {
     const d = scripted(nudge, outcome);
-    assert.equal(await d.deliver("pane-3", `${claude ? "" : MARK}Explain more, simply, your report.`, { claude, stashDraft: claude }), true, String(outcome));
+    const onUnsure = () => assert.fail("only an unsure mailbox says so");
+    assert.equal(await d.deliver("pane-3", `${claude ? "" : MARK}Explain more, simply, your report.`, { claude, stashDraft: claude, onUnsure }), true, String(outcome));
     assert.equal(d.mailboxed.length, claude ? 1 : 0);
     assert.deepEqual(d.typed, [{ paneId: "pane-3", line: `${MARK}Explain more, simply, your report.`, opts: { stashDraft: claude, wanted: undefined } }]);
   }
 });
 
 test("unsure: a message that could not be withdrawn may still be read, so it is neither typed nor counted as sent, and the caller is told", async ({ nudge }) => {
+  const d = scripted(nudge, "unsure");
   let told = 0;
-  for (const outcome of ["unsure", "not-taken", "taken"]) {
-    const d = scripted(nudge, outcome);
-    assert.equal(await d.deliver("pane-3", "CI failed.", { claude: true, onUnsure: () => (told += 1) }), outcome !== "unsure");
-    assert.equal(d.typed.length, outcome === "not-taken" ? 1 : 0);
-  }
-  assert.equal(told, 1);
+  assert.equal(await d.deliver("pane-3", "CI failed.", { claude: true, onUnsure: () => (told += 1) }), false);
+  assert.deepEqual([d.typed, told], [[], 1]);
 });
 
 test("a line withdrawn before it goes is not left in the mailbox; the typer, which asks again, decides", async ({ nudge }) => {

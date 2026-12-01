@@ -109,11 +109,7 @@ export function catchUpExplainRefusal(evidence: CatchUpExplainEvidence | null, r
   return null;
 }
 
-/**
- * Why Explain more's line did not go out, asked after the attempt. `unsure`:
- * Studio could not clear the message it left for the session, so it neither
- * knows it was read nor typed it as well.
- */
+/** Why Explain more's line did not go out. `unsure`: Studio's mailbox message could not be cleared, so it may still be read. */
 export function catchUpExplainUndelivered(refusal: string | null, unsure: boolean): string {
   return refusal ?? (unsure ? "Studio could not deliver it right now; try again in a moment." : "Its agent is not running.");
 }

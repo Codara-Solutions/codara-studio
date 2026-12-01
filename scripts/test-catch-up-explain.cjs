@@ -269,9 +269,7 @@ test("Explain more never types into a question on screen, a sleeping pane or ano
 });
 
 test("a line Studio could not take back from the mailbox is not blamed on a stopped agent", ({ notes }) => {
-  const unsure = notes.catchUpExplainUndelivered(null, true);
-  assert.equal(unsure, "Studio could not deliver it right now; try again in a moment.");
-  assert.doesNotMatch(unsure, /not running/);
+  assert.equal(notes.catchUpExplainUndelivered(null, true), "Studio could not deliver it right now; try again in a moment.");
   assert.equal(notes.catchUpExplainUndelivered(null, false), "Its agent is not running.");
   assert.match(notes.catchUpExplainUndelivered("That session is asleep; open its tab first.", true), /asleep/, "a refusal that holds now still comes first");
 });

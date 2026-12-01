@@ -183,11 +183,8 @@ export function buildHookCommand(
 
 /**
  * The `--settings` file content: hooks only, one catch-all entry per event.
- * With `mailbox` (a Claude Code that knows these hooks, claude-mailbox-gate.ts)
- * SessionStart is told to open the pane's mailbox, the FileChanged entry runs
- * in the background and its exit 2 wakes the session (asyncRewake), and
- * CwdChanged names the mailbox again after a `cd`. Without it, the hooks of
- * builds before the mailbox, unchanged.
+ * `mailbox` (claude-mailbox-gate.ts): SessionStart opens the pane's mailbox,
+ * FileChanged's exit 2 wakes the session (asyncRewake), CwdChanged names it again after a `cd`.
  */
 export function claudeHookSettings(python: string, scriptPath: string, mailbox = false): ClaudeHookSettings {
   const hooks = {} as ClaudeHookSettings["hooks"];

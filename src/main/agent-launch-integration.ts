@@ -354,10 +354,7 @@ function claudeHooksNow(current: IntegrationState): Record<string, unknown> | nu
   return current.claudeMailbox ? current.claudeMailboxHooks : current.claudeHooks;
 }
 
-/**
- * Whether the Claude Code Studio launches knows the pane mailbox's hooks
- * (claude-mailbox-gate.ts). New sessions follow the rewritten file.
- */
+/** The Claude Code Studio launches knows the pane mailbox's hooks (claude-mailbox-gate.ts): new sessions follow. */
 export async function setClaudeMailbox(mailbox: boolean): Promise<void> {
   if (!state || state.claudeMailbox === mailbox) return;
   state.claudeMailbox = mailbox;

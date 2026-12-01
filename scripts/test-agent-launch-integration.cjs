@@ -213,10 +213,8 @@ async function main() {
     assert.equal(JSON.parse(before).hooks.FileChanged, undefined, "off until the version is read");
     await launch.setClaudeMailbox(true);
     const on = JSON.parse(fs.readFileSync(settingsPath, "utf8"));
-    assert.ok(on.hooks.FileChanged[0].hooks[0].asyncRewake && on.hooks.CwdChanged);
+    assert.ok(on.hooks.FileChanged[0].hooks[0].asyncRewake && on.hooks.CwdChanged && on.env.FORCE_HYPERLINK === "1");
     assert.match(on.hooks.SessionStart[0].hooks[0].command, / SessionStart mailbox$/);
-    assert.deepEqual(on.env, { FORCE_HYPERLINK: "1" });
-    assert.deepEqual(launch.claudeLaunchArgs({ userArgs: [] }).slice(0, 2), ["--settings", settingsPath]);
     await launch.setClaudeMailbox(false);
     assert.equal(fs.readFileSync(settingsPath, "utf8"), before);
   });

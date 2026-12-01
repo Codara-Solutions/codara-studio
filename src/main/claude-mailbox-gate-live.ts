@@ -1,6 +1,4 @@
-// The app's one gate (claude-mailbox-gate.ts): the `claude` Studio resolves,
-// read with the update service's own version check.
-
+// The app's gate: the `claude` Studio resolves, read with the update service's version check.
 import { promises as fs } from "node:fs";
 
 import { runVersionCheck } from "./agent-cli-updates/inspect";

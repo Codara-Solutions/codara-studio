@@ -52,12 +52,7 @@ async function explainInPane(paneId: string, line: string): Promise<string | nul
   // Typed, a Claude draft left alone a while is stashed and comes back after.
   // Asked again before typing: an untaken mailbox message takes seconds.
   let unsure = false;
-  const sent = await deliver(paneId, line, {
-    claude,
-    stashDraft: claude,
-    wanted: () => refusalNow() === null,
-    onUnsure: () => (unsure = true),
-  });
+  const sent = await deliver(paneId, line, { claude, stashDraft: claude, wanted: () => refusalNow() === null, onUnsure: () => (unsure = true) });
   return sent ? null : catchUpExplainUndelivered(refusalNow(), unsure);
 }
 
