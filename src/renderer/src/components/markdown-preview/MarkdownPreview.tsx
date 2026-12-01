@@ -7,7 +7,8 @@ import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import ZoomControl from "../zoom/ZoomControl";
-import { markdownRehypePipeline, markdownRemarkPlugins } from "./pipeline";
+import { markdownRemarkPlugins } from "./pipeline";
+import { markdownRehypePipeline } from "./pipeline-rehype";
 import "./markdown.css";
 
 // Plugins and the sanitizer schema live in ./pipeline, shared with the Share

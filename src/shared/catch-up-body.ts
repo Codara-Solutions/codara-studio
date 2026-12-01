@@ -41,11 +41,16 @@ const MAX_BLOCKS = 80;
 // balanced parentheses (a wiki page's "_(bar)") and drops a closing full
 // stop or comma. It stops at an invisible format character (\p{Cf}: a
 // right-to-left override, a zero-width space), so what it shows is what it opens.
+const LINK_HREF_RE = /^https?:\/\/(?:[^\s()\p{Cf}]|\([^\s()\p{Cf}]*\))+$/u;
 const INLINE_RE =
   /\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/(?:[^\s()\p{Cf}]|\([^\s()\p{Cf}]*\))+)\)|(https?:\/\/(?:[^\s<>()`\p{Cf}]|\([^\s<>()`\p{Cf}]*\))*(?:[^\s<>()`.,;:!?'"*_\p{Cf}]|\([^\s<>()`\p{Cf}]*\)))|(?<![\w./-])([A-Za-z0-9][\w.-]{0,38}\/[\w.-]{1,99})#(\d{1,7})\b/gu;
 
-/** One line's text, with bold, inline code and links kept apart. */
-export function parseCatchUpInline(line: string): CatchUpInline[] {
+/**
+ * One line's text, with bold, inline code and links kept apart. With
+ * `marks` false, bold and code stay text as written: the text of a parsed
+ * note, where Markdown already read them.
+ */
+export function parseCatchUpInline(line: string, marks = true): CatchUpInline[] {
   const out: CatchUpInline[] = [];
   const text = (value: string) => {
     if (!value) return;
@@ -58,7 +63,8 @@ export function parseCatchUpInline(line: string): CatchUpInline[] {
     const index = match.index ?? 0;
     text(line.slice(at, index));
     at = index + match[0].length;
-    if (match[1] ?? match[2]) out.push({ kind: "bold", text: (match[1] ?? match[2]) as string });
+    if (!marks && (match[1] ?? match[2] ?? match[3])) text(match[0]);
+    else if (match[1] ?? match[2]) out.push({ kind: "bold", text: (match[1] ?? match[2]) as string });
     else if (match[3]) out.push({ kind: "code", text: match[3] });
     else if (match[4]) {
       // Text that reads as an address shows the address it really opens.
@@ -173,6 +179,110 @@ export function parseCatchUpBody(markdown: string): CatchUpBlock[] {
   closeParagraph();
   closeList();
   return blocks.slice(0, MAX_BLOCKS);
+}
+
+/** Whether `href` may be opened from a note: a web address with no invisible character. */
+export function catchUpLinkAllowed(href: string | undefined | null): href is string {
+  return typeof href === "string" && LINK_HREF_RE.test(href);
+}
+
+interface MdNode {
+  type: string;
+  value?: string;
+  url?: string;
+  alt?: string | null;
+  children?: MdNode[];
+  position?: { start: { offset?: number }; end: { offset?: number } };
+}
+
+// Inline nodes whose link Markdown chose, read again by the rules above:
+// a link, an image (never loaded: it becomes its link), a reference, raw HTML.
+const RELINKED = new Set(["link", "linkReference", "image", "imageReference", "html"]);
+const UNTOUCHED = new Set(["inlineCode", "code", "definition"]);
+// Where raw HTML stands as a block of its own, so its text gets a paragraph.
+const BLOCK_PARENTS = new Set(["root", "blockquote", "listItem", "footnoteDefinition"]);
+
+function nodeText(node: MdNode): string {
+  return node.value ?? node.alt ?? (node.children ?? []).map(nodeText).join("");
+}
+
+function sourceOf(node: MdNode, source: string): string {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  const written = start !== undefined && end !== undefined ? source.slice(start, end) : nodeText(node);
+  // An image is read as the link it names: its picture is never fetched.
+  return node.type === "image" || node.type === "imageReference" ? written.replace(/^!/, "") : written;
+}
+
+function relink(node: MdNode, source: string): void {
+  if (!node.children || UNTOUCHED.has(node.type)) return;
+  // First every link back to the text it was written as, then that text read
+  // as one line is: the address shown is the address opened, an address
+  // stops at an invisible character, owner/repo#123 is a GitHub link.
+  const merged: MdNode[] = [];
+  for (const child of node.children) {
+    if (child.type === "definition") continue;
+    if (child.type === "html" && BLOCK_PARENTS.has(node.type)) {
+      const paragraph: MdNode = { type: "paragraph", children: [{ type: "text", value: child.value ?? "" }] };
+      relink(paragraph, source);
+      merged.push(paragraph);
+      continue;
+    }
+    const value = RELINKED.has(child.type) ? sourceOf(child, source) : child.type === "text" ? (child.value ?? "") : null;
+    if (value === null) {
+      relink(child, source);
+      merged.push(child);
+      continue;
+    }
+    const last = merged[merged.length - 1];
+    if (last?.type === "text") last.value = `${last.value ?? ""}${value}`;
+    else merged.push({ type: "text", value });
+  }
+  node.children = merged.flatMap((child) => {
+    if (child.type !== "text" || !child.value) return [child];
+    return parseCatchUpInline(child.value, false).map((part): MdNode =>
+      part.kind === "link" ? { type: "link", url: part.href, children: [{ type: "text", value: part.text }] } : { type: "text", value: part.text },
+    );
+  });
+}
+
+/**
+ * A remark plugin: a note's links follow parseCatchUpInline's rules, and its
+ * raw HTML and pictures are text and links, never elements or fetches.
+ */
+export function remarkCatchUpLinks() {
+  return (tree: MdNode, file: { value?: unknown }) => relink(tree, String(file.value ?? ""));
+}
+
+// A line that opens a block of its own: a list item, a quote, a heading, a
+// table row, a code fence or an indented line.
+const BLOCK_START_RE = /^(?:\s{4,}|\s*(?:[-*+•]\s|\d{1,9}[.)](?:\s|$)|>|#{1,6}(?:\s|$)|\||```|~~~))/;
+const DELIMITER_RE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$|^\s*=+\s*$/;
+
+/**
+ * A note's Markdown as its headline and the rest. The headline is its
+ * opening paragraph when it starts with one (not a list, quote, heading or
+ * table); otherwise there is none and the rest is the whole note.
+ */
+export function splitCatchUpMarkdown(markdown: string): { head: string | null; rest: string } {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  let start = 0;
+  while (start < lines.length && !lines[start].trim()) start += 1;
+  let end = start;
+  while (end < lines.length && lines[end].trim() && !BLOCK_START_RE.test(lines[end]) && !DELIMITER_RE.test(lines[end])) end += 1;
+  // A line over a delimiter row is a table's header (or a heading's text), not the paragraph's.
+  if (end < lines.length && DELIMITER_RE.test(lines[end]) && lines[end].trim()) end -= 1;
+  if (end <= start) return { head: null, rest: markdown.trim() };
+  const rest = lines.slice(end);
+  // The rest keeps its own indents, less what every line shares.
+  const indent = Math.min(...rest.filter((line) => line.trim()).map((line) => /^\s*/.exec(line)![0].length));
+  return {
+    head: lines.slice(start, end).map((line) => line.trim()).join(" "),
+    rest: (Number.isFinite(indent) ? rest.map((line) => line.slice(Math.min(indent, /^\s*/.exec(line)![0].length))) : rest)
+      .join("\n")
+      .replace(/^(?:[ \t]*\n)+/, "")
+      .trimEnd(),
+  };
 }
 
 /** Report lines (each its own Markdown, steps indented under it) as one list. */
