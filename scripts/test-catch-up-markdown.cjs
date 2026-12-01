@@ -18,6 +18,7 @@ const path = require("node:path");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
+const read = (file) => fs.readFileSync(path.join(ROOT, file), "utf8");
 
 async function load(dir) {
   const outfile = path.join(dir, "markdown.cjs");
@@ -26,9 +27,15 @@ async function load(dir) {
       contents: `import React from "react";
         import { renderToStaticMarkup } from "react-dom/server";
         import CatchUpMarkdown from "./src/renderer/src/components/catch-up/CatchUpMarkdown";
-        export { splitCatchUpMarkdown } from "./src/shared/catch-up-body";
+        import { CatchUpBody } from "./src/renderer/src/components/catch-up/CatchUpBody";
+        export { catchUpListMarkdown, splitCatchUpMarkdown } from "./src/shared/catch-up-body";
+        export { parseCatchUpReport } from "./src/shared/catch-up";
         export function render(markdown) {
           return renderToStaticMarkup(React.createElement(CatchUpMarkdown, { markdown, onLink: () => {} }));
+        }
+        // Before the renderer has loaded: what the row shows at once.
+        export function fallback(markdown) {
+          return renderToStaticMarkup(React.createElement(CatchUpBody, { markdown, onLink: () => {} }));
         }`,
       resolveDir: ROOT,
       sourcefile: "harness.tsx",
@@ -123,6 +130,13 @@ test("a table is a grid and records, never pipes; four columns are records alone
   assert.doesNotMatch(four, /<table>/);
 });
 
+test("a table under a report's step is drawn as a table in the open row", ({ render, parseCatchUpReport, catchUpListMarkdown }) => {
+  const report = parseCatchUpReport("**Verified**\n- Benchmarked both caches\n  - on the staging box\n| case | ms |\n|---|---|\n| cold | 120 |");
+  const html = render(catchUpListMarkdown(report.md.verified));
+  assert.match(html, /<li>\s*<p>on the staging box<\/p>[^]*<table>[^]*<td>cold<\/td><td>120<\/td>/);
+  assert.doesNotMatch(text(html), /\||---/);
+});
+
 test("quotes, headings of every level, nested lists, code, strike and task lists", ({ render }) => {
   const html = render(
     [
@@ -150,6 +164,22 @@ test("quotes, headings of every level, nested lists, code, strike and task lists
   assert.match(html, /<pre class="catch-up-md__pre"><code class="language-ts">const garden = 1;\n<\/code><\/pre>/);
   assert.match(html, /<code class="language-mermaid">graph TD; A--&gt;B\n<\/code>/, "a diagram is its text, never drawn");
   assert.doesNotMatch(html, /<svg|hljs/);
+  assert.match(render("Text[^1]\n\n[^1]: a note"), /<h2 class="sr-only"[^>]*>Footnotes<\/h2>/, "the footnotes heading is for screen readers (catch-up.css hides it)");
+  assert.match(read("src/renderer/src/components/catch-up/catch-up.css"), /\.catch-up-md \.sr-only \{[^}]*clip-path: inset\(50%\)/);
+});
+
+test("until the renderer loads, the row shows plain lines: cells for a table, code as written", ({ fallback }) => {
+  const html = fallback("Topic | Weeks\n--- | ---\nFirst | 3\n\n> ## A quoted heading\n\n- one\n- two\n  - nested\n\n```sh\n# install the beds\nnpm run plant\n```");
+  assert.match(html, /data-testid="catch-up-plain"/);
+  assert.deepEqual([...html.matchAll(/<p class="catch-up__para">(.*?)<\/p>/g)].map((match) => decode(match[1])), [
+    "Topic, Weeks; First, 3",
+    "A quoted heading",
+    "one",
+    "two",
+    "nested",
+    "# install the beds",
+    "npm run plant",
+  ]);
 });
 
 test("the headline is the opening paragraph; a note that opens on a block has none", ({ splitCatchUpMarkdown }) => {

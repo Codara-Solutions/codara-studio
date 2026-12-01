@@ -260,66 +260,20 @@ test("a numbered ask keeps its steps and links as written", ({ mod, body }) => {
   assert.equal(state.questions.length, 1);
   const [ask] = state.questions;
   assert.match(ask.text, /^Approve the move of the seed archive\? \(Stop the nightly sync/);
-  const blocks = body.parseCatchUpBody(ask.body);
-  assert.equal(blocks[0].kind, "paragraph");
-  assert.equal(body.catchUpPlain(blocks[0].parts), "Approve the move of the seed archive?");
-  assert.equal(blocks[1].kind, "list");
-  assert.equal(blocks[1].ordered, true);
-  assert.equal(blocks[1].items.length, 3);
-  assert.deepEqual(blocks[1].items[1].parts, [
-    { kind: "text", text: "Copy " },
-    { kind: "code", text: "archive/2025" },
-    { kind: "text", text: " to the new disk" },
-  ]);
-  const links = blocks[1].items[2].parts.filter((part) => part.kind === "link");
+  const { head, rest } = body.splitCatchUpMarkdown(ask.body);
+  assert.equal(head, "Approve the move of the seed archive?");
+  assert.deepEqual(rest.split("\n"), [
+    "1. Stop the nightly sync",
+    "2. Copy `archive/2025` to the new disk",
+    "3. Check example-org/garden-planner#42 and https://example.com/runbook.",
+  ], "the steps stay a numbered list of their own");
+  const links = body.parseCatchUpInline(rest.split("\n")[2]).filter((part) => part.kind === "link");
   assert.deepEqual(links, [
     { kind: "link", text: "example-org/garden-planner#42", href: "https://github.com/example-org/garden-planner/pull/42" },
     { kind: "link", text: "https://example.com/runbook", href: "https://example.com/runbook" },
   ], "a pull request reference and an address are links; the full stop is not part of one");
   const short = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Keep the old flag?"])), MIN);
   assert.equal(short.questions[0].body, undefined, "a one-line ask keeps no copy of itself");
-});
-
-test("the body parser: blocks, lists, steps, labels, bold, code and links", ({ body }) => {
-  const blocks = body.parseCatchUpBody(
-    [
-      "Two things are left.",
-      "",
-      "**Steps**",
-      "- Sow the **early** beans",
-      "  - row 1",
-      "  - row 2",
-      "- Water them",
-      "continues on the next line",
-      "",
-      "1. First",
-      "2. Second",
-      "",
-      "```",
-      "npm run plant",
-      "```",
-      "See [the guide](https://example.com/guide) or <javascript:alert(1)>.",
-    ].join("\n"),
-  );
-  assert.deepEqual(blocks.map((block) => block.kind), ["paragraph", "label", "list", "list", "code", "paragraph"]);
-  assert.equal(blocks[1].text, "Steps");
-  const bullets = blocks[2];
-  assert.equal(bullets.ordered, false);
-  assert.equal(bullets.items.length, 2);
-  assert.deepEqual(bullets.items[0].parts, [
-    { kind: "text", text: "Sow the " },
-    { kind: "bold", text: "early" },
-    { kind: "text", text: " beans" },
-  ]);
-  assert.deepEqual(bullets.items[0].children.items.map((item) => body.catchUpPlain(item.parts)), ["row 1", "row 2"]);
-  assert.equal(body.catchUpPlain(bullets.items[1].parts), "Water them continues on the next line");
-  assert.equal(blocks[3].ordered, true);
-  assert.equal(blocks[4].text, "npm run plant");
-  const last = blocks[5].parts;
-  assert.deepEqual(last.filter((part) => part.kind === "link").map((part) => part.href), ["https://example.com/guide"], "only web links are links");
-  assert.deepEqual(body.parseCatchUpBody("Just one paragraph, nothing else."), [
-    { kind: "paragraph", parts: [{ kind: "text", text: "Just one paragraph, nothing else." }] },
-  ]);
 });
 
 test("a message that opens on a table: no headline, summary line or quote starts with table syntax", ({ mod, summary, notes }) => {

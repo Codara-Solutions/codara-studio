@@ -9,6 +9,8 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
+  /* An open note's table reads the panel's width (its records or its grid). */
+  container: catch-up / inline-size;
 }
 
 .catch-up__quiet {
@@ -315,43 +317,145 @@
   margin-top: 6px;
 }
 
-.catch-up__list {
+/* The note as Markdown (CatchUpMarkdown.tsx): the panel's own scale, with
+   headings barely larger than the text and tight lists. Long words and
+   addresses wrap; only a code block scrolls sideways. */
+.catch-up-md :where(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6) {
   margin: 0;
+}
+
+.catch-up-md > * + * {
+  margin-top: 6px;
+}
+
+.catch-up-md > * + :is(h1, h2, h3, h4, h5, h6) {
+  margin-top: 10px;
+}
+
+.catch-up-md :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.catch-up-md :is(h1, h2) {
+  font-size: 13.5px;
+}
+
+.catch-up-md :is(h5, h6) {
+  font-size: 12.5px;
+  color: var(--ink-dim);
+}
+
+.catch-up-md :is(ul, ol) {
   padding-left: 16px;
 }
 
-.catch-up__list li + li {
-  margin-top: 5px;
+.catch-up-md li + li,
+.catch-up-md li > :is(ul, ol, p, blockquote, pre, .catch-up-md__table) {
+  margin-top: 3px;
 }
 
-.catch-up__list li::marker {
+.catch-up-md li::marker {
   color: var(--muted);
 }
 
-.catch-up__list.is-ordered li::marker {
-  font-variant-numeric: tabular-nums;
+.catch-up-md .contains-task-list {
+  padding-left: 2px;
+  list-style: none;
 }
 
-.catch-up__list .catch-up__list {
-  margin-top: 4px;
+.catch-up-md .task-list-item input {
+  margin: 0 6px 0 0;
+  vertical-align: -2px;
 }
 
-.catch-up__detail code,
-.catch-up__code {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
+.catch-up-md blockquote {
+  padding-left: 9px;
+  border-left: 2px solid var(--rule-strong);
+  color: var(--ink-dim);
 }
 
 .catch-up__detail code {
   padding: 0 3px;
   border-radius: 4px;
   background: color-mix(in oklab, var(--ink) 8%, transparent);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
 }
 
-.catch-up__code {
-  margin: 0;
-  white-space: pre-wrap;
+.catch-up-md__pre {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
   color: var(--ink-dim);
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.catch-up-md__pre code {
+  padding: 0;
+  background: none;
+}
+
+/* The "Footnotes" heading GFM adds is for screen readers only. */
+.catch-up-md .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A table: a grid while the panel (.catch-up, the container) has room,
+   else one record per row, its first cell as the title, then one quiet
+   column name and its value per line. Four columns are always records. */
+.catch-up-md__grid table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.catch-up-md__grid :is(th, td) {
+  padding: 3px 8px 3px 0;
+  border-bottom: 1px solid var(--rule-soft);
+  text-align: left;
+  vertical-align: top;
+}
+
+.catch-up-md__grid th,
+.catch-up-md__field-name {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.catch-up-md__records {
+  display: none;
+}
+
+.catch-up-md__table.is-records .catch-up-md__records {
+  display: block;
+}
+
+@container catch-up (max-width: 419px) {
+  .catch-up-md__grid {
+    display: none;
+  }
+
+  .catch-up-md__records {
+    display: block;
+  }
+}
+
+.catch-up-md__record + .catch-up-md__record {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.catch-up-md__record-title {
+  font-weight: 600;
 }
 
 .catch-up__link {

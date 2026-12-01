@@ -1571,7 +1571,13 @@ was rejected too: the panel follows the workspace in view.
   at a time, not saved: the text in full with its lists, bold, code and links
   (through the terminal's link menu and routing), the Verified lines under a
   label, where it came from, and the note's own Got it and Explain more.
-  Nothing answers for the user.
+  Nothing answers for the user. The text is Markdown drawn with the
+  preview's remark plugins and sanitizer, loaded on the first opened row
+  (plain lines show until then): no raw HTML, no picture fetched, no
+  diagram. A table is a grid while the panel is 420 px or wider and has at
+  most three columns, else one record per row (the first cell as title,
+  then each column name and value). Headlines, summary lines and the
+  Explain more quote stay plain text: no pipes, quote or heading marks.
 - It lists the notes of the session in the focused pane, its name on one
   quiet line at the top (owner, 1 Dec 2026: the notes of every session at
   once read as noise). The count is the open asks of what is listed. When
