@@ -13,7 +13,10 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // link goes through the app's link routing. One report is one Finished row.
 // A newer report replaces the session's older asks, a message sent to the
 // session clears them and lowers the count, and a running agent's row never
-// reads as the prompt it was sent. An open note is drawn as Markdown: a
+// reads as the prompt it was sent. A closed row is only a press to open:
+// a note's Got it and Explain more are in its open row alone, never on a
+// closed one (pointed at or focused), and never under the pointer that opened
+// it. An open note is drawn as Markdown: a
 // table as records in a narrow panel and as a grid in a wide one, never as
 // pipes, and its HTML as text.
 //
@@ -182,12 +185,14 @@ async function letGo(page: Page): Promise<void> {
   await page.mouse.move(700, 450);
 }
 
-async function shots(page: Page, name: string, open?: string): Promise<void> {
+/** The Catch-up section; `hover` keeps the pointer on that row. */
+async function shots(page: Page, name: string, open?: string, hover?: ReturnType<Page["locator"]>): Promise<void> {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   if (open) await page.locator(".catch-up__row.is-open").scrollIntoViewIfNeeded();
-  await page.mouse.move(700, 6);
+  if (hover) await hover.hover();
+  else await page.mouse.move(700, 6);
   await page.waitForTimeout(350);
   const cdp = await page.context().newCDPSession(page);
   const capture = async (file: string, clip: { x: number; y: number; width: number; height: number }, scale: number) => {
@@ -262,11 +267,75 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
     });
 
+    const line = finished.getByTestId("catch-up-subject").locator("> button");
+    await test.step("a closed row is only a press to open: no Got it or Explain more on it, pointed at or focused", async () => {
+      // In the page at all, not only on screen: a hidden one is what a hover shows.
+      const closedActions = panel
+        .locator(".catch-up__row:not(.is-open)")
+        .getByRole("button", { name: /^(Got it|Explain more)$/, includeHidden: true });
+      await expect(closedActions).toHaveCount(0);
+      for (const row of [ask, line]) {
+        await row.hover();
+        await page.waitForTimeout(200);
+        await expect(closedActions).toHaveCount(0);
+        await expect(row).toHaveAttribute("aria-expanded", "false");
+      }
+      // Keyboard: Tab goes from the ask to the summary line and back, no button between.
+      await ask.focus();
+      await expect(closedActions).toHaveCount(0);
+      await page.keyboard.press("Tab");
+      await expect(line).toBeFocused();
+      await expect(closedActions).toHaveCount(0);
+      await page.keyboard.press("Shift+Tab");
+      await expect(ask).toBeFocused();
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+    });
+    await shots(page, "1b-closed-hovered", undefined, ask);
+
     await test.step("click, Enter and Space open and close a row in place", async () => {
       await expect(ask).toHaveAttribute("aria-expanded", "false");
-      await ask.click();
+      // Pressed on its last line: the open note's actions are below that point.
+      const closed = (await ask.boundingBox())!;
+      const at = { x: closed.x + 40, y: closed.y + closed.height - 2 };
+      await page.mouse.click(at.x, at.y);
       await expect(ask).toHaveAttribute("aria-expanded", "true");
-      await ask.click();
+      const actions = needs.locator(".catch-up__detail").getByTestId("catch-up-note-actions");
+      await expect(actions.getByRole("button", { name: "Got it" })).toBeVisible();
+      await expect(actions.getByRole("button", { name: "Explain more" })).toBeVisible();
+      expect((await actions.boundingBox())!.y).toBeGreaterThan(at.y);
+      for (const x of [at.x, closed.x + closed.width - 12]) {
+        expect(await page.evaluate(([px, py]) => Boolean(document.elementFromPoint(px, py)?.closest('[data-testid="catch-up-note-actions"]')), [x, at.y])).toBe(false);
+      }
+      // A second press there lands on the open row, not on its buttons.
+      await page.mouse.click(at.x, at.y);
+      await page.waitForTimeout(300);
+      await expect(count).toHaveText("1");
+      await expect(ask).toHaveCount(1);
+      // With the ask open above, a double click on the Finished line, which
+      // moves up as it opens, leaves it listed (test-catch-up-panel.cjs
+      // checks the press that lands on its Got it).
+      if ((await ask.getAttribute("aria-expanded")) === "false") await ask.click();
+      await expect(ask).toHaveAttribute("aria-expanded", "true");
+      await line.scrollIntoViewIfNeeded();
+      const lineBox = (await line.boundingBox())!;
+      await page.mouse.dblclick(lineBox.x + lineBox.width / 2, lineBox.y + lineBox.height / 2);
+      await page.waitForTimeout(300);
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      await expect(finished.getByTestId("catch-up-subject")).toHaveCount(1);
+      if ((await line.getAttribute("aria-expanded")) === "true") await line.click();
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(ask).toHaveAttribute("aria-expanded", "false");
+      // Open, Tab from the row reaches its Got it, then Explain more.
+      await ask.focus();
+      await page.keyboard.press("Enter");
+      for (let n = 0; n < 6 && !(await actions.getByRole("button", { name: "Got it" }).evaluate((node) => node === document.activeElement)); n += 1) {
+        await page.keyboard.press("Tab");
+      }
+      await expect(actions.getByRole("button", { name: "Got it" })).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(actions.getByRole("button", { name: "Explain more" })).toBeFocused();
+      await ask.focus();
+      await page.keyboard.press("Enter");
       await expect(ask).toHaveAttribute("aria-expanded", "false");
       await ask.focus();
       await page.keyboard.press("Enter");

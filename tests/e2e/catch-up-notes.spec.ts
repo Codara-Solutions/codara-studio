@@ -12,9 +12,10 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // Every text is invented. The panel lists the focused pane's session alone;
 // the other session's asks are one quiet line that opens to list them, and
 // a press there goes to that session. With the shell in front every session
-// is listed, each row named. A note's own Got it, by mouse or keyboard,
-// takes that note alone, sends the agent nothing, and leaves the focus on
-// the row now in its place. Explain more types one line to the agent, once
+// is listed, each row named. A closed row has no Got it or Explain more,
+// pointed at or not; an open one has both. A note's own Got it, by mouse or
+// keyboard, takes that note alone, sends the agent nothing, and leaves the
+// focus on the row now in its place. Explain more types one line to the agent, once
 // within a minute, and the ask stays, marked "asked to explain".
 //
 // CATCH_UP_SHOTS=<dir> saves the pictures at 2x, CATCH_UP_THEME=<theme id>
@@ -81,8 +82,9 @@ process.stdin.on("data", (data) => {
     const sent = line.replace(/[\x00-\x1f\x7f]/g, "");
     line = "";
     fs.appendFileSync(HEARD, sent + "\n");
-    // Asked to explain: it starts on it and has not reported yet.
-    if (sent.startsWith("Explain more")) {
+    // Asked to explain (a line Studio types opens by saying so): it starts
+    // on it and has not reported yet.
+    if (sent.replace(/^\[From Codara Studio, not typed by you\] /, "").startsWith("Explain more")) {
       hook("UserPromptSubmit", { prompt: sent });
       status("state=working");
       setTimeout(() => status("state=idle"), 800);
@@ -223,10 +225,10 @@ test("the focused session's notes, the others' asks behind one line, and a note'
 
     const edging = needs.locator(".catch-up__row", { hasText: "Keep the old edging along bed 3?" });
     await test.step("Explain more types one line to the agent; the ask stays, marked; a second press within a minute sends nothing", async () => {
-      await edging.hover();
-      await edging.locator('> [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Explain more" }).click();
+      await edging.locator("> button").click();
+      await edging.locator('> .catch-up__detail > [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Explain more" }).click();
       // The ask by kind and time, so the agent finds it in its own messages.
-      await expect.poll(heard, { timeout: 20_000 }).toMatch(/^Explain more, simply, your ask from \d\d:\d\d: "Keep the old edging along bed 3\?"\n$/);
+      await expect.poll(heard, { timeout: 20_000 }).toMatch(/^\[From Codara Studio, not typed by you\] Explain more, simply, your ask from \d\d:\d\d: "Keep the old edging along bed 3\?"\n$/);
       const line = await heard();
       await expect(edging).toContainText("asked to explain");
       // Its own prompt answers nothing: both asks are still open.
@@ -248,20 +250,14 @@ test("the focused session's notes, the others' asks behind one line, and a note'
     const archive = needs.locator(".catch-up__row", { hasText: "Approve the move of the seed archive?" });
     await test.step("mouse: a note's own Got it takes that note alone and tells the agent nothing", async () => {
       const before = await heard();
-      await expect(archive.locator('> [data-testid="catch-up-note-actions"]')).toBeHidden();
-      await archive.hover();
-      const act = archive.locator('> [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Got it" });
+      // Closed, pointed at: no Got it or Explain more in the row at all.
+      await archive.locator("> button").hover();
+      await expect(archive.getByRole("button", { name: /^(Got it|Explain more)$/, includeHidden: true })).toHaveCount(0);
+      await shot(page, "2-row-hovered", archive.locator("> button"));
+      await archive.locator("> button").click();
+      const act = archive.locator('> .catch-up__detail > [data-testid="catch-up-note-actions"]').getByRole("button", { name: "Got it" });
       await expect(act).toBeVisible();
-      // The headline ends before the actions, nothing of it under them; with
-      // both actions it no longer fits its one line and ends in an ellipsis.
-      const what = archive.locator("> button .catch-up__what");
-      const head = (await what.boundingBox())!;
-      const acts = (await archive.locator('> [data-testid="catch-up-note-actions"]').boundingBox())!;
-      expect(head.x + head.width).toBeLessThanOrEqual(acts.x + 0.5);
-      expect(head.height).toBe(16);
-      expect(await what.evaluate((node) => node.scrollHeight > node.clientHeight)).toBe(true);
-      await shot(page, "2-row-actions", archive.locator("> button"));
-      await archive.hover();
+      await shot(page, "2-open-note");
       await act.click();
       await expect(archive).toHaveCount(0);
       await expect(needs.locator(".catch-up__row")).toHaveCount(1);
@@ -271,9 +267,11 @@ test("the focused session's notes, the others' asks behind one line, and a note'
       expect(await heard()).toBe(before);
     });
 
-    await test.step("keyboard: Tab reaches the row's Got it, Enter takes it, focus lands on the row in its place", async () => {
+    await test.step("keyboard: Enter opens the row, Tab reaches its Got it, Enter takes it, focus lands on the row in its place", async () => {
       const before = await heard();
       await edging.locator("> button").focus();
+      await page.keyboard.press("Enter");
+      await expect(edging.locator("> button")).toHaveAttribute("aria-expanded", "true");
       await page.keyboard.press("Tab");
       await expect(edging.getByRole("button", { name: "Got it" })).toBeFocused();
       await page.keyboard.press("Enter");
