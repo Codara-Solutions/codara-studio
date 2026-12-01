@@ -134,7 +134,10 @@ function fakeSpark() {
         window.__listeners.push(listener);
         return () => {};
       },
-      gotIt: async () => window.__panes,
+      gotIt: async (_workspaceId, seen) => {
+        window.__calls = [...(window.__calls ?? []), ["gotIt", seen]];
+        return window.__panes;
+      },
       // Main's side of a note's own Got it, on the fake list.
       noteGotIt: async (_workspaceId, notes) => {
         window.__calls = [...(window.__calls ?? []), ["noteGotIt", notes]];
@@ -361,6 +364,20 @@ test("the last note's Got it by keyboard: focus goes to the others line, and the
   assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), "catch-up-panel");
   await page.evaluate((panes) => window.__push(panes), [pane("a", [report("Sorted the seed list.", now - MIN)])]);
   await page.locator('[data-testid="catch-up-subject"]', { hasText: "Sorted the seed list." }).waitFor({ timeout: 5_000 });
+  await page.close();
+});
+
+test("the foot's Got it takes only the listed session's notes; the others' are not sent", async (browser, directory) => {
+  const now = Date.now();
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("Sorted the seed list.", now - 9 * MIN)]), ["Approve the archive move?"]),
+    asks(pane("b", [report("Raked the paths.", now - 8 * MIN)]), ["Gravel or bark on the paths?"]),
+  ]);
+  await page.locator(".catch-up__ack").click();
+  const calls = await page.evaluate(() => window.__calls.filter((call) => call[0] === "gotIt"));
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][1].map((entry) => entry.paneId), ["pane-a"], "only the session in front");
+  assert.equal(await page.getByTestId("catch-up-others").textContent(), "1 ask in other sessions", "b's ask is still open");
   await page.close();
 });
 
