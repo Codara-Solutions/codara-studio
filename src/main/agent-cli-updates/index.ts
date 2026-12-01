@@ -86,7 +86,7 @@ function createService(log: (line: string) => void, fake: Awaited<ReturnType<typ
     inspect: async (tool) => {
       const installed = await inspectInstalledTool(tool, inspectDeps);
       // The pane mailbox follows the Claude Code read here (claude-mailbox-gate.ts).
-      if (tool === "claude" && installed) void claudeMailboxGate.note(installed.realPath, installed.version).catch(() => undefined);
+      if (tool === "claude" && installed) void claudeMailboxGate.note(installed.realPath, installed.version).catch((err) => log(`claude mailbox gate: ${(err as Error).message}`));
       return installed;
     },
     latest: async (tool, method) =>

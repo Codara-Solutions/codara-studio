@@ -1360,8 +1360,8 @@ app.whenReady().then(async () => {
           separateBrowserTools: await keep.separateBrowserToolsGuardForLaunch().catch(() => null),
         });
         noteCodexNotifyInstalled(summary.codexNotify);
-        // The pane mailbox's hooks once the Claude Code version is read; not awaited.
-        void import("./claude-mailbox-gate-live").then((gate) => gate.claudeMailboxGate.check()).catch(() => undefined);
+        // The pane mailbox's hooks once the Claude Code version is read, not awaited; never under e2e (the host's version).
+        if (process.env.SPARK_E2E_BACKGROUND === undefined) void import("./claude-mailbox-gate-live").then((gate) => gate.claudeMailboxGate.check()).catch((err) => console.warn("[main] claude mailbox gate failed:", err));
         // A browser server added in the Capability Center is off for the
         // next session too.
         const { onAgentAssetsChanged } = await import("./agent-sync");
