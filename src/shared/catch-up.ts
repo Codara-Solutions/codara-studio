@@ -690,11 +690,11 @@ export function throttleCatchUpLive(
     if (sameLive(before.entry, want)) {
       // The same words with a newer timer: the line itself has not changed.
       out[key] = want ? { entry: { ...want, since: before.entry?.since ?? want.since }, at: before.at } : before;
-    } else if (before.entry?.step && (want === null || want.since !== before.entry.since)) {
-      // A step says what the agent did in this stretch of work: once its
-      // turn is over or a new stretch began, it is not held for the minute.
-      if (want) out[key] = { entry: want, at: now };
-      continue;
+    } else if (before.entry?.step && (want === null || want.since !== before.entry.since || !want.step)) {
+      // A step says what the agent is doing in this stretch of work: once
+      // its turn is over, its step cleared or a new stretch began, it is not
+      // held for the minute. What comes after it waits for the minute again.
+      out[key] = { entry: want, at: now };
     } else if (now - before.at >= minMs) {
       out[key] = { entry: want, at: now };
     } else {

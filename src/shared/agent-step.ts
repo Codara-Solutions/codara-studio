@@ -23,9 +23,12 @@ function stepBaseName(file: string): string {
 }
 
 // A search pattern that is a path ("/srv/app/private/**/*.md") keeps no
-// folder: from its first part with a wildcard, else its last part.
-function stepPattern(pattern: string): string {
-  const parts = pattern.split(/^[A-Za-z]:\\/.test(pattern) ? /[\\/]/ : /\//);
+// folder: from its first part with a wildcard, else its last part. A
+// backslash parts folders in a drive path or a glob written the Windows way;
+// in a Grep pattern it is the regex's escape.
+function stepPattern(pattern: string, windowsGlob: boolean): string {
+  const backslashes = /^[A-Za-z]:\\/.test(pattern) || (windowsGlob && !pattern.includes("/"));
+  const parts = pattern.split(backslashes ? /[\\/]/ : /\//);
   if (parts.length < 2) return pattern;
   const wild = parts.findIndex((part) => /[*?[{]/.test(part));
   return wild >= 0 ? parts.slice(wild).join("/") : parts.filter(Boolean).pop() ?? "";
@@ -76,7 +79,7 @@ export function agentStepText(toolName: string, input: unknown): string | null {
       break;
     case "Grep":
     case "Glob": {
-      const pattern = agentStepLine(stepPattern(field("pattern", 4096)), STEP_PATTERN_MAX_CHARS);
+      const pattern = agentStepLine(stepPattern(field("pattern", 4096), name === "Glob"), STEP_PATTERN_MAX_CHARS);
       step = pattern ? `Searching for ${pattern}` : "Searching the files";
       break;
     }

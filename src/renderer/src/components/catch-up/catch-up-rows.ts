@@ -34,6 +34,8 @@ export interface CatchUpRowDetail {
   blocks: CatchUpBlock[];
   /** A report's Verified block. */
   proof: CatchUpBlock[];
+  /** A running row's note under its step, read as the rail note it is. */
+  note?: CatchUpInline[];
 }
 
 export interface CatchUpRowGroups {
@@ -141,7 +143,12 @@ export function catchUpRowParses(): number {
 export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   const source = row.source;
   if (source.kind === "plain") {
-    return { head: source.literal ? [{ kind: "text", text: row.text }] : parseCatchUpInline(row.text), blocks: [], proof: [] };
+    return {
+      head: source.literal ? [{ kind: "text", text: row.text }] : parseCatchUpInline(row.text),
+      blocks: [],
+      proof: [],
+      ...(row.note ? { note: parseCatchUpInline(row.note) } : {}),
+    };
   }
   const cached = details.get(source.item);
   if (cached) return cached;

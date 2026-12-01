@@ -384,7 +384,8 @@ test("a tool call's step is plain words, never a command or a folder", ({ mod })
   assert.equal(step("Grep", { pattern: "/tmp/fake-home/.ssh/id_example" }), "Searching for id_example");
   assert.equal(step("Glob", { pattern: "C:\\Users\\someone\\notes\\*.txt" }), "Searching for *.txt");
   assert.equal(step("Grep", { pattern: "https?://example" }), "Searching for https?://example", "a regex with slashes keeps its words");
-  assert.equal(step("Grep", { pattern: "\\bfetch\\(" }), "Searching for \\bfetch\\(", "a regex's backslashes are no folders");
+  assert.equal(step("Glob", { pattern: "src\\private\\**\\*.ts" }), "Searching for **/*.ts", "a glob written the Windows way keeps no folder");
+  assert.equal(step("Grep", { pattern: "\\bfetch\\(" }),"Searching for \\bfetch\\(", "a regex's backslashes are no folders");
   const longPattern = step("Grep", { pattern: "a".repeat(200) });
   assert.ok(longPattern.length <= "Searching for ".length + 40 && longPattern.endsWith("…"), "a long pattern is cut short");
   assert.equal(step("WebFetch", { url: "https://docs.example.com/guide/setup?token=FAKE_abc", prompt: "summarize" }), "Reading docs.example.com");
@@ -501,9 +502,16 @@ test("a step changing with every tool call still changes on screen at most once 
   // The turn ends 10 seconds later: its step is not held into what comes next.
   let ended = mod.throttleCatchUpLive(memo, [], MIN + 10_000);
   assert.deepEqual(ended.shown, [], "a step goes at once with its turn");
-  assert.deepEqual(ended.memo, {});
-  ended = mod.throttleCatchUpLive(ended.memo, mod.catchUpLiveLines([{ ...line("Reading exporter.ts"), since: MIN + 20_000 }]), MIN + 20_000);
-  assert.equal(ended.shown[0].text, "Reading exporter.ts", "the next turn's first step shows at once");
+  // The row went: the next turn's line waits for the minute, so short turns do not flicker.
+  const nextTurn = [{ ...line("Reading exporter.ts"), since: MIN + 20_000 }];
+  let next = mod.throttleCatchUpLive(ended.memo, mod.catchUpLiveLines(nextTurn), MIN + 20_000);
+  assert.deepEqual(next.shown, [], "the next turn 10 seconds later waits for the minute");
+  assert.equal(next.wakeAt, 2 * MIN + 10_000);
+  next = mod.throttleCatchUpLive(next.memo, mod.catchUpLiveLines(nextTurn), 2 * MIN + 10_000);
+  assert.equal(next.shown[0].text, "Reading exporter.ts", "a minute after the last change, the next turn's step");
+  // The step cleared while the pane still works (its turn went on into background work).
+  const cleared = mod.throttleCatchUpLive(memo, mod.catchUpLiveLines([line(null, "Backoff done")]), MIN + 5_000);
+  assert.deepEqual(cleared.shown.map((e) => [e.text, e.note]), [["Backoff done", undefined]], "a cleared step goes at once, the note is the headline");
   const stretch = mod.throttleCatchUpLive(memo, mod.catchUpLiveLines([{ ...line("Editing exporter.ts"), since: MIN + 5_000 }]), MIN + 5_000);
   assert.equal(stretch.shown[0].text, "Editing exporter.ts", "a new working stretch is not held behind the last one's step");
   const noteLine = mod.throttleCatchUpLive({}, mod.catchUpLiveLines([line(null, "Importer retries")]), 0);

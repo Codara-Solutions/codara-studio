@@ -313,7 +313,9 @@ function RowItem({
             <span className="catch-up__what">
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
-            {row.note && <span className="catch-up__note">{row.note}</span>}
+            {row.note && (
+              <span className="catch-up__note">{detail?.note ? <CatchUpInlineText parts={detail.note} /> : row.note}</span>
+            )}
             {!isOpen && (
               <span className="catch-up__meta">
                 {row.more ? <span className="catch-up__more">+{row.more}</span> : null}

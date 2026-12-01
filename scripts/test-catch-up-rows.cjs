@@ -90,6 +90,7 @@ test("a running row's step is its headline as written, its note the line under i
   assert.equal(stepRow.text, "Searching for **TODO**");
   assert.equal(stepRow.note, "Sorting **beds**");
   assert.deepEqual(rows.catchUpRowDetail(stepRow).head, [{ kind: "text", text: "Searching for **TODO**" }], "a step is never read as Markdown");
+  assert.deepEqual(rows.catchUpRowDetail(stepRow).note.map((part) => part.kind), ["text", "bold"], "open, the note under a step keeps its Markdown");
   assert.equal(noteRow.note, undefined);
   assert.deepEqual(rows.catchUpRowDetail(noteRow).head.map((part) => part.kind), ["text", "bold"], "a note headline keeps its Markdown");
 });
