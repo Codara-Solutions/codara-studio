@@ -318,6 +318,43 @@ test("a note's own Got it by mouse: that note goes, the rest stay, and only its 
   await page.close();
 });
 
+test("a row's actions take a column of their own: its headline ends before them, cut, with the lines it had", async (browser, directory) => {
+  const now = Date.now();
+  // One word more each: whatever the font, one of them fills its line, and
+  // with the actions shown would wrap if its lines were not held.
+  const words = "Approve the move of the seed archive to the shed by the gate before the frost, or keep it where the path crew left it last spring".split(" ");
+  const texts = Array.from({ length: words.length - 3 }, (_, n) => words.slice(0, n + 4).join(" "));
+  const page = await openPage(browser, directory, [
+    asks(pane("a", [report("Frost alerts go out at six every morning for each of the beds by the shed.", now - 5 * MIN)]), texts),
+  ]);
+  const ends = async (head, acts, what) => {
+    const [headBox, actsBox] = [await head.boundingBox(), await acts.boundingBox()];
+    assert.ok(headBox.x + headBox.width <= actsBox.x + 0.5, `${what}: the headline's box (right ${headBox.x + headBox.width}) ends before the actions' (left ${actsBox.x})`);
+  };
+  const cut = { one: 0, two: 0 };
+  for (let n = 0; n < texts.length; n += 1) {
+    const ask = page.locator('[aria-label="Needs you"] .catch-up__row').nth(n);
+    const what = ask.locator("> button .catch-up__what");
+    const acts = ask.locator('> [data-testid="catch-up-note-actions"]');
+    const [rowBefore, whatBefore] = [await ask.boundingBox(), await what.boundingBox()];
+    await ask.hover();
+    await acts.waitFor({ state: "visible", timeout: 5_000 });
+    await ends(what, acts, texts[n]);
+    assert.equal((await what.boundingBox()).height, whatBefore.height, `${texts[n]}: the headline keeps its lines`);
+    assert.equal((await ask.boundingBox()).height, rowBefore.height, `${texts[n]}: the row does not grow under the pointer`);
+    const lines = Math.round(whatBefore.height / 16);
+    if (await what.evaluate((node) => node.scrollHeight > node.clientHeight)) cut[lines === 1 ? "one" : "two"] += 1;
+  }
+  assert.ok(cut.one > 0, "a one-line headline that no longer fits beside the actions is cut on its one line");
+  assert.ok(cut.two > 0, "a two-line headline is cut on its second line");
+  const line = page.locator('[data-testid="catch-up-subject"]', { hasText: "Frost alerts" });
+  await line.hover();
+  await actions(page, "Frost alerts").waitFor({ state: "visible", timeout: 5_000 });
+  await ends(line.locator(".catch-up__line-text"), actions(page, "Frost alerts"), "a summary line");
+  assert.ok(await line.locator(".catch-up__line-text").evaluate((node) => node.scrollWidth > node.clientWidth), "the summary line is cut");
+  await page.close();
+});
+
 test("a note's own Got it by keyboard, open or closed; focus goes to the row in its place", async (browser, directory) => {
   const now = Date.now();
   const page = await openPage(browser, directory, [

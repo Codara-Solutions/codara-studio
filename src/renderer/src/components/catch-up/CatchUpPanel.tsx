@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import {
   applyCatchUpGotIt,
   applyCatchUpNoteGotIt,
@@ -397,6 +397,27 @@ function NoteActions({ notes, onGotIt, open }: { notes: CatchUpNoteRef[]; onGotI
 }
 
 /**
+ * While a row's actions show, its headline is narrower: it keeps the lines
+ * it had without them, cut with an ellipsis, so the row does not grow under
+ * the pointer. The count is read whenever the headline's box changes; with
+ * the actions shown that box is already held to it, so the count stays.
+ */
+function useHeldLines(ref: RefObject<HTMLElement | null>, on: boolean) {
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!on || !node || typeof ResizeObserver === "undefined") return;
+    const hold = () => {
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight) || 16;
+      node.style.setProperty("--catch-up-lines", String(Math.max(1, Math.round(node.getBoundingClientRect().height / lineHeight))));
+    };
+    hold();
+    const observer = new ResizeObserver(hold);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [ref, on]);
+}
+
+/**
  * One row that opens in place on a press. Closed it shows its headline and where it came from,
  * or `line` when given (a summary line); open, the text in full, its lists
  * and proof, where it came from, the note's own actions, then `children`.
@@ -431,6 +452,8 @@ function RowItem({
   const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
   const actions = notes?.length && onGotIt ? { notes, onGotIt } : null;
   const meta = [row.meta, row.seen ? "seen" : ""].filter(Boolean).join(" · ");
+  const whatRef = useRef<HTMLSpanElement>(null);
+  useHeldLines(whatRef, Boolean(actions) && !isOpen && !line);
   return (
     <li className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}`} data-testid={testId}>
       <button
@@ -447,7 +470,7 @@ function RowItem({
           <span className="catch-up__line">{line}</span>
         ) : (
           <span className="catch-up__text">
-            <span className="catch-up__what">
+            <span className="catch-up__what" ref={whatRef}>
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
             {row.note && (
