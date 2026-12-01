@@ -215,6 +215,87 @@ const sum = (size, key) => Object.values(size).reduce((total, part) => total + p
     fs.rmSync(root, { recursive: true, force: true });
   }
 
+  // Large data files (the 1 Dec 2026 report: a branch of big JSON and CSV
+  // files read +783,968 on the row where git said 1,330,094): the lane's
+  // total is git's own, the row's number is the Code part of it, and an
+  // untracked file too big to read marks its part as "at least".
+  const big = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-lane-size-big-")));
+  process.env.GIT_CONFIG_GLOBAL = path.join(big, "gitconfig");
+  fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "[user]\n\tname = Test\n\temail = test@example.invalid\n");
+  try {
+    const repo = path.join(big, "repo");
+    fs.mkdirSync(repo);
+    childProcess.execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    const rows = (count, word) => Array.from({ length: count }, (_, index) => `${word},${index},${index * 7}`).join("\n") + "\n";
+    fs.mkdirSync(path.join(repo, "data"));
+    fs.writeFileSync(path.join(repo, "data", "old.csv"), rows(797, "old"));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "initial");
+    git(repo, "checkout", "-q", "-b", "feat/prices");
+    fs.writeFileSync(path.join(repo, "data", "prices.json"), `[\n${Array.from({ length: 120_000 }, (_, index) => `  {"day": ${index}, "close": ${index * 3}},`).join("\n")}\n]\n`);
+    fs.mkdirSync(path.join(repo, "tests", "fixtures"), { recursive: true });
+    fs.writeFileSync(path.join(repo, "tests", "fixtures", "ticks.csv"), rows(90_000, "tick"));
+    fs.mkdirSync(path.join(repo, "docs"));
+    fs.writeFileSync(path.join(repo, "docs", "sample.csv"), rows(15_000, "doc"));
+    fs.rmSync(path.join(repo, "data", "old.csv"));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "price history");
+    fs.mkdirSync(path.join(repo, "src"));
+    fs.writeFileSync(path.join(repo, "src", "report.py"), rows(12, "line"));
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "report");
+
+    const shortstat = git(repo, "diff", "--shortstat", "main...HEAD");
+    const gitAdded = Number(/(\d+) insertions?/.exec(shortstat)[1]);
+    const gitRemoved = Number(/(\d+) deletions?/.exec(shortstat)[1]);
+    const lane = await api.computeLaneChanges(repo, { defaultBase: async () => "main" });
+    assert.equal(lane.error, undefined);
+    assert.equal(lane.additions, gitAdded, `the lane's + is git's (${shortstat})`);
+    assert.equal(lane.deletions, gitRemoved, `the lane's − is git's (${shortstat})`);
+    assert.equal(lane.uncounted, undefined, "nothing went uncounted");
+    assert.deepEqual(lane.size.code, { additions: 120_002 + 12, deletions: 797 }, "the row's number: the JSON and the code, not the fixtures or docs");
+    assert.equal(lane.size.tests.additions, 90_000);
+    assert.equal(lane.size.docs.additions, 15_000);
+    assert.equal(
+      api.laneSizeNote(lane.base, 0),
+      "Lines changed on this branch since it left main, plus uncommitted changes.",
+      "the box says what the number counts",
+    );
+
+    // An untracked file too big to read: listed, its lines unknown, its part an "at least".
+    fs.writeFileSync(path.join(repo, "data", "dump.json"), rows(20_000, "dump"));
+    fs.writeFileSync(path.join(repo, "notes.md"), "one\ntwo\n");
+    assert.ok(fs.statSync(path.join(repo, "data", "dump.json")).size > api.UNTRACKED_COUNTED.kilobytes * 1024);
+    const capped = await api.computeLaneChanges(repo, { defaultBase: async () => "main" });
+    assert.equal(capped.additions, gitAdded + 2, "a small untracked file still counts");
+    assert.deepEqual(capped.uncounted, { code: 1 }, "the big one is marked, by kind");
+    assert.equal(api.uncountedIn(capped.uncounted, ["code"]), 1);
+    assert.equal(api.uncountedIn(capped.uncounted, ["tests", "docs", "generated"]), 0);
+    assert.match(api.laneSizeNote(capped.base, 1), /1 untracked file is not counted: over 256 KB or past the first 100\.$/);
+    assert.ok(capped.files.some((file) => file.path === "data/dump.json" && file.status === "untracked"), "it still lists");
+  } finally {
+    fs.rmSync(big, { recursive: true, force: true });
+  }
+
+  // Past the first files read, an untracked file is uncounted too.
+  const many = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-lane-size-many-")));
+  process.env.GIT_CONFIG_GLOBAL = path.join(many, "gitconfig");
+  fs.writeFileSync(process.env.GIT_CONFIG_GLOBAL, "[user]\n\tname = Test\n\temail = test@example.invalid\n");
+  try {
+    const repo = path.join(many, "repo");
+    fs.mkdirSync(repo);
+    childProcess.execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "initial");
+    for (let index = 0; index < api.UNTRACKED_COUNTED.files + 5; index++) fs.writeFileSync(path.join(repo, `n${String(index).padStart(3, "0")}.ts`), "x\n");
+    const lane = await api.computeLaneChanges(repo, {});
+    assert.equal(lane.additions, api.UNTRACKED_COUNTED.files);
+    assert.deepEqual(lane.uncounted, { code: 5 });
+  } finally {
+    fs.rmSync(many, { recursive: true, force: true });
+  }
+
   console.log("lane size: ok");
 })().catch((error) => {
   console.error(error);

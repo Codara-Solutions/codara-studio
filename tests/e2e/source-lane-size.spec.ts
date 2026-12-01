@@ -117,7 +117,7 @@ test("a lane shows its lines of code and opens the split on hover and on focus",
       await expect(box).toBeVisible();
       const rows = box.locator(".lane-size-row");
       await expect(rows).toHaveText(["Code+10", "Tests+20", "Docs and generated+5", "Total+35"]);
-      await expect(box).toContainText("Since main");
+      await expect(box).toContainText("Lines changed on this branch since it left main, plus uncommitted changes. The row shows Code.");
       const dir = process.env.LANE_SIZE_SHOTS;
       if (dir) {
         const panel = page.getByRole("tablist", { name: "Source Control views" }).locator("..");

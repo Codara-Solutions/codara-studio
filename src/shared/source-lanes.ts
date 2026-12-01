@@ -4,7 +4,7 @@
 // scripts/test-source-lanes.cjs loads it without the app.
 
 import type { AgentLine, AgentLineState } from "./agent-status";
-import { emptyLaneSize, type LaneSize } from "./lane-size";
+import { emptyLaneSize, type LaneSize, type LaneUncounted } from "./lane-size";
 import type { PullRequestWatchState } from "./pull-request-watch";
 
 export type LaneFileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked";
@@ -28,6 +28,8 @@ export interface LaneChanges {
   fileCount: number;
   /** `additions` and `deletions` split by kind of file, over every file (lane-size.ts). */
   size: LaneSize;
+  /** Untracked files listed without their lines, by kind; absent when every line was counted. */
+  uncounted?: LaneUncounted;
   /** The first MAX_LANE_FILES, largest change first. */
   files: LaneFile[];
   error?: string;

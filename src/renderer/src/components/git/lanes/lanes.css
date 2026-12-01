@@ -129,6 +129,32 @@
   border-bottom-right-radius: var(--tint-bottom);
 }
 
+/* On this checkout's row the tint is the row's shape: hover, press and the
+   focus ring go on it, never on the button's own box around it, or the row
+   reads as two boxes with different corners. */
+.lane-row.is-own:hover,
+.lane:has(.lane-size:hover) .lane-row.is-own,
+.lane-row.is-own:active {
+  background: transparent;
+}
+
+.lane-row.is-own:hover::after,
+.lane:has(.lane-size:hover) .lane-row.is-own::after {
+  background: linear-gradient(var(--hover), var(--hover)), var(--accent-soft);
+}
+
+.lane-row.is-own:active::after {
+  background: linear-gradient(var(--press), var(--press)), var(--accent-soft);
+}
+
+.lane-row.is-own:focus-visible {
+  box-shadow: none;
+}
+
+.lane-row.is-own:focus-visible::after {
+  box-shadow: var(--focus-ring);
+}
+
 .lane-line {
   display: flex;
   align-items: center;
