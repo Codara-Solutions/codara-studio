@@ -356,6 +356,16 @@ test("a message that opens on a table: no headline, summary line or quote starts
   assert.equal(summary.catchUpFinishedSummary([stored]).subjects[0].text, "Topic, How far back, First kind, Since the start");
   assert.equal(notes.catchUpExplainText({ kind: "report", text: "| Topic | How far back |", at: MIN }).split(': "')[1], 'Topic, How far back"');
   assert.equal(mod.catchUpPlainText("> ## Quoted heading"), "Quoted heading");
+  // A table written without leading pipes, and one behind an invisible character.
+  const bare = mod.parseCatchUpReport("Topic | Weeks\n--- | ---\nFirst | 3\n\nThe first goes first, by far.");
+  assert.deepEqual(bare.finished, ["The first goes first, by far."]);
+  const under = mod.parseCatchUpReport("**Changed**\nTopic | Weeks\n--- | ---\nFirst | 3\nSecond | 4");
+  assert.deepEqual(under.finished, ["Topic, Weeks; First, 3; Second, 4"]);
+  assert.equal(under.md.finished[0], "Topic | Weeks\n--- | ---\nFirst | 3\nSecond | 4", "its rows stay one table");
+  const hidden = "\u200B| Topic | Weeks |\n|---|---|\n| First | 3 |";
+  assert.deepEqual(mod.parseCatchUpReport(hidden).finished, ["Topic, Weeks"]);
+  plain(notes.catchUpExplainText({ kind: "report", text: hidden, at: MIN }).split(': "')[1]);
+  plain(mod.catchUpPlainText("Topic | Weeks\n--- | ---\nFirst | 3"));
 });
 
 test("a running agent's line is its own words, never the user's prompt", ({ mod }) => {
