@@ -531,8 +531,10 @@ run fails. Clicking the alert opens Source Control.
 Alerts, on by default) puts each branch's pull request on its row in the
 rail: `#42`, draft, merged or closed, and ✓, ✕ or a dot while checks run.
 When the checks fail, the agent working on that branch gets one line:
-'CI failed on PR #42 (branch feat/widgets in /path/to/worktree): "build".
-Fix it with the fix-ci skill, push, and watch the checks.' The line goes
+'[From Codara Studio, not typed by you] CI failed on PR #42 (branch
+feat/widgets in /path/to/worktree): "build". Fix it with the fix-ci skill,
+push, and watch the checks.' The agent's session shows it like a prompt
+you typed; the opening bracket says Codara Studio wrote it. The line goes
 to the agent that created the worktree; when there is none, to an agent
 in the workspace's panes; when there is none of those either, to one whose
 terminal opened in its folder (not in a worktree nested inside it). It

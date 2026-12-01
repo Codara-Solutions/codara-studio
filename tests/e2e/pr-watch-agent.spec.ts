@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 // repository switched off from the row menu a new failing commit leaves the
 // row blank and the agent untold.
 
-const LINE_START = "CI failed on PR #42 (branch feat/widgets in ";
+const LINE_START = "[From Codara Studio, not typed by you] CI failed on PR #42 (branch feat/widgets in ";
 const LINE_END = '): "build". Fix it with the fix-ci skill, push, and watch the checks.';
 
 interface Fixture {
