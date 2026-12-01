@@ -1022,8 +1022,9 @@ each row named, and opening a row also takes you to its pane.
 Each ask and each Finished line has its own **Got it** and **Explain more**: in
 the open row, or at the row's right end while you point at it or it has the
 focus (press Tab from the row). Got it takes that note alone and tells the
-agent nothing. Explain more sends the agent one line, "Explain more, simply:"
-and the note's first sentence, as if you typed it: an agent at work gets it
+agent nothing. Explain more sends the agent one line that names the note by
+kind and time and quotes it, `Explain more, simply, your ask from 12:05:
+"..."` (or `your report from ...`), as if you typed it: an agent at work gets it
 when its turn ends. The row says "asked to explain" until the agent's next
 report; a second press within a minute sends nothing. It is not sent while
 the agent asks you something on screen, or while you are typing in its tab:

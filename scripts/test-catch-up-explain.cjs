@@ -7,7 +7,8 @@
 // sends exactly one cleaned, capped line, not a second within a minute, and
 // its own prompt event answers no ask; the note shows "asked to explain"
 // until the session's next report; codara_catch_up_read returns the caller's
-// own notes only, capped. Every message here is invented. Temporary files only.
+// own notes only, capped. The line names the note's kind and time and quotes
+// its headline past a short first sentence. Every message here is invented. Temporary files only.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -26,6 +27,9 @@ const REPORT = [
   "1. Approve the move of the seed archive?",
   "2. Which disk gets the archive, A or B?",
 ].join("\n");
+
+/** Local hours and minutes, the way the line says them. */
+const clock = (at) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
 
 const TESTS = [];
 function test(name, fn) {
@@ -92,7 +96,9 @@ test("Explain more types exactly one cleaned, capped line, and not a second with
   const report = { paneId: "pane-1", key: entry.finished[0].key };
   const first = await fx.store.explainMore("ws-1", report);
   assert.equal(first.sent, true);
-  assert.deepEqual(fx.typed, [{ paneId: "pane-1", line: "Explain more, simply: The seed list sorts by sowing week." }]);
+  assert.deepEqual(fx.typed, [
+    { paneId: "pane-1", line: `Explain more, simply, your report from ${clock(10 * MIN)}: "The seed list sorts by sowing week. Frost dates come from the new file."` },
+  ]);
   // Twice at once, again within the minute: nothing more is typed.
   fx.clock.now += 30_000;
   const again = await Promise.all([fx.store.explainMore("ws-1", report), fx.store.explainMore("ws-1", report)]);
@@ -104,15 +110,85 @@ test("Explain more types exactly one cleaned, capped line, and not a second with
   assert.deepEqual(later.map((result) => result.sent).sort(), [false, true]);
   assert.equal(fx.typed.length, 2);
   assert.equal(fx.store.list("ws-1")[0].finished[0].explainAt, fx.clock.now, "the note keeps when");
+});
 
-  // Controls, line breaks and bidi or zero-width characters go; the line is one line and capped.
+test("the line goes on past a short or empty first sentence, so it names the note", ({ notes }) => {
+  const at = new Date(2026, 4, 12, 12, 5).getTime();
+  const ask = (text) => notes.catchUpExplainText({ kind: "ask", text, at });
+  assert.equal(
+    ask("Nothing now. The frost cover for bed 4 needs your call before Friday: fleece or the old glass panes?"),
+    'Explain more, simply, your ask from 12:05: "Nothing now. The frost cover for bed 4 needs your call before Friday: fleece or the old glass panes?"',
+  );
+  assert.equal(ask("None.\nThe compost bins are full; move them or order a third?"), 'Explain more, simply, your ask from 12:05: "None. The compost bins are full; move them or order a third?"');
+  assert.equal(
+    notes.catchUpExplainText({ kind: "report", text: "**Done.** Next: the beds get their labels.", at }),
+    'Explain more, simply, your report from 12:05: "Done. Next: the beds get their labels."',
+  );
+});
+
+test("a long note is cut at a word with an ellipsis; the whole line stays capped", ({ notes }) => {
+  const at = new Date(2026, 4, 12, 23, 59).getTime();
+  const words = Array.from({ length: 80 }, (_, n) => `bed${n}`).join(" ");
+  const line = notes.catchUpExplainText({ kind: "report", text: `Watered ${words}.`, at });
+  const quote = /^Explain more, simply, your report from 23:59: "(.*)"$/.exec(line)?.[1];
+  assert.ok(quote, line);
+  assert.ok(Array.from(quote).length <= notes.CATCH_UP_EXPLAIN_QUOTE_MAX, `${Array.from(quote).length} characters`);
+  assert.ok(Array.from(quote).length >= notes.CATCH_UP_EXPLAIN_QUOTE_MAX - 8, "cut near the cap");
+  assert.match(quote, / bed\d+…$/, "ends on a whole word");
+  assert.ok(`Watered ${words}.`.startsWith(`${quote.slice(0, -1)} `), "the cut word is not a part of one");
+  assert.ok(Array.from(line).length <= notes.CATCH_UP_EXPLAIN_MAX);
+  // One word longer than the cap is cut where it must be.
+  const long = notes.catchUpExplainText({ kind: "ask", text: "x".repeat(400), at });
+  assert.ok(Array.from(long).length <= notes.CATCH_UP_EXPLAIN_MAX);
+  assert.match(long, /x…"$/);
+  // A long address after the first word is cut inside it, not after "Opened".
+  const address = notes.catchUpExplainText({ kind: "report", text: `Opened https://example.com/${"seed-archive/".repeat(20)} for review.`, at });
+  assert.match(address, /: "Opened https:\/\/example\.com\/seed-archive\/.{100,}…"$/, address);
+  // Within the cap it is whole.
+  assert.equal(notes.catchUpExplainText({ kind: "ask", text: "Gravel or bark?", at }), 'Explain more, simply, your ask from 23:59: "Gravel or bark?"');
+});
+
+test("the line is one line: controls, line breaks and bidi or zero-width characters go; quotes stay as written", ({ notes }) => {
+  const at = new Date(2026, 4, 12, 9, 30).getTime();
   const dirty = `Run\u0007 the\nsync ‮evil‬⁦ now​ and ${"then more words ".repeat(40)}`;
-  const line = notes.catchUpExplainText(dirty);
-  assert.ok(line.startsWith("Explain more, simply: Run the sync evil now and then"), line);
+  const line = notes.catchUpExplainText({ kind: "report", text: dirty, at });
+  assert.ok(line.startsWith('Explain more, simply, your report from 09:30: "Run the sync evil now and then'), line);
   assert.doesNotMatch(line, /[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩\n]/u);
-  assert.equal(Array.from(line).length, notes.CATCH_UP_EXPLAIN_MAX);
-  assert.ok(line.endsWith("…"));
-  assert.equal(notes.catchUpExplainText("**Done.** Next: the beds."), "Explain more, simply: Done.");
+  assert.ok(Array.from(line).length <= notes.CATCH_UP_EXPLAIN_MAX);
+  assert.ok(line.endsWith('…"'));
+  assert.equal(
+    notes.catchUpExplainText({ kind: "ask", text: 'Rename "Beds" to "Plots" in the menu?', at }),
+    'Explain more, simply, your ask from 09:30: "Rename "Beds" to "Plots" in the menu?"',
+  );
+  assert.equal(notes.catchUpExplainText({ kind: "ask", text: "​\n", at }), "Explain more, simply, your ask from 09:30.");
+});
+
+test("Explain more names the kind and its time: an ask's last asking, a report's, a subject line's newest report", async ({ store, summary, temp }) => {
+  const fx = fixture(store, temp);
+  const start = new Date(2026, 4, 12, 12, 5).getTime();
+  fx.clock.now = start;
+  fx.emit({ kind: "report", message: REPORT });
+  fx.clock.now = start + 7 * MIN;
+  // The same ask again: its time is the later asking.
+  fx.emit({ kind: "report", message: "**Changed**\n- See #12: the seed list now sorts by sowing week.\n\n**Need from you**\n1. Approve the move of the seed archive?" });
+  fx.clock.now = start + 10 * MIN;
+  const archive = fx.store.list("ws-1")[0].questions.find((question) => question.text.startsWith("Approve"));
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: archive.key });
+  assert.equal(fx.typed[0].line, 'Explain more, simply, your ask from 12:12: "Approve the move of the seed archive?"');
+
+  // A subject line with several updates sends its newest report's key.
+  fx.clock.now = start + 20 * MIN;
+  fx.emit({ kind: "report", message: "**Changed**\n- #12 merged: the frost dates are in." });
+  fx.clock.now = start + 30 * MIN;
+  const [entry] = fx.store.list("ws-1");
+  const sum = summary.catchUpFinishedSummary([entry]);
+  const subject = sum.subjects.find((line) => line.reports.length === 2);
+  assert.ok(subject, JSON.stringify(sum.subjects.map((line) => line.text)));
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: subject.reports[0].item.key });
+  assert.equal(fx.typed[1].line, 'Explain more, simply, your report from 12:25: "#12 merged: the frost dates are in."');
+  // An older report on its own names its own time.
+  await fx.store.explainMore("ws-1", { paneId: "pane-1", key: subject.reports[1].item.key });
+  assert.equal(fx.typed[2].line, 'Explain more, simply, your report from 12:12: "See #12: the seed list now sorts by sowing week."');
 });
 
 test("a refused Explain more marks nothing and leaves the asks to the user's own message", async ({ store, temp }) => {
@@ -329,10 +405,11 @@ async function build(dir, entry, name) {
     const notes = await build(out, path.join(ROOT, "src", "shared", "catch-up-notes.ts"), "notes");
     const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"), "store");
     const tool = await build(out, path.join(ROOT, "src", "main", "preview-tools", "catch-up.ts"), "tool");
+    const summary = await build(out, path.join(ROOT, "src", "shared", "catch-up-summary.ts"), "summary");
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ mod, notes, store, tool, temp });
+        await fn({ mod, notes, store, tool, summary, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

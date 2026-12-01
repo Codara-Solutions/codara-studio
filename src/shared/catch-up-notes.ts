@@ -1,16 +1,17 @@
 // What an agent hears about the Catch-up panel's notes (DESIGN.md, "Catch-up
 // panel"). Got it tells it nothing. Explain more types one line into its
-// pane, built here from the note's first sentence. codara_catch_up_read
-// returns the view built here, of the caller's own pane only, when the agent
-// asks for it: nothing is pushed. Pure, so scripts/test-catch-up-explain.cjs
-// runs it without the app.
+// pane, built here from the note's kind, time and headline.
+// codara_catch_up_read returns the view built here, of the caller's own pane
+// only, when the agent asks for it: nothing is pushed. Pure, so
+// scripts/test-catch-up-explain.cjs runs it without the app.
 
 import { catchUpListedQuestions, type CatchUpPane } from "./catch-up";
-import { catchUpFirstSentence } from "./catch-up-summary";
 
-export const CATCH_UP_EXPLAIN_PREFIX = "Explain more, simply: ";
+export const CATCH_UP_EXPLAIN_PREFIX = "Explain more, simply, ";
 /** The whole line typed into the agent's pane, prefix included, in characters. */
-export const CATCH_UP_EXPLAIN_MAX = 240;
+export const CATCH_UP_EXPLAIN_MAX = 260;
+/** The note's own words in that line, ellipsis included. */
+export const CATCH_UP_EXPLAIN_QUOTE_MAX = 200;
 /** A second press on the same note within this sends nothing. */
 export const CATCH_UP_EXPLAIN_REPEAT_MS = 60_000;
 
@@ -34,10 +35,44 @@ function cut(text: string, max: number): string {
   return chars.length <= max ? text : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
-/** The one line Explain more sends: the prefix and the note's first sentence, cleaned and cut. */
-export function catchUpExplainText(noteText: string): string {
-  const sentence = catchUpFirstSentence(plain(noteText)) || "your last note";
-  return CATCH_UP_EXPLAIN_PREFIX + cut(sentence, CATCH_UP_EXPLAIN_MAX - CATCH_UP_EXPLAIN_PREFIX.length);
+/**
+ * Cut at the last word that fits, with an ellipsis. A long word (an address)
+ * that would leave less than half is cut where it must, so the quote still
+ * names the note.
+ */
+function cutAtWord(text: string, max: number): string {
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  const head = chars.slice(0, max - 1).join("");
+  const space = chars[max - 1] === " " ? head.length : head.lastIndexOf(" ");
+  const kept = space >= head.length / 2 ? head.slice(0, space) : head;
+  return `${kept.replace(/[\s,;:]+$/u, "")}…`;
+}
+
+function localClock(at: number): string {
+  const date = new Date(at);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The note Explain more asks about: an ask's last time asked, a report's time. */
+export interface CatchUpExplainNote {
+  kind: CatchUpReadNote["kind"];
+  text: string;
+  at: number;
+}
+
+/**
+ * The one line Explain more sends. It names the note's kind and local time,
+ * so the agent finds it in its own messages, and quotes its headline, not
+ * only its first sentence: "Nothing now." alone names no note.
+ */
+export function catchUpExplainText(note: CatchUpExplainNote): string {
+  const when = Number.isFinite(note.at) ? ` from ${localClock(note.at)}` : "";
+  const lead = `${CATCH_UP_EXPLAIN_PREFIX}your ${note.kind}${when}`;
+  const text = plain(note.text);
+  if (!text) return `${lead}.`;
+  const room = Math.min(CATCH_UP_EXPLAIN_QUOTE_MAX, CATCH_UP_EXPLAIN_MAX - lead.length - ': ""'.length);
+  return `${lead}: "${cutAtWord(text, room)}"`;
 }
 
 /** What the pane's agent watcher knows, for whether Explain more may type into it. */

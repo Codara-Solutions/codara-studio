@@ -1588,10 +1588,15 @@ was rejected too: the panel follows the workspace in view.
   an ask stays out of the list while it is the same ask. It tells the agent
   nothing; the panel's state keeps which note and when. Focus goes to the row
   now in its place. The Got it at the foot is every listed note.
-- Explain more types one line into the session, "Explain more, simply: " and
-  the note's first sentence (one line, at most 240 characters, no control,
-  bidi or invisible characters), through the path a session message takes:
-  queued behind a running turn like a typed message, never an interrupt. Not
+- Explain more types one line into the session that names the note by kind
+  and local time and quotes its headline: `Explain more, simply, your ask
+  from 12:05: "..."`, or `your report from ...` (a subject's line: its newest
+  report). The quote goes past a short or empty first sentence ("Nothing
+  now.") up to 200 characters, cut at a word with an ellipsis; the line has
+  at most 260 characters and no control, bidi or invisible characters, and
+  quotes inside the note stay as written. It goes through the path a session
+  message takes: queued behind a running turn like a typed message, never an
+  interrupt. Not
   into a question the agent shows on screen, a sleeping pane or a draft Codex
   would send with it; the row then says why. A second press within a minute
   sends nothing. The row says "asked to explain" until that session's next
