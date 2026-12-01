@@ -1,6 +1,8 @@
 // Tells the agent working on a branch that its pull request's checks failed,
-// so the user does not have to relay it: one short line typed into the
-// agent's pane (agentCiFailureLine), at most once per failing head commit.
+// so the user does not have to relay it: one short line (agentCiFailureLine),
+// at most once per failing head commit. A Claude Code session Studio launched
+// reads it from its mailbox; any other agent gets it typed into its pane
+// (createAgentPaneDelivery).
 //
 // The line waits while the agent is mid-turn, asking for a permission, or
 // starting, and while the user typed into that pane in the last few seconds
@@ -20,10 +22,12 @@
 // and never into an input box holding text it cannot stash first.
 //
 // createCiAgentNudger takes its effects as dependencies; github-ci-watch.ts
-// wires the live pty and agent notifier.
+// wires the live mailbox, pty and agent notifier.
 
 import type { RuntimeState, Workspace } from "@shared/types";
 import { agentCiFailureLine } from "@shared/pull-request-watch";
+import { studioMailboxText, studioTypedLine } from "@shared/studio-message";
+import type { PaneMailboxOutcome } from "./pane-mailbox";
 
 export const CI_NUDGE_RETRY_MS = 5_000;
 // Typed in the last few seconds: the user may be writing to that agent.
@@ -223,5 +227,41 @@ export function createAgentPaneTyper(
     deps.inject(paneId, line, opts.stashDraft ? { submit: true, stashDraft: true } : { submit: true });
     deps.noteSubmit(paneId);
     return true;
+  };
+}
+
+export interface AgentPaneDeliveryDeps {
+  /** Leaves the text in the mailbox of the Claude Code session in the pane (pane-mailbox.ts). */
+  mailbox(paneId: string, text: string): Promise<PaneMailboxOutcome>;
+  /** createAgentPaneTyper's typer. */
+  type(paneId: string, line: string, opts: { stashDraft?: boolean; wanted?: () => boolean }): Promise<boolean>;
+  log(message: string): void;
+}
+
+export type AgentPaneDeliver = (
+  paneId: string,
+  line: string,
+  opts: { claude: boolean; stashDraft?: boolean; wanted?: () => boolean },
+) => Promise<boolean>;
+
+/**
+ * Studio's message to the agent in a pane, by the route that does not write
+ * in the user's name where there is one: a Claude Code session Studio
+ * launched reads it from its mailbox. Anything else (Codex, a `claude` started
+ * with its own settings, a Claude Code too old to watch files, a session
+ * that does not take it in time) gets the line typed, marked as Studio's.
+ * When to send stays the caller's; this only chooses how.
+ */
+export function createAgentPaneDelivery(deps: AgentPaneDeliveryDeps): AgentPaneDeliver {
+  return async (paneId, line, opts) => {
+    if (opts.claude && opts.wanted?.() !== false) {
+      const outcome = await deps.mailbox(paneId, studioMailboxText(line)).catch((err: unknown) => {
+        deps.log(`mailbox of pane ${paneId} failed: ${err instanceof Error ? err.message : String(err)}`);
+        return "not-taken" as const;
+      });
+      if (outcome === "taken") return true;
+      if (outcome === "not-taken") deps.log(`pane ${paneId} did not take its mailbox message; typing it`);
+    }
+    return deps.type(paneId, studioTypedLine(line), { stashDraft: opts.stashDraft, wanted: opts.wanted });
   };
 }

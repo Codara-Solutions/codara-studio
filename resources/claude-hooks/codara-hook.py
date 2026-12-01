@@ -17,7 +17,8 @@ Design constraints:
   the wrapper (with payload=null and a parse_error field) so Codara sees the
   event landed. We NEVER fail the hook — a non-zero exit from a PreToolUse
   hook is Claude's "deny this tool call" signal, so failure here would block
-  the user's session.
+  the user's session. The one exit 2 is FileChanged's, run with asyncRewake,
+  where it means "wake Claude with this text" (the pane's mailbox, below).
 - Atomic-ish writes: write to a tmp sibling then rename so the watcher never
   sees a half-written file.
 - Resolve CODARA_HOME_DIR / SPARK_HOME_DIR / SPARK_USER_DATA_DIR override
@@ -28,6 +29,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -186,8 +189,101 @@ def _trim_payload(payload):
     return out, True
 
 
+# The pane's mailbox (src/main/pane-mailbox.ts): Studio leaves a message in
+# <codara-home>/pane-mailbox/<pane>.msg. SessionStart names that file to
+# Claude's file watcher and leaves <pane>.ready so Studio knows someone
+# listens; FileChanged, run with asyncRewake, takes the file by renaming it
+# and exits 2, which wakes Claude and hands it the text as a hook notice, not
+# as a prompt the user typed. Studio withdraws an untaken message with a
+# rename too, so only one side ever gets it.
+_PANE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_MAILBOX_TEXT_CAP = 8_000
+
+
+def _mailbox_paths() -> tuple[str, str] | None:
+    pane = os.environ.get("SPARK_PANE_ID") or ""
+    if not _PANE_ID.match(pane):
+        return None
+    folder = os.path.join(_codara_home(), "pane-mailbox")
+    return os.path.join(folder, f"{pane}.msg"), os.path.join(folder, f"{pane}.ready")
+
+
+def _session_id(payload) -> str:
+    return str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
+
+
+def _mailbox_open(payload) -> None:
+    paths = _mailbox_paths()
+    if paths is None:
+        return
+    message, ready = paths
+    try:
+        os.makedirs(os.path.dirname(message), mode=0o700, exist_ok=True)
+        _atomic_write(ready, json.dumps({"sessionId": _session_id(payload), "at": _iso_now()}))
+    except Exception:
+        return
+    sys.stdout.write(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart", "watchPaths": [message]}}) + "\n")
+
+
+def _mailbox_close(payload) -> None:
+    paths = _mailbox_paths()
+    if paths is None:
+        return
+    ready = paths[1]
+    try:
+        with open(ready, encoding="utf-8") as fh:
+            owner = json.load(fh).get("sessionId")
+    except Exception:
+        return
+    # A session that started in this pane since (/clear, a relaunch) owns it now.
+    if owner and owner != _session_id(payload):
+        return
+    try:
+        os.unlink(ready)
+    except OSError:
+        pass
+
+
+def _mailbox_take(payload) -> int:
+    paths = _mailbox_paths()
+    changed = payload.get("file_path") if isinstance(payload, dict) else None
+    if paths is None or not changed or os.path.realpath(str(changed)) != os.path.realpath(paths[0]):
+        return 0
+    taken = f"{paths[0]}.taken-{os.getpid()}"
+    try:
+        os.rename(paths[0], taken)
+    except OSError:
+        # Gone already: Studio withdrew it, or this is the unlink of a take.
+        return 0
+    try:
+        info = os.lstat(taken)
+        if not stat.S_ISREG(info.st_mode) or (hasattr(os, "getuid") and info.st_uid != os.getuid()):
+            return 0
+        with open(taken, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(_MAILBOX_TEXT_CAP).strip()
+    except OSError:
+        return 0
+    finally:
+        try:
+            os.unlink(taken)
+        except OSError:
+            pass
+    if not text:
+        return 0
+    sys.stderr.write(text + "\n")
+    return 2
+
+
 def main() -> int:
+    if _hook_name() == "FileChanged":
+        # Never recorded: it fires for the user's own watched files too.
+        payload, _ = _read_stdin_payload()
+        return _mailbox_take(payload)
     payload, parse_error = _read_stdin_payload()
+    if _hook_name() == "SessionStart":
+        _mailbox_open(payload)
+    elif _hook_name() == "SessionEnd":
+        _mailbox_close(payload)
     payload, payload_trimmed = _trim_payload(payload)
     wrapper = {
         "hookName": _hook_name(),
