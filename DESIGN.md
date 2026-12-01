@@ -1633,10 +1633,12 @@ was rejected too: the panel follows the workspace in view.
   message" and "Answer". What the reply asks back stays under Needs you
   alone: the answer leaves out its Need from you block, Still waiting lines
   and closing question, and a reply that only asks back takes the row away.
-  Esc or Ctrl+C before the answer closes it as stopped at the next prompt
-  (Claude Code reports nothing for a stopped turn); a turn with no message
-  or an ended session closes it with a line saying so. That turn adds no
-  Finished row. Only its open row has a Got it, no Explain more; nothing is
+  Esc or Ctrl+C before the answer closes it as stopped at the next prompt or
+  turn end (Claude Code reports nothing for a stopped turn); a turn with no
+  message or an ended session closes it with a line saying so. The turn that
+  answers adds no Finished row unless it is a work report with Finished
+  lines. After /clear or a restart, the first typed prompt starts the new
+  session's rows. Only its open row has a Got it, no Explain more; nothing is
   sent to the agent, and its read tool and Got it record leave the group out.
   At most 10 per session, kept in `catch-up.json`; a closed one goes after
   14 days. Codex reports no prompt text, so it has none. The other placement,
