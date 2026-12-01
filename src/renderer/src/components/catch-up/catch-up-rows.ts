@@ -1,12 +1,12 @@
 // The Catch-up panel's rows (CatchUpPanel.tsx), kept apart from React so
 // scripts/test-catch-up-rows.cjs runs them without the app. Building the
 // rows parses no Markdown: a closed row shows its plain line. Only the one
-// open row is parsed, once per item (a live line changing every minute
-// does not parse it again).
+// open row is read, once per item (a live line changing every minute does
+// not read it again), into its headline and the Markdown drawn under it.
 
 import type { CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
-import { catchUpExplainPending, catchUpListedQuestions, unseenQuestionCount } from "@shared/catch-up";
-import { catchUpListMarkdown, parseCatchUpBody, parseCatchUpInline, type CatchUpBlock, type CatchUpInline } from "@shared/catch-up-body";
+import { catchUpExplainPending, catchUpListedQuestions, catchUpPlainText, unseenQuestionCount } from "@shared/catch-up";
+import { catchUpListMarkdown, parseCatchUpInline, splitCatchUpMarkdown, type CatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { NavigationTarget } from "@shared/types";
 
@@ -34,10 +34,10 @@ export interface CatchUpRow {
 export interface CatchUpRowDetail {
   /** The headline with its bold, code and links. */
   head: CatchUpInline[];
-  /** What the open row shows under the headline. */
-  blocks: CatchUpBlock[];
-  /** A report's Verified block. */
-  proof: CatchUpBlock[];
+  /** What the open row shows under the headline, as Markdown ("" for nothing). */
+  body: string;
+  /** A report's Verified block, as Markdown. */
+  proof: string;
   /** A running row's note under its step, read as the rail note it is. */
   note?: CatchUpInline[];
 }
@@ -100,7 +100,7 @@ export function catchUpRowGroups(
       needs.push({
         key: `${pane.paneId}:q:${question.key}`,
         target,
-        text: question.text,
+        text: catchUpPlainText(question.text),
         meta: meta(when),
         seen: question.seenAt !== null,
         where: where(when),
@@ -114,7 +114,7 @@ export function catchUpRowGroups(
       finished.push({
         key: `${pane.paneId}:f:${item.key}`,
         target,
-        text: item.text,
+        text: catchUpPlainText(item.text),
         meta: meta(ago(item.at, now)),
         more: item.items ? item.items.length - 1 : 0,
         where: where(ago(item.at, now)),
@@ -140,13 +140,11 @@ export function catchUpAskCount(latest: readonly CatchUpPane[], liveLatest: read
 }
 
 /** A headline as written and what follows it, from an item's Markdown. */
-function split(md: string | undefined, text: string): { head: CatchUpInline[]; blocks: CatchUpBlock[] } {
+function split(md: string | undefined, text: string): { head: CatchUpInline[]; body: string } {
   // Kept as one plain line: its addresses are still links.
-  if (!md) return { head: parseCatchUpInline(text), blocks: [] };
-  const blocks = parseCatchUpBody(md);
-  const first = blocks[0];
-  if (first?.kind === "paragraph") return { head: first.parts, blocks: blocks.slice(1) };
-  return { head: parseCatchUpInline(text), blocks };
+  if (!md) return { head: parseCatchUpInline(text), body: "" };
+  const { head, rest } = splitCatchUpMarkdown(md);
+  return { head: parseCatchUpInline(head ?? text), body: rest };
 }
 
 const details = new WeakMap<object, CatchUpRowDetail>();
@@ -163,8 +161,8 @@ export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   if (source.kind === "plain") {
     return {
       head: source.literal ? [{ kind: "text", text: row.text }] : parseCatchUpInline(row.text),
-      blocks: [],
-      proof: [],
+      body: "",
+      proof: "",
       ...(row.note ? { note: parseCatchUpInline(row.note) } : {}),
     };
   }
@@ -173,16 +171,16 @@ export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   parses += 1;
   let detail: CatchUpRowDetail;
   if (source.kind === "question") {
-    detail = { ...split(source.item.body, source.item.text), proof: [] };
+    detail = { ...split(source.item.body, catchUpPlainText(source.item.text)), proof: "" };
   } else {
     const item = source.item;
-    const first = split(item.items?.[0], item.text);
-    const rest = item.items && item.items.length > 1 ? parseCatchUpBody(catchUpListMarkdown(item.items.slice(1))) : [];
-    const body = item.body ? parseCatchUpBody(item.body) : [];
+    const first = split(item.items?.[0], catchUpPlainText(item.text));
+    const rest = item.items && item.items.length > 1 ? catchUpListMarkdown(item.items.slice(1)) : "";
+    // Blank lines apart, so a list never runs on into the next part.
     detail = {
       head: first.head,
-      blocks: [...first.blocks, ...rest, ...body],
-      proof: item.proof?.length ? parseCatchUpBody(catchUpListMarkdown(item.proof)) : [],
+      body: [first.body, rest, item.body ?? ""].filter(Boolean).join("\n\n"),
+      proof: item.proof?.length ? catchUpListMarkdown(item.proof) : "",
     };
   }
   details.set(source.item, detail);

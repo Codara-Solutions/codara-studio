@@ -3,9 +3,10 @@
 
 // Unit tests for the Catch-up panel's rows
 // (src/renderer/src/components/catch-up/catch-up-rows.ts): building the
-// rows parses no Markdown, only the open row is parsed and only once per
-// item, the count reads the newest list, and an address in a row stops at
-// an invisible format character (src/shared/catch-up-body.ts).
+// rows parses no Markdown, only the open row is read and only once per
+// item, into its headline and the Markdown under it, a note that opens on a
+// table shows no pipes, the count reads the newest list, and an address in a
+// row stops at an invisible format character (src/shared/catch-up-body.ts).
 // Every message here is invented. Temporary files only.
 
 const assert = require("node:assert/strict");
@@ -16,6 +17,7 @@ const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const MIN = 60_000;
+const catchUpPlain = (parts) => parts.map((part) => part.text).join("");
 
 async function load(dir, entry) {
   const outfile = path.join(dir, `${path.basename(entry, ".ts")}.cjs`);
@@ -65,8 +67,8 @@ test("building the rows parses nothing; the open row is parsed once per item", (
 
   const open = rows.catchUpRowDetail(groups.finished[0]);
   assert.equal(rows.catchUpRowParses() - before, 1, "one open row, one parse");
-  assert.equal(open.blocks[0].items.length, 24);
-  assert.equal(open.proof[0].items.length, 1);
+  assert.equal(open.body.split("\n").filter((line) => line.startsWith("- ")).length, 24, "the other results, one list item each");
+  assert.equal(open.proof, "- 12 tests pass");
 
   // A live line changes every minute: the rows are built again from the same list.
   const live = [{ key: "pane:pane-1", kind: "running", text: "Sorting beds", name: "Bed planner", since: now - MIN, target: { type: "terminal", workspaceId: "ws-1", tabId: "tab-pane-1", paneId: "pane-1" } }];
@@ -75,8 +77,27 @@ test("building the rows parses nothing; the open row is parsed once per item", (
   assert.equal(rows.catchUpRowParses() - before, 1, "the same item is not parsed again");
 
   const ask = rows.catchUpRowDetail(groups.needs[0]);
-  assert.deepEqual(ask.blocks[0].items.length, 2, "an ask keeps its options");
+  assert.equal(ask.body, "1. Disk A\n2. Disk B", "an ask keeps its options");
+  assert.equal(catchUpPlain(ask.head), "Which disk gets the archive?");
   assert.equal(rows.catchUpRowParses() - before, 2);
+});
+
+
+test("a note that opens on a table: its headline is plain cells, the table its body", ({ rows }) => {
+  const now = 10 * MIN;
+  const table = "| Topic | How far back |\n|---|---|\n| First kind | Since the start |";
+  const pane = { ...heavyPane("pane-1", now), questions: [], finished: [{ key: "t", text: "Topic, How far back", at: now, items: [table] }] };
+  const detail = rows.catchUpRowDetail(rows.catchUpRowGroups([pane], [], "Garden", now).finished[0]);
+  assert.equal(catchUpPlain(detail.head), "Topic, How far back");
+  assert.equal(detail.body, table);
+});
+
+test("a headline stored as a table row is shown as its cells", ({ rows }) => {
+  const now = 10 * MIN;
+  const pane = { ...heavyPane("pane-1", now), questions: [], finished: [{ key: "old", text: "| Topic | How far back |", at: now, items: ["| Topic | How far back |"] }] };
+  const [stored] = rows.catchUpRowGroups([pane], [], "Garden", now).finished;
+  assert.equal(stored.text, "Topic, How far back");
+  assert.equal(rows.catchUpRowDetail(stored).head.map((part) => part.text).join(""), "Topic, How far back");
 });
 
 test("a running row's step is its headline as written, its note the line under it", ({ rows }) => {
