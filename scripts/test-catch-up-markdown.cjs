@@ -26,9 +26,14 @@ async function load(dir) {
       contents: `import React from "react";
         import { renderToStaticMarkup } from "react-dom/server";
         import CatchUpMarkdown from "./src/renderer/src/components/catch-up/CatchUpMarkdown";
+        import { CatchUpBody } from "./src/renderer/src/components/catch-up/CatchUpBody";
         export { splitCatchUpMarkdown } from "./src/shared/catch-up-body";
         export function render(markdown) {
           return renderToStaticMarkup(React.createElement(CatchUpMarkdown, { markdown, onLink: () => {} }));
+        }
+        // Before the renderer has loaded: what the row shows at once.
+        export function fallback(markdown) {
+          return renderToStaticMarkup(React.createElement(CatchUpBody, { markdown, onLink: () => {} }));
         }`,
       resolveDir: ROOT,
       sourcefile: "harness.tsx",
@@ -150,6 +155,17 @@ test("quotes, headings of every level, nested lists, code, strike and task lists
   assert.match(html, /<pre class="catch-up-md__pre"><code class="language-ts">const garden = 1;\n<\/code><\/pre>/);
   assert.match(html, /<code class="language-mermaid">graph TD; A--&gt;B\n<\/code>/, "a diagram is its text, never drawn");
   assert.doesNotMatch(html, /<svg|hljs/);
+});
+
+test("until the renderer loads, the row shows plain lines: cells for a table, code as written", ({ fallback }) => {
+  const html = fallback("Topic | Weeks\n--- | ---\nFirst | 3\n\n> ## A quoted heading\n\n```sh\n# install the beds\nnpm run plant\n```");
+  assert.match(html, /data-testid="catch-up-plain"/);
+  assert.deepEqual([...html.matchAll(/<p class="catch-up__para">(.*?)<\/p>/g)].map((match) => decode(match[1])), [
+    "Topic, Weeks; First, 3",
+    "A quoted heading",
+    "# install the beds",
+    "npm run plant",
+  ]);
 });
 
 test("the headline is the opening paragraph; a note that opens on a block has none", ({ splitCatchUpMarkdown }) => {
