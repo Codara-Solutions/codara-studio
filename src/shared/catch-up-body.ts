@@ -67,8 +67,11 @@ export function parseCatchUpInline(line: string, marks = true): CatchUpInline[] 
     else if (match[1] ?? match[2]) out.push({ kind: "bold", text: (match[1] ?? match[2]) as string });
     else if (match[3]) out.push({ kind: "code", text: match[3] });
     else if (match[4]) {
-      // Text that reads as an address shows the address it really opens.
-      const looksLikeAddress = /^\s*(?:https?:\/\/|www\.|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s*$))/i.test(match[4]);
+      // Text that reads as an address, holds one, or hides characters shows
+      // the address it really opens; marks around it change nothing.
+      const label = match[4].replace(/[*_`~]/g, "");
+      const looksLikeAddress =
+        /^\s*(?:https?:\/\/|www\.|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s*$))/i.test(label) || /https?:\/\/|www\./i.test(label) || /\p{Cf}/u.test(label);
       out.push({ kind: "link", text: looksLikeAddress && match[4].trim() !== match[5] ? match[5] : match[4], href: match[5] });
     }
     else if (match[6]) out.push({ kind: "link", text: match[6], href: match[6] });
@@ -241,9 +244,29 @@ function relink(node: MdNode, source: string): void {
   node.children = merged.flatMap((child) => {
     if (child.type !== "text" || !child.value) return [child];
     return parseCatchUpInline(child.value, false).map((part): MdNode =>
-      part.kind === "link" ? { type: "link", url: part.href, children: [{ type: "text", value: part.text }] } : { type: "text", value: part.text },
+      part.kind === "link" ? { type: "link", url: part.href, children: linkWords(part.text) } : { type: "text", value: part.text },
     );
   });
+}
+
+// What a link shows, with its bold, code, italics and strike drawn, not written.
+const LABEL_MARKS_RE = /\*\*([^*]+?)\*\*|__([^_]+?)__|`([^`]+)`|~~([^~]+?)~~|(?<![*\w])\*([^*\s](?:[^*]*?[^*\s])?)\*(?!\*)|(?<![_\w])_([^_\s](?:[^_]*?[^_\s])?)_(?![_\w])/g;
+
+function linkWords(text: string): MdNode[] {
+  const out: MdNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(LABEL_MARKS_RE)) {
+    const index = match.index ?? 0;
+    if (index > at) out.push({ type: "text", value: text.slice(at, index) });
+    at = index + match[0].length;
+    const inner = (value: string): MdNode[] => [{ type: "text", value }];
+    if (match[1] ?? match[2]) out.push({ type: "strong", children: inner((match[1] ?? match[2]) as string) });
+    else if (match[3]) out.push({ type: "inlineCode", value: match[3] });
+    else if (match[4]) out.push({ type: "delete", children: inner(match[4]) });
+    else out.push({ type: "emphasis", children: inner((match[5] ?? match[6]) as string) });
+  }
+  if (at < text.length) out.push({ type: "text", value: text.slice(at) });
+  return out;
 }
 
 /**

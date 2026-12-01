@@ -81,6 +81,19 @@ test("owner/repo#123 is a GitHub link, a path with a # is not, only web links ar
   assert.deepEqual(links(render("**see https://example.com/deep** and `https://example.com/code`")).map(([href]) => href), ["https://example.com/deep"], "inside bold yes, inside code no");
 });
 
+test("a link's words keep their marks drawn; words that hold an address or hide characters show the real one", ({ render }) => {
+  const html = render("See [`src/garden.ts`](https://example.com/a) and [the *guide* **now**](https://example.com/g) and [~~old~~](https://example.com/o)");
+  assert.match(html, /<a href="https:\/\/example.com\/a"[^>]*><code>src\/garden.ts<\/code><\/a>/);
+  assert.match(html, /<a href="https:\/\/example.com\/g"[^>]*>the <em>guide<\/em> <strong>now<\/strong><\/a>/);
+  assert.match(html, /<a href="https:\/\/example.com\/o"[^>]*><del>old<\/del><\/a>/);
+  assert.doesNotMatch(text(html), /[`*~]/);
+  assert.deepEqual(links(render("[x https://good.example](https://other.example/1) [`good.example/x`](https://other.example/2) [\u202Eelpmaxe.doog](https://other.example/3)")).map(([, shown]) => shown), [
+    "https://other.example/1",
+    "https://other.example/2",
+    "https://other.example/3",
+  ]);
+});
+
 test("HTML in a note is text, never an element", ({ render }) => {
   const html = render('Before <b onclick="x()">bold</b> and <script>alert(1)</script>\n\n<div class="x">block</div>\n\n<img src="https://example.com/t.png">');
   assert.doesNotMatch(html, /<(?:b|script|img)\b|<div class="x"/);
