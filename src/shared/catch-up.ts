@@ -157,8 +157,72 @@ function headingWord(raw: string): string {
   return raw.toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+// A table's delimiter row ("|---|:--:|") and a thematic break are no text.
+const TABLE_DELIMITER_RE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
+const FENCE_RE = /^\s*(?:```|~~~)/;
+// What goes unseen in front of a line, and quote marks, however they mix: no mark hides behind them.
+const UNSEEN_LEAD_RE = /^(?:[\s\p{Cf}\p{Default_Ignorable_Code_Point}]|>)+/u;
+
+/** A line without what goes unseen in front of it, or its quote marks. */
+function bare(raw: string): string {
+  return raw.replace(UNSEEN_LEAD_RE, "").trim();
+}
+
+/**
+ * Which lines are a table's: a row between pipes ("| a | b |"), and a table
+ * backed by a delimiter row (its header with a "|" over it, then its rows up
+ * to a blank line or a line with no "|").
+ */
+function tableLines(lines: readonly string[]): boolean[] {
+  const out = lines.map((line) => /^\|.*(?<!\\)\|$/.test(bare(line)) && !TABLE_DELIMITER_RE.test(bare(line)));
+  for (let index = 1; index < lines.length; index += 1) {
+    const row = bare(lines[index]);
+    if (!row.includes("|") || !TABLE_DELIMITER_RE.test(row) || !lines[index - 1].includes("|")) continue;
+    out[index - 1] = true;
+    for (let next = index; next < lines.length && lines[next].includes("|"); next += 1) out[next] = true;
+  }
+  return out;
+}
+
+/** One line of Markdown without its block marks: a quote's, a heading's, a table row's pipes. */
+function plainLine(raw: string, inTable = false): { text: string; table: boolean } {
+  let line = bare(raw);
+  // A heading's marks, and its closing ones ("## Title ##").
+  if (/^#{1,6}(?:\s|$)/.test(line)) line = line.replace(/^#{1,6}\s*/, "").replace(/\s+#+$/, "").trim();
+  if (TABLE_DELIMITER_RE.test(line)) return { text: "", table: false };
+  if (!inTable) return { text: line, table: false };
+  const cells = line
+    .replace(/^\|/, "")
+    .replace(/(?<!\\)\|$/, "")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replace(/\\\|/g, "|"))
+    .filter((cell) => cell && !/^:?-+:?$/.test(cell));
+  return { text: cells.join(", "), table: true };
+}
+
+/**
+ * Markdown read as one plain line for a headline, a summary line or a quote:
+ * no line starts with a quote mark, heading marks or a pipe, a table row
+ * gives its cells joined with ", " (rows apart with "; "), and a delimiter
+ * row gives nothing. Bold, code and links are left as written.
+ */
+export function catchUpPlainText(raw: string): string {
+  let out = "";
+  let table = false;
+  const lines = raw.split(/\r?\n/);
+  const tables = tableLines(lines);
+  for (const [index, entry] of lines.entries()) {
+    const line = plainLine(entry, tables[index]);
+    if (!line.text) continue;
+    if (out) out += table && line.table ? "; " : " ";
+    out += line.text;
+    table = line.table;
+  }
+  return out;
+}
+
 function cleanText(raw: string): string {
-  const text = raw
+  const text = catchUpPlainText(raw)
     .replace(/\*\*|__|`/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\s+/g, " ")
@@ -202,9 +266,27 @@ function heading(line: string): Heading | null {
   return null;
 }
 
+/**
+ * The line a message's headline comes from: its first line with text that is
+ * no table row, else its first table row (a table is all there is).
+ */
+function headlineLine(lines: readonly string[]): number {
+  let table = -1;
+  const tables = tableLines(lines);
+  for (let index = 0; index < lines.length; index += 1) {
+    if (FENCE_RE.test(lines[index])) continue;
+    const line = plainLine(lines[index], tables[index]);
+    if (!line.text) continue;
+    if (!line.table) return index;
+    if (table < 0) table = index;
+  }
+  return table;
+}
+
 function firstSentence(message: string): string {
-  const line = message.split(/\r?\n/).map((entry) => entry.trim()).find((entry) => entry && !/^[#>|`-]{1,3}$/.test(entry)) ?? "";
-  const text = cleanText(line.replace(/^#+\s*/, ""));
+  const lines = message.split(/\r?\n/);
+  const at = headlineLine(lines);
+  const text = at < 0 ? "" : cleanText(plainLine(lines[at], tableLines(lines)[at]).text);
   const end = text.search(/[.!?](?:\s|$)/);
   return end > 20 ? text.slice(0, end + 1) : text;
 }
@@ -246,9 +328,11 @@ function itemMarkdown(raw: string): string {
  */
 function afterFirstSentence(message: string, headline: string): string | null {
   const lines = message.split(/\r?\n/);
-  const first = lines.findIndex((entry) => entry.trim() && !/^[#>|`-]{1,3}$/.test(entry.trim()));
+  const first = headlineLine(lines);
   if (first < 0) return null;
-  const line = lines[first].trim().replace(/^#+\s*/, "");
+  const { text: line, table } = plainLine(lines[first], tableLines(lines)[first]);
+  // A headline read from a table's cells: the table is all there is, and it is the body.
+  if (table) return bounded(message.trim());
   let tail = "";
   if (cleanText(line) !== headline) {
     // The whole line again when no cut matches: shown twice, never lost.
@@ -261,7 +345,13 @@ function afterFirstSentence(message: string, headline: string): string | null {
       }
     }
   }
-  const rest = [tail, ...lines.slice(first + 1)].join("\n").trim();
+  // A table above the headline stays above the rest, a blank line apart, so it ends there.
+  const before = tableLines(lines).slice(0, first).some(Boolean) ? lines.slice(0, first).join("\n").trim() : "";
+  const rest = [before, [tail, ...lines.slice(first + 1)].join("\n").trim()].filter(Boolean).join("\n\n");
+  return bounded(rest);
+}
+
+function bounded(rest: string): string | null {
   if (!rest) return null;
   return rest.length > BODY_MAX_CHARS ? `${rest.slice(0, BODY_MAX_CHARS - 1).trimEnd()}…` : rest;
 }
@@ -315,7 +405,9 @@ export function parseCatchUpReport(message: string): CatchUpReport {
   let blank = false;
   let outside: string | null = null;
   let fenced = false;
-  for (const line of message.split(/\r?\n/)) {
+  const source = message.split(/\r?\n/);
+  const tables = tableLines(source);
+  for (const [index, line] of source.entries()) {
     if (/^\s*```/.test(line)) {
       fenced = !fenced;
       continue;
@@ -382,9 +474,13 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       openMd = item[1];
       openIndent = indent;
     } else {
-      open = open === null ? line : `${open} ${line}`;
-      if (subsMd.length) subsMd[subsMd.length - 1] += ` ${line.trim()}`;
-      else openMd = openMd ? `${openMd} ${line.trim()}` : line.trim();
+      // A table's rows keep their own lines, so the open row draws the table,
+      // and a table and the text around it are paragraphs of their own.
+      const join = tables[index] ? (tables[index - 1] ? "\n" : "\n\n") : tables[index - 1] ? "\n\n" : " ";
+      open = open === null ? line : `${open}${join}${line}`;
+      // Under a step, a table is part of that step, indented under it.
+      if (subsMd.length) subsMd[subsMd.length - 1] += join === " " ? ` ${line.trim()}` : `${join}    ${line.trim()}`;
+      else openMd = openMd ? `${openMd}${join}${line.trim()}` : line.trim();
     }
   }
   flush();

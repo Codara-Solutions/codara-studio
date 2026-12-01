@@ -11,7 +11,7 @@
 // Pure and shared: the renderer draws it, scripts/test-catch-up-summary.cjs
 // runs it without the app.
 
-import type { CatchUpItem, CatchUpPane } from "./catch-up";
+import { catchUpPlainText, type CatchUpItem, type CatchUpPane } from "./catch-up";
 
 /** At most this many lines; past it the last line is "and N more". */
 export const CATCH_UP_SUMMARY_LINES = 5;
@@ -201,7 +201,8 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
       group.reports.push({ pane, item });
       continue;
     }
-    const text = catchUpFirstSentence(item.text);
+    // A note stored before its headline was read as plain text may still hold a table row.
+    const text = catchUpFirstSentence(catchUpPlainText(item.text));
     groups.set(key, { key, kind, tag: null, text, state: catchUpSubjectState(text), reports: [{ pane, item }], at: item.at, ref: resolved });
   }
   const subjects = [...groups.values()].map(({ ref, ...subject }) => {
