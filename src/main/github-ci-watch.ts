@@ -967,6 +967,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     agents,
     nudge,
     { foregroundProcessGroup },
+    { leaveInPaneMailbox },
   ] = await Promise.all([
     import("electron"),
     import("node:fs/promises"),
@@ -984,6 +985,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     import("./terminal-agent-notify"),
     import("./ci-agent-nudge"),
     import("./terminal-foreground"),
+    import("./pane-mailbox-live"),
   ]);
   const read = async (cwd: string, args: string[]): Promise<string> => {
     try {
@@ -1027,6 +1029,11 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     inject: (paneId, line, opts) => pty.inject(paneId, line, opts),
     noteSubmit: (paneId) => agents.noteTerminalUserInput(paneId),
   });
+  const deliver = nudge.createAgentPaneDelivery({
+    mailbox: leaveInPaneMailbox,
+    type: typeLine,
+    log: (message) => console.warn(`[github-ci-watch] ${message}`),
+  });
   const nudger = nudge.createCiAgentNudger({
     panesFor(workspace) {
       const agentPanes = agents.terminalAgentStateSnapshot().filter((entry) => entry.runtime && pty.hasSession(entry.paneId));
@@ -1061,9 +1068,13 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
       }
       return panes;
     },
-    // Claude parks a draft older than the quiet window (Ctrl+S) and brings
-    // it back after the line is sent, so the two are never submitted together.
-    type: (paneId, line, wanted) => typeLine(paneId, line, { stashDraft: runtimes.get(paneId) === "claude", wanted }),
+    // A Claude session reads it from its mailbox. Typed, Claude parks a draft
+    // older than the quiet window (Ctrl+S) and brings it back after the line
+    // is sent, so the two are never submitted together.
+    type: (paneId, line, wanted) => {
+      const claude = runtimes.get(paneId) === "claude";
+      return deliver(paneId, line, { claude, stashDraft: claude, wanted });
+    },
     now: Date.now,
     setTimeout: (fn, ms) => {
       const handle = setTimeout(fn, ms);

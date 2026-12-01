@@ -30,6 +30,7 @@ import { BackgroundWork, claudeBackgroundPaths, probeBackgroundFiles } from "./a
 import { ScheduledWork } from "./agent-scheduled-work";
 import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-board";
 import { agentStepText } from "@shared/agent-step";
+import { STUDIO_MAILBOX_LABEL } from "@shared/studio-message";
 import type { RuntimeState, TerminalAgentStatePayload } from "@shared/types";
 import type { AgentHibernationEvidence } from "@shared/agent-hibernation";
 import type { AgentSessionLive } from "@shared/agent-sessions";
@@ -1416,8 +1417,10 @@ export function noteTerminalHookEvent(
       recoverFromFailure(w, now, "prompt submitted");
       if (/^\s*<task-notification>/.test(prompt)) {
         // A background task reporting back. Claude works on it, but nobody
-        // submitted anything.
-        w.hookFollowUp = true;
+        // submitted anything. Studio's own message from the pane's mailbox
+        // (pane-mailbox.ts) starts a turn, as the line it typed before did.
+        if (prompt.includes(`FileChanged": ${STUDIO_MAILBOX_LABEL}`) && !turnActive(w)) startTurn(w, now, "prompt", sessionId);
+        else w.hookFollowUp = true;
         if (!w.signals.programStatus) enterWorking(w, now);
         return;
       }

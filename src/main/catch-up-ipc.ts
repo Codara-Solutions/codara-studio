@@ -2,9 +2,8 @@
 // notifier's report feed while the setting is on, its calls, and the
 // "changed" ping, which goes out only when a turn ended or Got it was pressed.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
-// Explain more types one line into the agent's pane through the path a
-// session message takes (pty.inject, then the submit noted), never a key
-// that interrupts; codara_catch_up_read reads the caller's own notes.
+// Explain more sends one line to the agent (createAgentPaneDelivery), never a
+// key that interrupts; codara_catch_up_read reads the caller's own notes.
 
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +14,8 @@ import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, ty
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
 import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
-import { createAgentPaneTyper } from "./ci-agent-nudge";
+import { leaveInPaneMailbox } from "./pane-mailbox-live";
+import { createAgentPaneDelivery, createAgentPaneTyper } from "./ci-agent-nudge";
 import { activeWindow } from "./notify/deliver";
 import { provideCatchUpRead } from "./preview-tools/catch-up";
 import * as pty from "./pty-manager";
@@ -26,26 +26,33 @@ import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
 
 let store: CatchUpStore | null = null;
 
-const typeLine = createAgentPaneTyper({
-  hasSession: pty.hasSession,
-  shellPid: (paneId) => pty.hibernationSessionInfo(paneId)?.pid ?? null,
-  foregroundGroup: (pid) => foregroundProcessGroup(pid),
-  inject: (paneId, line, opts) => pty.inject(paneId, line, opts),
-  noteSubmit: (paneId) => noteTerminalUserInput(paneId),
+const deliver = createAgentPaneDelivery({
+  mailbox: leaveInPaneMailbox,
+  type: createAgentPaneTyper({
+    hasSession: pty.hasSession,
+    shellPid: (paneId) => pty.hibernationSessionInfo(paneId)?.pid ?? null,
+    foregroundGroup: (pid) => foregroundProcessGroup(pid),
+    inject: (paneId, line, opts) => pty.inject(paneId, line, opts),
+    noteSubmit: (paneId) => noteTerminalUserInput(paneId),
+  }),
+  log: (line) => logMain("catch-up", line),
 });
 
 /**
- * Explain more's line to the agent in `paneId`, typed as the user would type
- * it (catchUpExplainRefusal says when not): one paste and Enter, never a key
- * that interrupts.
+ * Explain more's line to the agent in `paneId` (catchUpExplainRefusal says
+ * when not): a Claude Code session Studio launched reads it from its mailbox;
+ * otherwise one paste and Enter, never a key that interrupts.
  */
 async function explainInPane(paneId: string, line: string): Promise<string | null> {
-  const evidence = terminalAgentHibernationEvidence(paneId);
-  const refusal = catchUpExplainRefusal(evidence, pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
+  const refusalNow = (): string | null =>
+    catchUpExplainRefusal(terminalAgentHibernationEvidence(paneId), pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
+  const refusal = refusalNow();
   if (refusal) return refusal;
-  // A Claude draft left alone a while is stashed and comes back after.
-  const sent = await typeLine(paneId, line, { stashDraft: evidence?.runtime === "claude" });
-  return sent ? null : "Its agent is not running.";
+  const claude = terminalAgentHibernationEvidence(paneId)?.runtime === "claude";
+  // Typed, a Claude draft left alone a while is stashed and comes back after.
+  // Asked again before typing: an untaken mailbox message takes seconds.
+  const sent = await deliver(paneId, line, { claude, stashDraft: claude, wanted: () => refusalNow() === null });
+  return sent ? null : (refusalNow() ?? "Its agent is not running.");
 }
 
 /** The user closed a pane (pty:dispose). */
