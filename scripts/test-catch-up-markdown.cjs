@@ -28,7 +28,8 @@ async function load(dir) {
         import { renderToStaticMarkup } from "react-dom/server";
         import CatchUpMarkdown from "./src/renderer/src/components/catch-up/CatchUpMarkdown";
         import { CatchUpBody } from "./src/renderer/src/components/catch-up/CatchUpBody";
-        export { splitCatchUpMarkdown } from "./src/shared/catch-up-body";
+        export { catchUpListMarkdown, splitCatchUpMarkdown } from "./src/shared/catch-up-body";
+        export { parseCatchUpReport } from "./src/shared/catch-up";
         export function render(markdown) {
           return renderToStaticMarkup(React.createElement(CatchUpMarkdown, { markdown, onLink: () => {} }));
         }
@@ -127,6 +128,13 @@ test("a table is a grid and records, never pipes; four columns are records alone
   const four = render("| A | B | C | D |\n|---|---|---|---|\n| 1 | 2 | 3 | 4 |");
   assert.match(four, /class="catch-up-md__table is-records" data-columns="4"><div class="catch-up-md__records"/);
   assert.doesNotMatch(four, /<table>/);
+});
+
+test("a table under a report's step is drawn as a table in the open row", ({ render, parseCatchUpReport, catchUpListMarkdown }) => {
+  const report = parseCatchUpReport("**Verified**\n- Benchmarked both caches\n  - on the staging box\n| case | ms |\n|---|---|\n| cold | 120 |");
+  const html = render(catchUpListMarkdown(report.md.verified));
+  assert.match(html, /<li>\s*<p>on the staging box<\/p>[^]*<table>[^]*<td>cold<\/td><td>120<\/td>/);
+  assert.doesNotMatch(text(html), /\||---/);
 });
 
 test("quotes, headings of every level, nested lists, code, strike and task lists", ({ render }) => {
