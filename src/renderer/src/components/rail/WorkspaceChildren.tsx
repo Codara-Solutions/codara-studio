@@ -1,15 +1,24 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
+  AGENT_ASLEEP_LABEL,
   AGENT_LINE_STATE_LABELS,
   AGENT_LINE_STATE_TONES,
   agentLineAge,
+  agentLineMark,
   isWorktreeNoteKey,
+  workspaceAgentsMark,
   type AgentLine,
 } from "@shared/agent-status";
 import { formatAgentSpan } from "@shared/agent-board";
 import type { WorktreeRailExternal } from "@shared/worktree-cleanup";
 import { useAgentNotes } from "../workspace-status/agentNotesStore";
-import { AgentLineItem, useMinuteClock } from "../workspace-status/WorkspaceAgentsLine";
+import {
+  AgentLineItem,
+  AsleepMoon,
+  agentLineShownText,
+  agentMarkWord,
+  useMinuteClock,
+} from "../workspace-status/WorkspaceAgentsLine";
 import { CleanUpConfirm, RailCleanUpNotices, RailRemovingContext, useRailCleanUp, type RailCleanUpEntry } from "./RailCleanUp";
 import "./workspace-children.css";
 
@@ -135,7 +144,9 @@ export function Chevron({ open }: { open: boolean }) {
 
 /**
  * A worktree row's second line: its most urgent agent's state, age and note,
- * or what the worktree is when no agent works in it.
+ * or what the worktree is when no agent works in it. With `moon` (the rail),
+ * the moon and "asleep" while every agent of the row sleeps (DESIGN.md,
+ * "Sleeping agents in the rail").
  */
 export function WorktreeAgentLine({
   agents,
@@ -145,6 +156,7 @@ export function WorktreeAgentLine({
   active,
   appRunsHere = false,
   removing = false,
+  moon = false,
 }: {
   agents: readonly AgentLine[];
   merged: boolean;
@@ -155,6 +167,8 @@ export function WorktreeAgentLine({
   appRunsHere?: boolean;
   /** Its Clean up is under way: said at once, until the row leaves. */
   removing?: boolean;
+  /** Shows sleeping agents with the moon; Source Control's lanes keep their words. */
+  moon?: boolean;
 }) {
   const now = useMinuteClock(agents.length > 0);
   const first = agents[0];
@@ -179,29 +193,40 @@ export function WorktreeAgentLine({
     );
   }
   const age = agentLineAge(first, now);
-  const word = AGENT_LINE_STATE_LABELS[first.state].toLowerCase();
+  const mark = moon ? workspaceAgentsMark(agents) ?? first.state : first.state;
+  const word = agentMarkWord(mark);
   const tone = AGENT_LINE_STATE_TONES[first.state];
   const loud = first.state === "needs-you" || first.state === "working";
   const others = agents.length - 1;
+  const text = moon ? agentLineShownText(first) : first.text;
   // An agent with no pane here (background-agents.ts) is named, since
   // opening the row shows no tab of it: "Claude subagent · from X › its tab".
   const background = isWorktreeNoteKey(first.key);
   const description = agents
-    .map((line) => [`${line.name}: ${AGENT_LINE_STATE_LABELS[line.state]}.`, line.text ?? ""].filter(Boolean).join(" "))
+    .map((line) =>
+      moon && agentLineMark(line) === "asleep"
+        ? [`${line.name}: ${AGENT_ASLEEP_LABEL}`, line.fromNote ? line.text ?? "" : ""].filter(Boolean).join(" ")
+        : [`${line.name}: ${AGENT_LINE_STATE_LABELS[line.state]}.`, line.text ?? ""].filter(Boolean).join(" "),
+    )
     .join(" ");
   const line = (
     <span
       data-testid="worktree-agent-line"
       data-state={first.state}
+      data-mark={moon ? mark : undefined}
       title={description}
       className="rail-child-line2"
       style={{ color: muted }}
     >
-      <span aria-hidden="true" className="rail-child-dot" style={{ background: tone }} />
+      {mark === "asleep" ? (
+        <AsleepMoon size={9} labelled />
+      ) : (
+        <span aria-hidden="true" className="rail-child-dot" style={{ background: tone }} />
+      )}
       <span style={{ color: loud ? tone : muted, fontWeight: first.state === "needs-you" ? 600 : undefined }}>{word}</span>
       {age && <span className="rail-child-age">{age}</span>}
       {others > 0 && <span className="rail-child-age">+{others}</span>}
-      {first.text && <span className="rail-child-note">· {first.text}</span>}
+      {text && <span className="rail-child-note">· {text}</span>}
     </span>
   );
   if (!background) return line;

@@ -566,8 +566,11 @@ function mergePanes(input: AgentBoardInput): MergedPane[] {
 }
 
 // A sleeping agent (agent hibernation) finished its turn before Codara
-// stopped it, so it sits with the other finished agents, in a quiet tone.
+// stopped it, so it sits with the other finished agents, in a quiet tone,
+// unless that turn's report still asks the user something: asleep never
+// hides a question.
 const SLEEPING_PLACEMENT: Placement = { bucket: "done", status: "Sleeping", tone: "muted" };
+const SLEEPING_ASKED_PLACEMENT: Placement = { bucket: "needs-you", status: "Needs you", tone: "warn" };
 const SLEEPING_MESSAGE = "Stopped to save memory. Opening it resumes the conversation.";
 
 function terminalCard(
@@ -631,12 +634,14 @@ function backgroundDetail(activity: TerminalAgentActivity | null): string {
 }
 
 function sleepingCard(pane: MergedPane, workspace: AgentBoardWorkspace, input: AgentBoardInput): AgentBoardCard {
+  const asked = input.openQuestions?.[pane.paneId];
+  const placement = asked ? SLEEPING_ASKED_PLACEMENT : SLEEPING_PLACEMENT;
   return {
     key: `pane:${pane.paneId}`,
     source: "terminal",
-    bucket: SLEEPING_PLACEMENT.bucket,
-    status: SLEEPING_PLACEMENT.status,
-    tone: SLEEPING_PLACEMENT.tone,
+    bucket: placement.bucket,
+    status: placement.status,
+    tone: placement.tone,
     workspaceId: workspace.id,
     workspaceName: workspace.name,
     workspaceColor: agentBoardWorkspaceColor(workspace),
@@ -651,7 +656,7 @@ function sleepingCard(pane: MergedPane, workspace: AgentBoardWorkspace, input: A
       agentBoardLine(pane.tabTitle, 120) ||
       agentBoardRuntimeLabel(pane.runtime),
     tabTitle: agentBoardLine(pane.tabTitle, 120),
-    message: SLEEPING_MESSAGE,
+    message: agentBoardLine(asked) ?? SLEEPING_MESSAGE,
     tool: null,
     detail: null,
     since: pane.sleepingSince ?? 0,
@@ -660,6 +665,7 @@ function sleepingCard(pane: MergedPane, workspace: AgentBoardWorkspace, input: A
     // Opening a sleeping card is the user asking for the agent back.
     target: { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId, resume: true },
     reply: null,
+    ...(asked ? { fromOpenQuestion: true as const } : {}),
   };
 }
 

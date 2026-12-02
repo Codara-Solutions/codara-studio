@@ -94,6 +94,35 @@ export interface AgentLine {
   origin?: AgentWorkOrigin;
   /** Needs you only because its last report left a question open (the Catch-up panel lists that question itself). */
   fromOpenQuestion?: true;
+  /** Codara stopped its session to save memory (agent hibernation); `since` is when. */
+  asleep?: true;
+}
+
+/** The moon's tooltip and spoken label, on an agent's line and on a row whose agents all sleep. */
+export const AGENT_ASLEEP_LABEL = "Asleep to save memory. Open it to wake it.";
+
+/** What a line or a row shows at its left: its agent's state, or the moon. */
+export type AgentLineMark = AgentLineState | "asleep";
+
+/**
+ * One agent's own mark. Sleeping is a state of one agent: its moon takes the
+ * place of the idle dot and of done's check (a sleeping agent finished its
+ * turn before Codara stopped it), but never of needs you or working.
+ */
+export function agentLineMark(line: Pick<AgentLine, "state" | "asleep">): AgentLineMark {
+  return line.asleep && (line.state === "idle" || line.state === "done") ? "asleep" : line.state;
+}
+
+/**
+ * What a workspace or worktree row shows for its agents, most urgent first
+ * (`lines` sorted as buildAgentLines sorts them): the moon only while every
+ * one of them sleeps, else the first line's state as before. Null with no
+ * agent.
+ */
+export function workspaceAgentsMark(lines: readonly AgentLine[]): AgentLineMark | null {
+  const first = lines[0];
+  if (!first) return null;
+  return lines.every((line) => agentLineMark(line) === "asleep") ? "asleep" : first.state;
 }
 
 /**
@@ -112,6 +141,19 @@ export function agentLineState(
 }
 
 const STATE_ORDER: Record<AgentLineState, number> = { "needs-you": 0, working: 1, done: 2, idle: 3 };
+
+/**
+ * Most urgent first: needs you, working, done, idle; within a state an awake
+ * agent before a sleeping one, so a row whose agents do not all sleep speaks
+ * for an awake one; then the latest first.
+ */
+export function compareAgentLines(a: AgentLine, b: AgentLine): number {
+  return (
+    STATE_ORDER[a.state] - STATE_ORDER[b.state] ||
+    Number(a.asleep === true) - Number(b.asleep === true) ||
+    b.since - a.since
+  );
+}
 
 // "Claude Code · api" when the tab tells the agent apart; agents split in one
 // tab share its title, so it would only crowd the line.
@@ -183,6 +225,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       target: card.origin?.target ?? card.target,
       ...(card.origin ? { origin: card.origin } : {}),
       ...(card.fromOpenQuestion ? { fromOpenQuestion: true as const } : {}),
+      ...(card.sleeping ? { asleep: true as const } : {}),
     });
   }
   for (const note of Object.values(input.notes)) {
@@ -201,12 +244,20 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
     });
   }
   for (const lines of Object.values(out)) {
-    lines.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.since - a.since || (a.key < b.key ? -1 : 1));
+    lines.sort((a, b) => compareAgentLines(a, b) || (a.key < b.key ? -1 : 1));
   }
   return out;
 }
 
-export type WorkspaceSummaryPartKind = "working" | "needs-you" | "ready" | "inbox" | "done" | "idle" | "running";
+export type WorkspaceSummaryPartKind =
+  | "working"
+  | "needs-you"
+  | "ready"
+  | "inbox"
+  | "done"
+  | "asleep"
+  | "idle"
+  | "running";
 
 export interface WorkspaceSummaryPart {
   kind: WorkspaceSummaryPartKind;
@@ -242,7 +293,9 @@ export interface SummarizeWorkspaceOptions {
    * working or idle, tasks running read as tasks ("1 task running"), and it
    * is null when there is nothing to say. Its description names who needs
    * the user and why and gives the task list, but leaves the agent tally to
-   * the number, which counts from another source and could disagree. "full"
+   * the number, which counts from another source and could disagree. While
+   * every agent sleeps and none needs the user it also says "asleep", which
+   * the rail draws with the moon. "full"
    * (the default) is the line as it reads elsewhere.
    */
   variant?: "full" | "rail";
@@ -277,6 +330,8 @@ export function summarizeWorkspace(
   add("ready", t.ready, `${t.ready} ready`);
   add("inbox", t.inbox, `${t.inbox} in inbox`);
   add("done", done, t.doneToday > 0 ? `${done} done today` : `${done} done`);
+  const allAsleep = rail && workspaceAgentsMark(lines) === "asleep";
+  if (allAsleep) add("asleep", lines.length, "asleep");
   if (rail) add("running", t.running, `${plural(t.running, "task")} running`);
   else if (parts.length === 0 && agents.idle > 0) add("idle", agents.idle, `${plural(agents.idle, "agent")} idle`);
   if (rail && parts.length === 0) return null;
@@ -289,6 +344,7 @@ export function summarizeWorkspace(
       .map((state) => `${agents[state]} ${AGENT_LINE_STATE_LABELS[state].toLowerCase()}`);
     sentences.push(`${plural(lines.length, "agent")}: ${said.join(", ")}.`);
   }
+  if (allAsleep) sentences.push(AGENT_ASLEEP_LABEL);
   if (tasks) sentences.push(`Tasks: ${tasks.line}.`);
   const waitingAgent = lines.find((entry) => entry.state === "needs-you");
   if (waitingAgent) {

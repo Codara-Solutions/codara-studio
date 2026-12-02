@@ -577,6 +577,25 @@ async function testRendererHelpers(board) {
     sleepingCard?.target.type === "terminal" && sleepingCard.target.paneId === "s1" && sleepingCard.target.resume === true,
     sleepingCard?.target,
   );
+  const askedBoard = board.buildAgentBoard({
+    now: NOW,
+    workspaces: WORKSPACES,
+    layoutPanes: sleepingPanes,
+    activity: [activity({ paneId: "s1", workspaceId: "ws-b", tabId: "t7", runtime: "codex", state: "idle" })],
+    runs: [],
+    openQuestions: { s1: "Keep the old importer?" },
+  });
+  const askedCard = askedBoard.needsYou.find((card) => card.key === "pane:s1");
+  check(
+    "a sleeping agent whose report still asks something needs you, and still sleeps",
+    askedCard?.sleeping === true &&
+      askedCard.message === "Keep the old importer?" &&
+      askedCard.fromOpenQuestion === true &&
+      askedCard.target.type === "terminal" &&
+      askedCard.target.resume === true &&
+      askedBoard.done.length === 0,
+    askedBoard,
+  );
   const awakeBoard = board.buildAgentBoard({
     now: NOW,
     workspaces: WORKSPACES,
