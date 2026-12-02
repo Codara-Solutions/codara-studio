@@ -280,6 +280,12 @@ interface PaneWatcher {
   // text (claude --resume prints the whole transcript at every relaunch).
   dialogWindowUntil: number;
   lastInterruptKeyAt: number;
+  // How the newest submit with text reached the pane, until a prompt event
+  // takes it: from the keyboard, or injected (a session message, a line
+  // Studio typed). A prompt with none was given on the command line.
+  lastSubmitSource: "typed" | "injected" | null;
+  // The running turn came from a task notification or a mailbox wake, not a prompt (the Catch-up feed).
+  unpromptedTurn: boolean;
   lastHookEventAt: number;
   // Claude tool calls announced by PreToolUse and not yet answered by
   // PostToolUse. A permission dialog can only be on screen while one is
@@ -469,6 +475,8 @@ export function syncTerminalNotifyPanes(input: {
       screenDialogAt: 0,
       dialogWindowUntil: 0,
       lastInterruptKeyAt: 0,
+      lastSubmitSource: null,
+      unpromptedTurn: false,
       lastHookEventAt: 0,
       pendingToolCalls: 0,
       lastToolDetail: null,
@@ -1272,6 +1280,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // slash command (/status goes to Codex, not to the agent): a message.
   const sentText = !answersDialog && (data === undefined || ((typed !== "" || draftBefore) && !w.draftSlash));
   w.lastSubmitAt = now;
+  if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
   // slash command, a turn the user stopped) leaves an idle turn behind, and
@@ -1416,6 +1425,7 @@ export function noteTerminalHookEvent(
       noteActivity(w, { tool: null, step: null });
       recoverFromFailure(w, now, "prompt submitted");
       if (/^\s*<task-notification>/.test(prompt)) {
+        w.unpromptedTurn = true;
         // A background task reporting back. Claude works on it, but nobody
         // submitted anything. Studio's own message from the pane's mailbox
         // (pane-mailbox.ts) starts a turn, as the line it typed before did.
@@ -1425,7 +1435,10 @@ export function noteTerminalHookEvent(
         return;
       }
       w.hookFollowUp = false;
-      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt });
+      w.unpromptedTurn = false;
+      const typed = w.lastSubmitSource === "typed";
+      w.lastSubmitSource = null;
+      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
         w.turn.source = "prompt";
@@ -1517,6 +1530,10 @@ export function noteTerminalHookEvent(
       const source = stringField(payload, "source") ?? "";
       // compact fires inside a turn.
       if (source === "compact") return;
+      // The Enter that started this session (a command typed in the shell,
+      // or /clear) does not make its first prompt typed: a brief given on
+      // the command line is not the user's question.
+      w.lastSubmitSource = null;
       closeTurnSilently(w, now, `session ${source || "start"}`);
       w.turn = null;
       w.pendingToolCalls = 0;
@@ -1567,13 +1584,25 @@ function handleClaudeStop(
   payload: Record<string, unknown> | null,
 ): void {
   const message = summarizeAgentMessage(payload?.last_assistant_message);
-  if (typeof payload?.last_assistant_message === "string") {
-    w.finalMessage = payload.last_assistant_message;
-    if (hookName === "Stop") {
-      emitAgentReport(w, { kind: "report", sessionId: stringField(payload, "session_id"), message: w.finalMessage });
-    }
-  }
+  const said = typeof payload?.last_assistant_message === "string";
+  if (said) w.finalMessage = payload.last_assistant_message as string;
+  // A turn that ended with no words of its own (an error, a Claude Code that
+  // sends none) is reported with none: a question asked in it gets no answer.
   const followUp = w.hookFollowUp;
+  const unprompted = w.unpromptedTurn;
+  w.unpromptedTurn = false;
+  // Claude Code sends no Stop for a turn the user stopped, so a Stop is never
+  // the stopped turn's own. Only a turn no prompt started (a background task
+  // reporting back, a mailbox wake) says when Esc was last pressed: a
+  // question that Esc stopped before it is not answered by that turn.
+  // Mid-turn keys that stop nothing (Esc closing a picker, Ctrl+C clearing a
+  // draft) then never cost a real answer.
+  emitAgentReport(w, {
+    kind: "report",
+    sessionId: stringField(payload, "session_id"),
+    message: said && hookName === "Stop" ? w.finalMessage : null,
+    ...(unprompted && w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}),
+  });
   w.hookFollowUp = false;
   w.pendingToolCalls = 0;
   w.screenIdleSince = null;
@@ -2741,6 +2770,10 @@ export interface TerminalAgentReport {
   message: string | null;
   /** A prompt's text, when the agent's hook says it (Claude's UserPromptSubmit). */
   prompt?: string | null;
+  /** The prompt was sent with Enter from the keyboard in the pane, not injected or given on the command line. */
+  typed?: boolean;
+  /** The pane's last Esc or Ctrl+C before the prompt (ms), when there was one. */
+  interruptAt?: number;
   at: number;
 }
 
@@ -2753,7 +2786,7 @@ export function onTerminalAgentReport(listener: (event: TerminalAgentReport) => 
 
 function emitAgentReport(
   w: PaneWatcher,
-  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt">,
+  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "interruptAt">,
 ): void {
   if (reportListeners.size === 0 || w.excluded) return;
   const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, ...report, at: Date.now() };

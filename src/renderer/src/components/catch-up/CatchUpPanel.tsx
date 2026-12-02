@@ -44,6 +44,11 @@ import "./catch-up.css";
 // pressed when the row was meant to open). Got it takes that note off the
 // panel and tells its agent nothing.
 //
+// You asked lists the questions the user typed to the session himself
+// (src/shared/catch-up-asked.ts): the question, waiting while the turn runs,
+// then the answer's first sentence under it; open, the question in full and
+// the answer as Markdown, with Got it alone. No agent hears of it.
+//
 // Finished is a summary first: one line per subject, where it stands now
 // (src/shared/catch-up-summary.ts, no Markdown parsed). A line opens like any
 // row, on its newest report, with the older ones under "Earlier", each
@@ -61,6 +66,7 @@ function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
     paneId: pane.paneId,
     questions: pane.questions.map((question) => question.key),
     finished: pane.finished.map((item) => item.key),
+    asked: (pane.asked ?? []).filter((entry) => entry.state !== "waiting").map((entry) => entry.key),
   }));
 }
 
@@ -247,7 +253,7 @@ export default function CatchUpPanel({
       rest: summary.rest.map(line),
     };
     const others = catchUpRowGroups(scope.others.panes, scope.others.live, workspaceName, now).needs;
-    return { needs: rows.needs, finished, running: rows.running, others };
+    return { needs: rows.needs, asked: rows.asked, finished, running: rows.running, others };
   }, [scope, summary, workspaceName, session]);
 
   // The count is the open asks, seen or not: Got it is for Finished, and an
@@ -259,7 +265,7 @@ export default function CatchUpPanel({
   // A row that went (Got it, answered) is not open when the same text comes back.
   const openGone =
     openKey !== null &&
-    !groups.needs.concat(groups.running, groups.others).some((row) => row.key === openKey) &&
+    !groups.needs.concat(groups.asked, groups.running, groups.others).some((row) => row.key === openKey) &&
     !groups.finished.lines.concat(groups.finished.rest).some((line) => line.key === openKey);
   useEffect(() => {
     if (openGone) setOpenKey(null);
@@ -278,11 +284,16 @@ export default function CatchUpPanel({
     if (others === 0) setOthersOpen(false);
   }, [others]);
 
-  const empty = groups.needs.length + groups.finished.lines.length + groups.running.length === 0 && others === 0;
+  const empty = groups.needs.length + groups.asked.length + groups.finished.lines.length + groups.running.length === 0 && others === 0;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
   // Got it is for what the reports said; a live line goes by itself.
-  const canAck = scope.panes.some((pane) => pane.finished.length > 0 || pane.questions.some((question) => question.seenAt === null));
+  const canAck = scope.panes.some(
+    (pane) =>
+      pane.finished.length > 0 ||
+      pane.questions.some((question) => question.seenAt === null) ||
+      (pane.asked ?? []).some((entry) => entry.state !== "waiting"),
+  );
   const noteProps = { onGotIt: noteGotIt, onExplain: explainMore, refused };
   const rowProps = { openKey, onPress: pressRow, onLink: links.onLink, ...noteProps };
 
@@ -331,6 +342,8 @@ export default function CatchUpPanel({
               {session ? session.name : "All sessions"}
             </p>
             <Group label="Needs you" tone="needs" rows={groups.needs} {...rowProps} />
+            {/* His own questions: Got it only, nothing goes to the agent. */}
+            <Group label="You asked" tone="asked" rows={groups.asked} {...rowProps} onExplain={undefined} />
             <FinishedSummary {...groups.finished} {...rowProps} named={!session} />
             <Group label="Running" tone="running" rows={groups.running} {...rowProps} onGotIt={undefined} onExplain={undefined} />
             {others > 0 && (
@@ -395,6 +408,13 @@ type OnLink = Parameters<typeof CatchUpBody>[0]["onLink"];
 type OnGotIt = (notes: CatchUpNoteRef[], from: HTMLElement) => void;
 type OnExplain = (note: CatchUpNoteRef) => void;
 type Refused = { key: string; reason: string } | null;
+type Tone = "needs" | "asked" | "finished" | "running";
+
+/** A row's mark: an ask's dot (drawn by its group), a tick, or a ring for work still running. */
+function rowMark(tone: Tone, row: CatchUpRow): string {
+  if (tone === "asked") return row.waiting ? "◌" : row.source.kind === "asked" && row.source.item.state === "answered" ? "✓" : "–";
+  return tone === "finished" ? "✓" : tone === "running" ? "◌" : "";
+}
 
 /** A note's own actions, from the panel. */
 interface NoteHandlers {
@@ -499,7 +519,7 @@ function RowItem({
   children,
 }: {
   row: CatchUpRow;
-  tone: "needs" | "finished" | "running";
+  tone: Tone;
   isOpen: boolean;
   onPress: () => void;
   onLink: OnLink;
@@ -517,8 +537,12 @@ function RowItem({
   const asked = row.explaining ? "asked to explain" : "";
   const meta = [row.meta, row.seen ? "seen" : "", asked].filter(Boolean).join(" · ");
   const refusal = notes?.length && refused?.key === `${notes[0].paneId}:${notes[0].key}` ? refused.reason : null;
+  const mark = rowMark(tone, row);
   return (
-    <li className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}`} data-testid={testId}>
+    <li
+      className={`catch-up__row${row.seen ? " is-seen" : ""}${isOpen ? " is-open" : ""}${line ? " is-line" : ""}${row.waiting ? " is-waiting" : ""}${mark === "✓" ? " is-done" : ""}`}
+      data-testid={testId}
+    >
       <button
         type="button"
         className="catch-up__open"
@@ -530,7 +554,7 @@ function RowItem({
         }}
       >
         <span className="catch-up__mark" aria-hidden>
-          {tone === "finished" ? "✓" : tone === "running" ? "◌" : ""}
+          {mark}
         </span>
         {line && !isOpen ? (
           <span className="catch-up__line">
@@ -542,7 +566,7 @@ function RowItem({
             <span className="catch-up__what">
               {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
             </span>
-            {row.note && (
+            {row.note && !detail?.asked && (
               <span className="catch-up__note">{detail?.note ? <CatchUpInlineText parts={detail.note} /> : row.note}</span>
             )}
             {!isOpen && (row.more || meta) && (
@@ -573,6 +597,24 @@ function RowItem({
             </p>
           )}
           <CatchUpBody markdown={detail.body} onLink={onLink} />
+          {detail.asked && (
+            <>
+              {detail.asked.question && (
+                <>
+                  <h4 className="catch-up__label">Your message</h4>
+                  <CatchUpBody markdown={detail.asked.question} onLink={onLink} />
+                </>
+              )}
+              {detail.asked.answer ? (
+                <>
+                  <h4 className="catch-up__label">Answer</h4>
+                  <CatchUpBody markdown={detail.asked.answer} onLink={onLink} />
+                </>
+              ) : (
+                detail.asked.none && <p className="catch-up__none">{detail.asked.none}</p>
+              )}
+            </>
+          )}
           {detail.proof && (
             <>
               <h4 className="catch-up__label">Verified</h4>
@@ -596,7 +638,7 @@ function RowItem({
   );
 }
 
-function Group({ label, tone, rows, ...handlers }: { label: string; tone: "needs" | "finished" | "running"; rows: CatchUpRow[] } & RowHandlers) {
+function Group({ label, tone, rows, ...handlers }: { label: string; tone: Tone; rows: CatchUpRow[] } & RowHandlers) {
   if (rows.length === 0) return null;
   return (
     <section className={`catch-up__group is-${tone}`} aria-label={label}>

@@ -121,8 +121,17 @@
   background: var(--muted);
 }
 
-.catch-up__group.is-finished .catch-up__mark {
+.catch-up__group.is-finished .catch-up__mark,
+.catch-up__group.is-asked .is-done > .catch-up__open > .catch-up__mark {
   color: var(--ok);
+}
+
+/* Why one of the user's own questions has no answer: a quiet line. */
+.catch-up__none {
+  margin: 4px 0 0;
+  color: var(--ink-dim);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .catch-up__text {
@@ -156,6 +165,15 @@
   line-height: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The answer under the user's own question: up to two lines of it. */
+.catch-up__group.is-asked .catch-up__note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .catch-up__row.is-open .catch-up__note {
