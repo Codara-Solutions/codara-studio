@@ -2839,6 +2839,7 @@ function WorkspaceRow({
                 active={active}
                 appRunsHere={worktree?.appRunsHere === true}
                 removing={removing}
+                moon
               />
             )}
             <WorkspaceStatusLine workspaceId={ws.id} active={active} />

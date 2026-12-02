@@ -101,6 +101,17 @@ test("each agent shows on the row it works in", ({ mod }) => {
   assert.equal(family.all[0].state, "needs-you");
 });
 
+test("within a state an awake agent comes before a sleeping one, so a mixed row speaks for it", ({ mod }) => {
+  const sleeper = { ...line("sleeper", "idle", 9, "wt-a"), asleep: true };
+  const family = mod.buildRailFamily({
+    projectLines: [{ ...line("own-sleeper", "idle", 8), asleep: true }, line("own-awake", "idle", 1)],
+    children: [{ workspaceId: "wt-a", lines: [sleeper, line("awake", "idle", 1, "wt-a")], merged: false }],
+  });
+  assert.deepEqual(family.own.map((l) => l.key), ["pane:own-awake", "pane:own-sleeper"]);
+  assert.deepEqual(family.active[0].agents.map((l) => l.key), ["pane:awake", "pane:sleeper"]);
+  assert.deepEqual(family.all.map((l) => l.key), ["pane:own-awake", "pane:awake", "pane:sleeper", "pane:own-sleeper"]);
+});
+
 test("worktrees sort by their most urgent agent, rail order among equals; merged ones fold", ({ mod }) => {
   const family = mod.buildRailFamily({
     projectLines: [],

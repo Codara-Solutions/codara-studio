@@ -5,7 +5,7 @@
 // in the rail") has the look this serves.
 
 import type { AgentLine, AgentLineState } from "./agent-status";
-import { paneNoteKey } from "./agent-status";
+import { compareAgentLines, paneNoteKey } from "./agent-status";
 
 export interface RailTreeWorkspace {
   id: string;
@@ -89,9 +89,7 @@ function rank(agents: readonly AgentLine[]): number {
   return agents.length ? Math.min(...agents.map((line) => STATE_RANK[line.state])) : NO_AGENT_RANK;
 }
 
-function byUrgency(a: AgentLine, b: AgentLine): number {
-  return STATE_RANK[a.state] - STATE_RANK[b.state] || b.since - a.since;
-}
+const byUrgency = compareAgentLines;
 
 /**
  * A worktree row's `merged` for buildRailFamily. Null ("not known yet") only

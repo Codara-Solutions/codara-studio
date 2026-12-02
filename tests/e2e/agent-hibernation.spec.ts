@@ -155,6 +155,48 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
   }
 });
 
+test("the rail shows a sleeping agent's moon on its line and on its row, and drops it once the line wakes it", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("plain");
+  const { app, page, logs } = await launch(fixture);
+  try {
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    const [first] = await waitForLaunches(fixture, 1);
+    const workspaceA = page.locator('[data-workspace-id="ws-a"]');
+    const summary = workspaceA.getByTestId("workspace-agents-summary");
+    await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
+    await expectAsleep(page, logs, first);
+
+    // Its one agent sleeps, so the row says so with the moon, folded.
+    await expect(summary.locator('[data-part="asleep"]')).toHaveText("asleep");
+    await expect(summary.getByTestId("agent-asleep-moon")).toBeVisible();
+    await expect(summary).toHaveAttribute("aria-label", /Asleep to save memory\. Open it to wake it\./);
+
+    // Unfolded, the agent's own line carries the moon in place of its dot.
+    await workspaceA.getByTestId("workspace-children-toggle").click();
+    const agentLine = page.locator('[data-rail-children-of="ws-a"]').getByTestId("workspace-agent-line");
+    await expect(agentLine).toHaveCount(1);
+    await expect(agentLine).toHaveAttribute("data-mark", "asleep");
+    await expect(agentLine.getByTestId("agent-asleep-moon")).toBeVisible();
+    await expect(agentLine).toHaveAttribute("aria-label", /: Asleep to save memory\. Open it to wake it\./);
+    await expect(agentLine).toContainText(/asleep/);
+    await expect(agentLine).not.toContainText("Stopped to save memory");
+    await expectNoLaunchFor(fixture, 1, TICK_MS * 2);
+
+    // Opening the line wakes it; the moon leaves the line and the row.
+    await agentLine.click();
+    const launches = await waitForLaunches(fixture, 2);
+    expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    await expect(agentLine).not.toHaveAttribute("data-mark", "asleep");
+    await expect(workspaceA.getByTestId("agent-asleep-moon")).toHaveCount(0);
+    await expect(page.locator('[data-rail-children-of="ws-a"]').getByTestId("agent-asleep-moon")).toHaveCount(0);
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
 test("a pane still asleep when Codara quits comes back asleep and resumes on Resume", async () => {
   test.setTimeout(RELAUNCH_TEST_TIMEOUT);
   const fixture = await prepareFixture("plain");

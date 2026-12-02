@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import {
+  AGENT_ASLEEP_LABEL,
   AGENT_LINE_STATE_LABELS,
   AGENT_LINE_STATE_TONES,
   agentLineAge,
+  agentLineMark,
   summarizeWorkspace,
   type AgentLine,
+  type AgentLineMark,
 } from "@shared/agent-status";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { useWorkspaceAgentLines } from "./agentLinesStore";
 import { useTaskSummary } from "./cosTasksStore";
 import "./workspace-agents.css";
@@ -48,7 +52,38 @@ function keepToSelf(event: MouseEvent | KeyboardEvent): void {
   event.stopPropagation();
 }
 
-export function StateMark({ state }: { state: AgentLine["state"] }) {
+/**
+ * The sleeping pane's moon (AgentSleepControls), in idle's dimmed tone, where
+ * a line's state dot would be. It carries its own label for the rows whose
+ * name does not already say it.
+ */
+export function AsleepMoon({ size = 9, labelled = false }: { size?: number; labelled?: boolean }) {
+  return (
+    <span
+      data-testid="agent-asleep-moon"
+      {...(labelled ? { role: "img", "aria-label": AGENT_ASLEEP_LABEL, title: AGENT_ASLEEP_LABEL } : { "aria-hidden": true })}
+      style={{ flex: `0 0 ${size}px`, display: "inline-flex", justifyContent: "center", color: AGENT_LINE_STATE_TONES.idle }}
+    >
+      <MoonIcon size={size} />
+    </span>
+  );
+}
+
+/** "asleep" for a sleeping agent, else its state's word, lower case. */
+export function agentMarkWord(mark: AgentLineMark): string {
+  return mark === "asleep" ? "asleep" : AGENT_LINE_STATE_LABELS[mark].toLowerCase();
+}
+
+/**
+ * What a line says under its name: a sleeping agent's own note, never the
+ * board's "stopped to save memory" (the moon and the tooltip say that).
+ */
+export function agentLineShownText(line: AgentLine): string | null {
+  return agentLineMark(line) === "asleep" && !line.fromNote ? null : line.text;
+}
+
+export function StateMark({ state }: { state: AgentLineMark }) {
+  if (state === "asleep") return <AsleepMoon size={8} />;
   const tone = AGENT_LINE_STATE_TONES[state];
   if (state === "done") {
     return (
@@ -73,8 +108,15 @@ export function StateMark({ state }: { state: AgentLine["state"] }) {
 
 export function AgentLineItem({ line, now, active }: { line: AgentLine; now: number; active: boolean }) {
   const age = agentLineAge(line, now);
-  const state = AGENT_LINE_STATE_LABELS[line.state];
-  const description = [`${line.name}: ${state}.`, line.text ?? "", age ? `${age}.` : ""].filter(Boolean).join(" ");
+  const mark = agentLineMark(line);
+  const word = agentMarkWord(mark);
+  const text = agentLineShownText(line);
+  const description =
+    mark === "asleep"
+      ? [`${line.name}: ${AGENT_ASLEEP_LABEL}`, line.fromNote ? line.text ?? "" : "", age ? `Asleep ${age}.` : ""]
+          .filter(Boolean)
+          .join(" ")
+      : [`${line.name}: ${AGENT_LINE_STATE_LABELS[line.state]}.`, line.text ?? "", age ? `${age}.` : ""].filter(Boolean).join(" ");
   const needsYou = line.state === "needs-you";
   const open = () => {
     if (line.target) void getAgentBoardSources().navigate?.(line.target);
@@ -85,6 +127,8 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
         type="button"
         data-testid="workspace-agent-line"
         data-state={line.state}
+        data-asleep={line.asleep ? "true" : undefined}
+        data-mark={mark}
         title={description}
         aria-label={description}
         disabled={!line.target}
@@ -114,7 +158,7 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
           cursor: line.target ? "pointer" : "default",
         }}
       >
-        <StateMark state={line.state} />
+        <StateMark state={mark} />
         <span
           style={{
             ...lineText,
@@ -135,9 +179,9 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
             whiteSpace: "nowrap",
           }}
         >
-          {age ? `${state.toLowerCase()} · ${age}` : state.toLowerCase()}
+          {age ? `${word} · ${age}` : word}
         </span>
-        {line.text && (
+        {text && (
           <span
             data-testid="workspace-agent-line-text"
             style={{
@@ -150,7 +194,7 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
               textOverflow: "ellipsis",
             }}
           >
-            {line.text}
+            {text}
           </span>
         )}
       </button>
@@ -237,8 +281,15 @@ export function WorkspaceAgentsLine({
               {index > 0 && " · "}
               <span
                 data-part={part.kind}
-                style={part.kind === "needs-you" ? { color: "var(--danger)", fontWeight: 600 } : undefined}
+                style={
+                  part.kind === "needs-you"
+                    ? { color: "var(--danger)", fontWeight: 600 }
+                    : part.kind === "asleep"
+                      ? { display: "inline-flex", alignItems: "center", gap: 4, verticalAlign: "top" }
+                      : undefined
+                }
               >
+                {part.kind === "asleep" && <AsleepMoon size={9} />}
                 {part.text}
               </span>
             </span>

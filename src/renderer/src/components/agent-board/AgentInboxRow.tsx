@@ -1,7 +1,9 @@
 import { memo, useEffect, useRef } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent } from "react";
 import { agentInboxSubagentChip, type AgentInboxRow as Row } from "@shared/agent-inbox";
+import { AGENT_ASLEEP_LABEL, AGENT_LINE_STATE_TONES } from "@shared/agent-status";
 import { CodaraMark, RuntimeMark } from "../BrandMarks";
+import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { WorkspaceIconGlyph } from "../workspace-icons";
 import { agentBrandColor } from "../../lib/agent-brand";
 import { usePullRequestDiff } from "./agentInboxActions";
@@ -58,6 +60,18 @@ function StatusSlot({ row, shelf, merging }: { row: Row; shelf: AgentInboxShelf;
     );
   }
   if (shelf === "settled" || row.status === "age" || !row.statusWord) {
+    // A sleeping agent's moon, as its pane and its rail line show it, where
+    // an idle row has nothing; needs you and done keep their word.
+    if (row.card.sleeping) {
+      return (
+        <span className="agent-inbox-row__age is-asleep" data-testid="agent-asleep-moon" title={AGENT_ASLEEP_LABEL}>
+          <span style={{ display: "inline-flex", color: AGENT_LINE_STATE_TONES.idle }}>
+            <MoonIcon size={10} />
+          </span>
+          {row.time}
+        </span>
+      );
+    }
     return <span className="agent-inbox-row__age">{row.time}</span>;
   }
   const Icon = STATUS_ICON[row.status as keyof typeof STATUS_ICON];
@@ -233,6 +247,7 @@ function SubagentList({
 
 function spokenStatus(row: Row, shelf: AgentInboxShelf): string {
   if (shelf === "settled") return "settled";
+  if (row.card.sleeping && (row.status === "age" || !row.statusWord)) return row.time ? `asleep ${row.time}` : "asleep";
   if (row.status === "working") return `working ${row.time}`;
   if (row.statusWord) return row.statusWord === "Input" ? "needs your input" : row.statusWord.toLowerCase();
   return row.time ? `${row.time} ago` : "";
@@ -269,7 +284,8 @@ function AgentInboxRowView({
     chip ? chip.spoken : null,
   ]
     .filter(Boolean)
-    .join(", ");
+    .join(", ")
+    .concat(row.card.sleeping && (row.status === "age" || !row.statusWord) ? `. ${AGENT_ASLEEP_LABEL}` : "");
   const onContextMenu = (event: MouseEvent<HTMLElement>) => {
     event.preventDefault();
     // A keyboard's context menu key reports no pointer position.

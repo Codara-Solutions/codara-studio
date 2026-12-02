@@ -1422,6 +1422,39 @@ at once and the pane shows its card, as the idle timer would.
   with Tab like every toolbar button. Not in the Agents view menu yet: that
   menu has no sleep entries to sit beside.
 
+## Sleeping agents in the rail (2026-12)
+
+**Chosen:** sleeping is a state of one agent, so the moon goes on that
+agent's own line: the line under its workspace or worktree row, and its row
+in the rail's Agents view. The owner, 2026-12-02: "when a session is
+sleeping we should show to the left in the workspaces a little moon ... but
+what if there is two agents and only one of them is sleeping? what do we
+show then?"
+
+**Rules:**
+
+- The moon is the sleeping pane's own (`MoonIcon`), in idle's dimmed tone
+  (`--muted-2`), where the idle dot would be. Its tooltip and spoken label:
+  "Asleep to save memory. Open it to wake it." The line says "asleep" and
+  how long, in place of "idle · Stopped to save memory…"; a note the agent
+  left itself still shows.
+- An agent's moon replaces idle's dot only. Needs you, working and a
+  finished turn the user has not opened yet (done) say more and keep their
+  mark; a sleeping agent whose report still asks something needs you, timed
+  from when it asked.
+- A workspace or worktree row shows the moon only while every agent in it
+  sleeps. Otherwise it shows what it showed before for its most urgent agent
+  (needs you, working, done, idle); within one state an awake agent speaks
+  for the row before a sleeping one. A project row folded or open reads its
+  whole family, so a collapsed workspace follows the same rule.
+- On a project row the moon sits in the line under the name, as "asleep",
+  after anything that needs the user or finished. It never counts agents.
+- In the Agents view the moon sits before the time in the status slot of a
+  row that has no status word; a sleeper that needs you keeps "Input".
+- One source: the pane's hibernation in the renderer's layout, which the
+  board's card already carries (`sleeping`). Source Control's lanes keep
+  their words.
+
 ## Closing a working agent (2026-11)
 
 **Chosen:** closing a terminal tab or pane whose agent is working asks first,
