@@ -298,6 +298,23 @@ assert.equal(coraAfter?.runId, "run-2");
 assert.equal(state.applyTerminalAgentState(deadManual, "idle", { runtime: "antigravity", paneId: "pane-live" }), deadManual,
   "a dead pty is not relabelled either");
 
+// terminal.list and a paired phone list the workspace's terminals from one
+// renderer inventory. A pane the user runs Claude Code or agy in carries a
+// manual worker chip; dropping it with Cora's workers left terminal.list empty
+// in a workspace of agent tabs.
+assert.equal(state.isListedStudioTerminal({}), true, "a plain shell is listed");
+assert.equal(
+  state.isListedStudioTerminal({ worker: state.createManualAgentLaunchWorker("antigravity", "pane-agy") }),
+  true,
+  "a pane running the user's own agent is listed",
+);
+assert.equal(state.isListedStudioTerminal({ worker: coraWorker }), false, "a Cora worker's pane has its own surface");
+assert.equal(state.isListedStudioTerminal({ origin: { kind: "phone", deviceName: "Phone" } }), false, "a phone's own pane is not listed");
+const app = fs.readFileSync(path.join(root, "src/renderer/src/App.tsx"), "utf8");
+const listing = app.slice(app.indexOf("listShareableTerminals"));
+assert.match(listing.slice(0, 2500), /if \(!isListedStudioTerminal\(leaf\)\) return;/, "the inventory uses the rule above");
+assert.doesNotMatch(listing.slice(0, 2500), /leaf\.origin \|\| leaf\.worker\)/, "not every worker chip");
+
 console.log(
   "PASS terminal agent launch identity, detector-confirmed injectability, and monotonic readiness state",
 );

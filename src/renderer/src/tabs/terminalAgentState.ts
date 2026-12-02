@@ -29,6 +29,19 @@ export function createManualAgentLaunchWorker(
   };
 }
 
+/**
+ * Whether a pane is among the workspace's terminals main lists (terminal.list,
+ * a paired phone's list, the caller lookups built on them). A pane the user
+ * runs an agent in carries a "manual" worker chip and is listed; a phone's own
+ * pane and a Cora worker's are not, as they have surfaces of their own.
+ */
+export function isListedStudioTerminal(leaf: {
+  origin?: unknown;
+  worker?: Pick<TerminalLeafWorker, "source"> | null;
+}): boolean {
+  return !leaf.origin && leaf.worker?.source !== "spark";
+}
+
 export function isPaneAgentInjectable(
   worker: TerminalLeafWorker | null | undefined,
   paneRuntime: { altScreenActive?: boolean } | null | undefined,
