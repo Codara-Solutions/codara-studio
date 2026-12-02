@@ -274,8 +274,16 @@ test("a sleeping agent whose report asks something shows the moon, never needs y
     await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
     await expectAsleep(page, logs, first);
 
-    // Asleep, the row shows the moon and never needs you, and the Agents
-    // switch's badge does not count it (it did before asleep won).
+    // Opening the workspace shows its card and wakes nothing.
+    await workspaceA.evaluate((row) => (row as HTMLElement).click());
+    await expect(sleepingCard(page)).toBeVisible();
+    await workspaceA.getByTestId("workspace-children-toggle").click();
+    const agentLine = page.locator('[data-rail-children-of="ws-a"]').getByTestId("workspace-agent-line");
+    await expect(agentLine).toHaveCount(1);
+    await railShots(page, "asleep-asks");
+
+    // The row shows the moon and never needs you, and the Agents switch's
+    // badge does not count it (it did before asleep won).
     await expect(summary.locator('[data-part="asleep"]')).toHaveText("asleep");
     await expect(summary.getByTestId("agent-asleep-moon")).toBeVisible();
     await expect(summary.locator('[data-part="needs-you"]')).toHaveCount(0);
@@ -284,14 +292,7 @@ test("a sleeping agent whose report asks something shows the moon, never needs y
     expect(await summary.evaluate((node) => node.outerHTML.includes("--danger"))).toBe(false);
     await expect(agentsTab).toHaveAttribute("aria-label", "Agents");
 
-    // Opening the workspace shows its card and wakes nothing; the agent's own
-    // line carries the moon, not the red mark.
-    await workspaceA.evaluate((row) => (row as HTMLElement).click());
-    await expect(sleepingCard(page)).toBeVisible();
-    await workspaceA.getByTestId("workspace-children-toggle").click();
-    const agentLine = page.locator('[data-rail-children-of="ws-a"]').getByTestId("workspace-agent-line");
-    await expect(agentLine).toHaveCount(1);
-    await railShots(page, "asleep-asks");
+    // The agent's own line carries the moon, not the red mark.
     await expect(agentLine).toHaveAttribute("data-mark", "asleep");
     await expect(agentLine.getByTestId("agent-asleep-moon")).toBeVisible();
     await expect(agentLine).toContainText(/asleep/);
