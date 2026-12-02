@@ -112,6 +112,32 @@ test("within a state an awake agent comes before a sleeping one, so a mixed row 
   assert.deepEqual(family.all.map((l) => l.key), ["pane:own-awake", "pane:awake", "pane:sleeper", "pane:own-sleeper"]);
 });
 
+test("a sleeping agent that asks something ranks as idle: asleep wins, so it never leads as needs you", ({ mod }) => {
+  const asker = { ...line("asker", "needs-you", 9, "wt-a"), asleep: true, fromOpenQuestion: true };
+  const family = mod.buildRailFamily({
+    projectLines: [{ ...line("own-asker", "needs-you", 9), asleep: true }, line("own-idle", "idle", 1)],
+    children: [
+      // Its only agent sleeps with a question: no longer the most urgent worktree.
+      { workspaceId: "wt-a", lines: [asker], merged: false },
+      { workspaceId: "wt-b", lines: [line("worker", "working", 2, "wt-b")], merged: false },
+      // A sleeper that asks beside an awake one that asks: the awake one leads.
+      {
+        workspaceId: "wt-c",
+        lines: [{ ...line("c-asker", "needs-you", 9, "wt-c"), asleep: true }, line("c-blocked", "needs-you", 1, "wt-c")],
+        merged: false,
+      },
+    ],
+  });
+  assert.deepEqual(family.own.map((l) => l.key), ["pane:own-idle", "pane:own-asker"]);
+  assert.deepEqual(family.active.map((row) => row.workspaceId), ["wt-c", "wt-b", "wt-a"]);
+  assert.deepEqual(family.active[0].agents.map((l) => l.key), ["pane:c-blocked", "pane:c-asker"]);
+  assert.deepEqual(
+    family.all.map((l) => l.key),
+    ["pane:c-blocked", "pane:worker", "pane:own-idle", "pane:own-asker", "pane:asker", "pane:c-asker"],
+    "the project's roll-up leads with awake agents; sleepers come last, with the idle ones",
+  );
+});
+
 test("worktrees sort by their most urgent agent, rail order among equals; merged ones fold", ({ mod }) => {
   const family = mod.buildRailFamily({
     projectLines: [],

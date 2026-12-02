@@ -5,7 +5,7 @@
 // in the rail") has the look this serves.
 
 import type { AgentLine, AgentLineState } from "./agent-status";
-import { compareAgentLines, paneNoteKey } from "./agent-status";
+import { agentRailState, compareAgentLines, compareAgentLinesByOwnState, paneNoteKey } from "./agent-status";
 
 export interface RailTreeWorkspace {
   id: string;
@@ -85,11 +85,13 @@ export interface RailFamily {
 const STATE_RANK: Record<AgentLineState, number> = { "needs-you": 0, working: 1, done: 2, idle: 3 };
 const NO_AGENT_RANK = 4;
 
-function rank(agents: readonly AgentLine[]): number {
-  return agents.length ? Math.min(...agents.map((line) => STATE_RANK[line.state])) : NO_AGENT_RANK;
+// In the rail a sleeping agent ranks as idle (agentRailState): a worktree
+// whose only agent sleeps with a question open does not rise to the top as
+// needs you. Source Control's lanes rank by each agent's own state.
+function rank(agents: readonly AgentLine[], ownState: boolean): number {
+  if (agents.length === 0) return NO_AGENT_RANK;
+  return Math.min(...agents.map((line) => STATE_RANK[ownState ? line.state : agentRailState(line)]));
 }
-
-const byUrgency = compareAgentLines;
 
 /**
  * A worktree row's `merged` for buildRailFamily. Null ("not known yet") only
@@ -120,6 +122,12 @@ export interface RailFamilyInput {
     /** Null until the rail knows: the row stays in play, its creator on the project. */
     merged: boolean | null;
   }>;
+  /**
+   * "rail" (the default): the rail's order, a sleeping agent with the idle
+   * ones (compareAgentLines). "own-state": by each agent's own state, for
+   * Source Control's lanes, which show a sleeper's own words.
+   */
+  order?: "rail" | "own-state";
 }
 
 /**
@@ -130,9 +138,12 @@ export interface RailFamilyInput {
  * does, the creator was a coordinator and stays on the project. A creator of
  * several such worktrees works in the newest, so each agent shows on one row.
  * The rest are the project's own. Worktrees sort by their most urgent agent
- * (needs you, working, done, idle, none), keeping rail order among equals.
+ * (needs you, working, done, idle, none; in the rail a sleeping agent counts
+ * as idle, see `order`), keeping rail order among equals.
  */
 export function buildRailFamily(input: RailFamilyInput): RailFamily {
+  const ownState = input.order === "own-state";
+  const byUrgency = ownState ? compareAgentLinesByOwnState : compareAgentLines;
   const projectByKey = new Map(input.projectLines.map((line) => [line.key, line]));
   // Creator line key to the child it works in. Later entries in rail order
   // win ties, since a new worktree's row is added at the end.
@@ -160,7 +171,7 @@ export function buildRailFamily(input: RailFamilyInput): RailFamily {
   const own = input.projectLines.filter((line) => !claimed.has(line.key)).sort(byUrgency);
   const ordered = (list: typeof rows) =>
     list
-      .sort((a, b) => rank(a.row.agents) - rank(b.row.agents) || a.index - b.index)
+      .sort((a, b) => rank(a.row.agents, ownState) - rank(b.row.agents, ownState) || a.index - b.index)
       .map((entry) => entry.row);
   const seen = new Set<string>();
   const all: AgentLine[] = [];

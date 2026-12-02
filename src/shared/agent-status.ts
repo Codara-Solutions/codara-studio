@@ -101,28 +101,66 @@ export interface AgentLine {
 /** The moon's tooltip and spoken label, on an agent's line and on a row whose agents all sleep. */
 export const AGENT_ASLEEP_LABEL = "Asleep to save memory. Open it to wake it.";
 
+const STATE_ORDER: Record<AgentLineState, number> = { "needs-you": 0, working: 1, done: 2, idle: 3 };
+
 /** What a line or a row shows at its left: its agent's state, or the moon. */
 export type AgentLineMark = AgentLineState | "asleep";
 
 /**
- * One agent's own mark. Sleeping is a state of one agent: its moon takes the
- * place of the idle dot only. Needs you, working and a finished turn the user
- * has not opened yet ("done") all say more than asleep does.
+ * One agent's own mark in the rail. Asleep wins: a sleeping agent shows the
+ * moon whatever its last report said (a question left open, a finished turn
+ * not opened yet, nothing), so the rail never calls a stopped session "needs
+ * you". The Catch-up panel still lists its question. Waking it brings its
+ * real state back.
  */
 export function agentLineMark(line: Pick<AgentLine, "state" | "asleep">): AgentLineMark {
-  return line.asleep && line.state === "idle" ? "asleep" : line.state;
+  return line.asleep ? "asleep" : line.state;
 }
 
 /**
- * What a workspace or worktree row shows for its agents, most urgent first
- * (`lines` sorted as buildAgentLines sorts them): the moon only while every
- * one of them sleeps, else the first line's state as before. Null with no
- * agent.
+ * The state an agent counts as in the rail's rows: their mark, their counts
+ * ("1 needs you", "1 done") and their order. A sleeping agent counts as idle,
+ * whatever its own state is; `state` itself stays the agent's real one for
+ * the views that are not the rail (Source Control's lanes, Catch-up).
+ */
+export function agentRailState(line: Pick<AgentLine, "state" | "asleep">): AgentLineState {
+  return line.asleep ? "idle" : line.state;
+}
+
+/**
+ * What a workspace's unseen terminal alerts (App's terminalAttention) light
+ * on its rail tile: "blocked" when an awake pane's alert waits on the user,
+ * "complete" for any other awake one, null with none. A sleeping pane's
+ * alert lights nothing, as asleep wins on its line; the alert itself stays.
+ */
+export function railTerminalAttention(
+  entries: Readonly<Record<string, { kind: string }>> | undefined,
+  sleepingPaneIds: Iterable<string>,
+): "blocked" | "complete" | null {
+  if (!entries) return null;
+  const sleeping = new Set(sleepingPaneIds);
+  let out: "blocked" | "complete" | null = null;
+  for (const [paneId, entry] of Object.entries(entries)) {
+    if (sleeping.has(paneId)) continue;
+    if (entry.kind === "blocked") return "blocked";
+    out = "complete";
+  }
+  return out;
+}
+
+/**
+ * What a workspace, worktree or project row shows for its agents: the moon
+ * while every one of them sleeps, else its most urgent awake agent's state.
+ * Null with no agent.
  */
 export function workspaceAgentsMark(lines: readonly AgentLine[]): AgentLineMark | null {
-  const first = lines[0];
-  if (!first) return null;
-  return lines.every((line) => agentLineMark(line) === "asleep") ? "asleep" : first.state;
+  if (lines.length === 0) return null;
+  let mark: AgentLineState | null = null;
+  for (const line of lines) {
+    if (line.asleep) continue;
+    if (mark === null || STATE_ORDER[line.state] < STATE_ORDER[mark]) mark = line.state;
+  }
+  return mark ?? "asleep";
 }
 
 /**
@@ -140,14 +178,27 @@ export function agentLineState(
   return "idle";
 }
 
-const STATE_ORDER: Record<AgentLineState, number> = { "needs-you": 0, working: 1, done: 2, idle: 3 };
-
 /**
- * Most urgent first: needs you, working, done, idle; within a state an awake
- * agent before a sleeping one, so a row whose agents do not all sleep speaks
- * for an awake one; then the latest first.
+ * The rail's order, most urgent first: needs you, working, done, idle, by
+ * agentRailState, so a sleeping agent sits with the idle ones; within a state
+ * an awake agent before a sleeping one, so a row whose agents do not all
+ * sleep speaks for an awake one; then the latest first.
  */
 export function compareAgentLines(a: AgentLine, b: AgentLine): number {
+  return (
+    STATE_ORDER[agentRailState(a)] - STATE_ORDER[agentRailState(b)] ||
+    Number(a.asleep === true) - Number(b.asleep === true) ||
+    b.since - a.since
+  );
+}
+
+/**
+ * The order by each agent's own state, a sleeper included: what
+ * buildAgentLines hands out and what Source Control's lanes show
+ * (buildRailFamily with `order: "own-state"`), where a sleeper keeps its
+ * words and its place.
+ */
+export function compareAgentLinesByOwnState(a: AgentLine, b: AgentLine): number {
   return (
     STATE_ORDER[a.state] - STATE_ORDER[b.state] ||
     Number(a.asleep === true) - Number(b.asleep === true) ||
@@ -214,7 +265,14 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       key: card.key,
       workspaceId: card.workspaceId,
       name: cardName(card, shared),
-      state: agentLineState(card, paneId ? input.unseenPanes?.[paneId] : null),
+      // A sleeper's card sits with the finished ones (the Agents view's own
+      // rule), but its line keeps what it really is, a question left open
+      // included: the rail reads it through agentRailState, and Source
+      // Control's lanes and Catch-up read it as is.
+      state:
+        card.sleeping && card.fromOpenQuestion
+          ? "needs-you"
+          : agentLineState(card, paneId ? input.unseenPanes?.[paneId] : null),
       text: note ?? card.message,
       fromNote: note !== null,
       task: card.title,
@@ -244,7 +302,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
     });
   }
   for (const lines of Object.values(out)) {
-    lines.sort((a, b) => compareAgentLines(a, b) || (a.key < b.key ? -1 : 1));
+    lines.sort((a, b) => compareAgentLinesByOwnState(a, b) || (a.key < b.key ? -1 : 1));
   }
   return out;
 }
@@ -276,7 +334,7 @@ export interface WorkspaceSummary {
 
 function countStates(lines: readonly AgentLine[]): Record<AgentLineState, number> {
   const counts: Record<AgentLineState, number> = { working: 0, "needs-you": 0, done: 0, idle: 0 };
-  for (const line of lines) counts[line.state] += 1;
+  for (const line of lines) counts[agentRailState(line)] += 1;
   return counts;
 }
 
@@ -294,9 +352,9 @@ export interface SummarizeWorkspaceOptions {
    * is null when there is nothing to say. Its description names who needs
    * the user and why and gives the task list, but leaves the agent tally to
    * the number, which counts from another source and could disagree. While
-   * every agent sleeps and none needs the user it also says "asleep", which
-   * the rail draws with the moon. "full"
-   * (the default) is the line as it reads elsewhere.
+   * every agent sleeps it also says "asleep", which the rail draws with the
+   * moon. "full" (the default) is the line as it reads elsewhere. Both count
+   * a sleeping agent as idle (agentRailState), never as needs you or done.
    */
   variant?: "full" | "rail";
 }
@@ -346,7 +404,7 @@ export function summarizeWorkspace(
   }
   if (allAsleep) sentences.push(AGENT_ASLEEP_LABEL);
   if (tasks) sentences.push(`Tasks: ${tasks.line}.`);
-  const waitingAgent = lines.find((entry) => entry.state === "needs-you");
+  const waitingAgent = lines.find((entry) => agentRailState(entry) === "needs-you");
   if (waitingAgent) {
     sentences.push(`${waitingAgent.name} needs you${waitingAgent.text ? `: ${waitingAgent.text}` : "."}`);
   }

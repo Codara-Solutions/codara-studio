@@ -297,6 +297,11 @@ function testUndo(I) {
   check("one that failed while the merge ran does not", !I.settlesOnMerge(card("pane:bad", { bucket: "done", tone: "danger", status: "Failed" })));
   check("one asking for input does not", !I.settlesOnMerge(card("pane:ask", { bucket: "needs-you" })));
   check("one back at work does not", !I.settlesOnMerge(card("pane:busy", { bucket: "working" })));
+  check(
+    "a sleeper whose question is still open does not, though it sits with the finished ones",
+    !I.settlesOnMerge(card("pane:asleep-asks", { bucket: "done", sleeping: true, fromOpenQuestion: true })),
+  );
+  check("a sleeper that finished does", I.settlesOnMerge(card("pane:asleep-done", { bucket: "done", sleeping: true })));
 
   const pinned = I.setAgentPinned(I.emptyAgentInboxPrefs(), "pane:a", true, NOW);
   const restored = I.restoreAgentInbox(I.settleAgent(pinned, "pane:a", NOW), I.snapshotAgentInbox(pinned, ["pane:a"]));

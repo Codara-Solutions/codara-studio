@@ -586,19 +586,52 @@ async function testRendererHelpers(board) {
     openQuestions: { s1: "Keep the old importer?" },
     unseenPanes: { s1: "complete" },
   });
-  const askedCard = askedBoard.needsYou.find((card) => card.key === "pane:s1");
+  const askedCard = askedBoard.done.find((card) => card.key === "pane:s1");
   check(
-    "a sleeping agent whose report still asks something needs you, and still sleeps",
+    "a sleeping agent whose report still asks something sleeps under Done, quietly: asleep wins",
     askedCard?.sleeping === true &&
+      askedCard.status === "Sleeping" &&
+      askedCard.tone === "muted" &&
+      // The question rides along; the Catch-up panel lists it.
       askedCard.message === "Keep the old importer?" &&
       askedCard.fromOpenQuestion === true &&
-      // Waiting since it asked (main's record), not since it fell asleep.
-      askedCard.since === NOW - 10 * MIN &&
+      // How long it has slept, which its moon says.
+      askedCard.since === sleptAt &&
       askedCard.unseen === false &&
       askedCard.target.type === "terminal" &&
       askedCard.target.resume === true &&
-      askedBoard.done.length === 0,
+      askedBoard.needsYou.length === 0,
     askedBoard,
+  );
+  // The rail's Agents view: the sleeper is a quiet row with its moon (no
+  // status word, so no "Input"), and the switch's badge does not count it.
+  const inbox = await bundle(path.join(SHARED_DIR, "agent-inbox.ts"), "agent-inbox-asleep");
+  const askedView = inbox.buildAgentInbox(askedBoard, inbox.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {} });
+  const askedRow = askedView.done.find((entry) => entry.key === "pane:s1");
+  check(
+    "the Agents view files a sleeper that asks with the quiet rows, not under Needs you, and its badge stays 0",
+    Boolean(askedRow) &&
+      askedRow.statusWord === null &&
+      askedRow.status === "age" &&
+      askedView.needs.length === 0 &&
+      askedView.needsYou === 0,
+    askedView,
+  );
+  const wokenBoard = board.buildAgentBoard({
+    now: NOW,
+    workspaces: WORKSPACES,
+    layoutPanes: sleepingPanes.map(({ sleepingSince: _since, ...pane }) => pane),
+    activity: [activity({ paneId: "s1", workspaceId: "ws-b", tabId: "t7", runtime: "codex", state: "idle" })],
+    runs: [],
+    openQuestions: { s1: "Keep the old importer?" },
+  });
+  const wokenView = inbox.buildAgentInbox(wokenBoard, inbox.emptyAgentInboxPrefs(), { now: NOW, pullRequests: {} });
+  check(
+    "woken with its question still open, it needs you again in the Agents view and its badge",
+    wokenBoard.needsYou.some((card) => card.key === "pane:s1" && card.sleeping === false) &&
+      wokenView.needs.some((entry) => entry.key === "pane:s1" && entry.statusWord === "Input") &&
+      wokenView.needsYou === 1,
+    wokenView,
   );
   const awakeBoard = board.buildAgentBoard({
     now: NOW,

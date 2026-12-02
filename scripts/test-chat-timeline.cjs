@@ -1686,10 +1686,16 @@ async function main() {
     const source = fs.readFileSync(APP, "utf8");
     const start = source.indexOf("const toneByWorkspaceId = useMemo(");
     assert.notEqual(start, -1, "App must own the rail tone rollup");
-    const end = source.indexOf("}, [workspaces, globalRuns.runs, terminalAttention]);", start);
+    // The layouts are in the list because a sleeping pane's alert lights no
+    // dot (railTerminalAttention, DESIGN.md "Sleeping agents in the rail").
+    const end = source.indexOf(
+      "}, [workspaces, globalRuns.runs, terminalAttention, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts]);",
+      start,
+    );
     assert.notEqual(end, -1, "the rollup must keep its memo dependency list");
     const body = source.slice(start, end);
     assert.match(body, /workspaceRailTone\(wr\)/, "the rollup must delegate to workspaceRailTone");
+    assert.match(body, /railTerminalAttention\(/, "a sleeping pane's alert must not light the tile's dot");
     assert.doesNotMatch(body, /compareRunsByAttention/, "the rollup must not re-rank runs itself");
   });
 

@@ -567,10 +567,10 @@ function mergePanes(input: AgentBoardInput): MergedPane[] {
 
 // A sleeping agent (agent hibernation) finished its turn before Codara
 // stopped it, so it sits with the other finished agents, in a quiet tone,
-// unless that turn's report still asks the user something: asleep never
-// hides a question.
+// also when that turn's report still asks the user something: asleep wins
+// (DESIGN.md, "Sleeping agents in the rail"). The Catch-up panel lists the
+// question, and the card still carries it as its message.
 const SLEEPING_PLACEMENT: Placement = { bucket: "done", status: "Sleeping", tone: "muted" };
-const SLEEPING_ASKED_PLACEMENT: Placement = { bucket: "needs-you", status: "Needs you", tone: "warn" };
 const SLEEPING_MESSAGE = "Stopped to save memory. Opening it resumes the conversation.";
 
 function terminalCard(
@@ -635,13 +635,12 @@ function backgroundDetail(activity: TerminalAgentActivity | null): string {
 
 function sleepingCard(pane: MergedPane, workspace: AgentBoardWorkspace, input: AgentBoardInput): AgentBoardCard {
   const asked = input.openQuestions?.[pane.paneId];
-  const placement = asked ? SLEEPING_ASKED_PLACEMENT : SLEEPING_PLACEMENT;
   return {
     key: `pane:${pane.paneId}`,
     source: "terminal",
-    bucket: placement.bucket,
-    status: placement.status,
-    tone: placement.tone,
+    bucket: SLEEPING_PLACEMENT.bucket,
+    status: SLEEPING_PLACEMENT.status,
+    tone: SLEEPING_PLACEMENT.tone,
     workspaceId: workspace.id,
     workspaceName: workspace.name,
     workspaceColor: agentBoardWorkspaceColor(workspace),
@@ -659,10 +658,10 @@ function sleepingCard(pane: MergedPane, workspace: AgentBoardWorkspace, input: A
     message: agentBoardLine(asked) ?? SLEEPING_MESSAGE,
     tool: null,
     detail: null,
-    // A question waits since it was asked: Codara stopping the agent later is
-    // nothing the agent did, so it must not count as new work (a settled row
-    // would come back) nor restart the wait. Unknown without main's record.
-    since: asked ? (pane.activity?.stateSince ?? 0) : (pane.sleepingSince ?? 0),
+    // How long it has slept, which its moon says. A settled row stays
+    // settled: a done card comes back only when unseen (agentActedSince),
+    // and an open question does not make it unseen.
+    since: pane.sleepingSince ?? 0,
     unseen: !asked && input.unseenPanes?.[pane.paneId] === "complete",
     sleeping: true,
     // Opening a sleeping card is the user asking for the agent back.
