@@ -489,9 +489,12 @@ export function settleAgent(prefs: AgentInboxPrefs, key: string, now: number): A
 /**
  * Whether a merged pull request may settle this card: only a finished agent.
  * A failure stays in view whatever happened to the pull request, and so does
- * an agent that is working or asking for input again.
+ * an agent that is working or asking for input again. A sleeping agent whose
+ * question is still open sits with the finished ones while it sleeps, but its
+ * question is not answered by a merge: it stays, so it is there when it wakes.
  */
 export function settlesOnMerge(card: AgentBoardCard): boolean {
+  if (card.sleeping && card.fromOpenQuestion) return false;
   return card.bucket === "done" && card.tone !== "danger";
 }
 

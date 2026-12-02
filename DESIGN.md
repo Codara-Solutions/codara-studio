@@ -1476,7 +1476,13 @@ the question itself is not lost, the Catch-up panel lists it.
   (`agentLineMark`, `agentRailState`). Source Control's lanes keep their
   words and their order, by each agent's own state (`buildRailFamily` with
   order `own-state`): a lane whose sleeper still has a question open leads
-  with it and holds Merge back.
+  with it and holds Merge back. One thing does change there: while the agent
+  sleeps, its time is how long it has slept (the line's one time, which the
+  rail's moon needs), not how long its question has waited; lanes that tie
+  on urgency are ordered by that time.
+- A merged pull request does not settle a sleeper whose question is still
+  open in the Agents view (`settlesOnMerge`), although it sits with the
+  finished ones while it sleeps: the question is there when it wakes.
 
 ## Closing a working agent (2026-11)
 
