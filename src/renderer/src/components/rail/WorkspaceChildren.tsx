@@ -145,7 +145,8 @@ export function Chevron({ open }: { open: boolean }) {
 /**
  * A worktree row's second line: its most urgent agent's state, age and note,
  * or what the worktree is when no agent works in it. With `moon` (the rail),
- * the moon and "asleep" while every agent of the row sleeps (DESIGN.md,
+ * the moon and "asleep" while every agent of the row sleeps, else its most
+ * urgent awake agent; a sleeper never makes it say needs you (DESIGN.md,
  * "Sleeping agents in the rail").
  */
 export function WorktreeAgentLine({
@@ -193,10 +194,13 @@ export function WorktreeAgentLine({
     );
   }
   const age = agentLineAge(first, now);
+  // In the rail `agents` come in the rail's order (buildRailFamily), so the
+  // first is the most urgent awake agent while one is awake.
   const mark = moon ? workspaceAgentsMark(agents) ?? first.state : first.state;
   const word = agentMarkWord(mark);
-  const tone = AGENT_LINE_STATE_TONES[first.state];
-  const loud = first.state === "needs-you" || first.state === "working";
+  const shown = mark === "asleep" ? "idle" : mark;
+  const tone = AGENT_LINE_STATE_TONES[shown];
+  const loud = shown === "needs-you" || shown === "working";
   const others = agents.length - 1;
   const text = moon ? agentLineShownText(first) : first.text;
   // An agent with no pane here (background-agents.ts) is named, since
@@ -223,7 +227,7 @@ export function WorktreeAgentLine({
       ) : (
         <span aria-hidden="true" className="rail-child-dot" style={{ background: tone }} />
       )}
-      <span style={{ color: loud ? tone : muted, fontWeight: first.state === "needs-you" ? 600 : undefined }}>{word}</span>
+      <span style={{ color: loud ? tone : muted, fontWeight: shown === "needs-you" ? 600 : undefined }}>{word}</span>
       {age && <span className="rail-child-age">{age}</span>}
       {others > 0 && <span className="rail-child-age">+{others}</span>}
       {text && <span className="rail-child-note">· {text}</span>}

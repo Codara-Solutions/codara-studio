@@ -37,7 +37,7 @@ import type {
   GitHubWorkQueueItem,
 } from "@shared/github";
 import { makeId } from "@shared/ids";
-import { clearSeenAttention } from "@shared/agent-status";
+import { clearSeenAttention, railTerminalAttention } from "@shared/agent-status";
 import {
   applyWorkspaceGroupShades,
   ensureWorkspaceGroupColors,
@@ -1475,19 +1475,20 @@ export default function App() {
       // cancelled, idle) BEFORE ranking, so a project whose only history is a
       // chat it already finished rolls up to null and its dot goes dark.
       let tone: ChatStatusTone | null = workspaceRailTone(wr);
-      const attention = terminalAttention[w.id];
-      if (attention && Object.keys(attention).length > 0) {
-        const termTone: ChatStatusTone = Object.values(attention).some(
-          (a) => a.kind === "blocked",
-        )
-          ? "blocked"
-          : "done-unseen";
+      // A sleeping pane's alert lights no dot: asleep wins on the rail
+      // (DESIGN.md, "Sleeping agents in the rail").
+      const layoutTabs = w.id === tabs.tabsWorkspaceId
+        ? tabs.tabs
+        : tabs.inactiveWorkspaceLayouts.find((layout) => layout.workspaceId === w.id)?.tabs ?? [];
+      const attention = railTerminalAttention(terminalAttention[w.id], sleepingPaneIds(layoutTabs));
+      if (attention) {
+        const termTone: ChatStatusTone = attention === "blocked" ? "blocked" : "done-unseen";
         if (tone === null || rank[termTone] > rank[tone]) tone = termTone;
       }
       m[w.id] = tone;
     }
     return m;
-  }, [workspaces, globalRuns.runs, terminalAttention]);
+  }, [workspaces, globalRuns.runs, terminalAttention, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts]);
 
   // Per-workspace "something inside is working" flag for the rail's activity
   // spin. Unlike toneByWorkspaceId this does NOT filter out automation (loom)

@@ -5,7 +5,7 @@
 // in the rail") has the look this serves.
 
 import type { AgentLine, AgentLineState } from "./agent-status";
-import { compareAgentLines, paneNoteKey } from "./agent-status";
+import { agentRailState, compareAgentLines, paneNoteKey } from "./agent-status";
 
 export interface RailTreeWorkspace {
   id: string;
@@ -85,8 +85,10 @@ export interface RailFamily {
 const STATE_RANK: Record<AgentLineState, number> = { "needs-you": 0, working: 1, done: 2, idle: 3 };
 const NO_AGENT_RANK = 4;
 
+// A sleeping agent ranks as idle (agentRailState): a worktree whose only
+// agent sleeps with a question open does not rise to the top as needs you.
 function rank(agents: readonly AgentLine[]): number {
-  return agents.length ? Math.min(...agents.map((line) => STATE_RANK[line.state])) : NO_AGENT_RANK;
+  return agents.length ? Math.min(...agents.map((line) => STATE_RANK[agentRailState(line)])) : NO_AGENT_RANK;
 }
 
 const byUrgency = compareAgentLines;
@@ -130,7 +132,8 @@ export interface RailFamilyInput {
  * does, the creator was a coordinator and stays on the project. A creator of
  * several such worktrees works in the newest, so each agent shows on one row.
  * The rest are the project's own. Worktrees sort by their most urgent agent
- * (needs you, working, done, idle, none), keeping rail order among equals.
+ * (needs you, working, done, idle, none; a sleeping agent counts as idle),
+ * keeping rail order among equals.
  */
 export function buildRailFamily(input: RailFamilyInput): RailFamily {
   const projectByKey = new Map(input.projectLines.map((line) => [line.key, line]));

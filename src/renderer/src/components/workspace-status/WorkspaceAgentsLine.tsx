@@ -117,7 +117,7 @@ export function AgentLineItem({ line, now, active }: { line: AgentLine; now: num
           .filter(Boolean)
           .join(" ")
       : [`${line.name}: ${AGENT_LINE_STATE_LABELS[line.state]}.`, line.text ?? "", age ? `${age}.` : ""].filter(Boolean).join(" ");
-  const needsYou = line.state === "needs-you";
+  const needsYou = mark === "needs-you";
   const open = () => {
     if (line.target) void getAgentBoardSources().navigate?.(line.target);
   };

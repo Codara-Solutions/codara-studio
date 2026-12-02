@@ -695,7 +695,8 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
   is listed under its project as "External worktree", no tile, with the note
   an agent left on it. Clicking it opens it as one of the project's worktrees.
 - Order under a project: needs you, working, done, idle, no agent; rail order
-  among equals. Merged worktrees always go last, in their fold, folded by
+  among equals. A sleeping agent counts as idle ("Sleeping agents in the
+  rail"). Merged worktrees always go last, in their fold, folded by
   default and faded (52%) when opened.
 - Colour only for state: the dot always, the state word only for needs you
   (danger, semibold) and working (info). Everything else is muted ink. No new
@@ -1431,29 +1432,47 @@ sleeping we should show to the left in the workspaces a little moon ... but
 what if there is two agents and only one of them is sleeping? what do we
 show then?"
 
+**Asleep wins (2026-12-02, later the same day).** The first version kept
+"needs you" on a sleeper whose last report asked something, so the rail read
+"1 needs you" and the agent's line "needs you · 2h 41m" in red while its pane
+said "asleep 5 h". The owner: "when a terminal si sleeping I dont want to see
+needs you...". A sleeping agent cannot answer or act until the user wakes it,
+so red on the rail for it is a call to act on something that is not running;
+the question itself is not lost, the Catch-up panel lists it.
+
 **Rules:**
 
 - The moon is the sleeping pane's own (`MoonIcon`), in idle's dimmed tone
-  (`--muted-2`), where the idle dot would be. Its tooltip and spoken label:
+  (`--muted-2`), where the state mark would be. Its tooltip and spoken label:
   "Asleep to save memory. Open it to wake it." The line says "asleep" and
-  how long, in place of "idle · Stopped to save memory…"; a note the agent
-  left itself still shows.
-- An agent's moon replaces idle's dot only. Needs you, working and a
-  finished turn the user has not opened yet (done) say more and keep their
-  mark; a sleeping agent whose report still asks something needs you, timed
-  from when it asked.
-- A workspace or worktree row shows the moon only while every agent in it
-  sleeps. Otherwise it shows what it showed before for its most urgent agent
-  (needs you, working, done, idle); within one state an awake agent speaks
-  for the row before a sleeping one. A project row folded or open reads its
-  whole family, so a collapsed workspace follows the same rule.
+  how long it has slept, in place of "idle · Stopped to save memory…"; a note
+  the agent left itself still shows.
+- Asleep wins: a sleeping agent's line shows the moon and "asleep" whatever
+  its last report said (a question left open, a finished turn not opened yet,
+  nothing). It never shows needs you's red mark, word or colour, nor done's
+  check. `agentLineMark` and `agentRailState` in `src/shared/agent-status.ts`
+  hold the rule; everything in the rail derives from them.
+- A workspace, worktree or project row never counts a sleeper: no "1 needs
+  you", no "1 done", no red dot because of it. It shows the moon while every
+  agent in it sleeps, otherwise what its most urgent awake agent says (needs
+  you, working, done, idle). In the rail's order a sleeper sits with the idle
+  agents, after the awake ones. A project row folded or open reads its whole
+  family, so a collapsed workspace follows the same rule.
 - On a project row the moon sits in the line under the name, as "asleep",
-  after anything that needs the user or finished. It never counts agents.
-- In the Agents view the moon sits before the time in the status slot of a
-  row that has no status word; a sleeper that needs you keeps "Input".
+  after anything an awake agent or a task needs or finished. It never counts
+  agents.
+- In the Agents view a sleeper is a quiet row with the moon before its time,
+  never "Input", and sits with the finished rows, not under Needs you; the
+  Agents switch's needs-you badge does not count it. Its card keeps the open
+  question as its message.
+- The Catch-up panel does not change: the question stays listed there until
+  the user answers or takes it off. Chimes, notifications and toasts do not
+  change either.
+- Waking it (opening it, Resume, Enter in its pane) brings its real state
+  back: a question still open needs you again, timed from when it asked.
 - One source: the pane's hibernation in the renderer's layout, which the
   board's card already carries (`sleeping`). Source Control's lanes keep
-  their words.
+  their words and their order, by each agent's own state.
 
 ## Closing a working agent (2026-11)
 
@@ -1690,7 +1709,8 @@ was rejected too: the panel follows the workspace in view.
   restart; closing a pane removes its entries.
 - On, a finished agent whose last report leaves a question open counts as
   Needs you in the Agents tab and on the rail, with that question as its line
-  (`openQuestions` in `buildAgentBoard`). The tab's design does not change; off,
+  (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep:
+  asleep wins there ("Sleeping agents in the rail"). The tab's design does not change; off,
   the board is built exactly as before.
 - It is a section of the side panels like Workspaces, Source Control and
   Explorer, with their header, divider and drop indicator: the header folds
