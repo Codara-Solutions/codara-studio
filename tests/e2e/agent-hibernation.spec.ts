@@ -89,6 +89,43 @@ async function expectAsleep(page: Page, logs: string[], first: Launch): Promise<
   await expect.poll(() => isAlive(first.pid), { timeout: 15_000 }).toBe(false);
 }
 
+const OPEN_QUESTION = "Keep the old importer or remove it?";
+
+// With AGENT_RAIL_SHOTS set to a folder, the left panel as it is now, at the
+// default and the narrowest rail width, in a dark and a light theme: the
+// pull request's proof. Run headless like the rest.
+const SHOTS = process.env.AGENT_RAIL_SHOTS;
+const SHOT_THEMES = [
+  ["dark", "codara-classic"],
+  ["light", "codara-daylight"],
+] as const;
+
+async function railShots(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return;
+  const panel = page.locator('[data-responsive-panel="left"]');
+  const handle = page.getByRole("separator", { name: "Resize the workspaces panel" });
+  for (const [label, drag] of [["default", 0], ["narrowest", -400]] as const) {
+    if (drag) {
+      const box = await handle.boundingBox();
+      if (!box) throw new Error("no rail resize handle");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + drag, box.y + box.height / 2, { steps: 4 });
+      await page.mouse.up();
+    }
+    for (const [mode, theme] of SHOT_THEMES) {
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await page.mouse.move(900, 600);
+      await page.waitForTimeout(300);
+      const box = await panel.boundingBox();
+      if (!box) throw new Error("no left panel");
+      // The workspaces list only; the sections under it are empty here.
+      await page.screenshot({ path: join(SHOTS, `${name}-${label}-${mode}.png`), clip: { ...box, height: Math.min(box.height, 200) } });
+    }
+  }
+}
+
 async function expectNoLaunchFor(fixture: Fixture, count: number, ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
   expect((await readLaunches(fixture)).length).toBe(count);
@@ -191,6 +228,89 @@ test("the rail shows a sleeping agent's moon on its line and on its row, and dro
     await expect(agentLine).not.toHaveAttribute("data-mark", "asleep");
     await expect(workspaceA.getByTestId("agent-asleep-moon")).toHaveCount(0);
     await expect(page.locator('[data-rail-children-of="ws-a"]').getByTestId("agent-asleep-moon")).toHaveCount(0);
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+test("a sleeping agent whose report asks something shows the moon, never needs you, until it wakes", async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("plain", { prefs: { catchUpPanel: true } });
+  // Its last report left a question open, as the Catch-up panel keeps it.
+  const now = Date.now();
+  await writeFile(
+    join(fixture.userDataDir, "catch-up.json"),
+    JSON.stringify({
+      version: 1,
+      panes: [
+        {
+          paneId: PANE_ID,
+          workspaceId: "ws-a",
+          tabId: "restored-terminal",
+          title: "terminals",
+          sessionId: SESSION_ID,
+          questions: [{ key: "keep the old importer", text: OPEN_QUESTION, asked: 1, firstAt: now - 60_000, lastAt: now - 60_000, seenAt: null }],
+          finished: [],
+          running: [],
+          answered: false,
+          updatedAt: now - 60_000,
+          gotItAt: null,
+        },
+      ],
+    }),
+    "utf8",
+  );
+  const { app, page, logs } = await launch(fixture);
+  try {
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    const [first] = await waitForLaunches(fixture, 1);
+    const workspaceA = page.locator('[data-workspace-id="ws-a"]');
+    const summary = workspaceA.getByTestId("workspace-agents-summary");
+    const agentsTab = page.getByRole("tab", { name: /^Agents/ });
+    // The question reached Codara: the Catch-up panel lists it.
+    await expect(page.getByTestId("catch-up-panel")).toContainText(OPEN_QUESTION);
+
+    await page.locator('[data-workspace-id="ws-b"]').evaluate((row) => (row as HTMLElement).click());
+    await expectAsleep(page, logs, first);
+
+    // Asleep, the row shows the moon and never needs you, and the Agents
+    // switch's badge does not count it (it did before asleep won).
+    await expect(summary.locator('[data-part="asleep"]')).toHaveText("asleep");
+    await expect(summary.getByTestId("agent-asleep-moon")).toBeVisible();
+    await expect(summary.locator('[data-part="needs-you"]')).toHaveCount(0);
+    await expect(summary).toHaveAttribute("data-needs-you", "false");
+    await expect(summary).not.toContainText("needs you");
+    expect(await summary.evaluate((node) => node.outerHTML.includes("--danger"))).toBe(false);
+    await expect(agentsTab).toHaveAttribute("aria-label", "Agents");
+
+    // Opening the workspace shows its card and wakes nothing; the agent's own
+    // line carries the moon, not the red mark.
+    await workspaceA.evaluate((row) => (row as HTMLElement).click());
+    await expect(sleepingCard(page)).toBeVisible();
+    await workspaceA.getByTestId("workspace-children-toggle").click();
+    const agentLine = page.locator('[data-rail-children-of="ws-a"]').getByTestId("workspace-agent-line");
+    await expect(agentLine).toHaveCount(1);
+    await railShots(page, "asleep-asks");
+    await expect(agentLine).toHaveAttribute("data-mark", "asleep");
+    await expect(agentLine.getByTestId("agent-asleep-moon")).toBeVisible();
+    await expect(agentLine).toContainText(/asleep/);
+    await expect(agentLine).not.toContainText("needs you");
+    await expect(agentLine).not.toContainText(OPEN_QUESTION);
+    expect(await agentLine.evaluate((node) => node.outerHTML.includes("--danger"))).toBe(false);
+    // The question is not lost: the Catch-up panel still lists it.
+    await expect(page.getByTestId("catch-up-panel")).toContainText(OPEN_QUESTION);
+    await expectNoLaunchFor(fixture, 1, TICK_MS * 2);
+
+    // Woken, its real state comes back and the moon goes (the unit tests pin
+    // that a question still open needs the user again).
+    await agentLine.click();
+    const launches = await waitForLaunches(fixture, 2);
+    expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    await expect(agentLine).not.toHaveAttribute("data-mark", "asleep");
+    await expect(workspaceA.getByTestId("agent-asleep-moon")).toHaveCount(0);
+    await expect(page.getByTestId("catch-up-panel")).toContainText(OPEN_QUESTION);
   } finally {
     await app.close();
     await cleanup(fixture);
