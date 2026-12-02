@@ -15,8 +15,16 @@ export const RELAY_MAX_PENDING = 20;
 export const RELAY_MAX_PENDING_PER_CALLER = 5;
 export const RELAY_TTL_MS = 24 * 60 * 60 * 1000;
 export const RELAY_LOG_PREVIEW_CHARS = 200;
-/** Only these CLIs take a pasted prompt the way Studio's own submit path sends it. */
-export const RELAY_RUNTIMES: readonly string[] = ["claude", "codex"];
+/**
+ * The CLIs a relay may be sent to after the user's Send: one bracketed paste
+ * and Enter is a prompt for each of them, and Studio can tell each one sits
+ * at its prompt from more than its screen (hooks or status reports for Claude
+ * Code and Codex, agy's own busy flag and open conversation for Antigravity,
+ * session-relay/antigravity-prompt.ts). Grok and Pi have only their screen.
+ */
+export const RELAY_ASK_RUNTIMES: readonly string[] = ["claude", "codex", "antigravity"];
+/** The CLIs an answer may be typed into without Send (relayAnswerTargetRefusal). */
+export const RELAY_ANSWER_RUNTIMES: readonly string[] = ["claude", "codex"];
 
 /** An answer is typed in without Send, so it is short. */
 export const RELAY_ANSWER_MAX_CHARS = 500;
@@ -188,7 +196,7 @@ export function parseRelayRequest(params: Record<string, unknown>): RelayRequest
   const mode = params.mode === undefined || params.mode === null ? "ask" : params.mode;
   if (mode !== "ask" && mode !== "answer") return 'mode must be "ask" or "answer"';
   const target = typeof params.target === "string" ? params.target.trim() : "";
-  if (!target) return "target is required: a session id from codara_session_list_all";
+  if (!target) return "target is required: a session id from codara_session_list_all, or a codara://tab link";
   if (typeof params.text !== "string") return "text is required";
   if (params.text.length > RELAY_TEXT_MAX_CHARS) return `text is limited to ${RELAY_TEXT_MAX_CHARS} characters`;
   const hidden = (field: string) =>
@@ -289,7 +297,7 @@ const AT_PROMPT = new Set(["idle", "done"]);
  */
 export function relayAnswerTargetRefusal(evidence: RelayAnswerEvidence | null): string | null {
   if (!evidence) return "Codara cannot see that session's state";
-  if (!RELAY_RUNTIMES.includes(evidence.runtime ?? "")) return "only Claude Code and Codex sessions take answers";
+  if (!RELAY_ANSWER_RUNTIMES.includes(evidence.runtime ?? "")) return "only Claude Code and Codex sessions take answers";
   if (!evidence.running) return "its agent is not running";
   const trusted = evidence.programStatus || (evidence.runtime === "claude" && evidence.hooks);
   if (!trusted) return "its CLI does not report its own state, so Codara cannot tell its prompt from a dialog";

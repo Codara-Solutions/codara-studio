@@ -17,7 +17,7 @@ import {
   DEFAULT_RELAY_ANSWER_ASSISTANT,
   RELAY_ANSWER_MAX_CHARS,
   RELAY_ANSWER_WINDOW_MS,
-  RELAY_RUNTIMES,
+  RELAY_ASK_RUNTIMES,
   relayAnswerTargetRefusal,
   relayPreview,
   relaySourceKey,
@@ -28,7 +28,8 @@ import {
 } from "@shared/session-relay";
 import type { IpcHandle } from "../ipc";
 import { agentBoardActivity } from "../agent-board";
-import { agentSessionMessageRefusal } from "../agent-sessions";
+import { classifyPaneProcessTree, listCensusProcesses, listPaneTerminalPids } from "../agent-hibernation-census";
+import { antigravityActivityVerdict, antigravityOpenConversations, antigravitySleepVerdict } from "../antigravity-presence";
 import { codaraHome } from "../codara-home";
 import { getTrustedMainWindow } from "../main-window-trust";
 import { publish, rearm } from "../notify";
@@ -42,7 +43,14 @@ import {
   terminalAgentSessionLive,
   terminalPanePlacement,
 } from "../terminal-agent-notify";
+import {
+  antigravityPromptCheck,
+  antigravityVerdictCheck,
+  type AntigravityPromptCheck,
+  type AntigravityPromptDeps,
+} from "./antigravity-prompt";
 import { answeredTimesInLog, SessionRelays, type RelayLogEntry } from "./store";
+import { relayTargetRefusal } from "./target";
 
 export const RELAY_LOG_FILE = "relay-log.jsonl";
 const LOG_ROTATE_BYTES = 1024 * 1024;
@@ -63,7 +71,9 @@ function resolveTarget(id: string): RelayTarget | string {
   }
   const [live] = buildLiveSessions(activity, workspaces);
   if (!live) return "its workspace was removed";
-  if (!RELAY_RUNTIMES.includes(live.runtime)) return "only Claude Code and Codex sessions take relayed messages";
+  if (!RELAY_ASK_RUNTIMES.includes(live.runtime)) {
+    return "only Claude Code, Codex and Antigravity sessions take relayed messages";
+  }
   return {
     id: live.id,
     title: live.title,
@@ -74,19 +84,52 @@ function resolveTarget(id: string): RelayTarget | string {
   };
 }
 
+// agy's own word is read from its process and files, which takes awaits;
+// busy() runs in the same tick as the paste. So the slow part is read just
+// before create or Send (prepareTarget) and kept a few seconds for that one
+// call, and busy() reads agy's busy flags once more, synchronously, last.
+const ANTIGRAVITY_CHECK_FRESH_MS = 5_000;
+const antigravityChecks = new Map<string, { sessionSince: number; at: number; check: AntigravityPromptCheck }>();
+
+const antigravityReaders: AntigravityPromptDeps = {
+  session: (paneId) => pty.hibernationSessionInfo(paneId),
+  listProcesses: () => listCensusProcesses(),
+  terminalPids: (pane) => listPaneTerminalPids(pane),
+  classify: (processes, rootPid, terminalPids) => classifyPaneProcessTree(processes, rootPid, "antigravity", { terminalPids }),
+  open: (pid) => antigravityOpenConversations(pid),
+  verdict: (agentPid, command, conversationId, otherPids) =>
+    antigravitySleepVerdict(agentPid, command, conversationId, undefined, otherPids),
+};
+
+async function prepareTarget(id: string): Promise<void> {
+  const target = resolveTarget(id);
+  if (typeof target === "string" || target.runtime !== "antigravity") return;
+  const check = await antigravityPromptCheck(target.id, antigravityReaders);
+  for (const [paneId, entry] of antigravityChecks) {
+    if (Date.now() - entry.at > ANTIGRAVITY_CHECK_FRESH_MS) antigravityChecks.delete(paneId);
+  }
+  antigravityChecks.set(target.id, { sessionSince: target.sessionSince, at: Date.now(), check });
+}
+
+function antigravityNow(target: RelayTarget): AntigravityPromptCheck | null {
+  const entry = antigravityChecks.get(target.id);
+  if (!entry || entry.sessionSince !== target.sessionSince || Date.now() - entry.at > ANTIGRAVITY_CHECK_FRESH_MS) return null;
+  if (!entry.check.ok) return entry.check;
+  const { conversationId } = entry.check;
+  return antigravityVerdictCheck(conversationId, antigravityActivityVerdict(conversationId));
+}
+
 function busy(target: RelayTarget): string | null {
   const live = terminalAgentSessionLive(target.id);
-  if (!live) return "its agent has exited";
   const evidence = terminalAgentHibernationEvidence(target.id);
-  const working =
-    live.turnActive || ["launching", "working", "background", "stalled"].includes(live.state);
-  return agentSessionMessageRefusal({
-    status: live.state === "blocked" ? "needs_you" : working ? "working" : "finished",
-    runtime: evidence?.runtime ?? live.runtime,
+  return relayTargetRefusal(target.runtime, {
+    live,
+    runtime: evidence?.runtime ?? null,
     running: pty.hasSession(target.id),
     lastUserInputAt: evidence?.lastUserInputAt ?? 0,
     lastSubmitAt: evidence?.lastSubmitAt ?? 0,
     now: Date.now(),
+    ...(target.runtime === "antigravity" && live ? { antigravity: antigravityNow(target) } : {}),
   });
 }
 
@@ -280,6 +323,7 @@ export async function handleSessionRelay(input: {
   // Warms the cache answerPolicy reads; the window's toggle updates it.
   await loadPreferences();
   if (input.request.mode === "answer") await restoreAnswers();
+  await prepareTarget(input.request.target);
   const created = relays.create(input.request);
   if (!created.ok) return { error: created.error };
   const { relay } = created;
@@ -338,6 +382,8 @@ export function registerSessionRelayIpc(handle: IpcHandle): void {
     }
     if (decision === "send") lastGestureAt.set(event.sender, 0);
     await refreshWorkspaces();
+    const waiting = decision === "send" ? relays.pending().find((relay) => relay.id === relayId) : undefined;
+    if (waiting) await prepareTarget(waiting.target.id);
     return relays.decide(relayId, decision as RelayDecision);
   });
   // Ends expired relays on time, so their rows settle while nobody calls.

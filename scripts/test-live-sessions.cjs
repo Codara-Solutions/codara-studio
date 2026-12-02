@@ -57,7 +57,48 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
 }
 
 (async () => {
-  const { liveSessionState, buildLiveSessions } = await load();
+  const { liveSessionState, buildLiveSessions, resolveSessionTarget } = await load();
+
+  // 4. A target given as a codara://tab link or a tab id names the one agent
+  //    session of that tab, or is refused with what the tab holds.
+  {
+    const tabs = [
+      { paneId: "pane-solo", workspaceId: "ws-notes", tabId: "tab-solo", title: "Draft the notes", runtime: "antigravity" },
+      { paneId: "pane-shell", workspaceId: "ws-notes", tabId: "tab-solo", title: "zsh", runtime: null },
+      { paneId: "pane-empty", workspaceId: "ws-notes", tabId: "tab-empty", title: "build", runtime: null },
+      { paneId: "pane-a", workspaceId: "ws-notes", tabId: "tab-pair", title: "Left", runtime: "claude" },
+      { paneId: "pane-b", workspaceId: "ws-notes", tabId: "tab-pair", title: "Right", runtime: "codex" },
+      { paneId: "pane-far", workspaceId: "ws-garden", tabId: "tab-far", title: "Elsewhere", runtime: "claude" },
+    ];
+    const resolve = (raw) => resolveSessionTarget(raw, tabs);
+    assert.deepEqual(resolve("codara://tab/ws-notes/tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a tab link");
+    assert.deepEqual(resolve("  codara://tab/ws-notes/tab-solo/ "), { kind: "pane", paneId: "pane-solo" }, "with a trailing slash and spaces");
+    assert.deepEqual(resolve("tab-solo"), { kind: "pane", paneId: "pane-solo" }, "a bare tab id");
+    assert.deepEqual(resolve("codara://tab/ws-garden/tab-far"), { kind: "pane", paneId: "pane-far" }, "a tab of another workspace");
+    // A pane id, a session id and an id nobody knows go to the tool as they are.
+    assert.deepEqual(resolve("pane-solo"), { kind: "plain" });
+    assert.deepEqual(resolve("as-0123456789"), { kind: "plain" });
+    assert.deepEqual(resolve("pane-gone"), { kind: "plain" });
+    assert.deepEqual(resolveSessionTarget("tab-solo", []), { kind: "plain" });
+
+    const refused = (raw, why) => {
+      const out = resolve(raw);
+      assert.equal(out.kind, "refused", raw);
+      assert.match(out.error, why, raw);
+      return out.error;
+    };
+    const none = refused("codara://tab/ws-notes/tab-empty", /no agent session runs in that tab, which holds: pane-empty \(no agent, "build"\)/);
+    assert.doesNotMatch(none, /pane-solo/);
+    const several = refused("tab-pair", /that tab holds 2 agent sessions; pass the pane id of the one you mean/);
+    assert.match(several, /pane-a \(Claude Code, "Left"\); pane-b \(Codex, "Right"\)/);
+    // The link names its workspace: the same tab id elsewhere does not match.
+    refused("codara://tab/ws-garden/tab-solo", /no open tab has that link; it may have closed \(codara_session_list_all/);
+    refused("codara://tab/ws-notes/tab-closed", /no open tab has that link/);
+    for (const bad of ["codara://tab/ws-notes", "codara://tab/ws-notes/a/b", "codara://tab/%E0%A4%A/tab-solo", "codara://pane/ws-notes/x", "CODARA:tab-solo"]) {
+      refused(bad, /not a codara:\/\/tab link Codara can read.*codara_session_list_all/);
+    }
+    refused("codara://group/ws-notes/grp-1", /a group link names several tabs/);
+  }
 
   const expected = {
     blocked: "needs_you",

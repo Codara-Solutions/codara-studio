@@ -54,7 +54,7 @@ async function load() {
   const outfile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "codara-session-relay-")), "relay.cjs");
   await esbuild.build({
     stdin: {
-      contents: `export * from "./src/main/session-relay/store.ts"; export * from "./src/shared/session-relay.ts"; export * from "./src/main/session-relay/caller-peer.ts"; export { settleTerminalQuestions } from "./src/main/notify/center-model.ts";`,
+      contents: `export * from "./src/main/session-relay/store.ts"; export * from "./src/shared/session-relay.ts"; export * from "./src/main/session-relay/caller-peer.ts"; export * from "./src/main/session-relay/target.ts"; export * from "./src/main/session-relay/antigravity-prompt.ts"; export { settleTerminalQuestions } from "./src/main/notify/center-model.ts";`,
       resolveDir: ROOT,
       loader: "ts",
     },
@@ -569,6 +569,10 @@ function harness(lib) {
     const cases = [
       [null, /cannot see/],
       [{ runtime: "grok" }, /only Claude Code and Codex/],
+      // Antigravity takes relays after Send, never an answer without it.
+      [{ runtime: "antigravity" }, /only Claude Code and Codex/],
+      [{ runtime: "antigravity", programStatus: true, programState: "idle" }, /only Claude Code and Codex/],
+      [{ runtime: "pi" }, /only Claude Code and Codex/],
       [{ running: false }, /not running/],
       // Screen text alone cannot tell a prompt from a dialog.
       [{ hooks: false }, /cannot tell its prompt from a dialog/],
@@ -876,6 +880,147 @@ function harness(lib) {
     const relayMain = fs.readFileSync(path.join(ROOT, "src", "main", "session-relay", "index.ts"), "utf8");
     const save = relayMain.slice(relayMain.indexOf("function saveAnswerTimes"));
     assert.match(save.slice(0, save.indexOf("\n}\n")), /fsyncSync\(fd\)[\s\S]*renameSync[\s\S]*fsyncSync\(dir\)/, "the answer count is on disk before the paste");
+  }
+
+  // 13. Antigravity takes a relay after Send, only at its prompt by agy's own
+  //     word; Claude Code and Codex are judged exactly as before.
+  {
+    const quiet = { lastUserInputAt: 900, lastSubmitAt: 900, now: 100_000 };
+    const agyIdle = {
+      live: { runtime: "antigravity", state: "idle", turnActive: false },
+      runtime: "antigravity",
+      running: true,
+      ...quiet,
+      antigravity: { ok: true, conversationId: "c-heron" },
+    };
+    const refusal = lib.relayTargetRefusal;
+    assert.equal(refusal("antigravity", agyIdle), null, "idle at its prompt, by its chip and by agy's own flags");
+    assert.equal(refusal("antigravity", { ...agyIdle, live: { ...agyIdle.live, state: "done" } }), null);
+    const agyCases = [
+      [{ live: null }, /its agent has exited/],
+      [{ live: { ...agyIdle.live, state: "working" } }, /it is working/],
+      [{ live: { ...agyIdle.live, turnActive: true } }, /it is working/],
+      [{ live: { ...agyIdle.live, state: "blocked" } }, /waiting for the user/],
+      [{ running: false }, /asleep/],
+      [{ runtime: null, live: { ...agyIdle.live, runtime: null } }, /exited/],
+      // Text the user left in agy's input would go out with the relay.
+      [{ lastUserInputAt: 2_000, lastSubmitAt: 900 }, /typing in its tab/],
+      [{ lastUserInputAt: 2_000, lastSubmitAt: 900, now: 900_000 }, /typing in its tab/],
+      // The chip must say prompt, not merely "not working".
+      [{ live: { ...agyIdle.live, state: "error" } }, /not idle at its prompt/],
+      // The screen alone never lets Enter in.
+      [{ antigravity: null }, /has not read Antigravity's own state/],
+      [{ antigravity: undefined }, /has not read Antigravity's own state/],
+      [{ antigravity: { ok: false, why: "it is working (agy marks it working)" } }, /agy marks it working/],
+    ];
+    for (const [change, why] of agyCases) {
+      assert.match(refusal("antigravity", { ...agyIdle, ...change }) ?? "", why, JSON.stringify(change));
+    }
+    // Claude Code and Codex: the rule session.message applies, with no agy evidence asked for.
+    const states = ["launching", "working", "background", "stalled", "blocked", "idle", "done", "error"];
+    for (const runtime of ["claude", "codex"]) {
+      for (const state of states) {
+        for (const [input, running, live] of [[900, true, true], [2_000, true, true], [900, false, true], [900, true, false]]) {
+          const evidence = {
+            live: live ? { runtime, state, turnActive: false } : null,
+            runtime,
+            running,
+            lastUserInputAt: input,
+            lastSubmitAt: 900,
+            now: 100_000,
+          };
+          const working = ["launching", "working", "background", "stalled"].includes(state);
+          const before = !live
+            ? "its agent has exited"
+            : state === "blocked"
+              ? "it is waiting for the user, who answers in its tab"
+              : working
+                ? "it is working; wait for it to finish, then send this"
+                : !running
+                  ? "it is asleep to save memory; the user must open its tab first"
+                  : input > 900 && runtime !== "claude"
+                    ? "the user is typing in its tab; retry shortly"
+                    : null;
+          assert.equal(refusal(runtime, evidence), before, `${runtime} ${state} ${input} ${running} ${live}`);
+        }
+      }
+    }
+
+    // agy's own word, read from the pane's process tree, its open
+    // conversation and its conversation list.
+    const census = { ok: true, agentPid: 41, members: 1, memoryBytes: null, pids: [40, 41] };
+    const deps = (over = {}) => ({
+      session: () => ({ pid: 40, ttyPath: "/dev/pts/9", remote: false }),
+      listProcesses: async () => [
+        { pid: 40, parentPid: 1, startMs: 1, command: "bash" },
+        { pid: 41, parentPid: 40, startMs: 2, command: "agy" },
+      ],
+      terminalPids: async () => [40, 41],
+      classify: () => census,
+      open: async () => ["c-heron"],
+      verdict: async (pid, command, id) => (pid === 41 && command === "agy" && id === "c-heron" ? { ok: true } : { ok: false, reason: "conversation-unknown", detail: "wrong call" }),
+      ...over,
+    });
+    const check = (over) => lib.antigravityPromptCheck("pane-agy", deps(over));
+    assert.deepEqual(await check(), { ok: true, conversationId: "c-heron" });
+    const checks = [
+      [{ session: () => null }, /asleep/],
+      [{ session: () => ({ pid: 40, ttyPath: null, remote: true }) }, /another machine/],
+      [{ listProcesses: async () => null }, /could not be listed/],
+      [{ terminalPids: async () => { throw new Error("ps failed"); } }, /could not be listed/],
+      [{ classify: () => ({ ok: false, reason: "no-agent-process" }) }, /no agy process runs in that tab/],
+      [{ classify: () => ({ ok: false, reason: "other-processes", detail: "second agy 77 agy" }) }, /cannot confirm.*second agy/],
+      // Windows, or a /proc that cannot be read: no proof, no paste.
+      [{ open: async () => null }, /cannot be read on this system/],
+      [{ open: async () => [] }, /holds 0 conversations/],
+      [{ open: async () => ["c-heron", "c-wren"] }, /holds 2 conversations/],
+      [{ verdict: async () => ({ ok: false, reason: "agent-busy", detail: "agy marks it working" }) }, /^it is working \(agy marks it working\)$/],
+      [{ verdict: async () => ({ ok: false, reason: "agent-busy", detail: "a subagent is working" }) }, /a subagent is working/],
+      [{ verdict: async () => ({ ok: false, reason: "conversation-unknown", detail: "not in agy's conversation list" }) }, /cannot confirm.*not in agy's conversation list/],
+      [{ verdict: async () => { throw new Error("database locked"); } }, /could not be read/],
+    ];
+    for (const [over, why] of checks) {
+      const result = await check(over);
+      assert.equal(result.ok, false);
+      assert.match(result.why, why);
+    }
+    assert.deepEqual(lib.antigravityVerdictCheck("c-heron", { ok: true }), { ok: true, conversationId: "c-heron" });
+
+    // Through the store: accepted at its prompt, typed in once after Send
+    // with the approval prefix; refused while it works; held while it is busy
+    // at Send; undeliverable once its agent is gone.
+    const h = harness(lib);
+    const pane = { ...agyIdle };
+    h.relays = new lib.SessionRelays({
+      ...h.relays.deps,
+      resolveTarget: (id) => (h.alive.has(id) ? { ...TARGET, id, title: "Antigravity", runtime: "antigravity" } : "no live session has that id"),
+      busy: (target) => refusal(target.runtime, pane),
+    });
+    const created = h.ask({ text: "hello" });
+    assert.equal(created.ok, true, created.error);
+    assert.deepEqual(h.delivered, [], "nothing before Send");
+    assert.deepEqual(h.relays.decide(created.relay.id, "send"), { ok: true, outcome: "sent" });
+    assert.deepEqual(h.delivered, [{ id: "pane-1", prompt: "[Relayed from Grok Bot, approved by you] hello" }]);
+    assert.equal(h.relays.decide(created.relay.id, "send").ok, false, "a second Send types nothing");
+    assert.equal(h.delivered.length, 1);
+    pane.antigravity = { ok: false, why: "it is working (agy marks it working)" };
+    const working = h.ask({ text: "again" });
+    assert.equal(working.ok, false);
+    assert.match(working.error, /cannot take a message now: it is working \(agy marks it working\)/);
+    pane.antigravity = agyIdle.antigravity;
+    const held = h.ask({ text: "later" });
+    pane.live = { ...agyIdle.live, state: "blocked" };
+    const atSend = h.relays.decide(held.relay.id, "send");
+    assert.equal(atSend.stillPending, true);
+    assert.match(atSend.error, /waiting for the user/);
+    pane.live = agyIdle.live;
+    h.alive.delete("pane-1");
+    assert.match(h.relays.decide(held.relay.id, "send").error, /no live session/);
+    assert.equal(h.delivered.length, 1, "only the one Send typed anything");
+
+    // Other runtimes Studio knows have only their screen: not in the list.
+    assert.deepEqual([...lib.RELAY_ASK_RUNTIMES], ["claude", "codex", "antigravity"]);
+    assert.deepEqual([...lib.RELAY_ANSWER_RUNTIMES], ["claude", "codex"]);
   }
 
   console.log("session-relay: ok");

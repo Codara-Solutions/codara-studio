@@ -58,7 +58,7 @@ import {
   type AgentSessionView,
 } from "./agent-sessions";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
-import { buildLiveSessions } from "@shared/live-sessions";
+import { buildLiveSessions, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
@@ -2329,15 +2329,63 @@ function visibleSession(
   return sessions.visibleTo(caller).find((record) => record.id === sessionId) ?? null;
 }
 
+// Every pane of an open tab with the agent running in it now, for a target
+// given as a codara://tab link or a tab id. The notifier knows the agent
+// panes even when the renderer's copy lags; the copy adds the tab's shells.
+async function sessionTabPanes(): Promise<SessionTabPane[]> {
+  const panes = new Map<string, SessionTabPane>();
+  for (const entry of await listStudioTerminals().catch(() => [] as StudioTerminalListing[])) {
+    panes.set(entry.paneId, { paneId: entry.paneId, workspaceId: entry.workspaceId, tabId: entry.tabId, title: entry.title ?? "", runtime: null });
+  }
+  for (const entry of agentBoardActivity()) {
+    panes.set(entry.paneId, { paneId: entry.paneId, workspaceId: entry.workspaceId, tabId: entry.tabId, title: entry.tabTitle, runtime: entry.runtime });
+  }
+  return [...panes.values()];
+}
+
+/**
+ * The session a session tool's id names: its own session id, or the pane a
+ * session runs in, by pane id, codara://tab link or tab id. `paneId` alone
+ * when the pane holds no session started from the caller's workspace.
+ */
+async function sessionForTarget(
+  sessions: AgentSessions,
+  caller: AgentSessionCaller,
+  raw: string,
+): Promise<{ record: AgentSessionRecord } | { paneId: string } | { error: string }> {
+  if (raw.startsWith("as-")) {
+    const record = visibleSession(sessions, caller, raw);
+    return record ? { record } : { error: `no session ${raw.slice(0, 80)} was started from your workspace` };
+  }
+  const named = resolveSessionTarget(raw, await sessionTabPanes());
+  if (named.kind === "refused") return { error: named.error };
+  const paneId = named.kind === "pane" ? named.paneId : raw;
+  const record = sessions.visibleTo(caller).find((entry) => entry.paneId === paneId && entry.closedAt === null);
+  return record ? { record } : { paneId };
+}
+
 async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
   const sessions = agentSessions();
   await sessions.load();
   const caller = await agentSessionCaller(params);
   const sessionId = stringParam(params, "id");
   if (sessionId) {
-    const record = visibleSession(sessions, caller, sessionId);
-    if (!record) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
-    return successResponse(id, sessions.view(record));
+    const found = await sessionForTarget(sessions, caller, sessionId);
+    if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
+    if ("record" in found) return successResponse(id, sessions.view(found.record));
+    // Cora chats are not given codara_session_list_all.
+    if (caller.run) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
+    // A session someone else started: what codara_session_list_all shows of it.
+    const state = await loadState();
+    const refusal = await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
+    if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "read sessions"));
+    const live = buildLiveSessions(agentBoardActivity(), state.workspaces).find((entry) => entry.id === found.paneId);
+    if (live) return successResponse(id, { ...live, startedHere: false });
+    return errorResponse(
+      id,
+      ERR_INVALID_PARAMS,
+      `no live session has the id ${sessionId.slice(0, 80)}; it may have ended (codara_session_list_all lists the live ones)`,
+    );
   }
   const records = sessions.visibleTo(caller).slice(0, AGENT_SESSION_LIST_LIMIT);
   return successResponse(id, { sessions: records.map((record) => sessions.view(record, { cut: true })) });
@@ -2391,8 +2439,14 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   const sessions = agentSessions();
   await sessions.load();
   const caller = await agentSessionCaller(params);
-  const record = visibleSession(sessions, caller, sessionId);
-  if (!record) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
+  const found = await sessionForTarget(sessions, caller, sessionId);
+  if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
+  if (!("record" in found)) {
+    return pty.exists(found.paneId)
+      ? errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it; codara_session_relay asks the user to send it one")
+      : errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
+  }
+  const { record } = found;
   const { paneId } = record;
   await adoptRestoredAgentTerminal(paneId, params);
   if (!agentTerminals.isActiveOwnedBy(paneId, stringParam(params, "runId"), await callerForOwnedTerminal(paneId, params))) {
@@ -2456,6 +2510,9 @@ async function handleSessionRelayRpc(
   }
   const request = parseRelayRequest(params);
   if (typeof request !== "string") {
+    const named = resolveSessionTarget(request.target, await sessionTabPanes());
+    if (named.kind === "refused") return errorResponse(id, ERR_INVALID_PARAMS, named.error);
+    if (named.kind === "pane") request.target = named.paneId;
     if (request.target.startsWith("as-")) {
       const sessions = agentSessions();
       await sessions.load();
