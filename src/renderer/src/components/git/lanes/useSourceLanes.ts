@@ -156,6 +156,9 @@ export function useSourceLanes(
   return useMemo(() => {
     if (!project || !workspace) return buildSourceLanes([]);
     const family = buildRailFamily({
+      // Lanes show each agent's own state, a sleeper's too (DESIGN.md,
+      // "Sleeping agents in the rail").
+      order: "own-state",
       projectLines: lineLists[0] ?? [],
       children: worktrees.map((item, index) => {
         const creator = item.copyBranch?.createdBy;

@@ -24,6 +24,7 @@ async function load() {
       contents: `
         export * from "./main/git-lanes";
         export * from "./shared/source-lanes";
+        export { buildRailFamily } from "./shared/rail-tree";
       `,
       resolveDir: path.join(ROOT, "src"),
       loader: "ts",
@@ -102,6 +103,38 @@ function git(cwd, ...args) {
   assert.equal(built.own.id, "own");
   assert.deepEqual(built.merged.map((item) => item.id), ["gone"]);
   assert.equal(api.buildSourceLanes([]).own, null);
+
+  // A sleeping agent in a lane, through the pipeline useSourceLanes runs
+  // (buildRailFamily with order "own-state", then buildSourceLanes): the rail
+  // shows it asleep, the lane keeps its own state and its place.
+  {
+    const sleeper = { ...agent("needs-you", 1), key: "pane:sleeper", asleep: true, fromOpenQuestion: true };
+    const worker = { ...agent("working", 2), key: "pane:worker" };
+    const idler = { ...agent("idle", 3), key: "pane:idler" };
+    const family = (order) => api.buildRailFamily({
+      order,
+      projectLines: [],
+      children: [
+        { workspaceId: "wt-a", lines: [worker, sleeper], merged: false },
+        { workspaceId: "wt-b", lines: [idler], merged: false },
+        { workspaceId: "wt-c", lines: [{ ...sleeper, key: "pane:sleeper-c" }], merged: false },
+      ],
+    });
+    const lanes = (order, fields = {}) => {
+      const tree = family(order);
+      return api.buildSourceLanes(tree.active.map((child) => lane({ id: child.workspaceId, branch: child.workspaceId, agents: child.agents, ...fields[child.workspaceId] })));
+    };
+    const own = lanes("own-state");
+    assert.equal(own.others.find((item) => item.id === "wt-a").agents[0].key, "pane:sleeper", "the lane leads with the agent that asks, asleep or not");
+    assert.deepEqual(own.others.map((item) => [item.id, item.urgency]), [["wt-a", 0], ["wt-c", 0], ["wt-b", 5]]);
+    assert.deepEqual(own.others.find((item) => item.id === "wt-c").steps, ["open-agent", "open"]);
+    const held = lanes("own-state", { "wt-c": { pullRequest: pr("passing") } });
+    assert.deepEqual(held.others.find((item) => item.id === "wt-c").steps, ["open-agent", "open"], "a sleeper's open question still holds Merge back");
+    // The rail's order puts the sleeper with the idle ones, which the lanes must not.
+    const rail = family(undefined);
+    assert.deepEqual(rail.active.map((child) => child.workspaceId), ["wt-a", "wt-b", "wt-c"]);
+    assert.equal(rail.active[0].agents[0].key, "pane:worker");
+  }
 
   // Real checkouts
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "codara-source-lanes-")));

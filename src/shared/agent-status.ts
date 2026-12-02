@@ -192,14 +192,17 @@ export function compareAgentLines(a: AgentLine, b: AgentLine): number {
   );
 }
 
-// The order buildAgentLines hands out, which Source Control's lanes show as
-// is: by the agent's own state, so a sleeper keeps its place there.
-function compareByOwnState(a: AgentLine, b: AgentLine): number {
+/**
+ * The order by each agent's own state, a sleeper included: what
+ * buildAgentLines hands out and what Source Control's lanes show
+ * (buildRailFamily with `order: "own-state"`), where a sleeper keeps its
+ * words and its place.
+ */
+export function compareAgentLinesByOwnState(a: AgentLine, b: AgentLine): number {
   return (
     STATE_ORDER[a.state] - STATE_ORDER[b.state] ||
     Number(a.asleep === true) - Number(b.asleep === true) ||
-    b.since - a.since ||
-    (a.key < b.key ? -1 : 1)
+    b.since - a.since
   );
 }
 
@@ -262,7 +265,14 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
       key: card.key,
       workspaceId: card.workspaceId,
       name: cardName(card, shared),
-      state: agentLineState(card, paneId ? input.unseenPanes?.[paneId] : null),
+      // A sleeper's card sits with the finished ones (the Agents view's own
+      // rule), but its line keeps what it really is, a question left open
+      // included: the rail reads it through agentRailState, and Source
+      // Control's lanes and Catch-up read it as is.
+      state:
+        card.sleeping && card.fromOpenQuestion
+          ? "needs-you"
+          : agentLineState(card, paneId ? input.unseenPanes?.[paneId] : null),
       text: note ?? card.message,
       fromNote: note !== null,
       task: card.title,
@@ -292,7 +302,7 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
     });
   }
   for (const lines of Object.values(out)) {
-    lines.sort(compareByOwnState);
+    lines.sort((a, b) => compareAgentLinesByOwnState(a, b) || (a.key < b.key ? -1 : 1));
   }
   return out;
 }

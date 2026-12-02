@@ -351,9 +351,10 @@ function sleepingAgents(mod) {
     openQuestions: { s1: QUESTION },
   });
   assert.equal(asked[0].asleep, true);
-  assert.equal(asked[0].state, "idle", "the board files it with the finished agents, not under needs you");
+  assert.equal(asked[0].state, "needs-you", "the line keeps its real state for Source Control and Catch-up");
+  assert.equal(asked[0].fromOpenQuestion, true, "so Catch-up's live lines skip it, as before");
   assert.equal(mark(asked[0]), "asleep", "the moon, not the red mark");
-  assert.equal(mod.agentRailState(asked[0]), "idle");
+  assert.equal(mod.agentRailState(asked[0]), "idle", "the rail counts it as idle");
   assert.equal(asked[0].since, NOW - 30 * MIN, "its time is how long it has slept, not how long the ask waits");
   assert.equal(asked[0].text, QUESTION, "the line still carries the question for the views that show it");
   assert.equal(rowMark(asked), "asleep", "a row whose one agent sleeps with a question shows the moon");
@@ -378,6 +379,11 @@ function sleepingAgents(mod) {
     ["pane:i1", "idle"],
     ["pane:s1", "asleep"],
   ], "in the rail's order the awake agent leads");
+  assert.deepEqual(
+    [...askedAndIdle].sort(mod.compareAgentLinesByOwnState).map((line) => [line.key, line.state]),
+    [["pane:s1", "needs-you"], ["pane:i1", "idle"]],
+    "in Source Control's order the sleeper that asks still leads, as before",
+  );
   assert.equal(rowMark(askedAndIdle), "idle", "no needs you and no moon on a row with an awake agent");
   assert.equal(summarize(askedAndIdle, null, rail), null);
 
@@ -404,7 +410,7 @@ function sleepingAgents(mod) {
   assert.deepEqual(unseen.map((line) => [line.key, line.state, mark(line)]), [
     ["pane:s1", "done", "asleep"],
     ["pane:i1", "idle", "idle"],
-  ], "buildAgentLines keeps the agents' own order, which Source Control's lanes show");
+  ], "buildAgentLines keeps the agents' own order (compareAgentLinesByOwnState)");
   assert.deepEqual([...unseen].sort(mod.compareAgentLines).map((line) => line.key), ["pane:i1", "pane:s1"]);
   assert.equal(rowMark(unseen), "idle");
   assert.equal(summarize(unseen, null, rail), null, "no 1 done for a sleeper");
