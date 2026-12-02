@@ -106,11 +106,11 @@ export type AgentLineMark = AgentLineState | "asleep";
 
 /**
  * One agent's own mark. Sleeping is a state of one agent: its moon takes the
- * place of the idle dot and of done's check (a sleeping agent finished its
- * turn before Codara stopped it), but never of needs you or working.
+ * place of the idle dot only. Needs you, working and a finished turn the user
+ * has not opened yet ("done") all say more than asleep does.
  */
 export function agentLineMark(line: Pick<AgentLine, "state" | "asleep">): AgentLineMark {
-  return line.asleep && (line.state === "idle" || line.state === "done") ? "asleep" : line.state;
+  return line.asleep && line.state === "idle" ? "asleep" : line.state;
 }
 
 /**

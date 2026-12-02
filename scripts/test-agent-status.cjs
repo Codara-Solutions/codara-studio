@@ -355,17 +355,27 @@ function sleepingAgents(mod) {
   assert.equal(rowMark(askedOfTwo), "needs-you");
   assert.equal(askedOfTwo[0].key, "pane:s1");
 
-  // A sleeper whose finished turn is unseen: its own line has the moon (its
-  // turn is over); next to an awake idle agent the row keeps "done".
+  // The ask waits since it was asked, not since Codara stopped the agent.
+  const askedSince = run({
+    layoutPanes: [asleep("s1", 30)],
+    activity: [activity("s1", "idle", { stateSince: NOW - 90 * MIN })],
+    openQuestions: { s1: "Keep the old importer?" },
+  });
+  assert.equal(askedSince[0].since, NOW - 90 * MIN);
+
+  // A sleeper whose finished turn is unseen keeps done's check: the moon
+  // replaces only the idle dot, and a row whose agents all sleep says done.
   const unseen = run({ layoutPanes: [asleep("s1", 30)], activity: [activity("i1", "idle")], unseen: { s1: "complete" } });
   assert.deepEqual(unseen.map((line) => [line.key, line.state, mark(line)]), [
-    ["pane:s1", "done", "asleep"],
+    ["pane:s1", "done", "done"],
     ["pane:i1", "idle", "idle"],
   ]);
   assert.equal(rowMark(unseen), "done");
   assert.equal(summarize(unseen, null, rail).line, "1 done");
-  assert.equal(rowMark(run({ layoutPanes: [asleep("s1", 30)], unseen: { s1: "complete" } })), "asleep");
-  assert.equal(summarize(run({ layoutPanes: [asleep("s1", 30)], unseen: { s1: "complete" } }), null, rail).line, "1 done · asleep");
+  const unseenAlone = run({ layoutPanes: [asleep("s1", 30), asleep("s2", 5)], unseen: { s1: "complete" } });
+  assert.equal(rowMark(unseenAlone), "done", "one unseen finish among sleepers: no moon on the row");
+  assert.equal(summarize(unseenAlone, null, rail).line, "1 done");
+  assert.equal(mark(unseenAlone[1]), "asleep", "the other sleeper keeps its moon on its own line");
 
   // A blocked alert never opened, on a pane that then slept: still needs you.
   const blocked = run({ layoutPanes: [asleep("s1", 30)], unseen: { s1: "blocked" } });

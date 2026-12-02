@@ -79,7 +79,7 @@ export function agentMarkWord(mark: AgentLineMark): string {
  * board's "stopped to save memory" (the moon and the tooltip say that).
  */
 export function agentLineShownText(line: AgentLine): string | null {
-  return line.asleep && !line.fromNote && line.state !== "needs-you" ? null : line.text;
+  return agentLineMark(line) === "asleep" && !line.fromNote ? null : line.text;
 }
 
 export function StateMark({ state }: { state: AgentLineMark }) {

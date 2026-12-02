@@ -584,6 +584,7 @@ async function testRendererHelpers(board) {
     activity: [activity({ paneId: "s1", workspaceId: "ws-b", tabId: "t7", runtime: "codex", state: "idle" })],
     runs: [],
     openQuestions: { s1: "Keep the old importer?" },
+    unseenPanes: { s1: "complete" },
   });
   const askedCard = askedBoard.needsYou.find((card) => card.key === "pane:s1");
   check(
@@ -591,6 +592,9 @@ async function testRendererHelpers(board) {
     askedCard?.sleeping === true &&
       askedCard.message === "Keep the old importer?" &&
       askedCard.fromOpenQuestion === true &&
+      // Waiting since it asked (main's record), not since it fell asleep.
+      askedCard.since === NOW - 10 * MIN &&
+      askedCard.unseen === false &&
       askedCard.target.type === "terminal" &&
       askedCard.target.resume === true &&
       askedBoard.done.length === 0,

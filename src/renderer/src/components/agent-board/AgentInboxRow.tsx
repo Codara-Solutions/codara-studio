@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent } from "react";
 import { agentInboxSubagentChip, type AgentInboxRow as Row } from "@shared/agent-inbox";
-import { AGENT_ASLEEP_LABEL } from "@shared/agent-status";
+import { AGENT_ASLEEP_LABEL, AGENT_LINE_STATE_TONES } from "@shared/agent-status";
 import { CodaraMark, RuntimeMark } from "../BrandMarks";
 import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { WorkspaceIconGlyph } from "../workspace-icons";
@@ -65,7 +65,9 @@ function StatusSlot({ row, shelf, merging }: { row: Row; shelf: AgentInboxShelf;
     if (row.card.sleeping) {
       return (
         <span className="agent-inbox-row__age is-asleep" data-testid="agent-asleep-moon" title={AGENT_ASLEEP_LABEL}>
-          <MoonIcon size={10} />
+          <span style={{ display: "inline-flex", color: AGENT_LINE_STATE_TONES.idle }}>
+            <MoonIcon size={10} />
+          </span>
           {row.time}
         </span>
       );

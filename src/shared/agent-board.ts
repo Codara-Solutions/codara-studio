@@ -659,8 +659,11 @@ function sleepingCard(pane: MergedPane, workspace: AgentBoardWorkspace, input: A
     message: agentBoardLine(asked) ?? SLEEPING_MESSAGE,
     tool: null,
     detail: null,
-    since: pane.sleepingSince ?? 0,
-    unseen: input.unseenPanes?.[pane.paneId] === "complete",
+    // A question waits since it was asked: Codara stopping the agent later is
+    // nothing the agent did, so it must not count as new work (a settled row
+    // would come back) nor restart the wait. Unknown without main's record.
+    since: asked ? (pane.activity?.stateSince ?? 0) : (pane.sleepingSince ?? 0),
+    unseen: !asked && input.unseenPanes?.[pane.paneId] === "complete",
     sleeping: true,
     // Opening a sleeping card is the user asking for the agent back.
     target: { type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId, resume: true },

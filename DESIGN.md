@@ -1438,9 +1438,10 @@ show then?"
   "Asleep to save memory. Open it to wake it." The line says "asleep" and
   how long, in place of "idle · Stopped to save memory…"; a note the agent
   left itself still shows.
-- An agent's moon replaces idle's dot and done's check (it finished its turn
-  before Codara stopped it), never needs you or working. A sleeping agent
-  whose report still asks something needs you.
+- An agent's moon replaces idle's dot only. Needs you, working and a
+  finished turn the user has not opened yet (done) say more and keep their
+  mark; a sleeping agent whose report still asks something needs you, timed
+  from when it asked.
 - A workspace or worktree row shows the moon only while every agent in it
   sleeps. Otherwise it shows what it showed before for its most urgent agent
   (needs you, working, done, idle); within one state an awake agent speaks
