@@ -107,6 +107,39 @@ export interface CatchUpPane {
    * keeps them, codara_catch_up_read leaves them out.
    */
   sessionSince?: number;
+  /** The user's own questions to this session and their answers, oldest first (src/shared/catch-up-asked.ts). */
+  asked?: CatchUpAsked[];
+}
+
+/**
+ * A question the user typed to the session, and what became of it. Kept for
+ * the panel alone: no agent reads it, and nothing is sent for it.
+ */
+export interface CatchUpAsked {
+  key: string;
+  /** The prompt as typed (several when more came before the answer), Markdown. */
+  text: string;
+  /** Its first question, one plain line: the row's headline. */
+  headline: string;
+  at: number;
+  /** When the newest prompt joined it. */
+  lastAt: number;
+  /** How many prompts it holds. */
+  prompts: number;
+  /** The agent session it was typed to, when its hooks say. */
+  sessionId?: string;
+  /**
+   * waiting: the turn runs. answered: its final message came. stopped: Esc
+   * or Ctrl+C before it answered. ended: the session ended first. silent:
+   * the turn ended with no message.
+   */
+  state: "waiting" | "answered" | "stopped" | "ended" | "silent";
+  /** The final message without what it asks back, Markdown. */
+  answer?: string;
+  /** The answer's first sentence, one plain line. */
+  answerLine?: string;
+  /** When it was answered or closed. */
+  doneAt?: number;
 }
 
 /** What the panel had on screen when Got it was pressed, per pane. */
@@ -114,6 +147,8 @@ export interface CatchUpSeen {
   paneId: string;
   questions: string[];
   finished: string[];
+  /** The user's own questions that had an answer or were closed (src/shared/catch-up-asked.ts). */
+  asked?: string[];
 }
 
 const ITEM_MAX_CHARS = 280;
@@ -524,6 +559,75 @@ export function parseCatchUpReport(message: string): CatchUpReport {
   };
 }
 
+/** A message's first sentence as one plain line: the headline a row shows. */
+export function catchUpHeadline(message: string): string {
+  return firstSentence(message);
+}
+
+/**
+ * The agent's final message as the answer to the user's question, without
+ * what it asks back, which Needs you lists already: its Need from you block,
+ * its Still waiting lines and its closing question. Read with the parser's
+ * own rules, so what it drops is what became an ask. "" when the message
+ * asked and said nothing else.
+ */
+export function catchUpAnswerMarkdown(message: string): string {
+  const report = parseCatchUpReport(message);
+  const askKeys = new Set(report.asks.map(questionKey));
+  const out: string[] = [];
+  let skipping = false;
+  let filled = false;
+  let blank = false;
+  let fenced = false;
+  for (const line of message.split(/\r?\n/)) {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    if (fenced || /^\s*```/.test(line)) {
+      if (!skipping) out.push(line);
+      continue;
+    }
+    if (STILL_WAITING_RE.test(line)) continue;
+    const head = heading(line);
+    if (head && !(head.label && skipping)) {
+      // A plain "Questions:" line is an ask only in a message with no strong heading.
+      skipping = head.block === "needs" && (head.strong || !report.structured);
+      filled = Boolean(head.rest.trim());
+      blank = false;
+      if (!skipping) out.push(line);
+      continue;
+    }
+    if (skipping) {
+      if (!line.trim()) {
+        blank = true;
+        continue;
+      }
+      const indent = line.length - line.trimStart().length;
+      // As the parser ends a block: after a blank line, an unindented sentence.
+      if (!(blank && filled && !ITEM_RE.test(line) && indent === 0)) {
+        filled = true;
+        blank = false;
+        continue;
+      }
+      skipping = false;
+    }
+    blank = false;
+    out.push(line);
+  }
+  // The closing question, when it became an ask: its sentence goes, the rest of its line stays.
+  let last = out.length - 1;
+  while (last >= 0 && !out[last].trim()) last -= 1;
+  const closing = last >= 0 ? lastQuestion(out[last]) : null;
+  if (closing && askKeys.has(questionKey(closing))) {
+    const line = out[last];
+    let kept = "";
+    for (const match of line.matchAll(/[.!?](?=\s)/g)) {
+      const end = (match.index ?? 0) + 1;
+      if (questionKey(cleanText(line.slice(end))) === questionKey(closing)) kept = line.slice(0, end);
+    }
+    out[last] = kept;
+  }
+  return out.join("\n").trim();
+}
+
 /** The words of a question, for matching it across reports. */
 export function questionKey(text: string): string {
   return text
@@ -566,6 +670,7 @@ export function catchUpPlainPane(pane: CatchUpPane): CatchUpPane {
     ...pane,
     questions: pane.questions.map(({ body: _body, ...question }) => question),
     finished: pane.finished.map(({ items: _items, proof: _proof, body: _body, ...item }) => item),
+    ...(pane.asked ? { asked: pane.asked.map(({ answer: _answer, ...entry }) => ({ ...entry, text: entry.headline })) } : {}),
   };
 }
 
@@ -662,11 +767,24 @@ export function applyCatchUpEnded(pane: CatchUpPane): CatchUpPane {
  * shown stay as seen. Anything that arrived after the screen was drawn is
  * left as it was.
  */
+/** Whether a Got it marks one of the agent's notes: an ask not seen yet, or a report it takes. */
+export function catchUpGotItTakesNotes(pane: CatchUpPane, seen: CatchUpSeen): boolean {
+  const questions = new Set(seen.questions);
+  const finished = new Set(seen.finished);
+  return pane.questions.some((question) => question.seenAt === null && questions.has(question.key)) || pane.finished.some((item) => finished.has(item.key));
+}
+
 export function applyCatchUpGotIt(pane: CatchUpPane, seen: CatchUpSeen, at: number): CatchUpPane {
   const questions = new Set(seen.questions);
   const finished = new Set(seen.finished);
+  const asked = new Set(seen.asked ?? []);
+  // A question still waiting for its answer stays.
+  const keptAsked = pane.asked ? { asked: pane.asked.filter((entry) => entry.state === "waiting" || !asked.has(entry.key)) } : {};
+  // Only the user's own questions: the agent's notes, and its record, are untouched.
+  if (seen.questions.length === 0 && seen.finished.length === 0) return { ...pane, ...keptAsked };
   return {
     ...pane,
+    ...keptAsked,
     questions: pane.questions.map((question) =>
       questions.has(question.key) && question.seenAt === null ? { ...question, seenAt: at } : question,
     ),
@@ -696,8 +814,17 @@ export function applyCatchUpNoteGotIt(pane: CatchUpPane, keys: readonly string[]
     return { ...question, gotItAt: at, seenAt: question.seenAt ?? at };
   });
   const gone = pane.finished.filter((item) => wanted.has(item.key));
-  if (!asks && gone.length === 0) return pane;
-  return { ...pane, questions, finished: pane.finished.filter((item) => !wanted.has(item.key)), acks: withAcks(pane, gone, at) };
+  // The user's own question goes, answered or not, and no agent hears of it.
+  const asked = pane.asked?.filter((entry) => !wanted.has(entry.key));
+  const askedGone = asked !== undefined && asked.length !== pane.asked?.length;
+  if (!asks && gone.length === 0 && !askedGone) return pane;
+  return {
+    ...pane,
+    questions,
+    finished: pane.finished.filter((item) => !wanted.has(item.key)),
+    acks: withAcks(pane, gone, at),
+    ...(askedGone ? { asked } : {}),
+  };
 }
 
 /**
@@ -742,15 +869,17 @@ export function newerCatchUpCount(shown: readonly CatchUpPane[], next: readonly 
     const before = byPane.get(pane.paneId);
     const questions = new Set(before?.questions.map((question) => `${question.key}\u0000${question.asked}`));
     const finished = new Set(before?.finished.map((item) => `${item.key}\u0000${item.at}`));
+    const asked = new Set(before?.asked?.map((entry) => `${entry.key}\u0000${entry.state}\u0000${entry.prompts}`));
     for (const question of pane.questions) if (!questions.has(`${question.key}\u0000${question.asked}`)) count += 1;
     for (const item of pane.finished) if (!finished.has(`${item.key}\u0000${item.at}`)) count += 1;
+    for (const entry of pane.asked ?? []) if (!asked.has(`${entry.key}\u0000${entry.state}\u0000${entry.prompts}`)) count += 1;
   }
   return count;
 }
 
 /** Whether a pane has anything for the panel. */
 export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
-  return catchUpListedQuestions(pane).length > 0 || pane.finished.length > 0 || pane.running.length > 0;
+  return catchUpListedQuestions(pane).length > 0 || pane.finished.length > 0 || pane.running.length > 0 || (pane.asked?.length ?? 0) > 0;
 }
 
 // ── While a turn runs ─────────────────────────────────────────────────────

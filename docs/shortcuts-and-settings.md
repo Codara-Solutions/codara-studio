@@ -1042,6 +1042,18 @@ the row says why.
 An agent can read its own notes and what you did with them
 (`codara_catch_up_read`), for instance before it asks again.
 
+**You asked** lists the questions you typed to a Claude Code session
+yourself: a message you sent with Enter in its tab that has a question mark
+ending a sentence (code and web addresses aside). It shows "waiting for the
+answer" while the agent works, then the first lines of the agent's final
+message; open it for your message in full and the answer drawn like a note.
+A message you send before the answer joins the same row. When the reply only
+asks you something back, that ask is under Needs you and the row goes. Esc
+before the answer, a turn with no message or an ended session closes the row
+with a line saying so. Its own Got it takes it off. Nothing is sent to the
+agent for it, and the agent cannot read it. Codex sends no prompt text, so
+its questions have no row.
+
 It is read from each agent's own end-of-turn message (headings such as
 **Changed**, **Still running** and **Need from you**, or a `Still waiting:`
 line), with no model call. The reports change when a turn ends, or when you
