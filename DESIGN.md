@@ -1471,8 +1471,12 @@ the question itself is not lost, the Catch-up panel lists it.
 - Waking it (opening it, Resume, Enter in its pane) brings its real state
   back: a question still open needs you again, timed from when it asked.
 - One source: the pane's hibernation in the renderer's layout, which the
-  board's card already carries (`sleeping`). Source Control's lanes keep
-  their words and their order, by each agent's own state.
+  board's card already carries (`sleeping`). An agent's line keeps its own
+  state; the rail reads it through one rule in `agent-status.ts`
+  (`agentLineMark`, `agentRailState`). Source Control's lanes keep their
+  words and their order, by each agent's own state (`buildRailFamily` with
+  order `own-state`): a lane whose sleeper still has a question open leads
+  with it and holds Merge back.
 
 ## Closing a working agent (2026-11)
 
