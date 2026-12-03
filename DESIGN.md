@@ -1769,20 +1769,52 @@ was rejected too: the panel follows the workspace in view.
   asks at once, as does a session he ends (or an agent that hands the pane back
   to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
   The count is the open asks.
-- Finished is a summary first (owner's third round, 30 Nov 2026: an hour of
-  one coordinator's work gave seven tall rows, several about the same pull
-  request). One line per subject: the first pull request or issue a report
-  names (the same number in the same repository), else its bold lead phrase
-  within its session, else its session (`src/shared/catch-up-summary.ts`, plain rules, no model).
-  The newest report about it gives the line: its first sentence on one line,
-  a quiet state word when the sentence says merged, approved, failed or
-  waiting, and "N updates" when older ones exist. Newest subject first, at
-  most five lines, the fifth "and N more" past that; one quiet line above
-  says "7 reports from 1 session, since 17:12". Closed, five lines take about
-  the height of two of the old three-line rows.
-- A line opens like any row, on its newest report, then "Earlier": the older
-  reports as one-line rows (time, first sentence), each opening the same way.
-  Up and Down move between the lines.
+- An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
+  questions" from Catch-up alone). Closed, the row shows the whole ask up to
+  four lines, then its options one per line (two lines each, at most four,
+  then "+N more") and the agent's own pick ("My pick: (a)", "I'd go with
+  ...") on a line of its own; the rest shows once the row opens. This is
+  read from the ask as written, without a Markdown parser.
+- A "Still waiting" line that repeats open asks in fewer words ("Still
+  waiting: your Approve on #182, the bucket name") never replaces them and
+  adds no row: each part of the line (split at commas, "and", "plus") that
+  names the same pull request, or holds every word of an open ask, is that
+  ask asked once more, with its fuller words, options and pick kept. One
+  line naming several asks matches each; a part that names none is an ask
+  of its own. A report with a result that names no asks still closes them,
+  but the pane keeps the closed asks (at most eight, not shown), so the
+  agent's next Still waiting line brings back the fuller ask with its count.
+  The user's message, the session ending or another session in the pane
+  clears them.
+- A message that says nothing came of the turn ("Nothing finished yet since
+  the last report", "The watch is re-armed; nothing new", "Still waiting:
+  ...") is no result: it makes no Finished line, is not counted and takes
+  over no subject. What it says still runs or still waits for goes to
+  Running and Needs you as any report's does, and when it names neither,
+  the asks and Running stay as they were.
+- Finished is a summary of what was done (owner's third round, 30 Nov 2026:
+  an hour of one coordinator's work gave seven tall rows, several about the
+  same pull request; and 3 Dec 2026: "this should feel much more like a
+  summary of what was done"). The unit is a result, not a message: each line
+  of a report's Changed block is one result, a report with no blocks is one.
+  A result's subject is the pull request or issue the result itself names
+  (the same number in the same repository), else its bold lead phrase within
+  its session, else its session (`src/shared/catch-up-summary.ts`, plain
+  rules, no model). A pull request named in what a message asks or says
+  still runs sets no subject. The newest result about a subject gives the
+  line, in that result's own words (its first sentence on one line), with a
+  quiet state word when it says merged, approved, failed or waiting, and "N
+  updates" when older results exist. Addresses and brackets holding only
+  links or numbers are left out of a line (the tag shows the number, the
+  opened row the links). Newest subject first, at most five lines, the fifth
+  "and N more" past that; one quiet line above says "7 updates from 1
+  session, since 17:12", counting the results listed. Closed, five lines
+  take about the height of two of the old three-line rows.
+- A line opens like any row, on the report of its newest result, then
+  "Earlier": the older results as one-line rows (time, their own words),
+  each opening its report. Up and Down move between the lines. Notes stored
+  before results were read this way are read the same way when shown;
+  nothing in the file is rewritten.
 - A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
   at a time, not saved: the text in full with its lists, bold, code and links
   (through the terminal's link menu and routing), the Verified lines under a
@@ -1811,7 +1843,9 @@ was rejected too: the panel follows the workspace in view.
   Opening a row can bring them under the pointer (the open row above closes,
   or the list narrows to the session pressed), so a second press within a
   second at the same point, or any double click, does not press them. Got it
-  takes that note alone (a subject's line takes its reports): a report goes,
+  takes that note alone (a subject's line takes its results: a report all of
+  whose listed results are among them goes, else only those results are
+  marked done, and its other results keep their lines): a report goes,
   an ask stays out of the list while it is the same ask. It tells the agent
   nothing; the panel's state keeps which note and when. Focus goes to the row
   now in its place. The Got it at the foot is every listed note.
