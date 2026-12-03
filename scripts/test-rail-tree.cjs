@@ -89,6 +89,19 @@ test("in the rail a worktree also nests under the nearest workspace folder that 
   assert.equal(mod.buildRailTree(workspaces).parentOf.has("wt-folder"), false);
 });
 
+test("a workspace on a root folder holds the repositories below it, on either separator", ({ mod }) => {
+  const workspaces = [project("ws-root", "/"), project("ws-drive", "C:\\"), worktree("wt-unix", "/work/x"), worktree("wt-win", "C:\\work\\x")];
+  const tree = mod.buildRailTree(workspaces, [], mod.RAIL_TREE_OPTIONS);
+  assert.equal(tree.parentOf.get("wt-unix"), "ws-root");
+  assert.equal(tree.parentOf.get("wt-win"), "ws-drive");
+});
+
+test("a duplicate worktree id nests once, under its first record's project", ({ mod }) => {
+  const workspaces = [project("ws-app", "/repo/app"), worktree("wt", "/repo/app"), worktree("wt", "/repo/app")];
+  const tree = mod.buildRailTree(workspaces, [], mod.RAIL_TREE_OPTIONS);
+  assert.deepEqual(tree.childrenOf.get("ws-app"), ["wt"]);
+});
+
 test("worktrees follow their project in the workspace list and the top-level order", ({ mod }) => {
   const workspaces = [project("ws-app", "/repo/app"), project("ws-web", "/repo/web"), worktree("wt-a", "/repo/app"), worktree("wt-b", "/repo/app")];
   const tree = mod.buildRailTree(workspaces);

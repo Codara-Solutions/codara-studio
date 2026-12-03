@@ -52,9 +52,10 @@ export function placeNewRailEntries(
  * Moves a workspace into folder `groupId` (null: out of any folder) before
  * `beforeWorkspaceId` (null: last in that folder). A project brings its
  * worktrees, filed with it; a worktree alone does not move. `colorOf` gives
- * the project its colour in the new place; its worktrees take the same one
- * out of a folder (in a folder its shades recolour them). Null when nothing
- * changes, else the list and the folders whose shades need a refresh.
+ * the project its colour in the new place; a worktree that leaves a folder
+ * takes the same one (in a folder its shades recolour them), a loose one
+ * keeps its own. Null when nothing changes, else the list and the folders
+ * whose shades need a refresh.
  */
 export function moveWorkspaceWithFamily<W extends MovableWorkspace>(
   list: readonly W[],
@@ -78,7 +79,7 @@ export function moveWorkspaceWithFamily<W extends MovableWorkspace>(
   };
   const moved = list
     .filter((workspace) => familyIds.has(workspace.id) && workspace.id !== workspaceId)
-    .map((child) => file(child, groupId ? child.color : color));
+    .map((child) => file(child, groupId || !child.groupId ? child.color : color));
 
   // Before a worktree means after its family: its project's row is the
   // nearest place outside it.
@@ -126,6 +127,8 @@ export function reorderRailEntry(
   if (beforeItemId && insertAt < 0) return order;
   const next = remaining.slice();
   next.splice(insertAt, 0, id);
-  const placed = railOrderWithFamilies(next, workspaces, tree);
+  // The tree of the new order: with two projects on one folder, the one
+  // that now ranks first is the worktrees' project.
+  const placed = railOrderWithFamilies(next, workspaces, treeOf(workspaces, next));
   return placed.length === order.length && placed.every((itemId, index) => itemId === order[index]) ? order : [...placed];
 }

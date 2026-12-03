@@ -122,6 +122,46 @@ test("moving: a worktree alone is refused, and nothing lands inside a family", (
   assert.deepEqual(ids(before.list), ["notes", "garden", "parser", "lexer"]);
 });
 
+test("a save with duplicate workspace ids loses and doubles no record on repair", ({ moves }) => {
+  // Two worktree records with one id: both stay, each once, behind the project.
+  const first = worktree("w", "/work/garden/widgets", { color: "#AAAAAA" });
+  const second = worktree("w", "/work/garden/widgets", { color: "#BBBBBB" });
+  const twins = [garden, notes, first, second];
+  const repaired = moves.repairRailFamilies(twins, ["garden", "notes", "w"]);
+  assert.deepEqual(repaired.workspaces, [garden, first, second, notes]);
+  assert.equal(repaired.workspaces[1], first);
+  assert.equal(repaired.workspaces[2], second);
+  assert.deepEqual(repaired.railOrder, ["garden", "w", "notes"], "the worktree's id is listed once");
+  const again = moves.repairRailFamilies(repaired.workspaces, repaired.railOrder);
+  assert.equal(again.workspaces, repaired.workspaces);
+  assert.equal(again.railOrder, repaired.railOrder);
+
+  // Two project records with one id: the worktrees follow the first, once.
+  const otherGarden = { ...garden, color: "#CCCCCC" };
+  const doubled = moves.repairRailFamilies([garden, parser, otherGarden], ["garden", "parser"]);
+  assert.deepEqual(doubled.workspaces, [garden, parser, otherGarden]);
+
+  // An order listing an id twice is not grown or shrunk.
+  const order = ["garden", "notes", "parser", "parser"];
+  assert.equal(moves.repairRailFamilies([garden, notes, parser], order).railOrder, order);
+});
+
+test("a loose project reordered keeps its worktrees' colours", ({ moves }) => {
+  const own = { ...parser, color: "#123456" };
+  const list = [garden, own, lexer, notes, shop];
+  const moved = moves.moveWorkspaceWithFamily(list, ["garden", "parser", "lexer", "notes", "shop"], "garden", null, null, () => "#ABCDEF");
+  assert.deepEqual(ids(moved.list), ["notes", "shop", "garden", "parser", "lexer"]);
+  assert.deepEqual(moved.list.slice(3).map((workspace) => workspace.color), ["#123456", "#222222"]);
+});
+
+test("two projects on one folder: the one moved first takes the worktrees in the top-level order", ({ moves }) => {
+  const first = project("first", "/work/garden");
+  const second = project("second", "/work/garden");
+  const workspaces = [first, parser, second];
+  const order = ["first", "parser", "second"];
+  assert.deepEqual(moves.reorderRailEntry(order, workspaces, "second", "first"), ["second", "parser", "first"]);
+});
+
 test("rail-position shortcuts count rows as before; a repaired order counts as the rail shows it", ({ moves, order }) => {
   const groups = [{ id: "g", name: "Folder", collapsed: false }, { id: "h", name: "Shut", collapsed: true }];
   const workspaces = [garden, notes, parser, { ...shop, groupId: "g" }, { ...lexer, groupId: "h" }];

@@ -28,9 +28,12 @@ function samePath(path: string): string {
   return path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
 }
 
-// The folder `outer` holds `inner` (both trimmed), on either separator.
+// The folder `outer` holds `inner` (both trimmed), on either separator. A
+// root such as "/" keeps its separator, so it needs none after it.
 function holds(outer: string, inner: string): boolean {
-  return inner.length > outer.length + 1 && inner.startsWith(outer) && /[\\/]/.test(inner[outer.length]);
+  if (!inner.startsWith(outer)) return false;
+  if (/[\\/]$/.test(outer)) return inner.length > outer.length;
+  return inner.length > outer.length + 1 && /[\\/]/.test(inner[outer.length]);
 }
 
 export interface RailTreeOptions {
@@ -88,7 +91,9 @@ export function buildRailTree(
     if (!workspace.copyBranch) continue;
     const repo = samePath(workspace.copyBranch.repoCwd);
     const parent = projectByCwd.get(repo) ?? (options.folders ? projectByFolder(repo) : undefined);
-    if (!parent || parent === workspace.id) continue;
+    // A duplicate id (a hand-edited or damaged save) nests once, where its
+    // first record does.
+    if (!parent || parent === workspace.id || parentOf.has(workspace.id)) continue;
     parentOf.set(workspace.id, parent);
     const list = childrenOf.get(parent);
     if (list) list.push(workspace.id);
@@ -99,19 +104,29 @@ export function buildRailTree(
 
 /**
  * The workspaces with each project's worktrees right after it, every other
- * relative order kept. The same array when nothing moves.
+ * relative order kept. The same array when nothing moves. Every record comes
+ * out once, the same object: with duplicate ids a project's worktrees follow
+ * its first record, and a state that would lose a record stays as it is.
  */
 export function railFamiliesInOrder<W extends RailTreeWorkspace>(workspaces: readonly W[], tree: RailTree): readonly W[] {
-  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  const childrenOf = new Map<string, W[]>();
+  for (const workspace of workspaces) {
+    const parent = tree.parentOf.get(workspace.id);
+    if (parent === undefined) continue;
+    const list = childrenOf.get(parent);
+    if (list) list.push(workspace);
+    else childrenOf.set(parent, [workspace]);
+  }
   const out: W[] = [];
   for (const workspace of workspaces) {
     if (tree.parentOf.has(workspace.id)) continue;
     out.push(workspace);
-    for (const id of tree.childrenOf.get(workspace.id) ?? []) {
-      const child = byId.get(id);
-      if (child) out.push(child);
-    }
+    const children = childrenOf.get(workspace.id);
+    if (!children) continue;
+    out.push(...children);
+    childrenOf.delete(workspace.id);
   }
+  if (out.length !== workspaces.length) return workspaces;
   return out.every((workspace, index) => workspace === workspaces[index]) ? workspaces : out;
 }
 
@@ -137,7 +152,10 @@ export function railOrderWithFamilies(
     if (groupId !== undefined && listed.has(groupId)) return groupId;
     return listed.has(projectId) ? projectId : null;
   };
+  const seen = new Set<string>();
   const listedChildren = workspaces.flatMap((workspace) => {
+    if (seen.has(workspace.id)) return [];
+    seen.add(workspace.id);
     const parent = tree.parentOf.get(workspace.id);
     const entry = parent && listed.has(workspace.id) ? entryOf(parent) : null;
     return entry ? [{ id: workspace.id, entry }] : [];
@@ -160,7 +178,9 @@ export function railOrderWithFamilies(
     out.push(id);
     out.push(...(followers.get(id) ?? []));
   }
-  return out.length === railOrder.length && out.every((id, index) => id === railOrder[index]) ? railOrder : out;
+  // An order with an id listed twice would gain or lose entries: kept as is.
+  if (out.length !== railOrder.length) return railOrder;
+  return out.every((id, index) => id === railOrder[index]) ? railOrder : out;
 }
 
 export interface RailFamilyChild {
