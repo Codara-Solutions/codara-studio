@@ -1791,7 +1791,11 @@ was rejected too: the panel follows the workspace in view.
   ...") is no result: it makes no Finished line, is not counted and takes
   over no subject. What it says still runs or still waits for goes to
   Running and Needs you as any report's does, and when it names neither,
-  the asks and Running stay as they were.
+  the asks and Running stay as they were. Only the opening line's first
+  sentence decides it, so "Nothing new on #191 yet. Merged #190." is no
+  result: a later sentence is often a plan ("I'll check again in 30
+  minutes."), and a result goes first or in a Changed block. A "Waiting
+  for your answer." that names no ask is no ask either: the open asks stay.
 - Finished is a summary of what was done (owner's third round, 30 Nov 2026:
   an hour of one coordinator's work gave seven tall rows, several about the
   same pull request; and 3 Dec 2026: "this should feel much more like a

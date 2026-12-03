@@ -376,6 +376,23 @@ test("review round 1: a result followed by no news is still a result", ({ sum, m
   ]);
 });
 
+test("review round 2: a re-armed watch with a result in the same clause is still a result", ({ sum, mod }) => {
+  for (const text of [
+    "Re-armed the watch after merging #190, nothing new since the last report.",
+    "Re-armed the CI watch and merged #190; nothing new since",
+    "Monitor: deployed #190, the rollout is running; nothing new since",
+  ]) {
+    assert.equal(mod.catchUpNoResult(text), false, text);
+  }
+  for (const text of ["Re-armed the CI watch; nothing new since the last report.", "The monitor is running; no news yet."]) {
+    assert.equal(mod.catchUpNoResult(text), true, text);
+  }
+  // Only the first sentence decides (DESIGN.md, Catch-up panel).
+  assert.equal(mod.catchUpNoResult("Nothing new on #191 yet. Merged #190."), true);
+  const state = session(mod, [[1 * MIN, "**Changed**\n- Re-armed the CI watch and merged #190; nothing new since"]]);
+  assert.deepEqual(lines(sum.catchUpFinishedSummary([state])), [[null, "Re-armed the CI watch and merged #190; nothing new since"]]);
+});
+
 test("review round 1: an unclosed bracket of addresses takes no time", ({ sum }) => {
   for (const text of [
     `Shipped it (${"www.".repeat(40)}x`,

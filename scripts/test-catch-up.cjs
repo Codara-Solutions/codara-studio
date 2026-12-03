@@ -805,6 +805,28 @@ test("review round 1: a waiting-for-you opening is an ask; a Still waiting line 
   assert.deepEqual(state.closed.map((question) => [question.text, question.asked]), [["Approve #182?", 2]], "the Approve ask holds no bucket words");
 });
 
+test("review round 2: a wait on the user that names no ask leaves the open ask as it was", ({ mod }) => {
+  const opened = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve #182 (seed export): merge now?\n   - (a) Merge now"])), MIN);
+  for (const line of ["Waiting for your answer.", "Waiting for your go.", "I'm waiting on you."]) {
+    const state = mod.applyCatchUpReport(opened, mod.parseCatchUpReport(line), 2 * MIN);
+    assert.deepEqual(state.questions, opened.questions, line);
+    assert.equal(state.closed, undefined, `${line}: nothing closed`);
+    assert.deepEqual(state.finished, opened.finished, `${line}: no result`);
+  }
+});
+
+test("review round 2: a Still waiting part naming a closed ask's pull request needs a shared word", ({ mod }) => {
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve #182 (seed export): merge now?\n   - (a) Merge now"])), MIN);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("The frost table fix is live."), 2 * MIN);
+  assert.equal(state.closed.length, 1);
+  const closed = state.closed[0];
+  const other = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Nothing new. Still waiting: CI on #182."), 3 * MIN);
+  assert.deepEqual(other.questions.map((question) => [question.text, question.asked]), [["CI on #182.", 1]]);
+  assert.deepEqual(other.closed.map((question) => [question.key, question.asked]), [[closed.key, 1]], "the closed ask stays closed, not counted");
+  const back = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Nothing new. Still waiting: your Approve on #182."), 3 * MIN);
+  assert.deepEqual(back.questions.map((question) => [question.key, question.asked]), [[closed.key, 2]], "a shared word brings it back");
+});
+
 test("review round 1: a closed ask asked again in full is unseen again", ({ mod }) => {
   const full = "**Approve #182** (seed export): merge now, or wait for the second review?\n   - (a) Merge now\n   - My pick: (a)";
   let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report([full])), MIN);

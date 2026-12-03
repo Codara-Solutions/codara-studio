@@ -231,7 +231,10 @@ const NO_RESULT_START_RE =
 const NO_RESULT_ANY_RE =
   /\b(?:nothing new|no news|no (?:new )?(?:changes?|updates?|progress|results?)|nothing (?:has )?(?:changed|happened|finished))(?=\s*(?:$|[.,;:!)]|since\b|so far\b|yet\b|to report\b|for now\b))/i;
 // A clause that only says the watch goes on: "The watch is re-armed", "Re-armed the watch".
-const WATCH_RE = /^(?:(?:i|we) )?(?:re-?arm(?:ed)?\b|(?:the |my |our )?(?:watch|watcher|monitor)\b.{0,40}\b(?:re-?armed|armed|restarted|on|running|set)$)/i;
+// Both ends anchored, and no comma or colon between: "Re-armed the watch after
+// merging #190" and "Monitor: deployed #190, the rollout is running" are results.
+const WATCH_RE =
+  /^(?:(?:i|we) )?(?:re-?arm(?:ed)?(?:\s+(?:the |my |our )?(?:[\w-]+ )?(?:watch|watcher|monitor)s?)?|(?:the |my |our )?(?:watch|watcher|monitor)\b[^,:;]{0,40}\b(?:re-?armed|armed|restarted|on|running|set))$/i;
 
 function noResultClause(clause: string): "none" | "watch" | null {
   if (NO_RESULT_START_RE.test(clause)) return "none";
@@ -622,7 +625,8 @@ export function parseCatchUpReport(written: string): CatchUpReport {
     const openingText = opening >= 0 ? plainLine(lines[opening], tableLines(lines)[opening]).text : "";
     const noResult = opening >= 0 && catchUpNoResult(openingText);
     const waitingOn = noResult ? WAITING_ON_YOU_RE.exec(cleanText(openingText).replace(/([.!?])\s.*$/, "$1")) : null;
-    if (waitingOn) {
+    // "Waiting for your answer." names no ask: it is no ask of its own, so the open asks stay as they were.
+    if (waitingOn && !emptyItem("asks", waitingOn[1]) && (askRefs(waitingOn[1]).size > 0 || askStems(waitingOn[1]).size > 0)) {
       asks.unshift(waitingOn[1]);
       asksMd.unshift(waitingOn[1]);
     }
@@ -804,10 +808,16 @@ function askParts(text: string): string[] {
  * The open asks a Still waiting line repeats in fewer words: the ask it is
  * the same question as, else, part by part ("your Approve on #12", "the
  * bucket name"), the asks that name the same pull request, or for a part
- * that names none, those that hold all its words. `rest`: the parts that
+ * that names none, those that hold all its words. A closed ask (key in
+ * `closed`) matched by its pull request also shares a word with the part,
+ * so "CI on #182" never brings back "Approve #182". `rest`: the parts that
  * repeat no ask.
  */
-function repeatedAsks(line: string, open: readonly CatchUpQuestion[]): { asks: CatchUpQuestion[]; rest: string[] } {
+function repeatedAsks(
+  line: string,
+  open: readonly CatchUpQuestion[],
+  closed: ReadonlySet<string> = new Set(),
+): { asks: CatchUpQuestion[]; rest: string[] } {
   const key = questionKey(line);
   const same = open.find((question) => sameQuestion(question.key, key));
   if (same) return { asks: [same], rest: [] };
@@ -821,7 +831,10 @@ function repeatedAsks(line: string, open: readonly CatchUpQuestion[]): { asks: C
     const hits = refs.size
       ? open.filter((question) => {
           const named = askRefs(whole(question));
-          return [...refs].every((ref) => named.has(ref));
+          if (![...refs].every((ref) => named.has(ref))) return false;
+          if (!closed.has(question.key) || words.size === 0) return true;
+          const held = askStems(whole(question));
+          return [...words].some((word) => held.has(word));
         })
       : open.filter((question) => {
           const held = askStems(whole(question));
@@ -880,6 +893,7 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   // of this report are never folded into one.
   const used = new Set<string>();
   const unused = () => [...before, ...earlier].filter((question) => !used.has(question.key));
+  const closedKeys = new Set(earlier.filter((question) => !before.some((open) => open.key === question.key)).map((question) => question.key));
   const take = (text: string, md: string | undefined): CatchUpQuestion | null => {
     const entry = ask(unused(), text, at, md);
     if (used.has(entry.key)) return null;
@@ -901,7 +915,7 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     // list, open from before or closed by a report since: the fuller asks
     // stay, asked once more, and the line adds no row of its own (only what
     // it names besides them).
-    const repeat = repeatedAsks(text, [...questions, ...unused()]);
+    const repeat = repeatedAsks(text, [...questions, ...unused()], closedKeys);
     if (repeat.asks.length === 0) {
       const entry = take(text, report.md.asks[index]);
       if (entry) questions.push(entry);
