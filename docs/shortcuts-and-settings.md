@@ -99,7 +99,9 @@ workspace, as clicking its row does. A session in a workspace you have not
 opened since Studio started opens that workspace on its pane. A number
 nobody holds switches to the workspace at that place in the rail, as these
 keys did before pins had numbers; with no workspace there either, it says
-how to give the number to a session.
+how to give the number to a session or a workspace. If you had unbound
+`workspace.selectByIndex` before pins had numbers, when it held these keys,
+`agents.openPinned` starts unbound too; bind it in Keybindings to use it.
 
 A session's number belongs to its conversation when Codara knows it (Claude
 Code, Codex, Grok, Pi and Antigravity sessions Codara started or detected),

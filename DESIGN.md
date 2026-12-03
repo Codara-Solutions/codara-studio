@@ -1582,7 +1582,8 @@ needs no new place in the rail.
   swaps: the holder takes the chooser's old number, or loses its pin when
   the chooser had none. A holder whose pane is closed gives the number up;
   one waiting in the saved layout of a workspace not opened since Studio
-  started is not closed: it is shown, and it swaps.
+  started is not closed: it is shown, and it swaps. So does a Cora chat or
+  a worktree's background agent that is not a row on the board.
   The chooser's own number is outlined. "Taken numbers swap" sits under the
   grid. A pinned row also gets Unpin.
 - Keyboard in the grid: the arrows walk it (Up from the top row reaches
@@ -1623,11 +1624,13 @@ needs no new place in the rail.
   `workspace-jump-chords.ts`: Cmd+Shift+3/4/5 are macOS screenshots,
   Ctrl+Alt is AltGr on Windows, Alt+Shift alone switches the keyboard
   layout on release only. Someone who had bound that command keeps their
-  keys; everyone else moves.
+  keys; everyone else moves. Someone who had unbound it wanted nothing on
+  those keys, so Alt+N starts unbound for them.
 - Pins from before numbers (a time per pane) convert once: the nine most
   recent stay, numbered 1, 2, 3 and so on in the order they were pinned;
   older ones are unpinned (old pins outlived their panes, so the oldest are
-  the likeliest dead).
+  the likeliest dead). The numbers are saved as soon as they are made, so
+  a later load never numbers them again.
 - Undo of a settle never touches pins, so a number can never come back to
   two holders.
 
