@@ -229,12 +229,25 @@ const BLOCKER_RE =
   /\b(?:needs?|needed|requires?|required|waits?|waiting (?:on|for)|blocked|blocks|blocking|missing|pending|still open|except|unless|before|stuck|until you)\b/i;
 const PASSIVE_REST_RE =
   /\b(?:next|will|'ll|shall|going to|tonight|tomorrow|later|soon|keeps? going|goes on|on track|as planned|in progress|still running|you(?:'ll)? get)\b/i;
+// Work that waits on the user's own step is an ask wherever the verb sits:
+// "I'll merge #41 once you approve it", "I'll start the replica tomorrow
+// once you pick the region", "it ships on your yes". Not what the user only
+// receives or may do at leisure ("when you get the board", "if you want").
+const WAITS_ON_YOU_RE =
+  /\b(?:once|when|whenever|after|as soon as|if|unless|until|before)\s+you(?:'ve| have)?\s+(?!(?:get|got|receive|see|saw|have|want|like|wish|prefer|care|are|were|come|return|wake)\b)\w+|\byou\s+(?:approve|confirm|pick|choose|decide|answer|reply|sign|click|press|review)\b|\b(?:on|after|with|needs?|awaits?)\s+your\s+(?:approve|approval|yes|go(?:-ahead)?|ok(?:ay)?|answer|decision|pick|choice|call|confirmation|review|sign-?off|word|click|reply)\b/i;
+// A clause that only says once more that nothing is open: "no blockers",
+// "nothing is blocked", "none pending".
+const NOTHING_OPEN_RE = /^(?:and\s+)?(?:nothing|none|no \w+)(?:\s+(?:is|are))?(?:\s+(?:blocked|blocking|pending|needed|required|missing|open|waiting|left|else|more))*$/i;
 
 /** Whether what follows a no-action clause or sentence is still an ask. */
 function asksInRest(rest: string): boolean {
   // A stray list marker ("2.") is no words at all.
   if (!/\p{L}/u.test(rest)) return false;
-  return REQUEST_RE.test(rest) || BLOCKER_RE.test(rest) || !PASSIVE_REST_RE.test(rest);
+  if (REQUEST_RE.test(rest) || WAITS_ON_YOU_RE.test(rest)) return true;
+  // "Nothing needed from you; no blockers.": every clause says none again.
+  const clauses = rest.split(/[;,.!]|\s[-–—]\s/).map((clause) => clause.trim()).filter(Boolean);
+  if (clauses.every((clause) => NOTHING_OPEN_RE.test(clause) || NO_ACTION_CLAUSE_RE.test(clause))) return false;
+  return BLOCKER_RE.test(rest) || !PASSIVE_REST_RE.test(rest);
 }
 // Where a sentence of Markdown ends: its stop, then any closing marks.
 const SENTENCE_END_RE = /[.!?](?:\*\*|__|["'’”)\]])*(?=\s|$)/;
@@ -341,8 +354,14 @@ const WATCH_ITEM_RE = new RegExp(String.raw`^${WATCH_FOUND}(?:${COUNT}(?:[\w/-]+
 
 /** Whether a Still running line is only a watch or monitor going on. */
 export function catchUpRoutineRunning(text: string): boolean {
-  // What it only watches for found nothing: "Monitoring prod for errors", "I'll tell you if it fails".
-  const said = cleanText(text).replace(LABEL_RE, "").replace(/\b(?:for|if|until|in case|whether)\b[^.;:,]*/gi, "");
+  // What it only watches for found nothing: "Monitoring prod for errors",
+  // "I'll tell you if it fails". Only that purpose or condition goes: a fact
+  // after "for" stays ("Polling the deploy for #190 which is stuck",
+  // "Watching #41 for the last hour and it keeps failing").
+  const said = cleanText(text)
+    .replace(LABEL_RE, "")
+    .replace(/\b(?:if|until|in case|whether)\b[^.;:,]*/gi, "")
+    .replace(/\bfor\s+(?:(?:any|new|more|further|possible)\s+)?(?:errors?|failures?|alerts?|regress\w*|problems?|issues?|red)\b(?!\s+(?:and|which|that|it)\b)/gi, "");
   return WATCH_ITEM_RE.test(said);
 }
 const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;

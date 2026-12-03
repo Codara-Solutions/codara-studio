@@ -220,6 +220,39 @@ test("a watch or monitor that reports a problem is a Running line", ({ mod }) =>
   }
 });
 
+test("review round 3: work that waits on the user's own step is an ask; a second 'none' is not", ({ mod }) => {
+  for (const ask of [
+    "Nothing new; I'll merge #41 once you approve it.",
+    "Nothing right now; the replica starts tomorrow when you pick the region.",
+    "None for now; it ships on your yes.",
+  ]) {
+    assert.deepEqual(listed(mod, message([`1. ${ask}`])), [ask], ask);
+    assert.equal(mod.catchUpAskLead(ask), ask, ask);
+  }
+  // The sentence after the no-action one names the user's step: it is the ask.
+  assert.deepEqual(listed(mod, message(["1. Nothing new. I'll start the replica tomorrow once you pick the region."])), [
+    "I'll start the replica tomorrow once you pick the region.",
+  ]);
+  // What the user only receives, or may do at leisure, asks nothing.
+  for (const line of [
+    "Nothing right now; I'll tell you when you get the board.",
+    "Nothing needed from you; no blockers.",
+    "No action needed; nothing is blocked.",
+    "Nothing right now; the board comes tonight, if you want to look.",
+  ]) {
+    assert.deepEqual(listed(mod, message([line])), [], line);
+  }
+});
+
+test("review round 3: a watch that says what it found after 'for' is a Running line", ({ mod }) => {
+  for (const line of ["Polling the deploy for #190 which is stuck in CrashLoopBackOff", "Watching #41 for the last hour and it keeps failing", "Monitoring prod for errors and it found two since noon"]) {
+    assert.equal(mod.catchUpRoutineRunning(line), false, line);
+  }
+  for (const line of ["Monitoring prod for errors after the deploy", "Polling CI for failures on #41", "Watching #41 until it fails or passes"]) {
+    assert.equal(mod.catchUpRoutineRunning(line), true, line);
+  }
+});
+
 test("a pane stored before this still loads whole, and lists only what matters", ({ mod, store, summary, rows, temp }) => {
   const file = path.join(temp, "home", "catch-up.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });
