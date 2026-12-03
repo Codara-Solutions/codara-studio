@@ -25,6 +25,7 @@ import { WorkspaceStatusLine } from "./workspace-status/WorkspaceStatusChip";
 import { WorkspaceAgentsLine } from "./workspace-status/WorkspaceAgentsLine";
 import { useAgentLinesOf } from "./workspace-status/agentLinesStore";
 import { AgentSleepMenuItem } from "./rail/AgentSleepMenuItem";
+import { WorkspacePinGrid, WorkspacePinKey, loadPinAsGrid, unpinWorkspace, useWorkspacePin } from "./rail/WorkspacePin";
 import { Chevron, ExternalWorktreeRow, WorkspaceChildren, WorktreeAgentLine } from "./rail/WorkspaceChildren";
 import {
   CleanUpConfirm,
@@ -2398,6 +2399,14 @@ function WorkspaceRow({
   const statusEntry = useUserWorkspaceStatus(ws.id);
   const prWatch = usePullRequestWatch(ws.id);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+  // Pin as's number grid replaces the row menu's list in place, as in the
+  // Agents list; its code loads when the menu opens.
+  const [pinView, setPinView] = useState(false);
+  const pin = useWorkspacePin(ws.id);
+  useEffect(() => {
+    if (menuOpen) void loadPinAsGrid();
+    else setPinView(false);
+  }, [menuOpen]);
   // In-flight color while the OS color dialog is open. The native
   // <input type="color"> streams `input` events 30-60×/sec (sometimes faster)
   // during a drag. We keep the live value here for a LOCAL preview only — just
@@ -2825,6 +2834,7 @@ function WorkspaceRow({
               <span style={{ color: active ? "var(--ink-dim)" : "var(--muted)" }}>
                 <PullRequestMark entry={prWatch} />
               </span>
+              <WorkspacePinKey workspaceId={ws.id} color={ws.color?.trim() || null} />
             </span>
             {missing && !removing ? (
               <span data-testid="workspace-missing" className="rail-child-line2" style={{ color: "var(--muted)" }}>
@@ -2847,6 +2857,9 @@ function WorkspaceRow({
           </div>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1, gap: 1 }}>
+            {/* The name, then its pinned number's key cap: the name gives
+                way (ellipsis), never the tab count or the hover actions. */}
+            <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
             <span
               // A workspace whose folder was moved, renamed, or unmounted is
               // struck through and dimmed rather than removed: the entry may
@@ -2862,12 +2875,15 @@ function WorkspaceRow({
                 whiteSpace: "nowrap",
                 overflow: "hidden",
                 textOverflow: "ellipsis",
+                minWidth: 0,
                 ...(missing
                   ? { textDecoration: "line-through", textDecorationThickness: "1px", opacity: 0.75 }
                   : {}),
               }}
             >
               {ws.name}
+            </span>
+            <WorkspacePinKey workspaceId={ws.id} color={ws.color?.trim() || null} />
             </span>
             {missing && (
               <span
@@ -3032,7 +3048,13 @@ function WorkspaceRow({
             placement="below"
             boundaryRef={menuBoundaryRef}
             align="end"
+            focusSignal={pinView ? "pin" : "main"}
           >
+            {pinView ? (
+              <div style={{ padding: 4 }}>
+                <WorkspacePinGrid workspace={ws} onBack={() => setPinView(false)} onDone={() => setMenuOpen(false)} />
+              </div>
+            ) : (
             <div style={{ minWidth: 168, maxWidth: 240, padding: 4, display: "grid", gap: 2 }}>
               {canRemoveFromRail && (
                 <RowMenuItem
@@ -3066,6 +3088,16 @@ function WorkspaceRow({
                   onEdit();
                 }}
               />
+              <RowMenuItem label={pin === null ? "Pin as" : `Pin as (now ${pin})`} onClick={() => setPinView(true)} />
+              {pin !== null && (
+                <RowMenuItem
+                  label="Unpin"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    unpinWorkspace(ws.id);
+                  }}
+                />
+              )}
               <RowMenuItem
                 label="Set status…"
                 onClick={() => {
@@ -3125,6 +3157,7 @@ function WorkspaceRow({
                 }}
               />
             </div>
+            )}
           </AnchoredMenu>
           <AnchoredMenu
             anchorRef={menuBtnRef}

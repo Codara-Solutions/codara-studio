@@ -1349,6 +1349,11 @@ export interface AppPreferences {
   // ids are valid, so availability is checked when a new draft is created.
   coraChatModel?: string;
   keybindings: KeybindingOverridesPref;
+  // Written with every save since numbered pins (2026-12). A file without it
+  // is older: there an unbound `workspace.selectByIndex` meant "nothing on
+  // Alt+1..9" (Ctrl+1..9 on macOS), the keys `agents.openPinned` took, so
+  // reading it starts that command unbound too.
+  keybindingsPinsMigrated?: boolean;
   // When true, middle-clicking (mouse wheel button) on a tab in the strip
   // closes it — same effect as clicking the tab's × button. Applies to every
   // tab kind (chat, terminal, editor, preview, automations). Defaults on.

@@ -13,10 +13,9 @@ import { AGENT_ASLEEP_LABEL, AGENT_LINE_STATE_TONES } from "@shared/agent-status
 import { CodaraMark, RuntimeMark } from "../BrandMarks";
 import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { WorkspaceIconGlyph } from "../workspace-icons";
-import { agentBrandColor } from "../../lib/agent-brand";
 import { useTip } from "../tooltip/Tooltip";
-import { useBindingTable } from "../../shortcuts/BindingTableContext";
-import { digitRangeHint } from "../../shortcuts/bindings";
+import { agentBrandColor } from "../../lib/agent-brand";
+import PinKey, { usePinChord } from "./PinKey";
 import { usePullRequestDiff } from "./agentInboxActions";
 import { CheckIcon, ChevronRightIcon, FailedIcon, WorkingIcon } from "./agentInboxIcons";
 
@@ -102,37 +101,16 @@ function WorkspaceTile({ row, named }: { row: Row; named: boolean }) {
   );
 }
 
-/** "Alt+3 opens it", with the user's binding and the platform's keys; null when unbound. */
-function usePinChord(pin: number | null): string | null {
-  const table = useBindingTable();
-  if (pin === null) return null;
-  const hint = digitRangeHint(table, "agents.openPinned", pin);
-  return hint ? `${hint} opens it` : null;
-}
-
-// A pinned row's number, as a grey key cap where the workspace tile sits
-// (DESIGN.md, "Pinned sessions have numbers"): the workspace's colour only
-// on its bottom edge. A one-line row has no workspace line: its tip names it.
-function PinKeycap({ row, chord, named }: { row: Row; chord: string | null; named: boolean }) {
-  const color = row.card.workspaceOwnColor;
-  const label = chord ?? `Pinned as ${row.pin}`;
-  const tip = useTip(named ? `${label} · ${row.card.workspaceName}` : label);
-  return (
-    <span
-      className={color ? "agent-inbox-row__key is-tinted" : "agent-inbox-row__key"}
-      style={color ? ({ "--tile-accent": color } as CSSProperties) : undefined}
-      data-agent-pin={row.pin ?? undefined}
-      aria-hidden
-      {...tip}
-    >
-      {row.pin}
-    </span>
-  );
-}
-
 function RowMark({ row, chord, named = false }: { row: Row; chord: string | null; named?: boolean }) {
+  // A pinned row's number takes the workspace tile's place. A one-line row
+  // has no workspace line: its tip names the workspace.
   return row.pin !== null ? (
-    <PinKeycap row={row} chord={chord} named={named} />
+    <PinKey
+      pin={row.pin}
+      color={row.card.workspaceOwnColor}
+      chord={chord}
+      named={named ? row.card.workspaceName : undefined}
+    />
   ) : (
     <WorkspaceTile row={row} named={named} />
   );

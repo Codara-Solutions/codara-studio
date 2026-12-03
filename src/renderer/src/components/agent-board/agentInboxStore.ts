@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import {
   emptyAgentInboxPrefs,
+  hasOldAgentPins,
   parseAgentInboxPrefs,
   restoreAgentInbox,
   snapshotAgentInbox,
@@ -27,16 +28,19 @@ interface UndoEntry {
   snapshots: AgentInboxSnapshot[];
 }
 
-function read(): AgentInboxPrefs {
+function read(): { prefs: AgentInboxPrefs; converted: boolean } {
   try {
     const raw = window.localStorage.getItem(AGENT_INBOX_STORAGE_KEY);
-    return raw ? parseAgentInboxPrefs(JSON.parse(raw), Date.now()) : emptyAgentInboxPrefs();
+    if (!raw) return { prefs: emptyAgentInboxPrefs(), converted: false };
+    const stored: unknown = JSON.parse(raw);
+    return { prefs: parseAgentInboxPrefs(stored, Date.now()), converted: hasOldAgentPins(stored) };
   } catch {
-    return emptyAgentInboxPrefs();
+    return { prefs: emptyAgentInboxPrefs(), converted: false };
   }
 }
 
-let prefs: AgentInboxPrefs = read();
+const loaded = read();
+let prefs: AgentInboxPrefs = loaded.prefs;
 let notice: AgentInboxNotice | null = null;
 let noticeTimer: number | null = null;
 let noticeSeq = 0;
@@ -56,11 +60,16 @@ function write(next: AgentInboxPrefs): void {
   }
 }
 
+// Old pins become numbers once: saved at once, or the next load would number
+// them again, and one that passed its age limit in between would shift the
+// others' numbers.
+if (loaded.converted) write(prefs);
+
 // Another window of Codara changed the same prefs.
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
     if (event.key !== AGENT_INBOX_STORAGE_KEY) return;
-    prefs = read();
+    prefs = read().prefs;
     emit();
   });
 }
@@ -76,6 +85,12 @@ export function getAgentInboxPrefs(): AgentInboxPrefs {
 
 export function useAgentInboxPrefs(): AgentInboxPrefs {
   return useSyncExternalStore(subscribe, getAgentInboxPrefs);
+}
+
+/** The number one pin key holds, or null. A caller re-renders only when that number changes,
+ *  not on every change to the Agents list settings: the rail has one caller per workspace row. */
+export function useAgentInboxPin(key: string): number | null {
+  return useSyncExternalStore(subscribe, () => prefs.pins[key] ?? null);
 }
 
 export function useAgentInboxNotice(): AgentInboxNotice | null {

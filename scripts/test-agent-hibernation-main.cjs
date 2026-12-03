@@ -80,6 +80,7 @@ const harnessPlugin = (stubNotifier) => ({
             contents:
               init +
               "export function terminalAgentHibernationEvidence(){ return null; }\n" +
+              "export function prepareTerminalAgentComposer(){ return Promise.resolve(); }\n" +
               "export function terminalAgentActivitySnapshot(){ return globalThis.__AH.activity ?? []; }\n" +
               "export function terminalPanePlacement(id){ return globalThis.__AH.placed?.has(id) ? { workspaceId: 'ws', tabId: 't' } : null; }\n",
             loader: "js",
@@ -106,9 +107,9 @@ const harnessPlugin = (stubNotifier) => ({
               "export function sessionAgentFlagsReachCli(){ return true; }\n" +
               "export function tap(id, h){ globalThis.__AH.taps.set(id, h); return () => globalThis.__AH.taps.delete(id); }\n" +
               "export function onExit(id, h){ globalThis.__AH.exits.set(id, h); return () => globalThis.__AH.exits.delete(id); }\n" +
-              "export function readTailChunks(){ return []; }\n" +
+              "export function readTailChunks(id){ return globalThis.__AH.tails?.[id] ?? []; }\n" +
               "export function sessionPid(){ return null; }\n" +
-              "export function sessionDimensions(){ return null; }\n" +
+              "export function sessionDimensions(id){ return globalThis.__AH.dims?.[id] ?? null; }\n" +
               "export function waitForSpawn(){ return Promise.resolve(true); }\n" +
               "export function write(){}\n",
             loader: "js",
@@ -256,6 +257,47 @@ async function main() {
   check("text typed after the last submit keeps it awake", r.result.reason === "unsent-input");
   r = await run((t) => { t.state.evidence.lastUserInputAt = NOW - 80 * MIN; });
   check("a key after the last submit that leaves no text does not", r.result.ok === true, r.result);
+  {
+    const draft = (t) => {
+      t.state.evidence.lastUserInputAt = NOW - 80 * MIN;
+      t.state.evidence.lastComposerEditAt = NOW - 80 * MIN;
+    };
+    let prepared = 0;
+    r = await run((t) => {
+      draft(t);
+      t.deps.prepareComposer = async () => {
+        prepared += 1;
+        t.state.evidence.composerOnScreen = "empty";
+      };
+    });
+    check("the box is read before refusing, and an empty one lets it sleep", r.result.ok === true && prepared === 1, r.result);
+    prepared = 0;
+    r = await run((t) => {
+      draft(t);
+      t.state.evidence.lastUserInputAt = NOW - 5 * MIN;
+      t.state.evidence.lastComposerEditAt = NOW - 5 * MIN;
+      t.deps.prepareComposer = async () => {
+        prepared += 1;
+      };
+    });
+    check(
+      "a pane not idle long enough is refused on the clock, without reading its box",
+      r.result.reason === "not-idle-long-enough" && prepared === 0,
+      { result: r.result, prepared },
+    );
+    r = await run((t) => {
+      draft(t);
+      t.state.evidence.composerOnScreen = "empty";
+      t.state.duringList = (s) => {
+        s.evidence = { ...s.evidence, composerOnScreen: "text" };
+      };
+    });
+    check(
+      "text showing in the box while the processes are listed keeps it awake",
+      r.result.reason === "unsent-input" && r.calls.stop.length === 0,
+      r.result,
+    );
+  }
   r = await run((t) => { t.state.session.lastOutputAt = NOW - 5 * MIN; });
   check("recent output keeps it awake", r.result.reason === "not-idle-long-enough");
   r = await run((t) => { t.state.session.lastInputAt = NOW - 5 * MIN; });
@@ -529,6 +571,55 @@ async function main() {
     t.state.processes = [...t.state.processes, { pid: 103, parentPid: 100, startMs: NOW - 300 * MIN, command: "node vite" }];
   });
   check("a dev server in the pane keeps it awake", r.result.reason === "other-processes" && r.calls.stop.length === 0, r.result);
+  {
+    // A Claude typed into a plain zsh pane whose prompt theme (powerlevel10k)
+    // forked its git status workers: copies of the pane's shell, disowned to
+    // init, in its session and on its terminal, one running gitstatusd.
+    const shellAt = NOW - 200 * MIN;
+    const promptPane = (t, extra = []) => {
+      // gitstatus's subshell (109) forked the workers and exited: they keep its group.
+      const inSession = (pid, parentPid, startMs, command, processGroupId) => ({ pid, parentPid, startMs, command, sessionId: 100, processGroupId });
+      t.state.processes = [
+        inSession(100, 1, shellAt, "/usr/bin/zsh -l", 100),
+        inSession(101, 100, shellAt + 5 * MIN, "node /usr/local/bin/claude", 101),
+        inSession(102, 101, shellAt + 5 * MIN + 2_000, "node /srv/mcp/index.js", 101),
+        inSession(110, 1, shellAt, "/usr/bin/zsh -l", 109),
+        inSession(111, 1, shellAt + 1_000, "/usr/bin/zsh -l", 109),
+        inSession(112, 111, shellAt + 1_000, "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -t 16", 109),
+        ...extra,
+      ];
+      t.state.terminalPids = [100, 101, 102, 110, 111, 112, ...extra.map((entry) => entry.pid)];
+    };
+    for (const [how, req] of [
+      ["the timer", request()],
+      ["Sleep now", request({ placement: "visible", manual: true })],
+    ]) {
+      const said = [];
+      r = await run((t) => {
+        promptPane(t);
+        t.deps.log = (line) => said.push(line);
+      }, req);
+      check(`${how}: the prompt theme's own workers on the terminal let the pane sleep`, r.result.ok === true && r.calls.stop.length === 1, r.result);
+      check(
+        `${how}: the log names what it let through, by program only`,
+        said.some((line) => line.endsWith(", prompt helpers 110 zsh, 111 zsh, 112 gitstatusd-linux-x86_64)")) && !said.some((line) => line.includes("-G v1")),
+        said,
+      );
+      said.length = 0;
+      r = await run((t) => {
+        promptPane(t, [{ pid: 120, parentPid: 1, startMs: shellAt + 30 * MIN, command: "sleep 3600", sessionId: 100, processGroupId: 120 }]);
+        t.deps.log = (line) => said.push(line);
+      }, req);
+      check(
+        `${how}: a disowned job beside them still keeps the pane awake`,
+        r.result.reason === "other-processes" && /^terminal holder 120 sleep \+1800s: not the pane's shell$/.test(r.result.detail ?? "") && r.calls.stop.length === 0,
+        r.result,
+      );
+      if (req.manual) {
+        check("Sleep now logs why it refused, by program only", said.some((line) => line.includes("Sleep now refused: other-processes (terminal holder 120 sleep")) && !said.some((line) => line.includes("3600")), said);
+      }
+    }
+  }
   r = await run((t) => {
     t.state.duringList = (s) => { s.session = { ...s.session, generationId: "gen-2" }; };
   });
@@ -749,7 +840,7 @@ async function main() {
     logged.state.evidence.lastComposerEditAt = NOW - 1_000;
     await ah.hibernateAgentPane(manual(), logged.deps);
     await ah.hibernateAgentPane(manual(), logged.deps);
-    check("each refusal of Sleep now is logged", said.length === 2 && said[0] === "pane=pane-1 Sleep now refused: unsent-input", said);
+    check("each refusal of Sleep now is logged", said.length === 2 && said[0] === "pane=pane-1 Sleep now refused: unsent-input (input box not read)", said);
     said.length = 0;
     logged.state.evidence.lastComposerEditAt = NOW - 90 * MIN;
     await ah.hibernateAgentPane(manual(), logged.deps);
@@ -1290,6 +1381,316 @@ async function main() {
       e.backgroundRunning > 0 && shared.judgeAgentEvidence({ ...e, chipState: "idle" }, "claude") === "agent-busy",
       e,
     );
+  }
+
+  // ── The input box, read from the screen ──
+  // Keys alone say a draft may sit in the box; the screen says whether it
+  // does. Frames are invented, drawn the way Claude Code and Codex draw
+  // theirs: Claude's box between two full-width rules over its footer, its
+  // placeholder dim with the caret on the first letter; Codex's "›" row over
+  // its footer.
+  {
+    const COLS = 60;
+    const ROWS = 14;
+    const RULE = "─".repeat(COLS);
+    const CARET = "\x1b[7m \x1b[27m";
+    // Claude Code's footer while its box holds text; "? for shortcuts" only
+    // shows under an empty box.
+    const TEXT = "  esc×2 to clear";
+    const claudeFrame = (box, footer = "  ? for shortcuts") =>
+      "\x1b[?1049h\x1b[H\x1b[2J" +
+      ["⏺ Renamed the importer and updated its tests.", "", RULE, ...box, RULE, footer].join("\r\n");
+    const codexFrame = (composer) =>
+      "\x1b[?1049h\x1b[H\x1b[2J" +
+      ["• Renamed the importer and updated its tests.", "", ...composer, "", "  gpt-5.6-sol default · Context 92% left"].join("\r\n");
+    H.tails = {};
+    H.dims = {};
+    const out = (paneId, text) => {
+      const chunk = Buffer.from(text);
+      (H.tails[paneId] ??= []).push(chunk);
+      H.taps.get(paneId)?.(chunk);
+    };
+    const keys = (paneId, ...presses) => {
+      for (const press of presses) notify.noteTerminalUserInput(paneId, press);
+    };
+    // The key's echo and the frame have settled: read a few seconds later.
+    const realNow = Date.now;
+    const later = async (fn) => {
+      Date.now = () => realNow() + 5_000;
+      try {
+        return await fn();
+      } finally {
+        Date.now = realNow;
+      }
+    };
+    const seen = (paneId) =>
+      later(async () => {
+        await notify.prepareTerminalAgentComposer(paneId);
+        const ev = notify.terminalAgentHibernationEvidence(paneId);
+        return { ev, verdict: shared.judgeAgentEvidence({ ...ev, chipState: "idle" }, ev.runtime) };
+      });
+    const panes = [
+      ["c1", "claude"],
+      ["c2", "claude"],
+      ["c3", "claude"],
+      ["x1", "codex"],
+      ["g1", "grok"],
+    ];
+    notify.syncTerminalNotifyPanes({
+      workspaceId: "ws-box",
+      workspaceName: "B",
+      panes: panes.map(([paneId, runtimeHint]) => ({ paneId, tabId: "tb", tabTitle: "T", excluded: false, runtimeHint })),
+    });
+    for (const [paneId] of panes) H.dims[paneId] = { cols: COLS, rows: ROWS };
+
+    // A decision through main with the notifier's own evidence, the pane
+    // quiet for 40 minutes.
+    const decideWith = async (paneId, req = request({ paneId })) =>
+      later(async () => {
+        ah.resetAgentHibernationForTests();
+        const lines = [];
+        const t = makeDeps({ log: (line) => lines.push(line) });
+        const base = realNow();
+        t.deps.now = () => Date.now() + 40 * MIN;
+        t.state.session = { ...t.state.session, createdAt: base - 60 * MIN, lastInputAt: base - 60 * MIN, lastOutputAt: base - 60 * MIN };
+        t.deps.evidence = (id) => ({
+          ...notify.terminalAgentHibernationEvidence(id),
+          chipState: "idle",
+          structured: true,
+          settledAt: base - 60 * MIN,
+        });
+        t.deps.prepareComposer = (id) => notify.prepareTerminalAgentComposer(id);
+        const result = await ah.hibernateAgentPane(req, t.deps);
+        return { result, lines, stops: t.calls.stop.length };
+      });
+
+    // Typed, then erased with Backspace: the keys still say a draft.
+    out("c1", claudeFrame([`❯ ${CARET}`]));
+    keys("c1", ..."fix the flaky test");
+    out("c1", claudeFrame([`❯ fix the flaky test${CARET}`], TEXT));
+    keys("c1", ...Array(18).fill("\x7f"));
+    out("c1", claudeFrame([`❯ ${CARET}`]));
+    let ev = notify.terminalAgentHibernationEvidence("c1");
+    check(
+      "typed then erased with Backspace: the keys alone still believe a draft",
+      shared.unsentInputBelieved(ev) && ev.composerOnScreen === null,
+      ev,
+    );
+    let s = await seen("c1");
+    check("the screen shows the box empty, so it is not unsent text", s.ev.composerOnScreen === "empty" && s.verdict === null, s);
+    check(
+      "and the stamps other draft guards read are left as they were",
+      s.ev.lastComposerEditAt > s.ev.lastSubmitAt && s.ev.lastUserInputAt > s.ev.lastSubmitAt,
+      s.ev,
+    );
+    let d = await decideWith("c1");
+    check(
+      "it sleeps after the idle time, and the log says what was seen",
+      d.result.ok === true && d.stops === 1 && d.lines.some((line) => /claude is sleeping \(.*idle 1800s, input box empty on screen, census/.test(line)),
+      d,
+    );
+    d = await decideWith("c1", request({ paneId: "c1", placement: "visible", manual: true }));
+    check(
+      "Sleep now gives the same answer",
+      d.result.ok === true && d.lines.some((line) => /Sleep now, input box empty on screen/.test(line)),
+      d,
+    );
+    check("no text from the box reaches the log", !d.lines.some((line) => line.includes("flaky")), d.lines);
+
+    // Within a moment of a key the screen may not show it yet: not read.
+    keys("c1", "x");
+    out("c1", claudeFrame([`❯ x${CARET}`], TEXT));
+    await notify.prepareTerminalAgentComposer("c1");
+    ev = notify.terminalAgentHibernationEvidence("c1");
+    check("a key a moment ago: the box is not read yet", ev.composerOnScreen === null, ev);
+    // The pane resized and nothing was drawn since: not read.
+    H.dims.c1 = { cols: COLS + 20, rows: ROWS };
+    s = await seen("c1");
+    check("a pane resized since its last frame is not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    H.dims.c1 = { cols: COLS, rows: ROWS };
+    s = await seen("c1");
+    check("one typed letter is text", s.ev.composerOnScreen === "text" && s.verdict === "unsent-input", s.ev);
+    keys("c1", "\r");
+    check("a submit ends the belief and lets the screen go", !shared.unsentInputBelieved(notify.terminalAgentHibernationEvidence("c1")));
+
+    // Up recalls an earlier prompt into the box: real text, kept awake.
+    out("c2", claudeFrame([`❯ ${CARET}`]));
+    keys("c2", "\x1b[A");
+    out("c2", claudeFrame([`❯ rerun the migration${CARET}`], TEXT));
+    s = await seen("c2");
+    check("Up with the recalled prompt still in the box stays awake", s.ev.composerOnScreen === "text" && s.verdict === "unsent-input", s.ev);
+    d = await decideWith("c2");
+    check(
+      "the log says text was seen, never which",
+      d.result.reason === "unsent-input" &&
+        d.result.detail === "text in the input box on screen" &&
+        d.lines.some((line) => line === "pane=c2 stays awake: unsent-input (text in the input box on screen)") &&
+        !d.lines.some((line) => line.includes("migration")),
+      d,
+    );
+    d = await decideWith("c2", request({ paneId: "c2", placement: "visible", manual: true }));
+    check("Sleep now refuses it too", d.result.reason === "unsent-input" && d.stops === 0, d);
+    // Down past the newest prompt empties it again.
+    keys("c2", "\x1b[B");
+    out("c2", claudeFrame([`❯ ${CARET}`]));
+    s = await seen("c2");
+    check("Down back to an empty box: it can sleep", s.ev.composerOnScreen === "empty" && s.verdict === null, s.ev);
+    // Moved out of watch and back: what it printed meanwhile went unseen,
+    // so the screen kept from before is dropped.
+    const syncBox = (excludedId) =>
+      notify.syncTerminalNotifyPanes({
+        workspaceId: "ws-box",
+        workspaceName: "B",
+        panes: panes.map(([paneId, runtimeHint]) => ({ paneId, tabId: "tb", tabTitle: "T", excluded: paneId === excludedId, runtimeHint })),
+      });
+    syncBox("c2");
+    syncBox(null);
+    ev = await later(() => notify.terminalAgentHibernationEvidence("c2"));
+    check("a pane excluded and included again has no screen from before", ev.composerOnScreen === null, ev);
+
+    // Real drafts, one line and several, and what an empty box may show.
+    keys("c3", ..."split the parser");
+    const box = async (rows, footer) => {
+      out("c3", claudeFrame(rows, footer));
+      return seen("c3");
+    };
+    const cases = [
+      ["one line of typed text stays awake", [`❯ split the parser${CARET}`], TEXT, "text", "unsent-input"],
+      ["several lines stay awake", ["❯ split the parser", `  into three files${CARET}`], TEXT, "text", "unsent-input"],
+      ["a first line left empty above typed lines stays awake", ["❯ ", `  into three files${CARET}`], TEXT, "text", "unsent-input"],
+      ["a pasted-text marker stays awake", [`❯ [Pasted text #1 +40 lines]${CARET}`], TEXT, "text", "unsent-input"],
+      [
+        "an empty box showing the dim placeholder (caret on its first letter) counts as empty: typed text is never dim",
+        [`❯ \x1b[7mT\x1b[27m\x1b[2mry "write a test for the importer"\x1b[22m`],
+        undefined,
+        "empty",
+        null,
+      ],
+      ["a dim suggestion in an unfocused box counts as empty", ["❯ \x1b[2mrun the full test suite\x1b[22m"], undefined, "empty", null],
+      [
+        "a suggestion in a gray color, not dim, cannot be told from typed text: stays awake",
+        ["❯ \x1b[38;5;245mrun the full test suite\x1b[39m"],
+        undefined,
+        "text",
+        "unsent-input",
+      ],
+      ["typed text after a dim completion stays awake", ["❯ /comp\x1b[2mact\x1b[22m"], TEXT, "text", "unsent-input"],
+      ["an empty box of several rows (a draft that may have scrolled) is not read: stays awake", ["❯ ", "  "], undefined, null, "unsent-input"],
+      ["a box with no footer under it is not read: stays awake", [`❯ ${CARET}`], "  Opus 4.8 · ctx 41%", null, "unsent-input"],
+      ["the mode line is a footer too", [`❯ ${CARET}`], "  ⏵⏵ accept edits on (shift+tab to cycle)", "empty", null],
+    ];
+    for (const [name, rows, footer, reading, verdict] of cases) {
+      s = await box(rows, footer);
+      check(name, s.ev.composerOnScreen === reading && s.verdict === verdict, { reading: s.ev.composerOnScreen, verdict: s.verdict });
+    }
+    {
+      // The rounded box draws its rules with corners.
+      const rounded = (row) =>
+        "\x1b[?1049h\x1b[H\x1b[2J" + [`╭${"─".repeat(COLS - 2)}╮`, row, `╰${"─".repeat(COLS - 2)}╯`, "  ? for shortcuts"].join("\r\n");
+      out("c3", rounded(`│ > ${CARET}`.padEnd(COLS - 1) + "│"));
+      s = await seen("c3");
+      check("the older rounded box, empty, reads empty", s.ev.composerOnScreen === "empty", s.ev);
+      out("c3", rounded(`│ > split the parser${CARET}`.padEnd(COLS - 1) + "│"));
+      s = await seen("c3");
+      check("and with text in it, text", s.ev.composerOnScreen === "text", s.ev);
+    }
+    {
+      // A draft that draws the box inside the box: its rows are indented
+      // under the glyph, so they never pass for the real rules.
+      const inner = "─".repeat(COLS - 4);
+      out("c3", claudeFrame([`❯ ${inner}`, "  ❯ ", `  ${inner}`, "  ? for shortcuts"], "  esc×2 to clear"));
+      s = await seen("c3");
+      check("a draft that copies an empty box is not taken for one", s.ev.composerOnScreen !== "empty" && s.verdict === "unsent-input", s.ev);
+    }
+    {
+      // An older empty frame left above the live box (a resize leftover):
+      // the lowest box is the one read.
+      const stale = ["", RULE, `❯ ${CARET}`, RULE, "  ? for shortcuts", ""];
+      const twoBoxes = (live, footer) =>
+        "\x1b[?1049h\x1b[H\x1b[2J" + [...stale, RULE, ...live, RULE, footer].join("\r\n");
+      out("c3", twoBoxes([`❯ split the parser${CARET}`], TEXT));
+      s = await seen("c3");
+      check("an older empty frame above a draft: the draft is read", s.ev.composerOnScreen === "text" && s.verdict === "unsent-input", s.ev);
+      out("c3", twoBoxes([`❯ split the parser${CARET}`], "  Opus 4.8 · ctx 41%"));
+      s = await seen("c3");
+      check("and with a footer it does not know under the draft, nothing is read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    }
+
+    // Codex: its screen is kept anyway; the "›" row over its footer.
+    out("x1", codexFrame(["› \x1b[2mAsk Codex to do anything\x1b[22m"]));
+    keys("x1", ..."tighten the retry");
+    out("x1", codexFrame(["› tighten the retry"]));
+    s = await seen("x1");
+    check("Codex: typed text stays awake", s.ev.composerOnScreen === "text" && s.verdict === "unsent-input", s.ev);
+    out("x1", codexFrame(["› tighten the retry", "  and its backoff"]));
+    s = await seen("x1");
+    check("Codex: several lines stay awake", s.ev.composerOnScreen === "text", s.ev);
+    out("x1", codexFrame(["› ", "  and its backoff"]));
+    s = await seen("x1");
+    check("Codex: an empty first line above typed lines stays awake", s.ev.composerOnScreen === "text", s.ev);
+    keys("x1", ...Array(17).fill("\x7f"));
+    out("x1", codexFrame(["› \x1b[2mAsk Codex to do anything\x1b[22m"]));
+    s = await seen("x1");
+    check("Codex: erased back to its dim placeholder, it can sleep", s.ev.composerOnScreen === "empty" && s.verdict === null, s.ev);
+    out("x1", codexFrame(["› ", "", ""]));
+    s = await seen("x1");
+    check("Codex: blank rows under an empty first line (a draft that may have scrolled) are not read", s.ev.composerOnScreen === null, s.ev);
+    out("x1", "\x1b[?1049h\x1b[H\x1b[2J• Renamed the importer.\r\n\r\n› ");
+    s = await seen("x1");
+    check("Codex: no footer under the row, not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    {
+      // An older empty frame left above the live composer (a resize
+      // leftover), the live footer one the reader does not know: the
+      // stale box is not read for the live one.
+      const stale = ["› \x1b[2mAsk Codex to do anything\x1b[22m", "", "  ? for shortcuts", ""];
+      out("x1", "\x1b[?1049h\x1b[H\x1b[2J" + [...stale, "› tighten the retry", "", "  sol-9 default · 92% context left"].join("\r\n"));
+      s = await seen("x1");
+      check("Codex: an older empty frame above a draft under an unknown footer is not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    }
+    {
+      // Excluded while the user types, then included again: Codex redraws
+      // only the cells that change, so the screen must come from the pty's
+      // recorded output, not from what the notifier saw before the gap.
+      const placeholder = codexFrame(["› \x1b[2mAsk Codex to do anything\x1b[22m"]);
+      const footerRepaint = "\x1b[5;1H\x1b[2K  gpt-5.6-sol default · Context 91% left";
+      out("x1", placeholder);
+      s = await seen("x1");
+      check("Codex: before the gap the box reads empty", s.ev.composerOnScreen === "empty", s.ev);
+      syncBox("x1");
+      out("x1", codexFrame(["› tighten the retry"]));
+      syncBox(null);
+      out("x1", footerRepaint);
+      s = await seen("x1");
+      check(
+        "Codex: a draft typed while excluded is read from the recorded output once included again",
+        s.ev.composerOnScreen === "text" && s.verdict === "unsent-input",
+        s.ev,
+      );
+      // No recorded output to rebuild from: not read until the next submit.
+      syncBox("x1");
+      H.tails.x1 = [];
+      syncBox(null);
+      out("x1", footerRepaint);
+      s = await seen("x1");
+      check("Codex: included again with nothing recorded, the box is not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+      keys("x1", "\r");
+      // The next key a moment after the submit, so it counts as a new draft.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      keys("x1", "a", "\x7f");
+      out("x1", placeholder);
+      s = await seen("x1");
+      check("Codex: after the next submit the box is read again", s.ev.composerOnScreen === "empty", s.ev);
+    }
+
+    // A runtime whose box is not read: today's rule.
+    out("g1", claudeFrame([`❯ ${CARET}`]));
+    keys("g1", ..."draft", ...Array(5).fill("\x7f"));
+    s = await seen("g1");
+    check("Grok: the box is not read, the keys decide as before", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    d = await decideWith("g1", request({ paneId: "g1", runtime: "grok" }));
+    check("and the log says it was not read", d.result.reason === "unsent-input" && d.result.detail === "input box not read", d);
+    H.tails = undefined;
+    H.dims = undefined;
   }
 
   // ── The log: one line per change of verdict ──

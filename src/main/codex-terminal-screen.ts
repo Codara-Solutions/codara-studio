@@ -1,6 +1,7 @@
 import { Terminal } from "@xterm/headless";
 import { classifyCodexScreen } from "@shared/agent-patterns";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 
 // Retain terminal cells, not a concatenation of repaint bytes. A shimmer may
 // update one letter or timer digit while the rest of the busy footer stays put.
@@ -36,6 +37,18 @@ export class CodexTerminalScreen {
   state(): "working" | "idle" | null {
     if (this.disposed || this.pending > 0) return null;
     return this.readState();
+  }
+
+  /** Its input box as the screen shows it (agent-composer-screen.ts); null while bytes are still parsed. */
+  composer(cols: number, rows: number): ComposerReading | null {
+    if (this.disposed || this.pending > 0) return null;
+    if (cols !== this.terminal.cols || rows !== this.terminal.rows) return null;
+    return readComposer(viewportRows(this.terminal), "codex", cols);
+  }
+
+  settled(): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    return new Promise((resolve) => this.terminal.write("", resolve));
   }
 
   markCompleted(): void {

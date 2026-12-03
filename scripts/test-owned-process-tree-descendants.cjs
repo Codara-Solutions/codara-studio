@@ -105,8 +105,26 @@ async function main() {
   if (process.platform === "linux") {
     check(
       "a /proc stat line parses past a name with spaces and parentheses",
-      JSON.stringify(mod.parseProcStat("42 (a (b) c) S 7 42 42 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 12345 0 0")) ===
-        JSON.stringify({ parentPid: 7, startTicks: 12345, name: "a (b) c" }),
+      JSON.stringify(mod.parseProcStat("42 (a (b) c) S 7 41 42 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 12345 0 0")) ===
+        JSON.stringify({ parentPid: 7, processGroupId: 41, sessionId: 42, startTicks: 12345, name: "a (b) c" }),
+    );
+    // The census proves a prompt theme's worker shell is in the pane shell's
+    // session; ps rows have no session, so only /proc says.
+    const listed = await mod.listProcessesWithCommands(0);
+    // The listing leaves this process out; its parent is there.
+    const parent = listed?.find((entry) => entry.pid === process.ppid);
+    const parentStat = require("node:fs").readFileSync(`/proc/${process.ppid}/stat`, "utf8");
+    // 0 (outside this pid namespace, as in a sandbox) is no id: left out.
+    const parentField = (index) => {
+      const value = Number(parentStat.slice(parentStat.lastIndexOf(")") + 2).split(" ")[index]);
+      return value > 0 ? value : undefined;
+    };
+    check("the /proc listing carries each process's session", parent !== undefined && parent.sessionId === parentField(3), parent);
+    check("the /proc listing carries each process's group", parent !== undefined && parent.processGroupId === parentField(2), parent);
+    check(
+      "a session or group of 0 (outside the pid namespace) is unknown",
+      JSON.stringify(mod.parseProcStat("42 (x) S 7 0 0 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 12345 0 0")) ===
+        JSON.stringify({ parentPid: 7, startTicks: 12345, name: "x" }),
     );
     check("a mangled stat line is refused", mod.parseProcStat("42 no parens") === null);
     {

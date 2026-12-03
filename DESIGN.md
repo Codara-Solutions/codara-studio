@@ -1621,7 +1621,8 @@ needs no new place in the rail.
   swaps: the holder takes the chooser's old number, or loses its pin when
   the chooser had none. A holder whose pane is closed gives the number up;
   one waiting in the saved layout of a workspace not opened since Studio
-  started is not closed: it is shown, and it swaps.
+  started is not closed: it is shown, and it swaps. So does a Cora chat or
+  a worktree's background agent that is not a row on the board.
   The chooser's own number is outlined. "Taken numbers swap" sits under the
   grid. A pinned row also gets Unpin.
 - Keyboard in the grid: the arrows walk it (Up from the top row reaches
@@ -1632,7 +1633,15 @@ needs no new place in the rail.
   lanes' raised cap, 2026-12-03; it was `--rule` and `--ink-dim`).
   The tile's colour tints only the cap's bottom edge, never a fill. Its
   tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS),
-  and on a one-line row the workspace after it.
+  and on a one-line row the workspace after it,
+  or only "Pinned as 3" when the user gave those keys to something else.
+- A workspace row in the Workspaces view has the same Pin as (and Unpin) in
+  its menu, the same grid in place of the list, and the same key cap right
+  after its name (after the branch on a worktree row): the name gives way,
+  never the tab count or the hover actions, and the tile keeps the
+  workspace's identity.
+  There the cap is the quiet shared one (`--rule` edge, `--ink-dim` digit,
+  15px); the raised cap is the Agents lanes' own.
 - Pinned rows lead their own section, by number; nothing else moves.
 - A session's number belongs to its conversation: the runtime and session id
   Studio holds for the pane (`agentSession`: Claude's forced id, Codex's
@@ -1658,11 +1667,13 @@ needs no new place in the rail.
   `workspace-jump-chords.ts`: Cmd+Shift+3/4/5 are macOS screenshots,
   Ctrl+Alt is AltGr on Windows, Alt+Shift alone switches the keyboard
   layout on release only. Someone who had bound that command keeps their
-  keys; everyone else moves.
+  keys; everyone else moves. Someone who had unbound it wanted nothing on
+  those keys, so Alt+N starts unbound for them.
 - Pins from before numbers (a time per pane) convert once: the nine most
   recent stay, numbered 1, 2, 3 and so on in the order they were pinned;
   older ones are unpinned (old pins outlived their panes, so the oldest are
-  the likeliest dead).
+  the likeliest dead). The numbers are saved as soon as they are made, so
+  a later load never numbers them again.
 - Undo of a settle never touches pins, so a number can never come back to
   two holders.
 

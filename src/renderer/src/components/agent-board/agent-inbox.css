@@ -167,36 +167,24 @@
   color: var(--ink);
 }
 
+/* A pinned row's number in the tile's place: the shared key cap (pin-key.css),
+   raised to the tile's size in the lanes. The workspace colour still tints
+   only its bottom edge. */
+.agent-inbox-row .pin-key {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-color: var(--rule-strong);
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
 /* Seen and nothing new. */
 .agent-inbox-row.is-read .agent-inbox-row__title {
   font-weight: 400;
   color: var(--ink-dim);
-}
-
-/* A pinned row's number in the tile's place: a raised grey key cap at the
-   tile's size; the workspace colour tints only its bottom edge. */
-.agent-inbox-row__key {
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
-  border: 1px solid var(--rule-strong);
-  border-radius: 5px;
-  background: var(--panel-3);
-  box-shadow: inset 0 -1.5px 0 var(--rule-strong);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.agent-inbox-row__key.is-tinted {
-  box-shadow: inset 0 -1.5px 0 color-mix(in oklab, var(--tile-accent) 70%, transparent);
 }
 
 .agent-inbox-row__status,
@@ -549,7 +537,7 @@
   color: var(--inbox-quiet);
 }
 
-.agent-inbox-row.is-one :is(.agent-inbox-row__tile, .agent-inbox-row__key) {
+.agent-inbox-row.is-one :is(.agent-inbox-row__tile, .pin-key) {
   margin-top: 0;
 }
 
@@ -564,7 +552,7 @@
 }
 
 .agent-inbox-row.is-settled .agent-inbox-row__tile,
-.agent-inbox-row.is-settled .agent-inbox-row__key {
+.agent-inbox-row.is-settled .pin-key {
   opacity: 0.55;
 }
 
@@ -742,70 +730,6 @@
 .agent-inbox-menu__pin-now {
   margin-right: 4px;
   font-family: var(--font-mono);
-}
-
-/* Pin as: the numbers 1 to 9 in a 3 by 3 grid, in place of the list. */
-.agent-pin-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 28px);
-  gap: 6px;
-  padding: 4px 8px 2px;
-}
-
-.agent-pin-grid__cell {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--panel-3);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  cursor: default;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-
-.agent-pin-grid__cell:hover {
-  background: var(--hover-strong);
-}
-
-.agent-pin-grid__cell:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* Held by another row: a short bar in its workspace's colour. */
-.agent-pin-grid__cell.is-taken::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 4px;
-  width: 10px;
-  height: 2px;
-  margin-left: -5px;
-  border-radius: 1px;
-  background: var(--muted-2);
-}
-
-.agent-pin-grid__cell.is-taken.is-tinted::after {
-  background: var(--tile-accent);
-}
-
-.agent-pin-grid__cell.is-own {
-  border-color: var(--rule-strong);
-  background: var(--hover-strong);
-  font-weight: 600;
-}
-
-.agent-pin-grid__note {
-  margin: 4px 8px 4px;
-  color: var(--muted);
-  font-size: 11px;
 }
 
 .agent-inbox-menu__confirm {

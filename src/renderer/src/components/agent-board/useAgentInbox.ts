@@ -10,7 +10,7 @@ import type { PullRequestWatchState } from "@shared/pull-request-watch";
 import { usePullRequestWatches } from "../../git/pullRequestWatchStore";
 import { useAgentBoardSources } from "./agentBoardSources";
 import { getAgentInboxPrefs, updateAgentInbox, useAgentInboxPrefs } from "./agentInboxStore";
-import { agentConversations, boardPinPlaces, publishBoardPinPlaces } from "./agentPins";
+import { agentConversations, boardPinPlaces, publishBoardPinPlaces, publishSessionPinRows } from "./agentPins";
 
 // The board sorted into the view's sections, with what the user decided
 // about each agent applied. Runs whenever the switch is on screen, open or
@@ -60,5 +60,10 @@ export function useAgentInbox(model: AgentBoardModel, boardNow: number): AgentIn
     );
   }, [model, context]);
 
-  return useMemo(() => buildAgentInbox(model, prefs, context), [model, prefs, context]);
+  const view = useMemo(() => buildAgentInbox(model, prefs, context), [model, prefs, context]);
+  // A workspace row's Pin as grid shows these rows' numbers as taken.
+  useEffect(() => {
+    publishSessionPinRows([...view.needs, ...view.working, ...view.done, ...view.settled]);
+  }, [view]);
+  return view;
 }
