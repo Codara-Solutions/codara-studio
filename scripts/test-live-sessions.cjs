@@ -163,6 +163,17 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
   const handler = socket.slice(socket.indexOf("async function handleSessionListAll"));
   assert.match(handler.slice(0, 600), /agentSessionCallerRefusal/, "a caller in an imported pull request is refused even without a runId");
 
+  // A tab link resolves across workspaces only for a caller list_all answers:
+  // session.status checks the caller first, session.message never does.
+  {
+    const status = socket.slice(socket.indexOf("async function handleSessionStatus"));
+    const body = status.slice(0, status.indexOf("\n}\n"));
+    assert.ok(body.indexOf("agentSessionCallerRefusal") < body.indexOf("sessionForTarget("), "the caller is checked before a link is resolved");
+    assert.match(body, /sessionForTarget\(sessions, caller, sessionId, state !== null && refusal === null\)/);
+    const message = socket.slice(socket.indexOf("async function handleSessionMessage"));
+    assert.match(message.slice(0, message.indexOf("\n}\n")), /sessionForTarget\(sessions, caller, sessionId, false\)/);
+  }
+
   console.log("live-sessions: ok");
 })().catch((err) => {
   console.error(err);

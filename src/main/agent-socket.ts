@@ -2347,17 +2347,26 @@ async function sessionTabPanes(): Promise<SessionTabPane[]> {
  * The session a session tool's id names: its own session id, or the pane a
  * session runs in, by pane id, codara://tab link or tab id. `paneId` alone
  * when the pane holds no session started from the caller's workspace.
+ * `everywhere` is for a caller codara_session_list_all may answer; any other
+ * resolves links only among its own sessions' panes and its workspace's, so
+ * a refusal never lists another workspace's panes to it.
  */
 async function sessionForTarget(
   sessions: AgentSessions,
   caller: AgentSessionCaller,
   raw: string,
+  everywhere: boolean,
 ): Promise<{ record: AgentSessionRecord } | { paneId: string } | { error: string }> {
   if (raw.startsWith("as-")) {
     const record = visibleSession(sessions, caller, raw);
     return record ? { record } : { error: `no session ${raw.slice(0, 80)} was started from your workspace` };
   }
-  const named = resolveSessionTarget(raw, await sessionTabPanes());
+  let panes = await sessionTabPanes();
+  if (!everywhere) {
+    const own = new Set(sessions.visibleTo(caller).map((entry) => entry.paneId));
+    panes = panes.filter((pane) => own.has(pane.paneId) || (caller.workspaceId !== null && pane.workspaceId === caller.workspaceId));
+  }
+  const named = resolveSessionTarget(raw, panes);
   if (named.kind === "refused") return { error: named.error };
   const paneId = named.kind === "pane" ? named.paneId : raw;
   const record = sessions.visibleTo(caller).find((entry) => entry.paneId === paneId && entry.closedAt === null);
@@ -2370,15 +2379,20 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
   const caller = await agentSessionCaller(params);
   const sessionId = stringParam(params, "id");
   if (sessionId) {
-    const found = await sessionForTarget(sessions, caller, sessionId);
+    // Sessions someone else started are for the callers codara_session_list_all
+    // answers; Cora chats are not given it.
+    const state = sessionId.startsWith("as-") ? null : await loadState();
+    const refusal = !state
+      ? null
+      : caller.run
+        ? "a Cora chat reads only the sessions it started"
+        : await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
+    const found = await sessionForTarget(sessions, caller, sessionId, state !== null && refusal === null);
     if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
     if ("record" in found) return successResponse(id, sessions.view(found.record));
-    // Cora chats are not given codara_session_list_all.
-    if (caller.run) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
-    // A session someone else started: what codara_session_list_all shows of it.
-    const state = await loadState();
-    const refusal = await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
+    if (caller.run || !state) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
     if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "read sessions"));
+    // A session someone else started: what codara_session_list_all shows of it.
     const live = buildLiveSessions(agentBoardActivity(), state.workspaces).find((entry) => entry.id === found.paneId);
     if (live) return successResponse(id, { ...live, startedHere: false });
     return errorResponse(
@@ -2439,7 +2453,7 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   const sessions = agentSessions();
   await sessions.load();
   const caller = await agentSessionCaller(params);
-  const found = await sessionForTarget(sessions, caller, sessionId);
+  const found = await sessionForTarget(sessions, caller, sessionId, false);
   if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
   if (!("record" in found)) {
     return pty.exists(found.paneId)

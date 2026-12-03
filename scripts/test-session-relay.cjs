@@ -878,6 +878,10 @@ function harness(lib) {
     const production = fs.readFileSync(path.join(ROOT, "src", "main", "remote-access", "production.ts"), "utf8");
     assert.match(production, /pty\.write\(result\.paneId, data\);\s*noteTerminalUserInput\(result\.paneId, data\);/);
     const relayMain = fs.readFileSync(path.join(ROOT, "src", "main", "session-relay", "index.ts"), "utf8");
+    // agy's word is read right before the relay is made and before Send, and busy() uses it.
+    assert.match(relayMain, /await prepareTarget\(input\.request\.target\);\s*const created = relays\.create\(input\.request\);/);
+    assert.match(relayMain, /if \(waiting\) await prepareTarget\(waiting\.target\.id\);\s*return relays\.decide\(relayId, decision as RelayDecision\);/);
+    assert.match(relayMain, /antigravity: antigravityEvidence\.current\(target\)/);
     const save = relayMain.slice(relayMain.indexOf("function saveAnswerTimes"));
     assert.match(save.slice(0, save.indexOf("\n}\n")), /fsyncSync\(fd\)[\s\S]*renameSync[\s\S]*fsyncSync\(dir\)/, "the answer count is on disk before the paste");
   }
@@ -969,7 +973,8 @@ function harness(lib) {
       [{ listProcesses: async () => null }, /could not be listed/],
       [{ terminalPids: async () => { throw new Error("ps failed"); } }, /could not be listed/],
       [{ classify: () => ({ ok: false, reason: "no-agent-process" }) }, /no agy process runs in that tab/],
-      [{ classify: () => ({ ok: false, reason: "other-processes", detail: "second agy 77 agy" }) }, /cannot confirm.*second agy/],
+      // Never the pane's process ids or names to the caller.
+      [{ classify: () => ({ ok: false, reason: "other-processes", detail: "late child 77 node +412s" }) }, /^Codara cannot confirm Antigravity waits at its prompt: its tab runs other programs besides agy$/],
       // Windows, or a /proc that cannot be read: no proof, no paste.
       [{ open: async () => null }, /cannot be read on this system/],
       [{ open: async () => [] }, /holds 0 conversations/],
@@ -985,6 +990,42 @@ function harness(lib) {
       assert.match(result.why, why);
     }
     assert.deepEqual(lib.antigravityVerdictCheck("c-heron", { ok: true }), { ok: true, conversationId: "c-heron" });
+
+    // What busy() reads at Send: the check made just before, while fresh and
+    // for the same agent start, then agy's flags read again, last.
+    {
+      const clock = { now: 50_000 };
+      const flags = new Map([["c-heron", { ok: true, conversationId: "c-heron" }]]);
+      const reads = [];
+      let next = { ok: true, conversationId: "c-heron" };
+      const evidence = new lib.AntigravityRelayEvidence({
+        check: async (paneId) => (reads.push(paneId), next),
+        flags: (id) => flags.get(id) ?? { ok: false, why: "unknown" },
+        now: () => clock.now,
+      });
+      const agy = { id: "pane-agy", runtime: "antigravity", sessionSince: 7 };
+      assert.equal(evidence.current(agy), null, "nothing read yet");
+      await evidence.prepare({ ...agy, runtime: "claude" });
+      assert.deepEqual(reads, [], "Claude Code and Codex read nothing of agy");
+      await evidence.prepare(agy);
+      assert.deepEqual(reads, ["pane-agy"]);
+      assert.deepEqual(evidence.current(agy), { ok: true, conversationId: "c-heron" });
+      // agy turned busy after the prepare: the last synchronous read says so.
+      flags.set("c-heron", { ok: false, why: "it is working (agy marks it working)" });
+      assert.deepEqual(evidence.current(agy), { ok: false, why: "it is working (agy marks it working)" });
+      flags.set("c-heron", { ok: true, conversationId: "c-heron" });
+      // Another agent started in the pane since.
+      assert.equal(evidence.current({ ...agy, sessionSince: 8 }), null);
+      // Stale: a check from before does not stand for a later Send.
+      clock.now += lib.ANTIGRAVITY_CHECK_FRESH_MS + 1;
+      assert.equal(evidence.current(agy), null);
+      assert.match(lib.relayTargetRefusal("antigravity", { ...agyIdle, antigravity: evidence.current(agy) }), /has not read Antigravity's own state/);
+      // A refusal is kept as read, without asking agy's flags.
+      next = { ok: false, why: "no agy process runs in that tab" };
+      await evidence.prepare(agy);
+      flags.clear();
+      assert.deepEqual(evidence.current(agy), next);
+    }
 
     // Through the store: accepted at its prompt, typed in once after Send
     // with the approval prefix; refused while it works; held while it is busy

@@ -1012,16 +1012,16 @@ Rules:
 
 - The call is refused, and nothing waits, when the target does not exist, has
   ended, is not Claude Code, Codex or Antigravity, is working, is waiting for
-  you, or has text you are typing. Grok and Pi are refused: Codara sees only
+  you, or has text you are typing. If it became busy by the time you press
+  Send, Send says so and the message keeps waiting; if it ended, the message
+  is dropped as `undeliverable`. Grok and Pi are refused: Codara sees only
   their screen, which cannot tell their prompt from a dialog.
 - Antigravity takes the message only when its tab shows it idle at its prompt
-  and `agy` itself says so: one `agy` process in the tab, holding one open
-  conversation, which `agy` does not mark busy (nor any of its subagents).
-  Codara reads this when you press Send, too. Where it cannot be read (an
-  asleep tab, Windows, a second process in the tab), the call is refused and
-  says why. If it became busy by the time you press Send, Send says
-  so and the message keeps waiting; if it ended, the message is dropped as
-  `undeliverable`.
+  and `agy` itself says so: one `agy` process in the tab (and no other
+  program), holding one open conversation, which `agy` does not mark busy
+  (nor any of its subagents). Codara reads this when you press Send, too.
+  Where it cannot be read (an asleep tab, Windows, another program in the
+  tab), the call is refused and says why.
 - The text is shown as plain text and never run or followed by Codara. Control
   characters are removed, and a text, sender or reason with invisible
   characters (zero-width, bidirectional, tag or blank characters) is refused,

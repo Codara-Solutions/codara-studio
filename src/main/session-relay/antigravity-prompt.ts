@@ -43,7 +43,8 @@ export async function antigravityPromptCheck(paneId: string, deps: AntigravityPr
   const census = deps.classify(processes, session.pid, terminalPids);
   if (!census.ok) {
     if (census.reason === "no-agent-process") return { ok: false, why: "no agy process runs in that tab" };
-    return { ok: false, why: `${UNSURE}: ${census.detail ?? "its tab runs other programs"}` };
+    // The census detail names the pane's processes: not for an outside caller.
+    return { ok: false, why: `${UNSURE}: its tab runs other programs besides agy` };
   }
   const open = await deps.open(census.agentPid).catch(() => null);
   if (!open) return { ok: false, why: `${UNSURE}: the conversation agy has open cannot be read on this system` };

@@ -67,9 +67,17 @@ process.stdin.on("data", (data) => {
 // Work agy does with its prompt on screen (a subagent's, say): only its
 // conversation list says so. The test starts it with a file.
 let background = false;
+let dialog = false;
 setInterval(() => {
   const now = fs.existsSync(LOG + ".background");
   if (now !== background) busy((background = now));
+  // A permission dialog, painted with agy's own strings; its flags left clear.
+  const asking = fs.existsSync(LOG + ".dialog");
+  if (asking !== dialog) {
+    dialog = asking;
+    if (asking) out("\x1b[H\x1b[2J Requesting permission for:\r\n  rm -rf build\r\n\r\n > Yes, allow tool call\r\n   No, deny tool call\r\n");
+    else prompt();
+  }
 }, 100);
 setTimeout(() => process.exit(0), 170000);
 `;
@@ -180,9 +188,6 @@ test("a relay addressed by tab link reaches an idle Antigravity session only aft
     await page.waitForTimeout(1_000);
     expect((await received()).length).toBe(2);
 
-    // The screen shows its prompt again while agy still marks the
-    // conversation busy: agy's own word refuses it, the screen alone does not
-    // let it in.
     await expect.poll(async () => (await listed())?.state, { timeout: 30_000 }).toMatch(/^(idle|done)$/);
     // Accepted once the slow turn has ended; it waits for Send.
     let waiting: { relayId?: string } = {};
@@ -196,6 +201,8 @@ test("a relay addressed by tab link reaches an idle Antigravity session only aft
         { timeout: 30_000, intervals: [1_000] },
       )
       .toBe("pending");
+    // The screen keeps showing the prompt while agy marks the conversation
+    // busy: agy's own word refuses it, the screen alone does not let it in.
     await writeFile(`${log}.background`, "");
     await page.waitForTimeout(500);
     const flagged = await call("session.relay", { target: link, sender: "Grok Bot", text: "And then this" });
@@ -210,6 +217,20 @@ test("a relay addressed by tab link reaches an idle Antigravity session only aft
     say(`Send while agy busy: still pending (${(await held.getByRole("alert").textContent())?.trim()})`);
     await rm(`${log}.background`);
     await held.getByRole("button", { name: "Dismiss" }).click();
+    expect((await received()).length).toBe(2);
+
+    // A permission dialog with agy's flags clear (the worst case: whether
+    // agy keeps its busy flag up during a dialog is not known): its words on
+    // screen still refuse the relay, so no Enter answers the dialog.
+    await writeFile(`${log}.dialog`, "");
+    await expect
+      .poll(async () => (await call("session.relay", { target: link, sender: "Grok Bot", text: "Into a dialog" })).error?.message ?? "accepted", {
+        timeout: 15_000,
+        intervals: [500],
+      })
+      .toMatch(/waiting for the user/);
+    say("permission dialog on screen, agy flags clear: refused, waiting for the user");
+    await rm(`${log}.dialog`);
     expect((await received()).length).toBe(2);
 
     // A link that names no open tab, and a malformed one.

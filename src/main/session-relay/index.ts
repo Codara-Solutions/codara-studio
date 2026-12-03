@@ -46,11 +46,10 @@ import {
 import {
   antigravityPromptCheck,
   antigravityVerdictCheck,
-  type AntigravityPromptCheck,
   type AntigravityPromptDeps,
 } from "./antigravity-prompt";
 import { answeredTimesInLog, SessionRelays, type RelayLogEntry } from "./store";
-import { relayTargetRefusal } from "./target";
+import { AntigravityRelayEvidence, relayTargetRefusal } from "./target";
 
 export const RELAY_LOG_FILE = "relay-log.jsonl";
 const LOG_ROTATE_BYTES = 1024 * 1024;
@@ -84,13 +83,6 @@ function resolveTarget(id: string): RelayTarget | string {
   };
 }
 
-// agy's own word is read from its process and files, which takes awaits;
-// busy() runs in the same tick as the paste. So the slow part is read just
-// before create or Send (prepareTarget) and kept a few seconds for that one
-// call, and busy() reads agy's busy flags once more, synchronously, last.
-const ANTIGRAVITY_CHECK_FRESH_MS = 5_000;
-const antigravityChecks = new Map<string, { sessionSince: number; at: number; check: AntigravityPromptCheck }>();
-
 const antigravityReaders: AntigravityPromptDeps = {
   session: (paneId) => pty.hibernationSessionInfo(paneId),
   listProcesses: () => listCensusProcesses(),
@@ -101,22 +93,15 @@ const antigravityReaders: AntigravityPromptDeps = {
     antigravitySleepVerdict(agentPid, command, conversationId, undefined, otherPids),
 };
 
+const antigravityEvidence = new AntigravityRelayEvidence({
+  check: (paneId) => antigravityPromptCheck(paneId, antigravityReaders),
+  flags: (conversationId) => antigravityVerdictCheck(conversationId, antigravityActivityVerdict(conversationId)),
+  now: () => Date.now(),
+});
+
 async function prepareTarget(id: string): Promise<void> {
   const target = resolveTarget(id);
-  if (typeof target === "string" || target.runtime !== "antigravity") return;
-  const check = await antigravityPromptCheck(target.id, antigravityReaders);
-  for (const [paneId, entry] of antigravityChecks) {
-    if (Date.now() - entry.at > ANTIGRAVITY_CHECK_FRESH_MS) antigravityChecks.delete(paneId);
-  }
-  antigravityChecks.set(target.id, { sessionSince: target.sessionSince, at: Date.now(), check });
-}
-
-function antigravityNow(target: RelayTarget): AntigravityPromptCheck | null {
-  const entry = antigravityChecks.get(target.id);
-  if (!entry || entry.sessionSince !== target.sessionSince || Date.now() - entry.at > ANTIGRAVITY_CHECK_FRESH_MS) return null;
-  if (!entry.check.ok) return entry.check;
-  const { conversationId } = entry.check;
-  return antigravityVerdictCheck(conversationId, antigravityActivityVerdict(conversationId));
+  if (typeof target !== "string") await antigravityEvidence.prepare(target);
 }
 
 function busy(target: RelayTarget): string | null {
@@ -129,7 +114,7 @@ function busy(target: RelayTarget): string | null {
     lastUserInputAt: evidence?.lastUserInputAt ?? 0,
     lastSubmitAt: evidence?.lastSubmitAt ?? 0,
     now: Date.now(),
-    ...(target.runtime === "antigravity" && live ? { antigravity: antigravityNow(target) } : {}),
+    ...(target.runtime === "antigravity" && live ? { antigravity: antigravityEvidence.current(target) } : {}),
   });
 }
 

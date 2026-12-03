@@ -49,3 +49,43 @@ export function relayTargetRefusal(runtime: string, evidence: RelayPaneEvidence)
   if (!agy) return "Codara has not read Antigravity's own state for it";
   return agy.ok ? null : agy.why;
 }
+
+export interface AntigravityEvidenceDeps {
+  /** agy's own word, read from its process and files (antigravityPromptCheck). */
+  check(paneId: string): Promise<AntigravityPromptCheck>;
+  /** agy's busy flags for one conversation, read synchronously. */
+  flags(conversationId: string): AntigravityPromptCheck;
+  now(): number;
+}
+
+/** How long a check read just before a create or a Send stands for it. */
+export const ANTIGRAVITY_CHECK_FRESH_MS = 5_000;
+
+/**
+ * agy's word for busy(). Reading it takes awaits, and busy() runs in the same
+ * tick as the paste: so the slow part is read just before a create or a Send
+ * (prepare) and stands for that call only while fresh and for the same agent
+ * start; current() reads agy's busy flags once more, synchronously, last.
+ */
+export class AntigravityRelayEvidence {
+  private readonly checks = new Map<string, { sessionSince: number; at: number; check: AntigravityPromptCheck }>();
+
+  constructor(private readonly deps: AntigravityEvidenceDeps) {}
+
+  async prepare(target: { id: string; runtime: string; sessionSince: number }): Promise<void> {
+    if (target.runtime !== "antigravity") return;
+    const check = await this.deps.check(target.id);
+    const at = this.deps.now();
+    for (const [paneId, entry] of this.checks) {
+      if (at - entry.at > ANTIGRAVITY_CHECK_FRESH_MS) this.checks.delete(paneId);
+    }
+    this.checks.set(target.id, { sessionSince: target.sessionSince, at, check });
+  }
+
+  current(target: { id: string; sessionSince: number }): AntigravityPromptCheck | null {
+    const entry = this.checks.get(target.id);
+    if (!entry || entry.sessionSince !== target.sessionSince || this.deps.now() - entry.at > ANTIGRAVITY_CHECK_FRESH_MS) return null;
+    if (!entry.check.ok) return entry.check;
+    return this.deps.flags(entry.check.conversationId);
+  }
+}
