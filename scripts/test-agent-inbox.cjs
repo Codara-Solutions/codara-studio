@@ -20,6 +20,10 @@
 //      the number follows the conversation into a new pane; pinned rows lead
 //      their section by number; Alt+N opens its holder, never wakes a
 //      sleeper, and does nothing for a number nobody holds.
+//  10. A folded row (Done, Settled) keeps in its tooltip and spoken name
+//      what its hidden line said: a sleeper's last report, not only its
+//      fixed "stopped to save memory" text; a run's tool or detail when it
+//      said nothing; the branch. A seen row in Done still says "done".
 //   9. A session waiting in the saved layout of a workspace not opened since
 //      Studio started still holds its number: the grid shows it, choosing
 //      its number swaps instead of dropping its pin, and Alt+N opens its
@@ -671,6 +675,32 @@ async function testPinsInSavedLayouts(I) {
   P.publishAgentBoardSources(null);
 }
 
+function testFoldedRows(I) {
+  console.log("folded rows");
+  const SLEEP = "Stopped to save memory. Opening it resumes the conversation.";
+  const cards = [
+    card("pane:sleeper", { sleeping: true, status: "Sleeping", tone: "muted", message: SLEEP, says: { kind: "said", text: "Parser fixed, 14 tests pass." }, since: NOW - 2 * HOUR }),
+    card("pane:noted", { message: null, says: { kind: "said", text: "Wrote the rail note." } }),
+    card("run:auto", { source: "cora", runtime: "cora", message: null, detail: "Automation", says: null, workspaceId: "ws-c" }),
+    card("pane:seen", { since: NOW - 3 * HOUR, message: "Done.", says: { kind: "said", text: "Done." } }),
+  ];
+  const context = { now: NOW, pullRequests: {}, branches: { "ws-a": "fix/zebra", "ws-c": null } };
+  const view = I.buildAgentInbox(model(cards), I.emptyAgentInboxPrefs(), context);
+  const by = Object.fromEntries(view.done.map((row) => [row.key, row]));
+  const sleeperTip = I.agentInboxRowTip(by["pane:sleeper"], true);
+  check("a sleeping row's tooltip leads with its last report", sleeperTip.startsWith("Parser fixed, 14 tests pass."), sleeperTip);
+  check("a sleeping row's tooltip keeps its own message and the branch", sleeperTip.includes(SLEEP) && sleeperTip.endsWith("Branch: fix/zebra"), sleeperTip);
+  const notedTip = I.agentInboxRowTip(by["pane:noted"], true);
+  check("a row whose report is only its note shows the note", notedTip === "Wrote the rail note.\nBranch: fix/zebra", notedTip);
+  const autoTip = I.agentInboxRowTip(by["run:auto"], true);
+  check("a run that said nothing keeps its detail in the tooltip", autoTip.includes("Automation"), autoTip);
+  check("and in its spoken extra", I.agentInboxFoldedExtra(by["run:auto"]) === "Automation" && I.agentInboxFoldedExtra(by["pane:noted"]) === null);
+  check("a two-line row's tooltip stays its message", I.agentInboxRowTip(by["pane:sleeper"], false) === `${SLEEP}\nBranch: fix/zebra`);
+  check("a seen row in Done says done before its age", I.agentInboxSpokenStatus(by["pane:seen"], "inbox") === "done 3h ago", I.agentInboxSpokenStatus(by["pane:seen"], "inbox"));
+  check("a sleeper in Done says asleep", I.agentInboxSpokenStatus(by["pane:sleeper"], "inbox") === "asleep 2h");
+  check("a settled row says settled", I.agentInboxSpokenStatus(by["pane:seen"], "settled") === "settled");
+}
+
 function testPlainWords() {
   console.log("plain words");
   const files = [path.join(ROOT, "src", "shared", "agent-inbox.ts")];
@@ -691,6 +721,7 @@ async function main() {
   testSubagents(I);
   testPinNumbers(I);
   await testPinsInSavedLayouts(I);
+  testFoldedRows(I);
   testPlainWords();
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(OUT_DIR, { recursive: true, force: true });

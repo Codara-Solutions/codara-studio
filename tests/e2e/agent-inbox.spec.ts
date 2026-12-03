@@ -367,6 +367,8 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-usage").locator(".agent-inbox-row__status")).toHaveCount(0);
       await expect(open("p-usage")).toHaveAttribute("aria-label", /, done,/);
       await expect(row(page, "p-forge").locator(".agent-inbox-row__age")).toHaveText("3h");
+      // Seen, it has no word on screen: its spoken name still says the state.
+      await expect(open("p-forge")).toHaveAttribute("aria-label", /, done 3h ago,/);
       // Done is one line, read or not; unread, the name is the strong one.
       for (const paneId of ["p-usage", "p-forge"]) await expect(row(page, paneId)).toHaveClass(/is-one/);
       await expect(row(page, "p-forge")).toHaveClass(/is-read/);

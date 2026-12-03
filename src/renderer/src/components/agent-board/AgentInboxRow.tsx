@@ -1,6 +1,13 @@
 import { memo, useEffect, useRef } from "react";
 import type { CSSProperties, KeyboardEvent, MouseEvent } from "react";
-import { agentInboxSubagentChip, type AgentInboxRow as Row } from "@shared/agent-inbox";
+import {
+  agentInboxFoldedExtra,
+  agentInboxRowTip,
+  agentInboxSpokenStatus,
+  agentInboxSubagentChip,
+  type AgentInboxRow as Row,
+  type AgentInboxRowShelf,
+} from "@shared/agent-inbox";
 import { AGENT_SAYS_LABEL } from "@shared/agent-session-name";
 import { AGENT_ASLEEP_LABEL, AGENT_LINE_STATE_TONES } from "@shared/agent-status";
 import { CodaraMark, RuntimeMark } from "../BrandMarks";
@@ -21,7 +28,7 @@ import { CheckIcon, ChevronRightIcon, FailedIcon, WorkingIcon } from "./agentInb
 // single line. The row is a button that opens the agent; its actions are
 // siblings, never nested inside it.
 
-export type AgentInboxShelf = "inbox" | "working" | "settled";
+export type AgentInboxShelf = AgentInboxRowShelf;
 
 interface Props {
   row: Row;
@@ -264,7 +271,7 @@ function SubagentList({
             data-agent-status={kid.status}
             tabIndex={focusable ? 0 : -1}
             title={[kid.card.agentLabel, kid.branch].filter(Boolean).join(" \u00b7 ")}
-            aria-label={[kid.title, spokenStatus(kid, "inbox"), kid.branch ? `branch ${kid.branch}` : null]
+            aria-label={[kid.title, agentInboxSpokenStatus(kid, "inbox"), kid.branch ? `branch ${kid.branch}` : null]
               .filter(Boolean)
               .join(", ")}
             onClick={() => onOpen(kid)}
@@ -278,14 +285,6 @@ function SubagentList({
       ))}
     </ul>
   );
-}
-
-function spokenStatus(row: Row, shelf: AgentInboxShelf): string {
-  if (shelf === "settled") return "settled";
-  if (row.card.sleeping && (row.status === "age" || !row.statusWord)) return row.time ? `asleep ${row.time}` : "asleep";
-  if (row.status === "working") return `working ${row.time}`;
-  if (row.statusWord) return row.statusWord === "Input" ? "needs your input" : row.statusWord.toLowerCase();
-  return row.time ? `${row.time} ago` : "";
 }
 
 function AgentInboxRowView({
@@ -326,8 +325,10 @@ function AgentInboxRowView({
   const pinChord = usePinChord(row.pin);
   const spoken = [
     row.title,
-    spokenStatus(row, shelf),
+    agentInboxSpokenStatus(row, shelf),
     says ? [saysLabel?.slice(0, -1).toLowerCase(), says.text].filter(Boolean).join(": ") : null,
+    // A folded row has no line for its tool or detail: say it.
+    metaLine ? null : agentInboxFoldedExtra(row),
     `${row.card.agentLabel} in ${row.card.workspaceName}`,
     row.pin !== null ? `pinned as ${row.pin}${pinChord ? `, ${pinChord}` : ""}` : null,
     row.branch ? `branch ${row.branch}` : null,
@@ -378,11 +379,7 @@ function AgentInboxRowView({
           tabIndex={focusable ? 0 : -1}
           aria-label={spoken}
           aria-current={active ? "true" : undefined}
-          title={
-            (says || !metaLine) && row.branch
-              ? `${row.card.message ?? row.title}\nBranch: ${row.branch}`
-              : (row.card.message ?? row.title)
-          }
+          title={agentInboxRowTip(row, !metaLine)}
           onClick={() => onOpen(row)}
           onContextMenu={onContextMenu}
           onKeyDown={onKeyDown}
