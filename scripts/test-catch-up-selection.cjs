@@ -141,6 +141,55 @@ test("a watch or monitor still running is no Running line; real work is", ({ mod
   assert.deepEqual(parsed.running, ["The night builder on #44"]);
 });
 
+test("an ask in the rest of a no-action sentence, or the sentence after it, still counts", ({ mod }) => {
+  // In the same sentence: the agent's words as written.
+  for (const ask of [
+    "Nothing new, but please approve #41.",
+    "Nothing blocking; just approve #41 when CI is green.",
+    "None yet, but I need the Stripe key to go on.",
+    "Not now, but by Friday I need the bucket name.",
+  ]) {
+    assert.deepEqual(listed(mod, message([`1. ${ask}`])), [ask], ask);
+    // Stored by main as it was, it stays listed.
+    assert.equal(mod.catchUpAskLead(ask), ask, ask);
+  }
+  // The next sentence names the user's part: it is the ask, its lead-in cut.
+  assert.deepEqual(listed(mod, message(["1. Nothing new. Your Approve on #182 still unlocks the release."])), ["Your Approve on #182 still unlocks the release."]);
+  // An item that opens with no action over its options keeps them.
+  const head = listed(mod, message(["1. Nothing blocking, two small ones:", "   - the bucket name for the photos", "   - the region for the replica"]));
+  assert.equal(head.length, 1);
+  assert.ok(head[0].includes("the bucket name for the photos") && head[0].includes("the region for the replica"), head[0]);
+  // Still none for a line that asks nothing.
+  assert.deepEqual(listed(mod, message(["Nothing right now; the night builder keeps going and you get the board tonight."])), []);
+});
+
+test("a blocker, a reported outcome or a later result is no routine line", ({ mod }) => {
+  for (const line of [
+    "The builder agent is waiting on your Stripe key before it can deploy.",
+    "The reviewer agent is reporting two high-severity findings on #41",
+    "The reviewer is requesting changes on #41",
+    "The builder agent was running the migration when it dropped the users table",
+    "A builder is now drafting #41, the deploy is down",
+    "Re-armed the monitor after merging #190",
+    "Started a reviewer on #41. Merged #40 and deployed it.",
+  ]) {
+    assert.equal(mod.catchUpRoutine(line), false, line);
+    assert.deepEqual(mod.parseCatchUpReport(`**Changed**\n- ${line}`).finished, [line], line);
+  }
+  // A wake-up without headings that opens with a blocker is a result, not "no result".
+  const wake = mod.parseCatchUpReport("The builder agent is waiting on your Stripe key before it can deploy.");
+  assert.equal(wake.noResult, undefined);
+  // Work that only goes on stays routine, with what is still to come after it.
+  assert.equal(mod.catchUpRoutine("A builder agent is now drafting the menu mock-up. I will report when it is done."), true);
+});
+
+test("a watch or monitor that reports a problem is a Running line", ({ mod }) => {
+  const problems = ["Monitoring prod: error rate at 12% since #190", "Watching #42, which is failing on the oven test", "The deploy watch: #190 rollout broken, rolling back", "Watching #43. It went red twice."];
+  const parsed = mod.parseCatchUpReport(["**Changed**", "- Trained the menu model", "", "**Still running**", "- Watching CI on #41", ...problems.map((line) => `- ${line}`)].join("\n"));
+  assert.deepEqual(parsed.running, problems);
+  for (const line of problems) assert.equal(mod.catchUpRoutineRunning(line), false, line);
+});
+
 test("a pane stored before this still loads whole, and lists only what matters", ({ mod, store, summary, rows, temp }) => {
   const file = path.join(temp, "home", "catch-up.json");
   fs.mkdirSync(path.dirname(file), { recursive: true });

@@ -215,16 +215,24 @@ const NO_ACTION_CLAUSE_RE =
 // ask leads with what it is about. Nothing else of the agent's words goes.
 const ASK_FILLER_RE =
   /^(?:\*\*|__)?(?:still waiting(?: on you)?|(?:(?:one|a|another|last|quick|more)\s+){1,2}(?:question|ask|thing)(?: for you)?(?: (?:when|whenever|if) you have (?:a|one) (?:minute|moment|sec(?:ond)?))?|(?:when|whenever|if) you have (?:a|one) (?:minute|moment|sec(?:ond)?)|questions?)\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*/i;
-// After a no-action sentence, the rest is an ask only when it asks something.
-const REQUEST_RE = /\?|^(?:(?:but|and|so|though),?\s+)?(?:please|could you|can you|would you|let me know|tell me|pick|choose|decide|confirm|approve|review|reply|answer|say)\b/i;
+// After a no-action clause or sentence, the rest is an ask only when it asks
+// something: a question, a request verb in front, a request anywhere ("but
+// please approve #41", "I need the Stripe key"), the user's part ("Your
+// Approve on #182 still unlocks the release") or a list it opens ("two small
+// ones:" over its options). "The board is the next thing you get." asks nothing.
+const REQUEST_RE =
+  /\?|^(?:(?:but|and|so|though|just),?\s+)?(?:please|could you|can you|would you|let me know|tell me|pick|choose|decide|confirm|approve|review|reply|answer|say)\b|\b(?:please|(?:could|can|would|will) you|let me know|tell me|(?:i|we) (?:still )?need|needs? (?:you|your)|approve|confirm|your)\b|:\s*(?:\(|$)/i;
 // Where a sentence of Markdown ends: its stop, then any closing marks.
 const SENTENCE_END_RE = /[.!?](?:\*\*|__|["'’”)\]])*(?=\s|$)/;
 
 function noActionSentence(sentence: string): boolean {
   const plain = sentence.replace(/\*\*|__|`/g, "").trim();
   if (plain.includes("?")) return false;
-  const clause = plain.split(/[;:,.!]|\s[-–—]\s/)[0].trim();
-  return NO_ACTION_CLAUSE_RE.test(clause);
+  const clause = plain.split(/[;:,.!]|\s[-–—]\s/)[0];
+  if (!NO_ACTION_CLAUSE_RE.test(clause.trim())) return false;
+  // "Nothing new, but please approve #41." asks in the rest of its sentence.
+  const rest = plain.slice(clause.length).replace(/^\s*(?:[;,.!]|[-–—])\s*/, "").trim();
+  return !rest || !REQUEST_RE.test(rest);
 }
 
 /**
@@ -267,10 +275,10 @@ function raiseQuestion(text: string): string {
 // red") and work ready to judge ("The gallery is ready for you") are outcomes.
 const WORKER = String.raw`(?:[\w/-]+\s+){0,3}?(?:agents?|subagents?|builders?|workers?|helpers?|reviewers?|researchers?|sessions?|watch(?:es|ers?)?|monitors?|pollers?|loops?)(?:\s+#?\d{1,4})?`;
 const COUNT = String.raw`(?:(?:a|an|the|one|two|three|four|five|six|\d{1,2}|another|my|our|its|their)\s+)?`;
-const GOING_ON = String.raw`(?:now\s+|still\s+|already\s+|just\s+)?(?:been\s+)?(?:started|running|armed|re-?armed|set up|launched|spawned|(?!(?:failing|blocking|missing|breaking|crashing|erroring|stalling)\b)[a-z]+ing\b)`;
+const GOING_ON = String.raw`(?:now\s+|still\s+|already\s+|just\s+)?(?:been\s+)?(?:started|running|armed|re-?armed|set up|launched|spawned|building|drafting|collecting|gathering|sorting|preparing|writing|researching|working|checking|reviewing|testing|watching|monitoring|polling)\b`;
 const ROUTINE_CLAUSE_RES = [
   // "A builder agent is now building ...", "The monitor for CI is running", "I'm collecting ..."
-  new RegExp(String.raw`^${COUNT}${WORKER}(?:\s+(?:on|for|of|over|in)\s+[^,;]{1,60}?)?\s+(?:is|are|was|were|'s|'re|has|have)\s+${GOING_ON}`, "i"),
+  new RegExp(String.raw`^${COUNT}${WORKER}(?:\s+(?:on|for|of|over|in)\s+[^,;]{1,60}?)?\s+(?:is|are|'s|'re|has|have)\s+${GOING_ON}`, "i"),
   new RegExp(String.raw`^(?:i|we)\s*(?:am|are|'m|'re)\s+${GOING_ON}`, "i"),
   // "Started a builder on ...", "Spawned two reviewers", "Re-armed the monitor"
   new RegExp(String.raw`^(?:(?:i|we)\s+)?(?:(?:have|'ve)\s+)?(?:started|spawned|launched|kicked off|dispatched|set up|armed|re-?armed|briefed|restarted)\s+${COUNT}${WORKER}\b`, "i"),
@@ -293,9 +301,14 @@ export function catchUpRoutine(text: string): boolean {
   const end = plain.search(/[.!?](?:\s|$)/);
   const sentence = (end < 0 ? plain : plain.slice(0, end)).replace(LABEL_RE, "");
   const clauses = sentence
-    .split(/;|\s[-–—]\s|,\s*(?=(?:and|but|so|while|then)\s)/i)
+    .split(/;|,|\s[-–—]\s/)
     .map((clause) => clause.replace(/^[\s,]+|[\s,:]+$/g, "").replace(/^(?:and|but|so|while|then)\s+/i, ""))
     .filter(Boolean);
+  // A later sentence that reports an outcome makes the line one: "Started a
+  // reviewer on #41. Merged #40." Not one that only says what comes ("I will
+  // report when it is done.").
+  const later = end < 0 ? "" : plain.slice(end + 1);
+  if (later.split(/(?<=[.!?])\s+/).some((entry) => OUTCOME_WORD_RE.test(entry) && !/\b(?:will|'ll|when|once|until|if)\b/i.test(entry))) return false;
   return (
     clauses.length > 0 &&
     clauses.every((clause) => noResultClause(clause) !== null || (!OUTCOME_WORD_RE.test(clause) && ROUTINE_CLAUSE_RES.some((re) => re.test(clause))))
@@ -304,10 +317,13 @@ export function catchUpRoutine(text: string): boolean {
 
 // A clause that names an outcome is one, whatever it opens with: "Re-armed the CI watch and merged #190".
 const OUTCOME_WORD_RE =
-  /\b(?:merged|shipped|fixed|found|failed|fails|passed|passes|deployed|released|landed|ready|done|finished|opened|closed|approved|blocked|blocks|broke|broken|green|red|live|caught|decided|needs? you|your (?:call|decision|answer|approval))\b/i;
+  /\b(?:merged|shipped|fixed|found|failed|fails|passed|passes|deployed|released|landed|ready|done|finished|opened|closed|approved|blocked|blocks|broke|broken|green|red|live|caught|decided|merging|deploying|releasing|shipping|failing|failure|errors?|down|stuck|regress\w*|rolled back|rolling back|findings?|reporting|requesting|you|your)\b/i;
 
 // A watch or monitor listed as still running: routine unless it found something.
-const WATCH_ITEM_RE = new RegExp(String.raw`^${COUNT}(?:[\w/-]+\s+){0,2}?(?:watch(?:es|ers?)?|monitors?|pollers?)\b(?![^.;]*\b(?:found|caught|failed|blocked|red)\b)|^(?:watching|monitoring|polling)\b`, "i");
+// Whatever it says it found, in any sentence of the line, makes it a result:
+// "Monitoring prod: error rate at 12% since #190", "Watching #42, which is failing".
+const WATCH_FOUND = String.raw`(?![\s\S]*\b(?:found|caught|failed|failing|fails|failure|blocked|red|errors?|down|broken|broke|stuck|regress\w*|rolled back|rolling back|needs? you|alerts?|alerting)\b)`;
+const WATCH_ITEM_RE = new RegExp(String.raw`^${WATCH_FOUND}(?:${COUNT}(?:[\w/-]+\s+){0,2}?(?:watch(?:es|ers?)?|monitors?|pollers?)\b|(?:watching|monitoring|polling)\b)`, "i");
 
 /** Whether a Still running line is only a watch or monitor going on. */
 export function catchUpRoutineRunning(text: string): boolean {
@@ -836,7 +852,8 @@ export function catchUpAnswerMarkdown(written: string): string {
       const indent = line.length - line.trimStart().length;
       // As the parser ends a block: after a blank line, an unindented sentence.
       // A question the parser kept in the block (after a no-action line) is skipped with it.
-      const asked = askKeys.has(questionKey(catchUpAskLead(cleanText(line)) ?? ""));
+      // Its key as the parser makes it: the lead cut first, the line cut to length after.
+      const asked = askKeys.has(questionKey(cleanText(catchUpAskLead(line) ?? "")));
       if (asked || !(blank && filled && !ITEM_RE.test(line) && indent === 0)) {
         filled = true;
         blank = false;
