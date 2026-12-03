@@ -276,6 +276,34 @@ async function main() {
     moveItemBefore(slots, "missing", null) === null && moveItemBefore(slots, "w1", "w2") === null,
   );
 
+  // ── 9. A project and its worktrees are one item, split at its own row ───
+  // Alpha (32px row) with two 24px worktrees under it, then Bravo. Aimed at
+  // the gap under Alpha's row or at a worktree, Charlie lands after the whole
+  // family; only above the middle of Alpha's own row does it land before.
+  {
+    const family = [
+      { id: "alpha", start: 0, end: 84, split: 16 },
+      { id: "bravo", start: 88, end: 120 },
+      { id: "charlie", start: 124, end: 156 },
+    ];
+    const at = (y) => planVerticalReorder(family, "charlie", y);
+    check("a drop on the project's upper half lands before it", at(10).insertIndex === 0, at(10).insertIndex);
+    check(
+      "a drop between the project and its worktrees lands after the family",
+      [17, 33, 34, 50, 70, 83].every((y) => at(y).insertIndex === 1),
+      [17, 33, 34, 50, 70, 83].map((y) => at(y).insertIndex).join(),
+    );
+    check(
+      "the ghost for that drop opens after the last worktree",
+      at(34).ghostStart >= family[0].end,
+      at(34).ghostStart,
+    );
+    check(
+      "without a split the family's midpoint would let the drop land before it",
+      planVerticalReorder(family.map(({ split: _split, ...slot }) => slot), "charlie", 34).insertIndex === 0,
+    );
+  }
+
   // ── 8. Edge auto-scroll ─────────────────────────────────────────────────
   check(
     "the calm middle of the rail does not auto-scroll",
@@ -332,8 +360,12 @@ async function main() {
   check(
     "a project's slot spans its worktrees, so they move with it",
     rail.includes("next.dataset.railChildrenOf === railItemId(element)") &&
-      rail.includes("end: railItemBottom(element)") &&
+      rail.includes("const end = railItemBottom(element)") &&
       rail.includes("dragHeightRef.current = railItemBottom(event.currentTarget)"),
+  );
+  check(
+    "a project's slot splits at its own row, so nothing drops between it and its worktrees",
+    rail.includes("split: start + rect.height / 2"),
   );
   check(
     "the ghost is a full-size rounded slot, not a hairline insertion rule",

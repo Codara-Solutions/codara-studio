@@ -28,16 +28,40 @@ function samePath(path: string): string {
   return path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
 }
 
+// The folder `outer` holds `inner` (both trimmed), on either separator.
+function holds(outer: string, inner: string): boolean {
+  return inner.length > outer.length + 1 && inner.startsWith(outer) && /[\\/]/.test(inner[outer.length]);
+}
+
+export interface RailTreeOptions {
+  /**
+   * Also nest a worktree under the workspace whose folder holds its source
+   * repository, when no workspace is that repository itself: an agent in a
+   * workspace that is a folder of repositories records the repository below
+   * it as the source (agent-worktrees.ts). The nearest such folder wins. The
+   * workspace rail asks for it; other lists keep exact folders.
+   */
+  folders?: boolean;
+}
+
+/** The workspace rail's tree, which App's ordering follows too. */
+export const RAIL_TREE_OPTIONS: RailTreeOptions = { folders: true };
+
 /**
  * Which worktree nests under which project: the first workspace in rail
- * order whose folder is the worktree's source repository. `railOrder` is the
+ * order whose folder is the worktree's source repository (or, with
+ * `folders`, holds it). `railOrder` is the
  * top-level order the rail shows (workspace and folder ids); a filed project
  * ranks where its folder sits, and the workspaces array orders the rest,
  * since dropping a row reorders that array without the rail moving. A
  * project is never itself a worktree, so the tree is one level deep; a
  * worktree whose project is not in the rail stays a row of its own.
  */
-export function buildRailTree(workspaces: readonly RailTreeWorkspace[], railOrder: readonly string[] = []): RailTree {
+export function buildRailTree(
+  workspaces: readonly RailTreeWorkspace[],
+  railOrder: readonly string[] = [],
+  options: RailTreeOptions = {},
+): RailTree {
   const slot = new Map(railOrder.map((id, index) => [id, index]));
   const place = (workspace: RailTreeWorkspace) =>
     (workspace.groupId === undefined ? undefined : slot.get(workspace.groupId)) ?? slot.get(workspace.id) ?? railOrder.length;
@@ -53,9 +77,17 @@ export function buildRailTree(workspaces: readonly RailTreeWorkspace[], railOrde
   }
   const parentOf = new Map<string, string>();
   const childrenOf = new Map<string, string[]>();
+  const projectByFolder = (repo: string): string | undefined => {
+    let best: string | undefined;
+    for (const folder of projectByCwd.keys()) {
+      if (holds(folder, repo) && (!best || folder.length > best.length)) best = folder;
+    }
+    return best === undefined ? undefined : projectByCwd.get(best);
+  };
   for (const workspace of workspaces) {
     if (!workspace.copyBranch) continue;
-    const parent = projectByCwd.get(samePath(workspace.copyBranch.repoCwd));
+    const repo = samePath(workspace.copyBranch.repoCwd);
+    const parent = projectByCwd.get(repo) ?? (options.folders ? projectByFolder(repo) : undefined);
     if (!parent || parent === workspace.id) continue;
     parentOf.set(workspace.id, parent);
     const list = childrenOf.get(parent);
@@ -63,6 +95,72 @@ export function buildRailTree(workspaces: readonly RailTreeWorkspace[], railOrde
     else childrenOf.set(parent, [workspace.id]);
   }
   return { parentOf, childrenOf };
+}
+
+/**
+ * The workspaces with each project's worktrees right after it, every other
+ * relative order kept. The same array when nothing moves.
+ */
+export function railFamiliesInOrder<W extends RailTreeWorkspace>(workspaces: readonly W[], tree: RailTree): readonly W[] {
+  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  const out: W[] = [];
+  for (const workspace of workspaces) {
+    if (tree.parentOf.has(workspace.id)) continue;
+    out.push(workspace);
+    for (const id of tree.childrenOf.get(workspace.id) ?? []) {
+      const child = byId.get(id);
+      if (child) out.push(child);
+    }
+  }
+  return out.every((workspace, index) => workspace === workspaces[index]) ? workspaces : out;
+}
+
+/**
+ * The rail's top-level order (workspace and folder ids) with each worktree
+ * listed there right after its project's entry: the project itself, or the
+ * folder it is filed in. `only` limits it to the families of those
+ * worktrees, such as ids just added to the order. Worktrees follow in
+ * workspace order; one
+ * whose project has no entry stays where it is. The same array when nothing
+ * moves.
+ */
+export function railOrderWithFamilies(
+  railOrder: readonly string[],
+  workspaces: readonly RailTreeWorkspace[],
+  tree: RailTree,
+  only?: ReadonlySet<string>,
+): readonly string[] {
+  const listed = new Set(railOrder);
+  const byId = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
+  const entryOf = (projectId: string): string | null => {
+    const groupId = byId.get(projectId)?.groupId;
+    if (groupId !== undefined && listed.has(groupId)) return groupId;
+    return listed.has(projectId) ? projectId : null;
+  };
+  const listedChildren = workspaces.flatMap((workspace) => {
+    const parent = tree.parentOf.get(workspace.id);
+    const entry = parent && listed.has(workspace.id) ? entryOf(parent) : null;
+    return entry ? [{ id: workspace.id, entry }] : [];
+  });
+  // A family that gains one is regrouped whole, in workspace order.
+  const touched = new Set(listedChildren.filter((child) => !only || only.has(child.id)).map((child) => child.entry));
+  const followers = new Map<string, string[]>();
+  const moved = new Set<string>();
+  for (const child of listedChildren) {
+    if (!touched.has(child.entry)) continue;
+    moved.add(child.id);
+    const list = followers.get(child.entry);
+    if (list) list.push(child.id);
+    else followers.set(child.entry, [child.id]);
+  }
+  if (moved.size === 0) return railOrder;
+  const out: string[] = [];
+  for (const id of railOrder) {
+    if (moved.has(id)) continue;
+    out.push(id);
+    out.push(...(followers.get(id) ?? []));
+  }
+  return out.length === railOrder.length && out.every((id, index) => id === railOrder[index]) ? railOrder : out;
 }
 
 export interface RailFamilyChild {
