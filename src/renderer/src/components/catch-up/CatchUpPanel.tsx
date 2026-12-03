@@ -261,6 +261,7 @@ export default function CatchUpPanel({
       count: summary.results ? `${catchUpSummaryCount(summary)}, since ${catchUpClock(summary.since, now)}` : "",
       lines: summary.subjects.map(line),
       rest: summary.rest.map(line),
+      sessions: summary.sessions,
     };
     const others = catchUpRowGroups(scope.others.panes, scope.others.live, workspaceName, now).needs;
     return { needs: rows.needs, asked: rows.asked, finished, running: rows.running, others };
@@ -700,15 +701,20 @@ function FinishedSummary({
   count,
   lines,
   rest,
-  named,
+  sessions,
+  named: several,
   ...handlers
 }: {
   count: string;
   lines: SubjectLine[];
   rest: SubjectLine[];
-  /** Each line names its session: a list of several. */
+  /** How many sessions the lines come from. */
+  sessions: number;
+  /** The list may hold several sessions' notes. */
   named: boolean;
 } & RowHandlers) {
+  // A line names its session only when two or more are listed: with one, the count above says so.
+  const named = several && sessions > 1;
   const { openKey, onPress, onLink, onGotIt, onExplain, refused } = handlers;
   const noteProps = { onGotIt, onExplain, refused };
   const [showRest, setShowRest] = useState(false);
@@ -747,11 +753,17 @@ function FinishedSummary({
         testId="catch-up-subject"
         line={
           <>
-            {subject.tag && <span className="catch-up__tag">{subject.tag}</span>}
-            <span className="catch-up__line-text">{subject.text}</span>
-            {subject.state && <span className={`catch-up__state is-${subject.state}`}>{subject.state}</span>}
-            {earlier.length > 0 && <span className="catch-up__updates">{entry.results.length} updates</span>}
-            {named && <span className="catch-up__updates">{newest.result.pane.title || "Agent"}</span>}
+            <span className="catch-up__line-text">
+              {subject.tag && <span className="catch-up__tag">{subject.tag}</span>}
+              {subject.text}
+            </span>
+            {(subject.state || earlier.length > 0 || named) && (
+              <span className="catch-up__line-meta">
+                {subject.state && <span className={`catch-up__state is-${subject.state}`}>{subject.state}</span>}
+                {earlier.length > 0 && <span className="catch-up__updates">{entry.results.length} updates</span>}
+                {named && <span className="catch-up__updates">{newest.result.pane.title || "Agent"}</span>}
+              </span>
+            )}
           </>
         }
       >

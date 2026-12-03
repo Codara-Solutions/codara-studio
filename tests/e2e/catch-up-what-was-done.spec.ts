@@ -224,6 +224,28 @@ test("Finished says what was done, by result; an ask shows its options and pick 
       await expect(lines.nth(3)).toContainText("The frost table fix is live.");
       // The count is what is listed: 7 updates about 6 things.
       await expect(finished.getByTestId("catch-up-summary-count")).toContainText("7 updates from 1 session");
+      // One session listed: no line names it.
+      await expect(finished).not.toContainText("Coordinator");
+    });
+
+    await test.step("a long line wraps to two lines before it is cut", async () => {
+      // "Builder 2 is done: ...": cut on one line, it read as a fragment.
+      const words = finished.getByTestId("catch-up-subject").nth(2).locator(".catch-up__line-text");
+      const box = await words.evaluate((element) => ({
+        height: element.getBoundingClientRect().height,
+        line: parseFloat(getComputedStyle(element).lineHeight),
+        cut: element.scrollHeight > element.clientHeight + 1,
+      }));
+      expect(box.height).toBeGreaterThanOrEqual(2 * box.line - 1);
+      expect(box.height).toBeLessThanOrEqual(2 * box.line + 1);
+      // At the wide width the whole sentence fits in its two lines.
+      if (!NARROW) expect(box.cut).toBe(false);
+      // The state chip and the count sit under the words, never beside them.
+      const merged = finished.getByTestId("catch-up-subject").nth(1);
+      const text = (await merged.locator(".catch-up__line-text").boundingBox())!;
+      const chip = (await merged.locator(".catch-up__state").boundingBox())!;
+      expect(chip.y).toBeGreaterThanOrEqual(text.y + text.height - 1);
+      expect(Math.abs(chip.x - text.x)).toBeLessThanOrEqual(1);
     });
 
     await test.step("an ask's row holds its options and the pick; the shorter repeats add no row", async () => {

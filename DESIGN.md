@@ -1802,14 +1802,21 @@ was rejected too: the panel follows the workspace in view.
   its session, else its session (`src/shared/catch-up-summary.ts`, plain
   rules, no model). A pull request named in what a message asks or says
   still runs sets no subject. The newest result about a subject gives the
-  line, in that result's own words (its first sentence on one line), with a
-  quiet state word when it says merged, approved, failed or waiting, and "N
-  updates" when older results exist. Addresses and brackets holding only
-  links or numbers are left out of a line (the tag shows the number, the
-  opened row the links). Newest subject first, at most five lines, the fifth
-  "and N more" past that; one quiet line above says "7 updates from 1
-  session, since 17:12", counting the results listed. Closed, five lines
-  take about the height of two of the old three-line rows.
+  line, in that result's own words (its first sentence), with a quiet state
+  word when it says merged, approved, failed or waiting, and "N updates"
+  when older results exist. Addresses and brackets holding only links or
+  numbers are left out of a line (the tag shows the number, the opened row
+  the links). Newest subject first, at most five lines, the fifth "and N
+  more" past that; one quiet line above says "7 updates from 1 session,
+  since 17:12", counting the results listed.
+- A line's words, its tag first, wrap to two lines before they end in an
+  ellipsis (3 Dec 2026: cut on one line, "Builder 2 is done: the planting
+  calendar ..." and "Merged th..." read as fragments, not a summary). The
+  state word, "N updates" and the session's name go on one quiet line under
+  the words, as a Needs you row's details do, so at any width they never
+  take the words' room; a closed line is no taller than a Needs you row.
+  The session's name shows only when the lines come from two or more
+  sessions: with one, the count above already says so.
 - A line opens like any row, on the report of its newest result, then
   "Earlier": the older results as one-line rows (time, their own words),
   each opening its report. Up and Down move between the lines. Notes stored

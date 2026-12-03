@@ -252,8 +252,8 @@ test("rows open on a press, one row per report, asks that keep themselves curren
     await test.step("one report, one Finished summary line", async () => {
       await expect(finished.locator(".catch-up__row")).toHaveCount(1);
       await expect(finished.getByRole("button", { name: /The seed list sorts by sowing week/ })).toBeVisible();
-      // A closed summary line is one line (catch-up-summary.spec.ts).
-      await expect(finished.locator(".catch-up__line-text").first()).toHaveCSS("white-space", "nowrap");
+      // A closed summary line is two lines at most (catch-up-summary.spec.ts).
+      await expect(finished.locator(".catch-up__line-text").first()).toHaveCSS("-webkit-line-clamp", "2");
     });
     await shots(page, "1-closed");
 
