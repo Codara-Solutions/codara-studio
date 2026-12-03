@@ -39,11 +39,6 @@ const AREAS: Area[] = [
 // A rule with `surface` matches only text drawn on that surface, and never
 // lets text that is cut through.
 const ALLOWED: Array<{ area: string; text?: RegExp; surface?: RegExp; reason: string }> = [
-  // Measured, not fixed here: other pull requests are reworking these two
-  // (src/renderer/src/components/agent-board/, WorkspaceRail.tsx and rail/).
-  // Take them off this list once those land.
-  { area: "Agents list", reason: "being reworked in another pull request" },
-  { area: "Workspace rail", reason: "being reworked in another pull request" },
   // The pull request journey's step numbers: one digit centred in a 14px
   // circle, 3px each side. A mark, like an icon, not a label; a wider circle
   // would move the line that joins the steps.
@@ -392,12 +387,15 @@ test("text keeps its room from the edge of its surface", async () => {
     const OVERLAY = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .spark-menu, .spark-tabbar-picker, [data-testid="jump-palette"]';
     const overlay = async (name: string, open: () => Promise<void>, scope = OVERLAY) => {
       await test.step(name, async () => {
-        await open();
         // A menu button pressed while the last overlay is still closing can
-        // miss its first press.
-        const shown = await page.locator(scope).filter({ visible: true }).first().waitFor({ timeout: 2_000 }).then(() => true, () => false);
-        if (!shown) await open();
-        await expect(page.locator(scope).filter({ visible: true }).first()).toBeVisible();
+        // miss its first press, and a menu that closes on scroll can open and
+        // then lose to a late scroll event: open it until it stays open.
+        const visible = page.locator(scope).filter({ visible: true }).first();
+        await expect(async () => {
+          if (!(await visible.isVisible())) await open();
+          await page.waitForTimeout(150);
+          await expect(visible).toBeVisible({ timeout: 1_000 });
+        }).toPass({ timeout: 10_000 });
         await both(name, scope, open);
         await page.keyboard.press("Escape");
         if (await page.locator(scope).count()) await page.mouse.click(640, 400);
@@ -411,6 +409,10 @@ test("text keeps its room from the edge of its surface", async () => {
     // The button toggles its menu: press it only while the menu is closed.
     const more = lane("feat/settings-search-keyboard").getByRole("button", { name: "More commit options" });
     await overlay("commit options", async () => {
+      // This menu closes on any scroll, and a press scrolls its arrow into
+      // view first: let that scroll end before the press.
+      await more.scrollIntoViewIfNeeded();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       if ((await more.getAttribute("aria-expanded")) !== "true") await more.click();
     });
     await overlay("explorer menu", () => page.getByText("README.md", { exact: true }).click({ button: "right" }), '.spark-glass[style*="position: fixed"]');
