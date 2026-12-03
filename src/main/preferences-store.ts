@@ -119,6 +119,20 @@ function normalizeKeybindings(value: unknown): AppPreferences["keybindings"] {
   return out;
 }
 
+// Before numbered pins, workspace.selectByIndex owned the digit keys that
+// agents.openPinned now opens pins with. Someone who had unbound it wanted
+// nothing on those keys, so the new command starts unbound for them. Only a
+// file from before the change is read this way (keybindingsPinsMigrated):
+// unbinding the workspace keys later leaves the pins alone.
+function migratePinnedKeys(
+  keybindings: AppPreferences["keybindings"],
+  legacy: boolean,
+): AppPreferences["keybindings"] {
+  if (!legacy || keybindings["workspace.selectByIndex"] !== null) return keybindings;
+  if (Object.prototype.hasOwnProperty.call(keybindings, "agents.openPinned")) return keybindings;
+  return { ...keybindings, "agents.openPinned": null };
+}
+
 // Liquid-glass tuning percentages: 0 to 200% of the design default. 200 is also
 // the ceiling the veil can take before color-mix percentages would exceed
 // 100% in styles.css.
@@ -224,15 +238,17 @@ function normalizeStringListMap(value: unknown): Record<string, string[]> {
   return out;
 }
 
+// `fromDisk`: the input is the file as saved, maybe by an older version, so
+// the one-time migrations of old values apply.
 function normalize(
   input: Partial<AppPreferences> | null | undefined,
-  opts: { migrateLegacyInlineDefault?: boolean } = {},
+  opts: { fromDisk?: boolean } = {},
 ): AppPreferences {
   const src = input && typeof input === "object" ? input : {};
   const rawInlineModel =
     typeof src.inlineAutocompleteModelId === "string" ? src.inlineAutocompleteModelId.trim() : "";
   const inlineModel =
-    opts.migrateLegacyInlineDefault &&
+    opts.fromDisk &&
     (LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS as readonly string[]).includes(rawInlineModel)
       ? DEFAULT_PREFERENCES.inlineAutocompleteModelId
       : rawInlineModel || DEFAULT_PREFERENCES.inlineAutocompleteModelId;
@@ -259,7 +275,11 @@ function normalize(
     ...(typeof src.coraChatModel === "string" && src.coraChatModel.trim()
       ? { coraChatModel: src.coraChatModel.trim() }
       : {}),
-    keybindings: normalizeKeybindings(src.keybindings),
+    keybindings: migratePinnedKeys(
+      normalizeKeybindings(src.keybindings),
+      opts.fromDisk === true && src.keybindingsPinsMigrated !== true,
+    ),
+    keybindingsPinsMigrated: true,
     closeTabsOnMiddleClick:
       typeof src.closeTabsOnMiddleClick === "boolean"
         ? src.closeTabsOnMiddleClick
@@ -456,7 +476,7 @@ async function readFromDisk(): Promise<AppPreferences> {
   try {
     const raw = await fs.readFile(prefsPath(), "utf8");
     return normalize(JSON.parse(raw) as Partial<AppPreferences>, {
-      migrateLegacyInlineDefault: true,
+      fromDisk: true,
     });
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
@@ -540,7 +560,7 @@ function readFromDiskSync(): AppPreferences {
   try {
     const raw = readRegularFileSync(prefsPath(), PREFS_SYNC_MAX_BYTES);
     return normalize(JSON.parse(raw) as Partial<AppPreferences>, {
-      migrateLegacyInlineDefault: true,
+      fromDisk: true,
     });
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
