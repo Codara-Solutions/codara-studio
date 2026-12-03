@@ -153,8 +153,12 @@ const ADDRESS = String.raw`(?:https?:\/\/|www\.)(?:[^\s()<>]|\([^\s()<>]*\))+`;
 const MD_LINK = String.raw`\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))*\)`;
 const REFERENCE = String.raw`(?:[\w.-]+\/[\w.-]+)?#\d{1,7}`;
 // Brackets that hold only addresses and references: "(https://...)", "([#12](...))";
-// not a link's own address, after its "]".
-const BRACKETED_RE = new RegExp(String.raw`(?<!\])\s*\((?:\s*(?:see\s+)?(?:${ADDRESS}|${MD_LINK}|${REFERENCE})\s*[,;]?)+\s*\)`, "gi");
+// not a link's own address, after its "]". Each piece is matched once, as a
+// whole (a lookahead does not backtrack), and pieces need a separator: an
+// address can also take "www." or "#12", so a run like "www.www.www..." with no
+// closing bracket would otherwise be tried split every way, which never ends.
+const PIECE = String.raw`(?:see\s+)?(?=(?<piece>${ADDRESS}|${MD_LINK}|${REFERENCE}))\k<piece>`;
+const BRACKETED_RE = new RegExp(String.raw`(?<!\])\s*\(\s*(?:${PIECE}(?:\s*[,;]\s*|\s+|(?=\))))+\)`, "gi");
 const MD_LINK_RE = new RegExp(MD_LINK, "g");
 const ADDRESS_RE = new RegExp(String.raw`<?${ADDRESS}>?`, "gi");
 const ADDRESS_LABEL_RE = /^\s*(?:https?:\/\/|www\.|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s*$))/i;

@@ -353,6 +353,45 @@ test("a message with no result makes no line, is not counted, and takes over no 
   }
 });
 
+test("review round 1: a result followed by no news is still a result", ({ sum, mod }) => {
+  for (const text of [
+    "Merged #190. No news yet on #191.",
+    "Merged #190; no updates so far on #191",
+    "Merged #190, no news yet on #191.",
+    "Still waiting on CI; merged #190.",
+    "Re-armed the watch.",
+  ]) {
+    assert.equal(mod.catchUpNoResult(text), false, text);
+  }
+  for (const text of ["The watch is re-armed; nothing new since the last report.", "Re-armed the watch, nothing new since the last report.", "No changes so far - still watching CI."]) {
+    assert.equal(mod.catchUpNoResult(text), true, text);
+  }
+  const state = session(mod, [
+    [1 * MIN, "Merged #190. No news yet on #191."],
+    [2 * MIN, "**Changed**\n- Merged #192; no updates so far on #193"],
+  ]);
+  assert.deepEqual(lines(sum.catchUpFinishedSummary([state])), [
+    [null, "Merged #192; no updates so far on #193"],
+    [null, "Merged #190."],
+  ]);
+});
+
+test("review round 1: an unclosed bracket of addresses takes no time", ({ sum }) => {
+  for (const text of [
+    `Shipped it (${"www.".repeat(40)}x`,
+    `Shipped it (${"https://a,".repeat(40)}(`,
+    `Shipped it (${"#11/1".repeat(40)} x`,
+    `Shipped it (${"www.a ".repeat(40)}(`,
+  ]) {
+    const start = process.hrtime.bigint();
+    sum.catchUpResultText(text);
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    assert.ok(ms < 200, `${text.slice(0, 30)}: ${ms} ms`);
+  }
+  assert.equal(sum.catchUpResultText("Done ([#12](https://example.com/p/12), see https://example.com/y_(z)) today."), "Done today.");
+  assert.equal(sum.catchUpResultText("Done (#12, #13;) today."), "Done today.");
+});
+
 test("a reference in what a message waits for or still runs sets no subject", ({ sum, mod }) => {
   const state = session(mod, [
     [1 * MIN, "**Changed**\n- **Watering schedule** drafted\n\n**Still running**\n- The night builder on #194\n\n**Need from you**\n1. Approve #182?"],
