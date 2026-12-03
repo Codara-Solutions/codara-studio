@@ -83,13 +83,14 @@ yet; its workspace row is.
 
 #### Pinned numbers
 
-You give a session a number from 1 to 9: right-click its row in the rail's
-Agents view, Pin as, and pick the number in the 3 by 3 grid (arrow keys and
-Enter, or type the digit). Nine numbers in all, one set shared by sessions
-and workspaces. A number someone else holds swaps: they take your old
-number, or lose theirs if you had none. Unpin frees it. A pinned session's
-number shows as a small key cap where its workspace tile was; its tooltip
-names the keys that open it.
+You give a session or a workspace a number from 1 to 9: right-click its row
+(a session in the rail's Agents view, a workspace in its Workspaces view),
+Pin as, and pick the number in the 3 by 3 grid (arrow keys and Enter, or
+type the digit). Nine numbers in all, one set shared by sessions and
+workspaces. A number someone else holds swaps: they take your old number,
+or lose theirs if you had none. Unpin frees it. The number shows as a small
+key cap: on a session's row where its workspace tile was, on a workspace's
+row after its name. Its tooltip names the keys that open it.
 
 `agents.openPinned` opens what holds the number, from anywhere in the app: a
 session's workspace, tab and pane, as clicking its row does (a sleeping
@@ -98,7 +99,9 @@ workspace, as clicking its row does. A session in a workspace you have not
 opened since Studio started opens that workspace on its pane. A number
 nobody holds switches to the workspace at that place in the rail, as these
 keys did before pins had numbers; with no workspace there either, it says
-how to give the number to a session.
+how to give the number to a session or a workspace. If you had unbound
+`workspace.selectByIndex` before pins had numbers, when it held these keys,
+`agents.openPinned` starts unbound too; bind it in Keybindings to use it.
 
 A session's number belongs to its conversation when Codara knows it (Claude
 Code, Codex, Grok, Pi and Antigravity sessions Codara started or detected),

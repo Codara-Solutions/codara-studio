@@ -140,6 +140,11 @@ export function parseAgentInboxPrefs(raw: unknown, now: number): AgentInboxPrefs
   return prefs;
 }
 
+/** Whether stored prefs still carry pins from before numbers, which parseAgentInboxPrefs converts. */
+export function hasOldAgentPins(raw: unknown): boolean {
+  return isRecord(raw) && !isRecord(raw.pins) && isRecord(raw.pinned);
+}
+
 // A number held twice keeps its first holder, so a hand-edited or merged
 // store never shows two rows with one number.
 function parsePins(raw: Record<string, unknown>): Record<string, number> {

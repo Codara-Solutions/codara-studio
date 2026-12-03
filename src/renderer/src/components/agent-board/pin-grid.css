@@ -1,0 +1,76 @@
+/* The back row's icon and label, as the Agents menu draws its rows; the
+   workspace rail's menu shows the grid without the Agents styles loaded. */
+.agent-pin-view .agent-inbox-menu__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  width: 13px;
+  color: var(--muted);
+}
+
+.agent-pin-view .agent-inbox-menu__label {
+  flex: 1 1 auto;
+}
+
+/* Pin as: the numbers 1 to 9 in a 3 by 3 grid, in place of the list. */
+.agent-pin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 28px);
+  gap: 6px;
+  padding: 4px 8px 2px;
+}
+
+.agent-pin-grid__cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--panel-3);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.agent-pin-grid__cell:hover {
+  background: var(--hover-strong);
+}
+
+.agent-pin-grid__cell:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Held by another row: a short bar in its workspace's colour. */
+.agent-pin-grid__cell.is-taken::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 10px;
+  height: 2px;
+  margin-left: -5px;
+  border-radius: 1px;
+  background: var(--muted-2);
+}
+
+.agent-pin-grid__cell.is-taken.is-tinted::after {
+  background: var(--tile-accent);
+}
+
+.agent-pin-grid__cell.is-own {
+  border-color: var(--rule-strong);
+  background: var(--hover-strong);
+  font-weight: 600;
+}
+
+.agent-pin-grid__note {
+  margin: 4px 8px 4px;
+  color: var(--muted);
+  font-size: 11px;
+}

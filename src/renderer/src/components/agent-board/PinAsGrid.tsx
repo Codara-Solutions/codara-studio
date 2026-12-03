@@ -1,8 +1,9 @@
-import type { CSSProperties, KeyboardEvent } from "react";
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { AGENT_PIN_COUNT } from "@shared/agent-inbox";
 import { useTip } from "../tooltip/Tooltip";
 import { ChevronLeftIcon } from "./agentInboxIcons";
 import { digitFromEvent } from "../../shortcuts/bindings";
+import "./pin-grid.css";
 
 // "Pin as": the numbers 1 to 9 in a 3 by 3 grid, shown in place of a row
 // menu's list (DESIGN.md, "Pinned sessions have numbers"). One set of nine
@@ -108,8 +109,21 @@ export default function PinAsGrid({
 }) {
   // Start on its own number, else on the first free one.
   const start = own ?? NUMBERS.find((number) => !holders.has(number)) ?? 1;
+  // The menu focuses its start row when it switches view, but a grid whose
+  // code loads lazily (the workspace rail's menu) mounts after that: it then
+  // takes the focus itself, so the keys work at once.
+  const viewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const raf = window.requestAnimationFrame(() => {
+      const view = viewRef.current;
+      if (view && !view.contains(document.activeElement)) {
+        view.querySelector<HTMLElement>("[data-menu-autofocus]")?.focus();
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, []);
   return (
-    <div className="agent-pin-view" onKeyDown={(event) => onPinKeys(event, onPick)}>
+    <div ref={viewRef} className="agent-pin-view" onKeyDown={(event) => onPinKeys(event, onPick)}>
       <button
         type="button"
         role="menuitem"
