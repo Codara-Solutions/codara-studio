@@ -30,6 +30,8 @@ export interface CatchUpReport {
   md: { finished: string[]; needs: string[]; asks: string[]; verified: string[] };
   /** A message with no blocks: what follows its first sentence, as Markdown. */
   body: string | null;
+  /** A message with no blocks that says nothing came of the turn ("Nothing new since the last report"). */
+  noResult?: boolean;
 }
 
 export interface CatchUpQuestion {
@@ -82,7 +84,19 @@ export interface CatchUpItem {
   body?: string;
   /** When the user last pressed Explain more on it (one message sent to its agent). */
   explainAt?: number;
+  /**
+   * The results (by index in `items`) a summary line's own Got it took while
+   * the report's other results stay listed (src/shared/catch-up-summary.ts).
+   */
+  done?: number[];
 }
+
+/** The note key of one result of a report: what a summary line's own Got it takes. */
+export function catchUpResultKey(key: string, index: number): string {
+  return `${key}#r${index}`;
+}
+
+const RESULT_KEY_RE = /^(.*)#r(\d{1,3})$/s;
 
 export interface CatchUpPane {
   paneId: string;
@@ -109,7 +123,15 @@ export interface CatchUpPane {
   sessionSince?: number;
   /** The user's own questions to this session and their answers, oldest first (src/shared/catch-up-asked.ts). */
   asked?: CatchUpAsked[];
+  /**
+   * Asks a newer report closed by not naming them, not the user's answer:
+   * a later "Still waiting" line that names one brings it back whole, its
+   * options and count kept. Oldest first, at most CATCH_UP_CLOSED_MAX; not shown.
+   */
+  closed?: CatchUpQuestion[];
 }
+
+export const CATCH_UP_CLOSED_MAX = 8;
 
 /**
  * A question the user typed to the session, and what became of it. Kept for
@@ -183,6 +205,67 @@ function emptyItem(block: Block | "asks", text: string): boolean {
   return (block === "needs" || block === "running" || block === "asks") && EMPTY_ASK_RE.test(text);
 }
 const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;
+// "Nothing new since the last report. Still waiting: your Approve on #12."
+// on one line: what it waits for and what still runs are lines of their own.
+const INLINE_PART_RE = /(?<=[.!?;])\s+(?=(?:\*\*|__)?still (?:waiting|running)(?:\s+on you)?\s*(?:\*\*|__)?\s*:)/gi;
+
+function splitInlineParts(message: string): string {
+  let fenced = false;
+  return message
+    .split(/\r?\n/)
+    .map((line) => {
+      if (/^\s*```/.test(line)) fenced = !fenced;
+      return fenced ? line : line.replace(INLINE_PART_RE, "\n");
+    })
+    .join("\n");
+}
+
+// What says that nothing came of a turn: it reports no result, only what it
+// still waits for or what still runs. "Nothing finished yet since the last
+// report.", "Re-armed the watch; nothing new since the last report.", "Still
+// waiting on your Approve." Only the first sentence counts, and every clause
+// of it must say so: "Merged #190; no news yet on #191." and "Fixed the
+// parser; nothing new broke." are results.
+const NO_RESULT_START_RE =
+  /^(?:still (?:nothing|no\b|waiting|running|working|watching|building|in progress|on it)|(?:i am|i'm|we are|we're) (?:still )?(?:waiting|watching)\b|waiting (?:for|on) (?:you|your)\b|nothing (?:new|yet|finished|done|happened|to report)\b)/i;
+const NO_RESULT_ANY_RE =
+  /\b(?:nothing new|no news|no (?:new )?(?:changes?|updates?|progress|results?)|nothing (?:has )?(?:changed|happened|finished))(?=\s*(?:$|[.,;:!)]|since\b|so far\b|yet\b|to report\b|for now\b))/i;
+// A clause that only says the watch goes on: "The watch is re-armed", "Re-armed the watch".
+// It may name the one thing it watches ("Re-armed the watch on #191", "for PR 191").
+// Both ends anchored, and no comma or colon between: "Re-armed the watch after
+// merging #190" and "Monitor: deployed #190, the rollout is running" are results.
+const WATCH_RE =
+  /^(?:(?:i|we) )?(?:re-?arm(?:ed)?(?:\s+(?:the |my |our )?(?:[\w-]+ )?(?:watch|watcher|monitor)s?(?:\s+(?:on|for|of)\s+(?:the\s+)?(?:(?:pull request|pr|issue|branch|run|job|release|deploy|build)\s+)?#?[\w./-]+)?)?|(?:the |my |our )?(?:watch|watcher|monitor)\b[^,:;]{0,40}\b(?:re-?armed|armed|restarted|on|running|set))$/i;
+
+function noResultClause(clause: string): "none" | "watch" | null {
+  if (NO_RESULT_START_RE.test(clause)) return "none";
+  const said = NO_RESULT_ANY_RE.exec(clause);
+  if (said) {
+    const before = clause.slice(0, said.index).replace(/[\s,]*(?:\b(?:and|but|so)\b)?[\s,]*$/i, "");
+    return !before || WATCH_RE.test(before) ? "none" : null;
+  }
+  return WATCH_RE.test(clause) ? "watch" : null;
+}
+
+/** Whether a result line, or a message's opening line, reports no result. */
+export function catchUpNoResult(text: string): boolean {
+  const plain = cleanText(text);
+  const end = plain.search(/[.!?](?:\s|$)/);
+  const sentence = end < 0 ? plain : plain.slice(0, end);
+  let none = false;
+  for (const raw of sentence.split(/;|\s[-\u2013\u2014]\s/)) {
+    const clause = raw.replace(/^[\s,]+|[\s,:]+$/g, "");
+    if (!clause) continue;
+    const kind = noResultClause(clause);
+    if (!kind) return false;
+    if (kind === "none") none = true;
+  }
+  return none;
+}
+
+// An opening line that waits on the user ("I'm waiting for your approval on
+// #182.") is an ask, as a Still waiting line is.
+const WAITING_ON_YOU_RE = /^(?:(?:i am|i'm|we are|we're) (?:still )?)?waiting (?:for|on) ((?:you|your)\b.*)$/i;
 const ITEM_RE = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.*)$/;
 const BOLD_HEADING_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)([^*_]{1,48}?)\s*:?\s*(?:\*\*|__)\s*:?\s*(.*)$/;
 const HASH_HEADING_RE = /^\s*#{1,6}\s+(.{1,48}?)\s*:?\s*$/;
@@ -407,7 +490,8 @@ function lastQuestion(message: string): string | null {
  * "Still waiting:" lines. A message with no such heading still yields its
  * first sentence as finished and a closing question as an ask.
  */
-export function parseCatchUpReport(message: string): CatchUpReport {
+export function parseCatchUpReport(written: string): CatchUpReport {
+  const message = splitInlineParts(written);
   const items: Record<Block, string[]> = { needs: [], finished: [], running: [], verified: [], other: [] };
   const md: Record<Block, string[]> = { needs: [], finished: [], running: [], verified: [], other: [] };
   const seen = new Set<Block>();
@@ -423,7 +507,8 @@ export function parseCatchUpReport(message: string): CatchUpReport {
   const flush = () => {
     if (block && open !== null) {
       const text = cleanText(subs.length ? `${open} (${subs.map(cleanText).join(", ")})` : open);
-      if (text && !emptyItem(block, text)) {
+      // A result line that says nothing came of the turn is no result.
+      if (text && !emptyItem(block, text) && !(block === "finished" && catchUpNoResult(text))) {
         items[block].push(text);
         md[block].push(itemMarkdown([openMd, ...subsMd].join("\n")));
       }
@@ -532,9 +617,25 @@ export function parseCatchUpReport(message: string): CatchUpReport {
       asksMd.push(question);
     }
     const summary = firstSentence(message);
-    const finished = summary && !(question && questionKey(summary) === questionKey(question)) && !asks.length ? [summary] : [];
+    // A message that ends on a question or lists its questions is an ask. One
+    // whose opening line says nothing came of the turn (it only says what it
+    // waits for or what still runs) reports no result; its Still waiting and
+    // Still running lines are kept all the same.
+    const lines = message.split(/\r?\n/);
+    const opening = headlineLine(lines);
+    const openingText = opening >= 0 ? plainLine(lines[opening], tableLines(lines)[opening]).text : "";
+    const noResult = opening >= 0 && catchUpNoResult(openingText);
+    const waitingOn = noResult ? WAITING_ON_YOU_RE.exec(cleanText(openingText).replace(/([.!?])\s.*$/, "$1")) : null;
+    // "Waiting for your answer." names no ask: it is no ask of its own, so the open asks stay as they were.
+    if (waitingOn && !emptyItem("asks", waitingOn[1]) && (askRefs(waitingOn[1]).size > 0 || askStems(waitingOn[1]).size > 0)) {
+      asks.unshift(waitingOn[1]);
+      asksMd.unshift(waitingOn[1]);
+    }
+    const asking = Boolean(question) || (weak.has("needs") && items.needs.length > 0);
+    const finished = summary && !asking && !noResult ? [summary] : [];
     return {
       structured: false,
+      ...(noResult ? { noResult } : {}),
       finished,
       needs: null,
       asks,
@@ -571,7 +672,8 @@ export function catchUpHeadline(message: string): string {
  * own rules, so what it drops is what became an ask. "" when the message
  * asked and said nothing else.
  */
-export function catchUpAnswerMarkdown(message: string): string {
+export function catchUpAnswerMarkdown(written: string): string {
+  const message = splitInlineParts(written);
   const report = parseCatchUpReport(message);
   const askKeys = new Set(report.asks.map(questionKey));
   const out: string[] = [];
@@ -664,8 +766,89 @@ export function sameQuestion(a: string, b: string): boolean {
   return common / (wa.size + wb.size - common) >= 0.6;
 }
 
-/** A pane with only its rows' one-line texts: the kept Markdown dropped. */
-export function catchUpPlainPane(pane: CatchUpPane): CatchUpPane {
+// Words that say how an ask is put, not what it is about: "your call on the bucket".
+const ASK_WORDS = new Set([...STOP_WORDS, "call", "pick", "answer", "decision", "choice", "reply", "input", "ok", "okay", "go", "ahead", "nod", "word", "say", "yes", "no", "my", "our", "with", "about", "from", "by", "at", "as", "be"]);
+// The pull request or issue an ask names: #12, a GitHub address, "PR 12", "pull request 12".
+const ASK_REF_RE = /#(\d{1,7})\b|\/(?:pull|issues)\/(\d{1,7})\b|\b(?:pull request|PR|issue)\s*#?(\d{1,7})\b/gi;
+
+function askRefs(text: string): Set<string> {
+  return new Set([...text.matchAll(ASK_REF_RE)].map((match) => String(Number(match[1] ?? match[2] ?? match[3]))));
+}
+
+/** An ask's words, each by its first five letters ("approval" is "approve"). */
+function askStems(text: string): Set<string> {
+  return new Set(
+    questionKey(text.replace(ASK_REF_RE, " "))
+      .split(" ")
+      .filter((word) => word.length > 1 && !ASK_WORDS.has(word) && !/^\d+$/.test(word))
+      .map((word) => word.slice(0, 5)),
+  );
+}
+
+/** A line's parts at its commas, semicolons and "and", outside brackets. */
+function askParts(text: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "(" || char === "[") depth += 1;
+    else if ((char === ")" || char === "]") && depth > 0) depth -= 1;
+    if (depth > 0) continue;
+    const cut = char === "," || char === ";" ? 1 : /^ (?:and|&|plus) /i.exec(text.slice(index, index + 6))?.[0].length ?? 0;
+    if (!cut) continue;
+    parts.push(text.slice(start, index));
+    start = index + cut;
+    index = start - 1;
+  }
+  parts.push(text.slice(start));
+  return parts.map((part) => part.replace(/^[\s.:]+|[\s.:]+$/g, "")).filter(Boolean);
+}
+
+/**
+ * The open asks a Still waiting line repeats in fewer words: the ask it is
+ * the same question as, else, part by part ("your Approve on #12", "the
+ * bucket name"), the asks that name the same pull request, or for a part
+ * that names none, those that hold all its words. A closed ask (key in
+ * `closed`) matched by its pull request also shares a word with the part,
+ * so "CI on #182" never brings back "Approve #182". `rest`: the parts that
+ * repeat no ask.
+ */
+function repeatedAsks(
+  line: string,
+  open: readonly CatchUpQuestion[],
+  closed: ReadonlySet<string> = new Set(),
+): { asks: CatchUpQuestion[]; rest: string[] } {
+  const key = questionKey(line);
+  const same = open.find((question) => sameQuestion(question.key, key));
+  if (same) return { asks: [same], rest: [] };
+  const found = new Set<CatchUpQuestion>();
+  const rest: string[] = [];
+  const whole = (question: CatchUpQuestion) => `${question.text}\n${question.body ?? ""}`;
+  for (const part of askParts(line)) {
+    const refs = askRefs(part);
+    const words = askStems(part);
+    if (refs.size === 0 && words.size === 0) continue;
+    const hits = refs.size
+      ? open.filter((question) => {
+          const named = askRefs(whole(question));
+          if (![...refs].every((ref) => named.has(ref))) return false;
+          if (!closed.has(question.key) || words.size === 0) return true;
+          const held = askStems(whole(question));
+          return [...words].some((word) => held.has(word));
+        })
+      : open.filter((question) => {
+          const held = askStems(whole(question));
+          return [...words].every((word) => held.has(word));
+        });
+    if (hits.length) for (const question of hits) found.add(question);
+    else rest.push(part);
+  }
+  return { asks: found.size ? [...found] : [], rest: found.size ? rest : [] };
+}
+
+/** A pane with only its rows' one-line texts: the kept Markdown and the closed asks dropped. */
+export function catchUpPlainPane({ closed: _closed, ...pane }: CatchUpPane): CatchUpPane {
   return {
     ...pane,
     questions: pane.questions.map(({ body: _body, ...question }) => question),
@@ -696,17 +879,31 @@ function ask(questions: CatchUpQuestion[], text: string, at: number, md?: string
  * report's alone: its list of open asks, its "Still waiting" lines and a
  * closing question; a report that asks nothing leaves none. An ask it
  * repeats keeps its count and whether it was seen. The report's results are
- * one Finished item, which replaces an item with the same headline.
+ * one Finished item, which replaces an item with the same headline. A
+ * wake-up that says nothing came of the turn says nothing new about the asks
+ * or the work running either: what it does not name stays as it was.
  */
 export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at: number): CatchUpPane {
   const before = pane.answered ? [] : pane.questions;
+  if (report.noResult && report.needs === null && report.asks.length === 0) {
+    return report.running === null ? pane : { ...pane, running: runningOf(report.running, at), updatedAt: at };
+  }
+  // Asks an earlier report closed by not naming them: one named again comes back whole.
+  const earlier = pane.answered ? [] : (pane.closed ?? []);
   // Each open question matches at most one ask of this report, and two asks
   // of this report are never folded into one.
   const used = new Set<string>();
+  const unused = () => [...before, ...earlier].filter((question) => !used.has(question.key));
+  const closedKeys = new Set(earlier.filter((question) => !before.some((open) => open.key === question.key)).map((question) => question.key));
   const take = (text: string, md: string | undefined): CatchUpQuestion | null => {
-    const entry = ask(before.filter((question) => !used.has(question.key)), text, at, md);
+    const entry = ask(unused(), text, at, md);
     if (used.has(entry.key)) return null;
     used.add(entry.key);
+    // A closed ask asked again in full is news again: unseen, with no Got it.
+    if (!before.some((question) => question.key === entry.key) && earlier.some((question) => question.key === entry.key)) {
+      const { gotItAt: _gotItAt, ...fresh } = entry;
+      return { ...fresh, seenAt: null };
+    }
     return entry;
   };
   const questions: CatchUpQuestion[] = [];
@@ -715,11 +912,28 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     if (entry) questions.push(entry);
   });
   report.asks.forEach((text, index) => {
-    // A "Still waiting" line repeating an ask of this report's own list.
-    const key = questionKey(text);
-    if (questions.some((question) => sameQuestion(question.key, key))) return;
-    const entry = take(text, report.md.asks[index]);
-    if (entry) questions.push(entry);
+    // A "Still waiting" line repeats asks in fewer words, of this report's own
+    // list, open from before or closed by a report since: the fuller asks
+    // stay, asked once more, and the line adds no row of its own (only what
+    // it names besides them).
+    const repeat = repeatedAsks(text, [...questions, ...unused()], closedKeys);
+    if (repeat.asks.length === 0) {
+      const entry = take(text, report.md.asks[index]);
+      if (entry) questions.push(entry);
+      return;
+    }
+    for (const question of repeat.asks) {
+      if (used.has(question.key)) continue;
+      used.add(question.key);
+      // The same ask in more words than the one kept, which has no steps under it: the newer wording.
+      // Not when a part of the line is an ask of its own: that part would show twice.
+      const fuller = repeat.asks.length === 1 && repeat.rest.length === 0 && !question.body && cleanText(text).length > question.text.length;
+      questions.push({ ...question, ...(fuller ? { text: cleanText(text) } : {}), asked: question.asked + 1, lastAt: at });
+    }
+    if (repeat.rest.length) {
+      const entry = take(repeat.rest.join(", "), undefined);
+      if (entry) questions.push(entry);
+    }
   });
   let finished = pane.finished;
   const headline = report.finished[0];
@@ -737,16 +951,26 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     finished = [...finished.filter((item) => questionKey(item.text) !== same), { key, text: headline, at, ...items, ...proof, ...body }];
   }
   // What runs is what the latest report says runs: a wake-up saying the
-  // build finished, with no Still running of its own, clears it.
-  const running = (report.running ?? []).slice(0, RUNNING_MAX).map((text) => ({ key: questionKey(text), text, at }));
+  // build finished, with no Still running of its own, clears it; one saying
+  // nothing new, with none, leaves it.
+  const running = report.noResult && report.running === null ? pane.running : runningOf(report.running ?? [], at);
+  const shown = questions.slice(-QUESTIONS_MAX);
+  const open = new Set(shown.map((question) => question.key));
+  const closed = [...earlier, ...before].filter((question) => !used.has(question.key) && !open.has(question.key)).slice(-CATCH_UP_CLOSED_MAX);
+  const { closed: _closed, ...rest } = pane;
   return {
-    ...pane,
-    questions: questions.slice(-QUESTIONS_MAX),
+    ...rest,
+    questions: shown,
     finished: finished.slice(-FINISHED_MAX),
     running,
     answered: false,
     updatedAt: at,
+    ...(closed.length ? { closed } : {}),
   };
+}
+
+function runningOf(texts: readonly string[], at: number): CatchUpItem[] {
+  return texts.slice(0, RUNNING_MAX).map((text) => ({ key: questionKey(text), text, at }));
 }
 
 /**
@@ -754,12 +978,16 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
  * it, so he answered them, and they leave at once.
  */
 export function applyCatchUpPrompt(pane: CatchUpPane): CatchUpPane {
-  return pane.questions.length === 0 ? pane : { ...pane, questions: [], answered: false };
+  if (pane.questions.length === 0 && !pane.closed) return pane;
+  const { closed: _closed, ...rest } = pane;
+  return { ...rest, questions: [], answered: false };
 }
 
 /** The agent's session ended (or its program quit): its asks and running work go with it. */
 export function applyCatchUpEnded(pane: CatchUpPane): CatchUpPane {
-  return pane.questions.length === 0 && pane.running.length === 0 ? pane : { ...pane, questions: [], running: [], answered: false };
+  if (pane.questions.length === 0 && pane.running.length === 0 && !pane.closed) return pane;
+  const { closed: _closed, ...rest } = pane;
+  return { ...rest, questions: [], running: [], answered: false };
 }
 
 /**
@@ -801,9 +1029,10 @@ function withAcks(pane: CatchUpPane, gone: readonly CatchUpItem[], at: number): 
 }
 
 /**
- * One note's own Got it (or a summary line's, its reports together): an ask
- * leaves the panel and is kept as read, a report goes. It only changes what
- * the panel keeps; nothing is sent to the agent.
+ * One note's own Got it (or a summary line's, its results together): an ask
+ * leaves the panel and is kept as read, a report goes, and a result
+ * (catchUpResultKey) is marked done while its report's other results stay.
+ * It only changes what the panel keeps; nothing is sent to the agent.
  */
 export function applyCatchUpNoteGotIt(pane: CatchUpPane, keys: readonly string[], at: number): CatchUpPane {
   const wanted = new Set(keys);
@@ -814,14 +1043,28 @@ export function applyCatchUpNoteGotIt(pane: CatchUpPane, keys: readonly string[]
     return { ...question, gotItAt: at, seenAt: question.seenAt ?? at };
   });
   const gone = pane.finished.filter((item) => wanted.has(item.key));
+  // Some results of a report: the report stays, those results marked done.
+  const results = new Map<string, number[]>();
+  for (const key of keys) {
+    const match = RESULT_KEY_RE.exec(key);
+    if (match && !wanted.has(match[1])) results.set(match[1], [...(results.get(match[1]) ?? []), Number(match[2])]);
+  }
+  let partly = false;
+  const finished = pane.finished.flatMap((item) => {
+    if (wanted.has(item.key)) return [];
+    const taken = [...new Set(results.get(item.key))].filter((index) => !item.done?.includes(index));
+    if (!taken.length) return [item];
+    partly = true;
+    return [{ ...item, done: [...(item.done ?? []), ...taken].sort((a, b) => a - b) }];
+  });
   // The user's own question goes, answered or not, and no agent hears of it.
   const asked = pane.asked?.filter((entry) => !wanted.has(entry.key));
   const askedGone = asked !== undefined && asked.length !== pane.asked?.length;
-  if (!asks && gone.length === 0 && !askedGone) return pane;
+  if (!asks && gone.length === 0 && !askedGone && !partly) return pane;
   return {
     ...pane,
     questions,
-    finished: pane.finished.filter((item) => !wanted.has(item.key)),
+    finished,
     acks: withAcks(pane, gone, at),
     ...(askedGone ? { asked } : {}),
   };

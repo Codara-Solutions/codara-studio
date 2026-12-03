@@ -17,6 +17,7 @@ import {
   applyCatchUpNoteGotIt,
   applyCatchUpPrompt,
   applyCatchUpReport,
+  CATCH_UP_CLOSED_MAX,
   catchUpGotItRecord,
   catchUpGotItTakesNotes,
   catchUpPlainPane,
@@ -24,6 +25,7 @@ import {
   emptyCatchUpPane,
   parseCatchUpReport,
   type CatchUpAck,
+  type CatchUpItem,
   type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
@@ -136,11 +138,45 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   // A pane saved before panes kept when their session began: its earlier
   // reports may be a cleared session's, so the read tool starts at the newest.
   if (clean.sessionSince === undefined) clean.sessionSince = newestNoteAt(clean);
+  const kept = closedList(clean);
   return {
-    ...clean,
+    ...kept,
+    ...(kept.closed ? { closed: kept.closed.map((question) => time(question, "gotItAt", "explainAt")) } : {}),
     questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
-    finished: clean.finished.map((item) => time(item, "explainAt")),
+    finished: clean.finished.map((item) => doneList(time(item, "explainAt"))),
   };
+}
+
+/** A pane without the asks its reports closed: another session's are no repeat of its own. */
+function withoutClosed(pane: CatchUpPane): CatchUpPane {
+  const { closed: _closed, ...rest } = pane;
+  return rest;
+}
+
+/** Closed asks kept only while each is one, as a question is stored; at most CATCH_UP_CLOSED_MAX. */
+function closedList(pane: CatchUpPane): CatchUpPane {
+  if (pane.closed === undefined) return pane;
+  const closed = Array.isArray(pane.closed)
+    ? pane.closed
+        .filter(
+          (question) =>
+            question &&
+            typeof question === "object" &&
+            typeof question.key === "string" &&
+            typeof question.text === "string" &&
+            (question.body === undefined || typeof question.body === "string") &&
+            [question.asked, question.firstAt, question.lastAt].every((value) => typeof value === "number" && Number.isFinite(value)),
+        )
+        .slice(-CATCH_UP_CLOSED_MAX)
+    : [];
+  return closed.length ? { ...pane, closed } : withoutClosed(pane);
+}
+
+/** A report's done results, when they are a list of small whole numbers; else none are. */
+function doneList(item: CatchUpItem): CatchUpItem {
+  if (item.done === undefined || (Array.isArray(item.done) && item.done.every((index) => Number.isInteger(index) && index >= 0 && index < 1000))) return item;
+  const { done: _done, ...rest } = item;
+  return rest;
 }
 
 /** When the pane's newest report or ask came, or when it was last changed. */
@@ -249,7 +285,8 @@ export class CatchUpStore {
   }
 
   /**
-   * One note's own Got it, or a summary line's (its reports together): kept
+   * One note's own Got it, or a summary line's (its results together; a
+   * result key marks that result only, catchUpResultKey): kept
    * in the state file only. The agent hears nothing, and its Got it record
    * (what the panel's Got it writes) is left as it was.
    */
@@ -402,7 +439,7 @@ export class CatchUpStore {
       // over the pane (after /clear or a restart), as its first report would.
       if (event.typed !== true) return before;
       this.dropRecord(before);
-      base = { ...before, sessionId: event.sessionId, questions: [], answered: false, sessionSince: event.at };
+      base = { ...withoutClosed(before), sessionId: event.sessionId, questions: [], answered: false, sessionSince: event.at };
       adopted = true;
       this.lastReport.delete(event.paneId);
     }
@@ -462,7 +499,7 @@ export class CatchUpStore {
     if (before && (newSession || before.workspaceId !== event.workspaceId)) this.dropRecord(before);
     const base = before
       ? newSession
-        ? { ...before, questions: [], answered: false, sessionSince: event.at }
+        ? { ...withoutClosed(before), questions: [], answered: false, sessionSince: event.at }
         : before
       : { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionSince: event.at };
     // The answer to the user's question is on its row: the turn adds no Finished row

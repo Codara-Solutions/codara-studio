@@ -151,6 +151,56 @@
   line-height: 16px;
 }
 
+/* An ask is answered from its row: four lines of it, then its options and
+   the agent's pick, two lines each; the rest once the row opens. */
+.catch-up__group.is-needs .catch-up__what {
+  -webkit-line-clamp: 4;
+}
+
+.catch-up__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 1px;
+}
+
+.catch-up__option,
+.catch-up__pick {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding-left: 10px;
+  text-indent: -10px;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.catch-up__option {
+  color: var(--ink-dim);
+}
+
+.catch-up__option::before {
+  content: "– ";
+  color: var(--muted);
+}
+
+.catch-up__option.is-more {
+  color: var(--muted);
+  text-indent: 0;
+}
+
+.catch-up__option.is-more::before {
+  content: none;
+}
+
+.catch-up__pick {
+  padding-left: 0;
+  text-indent: 0;
+  color: var(--ink);
+}
+
 .catch-up__group.is-finished .catch-up__what,
 .catch-up__group.is-running .catch-up__what,
 .catch-up__row.is-seen .catch-up__what {
@@ -204,9 +254,9 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Finished as a summary: a quiet count, then one line per subject. Each
-   line is one line of text, cut with an ellipsis, so five of them take
-   about the height two report rows took. */
+/* Finished as a summary: a quiet count, then one line per subject, its
+   words at most two lines (owner, 3 Dec 2026: cut on one line, it read as
+   fragments, not a summary). */
 .catch-up__count {
   margin: 0;
   padding: 0 8px 3px;
@@ -235,23 +285,42 @@
   color: var(--muted);
 }
 
+/* A line's words, its tag first, wrap to two lines before they end in an
+   ellipsis; the state, the count of updates and the session go on one quiet
+   line under them, as a Needs you row's details do, so they never take the
+   words' room at any width. */
 .catch-up__line {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 6px;
+  gap: 1px 6px;
   font-size: 12.5px;
   line-height: 16px;
 }
 
 .catch-up__line-text {
-  flex: 1 1 auto;
+  display: -webkit-box;
+  flex: 1 1 0;
   min-width: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
+  overflow-wrap: anywhere;
   color: var(--ink-dim);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.catch-up__line-text > .catch-up__tag {
+  margin-right: 6px;
+}
+
+.catch-up__line-meta {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
 }
 
 .catch-up__tag,
