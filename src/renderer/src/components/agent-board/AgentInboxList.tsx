@@ -42,8 +42,9 @@ import {
   useAgentInboxPrefs,
 } from "./agentInboxStore";
 import { ChevronRightIcon } from "./agentInboxIcons";
-import { pinHolders, visiblePinKeys } from "./agentPins";
-import { useAgentBoardSources } from "./agentBoardSources";
+import { pinHolders, standingPinKeys } from "./agentPins";
+import { getAgentBoardSources, useAgentBoardSources } from "./agentBoardSources";
+import type { PinHolder } from "./PinAsGrid";
 import type { AgentBoardState } from "./useAgentBoard";
 import { RAIL_VIEW_PANEL_ID } from "./railView";
 import "./agent-inbox.css";
@@ -77,6 +78,7 @@ function readShelves(): Record<ShelfId, boolean> {
   }
 }
 
+const NO_HOLDERS: ReadonlyMap<number, PinHolder> = new Map();
 const UNDO_KEYS = /mac/i.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
 
 interface Props extends AgentBoardState {
@@ -114,13 +116,19 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
     for (const section of sections) for (const row of section.rows) map.set(row.key, { row, shelf: section.shelf });
     return map;
   }, [sections]);
-  // Who holds each number, sessions and workspaces, for the Pin as grid; a
-  // number held by nobody on screen is free to take.
-  const { workspaces } = useAgentBoardSources();
+  // Who holds each number, for the Pin as grid: sessions on the board,
+  // workspaces, and sessions waiting in a workspace not opened yet. A number
+  // none of them holds is free to take. Read while the menu is open only:
+  // a waiting session's saved layout comes from storage.
+  const boardSources = useAgentBoardSources();
   const boardRows = useMemo(() => [...byKey.values()].map((entry) => entry.row), [byKey]);
-  const holders = useMemo(() => pinHolders(prefs, boardRows, workspaces), [prefs, boardRows, workspaces]);
-  const pinKeysRef = useRef<ReadonlySet<string>>(new Set());
-  pinKeysRef.current = useMemo(() => visiblePinKeys(boardRows, workspaces), [boardRows, workspaces]);
+  const menuOpen = menu !== null;
+  const holders = useMemo(
+    () => (menuOpen ? pinHolders(prefs, boardRows, boardSources) : NO_HOLDERS),
+    [menuOpen, prefs, boardRows, boardSources],
+  );
+  const boardRowsRef = useRef(boardRows);
+  boardRowsRef.current = boardRows;
   // Merges finish after an await: they read the row as it is by then.
   const byKeyRef = useRef(byKey);
   byKeyRef.current = byKey;
@@ -215,7 +223,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
         updateAgentInbox((current) =>
           pinAgentAs(current, row.key, number, {
             conversations: row.pinKey !== row.key ? { [row.key]: row.pinKey } : undefined,
-            onBoard: (key) => pinKeysRef.current.has(key),
+            onBoard: (key) => standingPinKeys(current, boardRowsRef.current, getAgentBoardSources()).has(key),
           }),
         ),
       unpin: (row) =>

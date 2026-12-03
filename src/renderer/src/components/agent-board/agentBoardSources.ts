@@ -22,6 +22,12 @@ export interface AgentBoardSources {
   workspaces: readonly Workspace[];
   runs: readonly RunState[];
   layouts: readonly AgentBoardLayout[];
+  /**
+   * A workspace's saved tabs, read from storage, for one not in `layouts`
+   * (not opened since Studio started): its panes are not started, so the
+   * board does not list them, but a numbered pin can wait there.
+   */
+  savedLayout: ((workspaceId: string) => readonly Tab[]) | null;
   /** Unseen terminal alerts, workspace id to pane id. */
   attention: Readonly<Record<string, Readonly<Record<string, { tabId: string; kind: InAppNotificationKind }>>>>;
   activeWorkspaceId: string | null;
@@ -39,6 +45,7 @@ const EMPTY: AgentBoardSources = {
   workspaces: [],
   runs: [],
   layouts: [],
+  savedLayout: null,
   attention: {},
   activeWorkspaceId: null,
   activePaneId: null,

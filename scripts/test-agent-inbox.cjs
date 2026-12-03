@@ -20,6 +20,10 @@
 //      the number follows the conversation into a new pane; pinned rows lead
 //      their section by number; Alt+N opens its holder, never wakes a
 //      sleeper, and does nothing for a number nobody holds.
+//   9. A session waiting in the saved layout of a workspace not opened since
+//      Studio started still holds its number: the grid shows it, choosing
+//      its number swaps instead of dropping its pin, and Alt+N opens its
+//      workspace on its pane (agentPins.ts in the renderer).
 //
 //   node scripts/test-agent-inbox.cjs
 
@@ -388,8 +392,10 @@ function testPinNumbers(I) {
   for (let i = 0; i < 11; i += 1) old[`pane:o${i}`] = NOW - (20 - i) * MIN;
   old["pane:stale"] = NOW - 40 * 24 * HOUR;
   const converted = I.parseAgentInboxPrefs({ pinned: old }, NOW);
-  check("old pins take 1, 2, 3 in the order they were pinned", converted.pins["pane:o0"] === 1 && converted.pins["pane:o1"] === 2 && converted.pins["pane:o8"] === 9, converted.pins);
-  check("old pins past the ninth are unpinned", converted.pins["pane:o9"] === undefined && converted.pins["pane:o10"] === undefined && Object.keys(converted.pins).length === 9);
+  check("the nine most recent old pins take 1, 2, 3 in the order they were pinned", converted.pins["pane:o2"] === 1 && converted.pins["pane:o3"] === 2 && converted.pins["pane:o10"] === 9, converted.pins);
+  check("old pins older than the nine most recent are unpinned (their panes likely closed)", converted.pins["pane:o0"] === undefined && converted.pins["pane:o1"] === undefined && Object.keys(converted.pins).length === 9);
+  const few = I.parseAgentInboxPrefs({ pinned: { "pane:late": NOW - MIN, "pane:early": NOW - 5 * MIN } }, NOW);
+  check("fewer than nine old pins all convert, the earliest first", few.pins["pane:early"] === 1 && few.pins["pane:late"] === 2, few.pins);
   check("an expired old pin is not converted", converted.pins["pane:stale"] === undefined);
   check("the old map is not kept", !("pinned" in converted));
   const already = I.parseAgentInboxPrefs({ pins: { "pane:x": 7 }, pinned: { "pane:y": NOW } }, NOW);
@@ -554,6 +560,117 @@ function testSubagents(I) {
   check("no card is lost: one under a subagent, or under itself, stays a row", JSON.stringify(listed) === JSON.stringify(["pane:p", "worktree:self", "worktree:x", "worktree:y"]), listed);
 }
 
+async function loadPins() {
+  const entry = path.join(OUT_DIR, "pins-entry.ts");
+  const dir = path.join(ROOT, "src", "renderer", "src", "components", "agent-board");
+  fs.writeFileSync(
+    entry,
+    [
+      `export * from ${JSON.stringify(path.join(dir, "agentPins.ts"))};`,
+      `export { publishAgentBoardSources } from ${JSON.stringify(path.join(dir, "agentBoardSources.ts"))};`,
+      `export { updateAgentInbox, getAgentInboxPrefs } from ${JSON.stringify(path.join(dir, "agentInboxStore.ts"))};`,
+      "",
+    ].join("\n"),
+  );
+  const outfile = path.join(OUT_DIR, "agent-pins.cjs");
+  await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+    logLevel: "silent",
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    nodePaths: [path.join(ROOT, "node_modules")],
+  });
+  const toasts = [];
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+    },
+    addEventListener() {},
+    dispatchEvent: (event) => toasts.push(event.detail),
+    setTimeout: () => 0,
+    clearTimeout() {},
+  };
+  return { P: require(outfile), toasts };
+}
+
+async function testPinsInSavedLayouts(I) {
+  console.log("pins waiting in a workspace not opened yet");
+  const { P, toasts } = await loadPins();
+  const conv = "session:claude:c-7";
+  const leaf = (paneId, sessionId) => ({
+    kind: "leaf",
+    paneId,
+    ...(sessionId ? { agentSession: { runtime: "claude", sessionId, cwd: "/tmp/fake-home/project", capturedAt: "2026-01-01T00:00:00Z" } } : {}),
+  });
+  const terminal = (id, title, root) => ({ id, kind: "terminal", title, root, activePaneId: root.paneId });
+  let reads = 0;
+  const saved = {
+    "ws-b": [terminal("t-b", "Backtest", leaf("p-b", "c-7")), terminal("t-plain", "Shell", leaf("p-plain"))],
+  };
+  const sources = {
+    workspaces: [
+      { id: "ws-a", name: "Alpha", color: "var(--accent)" },
+      { id: "ws-b", name: "Beta", color: "var(--warn)" },
+    ],
+    runs: [],
+    layouts: [{ workspaceId: "ws-a", tabs: [terminal("t-a", "Main", leaf("p-a"))] }],
+    savedLayout: (workspaceId) => {
+      reads += 1;
+      return saved[workspaceId] ?? [];
+    },
+    attention: {},
+    activeWorkspaceId: "ws-a",
+    activePaneId: "p-a",
+    navigate: null,
+    branches: {},
+    closePane: null,
+    worktreeStates: {},
+  };
+  const row = (key, pin) => ({ key, pinKey: key, pin, title: "Row", card: { workspaceOwnColor: null } });
+  const empty = I.emptyAgentInboxPrefs();
+  const prefs = I.pinAgentAs(I.pinAgentAs(empty, conv, 3), "pane:p-a", 5);
+  const rows = [row("pane:p-a", 5)];
+
+  const holders = P.pinHolders(prefs, rows, sources);
+  check("the grid shows a session waiting in a saved layout as its number's holder", holders.get(3)?.title === "Backtest" && holders.get(3)?.color === "var(--warn)", [...holders]);
+  check("a row's own number is still its own", holders.get(5)?.title === "Row");
+  const standing = P.standingPinKeys(prefs, rows, sources);
+  check("a waiting session counts as standing", standing.has(conv));
+  const swapped = I.pinAgentAs(prefs, "pane:p-a", 3, { onBoard: (key) => standing.has(key) });
+  check("choosing its number swaps: the waiting session takes the chooser's old number", swapped.pins["pane:p-a"] === 3 && swapped.pins[conv] === 5, swapped.pins);
+  const blind = P.standingPinKeys(prefs, rows, { ...sources, savedLayout: null });
+  check("without the saved layouts it would have been dropped", !blind.has(conv));
+  const closed = I.pinAgentAs(I.pinAgentAs(prefs, "pane:p-gone", 7), "pane:p-a", 7, { onBoard: (key) => P.standingPinKeys(prefs, rows, sources).has(key) });
+  check("a holder whose pane is in no layout still gives its number up", closed.pins["pane:p-gone"] === undefined && closed.pins["pane:p-a"] === 7, closed.pins);
+
+  reads = 0;
+  P.pinHolders(I.pinAgentAs(empty, "pane:p-a", 5), rows, sources);
+  check("storage is not read when every pin is on the board", reads === 0, reads);
+
+  // Alt+N.
+  const went = [];
+  P.publishAgentBoardSources({ ...sources, navigate: (target) => went.push(target) });
+  P.updateAgentInbox(() => I.pinAgentAs(prefs, "pane:p-gone", 4));
+  check("Alt+N opens the waiting session's workspace on its pane", P.openPinnedAgent(3) && JSON.stringify(went[0]) === JSON.stringify({ type: "terminal", workspaceId: "ws-b", tabId: "t-b", paneId: "p-b" }), went);
+  toasts.length = 0;
+  check("Alt+N on a number nobody holds opens nothing", !P.openPinnedAgent(6) && went.length === 1);
+  check("and says how to give one", toasts[0]?.title === "Nothing pinned as 6", toasts);
+  toasts.length = 0;
+  check("Alt+N on a holder that has closed opens nothing", !P.openPinnedAgent(4) && went.length === 1);
+  check("and says it is not open, not that nothing is pinned", toasts[0]?.title === "Pin 4 is not open here", toasts);
+  check("and that its session has closed", toasts[0]?.body === "Its session has closed.", toasts);
+  P.updateAgentInbox((current) => I.pinAgentAs(current, I.workspacePinKey("ws-deleted"), 8));
+  toasts.length = 0;
+  check("Alt+N on a workspace that is gone opens nothing", !P.openPinnedAgent(8) && went.length === 1);
+  check("and says its workspace is gone, not a session", toasts[0]?.body === "Its workspace is gone.", toasts);
+  P.publishAgentBoardSources(null);
+}
+
 function testPlainWords() {
   console.log("plain words");
   const files = [path.join(ROOT, "src", "shared", "agent-inbox.ts")];
@@ -573,6 +690,7 @@ async function main() {
   testStoredAndMerge(I);
   testSubagents(I);
   testPinNumbers(I);
+  await testPinsInSavedLayouts(I);
   testPlainWords();
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(OUT_DIR, { recursive: true, force: true });

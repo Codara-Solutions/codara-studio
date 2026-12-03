@@ -49,7 +49,8 @@ import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/au
 import { requestDraftPrefill } from "./components/chat/composer/pending-prefill";
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
-import { openPinnedAgent } from "./components/agent-board/agentPins";
+import { isAgentPinHeld, openPinnedAgent } from "./components/agent-board/agentPins";
+import { agentSessionNamesByPane } from "./components/agent-board/agentSessionNames";
 import { BackgroundAgentNotice } from "./components/workspace-status/BackgroundAgentNotice";
 import {
   onSessionSearchRequest,
@@ -3430,6 +3431,7 @@ export default function App() {
       layouts: tabs.tabsWorkspaceId
         ? [{ workspaceId: tabs.tabsWorkspaceId, tabs: tabs.tabs }, ...tabs.inactiveWorkspaceLayouts]
         : tabs.inactiveWorkspaceLayouts,
+      savedLayout: savedLayoutTabs,
       attention: terminalAttention,
       activeWorkspaceId: tabs.tabsWorkspaceId,
       activePaneId: activeViewPaneId,
@@ -4484,6 +4486,7 @@ export default function App() {
     toneByWorkspaceId,
     attention: terminalAttention,
     detectedAgents: terminalAgents,
+    agentNames: agentSessionNamesByPane(),
     recency: workspaceJump.recency(),
   });
   const jumpSourcesRef = useRef(jumpSources);
@@ -4529,13 +4532,14 @@ export default function App() {
   const handleSelectWorkspaceByIndex = useCallback(
     (event: KeyboardEvent) => {
       const digit = digitFromEvent(event);
-      if (digit === null) return;
+      if (digit === null) return false;
       const target = workspaceRailSequence(
         workspacesRef.current,
         workspaceGroupsRef.current,
         workspaceRailOrderRef.current,
       )[digit - 1];
       if (target && target.id !== activeIdRef.current) handleActivateWorkspace(target.id);
+      return Boolean(target);
     },
     [handleActivateWorkspace],
   );
@@ -6296,10 +6300,17 @@ export default function App() {
         if (modal && !modal.matches('[data-testid="jump-palette"]')) return;
         setJumpPaletteOpen((open) => !open);
       },
-      "workspace.selectByIndex": handleSelectWorkspaceByIndex,
+      "workspace.selectByIndex": (event) => {
+        handleSelectWorkspaceByIndex(event);
+      },
       "agents.openPinned": (event) => {
         const digit = digitFromEvent(event);
-        if (digit !== null) openPinnedAgent(digit);
+        if (digit === null) return;
+        // A number nobody holds keeps what these keys did before pins had
+        // numbers: the workspace at that place in the rail. Only a number
+        // with neither a holder nor a workspace says how to give one.
+        if (!isAgentPinHeld(digit) && handleSelectWorkspaceByIndex(event)) return;
+        openPinnedAgent(digit);
       },
       "workspace.back": () => {
         workspaceJump.back();

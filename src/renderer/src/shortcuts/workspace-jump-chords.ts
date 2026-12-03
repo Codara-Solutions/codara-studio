@@ -22,7 +22,12 @@ import type { Chord } from "./chord";
 //   Alt+Shift pressed alone switches the input language on Windows, but only
 //   on release with no other key, so a digit in between keeps it Codara's.
 //   Shift+digit types the digit on AZERTY; the range reads the key's
-//   position (digitFromEvent), so it still works there.
+//   position (digitFromEvent), so it still works there. The cost, as for
+//   Alt+1..9: at a shell prompt bash reads Alt+Shift+digit as Meta bindings
+//   (M-! complete-command, M-# insert-comment, M-$ complete-variable and
+//   the like), and Codara takes them there. Full-screen terminal programs
+//   keep them (App's chord gate), and a user who wants them back rebinds
+//   or unbinds workspace.selectByIndex.
 // - Back and forward: Cmd+Option+Left/Right on macOS (free in CodeMirror,
 //   the terminal and the system). Ctrl+Alt+Left/Right switches virtual
 //   desktops on GNOME, Cinnamon and Xfce, Alt+Left/Right moves by word in

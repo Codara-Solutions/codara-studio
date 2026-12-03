@@ -105,8 +105,8 @@ function capped<T>(entries: [string, T][], at: (value: T) => number): Record<str
  * Stored prefs, with anything malformed or older than the TTL left out. Keys
  * this version no longer keeps (`snoozed`, from before snooze was removed)
  * are ignored, so the next save drops them. Pins from before numbers
- * (`pinned`, a time per card) become numbers once, in the order they were
- * pinned: the earliest takes 1, and any past the ninth are unpinned.
+ * (`pinned`, a time per card) become numbers once: the nine most recent
+ * stay pinned, the earliest of them takes 1, and any older are unpinned.
  */
 export function parseAgentInboxPrefs(raw: unknown, now: number): AgentInboxPrefs {
   const prefs = emptyAgentInboxPrefs();
@@ -153,9 +153,11 @@ function parsePins(raw: Record<string, unknown>): Record<string, number> {
   return out;
 }
 
+// Old pins were never removed when their pane closed, so the oldest are the
+// likeliest dead: the nine newest are kept, then numbered oldest first.
 function convertPinned(pinned: Record<string, number>): Record<string, number> {
   const order = Object.entries(pinned).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
-  return Object.fromEntries(order.slice(0, AGENT_PIN_COUNT).map(([key], index) => [key, index + 1]));
+  return Object.fromEntries(order.slice(-AGENT_PIN_COUNT).map(([key], index) => [key, index + 1]));
 }
 
 /** A name typed for a row: one line, trimmed; null clears it. */

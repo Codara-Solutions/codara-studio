@@ -88,6 +88,86 @@ export async function readTranscriptFacts(
   };
 }
 
+/** The titles of a transcript read so far, and where the next read resumes. */
+export interface TranscriptTitles {
+  /** Just past the last complete line read: an appended record starts here. */
+  offset: number;
+  /** The file's size at the read; the same size again means nothing to read. */
+  size: number;
+  customTitle: string | null;
+  aiTitle: string | null;
+}
+
+// Only the records that carry a title reach the parsers; a prompt, a reply or
+// a tool's output is never parsed. Each test matches what that CLI's parser
+// takes a title from: Claude Code's ai-title, custom-title and summary
+// records, Codex's session_meta, Pi's session_info (the user's name for it).
+const TITLE_LINE: Partial<Record<AgentHibernationRuntime, (line: string) => boolean>> = {
+  claude: (line) =>
+    !line.includes('"type":"user"') &&
+    !line.includes('"type":"assistant"') &&
+    (line.includes('"ai-title"') || line.includes('"custom-title"') || line.includes('"type":"summary"')),
+  codex: (line) => line.includes('"session_meta"'),
+  pi: (line) => line.includes('"session_info"'),
+};
+
+// An awake session's title is read again at every turn, so the first read is
+// bounded well below the sleep card's: the head holds Codex's session_meta
+// and Claude Code's first title, the tail the titles Claude Code appends
+// again as the session goes on. Later reads take only the appended bytes.
+const TITLE_HEAD_BYTES = 256 * 1024;
+const TITLE_TAIL_BYTES = 2 * 1024 * 1024;
+
+/**
+ * The title records of a transcript, read with the sleep card's parsers.
+ * Given the last result, reads only what was appended since (nothing when
+ * the size has not moved); a file that shrank is read afresh. Null when it
+ * cannot be read or the agent keeps no titles in it.
+ */
+export async function readTranscriptTitles(
+  path: string,
+  runtime: AgentHibernationRuntime,
+  previous: TranscriptTitles | null = null,
+  limits: { headBytes?: number; tailBytes?: number } = {},
+): Promise<TranscriptTitles | null> {
+  const accept = TITLE_LINE[runtime];
+  if (!accept || !path || !/\.jsonl$/i.test(path)) return null;
+  let size: number;
+  try {
+    const stat = await fs.stat(path);
+    if (!stat.isFile()) return null;
+    size = stat.size;
+  } catch {
+    return null;
+  }
+  if (previous && size === previous.size) return previous;
+  const parse = LINE_PARSERS[runtime as Exclude<AgentHibernationRuntime, "antigravity">];
+  const state = initialTranscriptState();
+  const ignore = (): void => undefined;
+  const onLine = (line: string): void => {
+    if (accept(line)) parse(line, state, ignore);
+  };
+  const tail = limits.tailBytes ?? TITLE_TAIL_BYTES;
+  let offset: number;
+  try {
+    if (previous && size > previous.size && previous.offset <= size) {
+      state.title = previous.aiTitle;
+      state.customTitle = previous.customTitle;
+      // Past the tail, the start of the gap is cut; its parse fails and is skipped.
+      offset = (await readJsonlLines(path, Math.max(previous.offset, size - tail), { end: size, onLine })).offset;
+    } else {
+      const head = Math.min(limits.headBytes ?? TITLE_HEAD_BYTES, size);
+      offset = (await readJsonlLines(path, 0, { end: head, onLine })).offset;
+      if (size > head) {
+        offset = (await readJsonlLines(path, Math.max(offset, size - tail), { end: size, onLine })).offset;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return { offset, size, customTitle: state.customTitle, aiTitle: state.title };
+}
+
 export interface SleepSummaryInput {
   runtime: AgentHibernationRuntime;
   transcriptPath: string | null;

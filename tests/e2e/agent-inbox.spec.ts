@@ -349,8 +349,10 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-forge").locator(".agent-inbox-row__age")).toHaveText("3h");
       await expect(row(page, "p-forge")).toHaveClass(/is-read/);
       await expect(row(page, "p-usage")).not.toHaveClass(/is-read/);
-      // Branch and pull request on the third line; +/- only on a finished PR.
-      await expect(row(page, "p-usage")).toContainText("usage-panel-hairlines", { timeout: 15_000 });
+      // What it reported and the pull request on the third line, the branch
+      // on its tooltip; +/- only on a finished PR.
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__says")).toHaveText("PR #61 open, checks passed. Ready for you to merge.");
+      await expect(row(page, "p-usage").locator("[data-agent-card-open]")).toHaveAttribute("title", /Branch: usage-panel-hairlines/, { timeout: 15_000 });
       await expect(row(page, "p-usage").getByTestId("agent-inbox-pr")).toHaveText("#61✓");
       await expect(row(page, "p-usage").locator(".agent-inbox-row__diff")).toHaveText("+412 −88");
       await expect(row(page, "p-pr30").getByTestId("agent-inbox-pr")).toHaveAttribute("data-checks", "failing");
@@ -636,10 +638,15 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await viewTab(page, "Workspaces").click();
       await page.locator('[data-workspace-id="ws-cos"]').first().click();
       await expect(page.locator('[data-workspace-id="ws-cos"]').first()).toHaveAttribute("data-active", "true");
-      // A number nobody holds changes nothing.
-      await page.keyboard.press(PINNED(5));
+      // A number nobody holds, with no workspace at that place in the rail
+      // either, changes nothing.
+      await page.keyboard.press(PINNED(9));
       await page.waitForTimeout(300);
       await expect(page.locator('[data-workspace-id="ws-cos"]').first()).toHaveAttribute("data-active", "true");
+      // A number nobody holds still switches to the workspace at that place,
+      // as the keys did before pins had numbers.
+      await page.keyboard.press(PINNED(2));
+      await expect(page.locator('[data-workspace-id="ws-sub"]').first()).toHaveAttribute("data-active", "true");
       await page.keyboard.press(PINNED(3));
       await expect(page.locator('[data-workspace-id="ws-trading"]').first()).toHaveAttribute("data-active", "true", { timeout: 10_000 });
       await viewTab(page, "Agents").click();

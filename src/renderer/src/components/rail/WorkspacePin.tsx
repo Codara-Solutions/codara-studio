@@ -2,8 +2,8 @@ import { Suspense, lazy, useMemo } from "react";
 import { pinAgentAs, unpinAgent, workspacePinKey } from "@shared/agent-inbox";
 import type { Workspace } from "@shared/types";
 import { updateAgentInbox, useAgentInboxPrefs } from "../agent-board/agentInboxStore";
-import { useAgentBoardSources } from "../agent-board/agentBoardSources";
-import { pinHolders, useSessionPinRows, visiblePinKeys } from "../agent-board/agentPins";
+import { getAgentBoardSources, useAgentBoardSources } from "../agent-board/agentBoardSources";
+import { pinHolders, standingPinKeys, useSessionPinRows } from "../agent-board/agentPins";
 import PinKey, { usePinChord } from "../agent-board/PinKey";
 
 // Pin as on a workspace row (DESIGN.md, "Pinned sessions have numbers"): the
@@ -43,8 +43,8 @@ export function WorkspacePinGrid({
 }) {
   const prefs = useAgentInboxPrefs();
   const rows = useSessionPinRows();
-  const { workspaces } = useAgentBoardSources();
-  const holders = useMemo(() => pinHolders(prefs, rows, workspaces), [prefs, rows, workspaces]);
+  const sources = useAgentBoardSources();
+  const holders = useMemo(() => pinHolders(prefs, rows, sources), [prefs, rows, sources]);
   const key = workspacePinKey(workspace.id);
   return (
     <Suspense fallback={null}>
@@ -55,8 +55,11 @@ export function WorkspacePinGrid({
         onBack={onBack}
         onPick={(number) => {
           onDone();
-          const visible = visiblePinKeys(rows, workspaces);
-          updateAgentInbox((current) => pinAgentAs(current, key, number, { onBoard: (pinKey) => visible.has(pinKey) }));
+          updateAgentInbox((current) =>
+            pinAgentAs(current, key, number, {
+              onBoard: (pinKey) => standingPinKeys(current, rows, getAgentBoardSources()).has(pinKey),
+            }),
+          );
         }}
       />
     </Suspense>
