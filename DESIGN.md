@@ -951,6 +951,42 @@ left should have the colour of their workspace like the workspace does!"
 - The workspace tile takes the workspace's colour, the rail's way (see the
   first rules above), replacing the muted-ink tiles of 2026-10.
 
+**State lanes (2026-12-03).** The owner, about the list: "I have no idea
+which one I which here and the division between needs you working and done
+is so hard to see where it is... we need to re design this re think this".
+Of four looks drawn from the real tokens he picked B, state lanes: "I like B
+no need for that much colour our the colour bar to the left", and of its
+calmer version: "3 yes B prime seems right". B′ is what is built.
+
+- One surface per state. Each section is a lane: one raised group surface
+  (`--group-surface`, `--group-shadow`, `--radius-surface`, no outline)
+  holding its heading and its rows, 14px of air between lanes, so where one
+  state ends and the next begins shows at a glance. A folded or empty lane
+  is its heading alone.
+- Colour only in the heading icon: Needs you's in `--warn`, Working's in
+  `--info`, Done's in `--ok`, Settled's grey. No tinted lane, no coloured
+  bar on the left. The heading is 38px, 13.5px at weight 650 in `--ink`,
+  its count in the mono font, a `--group-hair` line under it when rows
+  follow.
+- Rows are grey. The heading says the state, so a row's right side is its
+  age only (a working row its live timer), no state word, icon or colour,
+  and the line under the name is the text alone, with no "Asks:" or
+  "Working:" (replacing the coloured words of 2026-11 and of "Session
+  names" below). The state stays in the row's spoken name. One exception:
+  a failed agent keeps "Failed" with its icon in `--danger`, because Needs
+  you also holds the agents that ask and its heading cannot tell the two
+  apart. A sleeping agent keeps its moon.
+- Rows: the tile (or the pin's key cap, 18px, `--panel-3` face,
+  `--rule-strong` edge, the digit in `--ink`) beside two lines, the name
+  with its age on the right, then what it asks or does and its workspace.
+  Small grey text on a lane is the app's lifted grey (`--muted` 55% toward
+  `--ink`), which clears 4.5:1 where `--muted` does not.
+- Done is one line per row, 32px, seen or not. Unread, the name is in the
+  strong ink and weight; seen, in `--ink-dim`. The last report and the
+  branch are the row's tooltip and spoken name, the workspace's name the
+  tile's (or the key cap's) tooltip, the +/- counts the pull request
+  number's. A row with subagents keeps its chip line, in any lane.
+
 ## Merged worktrees leave on their own (2026-11)
 
 **Chosen:** removal, not hiding. Etienne: "once they are merged they should
@@ -1568,7 +1604,10 @@ what Studio already knows; nothing calls a model:
 - Working: "Working:" in Working's colour (`--info`), then its rail note, else
   the step or tool it reports.
 - Done, failed or asleep: the last thing it reported, plain. A sleeper's open
-  question is said plain too: asleep wins.
+  question is said plain too: asleep wins. Since the state lanes
+  (2026-12-03) the "Asks:" and "Working:" words are gone from the line (the
+  lane's heading says it), and a row in Done is one line: the report is its
+  tooltip.
 - Nothing known: the branch, as before; the tooltip names the branch whenever
   the line shows something else.
 - Long text is cut on a word with an ellipsis at the end; its start is never
@@ -1617,16 +1656,20 @@ needs no new place in the rail.
 - Keyboard in the grid: the arrows walk it (Up from the top row reaches
   back), Home and End, Enter, or the digit itself from anywhere in it. It
   opens on the row's own number, else the first free one.
-- A pinned row shows its number as a small quiet key cap in its workspace
-  tile's place: `--panel-3` face, `--rule` edge, mono digit in `--ink-dim`.
+- A pinned row shows its number as a small key cap in its workspace tile's
+  place: `--panel-3` face, `--rule-strong` edge, mono digit in `--ink` (the
+  lanes' raised cap, 2026-12-03; it was `--rule` and `--ink-dim`).
   The tile's colour tints only the cap's bottom edge, never a fill. Its
   tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS),
+  and on a one-line row the workspace after it,
   or only "Pinned as 3" when the user gave those keys to something else.
 - A workspace row in the Workspaces view has the same Pin as (and Unpin) in
   its menu, the same grid in place of the list, and the same key cap right
   after its name (after the branch on a worktree row): the name gives way,
   never the tab count or the hover actions, and the tile keeps the
   workspace's identity.
+  There the cap is the quiet shared one (`--rule` edge, `--ink-dim` digit,
+  15px); the raised cap is the Agents lanes' own.
 - Pinned rows lead their own section, by number; nothing else moves.
 - A session's number belongs to its conversation: the runtime and session id
   Studio holds for the pane (`agentSession`: Claude's forced id, Codex's

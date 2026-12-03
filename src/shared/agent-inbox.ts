@@ -377,6 +377,56 @@ export function agentInboxSpan(ms: number): string {
   return formatAgentSpan(ms).replace(/ \d+m$/, "");
 }
 
+/** Which list a row is drawn in: the lanes above Settled are all "inbox", Working excepted. */
+export type AgentInboxRowShelf = "inbox" | "working" | "settled";
+
+/**
+ * A row's state in words, for its spoken name: the lane says it on screen,
+ * so a seen row in Done still says "done" (or "asleep") before its age.
+ */
+export function agentInboxSpokenStatus(row: AgentInboxRow, shelf: AgentInboxRowShelf): string {
+  if (shelf === "settled") return "settled";
+  if (row.card.sleeping && (row.status === "age" || !row.statusWord)) return row.time ? `asleep ${row.time}` : "asleep";
+  if (row.status === "working") return `working ${row.time}`;
+  if (row.statusWord) return row.statusWord === "Input" ? "needs your input" : row.statusWord.toLowerCase();
+  const age = row.time ? `${row.time} ago` : "";
+  if (shelf === "inbox" && row.card.bucket === "done") return age ? `done ${age}` : "done";
+  return age;
+}
+
+/**
+ * What a folded row (Done, Settled: one line, no line for what it said)
+ * keeps out of sight, as its tooltip and spoken name: the tool or detail
+ * its second line showed when it said nothing.
+ */
+export function agentInboxFoldedExtra(row: AgentInboxRow): string | null {
+  if (row.card.says) return null;
+  return row.card.tool ?? row.card.detail ?? null;
+}
+
+/**
+ * A row's tooltip. A two-line row shows what it said, so the tip is its
+ * message (and the branch when the line shows what it said, not the
+ * branch). A folded row has no such line: the tip leads with its last
+ * report, then a sleeper's or a question's own message when it differs, the
+ * tool or detail when it said nothing, and the branch.
+ */
+export function agentInboxRowTip(row: AgentInboxRow, folded: boolean): string {
+  const says = row.card.says ?? null;
+  const message = row.card.message ?? null;
+  if (!folded) {
+    const lead = message ?? row.title;
+    return says && row.branch ? `${lead}\nBranch: ${row.branch}` : lead;
+  }
+  const lead = says?.text ?? message ?? row.title;
+  const lines = [lead];
+  if (says && message && message !== lead) lines.push(message);
+  const extra = agentInboxFoldedExtra(row);
+  if (extra && !lines.includes(extra)) lines.push(extra);
+  if (row.branch) lines.push(`Branch: ${row.branch}`);
+  return lines.join("\n");
+}
+
 function row(card: AgentBoardCard, prefs: AgentInboxPrefs, context: AgentInboxContext): AgentInboxRow {
   const unread = prefs.unread[card.key] !== undefined;
   const { status, word } = statusOf(card, unread);

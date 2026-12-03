@@ -300,7 +300,9 @@ test("a terminal agent in another workspace is answered from the Agents view", a
       await expect(agent).toHaveAttribute("data-agent-bucket", "needs-you");
       await expect(agent).toHaveAttribute("data-agent-shelf", "inbox");
       await expect(agent).toHaveAttribute("data-agent-workspace", "ws-a");
-      await expect(agent.locator(".agent-inbox-row__status")).toHaveText("Input");
+      // The Needs you lane says it; the row says it to screen readers.
+      await expect(agent.locator(".agent-inbox-row__status")).toHaveCount(0);
+      await expect(open).toHaveAttribute("aria-label", /, needs your input,/);
       await expect(open).toHaveAttribute("title", "Deploy to production?");
       await expect(agent).toContainText("alpha");
       // Claude Code is the default agent: no mark, and its name is not
@@ -338,7 +340,9 @@ test("a terminal agent in another workspace is answered from the Agents view", a
       await expect(agent).toHaveAttribute("data-agent-bucket", "done", { timeout: 15_000 });
       await expect(agent).toHaveAttribute("data-agent-shelf", "inbox");
       await expect(open).toHaveAttribute("title", "Shipped after you said try again.");
-      await expect(agent.locator(".agent-inbox-row__line.is-meta")).toContainText("Shipped after you said try again.");
+      // A row in Done is one line: the message is its tooltip and is spoken.
+      await expect(agent).toHaveClass(/is-one/);
+      await expect(open).toHaveAttribute("aria-label", /Shipped after you said try again\./);
       await expect(viewTab(page, "Agents")).toHaveAccessibleName("Agents");
     });
 
@@ -379,7 +383,8 @@ test("a waiting Cora chat opens from its row, by keyboard, and the view is remem
 
     await test.step("the blocked chat waits in the inbox as Input, with Cora's mark", async () => {
       await expect(chat).toHaveAttribute("data-agent-bucket", "needs-you", { timeout: 15_000 });
-      await expect(chat.locator(".agent-inbox-row__status")).toHaveText("Input");
+      await expect(chat.locator(".agent-inbox-row__status")).toHaveCount(0);
+      await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, needs your input,/);
       await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("title", "Postgres or SQLite for the session store?");
       await expect(chat).toContainText("Pick a database");
       // Cora is not the default agent, so its row carries its mark.
@@ -479,10 +484,12 @@ test("opening a row from another workspace goes there and says where you are", a
       await expect(card(page, `run:${RUN_ID}`)).toHaveAttribute("data-agent-shelf", "inbox", { timeout: 15_000 });
     });
 
-    await test.step("Working shows a live timer and a waiting chat reads Input", async () => {
-      const working = page.locator('[data-agent-shelf="working"] .agent-inbox-row__status');
-      await expect(working).toHaveText(/^Working(now|\d+m)$/);
-      await expect(card(page, `run:${RUN_ID}`).locator(".agent-inbox-row__status")).toHaveText("Input");
+    await test.step("Working shows a live timer and a waiting chat is spoken as waiting", async () => {
+      const working = page.locator('[data-agent-shelf="working"]');
+      await expect(working.locator(".agent-inbox-row__age")).toHaveText(/^(now|\d+m)$/);
+      await expect(working.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, working (now|\d+m),/);
+      await expect(card(page, `run:${RUN_ID}`).locator(".agent-inbox-row__status")).toHaveCount(0);
+      await expect(card(page, `run:${RUN_ID}`).locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, needs your input,/);
     });
 
     await test.step("each project tile wears its workspace's colour", async () => {
@@ -536,7 +543,8 @@ test("an agent whose turn ended with background work still running is not ready"
       const agent = card(page, `pane:${paneId}`);
       await expect(agent).toHaveAttribute("data-agent-bucket", "working", { timeout: 15_000 });
       await expect(agent).toHaveAttribute("data-agent-shelf", "working");
-      await expect(agent.locator(".agent-inbox-row__status")).toHaveText(/^Working(now|\d+m)$/);
+      await expect(agent.locator(".agent-inbox-row__age")).toHaveText(/^(now|\d+m)$/);
+      await expect(agent.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, working (now|\d+m),/);
       await expect(agent.locator(".agent-inbox-row__line.is-meta")).toContainText("1 agent running");
       await viewTab(page, "Workspaces").click();
     });
@@ -551,7 +559,11 @@ test("an agent whose turn ended with background work still running is not ready"
       await viewTab(page, "Agents").click();
       await expect(card(page, `pane:${paneId}`)).toHaveAttribute("data-agent-bucket", "done", { timeout: 15_000 });
       await expect(card(page, `pane:${paneId}`)).toHaveAttribute("data-agent-shelf", "inbox");
-      await expect(card(page, `pane:${paneId}`)).toContainText("The review found nothing.");
+      // A row in Done is one line: its last message is its tooltip and is spoken.
+      await expect(card(page, `pane:${paneId}`).locator("[data-agent-card-open]")).toHaveAttribute(
+        "aria-label",
+        /The review found nothing\./,
+      );
     });
   } finally {
     await app.close();
