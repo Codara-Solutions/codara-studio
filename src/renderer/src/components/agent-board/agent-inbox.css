@@ -1,9 +1,15 @@
 /* The Agents tab as an inbox, after T3 Code's thread sidebar (see
-   AgentInboxList.tsx and DESIGN.md, "Agents tab"). It sits on the solid rail:
-   theme tokens only, no glass and no colour of its own. Colour is for state:
-   the status word and its icon, the check glyph, the +/- counts. */
+   AgentInboxList.tsx and DESIGN.md, "Agents tab", "State lanes"). Each
+   state is a lane: one raised group surface holding its heading and its
+   rows, with air between lanes. Theme tokens only, no glass and no colour of
+   its own. Colour is for state: the lane heading's icon, a failed row's
+   word, the check glyph, the +/- counts. Rows are grey; never a tinted lane
+   or a bar. */
 
 .agent-inbox {
+  /* Small grey text on a group surface: the app's lifted muted, which
+     clears 4.5:1 where --muted does not (styles.css, "Soft depth"). */
+  --inbox-quiet: color-mix(in oklab, var(--muted) 55%, var(--ink));
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -14,14 +20,15 @@
   flex: 1 1 0;
   min-height: 0;
   overflow: auto;
-  padding: 6px 6px 4px;
+  padding: 10px 8px 6px;
   display: flex;
   flex-direction: column;
+  gap: 14px;
 }
 
 .agent-inbox__empty {
-  margin: 10px 6px;
-  color: var(--muted);
+  margin: 0 6px;
+  color: var(--inbox-quiet);
   font-size: 12px;
   line-height: 1.45;
 }
@@ -44,11 +51,11 @@
 .agent-inbox-row__open {
   appearance: none;
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 9px;
   width: 100%;
   min-width: 0;
-  padding: 8px 10px 9px;
+  padding: 7px 8px 8px;
   border: 0;
   border-radius: var(--radius-control, 7px);
   background: transparent;
@@ -73,37 +80,65 @@
   background: var(--hover-strong);
 }
 
+/* The two lines beside the tile: the name, then what it asks or does and
+   where, then a subagents chip when there is one. */
+.agent-inbox-row__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .agent-inbox-row__line {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   min-width: 0;
 }
 
-.agent-inbox-row__line.is-where {
-  height: 18px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
 .agent-inbox-row__line.is-what {
-  margin-top: 1px;
+  height: 20px;
 }
 
 .agent-inbox-row__line.is-meta {
   height: 17px;
-  font-size: 11.5px;
-  color: var(--muted);
-  gap: 8px;
+  font-size: 12px;
+  color: var(--inbox-quiet);
+}
+
+.agent-inbox-row__line.is-chip {
+  height: 20px;
+  margin-top: 2px;
+}
+
+.agent-inbox-row__says {
+  color: var(--ink-dim);
+}
+
+.agent-inbox-row__sep {
+  flex: 0 0 auto;
+}
+
+/* What it says comes first; the workspace's name keeps up to a third of
+   the line, so the dot never ends the line alone. */
+.agent-inbox-row__line.is-meta .agent-inbox-row__branch {
+  flex: 0 1 auto;
+}
+
+.agent-inbox-row__line.is-meta .agent-inbox-row__ws {
+  flex: 0 0 auto;
+  max-width: 33%;
 }
 
 .agent-inbox-row__tile {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 4px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 5px;
   background: var(--hover-strong);
   color: var(--ink-dim);
 }
@@ -125,20 +160,25 @@
   white-space: nowrap;
 }
 
-/* The word before what a session asks or does wears its state's colour. */
-.agent-inbox-row__says-label.is-asks {
-  color: var(--warn);
-}
-
-.agent-inbox-row__says-label.is-working {
-  color: var(--info);
-}
-
 .agent-inbox-row__title {
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
   color: var(--ink);
+}
+
+/* A pinned row's number in the tile's place: the shared key cap (pin-key.css),
+   raised to the tile's size in the lanes. The workspace colour still tints
+   only its bottom edge. */
+.agent-inbox-row .pin-key {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-color: var(--rule-strong);
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 700;
 }
 
 /* Seen and nothing new. */
@@ -165,27 +205,13 @@
 
 .agent-inbox-row__age,
 .agent-inbox-row__status.is-busy {
-  color: var(--muted);
+  color: var(--inbox-quiet);
 }
 
-.agent-inbox-row__status.is-input {
-  color: var(--warn);
-}
-
+/* The one state word a row keeps: the Needs you heading also covers the
+   agents that ask. */
 .agent-inbox-row__status.is-failed {
   color: var(--danger);
-}
-
-.agent-inbox-row__status.is-done {
-  color: var(--ok);
-}
-
-.agent-inbox-row__status.is-working {
-  color: var(--info);
-}
-
-.agent-inbox-row__timer {
-  margin-left: 2px;
 }
 
 .agent-inbox-row__pr {
@@ -262,10 +288,11 @@
   cursor: default;
 }
 
+/* Over its ghost, at the start of the text column (padding, tile, gap). */
 .agent-inbox-row__chip:not(.is-ghost) {
   position: absolute;
-  right: 10px;
-  bottom: 8px;
+  left: 35px;
+  bottom: 9px;
 }
 
 /* Keeps the chip's width free at the end of the line it covers. */
@@ -333,7 +360,7 @@
 
 .agent-inbox-row__subagents {
   margin: -4px 0 0;
-  padding: 0 0 6px 26px;
+  padding: 0 0 6px 29px;
   list-style: none;
   display: flex;
   flex-direction: column;
@@ -384,7 +411,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--muted);
+  color: var(--inbox-quiet);
   font-size: 11.5px;
 }
 
@@ -395,7 +422,7 @@
 
 .agent-inbox-subagent__time {
   flex: 0 0 auto;
-  color: var(--muted);
+  color: var(--inbox-quiet);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
 }
@@ -419,13 +446,17 @@
   display: inline-flex;
 }
 
-.agent-inbox-row:hover .agent-inbox-row__line.is-where .agent-inbox-row__status,
-.agent-inbox-row:hover .agent-inbox-row__line.is-where .agent-inbox-row__age,
-.agent-inbox-row:has(:focus-visible) .agent-inbox-row__line.is-where .agent-inbox-row__status,
-.agent-inbox-row:has(:focus-visible) .agent-inbox-row__line.is-where .agent-inbox-row__age,
-.agent-inbox-row.is-settled:hover .agent-inbox-row__age,
-.agent-inbox-row.is-settled:has(:focus-visible) .agent-inbox-row__age {
-  visibility: hidden;
+/* The status gives its slot to Settle, and the name ends before it. While
+   merging or renaming there is no Settle: the status stays. */
+.agent-inbox-row:is(:hover, :has(:focus-visible)):has(.agent-inbox-row__actions)
+  :is(.agent-inbox-row__line.is-what, .agent-inbox-row__line.is-one) {
+  padding-right: 62px;
+}
+
+.agent-inbox-row:is(:hover, :has(:focus-visible)):has(.agent-inbox-row__actions)
+  :is(.agent-inbox-row__line.is-what, .agent-inbox-row__line.is-one)
+  > :is(.agent-inbox-row__status, .agent-inbox-row__age) {
+  display: none;
 }
 
 .agent-inbox-row__act {
@@ -464,11 +495,16 @@
   height: 18px;
 }
 
+/* Over the name, beside the tile. */
 .agent-inbox-row__rename-wrap {
   position: absolute;
-  left: 6px;
+  left: 31px;
   right: 6px;
-  top: 26px;
+  top: 6px;
+}
+
+.agent-inbox-row.is-one .agent-inbox-row__rename-wrap {
+  top: 5px;
 }
 
 .agent-inbox-row__rename {
@@ -485,23 +521,34 @@
   outline: none;
 }
 
-/* ── Settled: one greyed line ─────────────────────────────────────────────── */
+/* ── One line: a seen row in Done, and every settled row ──────────────────── */
 
-.agent-inbox-row.is-settled .agent-inbox-row__open {
-  padding: 6px 10px;
+.agent-inbox-row.is-one .agent-inbox-row__open {
+  align-items: center;
+  height: 32px;
+  padding: 0 8px;
 }
 
 .agent-inbox-row__line.is-one {
-  height: 18px;
-  gap: 8px;
+  flex: 1 1 auto;
+  height: 20px;
+  gap: 9px;
   font-size: 11.5px;
-  color: var(--muted);
+  color: var(--inbox-quiet);
+}
+
+.agent-inbox-row.is-one :is(.agent-inbox-row__tile, .pin-key) {
+  margin-top: 0;
+}
+
+.agent-inbox-row.is-one .agent-inbox-row__actions {
+  top: 6px;
 }
 
 .agent-inbox-row.is-settled .agent-inbox-row__title {
   font-size: 12.5px;
   font-weight: 400;
-  color: var(--muted);
+  color: var(--inbox-quiet);
 }
 
 .agent-inbox-row.is-settled .agent-inbox-row__tile,
@@ -509,25 +556,27 @@
   opacity: 0.55;
 }
 
-.agent-inbox-row.is-settled .agent-inbox-row__actions {
-  top: 5px;
-}
-
-/* ── Shelves ─────────────────────────────────────────────────────────────── */
+/* ── Lanes: one raised surface per state ──────────────────────────────────── */
 
 .agent-inbox__shelf {
+  flex: none;
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--rule-soft);
-}
-
-.agent-inbox__shelf:first-child {
-  border-top: 0;
+  padding: 0 4px 4px;
+  border-radius: var(--radius-surface);
+  background: var(--group-surface);
+  box-shadow: var(--group-shadow);
 }
 
 .agent-inbox__shelf-heading {
   margin: 0;
   font: inherit;
+}
+
+/* The hairline only where rows follow: a folded or empty lane is its heading. */
+.agent-inbox__shelf-heading:not(:last-child) {
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--group-hair);
 }
 
 .agent-inbox__shelf-btn {
@@ -536,21 +585,16 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  height: 30px;
-  padding: 0 10px;
+  height: 38px;
+  padding: 0 8px;
   border: 0;
   border-radius: var(--radius-control, 7px);
   background: transparent;
-  color: var(--ink-dim);
-  font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: default;
-}
-
-.agent-inbox__shelf-btn:hover {
   color: var(--ink);
-  background: var(--hover);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: default;
 }
 
 .agent-inbox__shelf-btn:focus-visible {
@@ -558,25 +602,44 @@
   box-shadow: var(--focus-ring);
 }
 
+.agent-inbox__shelf-icon {
+  display: inline-flex;
+  color: var(--inbox-quiet);
+}
+
+.agent-inbox__shelf.is-needs .agent-inbox__shelf-icon {
+  color: var(--warn);
+}
+
+.agent-inbox__shelf.is-working .agent-inbox__shelf-icon {
+  color: var(--info);
+}
+
+.agent-inbox__shelf.is-done .agent-inbox__shelf-icon {
+  color: var(--ok);
+}
+
 .agent-inbox__shelf-count {
-  margin-left: auto;
-  color: var(--muted);
-  font-weight: 400;
+  color: var(--ink-dim);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .agent-inbox__shelf-chevron {
   display: inline-flex;
-  color: var(--muted);
+  margin-left: auto;
+  color: var(--inbox-quiet);
   transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.agent-inbox__shelf-btn:hover .agent-inbox__shelf-chevron {
+  color: var(--ink);
 }
 
 .agent-inbox__shelf-btn[aria-expanded="true"] .agent-inbox__shelf-chevron {
   transform: rotate(90deg);
-}
-
-.agent-inbox__shelf .agent-inbox__rows {
-  padding-bottom: 4px;
 }
 
 /* ── Footer: one quiet line, only while there is something to undo ───────── */

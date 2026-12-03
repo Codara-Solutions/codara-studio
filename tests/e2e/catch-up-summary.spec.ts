@@ -56,7 +56,7 @@ function pane(id: string, title: string, reports: Report[], now: number, gotItAg
   };
 }
 
-// One coordinator session, an hour of work: 7 reports about 4 subjects.
+// One coordinator session, an hour of work: 7 reports, 9 results about 4 subjects.
 const DESK: Report[] = [
   {
     text: "The checks on #48 were red; the date parser is fixed",
@@ -212,9 +212,11 @@ test("Finished is a summary by subject; a line opens its newest report and the e
     const lines = finished.getByTestId("catch-up-subject");
 
     await test.step("the header and one line per subject, newest first", async () => {
-      await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`7 reports from 1 session, since ${await clock(page, now - 65 * MIN)}`);
+      // 9 results in 7 reports: "Two slow tests are pinned" and the notes join the session's own line.
+      await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`9 updates from 1 session, since ${await clock(page, now - 65 * MIN)}`);
       await expect(lines).toHaveCount(4);
       await expect(lines.nth(0)).toContainText("What the night builder left: a draft of the watering schedule and two open questions.");
+      await expect(lines.nth(0)).toContainText("3 updates");
       await expect(lines.nth(1)).toContainText("#51 is through its review rounds and merged.");
       await expect(lines.nth(1)).toContainText("merged");
       await expect(lines.nth(2)).toContainText("Seed export is waiting for the second builder");
@@ -224,21 +226,22 @@ test("Finished is a summary by subject; a line opens its newest report and the e
       await expect(lines.nth(3).locator(".catch-up__line-text")).toHaveText("The reviewer approved #48.");
       await expect(lines.nth(3)).toContainText("approved");
       await expect(lines.nth(3)).toContainText("3 updates");
-      // One line each, cut with an ellipsis, never wrapped.
-      await expect(lines.nth(0).locator(".catch-up__line-text")).toHaveCSS("white-space", "nowrap");
-      await expect(lines.nth(0).locator(".catch-up__line-text")).toHaveCSS("text-overflow", "ellipsis");
+      // The words wrap to two lines at most, then an ellipsis.
+      await expect(lines.nth(0).locator(".catch-up__line-text")).toHaveCSS("white-space", "normal");
+      await expect(lines.nth(0).locator(".catch-up__line-text")).toHaveCSS("-webkit-line-clamp", "2");
+      // One session listed: the count says so, and no line names it.
+      await expect(finished).not.toContainText("Release desk");
     });
 
-    await test.step("closed, the summary is no taller than two rows of three lines", async () => {
-      // A Needs you row is a row as Finished drew them before: two lines of
-      // text and one of where it came from.
+    await test.step("closed, a line is no taller than a Needs you row", async () => {
+      // A Needs you row: two lines of text and one of where it came from. A
+      // Finished line: two lines of words and one of its state and count.
       const row = (await panel.getByRole("region", { name: "Needs you" }).locator(".catch-up__row").first().boundingBox())!;
-      const heading = (await finished.locator(".catch-up__heading").boundingBox())!;
-      const box = (await finished.boundingBox())!;
       expect(row.height).toBeGreaterThanOrEqual(52);
-      // The heading and two such rows: about 134px at the design's 16px line.
-      expect(box.height).toBeLessThanOrEqual(heading.height + 2 * row.height + 1);
-      expect(box.height).toBeLessThanOrEqual(134);
+      for (let i = 0; i < 4; i += 1) {
+        const line = (await lines.nth(i).boundingBox())!;
+        expect(line.height).toBeLessThanOrEqual(row.height + 1);
+      }
     });
     await shots(page, "1-summary", '[aria-label="Finished"]');
 
@@ -324,13 +327,16 @@ test("past five subjects: four lines and 'and N more', which opens the rest", as
   try {
     const finished = page.locator('[data-testid="catch-up-panel"]').getByRole("region", { name: "Finished" });
     const lines = finished.getByTestId("catch-up-subject");
-    await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`12 reports from 3 sessions, since ${await clock(page, now - 75 * MIN)}`);
+    await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`12 updates from 3 sessions, since ${await clock(page, now - 75 * MIN)}`);
     await expect(lines).toHaveCount(4);
     await expect(lines.nth(0)).toContainText("Left the pruning notes in the shared folder.");
     await expect(lines.nth(1)).toContainText("Bed sizes are in centimetres now");
     await expect(lines.nth(2)).toContainText("Frost alerts go out at six");
     await expect(lines.nth(3)).toContainText("Seed export is waiting for the second builder");
     await expect(lines.nth(3)).toContainText("3 updates");
+    // Three sessions listed: each line says which one it came from.
+    await expect(lines.nth(0).locator(".catch-up__line-meta")).toHaveText("Night builder");
+    await expect(lines.nth(3).locator(".catch-up__line-meta")).toContainText("Garden map");
     const more = finished.getByRole("button", { name: "and 4 more" });
     await expect(more).toHaveAttribute("aria-expanded", "false");
     await shots(page, "3-more-closed");

@@ -704,10 +704,38 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
 - Colour only for state: the dot always, the state word only for needs you
   (danger, semibold) and working (info). Everything else is muted ink. No new
   tokens: `--rule` for the tree line, the existing agent state tones.
+- A worktree stays attached to its project (asked for on 2026-12-03: "if we
+  close that little triangle the worktrees should hide as well, and we
+  shouldn't let a random workspace be put in between them"). Three rules:
+  - Fold: closing the project's chevron hides everything under it, its own
+    agent lines and all its worktrees with their agent lines and merged
+    fold. Opening it brings them back as they were; the merged fold keeps
+    its own state. Folded, the project row still says what works and waits
+    under it (its roll-up line, the working ring, `aria-busy`).
+  - Nothing in between: a project's worktrees sit right under it, and no
+    other workspace goes between the project and its worktrees or between
+    two of them. A drop aimed anywhere below the middle of the project's
+    own row lands after its last worktree, and the drop slot shows there. A
+    project moves with its worktrees, into and out of folders too; a
+    worktree row cannot be dragged on its own. An order saved by an older
+    build with a workspace in between is put right on load (only the order
+    changes; it is written with the next save).
+  - Connected: worktree rows are children of the project, on its tree line,
+    lighter and without a tile, never drawn like a project.
+- The project is the workspace whose folder is the worktree's repository or,
+  when none is, the nearest workspace whose folder holds it (a workspace
+  that is a folder of repositories: an agent there records the repository
+  below it as the source). Until 2026-12-03 only the first counted, so such
+  worktrees were top-level rows with their own tile.
 - A worktree whose project is not in the rail stays a top-level row, indented
-  as before.
+  as before. So does a workspace opened by hand on a worktree's folder:
+  nothing in the saved state says it is one.
 - Two projects on one folder: the worktree hangs under the one higher in the
   rail as the user sees it.
+- Shortcuts that go by rail position (workspace N, Ctrl+Shift+Tab across
+  workspaces) count as before: each top-level entry in the saved top-level
+  order, a worktree at its own entry right after its project, a folder's
+  members in list order; a project's fold does not change them.
 - Clean up on the fold removes one merged worktree at once; for more, it
   first shows the explorer's confirm with their names.
 - Clean up never ends silently (2026-10-25: Etienne pressed it on a worktree
@@ -925,6 +953,42 @@ left should have the colour of their workspace like the workspace does!"
   its normal section again.
 - The workspace tile takes the workspace's colour, the rail's way (see the
   first rules above), replacing the muted-ink tiles of 2026-10.
+
+**State lanes (2026-12-03).** The owner, about the list: "I have no idea
+which one I which here and the division between needs you working and done
+is so hard to see where it is... we need to re design this re think this".
+Of four looks drawn from the real tokens he picked B, state lanes: "I like B
+no need for that much colour our the colour bar to the left", and of its
+calmer version: "3 yes B prime seems right". B′ is what is built.
+
+- One surface per state. Each section is a lane: one raised group surface
+  (`--group-surface`, `--group-shadow`, `--radius-surface`, no outline)
+  holding its heading and its rows, 14px of air between lanes, so where one
+  state ends and the next begins shows at a glance. A folded or empty lane
+  is its heading alone.
+- Colour only in the heading icon: Needs you's in `--warn`, Working's in
+  `--info`, Done's in `--ok`, Settled's grey. No tinted lane, no coloured
+  bar on the left. The heading is 38px, 13.5px at weight 650 in `--ink`,
+  its count in the mono font, a `--group-hair` line under it when rows
+  follow.
+- Rows are grey. The heading says the state, so a row's right side is its
+  age only (a working row its live timer), no state word, icon or colour,
+  and the line under the name is the text alone, with no "Asks:" or
+  "Working:" (replacing the coloured words of 2026-11 and of "Session
+  names" below). The state stays in the row's spoken name. One exception:
+  a failed agent keeps "Failed" with its icon in `--danger`, because Needs
+  you also holds the agents that ask and its heading cannot tell the two
+  apart. A sleeping agent keeps its moon.
+- Rows: the tile (or the pin's key cap, 18px, `--panel-3` face,
+  `--rule-strong` edge, the digit in `--ink`) beside two lines, the name
+  with its age on the right, then what it asks or does and its workspace.
+  Small grey text on a lane is the app's lifted grey (`--muted` 55% toward
+  `--ink`), which clears 4.5:1 where `--muted` does not.
+- Done is one line per row, 32px, seen or not. Unread, the name is in the
+  strong ink and weight; seen, in `--ink-dim`. The last report and the
+  branch are the row's tooltip and spoken name, the workspace's name the
+  tile's (or the key cap's) tooltip, the +/- counts the pull request
+  number's. A row with subagents keeps its chip line, in any lane.
 
 ## Merged worktrees leave on their own (2026-11)
 
@@ -1543,7 +1607,10 @@ what Studio already knows; nothing calls a model:
 - Working: "Working:" in Working's colour (`--info`), then its rail note, else
   the step or tool it reports.
 - Done, failed or asleep: the last thing it reported, plain. A sleeper's open
-  question is said plain too: asleep wins.
+  question is said plain too: asleep wins. Since the state lanes
+  (2026-12-03) the "Asks:" and "Working:" words are gone from the line (the
+  lane's heading says it), and a row in Done is one line: the report is its
+  tooltip.
 - Nothing known: the branch, as before; the tooltip names the branch whenever
   the line shows something else.
 - Long text is cut on a word with an ellipsis at the end; its start is never
@@ -1592,16 +1659,20 @@ needs no new place in the rail.
 - Keyboard in the grid: the arrows walk it (Up from the top row reaches
   back), Home and End, Enter, or the digit itself from anywhere in it. It
   opens on the row's own number, else the first free one.
-- A pinned row shows its number as a small quiet key cap in its workspace
-  tile's place: `--panel-3` face, `--rule` edge, mono digit in `--ink-dim`.
+- A pinned row shows its number as a small key cap in its workspace tile's
+  place: `--panel-3` face, `--rule-strong` edge, mono digit in `--ink` (the
+  lanes' raised cap, 2026-12-03; it was `--rule` and `--ink-dim`).
   The tile's colour tints only the cap's bottom edge, never a fill. Its
   tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS),
+  and on a one-line row the workspace after it,
   or only "Pinned as 3" when the user gave those keys to something else.
 - A workspace row in the Workspaces view has the same Pin as (and Unpin) in
   its menu, the same grid in place of the list, and the same key cap right
   after its name (after the branch on a worktree row): the name gives way,
   never the tab count or the hover actions, and the tile keeps the
   workspace's identity.
+  There the cap is the quiet shared one (`--rule` edge, `--ink-dim` digit,
+  15px); the raised cap is the Agents lanes' own.
 - Pinned rows lead their own section, by number; nothing else moves.
 - A session's number belongs to its conversation: the runtime and session id
   Studio holds for the pane (`agentSession`: Claude's forced id, Codex's
@@ -1772,20 +1843,63 @@ was rejected too: the panel follows the workspace in view.
   asks at once, as does a session he ends (or an agent that hands the pane back
   to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
   The count is the open asks.
-- Finished is a summary first (owner's third round, 30 Nov 2026: an hour of
-  one coordinator's work gave seven tall rows, several about the same pull
-  request). One line per subject: the first pull request or issue a report
-  names (the same number in the same repository), else its bold lead phrase
-  within its session, else its session (`src/shared/catch-up-summary.ts`, plain rules, no model).
-  The newest report about it gives the line: its first sentence on one line,
-  a quiet state word when the sentence says merged, approved, failed or
-  waiting, and "N updates" when older ones exist. Newest subject first, at
-  most five lines, the fifth "and N more" past that; one quiet line above
-  says "7 reports from 1 session, since 17:12". Closed, five lines take about
-  the height of two of the old three-line rows.
-- A line opens like any row, on its newest report, then "Earlier": the older
-  reports as one-line rows (time, first sentence), each opening the same way.
-  Up and Down move between the lines.
+- An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
+  questions" from Catch-up alone). Closed, the row shows the whole ask up to
+  four lines, then its options one per line (two lines each, at most four,
+  then "+N more") and the agent's own pick ("My pick: (a)", "I'd go with
+  ...") on a line of its own; the rest shows once the row opens. This is
+  read from the ask as written, without a Markdown parser.
+- A "Still waiting" line that repeats open asks in fewer words ("Still
+  waiting: your Approve on #182, the bucket name") never replaces them and
+  adds no row: each part of the line (split at commas, "and", "plus") that
+  names the same pull request, or holds every word of an open ask, is that
+  ask asked once more, with its fuller words, options and pick kept. One
+  line naming several asks matches each; a part that names none is an ask
+  of its own. A report with a result that names no asks still closes them,
+  but the pane keeps the closed asks (at most eight, not shown), so the
+  agent's next Still waiting line brings back the fuller ask with its count.
+  The user's message, the session ending or another session in the pane
+  clears them.
+- A message that says nothing came of the turn ("Nothing finished yet since
+  the last report", "The watch is re-armed; nothing new", "Still waiting:
+  ...") is no result: it makes no Finished line, is not counted and takes
+  over no subject. What it says still runs or still waits for goes to
+  Running and Needs you as any report's does, and when it names neither,
+  the asks and Running stay as they were. Only the opening line's first
+  sentence decides it, so "Nothing new on #191 yet. Merged #190." is no
+  result: a later sentence is often a plan ("I'll check again in 30
+  minutes."), and a result goes first or in a Changed block. A "Waiting
+  for your answer." that names no ask is no ask either: the open asks stay.
+- Finished is a summary of what was done (owner's third round, 30 Nov 2026:
+  an hour of one coordinator's work gave seven tall rows, several about the
+  same pull request; and 3 Dec 2026: "this should feel much more like a
+  summary of what was done"). The unit is a result, not a message: each line
+  of a report's Changed block is one result, a report with no blocks is one.
+  A result's subject is the pull request or issue the result itself names
+  (the same number in the same repository), else its bold lead phrase within
+  its session, else its session (`src/shared/catch-up-summary.ts`, plain
+  rules, no model). A pull request named in what a message asks or says
+  still runs sets no subject. The newest result about a subject gives the
+  line, in that result's own words (its first sentence), with a quiet state
+  word when it says merged, approved, failed or waiting, and "N updates"
+  when older results exist. Addresses and brackets holding only links or
+  numbers are left out of a line (the tag shows the number, the opened row
+  the links). Newest subject first, at most five lines, the fifth "and N
+  more" past that; one quiet line above says "7 updates from 1 session,
+  since 17:12", counting the results listed.
+- A line's words, its tag first, wrap to two lines before they end in an
+  ellipsis (3 Dec 2026: cut on one line, "Builder 2 is done: the planting
+  calendar ..." and "Merged th..." read as fragments, not a summary). The
+  state word, "N updates" and the session's name go on one quiet line under
+  the words, as a Needs you row's details do, so at any width they never
+  take the words' room; a closed line is no taller than a Needs you row.
+  The session's name shows only when the lines come from two or more
+  sessions: with one, the count above already says so.
+- A line opens like any row, on the report of its newest result, then
+  "Earlier": the older results as one-line rows (time, their own words),
+  each opening its report. Up and Down move between the lines. Notes stored
+  before results were read this way are read the same way when shown;
+  nothing in the file is rewritten.
 - A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
   at a time, not saved: the text in full with its lists, bold, code and links
   (through the terminal's link menu and routing), the Verified lines under a
@@ -1814,7 +1928,9 @@ was rejected too: the panel follows the workspace in view.
   Opening a row can bring them under the pointer (the open row above closes,
   or the list narrows to the session pressed), so a second press within a
   second at the same point, or any double click, does not press them. Got it
-  takes that note alone (a subject's line takes its reports): a report goes,
+  takes that note alone (a subject's line takes its results: a report all of
+  whose listed results are among them goes, else only those results are
+  marked done, and its other results keep their lines): a report goes,
   an ask stays out of the list while it is the same ask. It tells the agent
   nothing; the panel's state keeps which note and when. Focus goes to the row
   now in its place. The Got it at the foot is every listed note.

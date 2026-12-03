@@ -66,6 +66,58 @@ test("worktrees nest under the project whose folder they were made from", ({ mod
   assert.equal(tree.parentOf.has("wt-lost"), false, "a worktree whose project is not in the rail stays its own row");
 });
 
+test("in the rail a worktree also nests under the nearest workspace folder that holds its repository", ({ mod }) => {
+  const workspaces = [
+    project("ws-home", "/work"),
+    project("ws-garden", "/work/garden"),
+    project("ws-garden-too", "/work/garden/"),
+    project("ws-web", "/work/garden/web"),
+    worktree("wt-folder", "/work/garden/widgets"),
+    worktree("wt-exact", "/work/garden/web"),
+    worktree("wt-deep", "/work/garden/tools/widgets"),
+    worktree("wt-prefix", "/work/gardening/widgets"),
+    worktree("wt-win", "C:\\work\\garden\\widgets"),
+    project("ws-win", "C:\\work\\garden"),
+  ];
+  const tree = mod.buildRailTree(workspaces, [], mod.RAIL_TREE_OPTIONS);
+  assert.equal(tree.parentOf.get("wt-folder"), "ws-garden", "the nearest folder, the first of two equal ones");
+  assert.equal(tree.parentOf.get("wt-exact"), "ws-web", "the repository's own workspace wins");
+  assert.equal(tree.parentOf.get("wt-deep"), "ws-garden");
+  assert.equal(tree.parentOf.get("wt-prefix"), "ws-home", "a name that only starts the same is not inside it");
+  assert.equal(tree.parentOf.get("wt-win"), "ws-win");
+  // Other lists keep exact folders.
+  assert.equal(mod.buildRailTree(workspaces).parentOf.has("wt-folder"), false);
+});
+
+test("a workspace on a root folder holds the repositories below it, on either separator", ({ mod }) => {
+  const workspaces = [project("ws-root", "/"), project("ws-drive", "C:\\"), worktree("wt-unix", "/work/x"), worktree("wt-win", "C:\\work\\x")];
+  const tree = mod.buildRailTree(workspaces, [], mod.RAIL_TREE_OPTIONS);
+  assert.equal(tree.parentOf.get("wt-unix"), "ws-root");
+  assert.equal(tree.parentOf.get("wt-win"), "ws-drive");
+});
+
+test("a duplicate worktree id nests once, under its first record's project", ({ mod }) => {
+  const workspaces = [project("ws-app", "/repo/app"), worktree("wt", "/repo/app"), worktree("wt", "/repo/app")];
+  const tree = mod.buildRailTree(workspaces, [], mod.RAIL_TREE_OPTIONS);
+  assert.deepEqual(tree.childrenOf.get("ws-app"), ["wt"]);
+});
+
+test("worktrees follow their project in the workspace list and the top-level order", ({ mod }) => {
+  const workspaces = [project("ws-app", "/repo/app"), project("ws-web", "/repo/web"), worktree("wt-a", "/repo/app"), worktree("wt-b", "/repo/app")];
+  const tree = mod.buildRailTree(workspaces);
+  assert.deepEqual(mod.railFamiliesInOrder(workspaces, tree).map((w) => w.id), ["ws-app", "wt-a", "wt-b", "ws-web"]);
+  const ordered = [workspaces[0], workspaces[2], workspaces[3], workspaces[1]];
+  assert.equal(mod.railFamiliesInOrder(ordered, tree), ordered, "the same array when nothing moves");
+  assert.deepEqual(mod.railOrderWithFamilies(["wt-b", "ws-web", "ws-app", "wt-a"], workspaces, tree), ["ws-web", "ws-app", "wt-a", "wt-b"]);
+  // Limited to one family, the others keep their place.
+  assert.deepEqual(
+    mod.railOrderWithFamilies(["ws-app", "ws-web", "wt-a"], workspaces, tree, new Set(["wt-z"])),
+    ["ws-app", "ws-web", "wt-a"],
+  );
+  const order = ["ws-app", "wt-a", "ws-web"];
+  assert.equal(mod.railOrderWithFamilies(order, workspaces, tree), order);
+});
+
 test("the first project with that folder wins, and a worktree is never a project", ({ mod }) => {
   const tree = mod.buildRailTree([
     worktree("wt-x", "/repo/app"),

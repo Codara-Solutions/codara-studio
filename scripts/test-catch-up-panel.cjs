@@ -507,14 +507,15 @@ test("a pane with no agent in front: every session listed, each row named, a pre
 
 test("a second press on a row that moved up as it opened presses nothing: the open row above closes, or the list narrows to its session", async (browser, directory) => {
   const now = Date.now();
-  const steps = ["- Sorted the seed list by week", "- Moved the archive to the shed", "- Raked the east path"];
+  // The result's own steps, indented under it as the parser keeps them: one result, not four.
+  const steps = ["  - Sorted the seed list by week", "  - Moved the archive to the shed", "  - Raked the east path"];
   const spots = [0.2, 0.5, 0.8].flatMap((fx) => [0.1, 0.5, 0.9].map((fy) => ({ fx, fy })));
   const onActions = (page, at) => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-testid='catch-up-note-actions'] button")?.textContent ?? "", at);
   // The open line above holds 0 to 3 steps: one of them closes by about the
   // height that brings the line below's actions under the press.
   const finishedPage = (held) =>
     openPage(browser, directory, [
-      pane("a", [report("#4 frost alerts go out at six", now - 9 * MIN), report("#5 seed export writes one file per bed", now - 5 * MIN, ["#5 seed export writes one file per bed", ...(held ? [steps.slice(0, held).join("\n")] : [])])]),
+      pane("a", [report("#4 frost alerts go out at six", now - 9 * MIN), report("#5 seed export writes one file per bed", now - 5 * MIN, [["#5 seed export writes one file per bed", ...steps.slice(0, held)].join("\n")])]),
     ]);
   const hits = { double: 0, twice: 0 };
   let hit = null;

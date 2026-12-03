@@ -106,13 +106,16 @@ test("the same question in three reports is one row asked 3 times", ({ mod }) =>
 
 test("a newer report replaces the session's older asks", ({ mod }) => {
   let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Pick a name for the bucket?"])), MIN);
-  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Background build finished, nothing new."), 2 * MIN);
+  // A wake-up that says nothing came of the turn says nothing about the asks either.
+  const quiet = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Nothing new since the last report."), 90_000);
+  assert.equal(quiet, state, "a report with no result and no asks leaves the asks and what runs as they were");
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Background build finished."), 2 * MIN);
   assert.deepEqual(state.questions, [], "a report that asks nothing leaves no ask");
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report(["Pick a name for the bucket?", "Ship on Friday?"])), 3 * MIN);
   assert.equal(state.questions.length, 2);
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: pick a name for the bucket"), 4 * MIN);
-  assert.deepEqual(state.questions.map((q) => q.text), ["pick a name for the bucket"], "only the newest report's asks show");
-  assert.equal(state.questions[0].asked, 2, "a Still waiting line is the same question asked again");
+  assert.deepEqual(state.questions.map((q) => q.text), ["Pick a name for the bucket?"], "only the newest report's asks show, in their fuller words");
+  assert.equal(state.questions[0].asked, 3, "a Still waiting line is the same question asked again (and the closed one came back with its count)");
 });
 
 test("a report that drops a question closes it", ({ mod }) => {
@@ -719,6 +722,204 @@ test("Got it writes the session's record where its agent can read it", ({ store:
   assert.equal(fs.existsSync(path.join(temp, "odd", "workspace-data")), false, "no record without a safe session id");
   fx.store.forget("pane-1");
   assert.equal(fs.existsSync(record), false, "closing the pane removes its record");
+});
+
+test("a shorter Still waiting repeat keeps the fuller ask and adds none; one line naming several asks matches each", ({ mod }) => {
+  const asks = [
+    "**Approve #182** (seed export): merge now, or wait for the second review?\n   - (a) Merge now: the export is behind a flag\n   - (b) Wait for the second review\n   - My pick: (a)",
+    "**Bucket name** for the nightly backups: `almanac-nightly` or `backups-eu`? My pick: `backups-eu`.",
+  ];
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(asks)), MIN);
+  assert.equal(state.questions.length, 2);
+  const fuller = state.questions.map((question) => [question.text, question.body]);
+  for (const [at, line] of [
+    [90_000, "Nothing finished yet since the last report."],
+    [2 * MIN, "Still waiting: your Approve on [#182](https://github.com/acme/almanac/pull/182), the bucket name."],
+    [3 * MIN, "Nothing new since the last report. Still running: the builders. Still waiting: your Approve on #182 and the bucket name."],
+  ]) {
+    state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(line), at);
+    assert.deepEqual(
+      state.questions.map((question) => [question.text, question.body]),
+      fuller,
+      `${line}: the fuller asks stay, nothing is added`,
+    );
+  }
+  assert.deepEqual(state.questions.map((question) => [question.asked, question.lastAt]), [[3, 3 * MIN], [3, 3 * MIN]]);
+  assert.equal(state.finished.length, 1, "neither repeat is a result");
+  // A part that names no open ask is an ask of its own.
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: your Approve on #182, the bucket name, the frost threshold."), 4 * MIN);
+  assert.deepEqual(state.questions.map((question) => question.text.slice(0, 13)), ["Approve #182 ", "Bucket name f", "the frost thr"]);
+  // A different pull request is a different ask.
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report([asks[0]])), 5 * MIN);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: your Approve on #183."), 6 * MIN);
+  assert.deepEqual(state.questions.map((question) => question.text), ["your Approve on #183."]);
+});
+
+test("an ask a newer report closed by not naming it comes back whole when a Still waiting line names it", ({ mod }) => {
+  const full = "**Approve #182** (seed export): merge now, or wait for the second review?\n   - (a) Merge now\n   - (b) Wait for the second review\n   - My pick: (a)";
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report([full])), MIN);
+  const [asked] = state.questions;
+  // Two reports with results that ask nothing: the ask closes, as before.
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("The frost table fix is live."), 2 * MIN);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Builder 2 is done, and CI is green."), 3 * MIN);
+  assert.deepEqual(state.questions, []);
+  assert.deepEqual(state.closed.map((question) => question.key), [asked.key]);
+  // The short repeat brings back the fuller ask, its steps and its count.
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: your Approve on #182."), 4 * MIN);
+  assert.deepEqual(
+    state.questions.map((question) => [question.key, question.text, question.body, question.asked, question.firstAt, question.lastAt]),
+    [[asked.key, asked.text, asked.body, 2, MIN, 4 * MIN]],
+  );
+  assert.equal(state.closed, undefined);
+  // The user's message answers it: nothing closed is kept to come back.
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("The export is merged."), 5 * MIN);
+  assert.equal(state.closed.length, 1);
+  state = mod.applyCatchUpPrompt(state);
+  assert.equal(state.closed, undefined);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: your Approve on #182."), 6 * MIN);
+  assert.deepEqual(state.questions.map((question) => [question.text, question.asked]), [["your Approve on #182.", 1]]);
+});
+
+test("review round 1: a waiting-for-you opening is an ask; a Still waiting line keeps a body-less ask's own words", ({ mod }) => {
+  // An empty pane: the wait shows as an ask, not as nothing.
+  for (const [line, text] of [
+    ["I'm waiting for your approval on #182 before merging.", "your approval on #182 before merging."],
+    ["Waiting for your go on the bucket rename.", "your go on the bucket rename."],
+  ]) {
+    const state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(line), MIN);
+    assert.deepEqual(state.questions.map((question) => [question.text, question.asked]), [[text, 1]], line);
+    assert.deepEqual(state.finished, [], `${line}: no result`);
+  }
+  // With the same ask open, it is that ask asked again, no second row.
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve #182 (seed export): merge now?\n   - (a) Merge now"])), MIN);
+  const [open] = state.questions;
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("I'm waiting for your approval on #182 before merging."), 2 * MIN);
+  assert.deepEqual(state.questions.map((question) => [question.key, question.text, question.asked]), [[open.key, open.text, 2]]);
+  // A Still waiting line naming it and another ask: the ask keeps its words, the other part is its own row.
+  state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport("The export is ready. Approve #182?"), MIN);
+  assert.deepEqual(state.questions.map((question) => [question.text, question.body]), [["Approve #182?", undefined]]);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: your Approve on #182, the bucket name."), 2 * MIN);
+  assert.deepEqual(state.questions.map((question) => [question.text, question.asked]), [["Approve #182?", 2], ["the bucket name", 1]]);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: the bucket name."), 3 * MIN);
+  assert.deepEqual(state.questions.map((question) => [question.text, question.asked]), [["the bucket name.", 2]], "the bucket ask is counted once");
+  assert.deepEqual(state.closed.map((question) => [question.text, question.asked]), [["Approve #182?", 2]], "the Approve ask holds no bucket words");
+});
+
+test("review round 2: a wait on the user that names no ask leaves the open ask as it was", ({ mod }) => {
+  const opened = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve #182 (seed export): merge now?\n   - (a) Merge now"])), MIN);
+  for (const line of ["Waiting for your answer.", "Waiting for your go.", "I'm waiting on you."]) {
+    const state = mod.applyCatchUpReport(opened, mod.parseCatchUpReport(line), 2 * MIN);
+    assert.deepEqual(state.questions, opened.questions, line);
+    assert.equal(state.closed, undefined, `${line}: nothing closed`);
+    assert.deepEqual(state.finished, opened.finished, `${line}: no result`);
+  }
+});
+
+test("review round 2: a Still waiting part naming a closed ask's pull request needs a shared word", ({ mod }) => {
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Approve #182 (seed export): merge now?\n   - (a) Merge now"])), MIN);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("The frost table fix is live."), 2 * MIN);
+  assert.equal(state.closed.length, 1);
+  const closed = state.closed[0];
+  const other = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Nothing new. Still waiting: CI on #182."), 3 * MIN);
+  assert.deepEqual(other.questions.map((question) => [question.text, question.asked]), [["CI on #182.", 1]]);
+  assert.deepEqual(other.closed.map((question) => [question.key, question.asked]), [[closed.key, 1]], "the closed ask stays closed, not counted");
+  const back = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Nothing new. Still waiting: your Approve on #182."), 3 * MIN);
+  assert.deepEqual(back.questions.map((question) => [question.key, question.asked]), [[closed.key, 2]], "a shared word brings it back");
+});
+
+test("review round 1: a closed ask asked again in full is unseen again", ({ mod }) => {
+  const full = "**Approve #182** (seed export): merge now, or wait for the second review?\n   - (a) Merge now\n   - My pick: (a)";
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report([full])), MIN);
+  state = mod.applyCatchUpNoteGotIt(state, [state.questions[0].key], 2 * MIN);
+  assert.equal(state.questions[0].gotItAt, 2 * MIN);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("The frost table fix is live."), 3 * MIN);
+  assert.equal(state.closed.length, 1);
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report([full])), 4 * MIN);
+  assert.deepEqual(state.questions.map((question) => [question.asked, question.seenAt, "gotItAt" in question]), [[2, null, false]]);
+});
+
+test("review round 1: Got it with a result twice marks it done once", ({ mod }) => {
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport("**Changed**\n- Fixed the frost table\n- Merged the seed export"), MIN);
+  const key = mod.catchUpResultKey(state.finished[0].key, 0);
+  state = mod.applyCatchUpNoteGotIt(state, [key, key], 2 * MIN);
+  assert.deepEqual(state.finished[0].done, [0]);
+});
+
+test("a state file the version before wrote loads, and nothing in it is dropped", ({ store: mod, mod: shared, summary, temp }) => {
+  const file = path.join(temp, "home", "catch-up.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const before = {
+    paneId: "pane-1",
+    workspaceId: "ws-1",
+    tabId: "tab-1",
+    title: "Coordinator",
+    sessionId: "s-1",
+    sessionSince: 1 * MIN,
+    questions: [{ key: "q-approve", text: "your Approve on #182, the bucket name.", asked: 4, firstAt: 2 * MIN, lastAt: 6 * MIN, seenAt: null }],
+    finished: [
+      {
+        key: "changed@60000",
+        text: "Frost alerts: the fix is merged in #176.",
+        at: 1 * MIN,
+        items: ["**Frost alerts**: the fix is merged in [#176](https://github.com/acme/almanac/pull/176).", "**Seed export** writes one file per bed ([#182](https://github.com/acme/almanac/pull/182))"],
+        proof: ["212 tests pass"],
+      },
+      { key: "nothing@120000", text: "Nothing finished yet since the last report.", at: 2 * MIN },
+      { key: "watch@180000", text: "The watch is re-armed; nothing new since the last report.", at: 3 * MIN, body: "Still waiting: your Approve on [#182](https://github.com/acme/almanac/pull/182)." },
+      { key: "frost@240000", text: "The frost table fix is live (https://example.com/releases/48).", at: 4 * MIN, body: "The release passed its gates.", explainAt: 5 * MIN },
+    ],
+    running: [{ key: "r1", text: "The night builder on #194", at: 4 * MIN }],
+    answered: false,
+    updatedAt: 6 * MIN,
+    gotItAt: null,
+  };
+  fs.writeFileSync(file, JSON.stringify({ version: 1, panes: [before] }));
+  const fx = storeFixture(mod, temp);
+  fx.store.setEnabled(true);
+  const [loaded] = fx.store.list("ws-1");
+  assert.deepEqual(loaded, before, "every field reads as stored");
+  // It reads better: the two results of the first report are two lines, the wake-ups none, no address.
+  const lines = summary.catchUpFinishedSummary([loaded]);
+  assert.deepEqual(
+    [...lines.subjects, ...lines.rest].map((subject) => [subject.tag, subject.text]),
+    [
+      [null, "The frost table fix is live."],
+      [null, "Frost alerts: the fix is merged in #176."],
+      ["#182", "Seed export writes one file per bed"],
+    ],
+  );
+  assert.equal(summary.catchUpSummaryCount(lines), "3 updates from 1 session");
+  // A Got it on one result marks it in the file; the report and its other result stay, also after a restart.
+  fx.store.noteGotIt("ws-1", [{ paneId: "pane-1", key: shared.catchUpResultKey("changed@60000", 1) }]);
+  const again = storeFixture(mod, temp);
+  again.store.setEnabled(true);
+  const [kept] = again.store.list("ws-1");
+  assert.deepEqual(kept.finished[0].done, [1]);
+  assert.equal(kept.finished.length, 4, "nothing stored is dropped");
+  assert.deepEqual(
+    summary.catchUpFinishedSummary([kept]).subjects.map((subject) => subject.text),
+    ["The frost table fix is live.", "Frost alerts: the fix is merged in #176."],
+  );
+  // A done list that is no list of result numbers is no done list.
+  for (const done of ["1", [1.5], [-1], [1000], null]) {
+    fs.writeFileSync(file, JSON.stringify({ version: 1, panes: [{ ...before, finished: [{ ...before.finished[0], done }] }] }));
+    const odd = storeFixture(mod, temp);
+    odd.store.setEnabled(true);
+    assert.equal("done" in odd.store.list("ws-1")[0].finished[0], false, JSON.stringify(done));
+  }
+  // Closed asks are kept only as questions are stored.
+  const good = { key: "approve", text: "Approve #182?", asked: 2, firstAt: MIN, lastAt: 2 * MIN, seenAt: null };
+  for (const [closed, kept] of [["x", undefined], [[good, { key: 1 }, { ...good, asked: "2" }], [good]], [[], undefined]]) {
+    fs.writeFileSync(file, JSON.stringify({ version: 1, panes: [{ ...before, closed }] }));
+    const odd = storeFixture(mod, temp);
+    odd.store.setEnabled(true);
+    assert.deepEqual(odd.store.list("ws-1")[0].closed, kept, JSON.stringify(closed));
+  }
+  // A closed ask's times are checked as an open one's are.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, panes: [{ ...before, closed: [{ ...good, gotItAt: "soon", explainAt: 3 * MIN }] }] }));
+  const odd = storeFixture(mod, temp);
+  odd.store.setEnabled(true);
+  assert.deepEqual(odd.store.list("ws-1")[0].closed, [{ ...good, explainAt: 3 * MIN }]);
 });
 
 function gotItAll(fx, workspaceId = "ws-1", paneId = "pane-1") {

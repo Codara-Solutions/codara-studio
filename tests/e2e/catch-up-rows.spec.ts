@@ -252,8 +252,8 @@ test("rows open on a press, one row per report, asks that keep themselves curren
     await test.step("one report, one Finished summary line", async () => {
       await expect(finished.locator(".catch-up__row")).toHaveCount(1);
       await expect(finished.getByRole("button", { name: /The seed list sorts by sowing week/ })).toBeVisible();
-      // A closed summary line is one line (catch-up-summary.spec.ts).
-      await expect(finished.locator(".catch-up__line-text").first()).toHaveCSS("white-space", "nowrap");
+      // A closed summary line is two lines at most (catch-up-summary.spec.ts).
+      await expect(finished.locator(".catch-up__line-text").first()).toHaveCSS("-webkit-line-clamp", "2");
     });
     await shots(page, "1-closed");
 
@@ -403,9 +403,9 @@ test("rows open on a press, one row per report, asks that keep themselves curren
       await expect(needs.getByRole("button", { name: /Which disk gets the archive, A or B\?/ })).toBeVisible({ timeout: 20_000 });
       await expect(needs.locator(".catch-up__row")).toHaveCount(1);
       await expect(count).toHaveText("1");
-      // Both reports are the same session's, about no pull request: one subject.
+      // The six results of both reports are the same session's, about no pull request: one subject.
       await expect(finished.locator(".catch-up__row")).toHaveCount(1);
-      await expect(finished.getByTestId("catch-up-subject")).toContainText("2 updates");
+      await expect(finished.getByTestId("catch-up-subject")).toContainText("6 updates");
     });
 
     await test.step("a link in an open headline is never inside the row's button", async () => {

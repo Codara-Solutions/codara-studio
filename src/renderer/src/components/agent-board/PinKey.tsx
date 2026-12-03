@@ -21,15 +21,19 @@ export default function PinKey({
   pin,
   color,
   chord,
+  named,
   className,
 }: {
   pin: number;
   /** The workspace's own colour, or null for the muted edge. */
   color: string | null;
   chord: string | null;
+  /** A name to add to the tip, where nothing beside the key says it (a one-line Agents row). */
+  named?: string;
   className?: string;
 }) {
-  const tip = useTip(chord ?? `Pinned as ${pin}`);
+  const label = chord ?? `Pinned as ${pin}`;
+  const tip = useTip(named ? `${label} · ${named}` : label);
   return (
     <span
       className={["pin-key", color ? "is-tinted" : "", className ?? ""].filter(Boolean).join(" ")}
