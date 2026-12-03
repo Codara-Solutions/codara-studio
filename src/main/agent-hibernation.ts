@@ -53,7 +53,9 @@ import {
   classifyPaneProcessTree,
   listCensusProcesses,
   listPaneTerminalPids,
+  readStandardInputFifos,
   readTreeMemoryBytes,
+  withStandardInputs,
   type CensusProcess,
 } from "./agent-hibernation-census";
 import {
@@ -127,6 +129,9 @@ export interface AgentHibernationDeps {
   listProcesses: () => Promise<CensusProcess[] | null>;
   // Every process holding the pane's terminal (POSIX tty, Windows console).
   terminalPids: (pane: { pid: number; ttyPath: string | null }) => Promise<number[] | null>;
+  // The named pipes those holders read as standard input (Linux): the
+  // evidence for a prompt theme's async worker. Absent: no evidence.
+  terminalInputs?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string>>;
   // What these processes hold in memory, for a listing without a memory
   // column (POSIX); null when it cannot be read for all of them.
   treeMemory?: (pids: readonly number[]) => Promise<number | null>;
@@ -304,6 +309,7 @@ const defaultDeps: AgentHibernationDeps = {
   placement: (paneId) => terminalPanePlacement(paneId),
   listProcesses: () => listCensusProcesses(),
   terminalPids: (pane) => listPaneTerminalPids(pane),
+  terminalInputs: (pids) => readStandardInputFifos(pids),
   treeMemory: (pids) => readTreeMemoryBytes(pids),
   stop: (paneId, generationId) => pty.hibernate(paneId, generationId, STOP_GRACE_MS),
   log: (line) => logMain("agent-hibernation", line),
@@ -762,7 +768,9 @@ async function decide(
   if (!terminalPids) {
     return holdCensus({ ok: false, reason: "process-list-unavailable", detail: "terminal holders unreadable" });
   }
-  const census = classifyPaneProcessTree(processes, first.session.pid, request.runtime, {
+  const inputs = deps.terminalInputs ? await deps.terminalInputs(terminalPids).catch(() => null) : null;
+  const withInputs = (list: CensusProcess[]): CensusProcess[] => (inputs?.size ? withStandardInputs(list, inputs) : list);
+  const census = classifyPaneProcessTree(withInputs(processes), first.session.pid, request.runtime, {
     terminalPids,
   });
   if (!census.ok) {
@@ -790,7 +798,7 @@ async function decide(
     // The proof took time: the processes the stop will end must still be
     // the ones the census passed, with the agy it read, and no other agy.
     const again = await deps.listProcesses();
-    const recount = again ? classifyPaneProcessTree(again, first.session.pid, request.runtime, { terminalPids }) : null;
+    const recount = again ? classifyPaneProcessTree(withInputs(again), first.session.pid, request.runtime, { terminalPids }) : null;
     // Same processes: pid, start and command, so a pid reused by another
     // program does not pass.
     const identity = (list: readonly CensusProcess[], pids: readonly number[]) => {

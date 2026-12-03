@@ -12,6 +12,7 @@
 // census.cjs); the listing below is the only OS-specific part.
 
 import { execFile, fork } from "node:child_process";
+import { promises as fsp } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
@@ -32,6 +33,9 @@ export interface CensusProcess {
   // Session and process group ids, when the listing carries them (Linux, from /proc).
   sessionId?: number | null;
   processGroupId?: number | null;
+  // The named pipe its standard input reads, by path, when that was read
+  // (Linux, for the pane terminal's holders: readStandardInputFifos).
+  stdinFifo?: string | null;
 }
 
 export type CensusVerdict =
@@ -65,6 +69,11 @@ const START_SLACK_MS = 1_500;
 // restore that starts many panes at once stretches that several-fold. A
 // shell that appears later came from something typed or run in the pane.
 export const PROMPT_HELPER_START_WINDOW_MS = 30_000;
+// powerlevel10k's async worker (internal/worker.zsh, _p9k_worker_start): the
+// pane's shell names the pipe its worker reads requests from after itself,
+// `$tmpdir/p10k.worker.$EUID.<shell pid>.$EPOCHSECONDS.fifo`, and the worker
+// removes the name once it has the pipe open as its standard input.
+const P10K_WORKER_FIFO_RE = /(?:^|\/)p10k\.worker\.\d+\.(\d+)\.\d+\.fifo(?: \(deleted\))?$/;
 
 const SHELL_NAME_RE =/^-?(?:zsh|bash|sh|dash|ksh|fish|pwsh|powershell|cmd)(?:\.exe)?$/i;
 // Programs a shell or a console host keeps beside the agent that hold no user
@@ -197,15 +206,17 @@ type PromptHelperProof = { ok: true; pids: number[] } | { ok: false; detail: str
  * runs nothing (isBareShellCommand), with the shell's exact command line, in
  * its session, started within the window after it, and with nothing under it
  * but more such copies and known helpers (HELPER_NAME_RE); or a process under
- * one. And gitstatusd must run under one of them, in the process group of
- * every copy: gitstatus forks its copies from one short-lived subshell, so
- * they and the daemon share that subshell's group, which nothing else is in
- * and which is not the pane shell's. Copies of the shell alone say nothing
- * about who made them, and start times read from the listing are whole
- * seconds, too coarse to tell a loop an rc file put in the background from
- * gitstatus's workers. Anything unknown refuses: a session or group the
- * listing does not carry (`ps`: macOS, Windows, a Linux /proc that could not
- * be read), a start time, a process that left the listing.
+ * one. And every copy is in the process group of a gitstatusd that runs
+ * under one of them: gitstatus forks its copies from one short-lived
+ * subshell, so they and the daemon share that subshell's group, which
+ * nothing else is in and which is not the pane shell's. Or it is in the
+ * group of powerlevel10k's async worker, proved by the named pipe the worker
+ * reads (see below). Copies of the shell alone say nothing about who made
+ * them, and start times read from the listing are whole seconds, too coarse
+ * to tell a loop an rc file put in the background from the theme's workers.
+ * Anything unknown refuses: a session, group or worker pipe the listing does
+ * not carry (`ps`: macOS, Windows, a Linux /proc that could not be read), a
+ * start time, a process that left the listing.
  */
 function provePromptHelpers(
   holders: readonly number[],
@@ -273,20 +284,48 @@ function provePromptHelpers(
     if (below) return below;
     if (!accepted.has(pid)) return refuse(pid, "not a prompt helper");
   }
-  if (daemonGroups.size === 0) return refuse(holders[0], "no git status daemon under it");
+  // powerlevel10k's async worker and its keepalive: two copies of the shell
+  // forked by a process substitution the theme put in a group of its own
+  // (`setopt monitor`), which then execs `true` and exits. Its group is
+  // neither the shell's nor gitstatus's, its leader is gone, and exactly one
+  // copy in it reads this shell's worker pipe (P10K_WORKER_FIFO_RE). That
+  // pipe is the evidence a loop an rc file put in the background lacks: job
+  // control makes such a loop the leader of its own group, and nothing gave
+  // it this shell's worker pipe. A listing without the pipe (macOS, Windows,
+  // an unreadable /proc) leaves the copies to the checks below, which refuse.
+  const workerGroups = new Set<number>();
+  if (typeof shell.processGroupId === "number") {
+    const readers = new Map<number, number>();
+    for (const pid of accepted) {
+      const entry = byPid.get(pid);
+      const group = entry?.processGroupId;
+      const fifo = entry?.stdinFifo ? P10K_WORKER_FIFO_RE.exec(entry.stdinFifo) : null;
+      if (typeof group === "number" && fifo && Number(fifo[1]) === shell.pid) readers.set(group, (readers.get(group) ?? 0) + 1);
+    }
+    for (const [group, count] of readers) {
+      if (count === 1 && group !== shell.processGroupId && !daemonGroups.has(group) && !byPid.has(group)) workerGroups.add(group);
+    }
+  }
+  if (daemonGroups.size === 0 && workerGroups.size === 0) return refuse(holders[0], "no git status daemon under it");
   // A loop of builtins an rc file put in the background is a childless copy
   // like gitstatus's watcher, but job control gave it its own group, or the
   // shell's.
   for (const pid of accepted) {
     const group = byPid.get(pid)?.processGroupId;
-    if (typeof group !== "number" || typeof shell.processGroupId !== "number" || !daemonGroups.has(group) || group === shell.processGroupId) {
+    if (
+      typeof group !== "number" ||
+      typeof shell.processGroupId !== "number" ||
+      group === shell.processGroupId ||
+      !(daemonGroups.has(group) || workerGroups.has(group))
+    ) {
       return refuse(pid, "not in the git status daemon's process group");
     }
   }
   for (const entry of byPid.values()) {
-    if (typeof entry.processGroupId === "number" && daemonGroups.has(entry.processGroupId) && !accepted.has(entry.pid)) {
-      return refuse(entry.pid, "in the git status daemon's process group");
-    }
+    const group = entry.processGroupId;
+    if (typeof group !== "number" || accepted.has(entry.pid)) continue;
+    if (daemonGroups.has(group)) return refuse(entry.pid, "in the git status daemon's process group");
+    if (workerGroups.has(group)) return refuse(entry.pid, "in the prompt worker's process group");
   }
   return { ok: true, pids: [...accepted].sort((a, b) => a - b) };
 }
@@ -630,6 +669,46 @@ export async function listTerminalPids(
   } catch {
     return null;
   }
+}
+
+/**
+ * Linux: for each of `pids` whose standard input is a named pipe, the pipe's
+ * path as /proc shows it (ending in " (deleted)" once its name was removed).
+ * A pid whose input is anything else, or could not be read, is left out: the
+ * census then has no evidence for it and refuses as before. Elsewhere: empty.
+ */
+export async function readStandardInputFifos(
+  pids: readonly number[],
+  options: {
+    platform?: NodeJS.Platform;
+    readlink?: (path: string) => Promise<string>;
+    isFifo?: (path: string) => Promise<boolean>;
+  } = {},
+): Promise<Map<number, string>> {
+  const found = new Map<number, string>();
+  if ((options.platform ?? process.platform) !== "linux") return found;
+  const readlink = options.readlink ?? ((path: string) => fsp.readlink(path));
+  const isFifo = options.isFifo ?? (async (path: string) => (await fsp.stat(path)).isFIFO());
+  await Promise.all(
+    [...new Set(pids)]
+      .filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+      .map(async (pid) => {
+        const fd = `/proc/${pid}/fd/0`;
+        try {
+          const [target, fifo] = await Promise.all([readlink(fd), isFifo(fd)]);
+          // An anonymous pipe reads `pipe:[inode]`: no name to judge.
+          if (fifo && target.startsWith("/")) found.set(pid, target);
+        } catch {
+          /* exited, or not ours to read: no evidence */
+        }
+      }),
+  );
+  return found;
+}
+
+/** `processes` with the standard-input pipes read for some of them. */
+export function withStandardInputs(processes: readonly CensusProcess[], fifos: ReadonlyMap<number, string>): CensusProcess[] {
+  return processes.map((entry) => (fifos.has(entry.pid) ? { ...entry, stdinFifo: fifos.get(entry.pid) } : entry));
 }
 
 // ── Memory of the pane's tree (POSIX) ───────────────────────────────────────
