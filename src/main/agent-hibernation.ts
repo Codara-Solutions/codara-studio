@@ -43,6 +43,7 @@ import * as pty from "./pty-manager";
 import { loadPreferences } from "./preferences-store";
 import { readAvailableMemory } from "./system-metrics";
 import {
+  prepareTerminalAgentComposer,
   terminalAgentActivitySnapshot,
   terminalAgentHibernationEvidence,
   terminalPanePlacement,
@@ -56,6 +57,7 @@ import {
   type CensusProcess,
 } from "./agent-hibernation-census";
 import {
+  composerSeen,
   idleMsUnderPressure,
   isAgentHibernationRuntime,
   judgeAgentEvidence,
@@ -108,12 +110,18 @@ const MEMORY_READ_MS = 15_000;
 const TREE_MEMORY_TIMEOUT_MS = 2_000;
 // Sleep now on an agent known only from its screen: this long without output.
 const MANUAL_QUIET_MS = 5_000;
+// Reading the input box off a Claude pane's screen parses the pty's tail
+// once; the decision never waits on it longer than this.
+const COMPOSER_READ_TIMEOUT_MS = 3_000;
 
 export interface AgentHibernationDeps {
   now: () => number;
   policy: () => Promise<AgentHibernationPolicy>;
   session: (paneId: string) => pty.HibernationSessionInfo | null;
   evidence: (paneId: string) => AgentHibernationEvidence | null;
+  // Keys say text may sit unsent: have the pane's screen ready, so the
+  // evidence can say what its input box shows (composerOnScreen).
+  prepareComposer?: (paneId: string) => Promise<void>;
   // Which workspace the pane is in, as the renderer last reported it.
   placement?: (paneId: string) => { workspaceId: string } | null;
   listProcesses: () => Promise<CensusProcess[] | null>;
@@ -292,6 +300,7 @@ const defaultDeps: AgentHibernationDeps = {
   policy: currentHibernationPolicy,
   session: (paneId) => pty.hibernationSessionInfo(paneId),
   evidence: (paneId) => terminalAgentHibernationEvidence(paneId),
+  prepareComposer: (paneId) => prepareTerminalAgentComposer(paneId),
   placement: (paneId) => terminalPanePlacement(paneId),
   listProcesses: () => listCensusProcesses(),
   terminalPids: (pane) => listPaneTerminalPids(pane),
@@ -536,7 +545,8 @@ function validRequest(input: unknown): AgentHibernationRequest | null {
 }
 
 type Judged =
-  | { ok: true; session: pty.HibernationSessionInfo }
+  // seen: what the screen showed of a box keys say holds unsent text, for the log.
+  | { ok: true; session: pty.HibernationSessionInfo; seen: string | null }
   | { ok: false; result: AgentHibernationResult };
 
 function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, idleMs: number): Judged {
@@ -554,9 +564,15 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
   const evidence = deps.evidence(request.paneId);
   const stateRefusal = judgeAgentEvidence(evidence, request.runtime);
   if (stateRefusal) {
-    const detail = stateRefusal === "scheduled-work" ? evidence?.scheduledWork : null;
+    const detail =
+      stateRefusal === "scheduled-work"
+        ? evidence?.scheduledWork
+        : stateRefusal === "unsent-input"
+          ? composerSeen(evidence)
+          : null;
     return { ok: false, result: { ok: false, reason: stateRefusal, ...(detail ? { detail } : {}) } };
   }
+  const seen = composerSeen(evidence);
   const now = deps.now();
   // Sleep now: the user asked for it, so how long the pane was quiet does
   // not matter; everything above and the census still do. An agent read
@@ -570,7 +586,7 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
         return { ok: false, result: { ok: false, reason: "recent-output", detail } };
       }
     }
-    return { ok: true, session };
+    return { ok: true, session, seen };
   }
   // The idle clock: the newest of these starts the idle period. With
   // structured evidence of a settled agent (outputRestartsIdleClock), the
@@ -603,7 +619,7 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
     return { ok: false, result: { ok: false, reason: clockRefusal, detail } };
   }
   if (clockRefusal) return { ok: false, result: { ok: false, reason: clockRefusal } };
-  return { ok: true, session };
+  return { ok: true, session, seen };
 }
 
 // One line per change of verdict; a sleep or a failed stop always logs. The
@@ -706,8 +722,16 @@ async function decide(
   deps: AgentHibernationDeps,
   { idleMs, tickMs, memoryLevel: level }: AgentHibernationPolicy,
 ): Promise<AgentHibernationResult | { result: AgentHibernationResult; context: string }> {
-  const first = judgeNow(request, deps, idleMs);
-  if (!first.ok) return first.result;
+  let judged = judgeNow(request, deps, idleMs);
+  // Keys say text may sit in the box: look at the box before refusing. The
+  // screen, not the keys, says whether it is empty (the same answer for
+  // Sleep now and the timer).
+  if (!judged.ok && !judged.result.ok && judged.result.reason === "unsent-input" && deps.prepareComposer) {
+    await withTimeout(deps.prepareComposer(request.paneId), COMPOSER_READ_TIMEOUT_MS, undefined);
+    judged = judgeNow(request, deps, idleMs);
+  }
+  if (!judged.ok) return judged.result;
+  const first = judged;
 
   const now = deps.now();
   for (const [paneId, held] of censusBackoff) {
@@ -804,9 +828,9 @@ async function decide(
   if (second.session.generationId !== first.session.generationId) {
     return { ok: false, reason: "respawned", detail: "respawned while judged" };
   }
-  const why = request.manual
-    ? "Sleep now"
-    : `idle ${Math.round(idleMs / 1000)}s${level === "ok" ? "" : `, memory ${level}`}`;
+  const why = `${request.manual ? "Sleep now" : `idle ${Math.round(idleMs / 1000)}s${level === "ok" ? "" : `, memory ${level}`}`}${
+    second.seen ? `, ${second.seen}` : ""
+  }`;
   const context = `${request.runtime} is sleeping (${request.placement}, ${why}, census ${processes.length} processes in ${deps.now() - now}ms)`;
   // Recorded before the stop: the pty leaves pty-manager's table as the
   // stop begins, so an app quit during the stop's grace period must already

@@ -19,6 +19,7 @@ import {
 } from "@shared/agent-patterns";
 import * as pty from "./pty-manager";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
+import { AgentComposerScreen, CLAUDE_PROMPT_FOOTER_RE, type ComposerReading } from "./agent-composer-screen";
 import { CodexRolloutTail, type CodexRolloutEvent } from "./codex-rollout-tail";
 import { latestSessionStart } from "./agent-session-registry";
 import { lastAgentTurnAt, noteAgentTurn } from "./agent-turn-ledger";
@@ -262,6 +263,10 @@ interface PaneWatcher {
   // before it is gone, not unsent. Read by agent hibernation only; every
   // other draft guard reads lastSubmitAt as it is.
   lastComposerClearAt: number;
+  // Claude Code's screen, kept only while keys say a draft may sit in its
+  // box and hibernation asked to see it (prepareTerminalAgentComposer).
+  // Codex reads its box from codexScreen.
+  composerScreen: AgentComposerScreen | null;
   /** The unsent draft began with "/": a slash command for the agent's program. */
   draftSlash: boolean;
   // A ScheduleWakeup or cron job the Claude session set up (hooks): the agent
@@ -469,6 +474,7 @@ export function syncTerminalNotifyPanes(input: {
       lastComposerEditAt: 0,
       lastSubmitAt: 0,
       lastComposerClearAt: 0,
+      composerScreen: null,
       draftSlash: false,
       scheduled: new ScheduledWork(),
       scheduledSession: null,
@@ -645,6 +651,7 @@ function removeWatcher(paneId: string): void {
   // A closed agent pane leaves the Agents view (and its Needs you count) now.
   if (w.runtime && !w.excluded) signalAgentBoardChanged();
   clearCodexScreen(w);
+  clearComposerScreen(w);
   cancelPendingDone(w, "watcher removed");
   rearm(paneSourceKey(paneId));
   try {
@@ -672,6 +679,7 @@ function resetAgentSession(w: PaneWatcher): void {
   w.hookCwd = null;
   cancelPendingDone(w, "agent session reset");
   clearCodexScreen(w);
+  clearComposerScreen(w);
   w.state = "idle";
   w.turn = null;
   w.signals = emptySignals();
@@ -1233,17 +1241,62 @@ function ctrlCEmptiesComposer(w: PaneWatcher, data: string | undefined): boolean
 // nothing (the dialog comes back on --resume), so it never holds for good.
 const SCREEN_DIALOG_HOLD_MS = 10 * 60_000;
 const STARTUP_DIALOG_WINDOW_MS = 2 * 60_000;
-// Claude Code's footer under its input box (agent-patterns.ts's UI anchors
-// without the launch banner): only drawn while the prompt is up.
-const CLAUDE_PROMPT_FOOTER_RE =
-  /\?\s*for\s*shortcuts|shift\s*\+?\s*tab\s*to\s*cycle|\b(?:manual|auto|plan)\s*mode\s*on\b|\baccept\s*edits\s*on\b|\bbypass\s*permissions\s*on\b/i;
-
 function screenDialogOpen(w: PaneWatcher, now = Date.now()): boolean {
   return (
     w.screenDialogAt > 0 &&
     w.screenDialogAt > Math.max(w.lastUserInputAt, w.lastTurnStartedAt) &&
     now - w.screenDialogAt < SCREEN_DIALOG_HOLD_MS
   );
+}
+
+// Keys that could leave text in the box came after the last submit and the
+// last clear. A belief from keys only: Backspace, Esc or a removed paste can
+// empty the box without it knowing.
+function draftBelieved(w: PaneWatcher): boolean {
+  return w.lastComposerEditAt > Math.max(w.lastSubmitAt, w.lastComposerClearAt);
+}
+
+// A key's echo reaches the screen this long after the key at most, and a
+// frame split over several chunks arrives within this quiet time: a read
+// sooner may see the box before the key or half drawn.
+const COMPOSER_ECHO_MS = 1_000;
+const COMPOSER_QUIET_MS = 500;
+// Claude's screen is seeded with what a reloaded view replays: the pty's tail.
+const COMPOSER_SEED_BYTES = 4 * 1024 * 1024;
+
+// The agent's input box as its screen shows it now, for hibernation's
+// unsent-text rule only; null when it cannot be read (another runtime, a
+// screen not kept or still parsing, a key or output a moment ago, a layout
+// not recognized).
+function composerOnScreen(w: PaneWatcher, now: number): ComposerReading | null {
+  if (w.runtime !== "claude" && w.runtime !== "codex") return null;
+  if (now - w.lastUserInputAt < COMPOSER_ECHO_MS || now - w.lastOutputAt < COMPOSER_QUIET_MS) return null;
+  const dimensions = pty.sessionDimensions(w.paneId);
+  if (!dimensions) return null;
+  if (w.runtime === "codex") return w.codexScreen?.composer(dimensions.cols, dimensions.rows) ?? null;
+  return w.composerScreen?.read("claude", dimensions.cols, dimensions.rows) ?? null;
+}
+
+/**
+ * Before hibernation judges a pane its keys say holds unsent text: have the
+ * pane's screen ready to read its box. Claude's is built here from the pty's
+ * tail and kept, fed every chunk, until the text is sent or cleared; Codex
+ * keeps one anyway. Resolves once the screen has parsed every byte so far.
+ */
+export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
+  const w = watchers.get(paneId);
+  if (!w || w.excluded || !draftBelieved(w)) return Promise.resolve();
+  if (w.runtime === "codex") return w.codexScreen?.settled() ?? Promise.resolve();
+  if (w.runtime !== "claude") return Promise.resolve();
+  if (!w.composerScreen) {
+    const dimensions = pty.sessionDimensions(paneId);
+    if (!dimensions) return Promise.resolve();
+    const screen = new AgentComposerScreen(dimensions.cols, dimensions.rows);
+    for (const chunk of pty.readTailChunks(paneId, COMPOSER_SEED_BYTES) ?? []) screen.write(chunk);
+    w.composerScreen = screen;
+    tanLog(`pane=${paneId} input box read from the screen from now on`);
+  }
+  return w.composerScreen.settled();
 }
 
 // User keystrokes / injected input reached this pane's pty. A submit starts a
@@ -1264,12 +1317,15 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // dialog, which holds the pane as waiting-on-user while it is up.
   const answersDialog = w.state === "blocked" || screenDialogOpen(w, now);
   // Text typed before this key and not yet sent or cleared, for the Catch-up feed.
-  const draftBefore = w.lastComposerEditAt > Math.max(w.lastSubmitAt, w.lastComposerClearAt);
+  const draftBefore = draftBelieved(w);
   const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
   if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
-  if (clears) w.lastComposerClearAt = now;
+  if (clears) {
+    w.lastComposerClearAt = now;
+    clearComposerScreen(w);
+  }
   if (data !== undefined && (data === "\x1b" || data.includes("\x03"))) {
     w.lastInterruptKeyAt = now;
   }
@@ -1280,6 +1336,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // slash command (/status goes to Codex, not to the agent): a message.
   const sentText = !answersDialog && (data === undefined || ((typed !== "" || draftBefore) && !w.draftSlash));
   w.lastSubmitAt = now;
+  clearComposerScreen(w);
   if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
@@ -1792,6 +1849,7 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
     lastComposerEditAt: w.lastComposerEditAt,
     lastSubmitAt: w.lastSubmitAt,
     lastComposerClearAt: w.lastComposerClearAt,
+    composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now()) : null,
     scheduledWork: w.scheduled.describe(Date.now()),
     screenDialog: screenDialogOpen(w),
     lastOutputAt: w.lastOutputAt,
@@ -2140,6 +2198,13 @@ function identifyRuntime(w: PaneWatcher, runtime: PublicAgentRuntime, why: strin
 
 function onChunk(w: PaneWatcher, chunk: Buffer): void {
   if (w.excluded) return;
+  // Raw bytes, before decoding: xterm keeps its own UTF-8 state. A replay
+  // is output the screen was seeded with already.
+  if (w.composerScreen && !w.replayingTail) {
+    const dimensions = pty.sessionDimensions(w.paneId);
+    if (dimensions) w.composerScreen.resize(dimensions.cols, dimensions.rows);
+    w.composerScreen.write(chunk);
+  }
   const decoded = w.decoder.decode(chunk, { stream: true });
   if (decoded.length === 0) return;
   w.lastOutputAt = Date.now();
@@ -2461,6 +2526,11 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   w.agentProcGone = false;
   w.lastAgentProcCheckAt = 0;
   w.ring = "";
+}
+
+function clearComposerScreen(w: PaneWatcher): void {
+  w.composerScreen?.dispose();
+  w.composerScreen = null;
 }
 
 function clearCodexScreen(w: PaneWatcher): void {
