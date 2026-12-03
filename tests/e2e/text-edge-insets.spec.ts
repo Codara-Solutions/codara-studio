@@ -339,8 +339,11 @@ test("text keeps its room from the edge of its surface", async () => {
       await expect(page.locator('[data-panel-section="explorer"]').getByText("theme.ts", { exact: true })).toBeVisible();
       await page.mouse.move(640, 4);
       await both(`${width.name} panels`, "body");
-      for (const view of ["Issues", "Pull request|PR", "Stashes"]) {
+      // Each view with what shows it has loaded.
+      const views = { Issues: "Chart legend overlaps", "Pull request|PR": "Share for review", Stashes: "" };
+      for (const [view, loaded] of Object.entries(views)) {
         await page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name: new RegExp(`^(${view})(,|$)`) }).click();
+        if (loaded) await expect(page.locator('[data-panel-section="graph"]').getByText(loaded).first()).toBeVisible({ timeout: 10_000 });
         await page.waitForTimeout(150);
         await both(`${width.name} source control ${view}`, '[data-panel-section="graph"]');
       }

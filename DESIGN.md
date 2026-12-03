@@ -1960,3 +1960,40 @@ workspace colours stay the default and the neutral palette is a choice.
 - No text loses contrast against what it had. The pictures spec in the same
   file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
   states and a contrast list per set to compare.
+
+## Room around text (2026-12)
+
+**Chosen:** text keeps a fixed minimum of room from the inner edge of the
+surface it sits on. 8px in rows, lanes, panels, menus, popovers and dialogs;
+4px across inside chips, badges and key caps (their text box must stay
+inside them top to bottom). Text that does not fit ends in an ellipsis; it
+is never cut by an edge.
+
+**Why:** the owner, on the Source Control lanes on 3 Dec 2026: "there is
+something I see that in a lot of the design we like get too close to the
+edge... I know I have seen this in other places". The lanes' "this checkout"
+sat 2px from its tint and "no PR", the pull request mark, the size and the
+file letters 4px from the surface. The numbers come from what the design
+already does: measured over the main surfaces in both themes at the side
+panels' smallest and default widths, rows keep 8px or more on the left
+everywhere (most 10 to 16px), and chips keep 3 to 4px at the least, most 6px
+or more. Only the lanes fell under them.
+
+**Rules:**
+
+- The edge is the surface's inside: inside its border and padding, and for a
+  tint or band drawn by a `::before` or `::after`, inside that. A control
+  that only shows its box on hover counts, since the box appears around the
+  text.
+- A count or badge on the right keeps its place; the room comes from the
+  row's own padding, the same on every row of a list so the right column
+  stays in line (the lanes use 10px: 8px inside this checkout's tint, which
+  sits 2px in).
+- In a flex row, whatever may run long gets `min-width: 0` and an ellipsis;
+  a badge that gives way does too, after the text beside it.
+- A single digit centred in a small round marker (the pull request steps) is
+  a mark, like an icon, and needs no room.
+- `tests/e2e/text-edge-insets.spec.ts` measures every visible text on the
+  main surfaces, menus, palettes and Settings pages and fails on text closer
+  than this or cut. Its allow-list names each exception with its reason;
+  `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
