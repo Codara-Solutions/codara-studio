@@ -170,7 +170,9 @@ for (const theme of ["codara-classic", "codara-daylight"]) {
           await mkdir(SHOTS, { recursive: true });
           await page.mouse.move(700, 6);
           await page.waitForTimeout(300);
-          await page.screenshot({ path: join(SHOTS, `catch-up-${width}-${theme}.png`), clip: side });
+          // Measured again now: the section settles its height after the first paint.
+          const clip = (await page.locator('[data-panel-section="catchUp"]').boundingBox())!;
+          await page.screenshot({ path: join(SHOTS, `catch-up-${width}-${theme}.png`), clip });
         }
       } finally {
         await app.close();
