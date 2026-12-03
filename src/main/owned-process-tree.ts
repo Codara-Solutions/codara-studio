@@ -34,7 +34,13 @@ const PS_LINE_RE_WITH_ARGS =
 // the start stamp.
 const PS_LINE_RE_BARE = /^\s*(\d+)\s+(\d+)\s+(.+?)\s*$/;
 
-type ListedProcess = Omit<OwnedProcessIdentity, "depth">;
+type ListedProcess = Omit<OwnedProcessIdentity, "depth"> & {
+  // The process's session and process group ids. Only the /proc listing
+  // (Linux) carries them; `ps` rows leave them out, and a reader then treats
+  // them as unknown.
+  sessionId?: number;
+  processGroupId?: number;
+};
 
 /**
  * The environment for a `ps` whose `lstart` is parsed. procps 4 and BSD ps
@@ -220,17 +226,28 @@ export function lstartStamp(epochSeconds: number): string {
   return `${DAYS[at.getDay()]} ${MONTHS[at.getMonth()]} ${String(at.getDate()).padStart(2, " ")} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())} ${at.getFullYear()}`;
 }
 
-/** Parent pid, start time in clock ticks and name from /proc/<pid>/stat. */
-export function parseProcStat(text: string): { parentPid: number; startTicks: number; name: string } | null {
+/** Parent pid, process group and session ids, start time in clock ticks and name from /proc/<pid>/stat. */
+export function parseProcStat(
+  text: string,
+): { parentPid: number; processGroupId?: number; sessionId?: number; startTicks: number; name: string } | null {
   // The name sits in parentheses and may itself hold spaces and parentheses.
   const open = text.indexOf("(");
   const close = text.lastIndexOf(")");
   if (open < 0 || close < open) return null;
   const fields = text.slice(close + 2).split(" ");
   const parentPid = Number(fields[1]);
+  const processGroupId = Number(fields[2]);
+  const sessionId = Number(fields[3]);
   const startTicks = Number(fields[19]);
   if (!Number.isSafeInteger(parentPid) || parentPid < 0 || !Number.isFinite(startTicks)) return null;
-  return { parentPid, startTicks, name: text.slice(open + 1, close) };
+  return {
+    parentPid,
+    // 0: a group or session outside this pid namespace, not one id.
+    ...(Number.isSafeInteger(processGroupId) && processGroupId > 0 ? { processGroupId } : {}),
+    ...(Number.isSafeInteger(sessionId) && sessionId > 0 ? { sessionId } : {}),
+    startTicks,
+    name: text.slice(open + 1, close),
+  };
 }
 
 /** One process from /proc: null when it exited while being read, UNKNOWN when it could not be read. */
@@ -254,7 +271,14 @@ async function readLinuxProcess(pid: number, boot: number | null): Promise<Liste
   // `ps` shows a process without a command line (a kernel thread, a
   // zombie) by its bracketed name.
   const command = words.length > 0 ? words.join(" ") : `[${parsed.name}]`;
-  return { pid, parentPid: parsed.parentPid, startedAt, command };
+  return {
+    pid,
+    parentPid: parsed.parentPid,
+    startedAt,
+    command,
+    ...(parsed.sessionId !== undefined ? { sessionId: parsed.sessionId } : {}),
+    ...(parsed.processGroupId !== undefined ? { processGroupId: parsed.processGroupId } : {}),
+  };
 }
 
 
@@ -460,7 +484,7 @@ function buildTree(
 
   const members = listed
     .filter((entry) => depths.has(entry.pid))
-    .map((entry) => ({ ...entry, depth: depths.get(entry.pid)! }))
+    .map(({ pid, parentPid, startedAt, command }) => ({ pid, parentPid, startedAt, command, depth: depths.get(pid)! }))
     .sort((left, right) => right.depth - left.depth || right.pid - left.pid);
   return { rootPid, members };
 }

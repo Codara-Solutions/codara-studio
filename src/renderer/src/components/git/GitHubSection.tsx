@@ -1488,6 +1488,7 @@ function JourneyTimeline({
             <div style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 15, flex: "0 0 15px" }}>
               <span
                 aria-hidden
+                className="pr-step-mark"
                 style={{
                   width: 14,
                   height: 14,

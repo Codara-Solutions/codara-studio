@@ -80,6 +80,7 @@ jobs:
           tests/e2e/pptx-file-preview.spec.ts
           tests/e2e/markdown-mermaid-math.spec.ts
           tests/e2e/notification-links.spec.ts
+          tests/e2e/text-edge-insets.spec.ts
       # Agent hibernation's quick cases (tagged @ci, about a minute): an idle
       # Claude sleeps although its status line repaints, a working one and
       # one with unsent text do not, the sleep frees its whole tree, and the

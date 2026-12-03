@@ -100,6 +100,10 @@ export default function CommitComposer({
   // One quiet line at rest; while it is written in it grows with its
   // content, between two and roughly six lines.
   const writing = focused || held || message.length > 0;
+  const hint =
+    branch && !detached
+      ? `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""} on "${branch}")`
+      : `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""})`;
   // A menu item that closes the menu takes focus with it, without a blur
   // the box would see; let go of the height once focus is no longer inside.
   useEffect(() => {
@@ -222,12 +226,9 @@ export default function CommitComposer({
             setHeld(true);
           }
         }}
-        placeholder={
-          branch && !detached
-            ? `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""} on "${branch}")`
-            : `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""})`
-        }
+        placeholder={hint}
         aria-label="Commit message"
+        className={writing ? "scm-commit-message" : "scm-commit-message is-resting"}
         spellCheck={false}
         style={{
           appearance: "none",
@@ -252,6 +253,11 @@ export default function CommitComposer({
             "border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
         }}
       />
+        {!writing && (
+          <span aria-hidden="true" className="scm-commit-hint">
+            {hint}
+          </span>
+        )}
 
         <span style={{ position: "absolute", top: 3, right: 3 }}>
           <IconButton

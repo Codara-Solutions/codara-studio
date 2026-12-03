@@ -571,6 +571,55 @@ async function main() {
     t.state.processes = [...t.state.processes, { pid: 103, parentPid: 100, startMs: NOW - 300 * MIN, command: "node vite" }];
   });
   check("a dev server in the pane keeps it awake", r.result.reason === "other-processes" && r.calls.stop.length === 0, r.result);
+  {
+    // A Claude typed into a plain zsh pane whose prompt theme (powerlevel10k)
+    // forked its git status workers: copies of the pane's shell, disowned to
+    // init, in its session and on its terminal, one running gitstatusd.
+    const shellAt = NOW - 200 * MIN;
+    const promptPane = (t, extra = []) => {
+      // gitstatus's subshell (109) forked the workers and exited: they keep its group.
+      const inSession = (pid, parentPid, startMs, command, processGroupId) => ({ pid, parentPid, startMs, command, sessionId: 100, processGroupId });
+      t.state.processes = [
+        inSession(100, 1, shellAt, "/usr/bin/zsh -l", 100),
+        inSession(101, 100, shellAt + 5 * MIN, "node /usr/local/bin/claude", 101),
+        inSession(102, 101, shellAt + 5 * MIN + 2_000, "node /srv/mcp/index.js", 101),
+        inSession(110, 1, shellAt, "/usr/bin/zsh -l", 109),
+        inSession(111, 1, shellAt + 1_000, "/usr/bin/zsh -l", 109),
+        inSession(112, 111, shellAt + 1_000, "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -t 16", 109),
+        ...extra,
+      ];
+      t.state.terminalPids = [100, 101, 102, 110, 111, 112, ...extra.map((entry) => entry.pid)];
+    };
+    for (const [how, req] of [
+      ["the timer", request()],
+      ["Sleep now", request({ placement: "visible", manual: true })],
+    ]) {
+      const said = [];
+      r = await run((t) => {
+        promptPane(t);
+        t.deps.log = (line) => said.push(line);
+      }, req);
+      check(`${how}: the prompt theme's own workers on the terminal let the pane sleep`, r.result.ok === true && r.calls.stop.length === 1, r.result);
+      check(
+        `${how}: the log names what it let through, by program only`,
+        said.some((line) => line.endsWith(", prompt helpers 110 zsh, 111 zsh, 112 gitstatusd-linux-x86_64)")) && !said.some((line) => line.includes("-G v1")),
+        said,
+      );
+      said.length = 0;
+      r = await run((t) => {
+        promptPane(t, [{ pid: 120, parentPid: 1, startMs: shellAt + 30 * MIN, command: "sleep 3600", sessionId: 100, processGroupId: 120 }]);
+        t.deps.log = (line) => said.push(line);
+      }, req);
+      check(
+        `${how}: a disowned job beside them still keeps the pane awake`,
+        r.result.reason === "other-processes" && /^terminal holder 120 sleep \+1800s: not the pane's shell$/.test(r.result.detail ?? "") && r.calls.stop.length === 0,
+        r.result,
+      );
+      if (req.manual) {
+        check("Sleep now logs why it refused, by program only", said.some((line) => line.includes("Sleep now refused: other-processes (terminal holder 120 sleep")) && !said.some((line) => line.includes("3600")), said);
+      }
+    }
+  }
   r = await run((t) => {
     t.state.duringList = (s) => { s.session = { ...s.session, generationId: "gen-2" }; };
   });
