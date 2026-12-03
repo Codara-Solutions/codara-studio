@@ -879,7 +879,9 @@ async function decide(
       freedBytes: entry.freedBytes,
       ...(request.runtime === "antigravity" && request.conversationId ? { conversationId: request.conversationId } : {}),
     },
-    context: `${context.replace(/\)$/, "")}, freed ${formatMb(entry.freedBytes)}, card ${entry.summary?.source ?? "none"})`,
+    context: `${context.replace(/\)$/, "")}, freed ${formatMb(entry.freedBytes)}, card ${entry.summary?.source ?? "none"}${
+      census.note ? `, ${census.note}` : ""
+    })`,
   };
 }
 
