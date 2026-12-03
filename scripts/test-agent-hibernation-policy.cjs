@@ -188,6 +188,23 @@ async function main() {
     "text typed after that Ctrl+C is unsent again",
     judge(idleEvidence({ lastComposerEditAt: 7_000, lastSubmitAt: 1_000, lastComposerClearAt: 6_000 }), "claude") === "unsent-input",
   );
+  {
+    const draft = { lastUserInputAt: 5_000, lastComposerEditAt: 5_000, lastSubmitAt: 1_000 };
+    check("the screen showing the box empty overrules the keys", judge(idleEvidence({ ...draft, composerOnScreen: "empty" }), "claude") === null);
+    check("the screen showing text confirms them", judge(idleEvidence({ ...draft, composerOnScreen: "text" }), "claude") === "unsent-input");
+    check("a box not read leaves the keys' answer", judge(idleEvidence({ ...draft, composerOnScreen: null }), "claude") === "unsent-input");
+    check(
+      "an empty box never hides a busy agent",
+      judge(idleEvidence({ ...draft, composerOnScreen: "empty", turnActive: true }), "claude") === "agent-busy",
+    );
+    check(
+      "the log names what was seen, only when the keys believed a draft",
+      shared.composerSeen(idleEvidence({ ...draft, composerOnScreen: "empty" })) === "input box empty on screen" &&
+        shared.composerSeen(idleEvidence({ ...draft, composerOnScreen: "text" })) === "text in the input box on screen" &&
+        shared.composerSeen(idleEvidence(draft)) === "input box not read" &&
+        shared.composerSeen(idleEvidence({ composerOnScreen: "empty" })) === null,
+    );
+  }
 
   // ── Idle clock ──
   const clock = shared.judgeIdleClock;
