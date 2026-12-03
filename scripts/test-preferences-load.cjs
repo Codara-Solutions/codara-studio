@@ -10,6 +10,10 @@
 // blocking the process for good; each runs in a child with a deadline, so a
 // regression fails instead of hanging the suite (Linux and macOS only).
 //
+// A file from before numbered pins that unbound workspace.selectByIndex
+// (then Alt+1..9) loads with agents.openPinned unbound too, once: a file
+// saved since then is read as it is.
+//
 //   node scripts/test-preferences-load.cjs
 //
 // Exits non-zero on any failed assertion.
@@ -93,6 +97,40 @@ const sharedAlias = {
         check(`${kind}: with the defaults`, run.stdout === JSON.stringify({ fromDisk: false, cached: false }), run.stdout);
       }
     }
+
+    // Numbered pins took the digit keys workspace.selectByIndex had. A file
+    // from before them that unbound it starts agents.openPinned unbound;
+    // unbinding the workspace keys afterwards leaves the pins alone.
+    const restart = () => {
+      delete require.cache[fs.realpathSync(outfile)];
+      return require(fs.realpathSync(outfile));
+    };
+    const file = path.join(home, "spark-preferences.json");
+    const keysAfterLoad = async (stored) => {
+      if (stored === undefined) fs.rmSync(file, { force: true });
+      else fs.writeFileSync(file, JSON.stringify(stored));
+      return (await restart().loadPreferences()).keybindings;
+    };
+    const unbound = await keysAfterLoad({ keybindings: { "workspace.selectByIndex": null } });
+    check("an old file that unbound the workspace keys starts the pinned keys unbound", unbound["agents.openPinned"] === null, JSON.stringify(unbound));
+    const rebound = await keysAfterLoad({ keybindings: { "workspace.selectByIndex": "ctrl+alt+1" } });
+    check("an old file that moved the workspace keys keeps the pinned keys' default", !("agents.openPinned" in rebound), JSON.stringify(rebound));
+    const chosen = await keysAfterLoad({ keybindings: { "workspace.selectByIndex": null, "agents.openPinned": "ctrl+alt+1" } });
+    check("a binding chosen for the pinned keys is kept", chosen["agents.openPinned"] === "ctrl+alt+1", JSON.stringify(chosen));
+    await keysAfterLoad({ keybindings: { "workspace.selectByIndex": null } });
+    const saver = restart();
+    await saver.setPreference("vimMode", true);
+    await saver.flushPreferences();
+    const saved = JSON.parse(fs.readFileSync(file, "utf8"));
+    check("the next save writes it, marked as read", saved.keybindings["agents.openPinned"] === null && saved.keybindingsPinsMigrated === true, JSON.stringify(saved.keybindings));
+    const later = await keysAfterLoad({ keybindingsPinsMigrated: true, keybindings: { "workspace.selectByIndex": null } });
+    check("a file from after the change that unbinds the workspace keys keeps the pinned keys", !("agents.openPinned" in later), JSON.stringify(later));
+    await keysAfterLoad(undefined);
+    const fresh = restart();
+    await fresh.setPreference("keybindings", { "workspace.selectByIndex": null });
+    await fresh.flushPreferences();
+    const afterUnbind = (await restart().loadPreferences()).keybindings;
+    check("unbinding the workspace keys on a new install leaves the pinned keys bound, after a restart too", !("agents.openPinned" in afterUnbind), JSON.stringify(afterUnbind));
   } finally {
     if (savedHome === undefined) delete process.env.CODARA_HOME_DIR;
     else process.env.CODARA_HOME_DIR = savedHome;

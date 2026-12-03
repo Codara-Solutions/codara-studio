@@ -7,9 +7,7 @@ import { CodaraMark, RuntimeMark } from "../BrandMarks";
 import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { WorkspaceIconGlyph } from "../workspace-icons";
 import { agentBrandColor } from "../../lib/agent-brand";
-import { useTip } from "../tooltip/Tooltip";
-import { useBindingTable } from "../../shortcuts/BindingTableContext";
-import { digitRangeHint } from "../../shortcuts/bindings";
+import PinKey, { usePinChord } from "./PinKey";
 import { usePullRequestDiff } from "./agentInboxActions";
 import {
   CheckIcon,
@@ -102,35 +100,13 @@ function WorkspaceTile({ row }: { row: Row }) {
   );
 }
 
-/** "Alt+3 opens it", with the user's binding and the platform's keys; null when unbound. */
-function usePinChord(pin: number | null): string | null {
-  const table = useBindingTable();
-  if (pin === null) return null;
-  const hint = digitRangeHint(table, "agents.openPinned", pin);
-  return hint ? `${hint} opens it` : null;
-}
-
-// A pinned row's number, as a quiet key cap where the workspace tile sits
-// (DESIGN.md, "Pinned sessions have numbers"): no fill of its own, the
-// workspace's colour only on its bottom edge.
-function PinKeycap({ row, chord }: { row: Row; chord: string | null }) {
-  const color = row.card.workspaceOwnColor;
-  const tip = useTip(chord ?? `Pinned as ${row.pin}`);
-  return (
-    <span
-      className={color ? "agent-inbox-row__key is-tinted" : "agent-inbox-row__key"}
-      style={color ? ({ "--tile-accent": color } as CSSProperties) : undefined}
-      data-agent-pin={row.pin ?? undefined}
-      aria-hidden
-      {...tip}
-    >
-      {row.pin}
-    </span>
-  );
-}
-
 function RowMark({ row, chord }: { row: Row; chord: string | null }) {
-  return row.pin !== null ? <PinKeycap row={row} chord={chord} /> : <WorkspaceTile row={row} />;
+  // A pinned row's number takes the workspace tile's place.
+  return row.pin !== null ? (
+    <PinKey pin={row.pin} color={row.card.workspaceOwnColor} chord={chord} />
+  ) : (
+    <WorkspaceTile row={row} />
+  );
 }
 
 function AgentMark({ row }: { row: Row }) {

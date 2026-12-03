@@ -23,7 +23,10 @@
 //   9. A session waiting in the saved layout of a workspace not opened since
 //      Studio started still holds its number: the grid shows it, choosing
 //      its number swaps instead of dropping its pin, and Alt+N opens its
-//      workspace on its pane (agentPins.ts in the renderer).
+//      workspace on its pane (agentPins.ts in the renderer). A Cora chat or
+//      a worktree's background agent off the board holds its number too.
+//  10. The store saves old pins as numbers as soon as it loads them, so
+//      they are converted once (agentInboxStore.ts).
 //
 //   node scripts/test-agent-inbox.cjs
 
@@ -652,6 +655,20 @@ async function testPinsInSavedLayouts(I) {
   P.pinHolders(I.pinAgentAs(empty, "pane:p-a", 5), rows, sources);
   check("storage is not read when every pin is on the board", reads === 0, reads);
 
+  // A Cora chat and a worktree's background agent hold their numbers even
+  // when they are not a row on the board.
+  const standingSources = { ...sources, runs: [{ id: "r-1", workspaceId: "ws-b", title: "Release notes", status: "done" }] };
+  const chatPrefs = I.pinAgentAs(I.pinAgentAs(prefs, "run:r-1", 7), "worktree:ws-a", 9);
+  const chatHolders = P.pinHolders(chatPrefs, rows, standingSources);
+  check("the grid shows a Cora chat off the board as its number's holder", chatHolders.get(7)?.title === "Release notes" && chatHolders.get(7)?.color === "var(--warn)", [...chatHolders]);
+  check("and a worktree's background agent, by its worktree's name", chatHolders.get(9)?.title === "Alpha", [...chatHolders]);
+  const chatStanding = P.standingPinKeys(chatPrefs, rows, standingSources);
+  check("both count as standing", chatStanding.has("run:r-1") && chatStanding.has("worktree:ws-a"));
+  const chatSwap = I.pinAgentAs(chatPrefs, "pane:p-a", 7, { onBoard: (key) => chatStanding.has(key) });
+  check("choosing the chat's number swaps: the chat takes the chooser's old number", chatSwap.pins["pane:p-a"] === 7 && chatSwap.pins["run:r-1"] === 5, chatSwap.pins);
+  const noChatHolders = P.pinHolders(chatPrefs, rows, sources);
+  check("a chat that no longer exists leaves its number free", !noChatHolders.has(7), [...noChatHolders]);
+
   // Alt+N.
   const went = [];
   P.publishAgentBoardSources({ ...sources, navigate: (target) => went.push(target) });
@@ -669,6 +686,54 @@ async function testPinsInSavedLayouts(I) {
   check("Alt+N on a workspace that is gone opens nothing", !P.openPinnedAgent(8) && went.length === 1);
   check("and says its workspace is gone, not a session", toasts[0]?.body === "Its workspace is gone.", toasts);
   P.publishAgentBoardSources(null);
+}
+
+// The store converts old timestamp pins when it loads; it saves the numbers
+// at once, so the next load reads them as they are.
+async function testOldPinsSavedOnce() {
+  console.log("old pins are saved as numbers when the store loads");
+  const outfile = path.join(OUT_DIR, "agent-inbox-store.cjs");
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, "src", "renderer", "src", "components", "agent-board", "agentInboxStore.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+    logLevel: "silent",
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    nodePaths: [path.join(ROOT, "node_modules")],
+  });
+  const savedWindow = globalThis.window;
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+    },
+    addEventListener() {},
+    dispatchEvent() {},
+    setTimeout: () => 0,
+    clearTimeout() {},
+  };
+  const KEY = "codara.rail.agents.inbox";
+  const now = Date.now();
+  const MIN = 60_000;
+  store.set(KEY, JSON.stringify({ pinned: { "pane:late": now - MIN, "pane:early": now - 5 * MIN } }));
+  try {
+    const S = require(outfile);
+    const loaded = S.getAgentInboxPrefs().pins;
+    check("the store loads old pins as numbers", loaded["pane:early"] === 1 && loaded["pane:late"] === 2, loaded);
+    const stored = JSON.parse(store.get(KEY));
+    check("and saves them at once, without the old map", JSON.stringify(stored.pins) === JSON.stringify(loaded) && !("pinned" in stored), stored);
+    delete require.cache[outfile];
+    store.set(KEY, JSON.stringify({ pins: { "pane:x": 4 }, names: {} }));
+    const before = store.get(KEY);
+    require(outfile);
+    check("prefs already in numbers are not written on load", store.get(KEY) === before);
+  } finally {
+    delete require.cache[outfile];
+    globalThis.window = savedWindow;
+  }
 }
 
 function testPlainWords() {
@@ -691,6 +756,7 @@ async function main() {
   testSubagents(I);
   testPinNumbers(I);
   await testPinsInSavedLayouts(I);
+  await testOldPinsSavedOnce();
   testPlainWords();
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(OUT_DIR, { recursive: true, force: true });
