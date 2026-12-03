@@ -701,10 +701,38 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
 - Colour only for state: the dot always, the state word only for needs you
   (danger, semibold) and working (info). Everything else is muted ink. No new
   tokens: `--rule` for the tree line, the existing agent state tones.
+- A worktree stays attached to its project (asked for on 2026-12-03: "if we
+  close that little triangle the worktrees should hide as well, and we
+  shouldn't let a random workspace be put in between them"). Three rules:
+  - Fold: closing the project's chevron hides everything under it, its own
+    agent lines and all its worktrees with their agent lines and merged
+    fold. Opening it brings them back as they were; the merged fold keeps
+    its own state. Folded, the project row still says what works and waits
+    under it (its roll-up line, the working ring, `aria-busy`).
+  - Nothing in between: a project's worktrees sit right under it, and no
+    other workspace goes between the project and its worktrees or between
+    two of them. A drop aimed anywhere below the middle of the project's
+    own row lands after its last worktree, and the drop slot shows there. A
+    project moves with its worktrees, into and out of folders too; a
+    worktree row cannot be dragged on its own. An order saved by an older
+    build with a workspace in between is put right on load (only the order
+    changes; it is written with the next save).
+  - Connected: worktree rows are children of the project, on its tree line,
+    lighter and without a tile, never drawn like a project.
+- The project is the workspace whose folder is the worktree's repository or,
+  when none is, the nearest workspace whose folder holds it (a workspace
+  that is a folder of repositories: an agent there records the repository
+  below it as the source). Until 2026-12-03 only the first counted, so such
+  worktrees were top-level rows with their own tile.
 - A worktree whose project is not in the rail stays a top-level row, indented
-  as before.
+  as before. So does a workspace opened by hand on a worktree's folder:
+  nothing in the saved state says it is one.
 - Two projects on one folder: the worktree hangs under the one higher in the
   rail as the user sees it.
+- Shortcuts that go by rail position (workspace N, Ctrl+Shift+Tab across
+  workspaces) count as before: each top-level entry in the saved top-level
+  order, a worktree at its own entry right after its project, a folder's
+  members in list order; a project's fold does not change them.
 - Clean up on the fold removes one merged worktree at once; for more, it
   first shows the explorer's confirm with their names.
 - Clean up never ends silently (2026-10-25: Etienne pressed it on a worktree
@@ -2012,3 +2040,44 @@ workspace colours stay the default and the neutral palette is a choice.
 - No text loses contrast against what it had. The pictures spec in the same
   file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
   states and a contrast list per set to compare.
+
+## Room around text (2026-12)
+
+**Chosen:** text keeps a fixed minimum of room from the inner edge of the
+surface it sits on. 8px in rows, lanes, panels, menus, popovers and dialogs;
+4px across inside chips, badges and key caps (their text box must stay
+inside them top to bottom). Text that does not fit ends in an ellipsis; it
+is never cut by an edge.
+
+**Why:** the owner, on the Source Control lanes on 3 Dec 2026: "there is
+something I see that in a lot of the design we like get too close to the
+edge... I know I have seen this in other places". The lanes' "this checkout"
+sat 2px from its tint and "no PR", the pull request mark, the size and the
+file letters 4px from the surface. The numbers come from what the design
+already does: measured over the main surfaces in both themes at the side
+panels' smallest and default widths, rows keep 8px or more on the left
+everywhere (most 10 to 16px), and chips keep 3 to 4px at the least, most 6px
+or more. Only the lanes fell under them.
+
+**Rules:**
+
+- The edge is the surface's inside: inside its border and padding, and for a
+  tint or band drawn by a `::before` or `::after`, inside that. A control
+  that only shows its box on hover counts, since the box appears around the
+  text.
+- A count or badge on the right keeps its place; the room comes from the
+  row's own padding, the same on every row of a list so the right column
+  stays in line (the lanes use 10px: 8px inside this checkout's tint, which
+  sits 2px in).
+- In a flex row, whatever may run long gets `min-width: 0` and an ellipsis;
+  a badge that gives way does too, after the text beside it.
+- A single digit centred in a small round marker (the pull request steps) is
+  a mark, like an icon, and needs no room.
+- `tests/e2e/text-edge-insets.spec.ts` measures every visible text on the
+  main surfaces, menus, palettes and Settings pages and fails on text closer
+  than this or cut. It runs in CI (Linux, the E2E smoke step of
+  `.github/workflows/ci-linux.yml`), so a pull request that brings text too
+  close fails there. The three allowed cases (the Agents list and the
+  Workspace rail while other branches rework them, and the step digits) are
+  the `ALLOWED` list at the top of the spec, each with its reason.
+  `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
