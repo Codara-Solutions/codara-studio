@@ -797,7 +797,10 @@ function RefBadge({ refName }: { refName: string }): React.ReactElement {
     <span
       title={refName}
       style={{
-        flex: "0 0 auto",
+        // The subject gives way first; once it is gone the badge ends in an
+        // ellipsis instead of running past the panel's edge.
+        flex: "0 0.01 auto",
+        minWidth: 0,
         maxWidth: 110,
         overflow: "hidden",
         textOverflow: "ellipsis",

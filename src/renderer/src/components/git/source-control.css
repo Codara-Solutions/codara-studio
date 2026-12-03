@@ -149,6 +149,30 @@
   box-shadow: inset 0 0 0 2px currentColor;
 }
 
+/* At rest the message box is one line, and Chromium gives a textarea's
+   placeholder no ellipsis: a long one ran on under the sparkle button. So at
+   rest a copy laid over the box shows it, in the grey Chromium uses for
+   placeholders, ending in an ellipsis before the button (border 1px plus
+   padding 9px on the left, 30px on the right). */
+.scm-commit-message.is-resting::placeholder {
+  color: transparent;
+}
+
+.scm-commit-hint {
+  position: absolute;
+  top: 1px;
+  left: 10px;
+  right: 31px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #757575;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 28px;
+  pointer-events: none;
+}
+
 /* The second click that deletes a folded folder's new files. */
 .scm-confirm {
   appearance: none;
