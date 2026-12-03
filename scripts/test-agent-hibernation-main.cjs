@@ -257,6 +257,47 @@ async function main() {
   check("text typed after the last submit keeps it awake", r.result.reason === "unsent-input");
   r = await run((t) => { t.state.evidence.lastUserInputAt = NOW - 80 * MIN; });
   check("a key after the last submit that leaves no text does not", r.result.ok === true, r.result);
+  {
+    const draft = (t) => {
+      t.state.evidence.lastUserInputAt = NOW - 80 * MIN;
+      t.state.evidence.lastComposerEditAt = NOW - 80 * MIN;
+    };
+    let prepared = 0;
+    r = await run((t) => {
+      draft(t);
+      t.deps.prepareComposer = async () => {
+        prepared += 1;
+        t.state.evidence.composerOnScreen = "empty";
+      };
+    });
+    check("the box is read before refusing, and an empty one lets it sleep", r.result.ok === true && prepared === 1, r.result);
+    prepared = 0;
+    r = await run((t) => {
+      draft(t);
+      t.state.evidence.lastUserInputAt = NOW - 5 * MIN;
+      t.state.evidence.lastComposerEditAt = NOW - 5 * MIN;
+      t.deps.prepareComposer = async () => {
+        prepared += 1;
+      };
+    });
+    check(
+      "a pane not idle long enough is refused on the clock, without reading its box",
+      r.result.reason === "not-idle-long-enough" && prepared === 0,
+      { result: r.result, prepared },
+    );
+    r = await run((t) => {
+      draft(t);
+      t.state.evidence.composerOnScreen = "empty";
+      t.state.duringList = (s) => {
+        s.evidence = { ...s.evidence, composerOnScreen: "text" };
+      };
+    });
+    check(
+      "text showing in the box while the processes are listed keeps it awake",
+      r.result.reason === "unsent-input" && r.calls.stop.length === 0,
+      r.result,
+    );
+  }
   r = await run((t) => { t.state.session.lastOutputAt = NOW - 5 * MIN; });
   check("recent output keeps it awake", r.result.reason === "not-idle-long-enough");
   r = await run((t) => { t.state.session.lastInputAt = NOW - 5 * MIN; });
@@ -1304,6 +1345,9 @@ async function main() {
     const ROWS = 14;
     const RULE = "─".repeat(COLS);
     const CARET = "\x1b[7m \x1b[27m";
+    // Claude Code's footer while its box holds text; "? for shortcuts" only
+    // shows under an empty box.
+    const TEXT = "  esc×2 to clear";
     const claudeFrame = (box, footer = "  ? for shortcuts") =>
       "\x1b[?1049h\x1b[H\x1b[2J" +
       ["⏺ Renamed the importer and updated its tests.", "", RULE, ...box, RULE, footer].join("\r\n");
@@ -1374,7 +1418,7 @@ async function main() {
     // Typed, then erased with Backspace: the keys still say a draft.
     out("c1", claudeFrame([`❯ ${CARET}`]));
     keys("c1", ..."fix the flaky test");
-    out("c1", claudeFrame([`❯ fix the flaky test${CARET}`]));
+    out("c1", claudeFrame([`❯ fix the flaky test${CARET}`], TEXT));
     keys("c1", ...Array(18).fill("\x7f"));
     out("c1", claudeFrame([`❯ ${CARET}`]));
     let ev = notify.terminalAgentHibernationEvidence("c1");
@@ -1406,7 +1450,7 @@ async function main() {
 
     // Within a moment of a key the screen may not show it yet: not read.
     keys("c1", "x");
-    out("c1", claudeFrame([`❯ x${CARET}`]));
+    out("c1", claudeFrame([`❯ x${CARET}`], TEXT));
     await notify.prepareTerminalAgentComposer("c1");
     ev = notify.terminalAgentHibernationEvidence("c1");
     check("a key a moment ago: the box is not read yet", ev.composerOnScreen === null, ev);
@@ -1423,7 +1467,7 @@ async function main() {
     // Up recalls an earlier prompt into the box: real text, kept awake.
     out("c2", claudeFrame([`❯ ${CARET}`]));
     keys("c2", "\x1b[A");
-    out("c2", claudeFrame([`❯ rerun the migration${CARET}`]));
+    out("c2", claudeFrame([`❯ rerun the migration${CARET}`], TEXT));
     s = await seen("c2");
     check("Up with the recalled prompt still in the box stays awake", s.ev.composerOnScreen === "text" && s.verdict === "unsent-input", s.ev);
     d = await decideWith("c2");
@@ -1442,6 +1486,18 @@ async function main() {
     out("c2", claudeFrame([`❯ ${CARET}`]));
     s = await seen("c2");
     check("Down back to an empty box: it can sleep", s.ev.composerOnScreen === "empty" && s.verdict === null, s.ev);
+    // Moved out of watch and back: what it printed meanwhile went unseen,
+    // so the screen kept from before is dropped.
+    const syncBox = (excludedId) =>
+      notify.syncTerminalNotifyPanes({
+        workspaceId: "ws-box",
+        workspaceName: "B",
+        panes: panes.map(([paneId, runtimeHint]) => ({ paneId, tabId: "tb", tabTitle: "T", excluded: paneId === excludedId, runtimeHint })),
+      });
+    syncBox("c2");
+    syncBox(null);
+    ev = await later(() => notify.terminalAgentHibernationEvidence("c2"));
+    check("a pane excluded and included again has no screen from before", ev.composerOnScreen === null, ev);
 
     // Real drafts, one line and several, and what an empty box may show.
     keys("c3", ..."split the parser");
@@ -1450,10 +1506,10 @@ async function main() {
       return seen("c3");
     };
     const cases = [
-      ["one line of typed text stays awake", [`❯ split the parser${CARET}`], undefined, "text", "unsent-input"],
-      ["several lines stay awake", ["❯ split the parser", `  into three files${CARET}`], undefined, "text", "unsent-input"],
-      ["a first line left empty above typed lines stays awake", ["❯ ", `  into three files${CARET}`], undefined, "text", "unsent-input"],
-      ["a pasted-text marker stays awake", [`❯ [Pasted text #1 +40 lines]${CARET}`], undefined, "text", "unsent-input"],
+      ["one line of typed text stays awake", [`❯ split the parser${CARET}`], TEXT, "text", "unsent-input"],
+      ["several lines stay awake", ["❯ split the parser", `  into three files${CARET}`], TEXT, "text", "unsent-input"],
+      ["a first line left empty above typed lines stays awake", ["❯ ", `  into three files${CARET}`], TEXT, "text", "unsent-input"],
+      ["a pasted-text marker stays awake", [`❯ [Pasted text #1 +40 lines]${CARET}`], TEXT, "text", "unsent-input"],
       [
         "an empty box showing the dim placeholder (caret on its first letter) counts as empty: typed text is never dim",
         [`❯ \x1b[7mT\x1b[27m\x1b[2mry "write a test for the importer"\x1b[22m`],
@@ -1469,7 +1525,7 @@ async function main() {
         "text",
         "unsent-input",
       ],
-      ["typed text after a dim completion stays awake", ["❯ /comp\x1b[2mact\x1b[22m"], undefined, "text", "unsent-input"],
+      ["typed text after a dim completion stays awake", ["❯ /comp\x1b[2mact\x1b[22m"], TEXT, "text", "unsent-input"],
       ["an empty box of several rows (a draft that may have scrolled) is not read: stays awake", ["❯ ", "  "], undefined, null, "unsent-input"],
       ["a box with no footer under it is not read: stays awake", [`❯ ${CARET}`], "  Opus 4.8 · ctx 41%", null, "unsent-input"],
       ["the mode line is a footer too", [`❯ ${CARET}`], "  ⏵⏵ accept edits on (shift+tab to cycle)", "empty", null],
@@ -1497,6 +1553,19 @@ async function main() {
       s = await seen("c3");
       check("a draft that copies an empty box is not taken for one", s.ev.composerOnScreen !== "empty" && s.verdict === "unsent-input", s.ev);
     }
+    {
+      // An older empty frame left above the live box (a resize leftover):
+      // the lowest box is the one read.
+      const stale = ["", RULE, `❯ ${CARET}`, RULE, "  ? for shortcuts", ""];
+      const twoBoxes = (live, footer) =>
+        "\x1b[?1049h\x1b[H\x1b[2J" + [...stale, RULE, ...live, RULE, footer].join("\r\n");
+      out("c3", twoBoxes([`❯ split the parser${CARET}`], TEXT));
+      s = await seen("c3");
+      check("an older empty frame above a draft: the draft is read", s.ev.composerOnScreen === "text" && s.verdict === "unsent-input", s.ev);
+      out("c3", twoBoxes([`❯ split the parser${CARET}`], "  Opus 4.8 · ctx 41%"));
+      s = await seen("c3");
+      check("and with a footer it does not know under the draft, nothing is read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    }
 
     // Codex: its screen is kept anyway; the "›" row over its footer.
     out("x1", codexFrame(["› \x1b[2mAsk Codex to do anything\x1b[22m"]));
@@ -1514,6 +1583,9 @@ async function main() {
     out("x1", codexFrame(["› \x1b[2mAsk Codex to do anything\x1b[22m"]));
     s = await seen("x1");
     check("Codex: erased back to its dim placeholder, it can sleep", s.ev.composerOnScreen === "empty" && s.verdict === null, s.ev);
+    out("x1", codexFrame(["› ", "", ""]));
+    s = await seen("x1");
+    check("Codex: blank rows under an empty first line (a draft that may have scrolled) are not read", s.ev.composerOnScreen === null, s.ev);
     out("x1", "\x1b[?1049h\x1b[H\x1b[2J• Renamed the importer.\r\n\r\n› ");
     s = await seen("x1");
     check("Codex: no footer under the row, not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);

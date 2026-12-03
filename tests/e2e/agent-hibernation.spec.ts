@@ -1157,7 +1157,9 @@ const draw = () => {
   const cols = process.stdout.columns || 80;
   const rows = process.stdout.rows || 24;
   const rule = "\\u2500".repeat(cols);
-  process.stdout.write("\\x1b[" + (rows - 3) + ";1H\\x1b[J" + rule + "\\r\\n\\u276f " + draft + "\\x1b[7m \\x1b[27m\\r\\n" + rule + "\\r\\n  ? for shortcuts");
+  // Claude Code's footer says "? for shortcuts" only under an empty box.
+  const footer = draft ? "  esc\\u00d72 to clear" : "  ? for shortcuts";
+  process.stdout.write("\\x1b[" + (rows - 3) + ";1H\\x1b[J" + rule + "\\r\\n\\u276f " + draft + "\\x1b[7m \\x1b[27m\\r\\n" + rule + "\\r\\n" + footer);
 };
 process.stdout.write("\\x1b[?1049h\\x1b[H\\x1b[2J");
 draw();

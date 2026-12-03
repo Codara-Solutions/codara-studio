@@ -433,6 +433,14 @@ export function syncTerminalNotifyPanes(input: {
       existing.workspaceName = workspaceName;
       existing.tabId = String(entry.tabId ?? "");
       existing.tabTitle = String(entry.tabTitle ?? "Terminal");
+      // An excluded pane's output and keys go unseen: a screen kept across
+      // that gap would show a box that may have changed since.
+      // Codex's screen comes back from the next chunk (onChunk); its flags stay.
+      if (existing.excluded !== Boolean(entry.excluded)) {
+        clearComposerScreen(existing);
+        existing.codexScreen?.dispose();
+        existing.codexScreen = null;
+      }
       existing.excluded = Boolean(entry.excluded);
       existing.runtimeHint = knownRuntimeHint(entry.runtimeHint);
       if (!existing.runtime && existing.runtimeHint) {

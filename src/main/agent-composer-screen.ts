@@ -10,11 +10,12 @@ import { applyUnicode11Widths } from "@shared/terminal-unicode";
 // Only a layout recognized in full counts. Anything else reads as null and
 // the key belief stands, so a misread can only keep a pane awake:
 // - Claude Code: a full-width rule, one row starting with its prompt glyph,
-//   a full-width rule, and its footer (CLAUDE_PROMPT_FOOTER_RE) at most a
-//   few rows below. Draft rows are indented under the glyph, so text a user
-//   typed can never pass for the rules around the box.
-// - Codex: the last row starting with "›" at the left edge, then only blank
-//   rows down to its footer (CODEX_LIVE_IDENTITY or "? for shortcuts").
+//   a full-width rule, and its lowest footer at most a few rows below, with
+//   no rule or glyph row under it. Draft rows are indented under the glyph,
+//   so text a user typed can never pass for the rules around the box.
+// - Codex: the last row starting with "›" at the left edge, then at most
+//   one blank row down to its footer (CODEX_LIVE_IDENTITY or "? for
+//   shortcuts").
 // A box that shows nothing but dim text is empty: both CLIs draw their
 // placeholder and suggestions dim (Claude Code inverts the placeholder's
 // first letter as its caret), and never draw typed text dim. Any other
@@ -36,6 +37,13 @@ export type ScreenRow = ScreenCell[];
 export const CLAUDE_PROMPT_FOOTER_RE =
   /\?\s*for\s*shortcuts|shift\s*\+?\s*tab\s*to\s*cycle|\b(?:manual|auto|plan)\s*mode\s*on\b|\baccept\s*edits\s*on\b|\bbypass\s*permissions\s*on\b/i;
 
+// The footer may also be the one Claude Code draws while its box holds
+// text ("esc×2 to clear", Vim mode's "-- INSERT --"): the live box is the
+// lowest one, and a draft must not send the reader up to an older frame.
+const CLAUDE_BOX_FOOTER_RE = new RegExp(
+  `${CLAUDE_PROMPT_FOOTER_RE.source}|\\besc\\s*(?:[×x]\\s*2\\s*)?to\\s*clear\\b|--\\s*(?:INSERT|NORMAL|VISUAL)\\s*--`,
+  "i",
+);
 const CLAUDE_GLYPHS = new Set([">", "❯", "›"]);
 // Rows between the box's lower rule and its footer: the mode line, a status
 // line, a notice.
@@ -70,12 +78,18 @@ function contentReading(cells: readonly ScreenCell[]): ComposerReading {
 function readClaude(rows: readonly ScreenRow[], cols: number): ComposerReading | null {
   let footer = -1;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
-    if (CLAUDE_PROMPT_FOOTER_RE.test(rowText(rows[i]))) {
+    if (CLAUDE_BOX_FOOTER_RE.test(rowText(rows[i]))) {
       footer = i;
       break;
     }
   }
   if (footer < 1) return null;
+  // Nothing box-like under the footer: a box drawn lower, whatever its
+  // footer says, is the live one and this would be an older frame.
+  for (let i = footer + 1; i < rows.length; i += 1) {
+    const first = rows[i].find((cell) => !blank(cell));
+    if (isRule(rows[i], cols) || (first && CLAUDE_GLYPHS.has(first.ch))) return null;
+  }
   let bottom = -1;
   for (let i = footer - 1; i >= Math.max(0, footer - 1 - CLAUDE_FOOTER_GAP_ROWS); i -= 1) {
     if (isRule(rows[i], cols)) {
@@ -84,6 +98,10 @@ function readClaude(rows: readonly ScreenRow[], cols: number): ComposerReading |
     }
   }
   if (bottom < 1) return null;
+  for (let i = bottom + 1; i < footer; i += 1) {
+    const first = rows[i].find((cell) => !blank(cell));
+    if (first && CLAUDE_GLYPHS.has(first.ch)) return null;
+  }
   let top = -1;
   for (let i = bottom - 1; i >= 0; i -= 1) {
     if (isRule(rows[i], cols)) {
@@ -127,7 +145,10 @@ function readCodex(rows: readonly ScreenRow[]): ComposerReading | null {
     .slice(composer + 1, footer)
     .map((row) => row.filter((cell) => !CODEX_SPARKLES_RE.test(cell.ch)));
   const readings = [contentReading(rows[composer].slice(1)), ...below.map(contentReading)];
-  return readings.includes("text") ? "text" : "empty";
+  if (readings.includes("text")) return "text";
+  // One padding row over the footer is the empty box; more blank rows may
+  // be a draft of blank lines whose text scrolled out of view.
+  return below.length <= 1 ? "empty" : null;
 }
 
 /** What the input box on these screen rows holds; null when the layout is not recognized. */

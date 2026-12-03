@@ -563,22 +563,24 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
   }
   const evidence = deps.evidence(request.paneId);
   const stateRefusal = judgeAgentEvidence(evidence, request.runtime);
-  if (stateRefusal) {
-    const detail =
-      stateRefusal === "scheduled-work"
-        ? evidence?.scheduledWork
-        : stateRefusal === "unsent-input"
-          ? composerSeen(evidence)
-          : null;
+  const seen = composerSeen(evidence);
+  // Unsent text is judged after the idle clock on the timer's path: reading
+  // the box costs a screen, worth it only for a pane otherwise due to sleep.
+  const unsent: Judged | null =
+    stateRefusal === "unsent-input"
+      ? { ok: false, result: { ok: false, reason: stateRefusal, ...(seen ? { detail: seen } : {}) } }
+      : null;
+  if (stateRefusal && !unsent) {
+    const detail = stateRefusal === "scheduled-work" ? evidence?.scheduledWork : null;
     return { ok: false, result: { ok: false, reason: stateRefusal, ...(detail ? { detail } : {}) } };
   }
-  const seen = composerSeen(evidence);
   const now = deps.now();
   // Sleep now: the user asked for it, so how long the pane was quiet does
   // not matter; everything above and the census still do. An agent read
   // from its screen alone may have painted a working frame the patterns
   // missed: output in the last few seconds keeps it running.
   if (request.manual) {
+    if (unsent) return unsent;
     if (outputRestartsIdleClock(evidence)) {
       const lastOutput = Math.max(session.lastOutputAt, evidence?.lastOutputAt ?? 0);
       if (now - lastOutput < MANUAL_QUIET_MS) {
@@ -619,6 +621,7 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
     return { ok: false, result: { ok: false, reason: clockRefusal, detail } };
   }
   if (clockRefusal) return { ok: false, result: { ok: false, reason: clockRefusal } };
+  if (unsent) return unsent;
   return { ok: true, session, seen };
 }
 
