@@ -192,16 +192,18 @@ export function catchUpRowGroups(
     const meta = (when: string) => (named ? `${name} · ${when}` : when);
     for (const question of catchUpListedQuestions(pane)) {
       const when = question.asked > 1 ? `asked ${question.asked} times since ${ago(question.firstAt, now)}` : ago(question.lastAt, now);
+      const ask = catchUpAskLines(question);
       needs.push({
         key: `${pane.paneId}:q:${question.key}`,
         target,
-        text: askText(question.text),
+        // An ask with no options is its words as written: its one stored line stops at 280 characters.
+        text: ask.options.length || ask.pick ? askText(question.text) : ask.head,
         meta: meta(when),
         seen: question.seenAt !== null,
         where: where(when),
         noteRef: { paneId: pane.paneId, key: question.key },
         explaining: catchUpExplainPending(pane, question),
-        ask: catchUpAskLines(question),
+        ask,
         source: { kind: "question", item: question },
       });
     }

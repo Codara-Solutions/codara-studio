@@ -1842,10 +1842,32 @@ was rejected too: the panel follows the workspace in view.
   The count is the open asks.
 - An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
   questions" from Catch-up alone). Closed, the row shows the whole ask up to
-  four lines, then its options one per line (two lines each, at most four,
+  eight lines, then its options one per line (two lines each, at most four,
   then "+N more") and the agent's own pick ("My pick: (a)", "I'd go with
   ...") on a line of its own; the rest shows once the row opens. This is
-  read from the ask as written, without a Markdown parser.
+  read from the ask as written, without a Markdown parser. Eight lines, not
+  four (3 Dec 2026): at a 320 px panel an ask of 280 characters with its
+  subject, what a yes changes and its conditions takes seven, and four cut
+  its last condition; a shorter ask is drawn as before.
+- Catch-up lists only what matters (owner, 3 Dec 2026): outcomes and
+  blockers, what needs his decision, and the answers to what he asked.
+  Routine activity stays in the session's history. A line under Need from
+  you that says nothing is needed ("Nothing right now; the board is the
+  next thing you get.") is no ask, alone, as a list item or in front of the
+  real question, which is then the ask; a question after a blank line that
+  follows it stays in the block. An ask leads with its subject: filler
+  before it ("Still waiting:", "One question when you have a minute:") is
+  cut, and nothing else of the agent's words; a question word left lower
+  case is raised. A real ask opening with a no-word ("Nothing new, but can I
+  merge #41?", "No rush: pick a name") stays. A result line whose first
+  sentence only says work started or goes on ("A builder agent is now
+  building ...", "an agent is collecting ...", "Started a reviewer on #12",
+  "Watching CI") is no Finished line, unless it names an outcome (merged,
+  ready, blocked, found, failed, ...); a message with no blocks that only
+  says so is a no-result wake-up. A watch or monitor under Still running is
+  no Running row unless it found something. Something ready for him to
+  judge is an outcome. Panes stored before this are read the same way when
+  listed; the file is not rewritten.
 - A "Still waiting" line that repeats open asks in fewer words ("Still
   waiting: your Approve on #182, the bucket name") never replaces them and
   adds no row: each part of the line (split at commas, "and", "plus") that

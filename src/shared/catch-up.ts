@@ -232,7 +232,7 @@ function noActionSentence(sentence: string): boolean {
  * sentence in front of it ("Nothing right now; the gallery is the next thing
  * you get.") goes, and so does filler before its subject ("Still waiting:",
  * "One question when you have a minute:"). What is left is the agent's own
- * words, its first letter raised when the cut left it lower case. Works on
+ * words, a question word raised when the cut left it lower case. Works on
  * the ask as written (Markdown) and on its plain line alike.
  */
 export function catchUpAskLead(raw: string): string | null {
@@ -449,12 +449,17 @@ export function catchUpPlainText(raw: string): string {
 }
 
 function cleanText(raw: string): string {
-  const text = catchUpPlainText(raw)
+  const text = wholeText(raw);
+  return text.length > ITEM_MAX_CHARS ? `${text.slice(0, ITEM_MAX_CHARS - 1).trimEnd()}…` : text;
+}
+
+/** A line's plain words, however long. */
+function wholeText(raw: string): string {
+  return catchUpPlainText(raw)
     .replace(/\*\*|__|`/g, "")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/\s+/g, " ")
     .trim();
-  return text.length > ITEM_MAX_CHARS ? `${text.slice(0, ITEM_MAX_CHARS - 1).trimEnd()}…` : text;
 }
 
 interface Heading {
@@ -997,7 +1002,8 @@ function ask(questions: CatchUpQuestion[], text: string, at: number, md?: string
     ? { ...before, text, asked: before.asked + 1, lastAt: at }
     : { key, text, asked: 1, firstAt: at, lastAt: at, seenAt: null };
   // The ask as written, kept only when it says more than its one line.
-  if (md && cleanText(md) !== text) next.body = md;
+  // Also an ask longer than its one line, whose line stops at ITEM_MAX_CHARS: its last conditions are there.
+  if (md && wholeText(md) !== text) next.body = md;
   else delete next.body;
   return next;
 }
