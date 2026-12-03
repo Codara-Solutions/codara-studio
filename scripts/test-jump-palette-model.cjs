@@ -202,8 +202,11 @@ function checkDigitRanges(lib) {
     lib.hiddenDefaults(keptOld, "agents.openPinned").map((hidden) => hidden.by.command.id),
     ["workspace.selectByIndex"],
   );
+  // The row's key cap then names no chord: those keys switch workspaces.
+  assert.equal(lib.digitRangeHint(keptOld, "agents.openPinned", 3), "");
   const keptOther = buildBindingTable({ "workspace.selectByIndex": "ctrl+alt+shift+1" });
   assert.equal(findBinding(keptOther, key("3", oldModifier, "Digit3"))?.command.id, "agents.openPinned");
+  assert.equal(lib.digitRangeHint(keptOther, "agents.openPinned", 3), lib.IS_MAC ? "⌃3" : "Alt+3");
   // Recording the tab range's modifier (Cmd on macOS, Ctrl elsewhere) for
   // the workspace range names the fixed tab range it would shadow.
   const tabModifier = { ctrl: !lib.IS_MAC, meta: lib.IS_MAC, alt: false, shift: false, key: "5" };

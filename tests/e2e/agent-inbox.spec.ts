@@ -622,8 +622,14 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await other.getByRole("menuitem", { name: "Pin as" }).click();
       await expect(other.getByRole("menuitemradio", { name: "3, taken by Backtest 2026, swaps" })).toBeVisible();
       if (SHOTS) await other.screenshot({ path: join(SHOTS, "agents-pin-taken.png") });
-      await page.keyboard.press("Escape");
+      // The digit key picks its number by position, as on AZERTY, where the
+      // 7 key types "è" unshifted.
+      await page.evaluate(() =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "è", code: "Digit7", bubbles: true })),
+      );
       await expect(other).toHaveCount(0);
+      await expect(row(page, "p-e2e").locator("[data-agent-pin]")).toHaveText("7");
+      await expect(row(page, "p-forge").locator("[data-agent-pin]")).toHaveText("3");
     });
 
     await test.step("Alt+3 opens the pinned session from another workspace", async () => {

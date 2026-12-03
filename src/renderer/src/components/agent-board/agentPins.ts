@@ -1,6 +1,7 @@
 import {
   agentConversationKey,
   agentPinTarget,
+  standingPinPlaces,
   workspacePinKey,
   type AgentInboxPrefs,
   type AgentInboxRow,
@@ -73,14 +74,6 @@ export function boardPinPlaces(
   }));
 }
 
-/** Every workspace as a place: Alt+N selects it as a click on its row does. */
-export function workspacePinPlaces(workspaces: readonly Pick<Workspace, "id">[]): AgentPinPlace[] {
-  return workspaces.map((workspace) => ({
-    key: workspacePinKey(workspace.id),
-    target: { type: "workspace", workspaceId: workspace.id },
-  }));
-}
-
 /**
  * Who holds each number, for the Pin as grid: the session rows on the board
  * and the workspaces that exist. A number held by neither shows as free.
@@ -127,7 +120,7 @@ export function publishBoardPinPlaces(places: readonly AgentPinPlace[] | null): 
  */
 export function openPinnedAgent(number: number): boolean {
   const sources = getAgentBoardSources();
-  const places = [...boardPlaces, ...layoutPinPlaces(sources.layouts), ...workspacePinPlaces(sources.workspaces)];
+  const places = [...boardPlaces, ...layoutPinPlaces(sources.layouts), ...standingPinPlaces(sources.workspaces, sources.runs)];
   const target = agentPinTarget(getAgentInboxPrefs(), number, places);
   if (!target || !sources.navigate) {
     emitLocalToast(`Nothing pinned as ${number}`, "Right-click a session in Agents, then Pin as.");

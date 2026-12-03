@@ -414,6 +414,11 @@ function testPinNumbers(I) {
   check("and the conversation's next pane has it", I.agentPinOf(learn.prefs, "pane:p9", { "pane:p9": conv }) === 2);
   const steady = I.reconcileAgentInbox(model([card("pane:p1")]), learn.prefs, ctx(known));
   check("a second look moves nothing", !steady.changed && steady.prefs === learn.prefs);
+  // Pinned on the pane as 2 before its id was known, and that conversation
+  // already held 5 from an older pane: the newer choice wins, 5 frees.
+  const older = I.pinAgentAs(I.pinAgentAs(empty, conv, 5), "pane:p1", 2);
+  const newer = I.reconcileAgentInbox(model([card("pane:p1")]), older, ctx(known));
+  check("the pane's newer number wins over the conversation's older one", newer.prefs.pins[conv] === 2 && newer.prefs.pins["pane:p1"] === undefined && I.agentPinHolder(newer.prefs, 5) === null, newer.prefs.pins);
   const noConv = I.reconcileAgentInbox(model([card("pane:p1")]), paneOnly, ctx({}));
   check("a pane with no known conversation keeps the pin on the pane", !noConv.changed && noConv.prefs.pins["pane:p1"] === 2);
   const merged = I.reconcileAgentInbox(model([card("pane:p1")]), pinnedConv, { now: NOW, pullRequests: { "ws-a": pr({ phase: "merged" }) }, conversations: known });
@@ -454,7 +459,20 @@ function testPinNumbers(I) {
   const wsPlaces = [...places, { key: ws, target: { type: "workspace", workspaceId: "ws-b" } }];
   check("the chord opens a pinned workspace", JSON.stringify(I.agentPinTarget(wsTakes, 5, wsPlaces)) === JSON.stringify({ type: "workspace", workspaceId: "ws-b" }));
   check("a pinned workspace that was deleted does nothing", I.agentPinTarget(I.pinAgentAs(empty, I.workspacePinKey("ws-gone"), 3), 3, wsPlaces) === null);
-  check("the first place listed wins",I.agentPinTarget(jump, 1, [{ key: "run:r1", target: { type: "workspace", workspaceId: "ws-x" } }, ...places]).type === "workspace");
+  // With the board off screen (rail hidden, Workspaces folded) the jump
+  // still reaches Cora chats, background agents and workspaces.
+  const runs = [
+    { id: "r1", workspaceId: "ws-c", status: "complete" },
+    { id: "r2", workspaceId: "ws-c", status: "complete", automationId: "job-1" },
+  ];
+  const standing = I.standingPinPlaces([{ id: "ws-c" }], runs);
+  const offBoard = I.pinAgentAs(I.pinAgentAs(I.pinAgentAs(empty, "run:r1", 1), "run:r2", 2), "worktree:ws-c", 3);
+  check("with no board, a pinned Cora chat opens as its row does", JSON.stringify(I.agentPinTarget(offBoard, 1, standing)) === JSON.stringify({ type: "run", runId: "r1", workspaceId: "ws-c" }));
+  check("with no board, a pinned Loom pass opens in Automations", I.agentPinTarget(offBoard, 2, standing).type === "automation");
+  check("with no board, a pinned background agent selects its worktree", JSON.stringify(I.agentPinTarget(offBoard, 3, standing)) === JSON.stringify({ type: "workspace", workspaceId: "ws-c" }));
+  const creatorFirst = [{ key: "worktree:ws-c", target: { type: "terminal", workspaceId: "ws-a", tabId: "t", paneId: "p" } }, ...standing];
+  check("with the board on screen, its own target wins", I.agentPinTarget(offBoard, 3, creatorFirst).type === "terminal");
+  check("the first place listed wins", I.agentPinTarget(jump, 1, [{ key: "run:r1", target: { type: "workspace", workspaceId: "ws-x" } }, ...places]).type === "workspace");
 }
 
 function testSubagents(I) {

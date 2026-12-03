@@ -2,6 +2,7 @@ import type { CSSProperties, KeyboardEvent } from "react";
 import { AGENT_PIN_COUNT } from "@shared/agent-inbox";
 import { useTip } from "../tooltip/Tooltip";
 import { ChevronLeftIcon } from "./agentInboxIcons";
+import { digitFromEvent } from "../../shortcuts/bindings";
 
 // "Pin as": the numbers 1 to 9 in a 3 by 3 grid, shown in place of a row
 // menu's list (DESIGN.md, "Pinned sessions have numbers"). One set of nine
@@ -59,7 +60,8 @@ function PinCell({
 // row reaches Back; a digit picks its number from anywhere in the view.
 function onPinKeys(event: KeyboardEvent<HTMLDivElement>, pick: (number: number) => void): void {
   if (event.ctrlKey || event.metaKey || event.altKey) return;
-  const digit = /^[1-9]$/.test(event.key) ? Number(event.key) : null;
+  // By the key's position too, so AZERTY's &, é, " pick 1, 2, 3.
+  const digit = digitFromEvent(event);
   if (digit !== null && digit <= AGENT_PIN_COUNT) {
     event.preventDefault();
     event.stopPropagation();

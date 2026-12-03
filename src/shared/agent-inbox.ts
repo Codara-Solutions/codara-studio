@@ -9,9 +9,10 @@
 // where each agent stands; this file adds what the user decided about it,
 // which the renderer keeps in localStorage.
 
-import { formatAgentSpan, type AgentBoardCard, type AgentBoardModel } from "./agent-board";
+import { coraRunTarget, formatAgentSpan, type AgentBoardCard, type AgentBoardModel } from "./agent-board";
+import { worktreeNoteKey } from "./agent-status";
 import type { PullRequestWatchState } from "./pull-request-watch";
-import type { NavigationTarget } from "./types";
+import type { NavigationTarget, RunState } from "./types";
 
 /** The agent most rows run; only other agents show their mark on a row. */
 export const AGENT_INBOX_DEFAULT_RUNTIME = "claude";
@@ -259,13 +260,15 @@ export function reconcileAgentInbox(
   const { children } = groupAgentInboxCards(model, prefs);
   for (const card of allCards(model)) {
     // A pin made before Studio knew the conversation moves onto it, so the
-    // number follows the conversation into its next pane.
+    // number follows the conversation into its next pane. When that
+    // conversation already held a number (from an older pane), the choice
+    // made on this pane is the newer one and wins; the old number frees.
     const conversation = context.conversations?.[card.key];
     const panePin = prefs.pins[card.key];
     if (conversation && panePin !== undefined) {
       const target = edit();
       delete target.pins[card.key];
-      if (target.pins[conversation] === undefined) target.pins[conversation] = panePin;
+      target.pins[conversation] = panePin;
     }
     const kids = children.get(card.key) ?? [];
     const pr = context.pullRequests[card.workspaceId];
@@ -678,6 +681,26 @@ export interface AgentPinPlace {
   key: string;
   conversation?: string | null;
   target: NavigationTarget;
+}
+
+/**
+ * The places that stand whether the board is on screen or not: every
+ * workspace (selected as a click on its row does), every Cora chat (opened
+ * as its row does) and every worktree's background agent (its worktree
+ * selected). Listed after the board's own places, which win: a background
+ * agent's row opens where it came from.
+ */
+export function standingPinPlaces(
+  workspaces: readonly { id: string }[],
+  runs: readonly RunState[],
+): AgentPinPlace[] {
+  return [
+    ...workspaces.flatMap((workspace): AgentPinPlace[] => [
+      { key: workspacePinKey(workspace.id), target: { type: "workspace", workspaceId: workspace.id } },
+      { key: worktreeNoteKey(workspace.id), target: { type: "workspace", workspaceId: workspace.id } },
+    ]),
+    ...runs.map((run) => ({ key: `run:${run.id}`, target: coraRunTarget(run) })),
+  ];
 }
 
 /**
