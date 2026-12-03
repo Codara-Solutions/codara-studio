@@ -535,14 +535,15 @@ async function main() {
     // init, in its session and on its terminal, one running gitstatusd.
     const shellAt = NOW - 200 * MIN;
     const promptPane = (t, extra = []) => {
-      const inSession = (pid, parentPid, startMs, command) => ({ pid, parentPid, startMs, command, sessionId: 100 });
+      // gitstatus's subshell (109) forked the workers and exited: they keep its group.
+      const inSession = (pid, parentPid, startMs, command, processGroupId) => ({ pid, parentPid, startMs, command, sessionId: 100, processGroupId });
       t.state.processes = [
-        inSession(100, 1, shellAt, "/usr/bin/zsh -l"),
-        inSession(101, 100, shellAt + 5 * MIN, "node /usr/local/bin/claude"),
-        inSession(102, 101, shellAt + 5 * MIN + 2_000, "node /srv/mcp/index.js"),
-        inSession(110, 1, shellAt, "/usr/bin/zsh -l"),
-        inSession(111, 1, shellAt + 1_000, "/usr/bin/zsh -l"),
-        inSession(112, 111, shellAt + 1_000, "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -t 16"),
+        inSession(100, 1, shellAt, "/usr/bin/zsh -l", 100),
+        inSession(101, 100, shellAt + 5 * MIN, "node /usr/local/bin/claude", 101),
+        inSession(102, 101, shellAt + 5 * MIN + 2_000, "node /srv/mcp/index.js", 101),
+        inSession(110, 1, shellAt, "/usr/bin/zsh -l", 109),
+        inSession(111, 1, shellAt + 1_000, "/usr/bin/zsh -l", 109),
+        inSession(112, 111, shellAt + 1_000, "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -t 16", 109),
         ...extra,
       ];
       t.state.terminalPids = [100, 101, 102, 110, 111, 112, ...extra.map((entry) => entry.pid)];
@@ -564,7 +565,7 @@ async function main() {
       );
       said.length = 0;
       r = await run((t) => {
-        promptPane(t, [{ pid: 120, parentPid: 1, startMs: shellAt + 30 * MIN, command: "sleep 3600", sessionId: 100 }]);
+        promptPane(t, [{ pid: 120, parentPid: 1, startMs: shellAt + 30 * MIN, command: "sleep 3600", sessionId: 100, processGroupId: 120 }]);
         t.deps.log = (line) => said.push(line);
       }, req);
       check(

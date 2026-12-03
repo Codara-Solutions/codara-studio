@@ -9,14 +9,16 @@
 // (macOS and Windows keep refusing such holders). A real pane: bash on a
 // node-pty terminal, as pty-manager starts one (`bash --rcfile <rc> -i`, the
 // shape of Codara's bash integration). Its rc file does what powerlevel10k's
-// gitstatus does while zsh loads: forks copies of the shell that disown
-// themselves, one waiting on a pipe, one running a stand-in `gitstatusd`.
+// gitstatus does while zsh loads: one subshell forks copies of the shell that
+// disown themselves, one waiting on a pipe, one running a stand-in
+// `gitstatusd`, and exits, so they keep its process group.
 // Then it starts a stand-in agent (a Node script named `claude`, with one
 // MCP-like child) the way a user types `claude`. The census reads the real
 // process list and the real terminal holders. The Electron end to end cannot
 // stage this: its panes run `bash --noprofile --norc`, which reads no rc file
 // that could fork such workers. Every process it starts is in the pane's own
-// session and is killed by pid at the end.
+// session; the end, or a SIGTERM from the runner, kills every process in those
+// sessions, found in /proc.
 
 const path = require("node:path");
 const os = require("node:os");
@@ -85,11 +87,18 @@ async function main() {
     [
       "PS1='$ '",
       "unset PROMPT_COMMAND",
-      // gitstatus's shape: copies of this shell that leave its tree.
-      '( ( exec 9<>"$FIXTURE_DIR/hold"; read -r -t 120 -u 9 ) & )',
-      "( ( ( exec -a gitstatusd-linux-x86_64 sleep 600 ) & wait ) & )",
+      // gitstatus's shape: copies of this shell that leave its tree, forked
+      // by one subshell that job control (bash leaves it off while it reads
+      // the rc file; gitstatus turns it on) put in a group of its own.
+      "set -m",
+      '( ( exec 9<>"$FIXTURE_DIR/hold"; read -r -t 120 -u 9 ) & ( ( exec -a gitstatusd-linux-x86_64 sleep 600 ) & wait ) & )',
       // A job the user let go of, in the run that asks for one.
       '[ -n "$STRAY_JOB" ] && ( sleep 600 & )',
+      // A loop of builtins the rc file put in the background: a childless
+      // copy of the shell, started in the same second as the workers, in a
+      // group of its own as zsh's job control puts it.
+      '[ -n "$RC_LOOP" ] && ( ( exec 8<>"$FIXTURE_DIR/hold"; read -r -t 120 -u 8 ) & )',
+      "set +m",
       "claude",
       "",
     ].join("\n"),
@@ -102,7 +111,46 @@ async function main() {
   };
 
   const panes = [];
-  const runPane = async (strayJob) => {
+  // Read from /proc itself, so the cleanup needs no listing that could fail.
+  const sessionOf = (pid) => {
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+      return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[3]);
+    } catch {
+      return null;
+    }
+  };
+  const inPaneSessions = () =>
+    fs
+      .readdirSync("/proc")
+      .filter((name) => /^\d+$/.test(name))
+      .map(Number)
+      .filter((pid) => panes.some((pane) => sessionOf(pid) === pane.pid));
+  const cleanup = () => {
+    for (const pid of inPaneSessions()) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+    for (const pane of panes) {
+      try {
+        pane.pty.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  // The runner's timeout kills the test's process group; the panes are in
+  // sessions of their own, out of its reach.
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      cleanup();
+      process.exit(1);
+    });
+  }
+  const runPane = async (extra) => {
     const pty = nodePty.spawn("/bin/bash", ["--rcfile", rc, "-i"], {
       name: "xterm-256color",
       cols: 100,
@@ -113,14 +161,15 @@ async function main() {
         HOME: dir,
         TERM: "xterm-256color",
         FIXTURE_DIR: dir,
-        ...(strayJob ? { STRAY_JOB: "1" } : {}),
+        ...(extra === "stray" ? { STRAY_JOB: "1" } : {}),
+        ...(extra === "loop" ? { RC_LOOP: "1" } : {}),
       },
     });
     pty.onData(() => {});
     const pane = { pty, pid: pty.pid, ttyPath: pty._pty };
     panes.push(pane);
     // Until the agent, its child and every worker are up.
-    const want = strayJob ? 7 : 6;
+    const want = extra ? 7 : 6;
     let processes = null;
     let holders = null;
     for (let tries = 0; tries < 100; tries += 1) {
@@ -147,7 +196,12 @@ async function main() {
     );
     const outside = (helpers.holders ?? []).filter((pid) => !helpers.verdict.pids?.includes(pid));
     console.log(`  holders outside the pane's tree: ${outside.length}; verdict ${JSON.stringify({ ...helpers.verdict, pids: undefined })}`);
-    check("three processes hold the terminal from outside the pane's tree", outside.length === 3, helpers.holders);
+    // pid, parent, group and program of every process in the pane's session.
+    const sessionShape = (run) =>
+      (run.processes ?? [])
+        .filter((entry) => entry.sessionId === run.pane.pid)
+        .map((entry) => `${entry.pid}/${entry.parentPid}/${entry.processGroupId} ${entry.command.split(" ")[0].split("/").pop()}`);
+    check("three processes hold the terminal from outside the pane's tree", outside.length === 3, sessionShape(helpers));
     check(
       "the prompt workers on a real terminal let the idle agent sleep, and the verdict names them by program",
       helpers.verdict.ok === true &&
@@ -157,34 +211,31 @@ async function main() {
       helpers.verdict,
     );
 
-    const stray = await runPane(true);
+    const stray = await runPane("stray");
     console.log(`  with a job let go of: ${JSON.stringify(stray.verdict)}`);
     check(
       "a job the shell let go of, on the same terminal, still keeps it awake",
       !stray.verdict.ok && stray.verdict.reason === "other-processes" && /^terminal holder \d+ sleep \+\d+s: not the pane's shell$/.test(stray.verdict.detail ?? ""),
       stray.verdict,
     );
+
+    const loop = await runPane("loop");
+    console.log(`  with an rc file's loop: ${JSON.stringify(loop.verdict)}`);
+    check(
+      "a loop the rc file put in the background, started with the workers, still keeps it awake",
+      !loop.verdict.ok &&
+        loop.verdict.reason === "other-processes" &&
+        /^terminal holder \d+ bash \+\d+s: not in the git status daemon's process group$/.test(loop.verdict.detail ?? ""),
+      loop.verdict,
+    );
   } finally {
     // Everything the panes started is in their sessions: the workers left
     // the trees, so a kill of the shell alone would leave them running.
-    const listed = (await listCensusProcesses()) ?? [];
-    for (const pane of panes) {
-      const members = listed.filter((entry) => entry.sessionId === pane.pid).map((entry) => entry.pid);
-      for (const pid of members) {
-        try {
-          process.kill(pid, "SIGKILL");
-        } catch {
-          /* already gone */
-        }
-      }
-      try {
-        pane.pty.kill("SIGKILL");
-      } catch {
-        /* already gone */
-      }
-    }
+    const started = inPaneSessions();
+    cleanup();
     await sleep(200);
-    const left = panes.flatMap((pane) => listed.filter((entry) => entry.sessionId === pane.pid && alive(entry.pid)).map((entry) => entry.pid));
+    const left = inPaneSessions().filter(alive);
+    check("the panes' sessions held what they started before the cleanup", started.length >= panes.length * 6, started.length);
     check("nothing the panes started is left running", left.length === 0, left);
     fs.rmSync(dir, { recursive: true, force: true });
   }

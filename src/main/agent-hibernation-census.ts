@@ -29,8 +29,9 @@ export interface CensusProcess {
   command: string;
   // Resident memory in bytes, when the listing carries it (Windows only).
   memoryBytes?: number | null;
-  // Session id, when the listing carries it (Linux, from /proc).
+  // Session and process group ids, when the listing carries them (Linux, from /proc).
   sessionId?: number | null;
+  processGroupId?: number | null;
 }
 
 export type CensusVerdict =
@@ -196,11 +197,15 @@ type PromptHelperProof = { ok: true; pids: number[] } | { ok: false; detail: str
  * runs nothing (isBareShellCommand), with the shell's exact command line, in
  * its session, started within the window after it, and with nothing under it
  * but more such copies and known helpers (HELPER_NAME_RE); or a process under
- * one. And gitstatusd must run under one of them, and every copy must have
- * started with such a one: copies of the shell alone say nothing about who
- * made them. Anything unknown refuses: a session
- * the listing does not carry (`ps`: macOS, Windows, a Linux /proc that could
- * not be read), a start time, a process that left the listing.
+ * one. And gitstatusd must run under one of them, in the process group of
+ * every copy: gitstatus forks its copies from one short-lived subshell, so
+ * they and the daemon share that subshell's group, which nothing else is in
+ * and which is not the pane shell's. Copies of the shell alone say nothing
+ * about who made them, and start times read from the listing are whole
+ * seconds, too coarse to tell a loop an rc file put in the background from
+ * gitstatus's workers. Anything unknown refuses: a session or group the
+ * listing does not carry (`ps`: macOS, Windows, a Linux /proc that could not
+ * be read), a start time, a process that left the listing.
  */
 function provePromptHelpers(
   holders: readonly number[],
@@ -228,15 +233,14 @@ function provePromptHelpers(
   };
 
   const accepted = new Set<number>();
-  // The copies each holder was traced to, and whether gitstatusd runs under each.
-  const tops: { entry: CensusProcess; daemon: boolean }[] = [];
-  let daemon = false;
+  // The process groups gitstatusd runs in, under an accepted copy (null: unknown).
+  const daemonGroups = new Set<number | null>();
   // Everything under an accepted copy: more copies or known helpers only.
   const checkBelow = (pid: number): PromptHelperProof | null => {
     for (const child of children.get(pid) ?? []) {
       if (accepted.has(child.pid)) continue;
       if (isHelperProcess(child.command)) {
-        if (GITSTATUS_DAEMON_RE.test(executableName(child.command))) daemon = true;
+        if (GITSTATUS_DAEMON_RE.test(executableName(child.command))) daemonGroups.add(child.processGroupId ?? null);
       } else if (notHelperShell(child) !== null) {
         return refuse(child.pid, "under a prompt helper");
       }
@@ -265,20 +269,23 @@ function provePromptHelpers(
     const why = notHelperShell(top);
     if (why) return refuse(holder.pid, why);
     accepted.add(top.pid);
-    daemon = false;
     const below = checkBelow(top.pid);
     if (below) return below;
     if (!accepted.has(pid)) return refuse(pid, "not a prompt helper");
-    tops.push({ entry: top, daemon });
   }
-  // gitstatus forks all its copies at once, one of them running the daemon.
-  // A copy that came at another moment (a loop of builtins an rc file put in
-  // the background) is not vouched for by a daemon somewhere else.
-  const daemonStarts = tops.filter((top) => top.daemon).map((top) => top.entry.startMs ?? NaN);
-  if (daemonStarts.length === 0) return refuse(holders[0], "no git status daemon under it");
-  for (const { entry } of tops) {
-    if (!daemonStarts.some((start) => Math.abs((entry.startMs ?? NaN) - start) <= START_SLACK_MS)) {
-      return refuse(entry.pid, "not started with the git status daemon's worker");
+  if (daemonGroups.size === 0) return refuse(holders[0], "no git status daemon under it");
+  // A loop of builtins an rc file put in the background is a childless copy
+  // like gitstatus's watcher, but job control gave it its own group, or the
+  // shell's.
+  for (const pid of accepted) {
+    const group = byPid.get(pid)?.processGroupId;
+    if (typeof group !== "number" || typeof shell.processGroupId !== "number" || !daemonGroups.has(group) || group === shell.processGroupId) {
+      return refuse(pid, "not in the git status daemon's process group");
+    }
+  }
+  for (const entry of byPid.values()) {
+    if (typeof entry.processGroupId === "number" && daemonGroups.has(entry.processGroupId) && !accepted.has(entry.pid)) {
+      return refuse(entry.pid, "in the git status daemon's process group");
     }
   }
   return { ok: true, pids: [...accepted].sort((a, b) => a - b) };
@@ -725,5 +732,6 @@ export async function listCensusProcesses(): Promise<CensusProcess[] | null> {
     startMs: processStartMs(entry.startedAt),
     command: entry.command,
     sessionId: entry.sessionId ?? null,
+    processGroupId: entry.processGroupId ?? null,
   }));
 }

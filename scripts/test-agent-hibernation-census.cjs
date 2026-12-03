@@ -130,22 +130,26 @@ async function main() {
   // prompt theme, powerlevel10k, started its git status workers while the
   // shell loaded: copies of the pane's shell that disowned themselves (parent
   // 1), in the shell's session and on its terminal, one running gitstatusd.
+  // gitstatus forks them from one subshell that then exits (1009), so they
+  // are all in its process group; a job is in a group of its own.
   {
     const SID = 1000;
-    const s = (entry, sessionId = SID) => ({ ...entry, sessionId });
+    const GITSTATUS_GROUP = 1009;
+    const s = (entry, sessionId = SID, processGroupId = entry.pid) => ({ ...entry, sessionId, processGroupId });
+    const g = (entry, processGroupId = GITSTATUS_GROUP) => s(entry, SID, processGroupId);
     const pShell = s(proc(1000, 1, -5 * 60_000, "/usr/bin/zsh -l"));
     const pTree = [
       pShell,
       s(proc(1001, 1000, 0, "node /usr/local/bin/claude")),
-      s(proc(1002, 1001, 1_000, "npm exec @modelcontextprotocol/server-github")),
-      s(proc(1003, 1002, 1_000, "sh -c mcp-server-github")),
-      s(proc(1004, 1001, 2_000, "/home/u/.local/bin/uv run mcp-hetzner")),
+      s(proc(1002, 1001, 1_000, "npm exec @modelcontextprotocol/server-github"), SID, 1001),
+      s(proc(1003, 1002, 1_000, "sh -c mcp-server-github"), SID, 1001),
+      s(proc(1004, 1001, 2_000, "/home/u/.local/bin/uv run mcp-hetzner"), SID, 1001),
     ];
     const workers = [
-      s(proc(1010, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l")),
-      s(proc(1011, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l")),
-      s(proc(1012, 1, -5 * 60_000 + 900, "/usr/bin/zsh -l")),
-      s(proc(1013, 1012, -5 * 60_000 + 900, "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -u -1 -t 16")),
+      g(proc(1010, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l")),
+      g(proc(1011, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l")),
+      g(proc(1012, 1, -5 * 60_000 + 900, "/usr/bin/zsh -l")),
+      g(proc(1013, 1012, -5 * 60_000 + 900, "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -u -1 -t 16")),
     ];
     const holders = (...extra) => [...pTree, ...workers, ...extra].map((entry) => entry.pid);
     const prompt = (extra = [], options = {}) =>
@@ -180,30 +184,59 @@ async function main() {
     );
     verdict = prompt([s(proc(1022, 1, 3 * 60_000, "/usr/bin/zsh -l"))]);
     check("a copy of the shell started well after it (a subshell typed later) keeps the pane awake", refusedFor(verdict, /^terminal holder 1022 zsh \+480s: started apart/), verdict);
-    verdict = prompt([s(proc(1023, 1, -5 * 60_000 + 25_000, "/usr/bin/zsh -l")), s(proc(1024, 1023, -5 * 60_000 + 25_000, "gitstatusd-linux-x86_64"))]);
+    verdict = prompt([g(proc(1023, 1, -5 * 60_000 + 25_000, "/usr/bin/zsh -l"), 1035), g(proc(1024, 1023, -5 * 60_000 + 25_000, "gitstatusd-linux-x86_64"), 1035)]);
     check("a copy of the shell started inside the stated window passes", verdict.ok === true, verdict);
     verdict = prompt([s(proc(1032, 1, -5 * 60_000 + 10_000, "/usr/bin/zsh -l"))]);
     check(
       "a childless copy that did not start with gitstatus's workers (an rc file's background loop of builtins) keeps the pane awake",
-      refusedFor(verdict, /^terminal holder 1032 zsh \+10s: not started with the git status daemon's worker$/),
+      refusedFor(verdict, /^terminal holder 1032 zsh \+10s: not in the git status daemon's process group$/),
       verdict,
     );
+    // Start times are read in whole seconds: a loop the rc file put in the
+    // background just before the first prompt reads as starting with them.
+    verdict = prompt([s(proc(1034, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l"))]);
+    check(
+      "a childless copy that started with gitstatus's workers but in a group of its own keeps the pane awake",
+      refusedFor(verdict, /^terminal holder 1034 zsh \+0s: not in the git status daemon's process group$/),
+      verdict,
+    );
+    verdict = prompt([s(proc(1034, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l"), SID, 1000)]);
+    check(
+      "a childless copy in the pane shell's group (a loop started without job control) keeps the pane awake",
+      refusedFor(verdict, /^terminal holder 1034 zsh \+0s: not in the git status daemon's process group$/),
+      verdict,
+    );
+    verdict = prompt([s(proc(1034, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l"), SID, null)]);
+    check("a copy whose process group cannot be read keeps the pane awake", refusedFor(verdict, /^terminal holder 1034 zsh \+0s: not in the git status daemon's process group$/), verdict);
+    verdict = classifyPaneProcessTree([...pTree, ...workers, unrelated].map((entry) => ({ ...entry, processGroupId: null })), 1000, "claude", { terminalPids: holders() });
+    check("a listing without process groups refuses", refusedFor(verdict, /not in the git status daemon's process group$/), verdict);
+    verdict = prompt([g(proc(1036, 1, 60_000, "node /home/u/watcher.js"))], { terminalPids: holders() });
+    check(
+      "anything else in gitstatus's process group keeps the pane awake, even off the terminal and outside the copies",
+      refusedFor(verdict, /^terminal holder 1036 node \+360s: in the git status daemon's process group$/),
+      verdict,
+    );
+    {
+      const inShellGroup = (entry) => (entry.processGroupId === GITSTATUS_GROUP ? { ...entry, processGroupId: 1000 } : entry);
+      verdict = classifyPaneProcessTree([...pTree, ...workers, unrelated].map(inShellGroup), 1000, "claude", { terminalPids: holders() });
+      check("workers and daemon in the pane shell's own group keep the pane awake", refusedFor(verdict, /not in the git status daemon's process group$/), verdict);
+    }
     verdict = classifyPaneProcessTree(
-      [...pTree, unrelated, ...workers.slice(0, 2), s(proc(1033, 1011, -5 * 60_000 + 400, "conhost.exe 0x4"))],
+      [...pTree, unrelated, ...workers.slice(0, 2), g(proc(1033, 1011, -5 * 60_000 + 400, "conhost.exe 0x4"))],
       1000,
       "claude",
       { terminalPids: [...pTree.map((entry) => entry.pid), 1010, 1011, 1033] },
     );
     check("another known helper under a copy does not stand in for gitstatusd", refusedFor(verdict, /no git status daemon/), verdict);
-    verdict = prompt([s(proc(1025, 1011, 60_000, "node /home/u/watcher.js"))], { terminalPids: holders() });
+    verdict = prompt([g(proc(1025, 1011, 60_000, "node /home/u/watcher.js"))], { terminalPids: holders() });
     check(
       "a worker with a child that is not a known helper keeps the pane awake, even when the child left the terminal",
       refusedFor(verdict, /^terminal holder 1025 node \+360s: under a prompt helper$/),
       verdict,
     );
-    verdict = prompt([s(proc(1026, 1011, -5 * 60_000 + 400, "/usr/bin/zsh -l")), s(proc(1027, 1026, -5 * 60_000 + 400, "uname -sm"))]);
+    verdict = prompt([g(proc(1026, 1011, -5 * 60_000 + 400, "/usr/bin/zsh -l")), g(proc(1027, 1026, -5 * 60_000 + 400, "uname -sm"))]);
     check("anything under a nested copy is judged too", refusedFor(verdict, /^terminal holder 1027 uname \+0s: under a prompt helper$/), verdict);
-    verdict = prompt([s(proc(1026, 1011, -5 * 60_000 + 400, "/usr/bin/zsh -l"))]);
+    verdict = prompt([g(proc(1026, 1011, -5 * 60_000 + 400, "/usr/bin/zsh -l"))]);
     check("a nested copy of the shell under a worker passes", verdict.ok === true, verdict);
     verdict = prompt([s(proc(1028, 1, -5 * 60_000 + 400, "/usr/bin/zsh -l"), 2000)]);
     check("a copy of the shell in another session keeps the pane awake", refusedFor(verdict, /^terminal holder 1028 zsh \+0s: another session$/), verdict);
@@ -222,7 +255,7 @@ async function main() {
     );
     verdict = classifyPaneProcessTree([...pTree, ...workers.slice(0, 2), unrelated], 1000, "claude", { terminalPids: holders().filter((pid) => pid < 1012) });
     check("copies of the shell with no git status daemon among them keep the pane awake", refusedFor(verdict, /no git status daemon/), verdict);
-    verdict = classifyPaneProcessTree([...pTree, unrelated, s(proc(1031, 1, -5 * 60_000 + 400, "gitstatusd-linux-x86_64 -G v1.5.4"))], 1000, "claude", {
+    verdict = classifyPaneProcessTree([...pTree, unrelated, g(proc(1031, 1, -5 * 60_000 + 400, "gitstatusd-linux-x86_64 -G v1.5.4"))], 1000, "claude", {
       terminalPids: [...pTree.map((entry) => entry.pid), 1031],
     });
     check("a git status daemon no worker shell owns keeps the pane awake", refusedFor(verdict, /^terminal holder 1031 gitstatusd-linux-x86_64 \+0s: not the pane's shell$/), verdict);
