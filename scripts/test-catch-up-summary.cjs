@@ -312,6 +312,158 @@ test("a report that arrived after the screen was drawn stays after Got it", ({ s
   assert.deepEqual(summary.subjects.map((subject) => [subject.text, subject.reports.length]), [["#3 merged", 1]]);
 });
 
+// What was done: the unit is a result. One invented session's messages, as
+// the store reads them (parseCatchUpReport, then applyCatchUpReport).
+const PULL = (n) => `https://github.com/acme/almanac/pull/${n}`;
+
+function session(mod, messages) {
+  let state = { ...mod.emptyCatchUpPane("pane-s", "ws-1", "tab-s", "Coordinator", 0), sessionId: "session-s" };
+  for (const [at, message] of messages) state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(message), at);
+  return state;
+}
+
+function lines(summary) {
+  return [...summary.subjects, ...summary.rest].map((subject) => [subject.tag, subject.text]);
+}
+
+test("a message with no result makes no line, is not counted, and takes over no pull request; what it still runs or waits for stays", ({ sum, mod }) => {
+  const state = session(mod, [
+    [1 * MIN, `Fixed the seed export in [#182](${PULL(182)}).`],
+    [2 * MIN, "Nothing finished yet since the last report."],
+    [3 * MIN, "Still waiting: your Approve on #182."],
+    [4 * MIN, `The watch is re-armed; nothing new since the last report. Still running: the night builder. Still waiting: your Approve on [#182](${PULL(182)}).`],
+  ]);
+  const summary = sum.catchUpFinishedSummary([state]);
+  assert.deepEqual(lines(summary), [[null, "Fixed the seed export in #182."]], "the pull request keeps its own result's line");
+  assert.equal(summary.subjects[0].kind, "pull");
+  assert.equal(summary.results, 1);
+  assert.equal(summary.reports, 1);
+  assert.equal(sum.catchUpSummaryCount(summary), "1 update from 1 session");
+  assert.deepEqual(state.running.map((entry) => entry.text.replace(/\.$/, "")), ["the night builder"], "what still runs goes to Running");
+  assert.deepEqual(
+    state.questions.map((entry) => [entry.text, entry.asked]),
+    [["your Approve on #182.", 2]],
+    "what it waits for goes to Needs you",
+  );
+  for (const text of ["Nothing new since the last report.", "No changes so far.", "Still nothing from CI.", "Waiting for your Approve.", "nothing new"]) {
+    assert.equal(mod.catchUpNoResult(text), true, text);
+  }
+  for (const text of ["Fixed the parser; nothing new broke.", "The new parser is merged.", "No-op builds are skipped now."]) {
+    assert.equal(mod.catchUpNoResult(text), false, text);
+  }
+});
+
+test("a reference in what a message waits for or still runs sets no subject", ({ sum, mod }) => {
+  const state = session(mod, [
+    [1 * MIN, "**Changed**\n- **Watering schedule** drafted\n\n**Still running**\n- The night builder on #194\n\n**Need from you**\n1. Approve #182?"],
+    [2 * MIN, "The frost table fix is live. Still waiting: your Approve on #182. Still running: the builder on #194."],
+  ]);
+  const summary = sum.catchUpFinishedSummary([state]);
+  assert.deepEqual(lines(summary), [
+    [null, "The frost table fix is live."],
+    [null, "Watering schedule drafted"],
+  ]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => subject.kind),
+    ["session", "lead"],
+  );
+  // A note stored before such words were their own lines: its body still holds them.
+  const stored = { ...state, finished: [{ key: "old", text: "The frost table fix is live.", body: "The frost table fix is live. Still waiting: your Approve on #182.", at: 3 * MIN }] };
+  assert.deepEqual(lines(sum.catchUpFinishedSummary([stored])), [[null, "The frost table fix is live."]]);
+});
+
+test("a result block with three lines about three things gives three lines, each with its own tag and words", ({ sum, mod }) => {
+  const state = session(mod, [
+    [
+      1 * MIN,
+      [
+        "**Changed**",
+        `- **Frost alerts**: the fix is merged in [#176](${PULL(176)}); alerts go out at six again.`,
+        `- **Seed export** writes one file per bed ([#182](${PULL(182)})), waiting for review.`,
+        "- **Watering schedule**: a first draft is in the shared folder (https://example.com/drafts/watering).",
+        "",
+        "**Need from you**",
+        "1. Approve #182?",
+      ].join("\n"),
+    ],
+  ]);
+  const summary = sum.catchUpFinishedSummary([state]);
+  // A number the words name needs no tag; one in brackets of links is left out of the words, and the tag shows it.
+  assert.deepEqual(lines(summary), [
+    [null, "Frost alerts: the fix is merged in #176; alerts go out at six again."],
+    ["#182", "Seed export writes one file per bed, waiting for review."],
+    [null, "Watering schedule: a first draft is in the shared folder."],
+  ]);
+  assert.deepEqual(
+    summary.subjects.map((subject) => subject.key),
+    ["pull:acme/almanac#176", "pull:acme/almanac#182", "lead:watering schedule@session-s"],
+  );
+  assert.deepEqual(
+    summary.subjects.map((subject) => subject.state),
+    ["merged", "waiting", null],
+  );
+  assert.equal(summary.results, 3);
+  assert.equal(summary.reports, 1);
+});
+
+test("a newer line about a subject gives its line; the older one is its history", ({ sum, mod }) => {
+  const state = session(mod, [
+    [1 * MIN, `**Changed**\n- Opened [#176](${PULL(176)}) for the frost alerts\n- **Bed sizes** are read from the plan`],
+    [2 * MIN, `**Changed**\n- Merged the [#176](${PULL(176)}) follow-up: the alert text names the bed`],
+  ]);
+  const summary = sum.catchUpFinishedSummary([state]);
+  assert.deepEqual(lines(summary), [
+    [null, "Merged the #176 follow-up: the alert text names the bed"],
+    [null, "Bed sizes are read from the plan"],
+  ]);
+  const [pull] = summary.subjects;
+  assert.deepEqual(
+    pull.results.map((result) => [result.text, result.item.at]),
+    [
+      ["Merged the #176 follow-up: the alert text names the bed", 2 * MIN],
+      ["Opened #176 for the frost alerts", 1 * MIN],
+    ],
+  );
+  assert.deepEqual(pull.reports.map((report) => report.item.at), [2 * MIN, 1 * MIN]);
+  // Got it on the pull request's line takes its two results: the newer report whole, the older one's first line only.
+  const notes = sum.catchUpResultNotes(pull.results);
+  assert.deepEqual(notes, [
+    { paneId: "pane-s", key: state.finished[1].key },
+    { paneId: "pane-s", key: mod.catchUpResultKey(state.finished[0].key, 0) },
+  ]);
+  const after = mod.applyCatchUpNoteGotIt(state, notes.map((note) => note.key), 3 * MIN);
+  assert.equal(after.finished.length, 1, "the older report stays for its other line");
+  assert.deepEqual(after.finished[0].done, [0]);
+  assert.deepEqual(lines(sum.catchUpFinishedSummary([after])), [[null, "Bed sizes are read from the plan"]]);
+  assert.equal(mod.applyCatchUpNoteGotIt(after, [mod.catchUpResultKey(state.finished[0].key, 0)], 4 * MIN), after, "a result already taken changes nothing");
+});
+
+test("no line carries an address, and the count is what is listed", ({ sum, mod }) => {
+  const state = session(mod, [
+    [1 * MIN, "The frost table fix is live (https://example.com/releases/48). The release passed its gates."],
+    [2 * MIN, `Builder 2 is done: the calendar reads the new dates, in [#191](${PULL(191)}), and CI is green.`],
+    [3 * MIN, "**Changed**\n- Frost docs are published at <https://example.com/docs/frost>\n- [Release notes](https://example.com/notes) are up, see https://example.com/notes\n- The guide moved, see [example.com/plan](https://example.com/plan)"],
+  ]);
+  const summary = sum.catchUpFinishedSummary([state], 3);
+  const all = [...summary.subjects, ...summary.rest];
+  for (const subject of all) {
+    for (const text of [subject.text, ...subject.results.map((result) => result.text)]) assert.doesNotMatch(text, /https?:|www\.|example\.com|\]\(/, text);
+  }
+  // Results with no number and no lead share their session's line: the older ones are its history.
+  const [own] = all.filter((subject) => subject.kind === "session");
+  assert.deepEqual(
+    own.results.map((result) => result.text),
+    ["Frost docs are published", "Release notes are up", "The guide moved", "The frost table fix is live."],
+  );
+  assert.ok(all.some((subject) => subject.kind === "pull" && subject.text === "Builder 2 is done: the calendar reads the new dates, in #191, and CI is green."));
+  assert.equal(
+    summary.results,
+    all.reduce((sum, subject) => sum + subject.results.length, 0),
+    "the count adds up the lines' updates",
+  );
+  assert.equal(sum.catchUpSummaryCount(summary), `${summary.results} updates from 1 session`);
+});
+
 async function build(entry, outfile) {
   await esbuild.build({ entryPoints: [entry], outfile, bundle: true, platform: "node", format: "cjs", logLevel: "silent" });
   return require(outfile);

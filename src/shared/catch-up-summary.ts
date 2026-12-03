@@ -152,23 +152,22 @@ function leadPhrase(line: string): string | null {
 const ADDRESS = String.raw`(?:https?:\/\/|www\.)(?:[^\s()<>]|\([^\s()<>]*\))+`;
 const MD_LINK = String.raw`\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))*\)`;
 const REFERENCE = String.raw`(?:[\w.-]+\/[\w.-]+)?#\d{1,7}`;
-// Brackets that hold only addresses and references: "(https://...)", "([#12](...))".
-const BRACKETED_RE = new RegExp(String.raw`\s*\((?:\s*(?:see\s+)?(?:${ADDRESS}|${MD_LINK}|${REFERENCE})\s*[,;]?)+\s*\)`, "gi");
+// Brackets that hold only addresses and references: "(https://...)", "([#12](...))";
+// not a link's own address, after its "]".
+const BRACKETED_RE = new RegExp(String.raw`(?<!\])\s*\((?:\s*(?:see\s+)?(?:${ADDRESS}|${MD_LINK}|${REFERENCE})\s*[,;]?)+\s*\)`, "gi");
 const MD_LINK_RE = new RegExp(MD_LINK, "g");
 const ADDRESS_RE = new RegExp(String.raw`<?${ADDRESS}>?`, "gi");
 const ADDRESS_LABEL_RE = /^\s*(?:https?:\/\/|www\.|[\w-]+(?:\.[\w-]+)+(?:[/:]|\s*$))/i;
 
 /**
  * A result's words for its line: its first sentence, plain, with addresses
- * and the links to them left out (the line's tag shows the number, and the
- * opened row the links). A link's own words stay, unless they are an
- * address, or the reference the tag shows.
+ * and brackets of links left out (the line's tag shows the number, and the
+ * opened row the links). A link's own words stay, unless they are an address.
  */
-export function catchUpResultText(line: string, number?: string | null): string {
-  const shown = number ? new RegExp(String.raw`^(?:[\w.-]+\/[\w.-]+)?#${number}$`) : null;
+export function catchUpResultText(line: string): string {
   const text = line
     .replace(BRACKETED_RE, "")
-    .replace(MD_LINK_RE, (_whole, label: string) => (ADDRESS_LABEL_RE.test(label) || shown?.test(label.trim()) ? "" : label))
+    .replace(MD_LINK_RE, (_whole, label: string) => (ADDRESS_LABEL_RE.test(label) ? "" : label))
     .replace(ADDRESS_RE, "");
   const plain = catchUpPlainText(text)
     .replace(/\*\*|__|`/g, "")
@@ -280,7 +279,7 @@ export function catchUpFinishedSummary(panes: readonly CatchUpPane[], max = CATC
       key = lead ? `lead:${lead}@${session}` : `session:${session}`;
       kind = lead ? "lead" : "session";
     }
-    const result: CatchUpResultRef = { pane, item, index: source.index, text: catchUpResultText(source.line, ref?.number), of };
+    const result: CatchUpResultRef = { pane, item, index: source.index, text: catchUpResultText(source.line), of };
     const group = groups.get(key);
     if (group) {
       group.results.push(result);

@@ -257,7 +257,8 @@ export class CatchUpStore {
   }
 
   /**
-   * One note's own Got it, or a summary line's (its reports together): kept
+   * One note's own Got it, or a summary line's (its results together; a
+   * result key marks that result only, catchUpResultKey): kept
    * in the state file only. The agent hears nothing, and its Got it record
    * (what the panel's Got it writes) is left as it was.
    */

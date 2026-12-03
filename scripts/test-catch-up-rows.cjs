@@ -127,6 +127,40 @@ test("the count of open asks reads the newest list, not the one held on screen",
   assert.deepEqual(rows.catchUpAskCount([], [{ ...asking, target: null }]), { asks: 0, unseen: 0 }, "a live ask with nowhere to go is no row");
 });
 
+test("an ask's closed row holds the whole ask, its options and the agent's pick", ({ rows }) => {
+  const now = 10 * MIN;
+  const ask = (text, body) => ({ key: text, text, ...(body ? { body } : {}), asked: 1, firstAt: now, lastAt: now, seenAt: null });
+  const shown = {
+    ...heavyPane("pane-1", now),
+    finished: [],
+    questions: [
+      ask(
+        "Approve #182 (seed export): merge now, or wait for the second review? ((a) Merge now: the export is behind a flag; (b) Wait for the second review; My pick: (a))",
+        "**Approve #182** (seed export): merge now, or wait for the second review?\n- (a) Merge now: the export is behind a [flag](https://example.com/flags)\n- (b) Wait for the second review, about an hour\n- My pick: (a)",
+      ),
+      ask("Bucket name for the nightly backups: almanac-nightly or backups-eu? My pick: backups-eu, it says where the data lives.", "**Bucket name** for the nightly backups: `almanac-nightly` or `backups-eu`? My pick: `backups-eu`, it says where the data lives."),
+      ask("Ship on Friday?"),
+      ask("Which disk gets the archive?", "Which disk gets the archive?\n\n1. Disk A\n2. Disk B\n3. Disk C\n4. Disk D\n5. Disk E\n6. Disk F\n\nI'd go with Disk B: it is the emptiest."),
+    ],
+  };
+  const groups = rows.catchUpRowGroups([shown], [], "Almanac", now);
+  const asks = groups.needs.map((row) => row.ask);
+  assert.deepEqual(asks[0], {
+    head: "Approve #182 (seed export): merge now, or wait for the second review?",
+    options: ["(a) Merge now: the export is behind a flag", "(b) Wait for the second review, about an hour"],
+    more: 0,
+    pick: "My pick: (a)",
+  });
+  assert.deepEqual(asks[1], {
+    head: "Bucket name for the nightly backups: almanac-nightly or backups-eu?",
+    options: [],
+    more: 0,
+    pick: "My pick: backups-eu, it says where the data lives.",
+  });
+  assert.deepEqual(asks[2], { head: "Ship on Friday?", options: [], more: 0, pick: null });
+  assert.deepEqual(asks[3], { head: "Which disk gets the archive?", options: ["Disk A", "Disk B", "Disk C", "Disk D"], more: 2, pick: "I'd go with Disk B: it is the emptiest." });
+});
+
 test("an address stops at an invisible format character", ({ body }) => {
   const links = (line) => body.parseCatchUpInline(line).filter((part) => part.kind === "link").map((part) => part.href);
   assert.deepEqual(links("see https://example.com/files/\u202Egpj.exe now"), ["https://example.com/files/"], "a right-to-left override ends it");

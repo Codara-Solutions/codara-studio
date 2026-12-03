@@ -97,17 +97,26 @@ export function catchUpAskLines(question: Pick<CatchUpQuestion, "text" | "body">
   const lines = (question.body ?? question.text).split(/\r?\n/);
   const head: string[] = [];
   const items: string[] = [];
+  // What follows the list after a blank line: shown once the row opens, unless it holds the pick.
+  const after: string[] = [];
+  let gap = false;
   for (const line of lines) {
-    if (!line.trim()) continue;
+    if (!line.trim()) {
+      gap = items.length > 0;
+      continue;
+    }
     // A list under the ask: its options or its steps.
     const marker = head.length ? ASK_ITEM_RE.exec(line) : null;
     if (marker) items.push(line.slice(marker[0].length));
+    else if (gap) after.push(line);
     else if (items.length) items[items.length - 1] += ` ${line.trim()}`;
     else head.push(line);
+    if (marker) gap = false;
   }
+  const sentences = (part: string[]) => plainWords(part.join("\n")).split(/(?<=[.!?])\s+/);
   let pick: string | null = null;
   const kept: string[] = [];
-  for (const sentence of plainWords(head.join("\n")).split(/(?<=[.!?])\s+/)) {
+  for (const sentence of sentences(head)) {
     if (pick === null && PICK_RE.test(sentence)) pick = sentence;
     else kept.push(sentence);
   }
@@ -116,6 +125,7 @@ export function catchUpAskLines(question: Pick<CatchUpQuestion, "text" | "body">
     if (pick === null && PICK_RE.test(item)) pick = item;
     else options.push(item);
   }
+  pick ??= sentences(after).find((sentence) => PICK_RE.test(sentence)) ?? null;
   return {
     head: kept.join(" ") || catchUpPlainText(question.text),
     options: options.slice(0, CATCH_UP_ASK_OPTIONS),
