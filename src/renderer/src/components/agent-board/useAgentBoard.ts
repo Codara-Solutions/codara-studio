@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildAgentBoard,
+  holdAgentBoardNames,
   type AgentBoardCard,
   type AgentBoardLayoutPane,
+  type AgentBoardNote,
   type AgentBoardModel,
   type AgentBoardRunLive,
   type TerminalAgentActivity,
 } from "@shared/agent-board";
+import type { HeldAgentName } from "@shared/agent-session-name";
 import type { SparkEvent } from "@shared/types";
 import { withBackgroundAgents, type BackgroundWorktree } from "@shared/background-agents";
 import { buildRailTree } from "@shared/rail-tree";
@@ -72,6 +75,7 @@ export function layoutAgentPanes(layouts: readonly AgentBoardLayout[]): AgentBoa
           ...(leafAccountId(leaf, runtime) ? { accountProfileId: leafAccountId(leaf, runtime) } : {}),
           ...(sleeping ? { sleepingSince: sleeping.sleptAt } : {}),
           ...(sleeping?.summary?.title ? { sleepingTitle: sleeping.summary.title } : {}),
+          ...(sleeping?.summary?.title && sleeping.summary.source ? { sleepingTitleSource: sleeping.summary.source } : {}),
         });
       }
     }
@@ -349,12 +353,31 @@ const SCALAR_FIELDS = [
   "sleeping",
   "parentKey",
   "activeAt",
+  "nameSource",
 ] as const satisfies readonly (keyof AgentBoardCard)[];
 
 function sameCard(a: AgentBoardCard, b: AgentBoardCard): boolean {
   for (const field of SCALAR_FIELDS) if (a[field] !== b[field]) return false;
-  return JSON.stringify(a.target) === JSON.stringify(b.target) && JSON.stringify(a.reply) === JSON.stringify(b.reply);
+  return (
+    a.says?.kind === b.says?.kind &&
+    a.says?.text === b.says?.text &&
+    JSON.stringify(a.target) === JSON.stringify(b.target) &&
+    JSON.stringify(a.reply) === JSON.stringify(b.reply)
+  );
 }
+
+/** Each agent's note and when it was written, by its card's key, for the names and lines built from them. */
+export function noteTexts(notes: ReturnType<typeof useAgentNotes>): Record<string, AgentBoardNote> {
+  const out: Record<string, AgentBoardNote> = {};
+  for (const [key, note] of Object.entries(notes)) {
+    if (note.entry.note) out[key] = { text: note.entry.note, at: note.entry.updatedAt };
+  }
+  return out;
+}
+
+// The names the board held, kept for the window: the Agents list, the rail
+// and the jump palette read one board, so one memory serves them all.
+const heldNames = new Map<string, HeldAgentName>();
 
 /**
  * The board with every unchanged card kept as the same object, so a memoized
@@ -441,6 +464,8 @@ export function useAgentBoard(live: boolean): AgentBoardState {
   const accountLabels = useAccountLabels(live, wantCliLabels, wantCoraLabels);
   const unseen = useMemo(() => unseenPanes(sources.attention), [sources.attention]);
   const openQuestions = useCatchUpOpenQuestions();
+  const notes = useAgentNotes();
+  const notesByKey = useMemo(() => noteTexts(notes), [notes]);
   const workspaces = useMemo(
     () =>
       sources.workspaces.map((workspace) => ({
@@ -467,23 +492,24 @@ export function useAgentBoard(live: boolean): AgentBoardState {
         unseenPanes: unseen,
         accountLabels,
         ...(openQuestions ? { openQuestions } : {}),
+        notes: notesByKey,
       }),
-    [live, now, workspaces, layoutPanes, activity, sources.runs, runLive, unseen, accountLabels, openQuestions],
+    [live, now, workspaces, layoutPanes, activity, sources.runs, runLive, unseen, accountLabels, openQuestions, notesByKey],
   );
-  const notes = useAgentNotes();
+  const named = useMemo(() => holdAgentBoardNames(model, heldNames), [model]);
   const backgroundWorktrees = useMemo(
     () => backgroundWorktreesOf(sources.workspaces, sources.worktreeStates),
     [sources.workspaces, sources.worktreeStates],
   );
   const withBackground = useMemo(
     () =>
-      withBackgroundAgents(model, {
+      withBackgroundAgents(named, {
         now: live ? now : Date.now(),
         worktrees: backgroundWorktrees,
         notes,
         workspaces,
       }),
-    [model, live, now, backgroundWorktrees, notes, workspaces],
+    [named, live, now, backgroundWorktrees, notes, workspaces],
   );
   const cardCache = useRef(new Map<string, AgentBoardCard>());
   const stable = useMemo(() => stabilizeAgentBoard(withBackground, cardCache.current), [withBackground]);

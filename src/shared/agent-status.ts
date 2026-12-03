@@ -81,7 +81,7 @@ export interface AgentLine {
   text: string | null;
   /** True when `text` is the agent's own note. */
   fromNote: boolean;
-  /** What the agent was asked to do: the user's last prompt, else its tab. */
+  /** Which session it is: its card's title (for a terminal agent, its name in the Agents list). */
   task?: string;
   /** The terminal tab the agent runs in; absent for a Cora chat. */
   tabTitle?: string;

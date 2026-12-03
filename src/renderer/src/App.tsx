@@ -50,6 +50,7 @@ import { requestDraftPrefill } from "./components/chat/composer/pending-prefill"
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
 import { openPinnedAgent } from "./components/agent-board/agentPins";
+import { agentSessionNamesByPane } from "./components/agent-board/agentSessionNames";
 import { BackgroundAgentNotice } from "./components/workspace-status/BackgroundAgentNotice";
 import {
   onSessionSearchRequest,
@@ -4485,6 +4486,7 @@ export default function App() {
     toneByWorkspaceId,
     attention: terminalAttention,
     detectedAgents: terminalAgents,
+    agentNames: agentSessionNamesByPane(),
     recency: workspaceJump.recency(),
   });
   const jumpSourcesRef = useRef(jumpSources);

@@ -125,6 +125,15 @@
   white-space: nowrap;
 }
 
+/* The word before what a session asks or does wears its state's colour. */
+.agent-inbox-row__says-label.is-asks {
+  color: var(--warn);
+}
+
+.agent-inbox-row__says-label.is-working {
+  color: var(--info);
+}
+
 .agent-inbox-row__title {
   font-size: 13px;
   font-weight: 500;

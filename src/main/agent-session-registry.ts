@@ -55,6 +55,7 @@ interface RegistryDeps {
 }
 
 let deps: RegistryDeps | null = null;
+const bindListeners = new Set<(rec: SessionStartRecord) => void>();
 let entries = new Map<string, SessionStartRecord>();
 let coldEntries = new Map<string, SessionStartRecord>();
 let quitting = false;
@@ -327,6 +328,19 @@ export function recordSessionStart(rec: SessionStartRecord): void {
   } catch {
     /* renderer gone mid-quit; the persisted map covers the next boot */
   }
+  for (const listener of bindListeners) {
+    try {
+      listener(rec);
+    } catch {
+      /* a listener's failure is its own */
+    }
+  }
+}
+
+/** Called whenever a pane's session identity changes (the same moments as `broadcast`). */
+export function subscribeSessionBinds(listener: (rec: SessionStartRecord) => void): () => void {
+  bindListeners.add(listener);
+  return () => bindListeners.delete(listener);
 }
 
 /** Newest SessionStart seen for a pane (this run or persisted), or null. */

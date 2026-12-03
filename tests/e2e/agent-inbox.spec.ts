@@ -349,8 +349,10 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-forge").locator(".agent-inbox-row__age")).toHaveText("3h");
       await expect(row(page, "p-forge")).toHaveClass(/is-read/);
       await expect(row(page, "p-usage")).not.toHaveClass(/is-read/);
-      // Branch and pull request on the third line; +/- only on a finished PR.
-      await expect(row(page, "p-usage")).toContainText("usage-panel-hairlines", { timeout: 15_000 });
+      // What it reported and the pull request on the third line, the branch
+      // on its tooltip; +/- only on a finished PR.
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__says")).toHaveText("PR #61 open, checks passed. Ready for you to merge.");
+      await expect(row(page, "p-usage").locator("[data-agent-card-open]")).toHaveAttribute("title", /Branch: usage-panel-hairlines/, { timeout: 15_000 });
       await expect(row(page, "p-usage").getByTestId("agent-inbox-pr")).toHaveText("#61✓");
       await expect(row(page, "p-usage").locator(".agent-inbox-row__diff")).toHaveText("+412 −88");
       await expect(row(page, "p-pr30").getByTestId("agent-inbox-pr")).toHaveAttribute("data-checks", "failing");
