@@ -96,7 +96,9 @@ session's workspace, tab and pane, as clicking its row does (a sleeping
 session shows its sleeping card and stays asleep until you resume it), or a
 workspace, as clicking its row does. A session in a workspace you have not
 opened since Studio started opens that workspace on its pane. A number
-nobody holds does nothing but say how to give one.
+nobody holds switches to the workspace at that place in the rail, as these
+keys did before pins had numbers; with no workspace there either, it says
+how to give the number to a session.
 
 A session's number belongs to its conversation when Codara knows it (Claude
 Code, Codex, Grok, Pi and Antigravity sessions Codara started or detected),

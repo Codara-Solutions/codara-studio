@@ -186,6 +186,11 @@ export function publishBoardPinPlaces(places: readonly AgentPinPlace[] | null): 
   boardPlaces = places ?? [];
 }
 
+/** Whether a session or workspace is pinned as `number`. */
+export function isAgentPinHeld(number: number): boolean {
+  return agentPinHolder(getAgentInboxPrefs(), number) !== null;
+}
+
 /**
  * Opens what is pinned as `number`. A session: its workspace, tab and pane,
  * as a click on its row does, but never waking a sleeping one; one waiting

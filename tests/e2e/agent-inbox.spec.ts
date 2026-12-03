@@ -638,10 +638,15 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await viewTab(page, "Workspaces").click();
       await page.locator('[data-workspace-id="ws-cos"]').first().click();
       await expect(page.locator('[data-workspace-id="ws-cos"]').first()).toHaveAttribute("data-active", "true");
-      // A number nobody holds changes nothing.
-      await page.keyboard.press(PINNED(5));
+      // A number nobody holds, with no workspace at that place in the rail
+      // either, changes nothing.
+      await page.keyboard.press(PINNED(9));
       await page.waitForTimeout(300);
       await expect(page.locator('[data-workspace-id="ws-cos"]').first()).toHaveAttribute("data-active", "true");
+      // A number nobody holds still switches to the workspace at that place,
+      // as the keys did before pins had numbers.
+      await page.keyboard.press(PINNED(2));
+      await expect(page.locator('[data-workspace-id="ws-sub"]').first()).toHaveAttribute("data-active", "true");
       await page.keyboard.press(PINNED(3));
       await expect(page.locator('[data-workspace-id="ws-trading"]').first()).toHaveAttribute("data-active", "true", { timeout: 10_000 });
       await viewTab(page, "Agents").click();

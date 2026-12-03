@@ -1605,8 +1605,11 @@ needs no new place in the rail.
   click on its row does (workspace, tab, pane focused), but a sleeping one
   shows its sleeping card and stays asleep; a workspace is selected as a
   click on its row does; one waiting in a workspace not opened yet opens
-  that workspace on its pane. A number nobody holds changes nothing and
-  says how to give one; one whose holder has closed says so. Like the workspace jump, it is
+  that workspace on its pane. A number nobody holds switches to the
+  workspace at that place in the rail, as these keys did before pins had
+  numbers, so nobody's habit breaks on the day pins arrive; with no
+  workspace there either it changes nothing and says how to give one. A
+  number whose holder has closed says so. Like the workspace jump, it is
   off while a dialog is open and, outside macOS, while a full-screen
   terminal program has the keys.
 - Jumping to workspace 1 to 9 by position stays, on the same keys with
