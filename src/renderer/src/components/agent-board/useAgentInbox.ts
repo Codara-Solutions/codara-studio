@@ -10,6 +10,7 @@ import type { PullRequestWatchState } from "@shared/pull-request-watch";
 import { usePullRequestWatches } from "../../git/pullRequestWatchStore";
 import { useAgentBoardSources } from "./agentBoardSources";
 import { getAgentInboxPrefs, updateAgentInbox, useAgentInboxPrefs } from "./agentInboxStore";
+import { agentConversations, boardPinPlaces, publishBoardPinPlaces } from "./agentPins";
 
 // The board sorted into the view's sections, with what the user decided
 // about each agent applied. Runs whenever the switch is on screen, open or
@@ -31,10 +32,17 @@ export function useAgentInbox(model: AgentBoardModel, boardNow: number): AgentIn
   // the turn it settles, and the agent would come straight back.
   const now = useMemo(() => Math.max(boardNow, Date.now()), [boardNow, model, prefs, pullRequests]);
 
+  const conversations = useMemo(() => agentConversations(sources.layouts), [sources.layouts]);
   const context = useMemo<AgentInboxContext>(
-    () => ({ now, pullRequests, branches: sources.branches }),
-    [now, pullRequests, sources.branches],
+    () => ({ now, pullRequests, branches: sources.branches, conversations }),
+    [now, pullRequests, sources.branches, conversations],
   );
+
+  // Alt+N opens a pinned row as its row opens: the jump reads these.
+  useEffect(() => {
+    publishBoardPinPlaces(boardPinPlaces(model, conversations));
+  }, [model, conversations]);
+  useEffect(() => () => publishBoardPinPlaces(null), []);
 
   useEffect(() => {
     const check = reconcileAgentInbox(model, getAgentInboxPrefs(), context);

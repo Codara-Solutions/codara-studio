@@ -15,6 +15,15 @@
 //   7. Subagents: a background agent whose parent is on the board sits behind
 //      a count chip on the parent's row, not as a row; an orphan stays a row,
 //      and every section counts main agents only.
+//   8. Numbered pins: a pin is a number 1 to 9; a taken number swaps, both
+//      ways; unpin; never a tenth; old timestamp pins convert in their order;
+//      the number follows the conversation into a new pane; pinned rows lead
+//      their section by number; Alt+N opens its holder, never wakes a
+//      sleeper, and does nothing for a number nobody holds.
+//   9. A session waiting in the saved layout of a workspace not opened since
+//      Studio started still holds its number: the grid shows it, choosing
+//      its number swaps instead of dropping its pin, and Alt+N opens its
+//      workspace on its pane (agentPins.ts in the renderer).
 //
 //   node scripts/test-agent-inbox.cjs
 
@@ -128,7 +137,7 @@ function testGrouping(I) {
   ];
   const prefs = I.emptyAgentInboxPrefs();
   prefs.settled["pane:settled"] = { at: NOW - MIN };
-  prefs.pinned["pane:old"] = NOW - HOUR;
+  prefs.pins["pane:old"] = 2;
   const context = {
     now: NOW,
     pullRequests: { "ws-a": pr(), "ws-b": pr({ number: 30, checks: "failing", workspaceId: "ws-b" }) },
@@ -159,7 +168,7 @@ function testGrouping(I) {
   check("+/- only on a finished agent's pull request", by["pane:fresh"].showDiff && !by["pane:ask"].showDiff && !by["pane:busy"].showDiff);
   check("Merge only for an open pull request whose checks pass", by["pane:fresh"].mergeReady && !by["pane:stopped"].mergeReady);
   check("a draft or pending pull request is not ready", !I.isMergeReady(pr({ phase: "draft" })) && !I.isMergeReady(pr({ checks: "pending" })) && !I.isMergeReady(null));
-  check("a pinned row says so", by["pane:old"].pinned && !by["pane:ask"].pinned);
+  check("a pinned row says its number", by["pane:old"].pin === 2 && by["pane:ask"].pin === null, by["pane:old"].pin);
 
   const renamed = I.renameAgent(prefs, "pane:fresh", "  Usage\npanel ");
   const again = I.buildAgentInbox(model(cards), renamed, context);
@@ -198,7 +207,7 @@ function testNoSnooze(I) {
   const stored = {
     settled: { "pane:s": { at: NOW - HOUR } },
     snoozed: { "pane:z": { at: NOW - HOUR, until: NOW + HOUR }, "pane:s": { at: NOW - 2 * HOUR, until: NOW + HOUR } },
-    pinned: {},
+    pins: {},
     names: {},
     unread: {},
     autoSettled: {},
@@ -213,7 +222,7 @@ function testNoSnooze(I) {
   check("prefs saved with a snoozed map load without error", threw === null && Boolean(prefs), threw);
   check("the snoozed map is not loaded", !("snoozed" in prefs), Object.keys(prefs));
   check("the rest of what was saved still loads", Boolean(prefs.settled["pane:s"]));
-  const saved = JSON.parse(JSON.stringify(I.setAgentPinned(prefs, "pane:p", true, NOW)));
+  const saved = JSON.parse(JSON.stringify(I.pinAgentAs(prefs, "pane:p", 1)));
   check("the next save drops the snoozed map", !("snoozed" in saved), Object.keys(saved));
   const reconciled = I.reconcileAgentInbox(model([card("pane:z", { unseen: true })]), prefs, { now: NOW, pullRequests: {} });
   check("a reconcile never brings it back", !("snoozed" in reconciled.prefs));
@@ -237,7 +246,7 @@ function testAutoSettle(I) {
     card("pane:asks", { bucket: "needs-you", tone: "warn" }),
     card("pane:elsewhere", { workspaceId: "ws-b" }),
   ];
-  const prefs = I.setAgentPinned(I.emptyAgentInboxPrefs(), "pane:pinned", true, NOW);
+  const prefs = I.pinAgentAs(I.emptyAgentInboxPrefs(), "pane:pinned", 4);
   const r = I.reconcileAgentInbox(model(cards), prefs, merged);
   const settled = Object.keys(r.prefs.settled).sort();
   check("a merged pull request settles its finished agents", JSON.stringify(settled) === JSON.stringify(["pane:done"]), settled);
@@ -303,9 +312,14 @@ function testUndo(I) {
   );
   check("a sleeper that finished does", I.settlesOnMerge(card("pane:asleep-done", { bucket: "done", sleeping: true })));
 
-  const pinned = I.setAgentPinned(I.emptyAgentInboxPrefs(), "pane:a", true, NOW);
+  const pinned = I.pinAgentAs(I.emptyAgentInboxPrefs(), "pane:a", 3);
   const restored = I.restoreAgentInbox(I.settleAgent(pinned, "pane:a", NOW), I.snapshotAgentInbox(pinned, ["pane:a"]));
-  check("undo of a settle leaves the rest of the row as it was", !restored.settled["pane:a"] && restored.pinned["pane:a"] === NOW);
+  check("undo of a settle leaves the rest of the row as it was", !restored.settled["pane:a"] && restored.pins["pane:a"] === 3);
+  // A pin moved meanwhile (here onto its conversation) is never put back
+  // under the old key by an undo: that would hand one number to two keys.
+  const moved = { ...I.settleAgent(pinned, "pane:a", NOW), pins: { "session:claude:c1": 3 } };
+  const undoMoved = I.restoreAgentInbox(moved, I.snapshotAgentInbox(pinned, ["pane:a"]));
+  check("undo never touches pins", JSON.stringify(undoMoved.pins) === JSON.stringify({ "session:claude:c1": 3 }), undoMoved.pins);
   const unread = I.setAgentUnread(I.emptyAgentInboxPrefs(), "pane:b", true, NOW);
   const settledUnread = I.settleAgent(unread, "pane:b", NOW);
   check("settling clears a manual unread", settledUnread.unread["pane:b"] === undefined);
@@ -321,15 +335,17 @@ function testStoredAndMerge(I) {
   console.log("stored prefs and merge");
   const raw = {
     settled: { "pane:a": { at: NOW - HOUR, auto: "x#1" }, "pane:old": { at: NOW - 40 * 24 * HOUR }, "bad key": { at: NOW }, "pane:nan": { at: "x" } },
-    pinned: { "pane:p": NOW, "pane:q": -1 },
+    pins: { "pane:p": 1, "pane:q": -1, "pane:r": 10, "pane:s": 2.5, "session:claude:abc-1": 2, "session:claude:bad key": 3, "pane:dup": 1 },
     names: { "pane:n": " Named\n", "pane:e": "   " },
     unread: { "pane:u": NOW },
     autoSettled: { "pane:a": "x#1", "pane:z": 5 },
   };
   const prefs = I.parseAgentInboxPrefs(raw, NOW);
-  check("valid records load", prefs.settled["pane:a"].auto === "x#1" && prefs.pinned["pane:p"] === NOW && prefs.unread["pane:u"] === NOW && prefs.autoSettled["pane:a"] === "x#1");
+  check("valid records load", prefs.settled["pane:a"].auto === "x#1" && prefs.pins["pane:p"] === 1 && prefs.pins["session:claude:abc-1"] === 2 && prefs.unread["pane:u"] === NOW && prefs.autoSettled["pane:a"] === "x#1", prefs.pins);
   check("records older than the TTL are dropped", !prefs.settled["pane:old"]);
-  check("malformed keys and values are dropped", !prefs.settled["bad key"] && !prefs.settled["pane:nan"] && prefs.pinned["pane:q"] === undefined && prefs.autoSettled["pane:z"] === undefined);
+  check("malformed keys and values are dropped", !prefs.settled["bad key"] && !prefs.settled["pane:nan"] && prefs.autoSettled["pane:z"] === undefined);
+  check("a pin outside 1 to 9, a fraction or a bad key is dropped", JSON.stringify(Object.keys(prefs.pins).sort()) === JSON.stringify(["pane:p", "session:claude:abc-1"]), prefs.pins);
+  check("a number held twice keeps its first holder", prefs.pins["pane:dup"] === undefined);
   check("names are cleaned, empty ones dropped", prefs.names["pane:n"] === "Named" && prefs.names["pane:e"] === undefined);
   check("garbage loads as empty", JSON.stringify(I.parseAgentInboxPrefs("nope", NOW)) === JSON.stringify(I.emptyAgentInboxPrefs()));
   const big = { settled: {} };
@@ -341,6 +357,128 @@ function testStoredAndMerge(I) {
   check("merging into the default branch asks first", I.mergeNeedsConfirmation("trunk", "trunk"));
   check("merging into another base does not", !I.mergeNeedsConfirmation("Cora", "main"));
   check("an unknown base asks first", I.mergeNeedsConfirmation(""));
+}
+
+function testPinNumbers(I) {
+  console.log("numbered pins");
+  const empty = I.emptyAgentInboxPrefs();
+  let prefs = I.pinAgentAs(empty, "pane:a", 3);
+  check("pin as a free number", prefs.pins["pane:a"] === 3 && I.agentPinOf(prefs, "pane:a") === 3);
+  check("pinning leaves the old prefs alone", Object.keys(empty.pins).length === 0);
+  check("pinning as its own number changes nothing", I.pinAgentAs(prefs, "pane:a", 3) === prefs);
+  check("only 1 to 9 can be chosen", I.pinAgentAs(prefs, "pane:b", 0) === prefs && I.pinAgentAs(prefs, "pane:b", 10) === prefs && I.pinAgentAs(prefs, "pane:b", 1.5) === prefs);
+  prefs = I.pinAgentAs(prefs, "pane:b", 5);
+  const swapped = I.pinAgentAs(prefs, "pane:b", 3);
+  check("a taken number swaps: the chooser takes it, the holder takes the chooser's old one", swapped.pins["pane:b"] === 3 && swapped.pins["pane:a"] === 5, swapped.pins);
+  const taken = I.pinAgentAs(prefs, "pane:c", 3);
+  check("a chooser with no number takes it and the holder loses its pin", taken.pins["pane:c"] === 3 && taken.pins["pane:a"] === undefined && taken.pins["pane:b"] === 5, taken.pins);
+  const gone = I.pinAgentAs(prefs, "pane:b", 3, { onBoard: (key) => key !== "pane:a" });
+  check("a holder no longer on the board gives the number up instead of swapping", gone.pins["pane:b"] === 3 && gone.pins["pane:a"] === undefined, gone.pins);
+  const unpinned = I.unpinAgent(prefs, "pane:a");
+  check("unpin frees the number", unpinned.pins["pane:a"] === undefined && unpinned.pins["pane:b"] === 5 && I.agentPinHolder(unpinned, 3) === null);
+  check("unpin on a row without a pin changes nothing", I.unpinAgent(prefs, "pane:z") === prefs);
+
+  // Nine pins fill every number; a tenth can only take one by swapping.
+  let full = empty;
+  for (let n = 1; n <= 9; n += 1) full = I.pinAgentAs(full, `pane:n${n}`, n);
+  check("nine pins hold the numbers 1 to 9", Object.keys(full.pins).length === 9);
+  const tenth = I.pinAgentAs(full, "pane:ten", 4);
+  check("a tenth pin is impossible: it takes a number from someone", Object.keys(tenth.pins).length === 9 && tenth.pins["pane:ten"] === 4 && tenth.pins["pane:n4"] === undefined);
+  const numbers = Object.values(tenth.pins).sort((a, b) => a - b);
+  check("every number is held once", JSON.stringify(numbers) === JSON.stringify([1, 2, 3, 4, 5, 6, 7, 8, 9]), numbers);
+
+  // Pins from before numbers convert once, in the order they were pinned.
+  const old = {};
+  for (let i = 0; i < 11; i += 1) old[`pane:o${i}`] = NOW - (20 - i) * MIN;
+  old["pane:stale"] = NOW - 40 * 24 * HOUR;
+  const converted = I.parseAgentInboxPrefs({ pinned: old }, NOW);
+  check("the nine most recent old pins take 1, 2, 3 in the order they were pinned", converted.pins["pane:o2"] === 1 && converted.pins["pane:o3"] === 2 && converted.pins["pane:o10"] === 9, converted.pins);
+  check("old pins older than the nine most recent are unpinned (their panes likely closed)", converted.pins["pane:o0"] === undefined && converted.pins["pane:o1"] === undefined && Object.keys(converted.pins).length === 9);
+  const few = I.parseAgentInboxPrefs({ pinned: { "pane:late": NOW - MIN, "pane:early": NOW - 5 * MIN } }, NOW);
+  check("fewer than nine old pins all convert, the earliest first", few.pins["pane:early"] === 1 && few.pins["pane:late"] === 2, few.pins);
+  check("an expired old pin is not converted", converted.pins["pane:stale"] === undefined);
+  check("the old map is not kept", !("pinned" in converted));
+  const already = I.parseAgentInboxPrefs({ pins: { "pane:x": 7 }, pinned: { "pane:y": NOW } }, NOW);
+  check("conversion runs once: saved numbers win over an old map", JSON.stringify(already.pins) === JSON.stringify({ "pane:x": 7 }), already.pins);
+
+  // The number belongs to the conversation, not the pane.
+  check("a conversation key is made only from an id the CLIs mint", I.agentConversationKey("claude", "1b2c-3d") === "session:claude:1b2c-3d" && I.agentConversationKey("claude", "") === null && I.agentConversationKey("claude", "a b") === null);
+  const conv = "session:claude:c-42";
+  const known = { "pane:p1": conv };
+  const pinnedConv = I.pinAgentAs(empty, "pane:p1", 6, { conversations: known });
+  check("a pane whose conversation is known keeps the pin on the conversation", pinnedConv.pins[conv] === 6 && pinnedConv.pins["pane:p1"] === undefined, pinnedConv.pins);
+  check("the same conversation in a new pane has the number", I.agentPinOf(pinnedConv, "pane:p2", { "pane:p2": conv }) === 6);
+  check("the old pane, now running something else, has no number", I.agentPinOf(pinnedConv, "pane:p1", { "pane:p1": "session:claude:other" }) === null);
+  const ctx = (conversations) => ({ now: NOW, pullRequests: {}, conversations });
+  const resumed = I.buildAgentInbox(model([card("pane:p2")]), pinnedConv, ctx({ "pane:p2": conv }));
+  check("a resumed session shows its number on its new row", resumed.done[0].pin === 6 && resumed.done[0].pinKey === conv, resumed.done[0]);
+  // Pinned before Studio knew the conversation: the pin moves onto it once
+  // it is known, then follows it.
+  const paneOnly = I.pinAgentAs(empty, "pane:p1", 2);
+  const learn = I.reconcileAgentInbox(model([card("pane:p1")]), paneOnly, ctx(known));
+  check("a pane pin moves onto the conversation once it is known", learn.changed && learn.prefs.pins[conv] === 2 && learn.prefs.pins["pane:p1"] === undefined, learn.prefs.pins);
+  check("and the conversation's next pane has it", I.agentPinOf(learn.prefs, "pane:p9", { "pane:p9": conv }) === 2);
+  const steady = I.reconcileAgentInbox(model([card("pane:p1")]), learn.prefs, ctx(known));
+  check("a second look moves nothing", !steady.changed && steady.prefs === learn.prefs);
+  // Pinned on the pane as 2 before its id was known, and that conversation
+  // already held 5 from an older pane: the newer choice wins, 5 frees.
+  const older = I.pinAgentAs(I.pinAgentAs(empty, conv, 5), "pane:p1", 2);
+  const newer = I.reconcileAgentInbox(model([card("pane:p1")]), older, ctx(known));
+  check("the pane's newer number wins over the conversation's older one", newer.prefs.pins[conv] === 2 && newer.prefs.pins["pane:p1"] === undefined && I.agentPinHolder(newer.prefs, 5) === null, newer.prefs.pins);
+  const noConv = I.reconcileAgentInbox(model([card("pane:p1")]), paneOnly, ctx({}));
+  check("a pane with no known conversation keeps the pin on the pane", !noConv.changed && noConv.prefs.pins["pane:p1"] === 2);
+  const merged = I.reconcileAgentInbox(model([card("pane:p1")]), pinnedConv, { now: NOW, pullRequests: { "ws-a": pr({ phase: "merged" }) }, conversations: known });
+  check("a pin on the conversation keeps the row from auto-settling", !merged.prefs.settled["pane:p1"]);
+
+  // Ordering in a section: pinned first, by number, then the board's order.
+  let order = I.pinAgentAs(empty, "pane:late", 1);
+  order = I.pinAgentAs(order, "pane:mid", 7);
+  const cards = [card("pane:first"), card("pane:mid"), card("pane:second"), card("pane:late")];
+  const done = I.buildAgentInbox(model(cards), order, ctx({})).done;
+  check("pinned rows lead their section by number, the rest keep the board's order", JSON.stringify(keys(done)) === JSON.stringify(["pane:late", "pane:mid", "pane:first", "pane:second"]), keys(done));
+
+  // Where Alt+N goes.
+  const places = [
+    { key: "pane:p2", conversation: conv, target: { type: "terminal", workspaceId: "ws-b", tabId: "t2", paneId: "p2", resume: true } },
+    { key: "run:r1", conversation: null, target: { type: "run", runId: "r1", workspaceId: "ws-c" } },
+  ];
+  const jump = I.pinAgentAs(pinnedConv, "run:r1", 1);
+  check("Alt+N opens the pane that runs the pinned conversation", JSON.stringify(I.agentPinTarget(jump, 6, places)) === JSON.stringify({ type: "terminal", workspaceId: "ws-b", tabId: "t2", paneId: "p2" }));
+  check("it never wakes a sleeping one: the sleeping card shows", !("resume" in I.agentPinTarget(jump, 6, places)));
+  check("a pinned Cora chat opens its run", I.agentPinTarget(jump, 1, places).type === "run");
+  check("Alt+N with no holder does nothing", I.agentPinTarget(jump, 4, places) === null);
+  check("a holder not on screen does nothing either", I.agentPinTarget(I.pinAgentAs(empty, "pane:closed", 8), 8, places) === null);
+  // One set of nine numbers, shared by sessions and workspaces.
+  const ws = I.workspacePinKey("ws-b");
+  check("a workspace has a pin key of its own", ws === "workspace:ws-b");
+  const session5 = I.pinAgentAs(empty, "pane:s", 5);
+  const wsTakes = I.pinAgentAs(I.pinAgentAs(session5, ws, 2), ws, 5);
+  check("a workspace takes a session's number, and the session takes the workspace's old one", wsTakes.pins[ws] === 5 && wsTakes.pins["pane:s"] === 2, wsTakes.pins);
+  const sessionTakes = I.pinAgentAs(I.pinAgentAs(empty, ws, 7), "pane:s", 7, { conversations: { "pane:s": conv } });
+  check("a session takes a workspace's number; the workspace, which had it alone, loses its pin", sessionTakes.pins[conv] === 7 && sessionTakes.pins[ws] === undefined, sessionTakes.pins);
+  let mixed = empty;
+  for (let n = 1; n <= 9; n += 1) mixed = I.pinAgentAs(mixed, n % 2 ? I.workspacePinKey(`ws-${n}`) : `pane:m${n}`, n);
+  const tenthMixed = I.pinAgentAs(mixed, I.workspacePinKey("ws-new"), 2);
+  check("nine in all across both kinds", Object.keys(tenthMixed.pins).length === 9 && tenthMixed.pins["pane:m2"] === undefined, tenthMixed.pins);
+  check("a workspace's pin survives a reload", I.parseAgentInboxPrefs(JSON.parse(JSON.stringify(wsTakes)), NOW).pins[ws] === 5);
+  check("a workspace unpins", I.unpinAgent(wsTakes, ws).pins[ws] === undefined);
+  const wsPlaces = [...places, { key: ws, target: { type: "workspace", workspaceId: "ws-b" } }];
+  check("the chord opens a pinned workspace", JSON.stringify(I.agentPinTarget(wsTakes, 5, wsPlaces)) === JSON.stringify({ type: "workspace", workspaceId: "ws-b" }));
+  check("a pinned workspace that was deleted does nothing", I.agentPinTarget(I.pinAgentAs(empty, I.workspacePinKey("ws-gone"), 3), 3, wsPlaces) === null);
+  // With the board off screen (rail hidden, Workspaces folded) the jump
+  // still reaches Cora chats, background agents and workspaces.
+  const runs = [
+    { id: "r1", workspaceId: "ws-c", status: "complete" },
+    { id: "r2", workspaceId: "ws-c", status: "complete", automationId: "job-1" },
+  ];
+  const standing = I.standingPinPlaces([{ id: "ws-c" }], runs);
+  const offBoard = I.pinAgentAs(I.pinAgentAs(I.pinAgentAs(empty, "run:r1", 1), "run:r2", 2), "worktree:ws-c", 3);
+  check("with no board, a pinned Cora chat opens as its row does", JSON.stringify(I.agentPinTarget(offBoard, 1, standing)) === JSON.stringify({ type: "run", runId: "r1", workspaceId: "ws-c" }));
+  check("with no board, a pinned Loom pass opens in Automations", I.agentPinTarget(offBoard, 2, standing).type === "automation");
+  check("with no board, a pinned background agent selects its worktree", JSON.stringify(I.agentPinTarget(offBoard, 3, standing)) === JSON.stringify({ type: "workspace", workspaceId: "ws-c" }));
+  const creatorFirst = [{ key: "worktree:ws-c", target: { type: "terminal", workspaceId: "ws-a", tabId: "t", paneId: "p" } }, ...standing];
+  check("with the board on screen, its own target wins", I.agentPinTarget(offBoard, 3, creatorFirst).type === "terminal");
+  check("the first place listed wins", I.agentPinTarget(jump, 1, [{ key: "run:r1", target: { type: "workspace", workspaceId: "ws-x" } }, ...places]).type === "workspace");
 }
 
 function testSubagents(I) {
@@ -422,6 +560,117 @@ function testSubagents(I) {
   check("no card is lost: one under a subagent, or under itself, stays a row", JSON.stringify(listed) === JSON.stringify(["pane:p", "worktree:self", "worktree:x", "worktree:y"]), listed);
 }
 
+async function loadPins() {
+  const entry = path.join(OUT_DIR, "pins-entry.ts");
+  const dir = path.join(ROOT, "src", "renderer", "src", "components", "agent-board");
+  fs.writeFileSync(
+    entry,
+    [
+      `export * from ${JSON.stringify(path.join(dir, "agentPins.ts"))};`,
+      `export { publishAgentBoardSources } from ${JSON.stringify(path.join(dir, "agentBoardSources.ts"))};`,
+      `export { updateAgentInbox, getAgentInboxPrefs } from ${JSON.stringify(path.join(dir, "agentInboxStore.ts"))};`,
+      "",
+    ].join("\n"),
+  );
+  const outfile = path.join(OUT_DIR, "agent-pins.cjs");
+  await esbuild.build({
+    entryPoints: [entry],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+    logLevel: "silent",
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    nodePaths: [path.join(ROOT, "node_modules")],
+  });
+  const toasts = [];
+  const store = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => (store.has(key) ? store.get(key) : null),
+      setItem: (key, value) => store.set(key, String(value)),
+    },
+    addEventListener() {},
+    dispatchEvent: (event) => toasts.push(event.detail),
+    setTimeout: () => 0,
+    clearTimeout() {},
+  };
+  return { P: require(outfile), toasts };
+}
+
+async function testPinsInSavedLayouts(I) {
+  console.log("pins waiting in a workspace not opened yet");
+  const { P, toasts } = await loadPins();
+  const conv = "session:claude:c-7";
+  const leaf = (paneId, sessionId) => ({
+    kind: "leaf",
+    paneId,
+    ...(sessionId ? { agentSession: { runtime: "claude", sessionId, cwd: "/tmp/fake-home/project", capturedAt: "2026-01-01T00:00:00Z" } } : {}),
+  });
+  const terminal = (id, title, root) => ({ id, kind: "terminal", title, root, activePaneId: root.paneId });
+  let reads = 0;
+  const saved = {
+    "ws-b": [terminal("t-b", "Backtest", leaf("p-b", "c-7")), terminal("t-plain", "Shell", leaf("p-plain"))],
+  };
+  const sources = {
+    workspaces: [
+      { id: "ws-a", name: "Alpha", color: "var(--accent)" },
+      { id: "ws-b", name: "Beta", color: "var(--warn)" },
+    ],
+    runs: [],
+    layouts: [{ workspaceId: "ws-a", tabs: [terminal("t-a", "Main", leaf("p-a"))] }],
+    savedLayout: (workspaceId) => {
+      reads += 1;
+      return saved[workspaceId] ?? [];
+    },
+    attention: {},
+    activeWorkspaceId: "ws-a",
+    activePaneId: "p-a",
+    navigate: null,
+    branches: {},
+    closePane: null,
+    worktreeStates: {},
+  };
+  const row = (key, pin) => ({ key, pinKey: key, pin, title: "Row", card: { workspaceOwnColor: null } });
+  const empty = I.emptyAgentInboxPrefs();
+  const prefs = I.pinAgentAs(I.pinAgentAs(empty, conv, 3), "pane:p-a", 5);
+  const rows = [row("pane:p-a", 5)];
+
+  const holders = P.pinHolders(prefs, rows, sources);
+  check("the grid shows a session waiting in a saved layout as its number's holder", holders.get(3)?.title === "Backtest" && holders.get(3)?.color === "var(--warn)", [...holders]);
+  check("a row's own number is still its own", holders.get(5)?.title === "Row");
+  const standing = P.standingPinKeys(prefs, rows, sources);
+  check("a waiting session counts as standing", standing.has(conv));
+  const swapped = I.pinAgentAs(prefs, "pane:p-a", 3, { onBoard: (key) => standing.has(key) });
+  check("choosing its number swaps: the waiting session takes the chooser's old number", swapped.pins["pane:p-a"] === 3 && swapped.pins[conv] === 5, swapped.pins);
+  const blind = P.standingPinKeys(prefs, rows, { ...sources, savedLayout: null });
+  check("without the saved layouts it would have been dropped", !blind.has(conv));
+  const closed = I.pinAgentAs(I.pinAgentAs(prefs, "pane:p-gone", 7), "pane:p-a", 7, { onBoard: (key) => P.standingPinKeys(prefs, rows, sources).has(key) });
+  check("a holder whose pane is in no layout still gives its number up", closed.pins["pane:p-gone"] === undefined && closed.pins["pane:p-a"] === 7, closed.pins);
+
+  reads = 0;
+  P.pinHolders(I.pinAgentAs(empty, "pane:p-a", 5), rows, sources);
+  check("storage is not read when every pin is on the board", reads === 0, reads);
+
+  // Alt+N.
+  const went = [];
+  P.publishAgentBoardSources({ ...sources, navigate: (target) => went.push(target) });
+  P.updateAgentInbox(() => I.pinAgentAs(prefs, "pane:p-gone", 4));
+  check("Alt+N opens the waiting session's workspace on its pane", P.openPinnedAgent(3) && JSON.stringify(went[0]) === JSON.stringify({ type: "terminal", workspaceId: "ws-b", tabId: "t-b", paneId: "p-b" }), went);
+  toasts.length = 0;
+  check("Alt+N on a number nobody holds opens nothing", !P.openPinnedAgent(6) && went.length === 1);
+  check("and says how to give one", toasts[0]?.title === "Nothing pinned as 6", toasts);
+  toasts.length = 0;
+  check("Alt+N on a holder that has closed opens nothing", !P.openPinnedAgent(4) && went.length === 1);
+  check("and says it is not open, not that nothing is pinned", toasts[0]?.title === "Pin 4 is not open here", toasts);
+  check("and that its session has closed", toasts[0]?.body === "Its session has closed.", toasts);
+  P.updateAgentInbox((current) => I.pinAgentAs(current, I.workspacePinKey("ws-deleted"), 8));
+  toasts.length = 0;
+  check("Alt+N on a workspace that is gone opens nothing", !P.openPinnedAgent(8) && went.length === 1);
+  check("and says its workspace is gone, not a session", toasts[0]?.body === "Its workspace is gone.", toasts);
+  P.publishAgentBoardSources(null);
+}
+
 function testPlainWords() {
   console.log("plain words");
   const files = [path.join(ROOT, "src", "shared", "agent-inbox.ts")];
@@ -440,6 +689,8 @@ async function main() {
   testUndo(I);
   testStoredAndMerge(I);
   testSubagents(I);
+  testPinNumbers(I);
+  await testPinsInSavedLayouts(I);
   testPlainWords();
   console.log(`\n${pass} passed, ${fail} failed`);
   fs.rmSync(OUT_DIR, { recursive: true, force: true });

@@ -14,10 +14,11 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { KeyboardEvent } from "react";
 import {
   AGENT_INBOX_SECTIONS,
+  pinAgentAs,
   renameAgent,
-  setAgentPinned,
   setAgentUnread,
   settleAgent,
+  unpinAgent,
   unsettleAgent,
   type AgentInboxRow as Row,
   type AgentInboxSectionId,
@@ -41,6 +42,9 @@ import {
   useAgentInboxPrefs,
 } from "./agentInboxStore";
 import { ChevronRightIcon } from "./agentInboxIcons";
+import { pinHolders, standingPinKeys } from "./agentPins";
+import { getAgentBoardSources, useAgentBoardSources } from "./agentBoardSources";
+import type { PinHolder } from "./PinAsGrid";
 import type { AgentBoardState } from "./useAgentBoard";
 import { RAIL_VIEW_PANEL_ID } from "./railView";
 import "./agent-inbox.css";
@@ -74,6 +78,7 @@ function readShelves(): Record<ShelfId, boolean> {
   }
 }
 
+const NO_HOLDERS: ReadonlyMap<number, PinHolder> = new Map();
 const UNDO_KEYS = /mac/i.test(navigator.platform) ? "⌘Z" : "Ctrl+Z";
 
 interface Props extends AgentBoardState {
@@ -111,6 +116,19 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
     for (const section of sections) for (const row of section.rows) map.set(row.key, { row, shelf: section.shelf });
     return map;
   }, [sections]);
+  // Who holds each number, for the Pin as grid: sessions on the board,
+  // workspaces, and sessions waiting in a workspace not opened yet. A number
+  // none of them holds is free to take. Read while the menu is open only:
+  // a waiting session's saved layout comes from storage.
+  const boardSources = useAgentBoardSources();
+  const boardRows = useMemo(() => [...byKey.values()].map((entry) => entry.row), [byKey]);
+  const menuOpen = menu !== null;
+  const holders = useMemo(
+    () => (menuOpen ? pinHolders(prefs, boardRows, boardSources) : NO_HOLDERS),
+    [menuOpen, prefs, boardRows, boardSources],
+  );
+  const boardRowsRef = useRef(boardRows);
+  boardRowsRef.current = boardRows;
   // Merges finish after an await: they read the row as it is by then.
   const byKeyRef = useRef(byKey);
   byKeyRef.current = byKey;
@@ -201,7 +219,17 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
       merge: startMerge,
       settle: onSettle,
       restore: onRestore,
-      pin: (row, pinned) => updateAgentInbox((current) => setAgentPinned(current, row.key, pinned, Date.now())),
+      pinAs: (row, number) =>
+        updateAgentInbox((current) =>
+          pinAgentAs(current, row.key, number, {
+            conversations: row.pinKey !== row.key ? { [row.key]: row.pinKey } : undefined,
+            onBoard: (key) => standingPinKeys(current, boardRowsRef.current, getAgentBoardSources()).has(key),
+          }),
+        ),
+      unpin: (row) =>
+        updateAgentInbox((current) =>
+          unpinAgent(current, row.key, row.pinKey !== row.key ? { [row.key]: row.pinKey } : undefined),
+        ),
       rename: (row) => setRenaming(row.key),
       unread: (row, unread) => updateAgentInbox((current) => setAgentUnread(current, row.key, unread, Date.now())),
       copyLink: (row) => {
@@ -374,6 +402,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
         onView={(next) => setMenu((current) => (current ? { ...current, view: next } : current))}
         settled={menuEntry?.shelf === "settled"}
         unread={Boolean(menu && prefs.unread[menu.key] !== undefined)}
+        holders={holders}
         onClose={() => setMenu(null)}
         actions={actions}
       />
