@@ -7,7 +7,8 @@
 import type { TerminalAgentActivity } from "@shared/agent-board";
 import type { IpcHandle } from "./ipc";
 import { onAgentBoardChanged, signalAgentBoardChanged, subscribeAgentBoardChanged } from "./agent-board-signal";
-import { latestSessionStart } from "./agent-session-registry";
+import { createPaneConversations } from "./agent-pane-conversation";
+import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { createSessionTitleCache } from "./agent-session-titles";
 import { readTranscriptTitles } from "./agent-sleep-summary";
 import { activeWindow } from "./notify/deliver";
@@ -21,26 +22,32 @@ function accountProfileId(entry: TerminalAgentActivity): string | null {
   return null;
 }
 
-function sessionStartOf(paneId: string, runtime: TerminalAgentActivity["runtime"]) {
-  const start = latestSessionStart(paneId);
-  return start && start.runtime === runtime ? start : null;
-}
+const conversations = createPaneConversations(latestSessionStart);
 
 const sessionTitles = createSessionTitleCache({
-  transcriptOf: (paneId, runtime) => sessionStartOf(paneId, runtime)?.transcriptPath ?? null,
+  transcriptOf: (pane) => conversations.of(pane)?.transcriptPath ?? null,
   read: (path, runtime, previous) => readTranscriptTitles(path, runtime, previous),
   changed: signalAgentBoardChanged,
 });
 
+function noteActivity(snapshot: TerminalAgentActivity[]): void {
+  conversations.keep(new Set(snapshot.map((entry) => entry.paneId)));
+  sessionTitles.noteActivity(snapshot);
+}
+
 export function agentBoardActivity(): TerminalAgentActivity[] {
   const snapshot = terminalAgentActivitySnapshot();
-  sessionTitles.noteActivity(snapshot);
-  return snapshot.map((entry) => ({
-    ...entry,
-    accountProfileId: accountProfileId(entry),
-    programTitle: sessionTitles.titleFor(entry.paneId, entry.runtime),
-    conversationId: sessionStartOf(entry.paneId, entry.runtime)?.sessionId ?? null,
-  }));
+  noteActivity(snapshot);
+  return snapshot.map((entry) => {
+    const conversation = conversations.of(entry);
+    return {
+      ...entry,
+      accountProfileId: accountProfileId(entry),
+      programTitle: sessionTitles.titleFor(entry),
+      conversationId: conversation?.sessionId ?? null,
+      conversationSince: conversation?.since ?? null,
+    };
+  });
 }
 
 export function registerAgentBoardIpc(handle: IpcHandle): void {
@@ -52,5 +59,7 @@ export function registerAgentBoardIpc(handle: IpcHandle): void {
   });
   // A turn that ends or a session that starts reaches the board as this
   // ping; the titles are read then, whether or not the view reads activity.
-  subscribeAgentBoardChanged(() => sessionTitles.noteActivity(terminalAgentActivitySnapshot()));
+  subscribeAgentBoardChanged(() => noteActivity(terminalAgentActivitySnapshot()));
+  // A /clear or /resume between turns changes nothing else the board sees.
+  subscribeSessionBinds(signalAgentBoardChanged);
 }

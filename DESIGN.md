@@ -1517,10 +1517,16 @@ only when it sleeps; awake, their rows use the note and the prompt.
   cleared note leaves its text; a new prompt does not replace the program's
   title). A new session in the pane starts over, and so does a new
   conversation in the same agent (`/clear`, `/resume`); a tab's name is let
-  go once the tab no longer has it (`holdAgentName`).
-- A note written before the agent now in the pane started belongs to the
-  one before it and is ignored. A note that is the name is not said again
-  on the line under it.
+  go once the tab no longer names it (renamed, or a second agent joined it).
+- **The right conversation** (`agent-pane-conversation.ts`). A pane's
+  session record counts only for the agent now in it: not one that ended
+  or predates it, not a `claude -p` the agent runs inside its turn (Claude
+  changes conversation only on `/clear` or `/resume`, between turns), not
+  the previous Pi's session that Pi's tracker marks live again until the new
+  Pi has its own. When unsure, the row has no program title.
+- A note written before the agent now in the pane started, or before its
+  `/clear` or `/resume`, belongs to an earlier conversation and is ignored. A
+  note that is the name is not said again on the line under it.
 - **One name everywhere.** The jump palette lists the agent as "Claude Code
   · <name>", the same name and rename; the rail's agent lines pass it on as
   the task.

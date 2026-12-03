@@ -85,6 +85,11 @@ export interface TerminalAgentActivity {
    * /clear or /resume changes it while the agent process (sessionSince) stays.
    */
   conversationId?: string | null;
+  /**
+   * When the agent moved to `conversationId` (a /clear, a /resume); null when
+   * it has been in it since `sessionSince`.
+   */
+  conversationSince?: number | null;
 }
 
 /** Counts of an agent's live background work, by kind. */
@@ -641,11 +646,12 @@ const SLEEP_NAME_SOURCE: Record<AgentSleepSummary["source"], AgentNameSource> = 
 };
 
 // A pane's note outlives the agent that wrote it (it goes with the pane), so
-// a note older than the agent now in the pane says nothing about it.
+// a note older than the agent now in the pane, or than the conversation it is
+// in (a /clear keeps the agent), says nothing about it.
 function paneNote(pane: MergedPane, input: AgentBoardInput): string | null {
   const note = input.notes?.[`pane:${pane.paneId}`];
   if (!note) return null;
-  const since = pane.activity?.sessionSince ?? 0;
+  const since = Math.max(pane.activity?.sessionSince ?? 0, pane.activity?.conversationSince ?? 0);
   return note.at >= since ? note.text : null;
 }
 
@@ -877,9 +883,10 @@ export function holdAgentBoardNames(model: AgentBoardModel, memory: Map<string, 
     cards.map((card) => {
       if (!card.nameSource || card.nameSession === undefined) return card;
       present.add(card.key);
-      // A tab's name holds only while the agent is still in that tab under that name.
+      // A tab's name is a fact of now, never held: it goes once the tab is
+      // renamed or holds another agent too.
       const prior = memory.get(card.key);
-      if (prior?.source === "tab" && prior.name !== card.tabTitle) memory.delete(card.key);
+      if (prior?.source === "tab" && card.nameSource !== "tab") memory.delete(card.key);
       const held = holdAgentName(memory, card.key, card.nameSession, { name: card.title, source: card.nameSource });
       return held.name === card.title && held.source === card.nameSource
         ? card

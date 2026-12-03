@@ -25,8 +25,8 @@ export interface SessionTitlePane {
 }
 
 export interface SessionTitleDeps {
-  /** The transcript the pane's current session writes, when its CLI said so. */
-  transcriptOf: (paneId: string, runtime: TerminalAgentRuntime) => string | null;
+  /** The transcript the pane's current conversation writes, when its CLI said so. */
+  transcriptOf: (pane: SessionTitlePane) => string | null;
   read: (path: string, runtime: AgentHibernationRuntime, previous: TranscriptTitles | null) => Promise<TranscriptTitles | null>;
   /** A title changed: the Agents view reads the activity again. */
   changed: () => void;
@@ -35,8 +35,8 @@ export interface SessionTitleDeps {
 export interface SessionTitleCache {
   /** Re-reads the transcripts of panes whose agent moved since the last call. */
   noteActivity: (panes: readonly SessionTitlePane[]) => void;
-  /** The cached title of the pane's current session; no disk access. */
-  titleFor: (paneId: string, runtime: TerminalAgentRuntime) => AgentProgramTitle | null;
+  /** The cached title of the pane's current conversation; no disk access. */
+  titleFor: (pane: SessionTitlePane) => AgentProgramTitle | null;
   /** Tests: resolves when every read in flight has landed. */
   settled: () => Promise<void>;
 }
@@ -103,19 +103,26 @@ export function createSessionTitleCache(deps: SessionTitleDeps): SessionTitleCac
   return {
     noteActivity(panes) {
       const live = new Set<string>();
+      const paths = new Set<string>();
       for (const pane of panes) {
         live.add(pane.paneId);
-        const path = deps.transcriptOf(pane.paneId, pane.runtime);
-        if (!path) continue;
+        const path = deps.transcriptOf(pane);
+        if (!path) {
+          seen.delete(pane.paneId);
+          continue;
+        }
+        paths.add(path);
         const key = `${path}\n${pane.state}\n${pane.sessionSince}`;
         if (seen.get(pane.paneId) === key) continue;
         seen.set(pane.paneId, key);
         refresh(path, pane.runtime);
       }
       for (const paneId of seen.keys()) if (!live.has(paneId)) seen.delete(paneId);
+      // A title goes with the last pane that showed its conversation.
+      for (const path of conversations.keys()) if (!paths.has(path)) conversations.delete(path);
     },
-    titleFor(paneId, runtime) {
-      const path = deps.transcriptOf(paneId, runtime);
+    titleFor(pane) {
+      const path = deps.transcriptOf(pane);
       return path ? titleOf(conversations.get(path)?.titles ?? null) : null;
     },
     async settled() {

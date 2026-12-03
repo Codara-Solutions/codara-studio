@@ -9,6 +9,8 @@
 //      reader it uses (readTranscriptTitles in src/main/agent-sleep-summary.ts):
 //      no read on an activity read, a read when a turn ends, only appended
 //      bytes after the first, title records only.
+//   4. Which conversation a pane is in (src/main/agent-pane-conversation.ts):
+//      not the last agent's, not a `claude -p` run inside a turn.
 //
 //   node scripts/test-agent-session-names.cjs
 //
@@ -261,6 +263,24 @@ function checkBoard(lib) {
     memory,
   );
   check("held: a new conversation in the same agent (/clear) starts over", card(cleared, "p-n").title === "start over", card(cleared, "p-n").title);
+  const noted = { notes: { "pane:p-c": { text: "Pruning plan", at: NOW - 10 * MIN } } };
+  const beforeClear = card(board(lib, [activity("p-c", { conversationId: "c-1" })], noted), "p-c");
+  check("a note names the conversation it was written in", beforeClear.title === "Pruning plan", beforeClear.title);
+  const afterClear = card(
+    board(lib, [activity("p-c", { prompt: "start over", conversationId: "c-2", conversationSince: NOW - MIN })], noted),
+    "p-c",
+  );
+  check("a note from before a /clear does not name the new conversation", afterClear.title === "start over", afterClear.title);
+  const splitMemory = new Map();
+  lib.holdAgentBoardNames(board(lib, [activity("p-s", { tabId: "tab-g", tabTitle: "Greenhouse sensors" })]), splitMemory);
+  const split = lib.holdAgentBoardNames(
+    board(lib, [
+      activity("p-s", { tabId: "tab-g", tabTitle: "Greenhouse sensors", prompt: "check probe 2" }),
+      activity("p-s2", { tabId: "tab-g", tabTitle: "Greenhouse sensors" }),
+    ]),
+    splitMemory,
+  );
+  check("held: a tab's name is let go once a second agent joins the tab", card(split, "p-s").title === "check probe 2", card(split, "p-s").title);
   const tabMemory = new Map();
   lib.holdAgentBoardNames(board(lib, [activity("p-t", { tabTitle: "Fence quote" })]), tabMemory);
   const moved = lib.holdAgentBoardNames(board(lib, [activity("p-t", { prompt: "and the gate" })]), tabMemory);
@@ -309,7 +329,7 @@ async function checkCache(titles) {
   let changes = 0;
   let current = { offset: 10, size: 10, customTitle: null, aiTitle: "Mulch order" };
   const cache = createSessionTitleCache({
-    transcriptOf: (paneId) => (paneId === "p1" ? "/tmp/fake-home/p1.jsonl" : null),
+    transcriptOf: (pane) => (pane.paneId === "p1" ? "/tmp/fake-home/p1.jsonl" : null),
     read: async (file, runtime, previous) => {
       reads.push({ file, runtime, previous });
       return current;
@@ -319,15 +339,16 @@ async function checkCache(titles) {
     },
   });
   const pane = (state) => [{ paneId: "p1", runtime: "claude", state, sessionSince: 1 }, { paneId: "p2", runtime: "grok", state, sessionSince: 1 }];
-  check("nothing cached before the first read", cache.titleFor("p1", "claude") === null);
+  const p1 = { paneId: "p1", runtime: "claude", state: "done", sessionSince: 1 };
+  check("nothing cached before the first read", cache.titleFor(p1) === null);
   cache.noteActivity(pane("working"));
   await cache.settled();
   check("the first sight reads once", reads.length === 1 && reads[0].previous === null, reads);
   check("a new title pings the view", changes === 1);
-  check("the cached title is handed out", cache.titleFor("p1", "claude")?.text === "Mulch order");
+  check("the cached title is handed out", cache.titleFor(p1)?.text === "Mulch order");
   for (let i = 0; i < 5; i += 1) {
     cache.noteActivity(pane("working"));
-    cache.titleFor("p1", "claude");
+    cache.titleFor(p1);
   }
   await cache.settled();
   check("activity reads and renders read nothing", reads.length === 1, reads.length);
@@ -336,11 +357,96 @@ async function checkCache(titles) {
   await cache.settled();
   check("a turn that ends reads again", reads.length === 2 && reads[1].previous?.offset === 10, reads[1]);
   check("from where the last read stopped", reads[1].previous?.aiTitle === "Mulch order");
-  check("and the new title is handed out", cache.titleFor("p1", "claude")?.text === "Mulch order for spring" && changes === 2);
+  check("and the new title is handed out", cache.titleFor(p1)?.text === "Mulch order for spring" && changes === 2);
   cache.noteActivity(pane("done"));
   await cache.settled();
   check("an unchanged title does not ping", changes === 2 && reads.length === 2);
   check("a pane with no known transcript is never read", reads.every((entry) => entry.file === "/tmp/fake-home/p1.jsonl"));
+  cache.noteActivity([]);
+  check("a closed pane's title is dropped", cache.titleFor(p1) === null);
+  cache.noteActivity(pane("done"));
+  await cache.settled();
+  check("and read afresh if its conversation shows again", reads.length === 3 && reads[2].previous === null, reads[2]);
+}
+
+function checkConversations(conv, registry) {
+  const { createPaneConversations } = conv;
+  const T0 = NOW - 60 * MIN;
+  let record = null;
+  const panes = createPaneConversations(() => record);
+  const at = (ms) => new Date(ms).toISOString();
+  const rec = (sessionId, extra = {}) => ({
+    paneId: "p1",
+    runtime: "claude",
+    sessionId,
+    transcriptPath: `/tmp/fake-home/${sessionId}.jsonl`,
+    timestamp: at(T0),
+    ...extra,
+  });
+  const pane = (extra = {}) => ({ paneId: "p1", runtime: "claude", state: "idle", sessionSince: T0, ...extra });
+
+  record = rec("c-1", { source: "startup" });
+  const first = panes.of(pane());
+  check("a conversation the agent started in is taken", first?.sessionId === "c-1" && first.since === null, first);
+
+  // A `claude -p` run by the agent's own tool rebinds the pane mid-turn.
+  record = rec("one-shot", { source: "startup", timestamp: at(T0 + 30 * MIN) });
+  check("a one-shot's start mid-turn keeps the agent's conversation", panes.of(pane({ state: "working" }))?.sessionId === "c-1");
+  record = rec("one-shot", { source: "stop", timestamp: at(T0 + 31 * MIN) });
+  check("and so does its stop", panes.of(pane({ state: "working" }))?.transcriptPath === "/tmp/fake-home/c-1.jsonl");
+  record = rec("c-1", { source: "stop", timestamp: at(T0 + 32 * MIN) });
+  check("the agent's own turn end", panes.of(pane({ state: "done" }))?.sessionId === "c-1");
+
+  record = rec("c-2", { source: "clear", timestamp: at(T0 + 40 * MIN) });
+  const cleared = panes.of(pane());
+  check("/clear moves to the new conversation and says when", cleared?.sessionId === "c-2" && cleared.since === T0 + 40 * MIN, cleared);
+  record = rec("c-3", { source: "prompt", timestamp: at(T0 + 50 * MIN) });
+  check("a missed /clear is taken once the turn ends", panes.of(pane({ state: "working" }))?.sessionId === "c-2" && panes.of(pane({ state: "done" }))?.sessionId === "c-3");
+
+  // The agent before this one in the pane.
+  record = rec("c-3", { timestamp: at(T0 + 50 * MIN) });
+  check("a record older than the agent in the pane is not its conversation", panes.of(pane({ sessionSince: T0 + 70 * MIN })) === null);
+  const codex = createPaneConversations(() => record);
+  const codexPane = pane({ runtime: "codex", sessionSince: T0 + 10 * MIN });
+  record = rec("x-1", { runtime: "codex", active: true, source: "process", timestamp: at(T0 + 10 * MIN) });
+  check("Codex: the session its process holds", codex.of(codexPane)?.sessionId === "x-1");
+  record = rec("x-1", { runtime: "codex", active: false, timestamp: at(T0 + 20 * MIN) });
+  check("Codex: a session that ended is not the next one's", codex.of({ ...codexPane, sessionSince: T0 + 20 * MIN }) === null);
+  record = rec("x-2", { runtime: "codex", active: true, source: "process", timestamp: at(T0 + 21 * MIN) });
+  check("Codex: the new session once its process holds it", codex.of({ ...codexPane, sessionSince: T0 + 20 * MIN })?.sessionId === "x-2");
+  record = rec("cl-1", { runtime: "claude", source: "startup", timestamp: at(T0 + 22 * MIN) });
+  check("Codex: a claude run inside it changes nothing", codex.of({ ...codexPane, sessionSince: T0 + 20 * MIN })?.sessionId === "x-2");
+
+  // Pi marks the last Pi's session live again until the new one has a file.
+  const pi = createPaneConversations(() => record);
+  const piPane = { paneId: "p1", runtime: "pi", state: "idle", sessionSince: T0 };
+  record = rec("h-1", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + MIN) });
+  check("Pi: the session it runs", pi.of(piPane)?.sessionId === "h-1");
+  const fresh = { ...piPane, sessionSince: T0 + 30 * MIN };
+  record = rec("h-1", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 30 * MIN) });
+  check("Pi: the last Pi's session is not the new one's", pi.of(fresh) === null);
+  check("Pi: not during its first turn either", pi.of({ ...fresh, state: "working" }) === null);
+  record = rec("h-2", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 31 * MIN) });
+  check("Pi: its own session once it has one", pi.of({ ...fresh, state: "working" })?.sessionId === "h-2");
+  const resumed = { ...piPane, sessionSince: T0 + 60 * MIN };
+  record = rec("h-2", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 60 * MIN) });
+  pi.of({ ...resumed, state: "working" });
+  check("Pi: a resumed session is taken once a turn ends in it", pi.of({ ...resumed, state: "done" })?.sessionId === "h-2");
+
+  panes.keep(new Set());
+  record = rec("c-9", { source: "prompt", timestamp: at(T0 + 80 * MIN) });
+  check("a closed pane is forgotten", panes.of(pane({ state: "working" }))?.sessionId === "c-9");
+
+  const pings = [];
+  const stop = registry.subscribeSessionBinds((bound) => pings.push(bound.sessionId));
+  const bind = (sessionId, source, ms) =>
+    registry.recordSessionStart({ paneId: "p-bind", runtime: "claude", sessionId, source, timestamp: at(ms) });
+  bind("b-1", "startup", T0);
+  bind("b-1", "stop", T0 + MIN);
+  bind("b-2", "clear", T0 + 2 * MIN);
+  stop();
+  check("a /clear pings the board; a turn of the same session does not", pings.join(",") === "b-1,b-2", pings);
+  registry.__resetAgentSessionRegistryForTest();
 }
 
 async function main() {
@@ -348,6 +454,8 @@ async function main() {
   const lib = await bundle(path.join(SHARED_DIR, "agent-board.ts"), "board");
   const summary = await bundle(path.join(ROOT, "src", "main", "agent-sleep-summary.ts"), "summary");
   const titles = await bundle(path.join(ROOT, "src", "main", "agent-session-titles.ts"), "titles");
+  const conv = await bundle(path.join(ROOT, "src", "main", "agent-pane-conversation.ts"), "conversation");
+  const registry = await bundle(path.join(ROOT, "src", "main", "agent-session-registry.ts"), "registry");
   console.log("Names");
   checkNames(names);
   checkHold(names);
@@ -358,6 +466,8 @@ async function main() {
   await checkReader(summary);
   console.log("Title cache");
   await checkCache(titles);
+  console.log("Pane conversations");
+  checkConversations(conv, registry);
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail > 0) process.exitCode = 1;
 }
