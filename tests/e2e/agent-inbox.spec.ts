@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Locator, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -295,6 +295,75 @@ async function railShot(page: Page, name: string, extra?: { height?: number }): 
     path: join(SHOTS, name),
     clip: { x: Math.max(0, box.x - 8), y: Math.max(0, box.y - 44), width: box.width + 16, height: (extra?.height ?? box.height) + 52 },
   });
+}
+
+// A workspace row's Pin as grid, open, with the rail at its narrowest and at
+// the width the test runs at, in the dark and the light theme. Leaves the
+// grid open as it found it, at the width and in the theme it found.
+async function workspaceGridShots(page: Page, workspaceRow: Locator): Promise<void> {
+  if (!SHOTS) return;
+  const handle = page.getByRole("separator", { name: "Resize the workspaces panel" });
+  const railEdge = async () => {
+    const box = await handle.boundingBox();
+    return box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+  };
+  const start = await railEdge();
+  // Off the rail and the menu, so no tooltip covers the grid.
+  const moveOff = async () => {
+    const edge = await railEdge();
+    if (edge) await page.mouse.move(edge.x + 480, edge.y);
+    await page.waitForTimeout(300);
+  };
+  const dragRailTo = async (x: number) => {
+    const from = await railEdge();
+    if (!from) return;
+    await page.keyboard.press("Escape");
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(x, from.y, { steps: 8 });
+    await page.mouse.up();
+    await moveOff();
+  };
+  const saved = await page.evaluate(() => {
+    const root = document.documentElement;
+    return { theme: root.dataset.theme ?? null, mode: root.dataset.themeMode ?? null, light: root.classList.contains("light") };
+  });
+  const menu = page.getByRole("menu", { name: "Workspace actions" });
+  const grid = menu.getByRole("group", { name: "Pin Finance as" });
+  const openGrid = async () => {
+    if (await grid.isVisible()) return;
+    if (!(await menu.isVisible())) await workspaceRow.click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Pin as" }).click();
+    await expect(grid).toBeVisible();
+    await moveOff();
+  };
+  const widths = [{ name: "min", x: 0 }, ...(start ? [{ name: "default", x: start.x }] : [])];
+  for (const { name, x } of widths) {
+    await dragRailTo(x);
+    for (const mode of ["dark", "light"] as const) {
+      await setTheme(page, mode);
+      await openGrid();
+      await page.waitForTimeout(250);
+      const rowBox = await workspaceRow.boundingBox();
+      const menuBox = await menu.boundingBox();
+      if (!rowBox || !menuBox) continue;
+      const top = Math.max(0, Math.min(rowBox.y, menuBox.y) - 60);
+      await page.screenshot({
+        path: join(SHOTS, `workspace-pin-as-${name}-${mode}.png`),
+        clip: { x: 0, y: top, width: Math.max(rowBox.x + rowBox.width, menuBox.x + menuBox.width) + 24, height: Math.max(rowBox.y + rowBox.height, menuBox.y + menuBox.height) - top + 24 },
+      });
+    }
+  }
+  await page.evaluate((theme) => {
+    const root = document.documentElement;
+    if (theme.theme === null) delete root.dataset.theme;
+    else root.dataset.theme = theme.theme;
+    if (theme.mode === null) delete root.dataset.themeMode;
+    else root.dataset.themeMode = theme.mode;
+    root.classList.toggle("light", theme.light);
+  }, saved);
+  await openGrid();
+  await grid.getByRole("menuitemradio", { name: "1, free" }).focus();
 }
 
 test("the Agents tab is an inbox with sections, settle, undo and merge", async () => {
@@ -662,13 +731,19 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       const grid = menu.getByRole("group", { name: "Pin Finance as" });
       await expect(grid.getByRole("menuitemradio", { name: "3, taken by Backtest 2026, swaps" })).toBeVisible();
       await expect(grid.getByRole("menuitemradio", { name: "1, free" })).toBeFocused();
-      if (SHOTS) await menu.screenshot({ path: join(SHOTS, "workspace-pin-as.png") });
+      if (SHOTS) await workspaceGridShots(page, finance);
       await page.keyboard.press("5");
       await expect(menu).toHaveCount(0);
       await expect(finance.locator("[data-agent-pin]").first()).toHaveText("5");
       if (SHOTS) await finance.screenshot({ path: join(SHOTS, "workspace-pin-keycap.png") });
       await page.locator('[data-workspace-id="ws-trading"]').first().click();
       await expect(page.locator('[data-workspace-id="ws-trading"]').first()).toHaveAttribute("data-active", "true");
+      await page.keyboard.press(PINNED(5));
+      await expect(finance).toHaveAttribute("data-active", "true", { timeout: 10_000 });
+      // With a workspace pinned, a number nobody holds still switches to the
+      // workspace at that place in the rail.
+      await page.keyboard.press(PINNED(2));
+      await expect(page.locator('[data-workspace-id="ws-sub"]').first()).toHaveAttribute("data-active", "true");
       await page.keyboard.press(PINNED(5));
       await expect(finance).toHaveAttribute("data-active", "true", { timeout: 10_000 });
       // One set of nine: the workspace's 5 shows as taken in a session's grid.
