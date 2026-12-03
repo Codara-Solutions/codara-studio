@@ -1,6 +1,6 @@
 // Which session a row of the rail's Agents list is, and what it asks or does
 // (DESIGN.md, "Session names in the Agents list (2026-12)"). Pure, so
-// scripts/test-agent-session-name.cjs loads it without the app.
+// scripts/test-agent-session-names.cjs loads it without the app.
 //
 // The name comes from the best source that has one: the user's name for a
 // tab that holds this agent alone, the user's rename inside the agent program
@@ -66,7 +66,9 @@ export function clipAgentLine(text: unknown, max: number): string | null {
   const room = plain.slice(0, max - 1);
   const space = room.lastIndexOf(" ");
   // A single word longer than the line has no boundary to keep: cut it.
-  const cut = space >= Math.floor(max / 2) ? room.slice(0, space) : room;
+  let cut = space >= Math.floor(max / 2) ? room.slice(0, space) : room;
+  // Never half of a character outside the basic plane (an emoji).
+  if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
   return `${cut.replace(/[\s.,;:!?-]+$/, "")}…`;
 }
 

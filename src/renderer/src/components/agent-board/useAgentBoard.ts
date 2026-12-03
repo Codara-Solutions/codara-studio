@@ -4,6 +4,7 @@ import {
   holdAgentBoardNames,
   type AgentBoardCard,
   type AgentBoardLayoutPane,
+  type AgentBoardNote,
   type AgentBoardModel,
   type AgentBoardRunLive,
   type TerminalAgentActivity,
@@ -365,10 +366,12 @@ function sameCard(a: AgentBoardCard, b: AgentBoardCard): boolean {
   );
 }
 
-/** Each agent's note text by its card's key, for the names and lines built from them. */
-export function noteTexts(notes: ReturnType<typeof useAgentNotes>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, note] of Object.entries(notes)) if (note.entry.note) out[key] = note.entry.note;
+/** Each agent's note and when it was written, by its card's key, for the names and lines built from them. */
+export function noteTexts(notes: ReturnType<typeof useAgentNotes>): Record<string, AgentBoardNote> {
+  const out: Record<string, AgentBoardNote> = {};
+  for (const [key, note] of Object.entries(notes)) {
+    if (note.entry.note) out[key] = { text: note.entry.note, at: note.entry.updatedAt };
+  }
   return out;
 }
 

@@ -1515,7 +1515,12 @@ only when it sleeps; awake, their rows use the note and the prompt.
 - **No flicker.** A held name gives way only to a source as good or better:
   a newer title from the same source replaces it, a worse one never does (a
   cleared note leaves its text; a new prompt does not replace the program's
-  title). A new session in the pane starts over (`holdAgentName`).
+  title). A new session in the pane starts over, and so does a new
+  conversation in the same agent (`/clear`, `/resume`); a tab's name is let
+  go once the tab no longer has it (`holdAgentName`).
+- A note written before the agent now in the pane started belongs to the
+  one before it and is ignored. A note that is the name is not said again
+  on the line under it.
 - **One name everywhere.** The jump palette lists the agent as "Claude Code
   · <name>", the same name and rename; the rail's agent lines pass it on as
   the task.

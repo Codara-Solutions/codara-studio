@@ -80,6 +80,11 @@ export interface TerminalAgentActivity {
    * mains and for agents whose transcript main does not know.
    */
   programTitle?: AgentProgramTitle | null;
+  /**
+   * The conversation the pane's agent is in now, when its CLI said so: a
+   * /clear or /resume changes it while the agent process (sessionSince) stays.
+   */
+  conversationId?: string | null;
 }
 
 /** Counts of an agent's live background work, by kind. */
@@ -268,9 +273,15 @@ export interface AgentBoardInput {
    * The note each agent put on the rail (codara_workspace_status), by its
    * card's key ("pane:<id>", "run:<id>").
    */
-  notes?: Readonly<Record<string, string>>;
+  notes?: Readonly<Record<string, AgentBoardNote>>;
   /** How long a finished Cora run stays under Done. */
   doneWindowMs?: number;
+}
+
+/** An agent's rail note and when it was written. */
+export interface AgentBoardNote {
+  text: string;
+  at: number;
 }
 
 export const AGENT_BOARD_DONE_WINDOW_MS = 12 * 60 * 60 * 1000;
@@ -521,7 +532,7 @@ function coraCard(
   const target: NavigationTarget = run.automationId && !run.boardCardId
     ? { type: "automation", jobId: run.automationId, runId: run.id, workspaceId: run.workspaceId }
     : { type: "run", runId: run.id, workspaceId: run.workspaceId };
-  const note = input.notes?.[`run:${run.id}`];
+  const note = input.notes?.[`run:${run.id}`]?.text;
   let says: AgentSays | null;
   if (placement.bucket === "working") says = agentSays("working", note, live?.tool, agentBoardLine(live?.text, SAYS_SOURCE_MAX));
   else if (question) says = agentSays("asks", agentBoardLine(question.message, SAYS_SOURCE_MAX));
@@ -629,12 +640,26 @@ const SLEEP_NAME_SOURCE: Record<AgentSleepSummary["source"], AgentNameSource> = 
   "tab-title": "tab-shared",
 };
 
+// A pane's note outlives the agent that wrote it (it goes with the pane), so
+// a note older than the agent now in the pane says nothing about it.
+function paneNote(pane: MergedPane, input: AgentBoardInput): string | null {
+  const note = input.notes?.[`pane:${pane.paneId}`];
+  if (!note) return null;
+  const since = pane.activity?.sessionSince ?? 0;
+  return note.at >= since ? note.text : null;
+}
+
+// The session a held name belongs to: the agent process and its conversation.
+function nameSession(activity: TerminalAgentActivity | null): string {
+  return `${activity?.sessionSince ?? ""}:${activity?.conversationId ?? ""}`;
+}
+
 function terminalName(pane: MergedPane, input: AgentBoardInput, aloneInTab: boolean): AgentName {
   const live = agentSessionName({
     tabTitle: pane.tabTitle,
     aloneInTab,
     programTitle: pane.activity?.programTitle ?? null,
-    note: input.notes?.[`pane:${pane.paneId}`],
+    note: paneNote(pane, input),
     prompt: pane.activity?.prompt,
     agentLabel: agentBoardRuntimeLabel(pane.runtime),
   });
@@ -670,7 +695,8 @@ function terminalCard(
   // The working stretch, not the turn: a turn that waited on the user in the
   // middle has been working only since the answer.
   if (placement.bucket === "working") since = activity?.workingSince ?? activity?.turnStartedAt ?? since;
-  const note = input.notes?.[`pane:${pane.paneId}`];
+  // A note that is already the name is not said again under it.
+  const note = name.source === "note" ? null : paneNote(pane, input);
   let says: AgentSays | null;
   if (placement.bucket === "working") {
     says = agentSays(
@@ -704,7 +730,7 @@ function terminalCard(
     account: (pane.accountProfileId && input.accountLabels?.[pane.accountProfileId]) || null,
     title: name.name,
     nameSource: name.source,
-    nameSession: String(activity?.sessionSince ?? ""),
+    nameSession: nameSession(activity),
     tabTitle: agentBoardLine(pane.tabTitle, 120),
     message: agentBoardLine(message),
     tool:
@@ -751,7 +777,7 @@ function sleepingCard(
     account: (pane.accountProfileId && input.accountLabels?.[pane.accountProfileId]) || null,
     title: name.name,
     nameSource: name.source,
-    nameSession: String(pane.activity?.sessionSince ?? ""),
+    nameSession: nameSession(pane.activity),
     tabTitle: agentBoardLine(pane.tabTitle, 120),
     message: agentBoardLine(asked) ?? SLEEPING_MESSAGE,
     tool: null,
@@ -771,7 +797,7 @@ function sleepingCard(
       "said",
       agentBoardLine(asked, SAYS_SOURCE_MAX),
       agentBoardLine(pane.activity?.message, SAYS_SOURCE_MAX),
-      input.notes?.[`pane:${pane.paneId}`],
+      name.source === "note" ? null : paneNote(pane, input),
     ),
   };
 }
@@ -851,6 +877,9 @@ export function holdAgentBoardNames(model: AgentBoardModel, memory: Map<string, 
     cards.map((card) => {
       if (!card.nameSource || card.nameSession === undefined) return card;
       present.add(card.key);
+      // A tab's name holds only while the agent is still in that tab under that name.
+      const prior = memory.get(card.key);
+      if (prior?.source === "tab" && prior.name !== card.tabTitle) memory.delete(card.key);
       const held = holdAgentName(memory, card.key, card.nameSession, { name: card.title, source: card.nameSource });
       return held.name === card.title && held.source === card.nameSource
         ? card

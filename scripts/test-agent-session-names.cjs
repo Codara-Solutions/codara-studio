@@ -158,6 +158,8 @@ function checkClip(names) {
   check("it is cut on a word boundary", long.startsWith(clipped.slice(0, -1)) && long[clipped.length - 1] === " ", clipped);
   check("a short line is left alone", clipAgentLine("  Water the seedlings  ", 60) === "Water the seedlings");
   check("an empty text says nothing", clipAgentLine("   ", 60) === null);
+  const emoji = clipAgentLine(`${"a".repeat(8)}\u{1F331}${"b".repeat(20)}`, 10);
+  check("an emoji is never cut in half", !/[\ud800-\udbff]…$/.test(emoji) && emoji.endsWith("…"), emoji);
 }
 
 function checkBoard(lib) {
@@ -172,15 +174,29 @@ function checkBoard(lib) {
       activity("p-quiet", { state: "idle" }),
       activity("p-grok", { runtime: "grok", state: "idle", prompt: "list the frost dates" }),
     ],
-    { notes: { "pane:p-work": "Comparing night readings" } },
+    { notes: { "pane:p-work": { text: "Comparing night readings", at: NOW - MIN } } },
   );
   const ask = card(model, "p-ask");
   check("an awake session shows its program's title", ask.title === "Spring planting plan" && ask.nameSource === "program", ask.title);
   check("needs you: the question after Asks", ask.says?.kind === "asks" && ask.says.text === "Plant the tomatoes in bed 2 or bed 4?", ask.says);
   check("a wait with no question asked falls back to the branch", card(model, "p-wait").says === null, card(model, "p-wait").says);
   const work = card(model, "p-work");
-  check("working: the agent's note first", work.says?.kind === "working" && work.says.text === "Comparing night readings", work.says);
-  check("the note also names a session with no title", work.title === "Comparing night readings", work.title);
+  check("the note names a session with no title", work.title === "Comparing night readings", work.title);
+  check("a note that is the name is not said again: the step", work.says?.kind === "working" && work.says.text === "Reading sensor_log.csv", work.says);
+  const titledWork = card(
+    board(lib, [activity("p-work", { state: "working", step: "Reading sensor_log.csv", programTitle: { text: "Sensor drift", renamed: false } })], {
+      notes: { "pane:p-work": { text: "Comparing night readings", at: NOW - MIN } },
+    }),
+    "p-work",
+  );
+  check("working: the agent's note first", titledWork.says?.text === "Comparing night readings", titledWork.says);
+  const stale = card(
+    board(lib, [activity("p-work", { state: "working", prompt: "sort the seed packets" })], {
+      notes: { "pane:p-work": { text: "Reviewing the fence quote", at: NOW - 2 * 60 * MIN } },
+    }),
+    "p-work",
+  );
+  check("a note from the agent before this one in the pane is ignored", stale.title === "sort the seed packets" && stale.says === null, stale);
   const unnoted = card(board(lib, [activity("p-work", { state: "working", step: "Reading sensor_log.csv" })]), "p-work");
   check("working without a note: the step it reports", unnoted.says?.text === "Reading sensor_log.csv", unnoted.says);
   const done = card(model, "p-done");
@@ -229,7 +245,7 @@ function checkBoard(lib) {
   // The name holds: the note goes, the name stays.
   const memory = new Map();
   const withNote = lib.holdAgentBoardNames(
-    board(lib, [activity("p-n", { prompt: "what next" })], { notes: { "pane:p-n": "Pruning plan" } }),
+    board(lib, [activity("p-n", { prompt: "what next" })], { notes: { "pane:p-n": { text: "Pruning plan", at: NOW - MIN } } }),
     memory,
   );
   check("held: the note names it", card(withNote, "p-n").title === "Pruning plan");
@@ -240,6 +256,15 @@ function checkBoard(lib) {
     memory,
   );
   check("held: a better source still replaces it", card(titled, "p-n").title === "Orchard pruning");
+  const cleared = lib.holdAgentBoardNames(
+    board(lib, [activity("p-n", { prompt: "start over", conversationId: "c-2" })]),
+    memory,
+  );
+  check("held: a new conversation in the same agent (/clear) starts over", card(cleared, "p-n").title === "start over", card(cleared, "p-n").title);
+  const tabMemory = new Map();
+  lib.holdAgentBoardNames(board(lib, [activity("p-t", { tabTitle: "Fence quote" })]), tabMemory);
+  const moved = lib.holdAgentBoardNames(board(lib, [activity("p-t", { prompt: "and the gate" })]), tabMemory);
+  check("held: a tab's name is let go once the tab no longer has it", card(moved, "p-t").title === "and the gate", card(moved, "p-t").title);
   lib.holdAgentBoardNames(board(lib, []), memory);
   check("held: an agent that left the board is forgotten", memory.size === 0, [...memory.keys()]);
 

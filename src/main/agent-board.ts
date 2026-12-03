@@ -21,11 +21,13 @@ function accountProfileId(entry: TerminalAgentActivity): string | null {
   return null;
 }
 
+function sessionStartOf(paneId: string, runtime: TerminalAgentActivity["runtime"]) {
+  const start = latestSessionStart(paneId);
+  return start && start.runtime === runtime ? start : null;
+}
+
 const sessionTitles = createSessionTitleCache({
-  transcriptOf: (paneId, runtime) => {
-    const start = latestSessionStart(paneId);
-    return start && start.runtime === runtime ? start.transcriptPath ?? null : null;
-  },
+  transcriptOf: (paneId, runtime) => sessionStartOf(paneId, runtime)?.transcriptPath ?? null,
   read: (path, runtime, previous) => readTranscriptTitles(path, runtime, previous),
   changed: signalAgentBoardChanged,
 });
@@ -37,6 +39,7 @@ export function agentBoardActivity(): TerminalAgentActivity[] {
     ...entry,
     accountProfileId: accountProfileId(entry),
     programTitle: sessionTitles.titleFor(entry.paneId, entry.runtime),
+    conversationId: sessionStartOf(entry.paneId, entry.runtime)?.sessionId ?? null,
   }));
 }
 
