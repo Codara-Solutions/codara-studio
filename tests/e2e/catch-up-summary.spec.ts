@@ -56,7 +56,7 @@ function pane(id: string, title: string, reports: Report[], now: number, gotItAg
   };
 }
 
-// One coordinator session, an hour of work: 7 reports about 4 subjects.
+// One coordinator session, an hour of work: 7 reports, 9 results about 4 subjects.
 const DESK: Report[] = [
   {
     text: "The checks on #48 were red; the date parser is fixed",
@@ -212,9 +212,11 @@ test("Finished is a summary by subject; a line opens its newest report and the e
     const lines = finished.getByTestId("catch-up-subject");
 
     await test.step("the header and one line per subject, newest first", async () => {
-      await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`7 reports from 1 session, since ${await clock(page, now - 65 * MIN)}`);
+      // 9 results in 7 reports: "Two slow tests are pinned" and the notes join the session's own line.
+      await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`9 updates from 1 session, since ${await clock(page, now - 65 * MIN)}`);
       await expect(lines).toHaveCount(4);
       await expect(lines.nth(0)).toContainText("What the night builder left: a draft of the watering schedule and two open questions.");
+      await expect(lines.nth(0)).toContainText("3 updates");
       await expect(lines.nth(1)).toContainText("#51 is through its review rounds and merged.");
       await expect(lines.nth(1)).toContainText("merged");
       await expect(lines.nth(2)).toContainText("Seed export is waiting for the second builder");
@@ -324,7 +326,7 @@ test("past five subjects: four lines and 'and N more', which opens the rest", as
   try {
     const finished = page.locator('[data-testid="catch-up-panel"]').getByRole("region", { name: "Finished" });
     const lines = finished.getByTestId("catch-up-subject");
-    await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`12 reports from 3 sessions, since ${await clock(page, now - 75 * MIN)}`);
+    await expect(finished.getByTestId("catch-up-summary-count")).toHaveText(`12 updates from 3 sessions, since ${await clock(page, now - 75 * MIN)}`);
     await expect(lines).toHaveCount(4);
     await expect(lines.nth(0)).toContainText("Left the pruning notes in the shared folder.");
     await expect(lines.nth(1)).toContainText("Bed sizes are in centimetres now");
