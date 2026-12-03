@@ -315,6 +315,11 @@ function checkEntries(lib) {
   assert.equal(get("pane:p-claude").kind, "agent");
   assert.equal(get("pane:p-claude").label, "Claude Code · Terminal pane 2");
   assert.deepEqual(get("pane:p-claude").target, { workspaceId: "a", tabId: "t-term", paneId: "p-claude" });
+  // The session's name in the Agents list, when it has one; its pane still matches.
+  const named = buildJumpEntries(sources({ agentNames: { "p-claude": "Invoice export fix" } }));
+  const namedClaude = named.find((e) => e.id === "pane:p-claude");
+  assert.equal(namedClaude.label, "Claude Code · Invoice export fix");
+  assert.ok(namedClaude.keywords.includes("Terminal pane 2"));
   // The plain terminal row lands on the active plain pane.
   assert.deepEqual(get("tab:t-term").target, { workspaceId: "a", tabId: "t-term", paneId: "p-shell" });
   assert.equal(get("tab:t-term").current, true);

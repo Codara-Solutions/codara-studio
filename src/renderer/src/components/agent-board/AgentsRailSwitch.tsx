@@ -2,6 +2,7 @@ import { Suspense, lazy, useRef } from "react";
 import type { KeyboardEvent } from "react";
 import { useAgentBoard } from "./useAgentBoard";
 import { useAgentInbox } from "./useAgentInbox";
+import { usePublishAgentSessionNames } from "./agentSessionNames";
 import { usePublishAgentLines } from "../workspace-status/agentLinesStore";
 import { HistoryIcon } from "../icons";
 import { useTip } from "../tooltip/Tooltip";
@@ -39,6 +40,8 @@ export default function AgentsRailSwitch({
   const board = useAgentBoard(live);
   // The workspace rows' agent lines come from the same board.
   usePublishAgentLines(board.model);
+  // So does the name the jump palette gives each session.
+  usePublishAgentSessionNames(board.model);
   const inbox = useAgentInbox(board.model, board.now);
   // Settled agents wait quietly: the badge counts Needs you only.
   const needsYou = inbox.needsYou;

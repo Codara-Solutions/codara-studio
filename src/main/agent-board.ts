@@ -1,11 +1,15 @@
 // Main's side of the rail's Agents view: the terminal notifier's per-pane
-// activity, completed with the CLI account each pane was started on, and the
-// coalesced "changed" ping (agent-board-signal.ts) sent to the window.
+// activity, completed with the CLI account each pane was started on and the
+// title its agent program gave the conversation, and the coalesced "changed"
+// ping (agent-board-signal.ts) sent to the window.
 // Cora runs need nothing from here: the renderer already holds every run.
 
 import type { TerminalAgentActivity } from "@shared/agent-board";
 import type { IpcHandle } from "./ipc";
-import { onAgentBoardChanged } from "./agent-board-signal";
+import { onAgentBoardChanged, signalAgentBoardChanged, subscribeAgentBoardChanged } from "./agent-board-signal";
+import { latestSessionStart } from "./agent-session-registry";
+import { createSessionTitleCache } from "./agent-session-titles";
+import { readTranscriptTitles } from "./agent-sleep-summary";
 import { activeWindow } from "./notify/deliver";
 import * as pty from "./pty-manager";
 import { terminalAgentActivitySnapshot } from "./terminal-agent-notify";
@@ -17,10 +21,22 @@ function accountProfileId(entry: TerminalAgentActivity): string | null {
   return null;
 }
 
+const sessionTitles = createSessionTitleCache({
+  transcriptOf: (paneId, runtime) => {
+    const start = latestSessionStart(paneId);
+    return start && start.runtime === runtime ? start.transcriptPath ?? null : null;
+  },
+  read: (path, runtime, previous) => readTranscriptTitles(path, runtime, previous),
+  changed: signalAgentBoardChanged,
+});
+
 export function agentBoardActivity(): TerminalAgentActivity[] {
-  return terminalAgentActivitySnapshot().map((entry) => ({
+  const snapshot = terminalAgentActivitySnapshot();
+  sessionTitles.noteActivity(snapshot);
+  return snapshot.map((entry) => ({
     ...entry,
     accountProfileId: accountProfileId(entry),
+    programTitle: sessionTitles.titleFor(entry.paneId, entry.runtime),
   }));
 }
 
@@ -31,4 +47,7 @@ export function registerAgentBoardIpc(handle: IpcHandle): void {
     if (!win || win.webContents.isDestroyed()) return;
     win.webContents.send("agent-board:changed");
   });
+  // A turn that ends or a session that starts reaches the board as this
+  // ping; the titles are read then, whether or not the view reads activity.
+  subscribeAgentBoardChanged(() => sessionTitles.noteActivity(terminalAgentActivitySnapshot()));
 }

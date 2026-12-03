@@ -1484,6 +1484,63 @@ the question itself is not lost, the Catch-up panel lists it.
   open in the Agents view (`settlesOnMerge`), although it sits with the
   finished ones while it sleeps: the question is there when it wakes.
 
+## Session names in the Agents list (2026-12)
+
+**Chosen:** a row in the rail's Agents list says which session it is and
+what it is up to. The owner, 2026-12-03: "we need a better way to go trought
+here like I have no idea which one I which here". Before, the bold line of an
+awake agent was the first words of the last prompt, cut off, or the tab's
+default name ("terminals"), and the line under it only the branch. This is
+part 2 of 3: numbered pins and the shortcut, and the lanes look, are their
+own changes; this one only changes which text a row shows.
+
+**The name** (the bold line) is the first of these that exists:
+
+1. the user's rename of the row (Rename in the row's menu);
+2. the name of a tab that holds this agent alone, when it is not a default
+   name (a session started with a title gets its tab named after it);
+3. the user's rename inside the agent program (Claude Code's `/rename`,
+   Pi's session name);
+4. the title the program gave the conversation (Claude Code's generated
+   title, Codex's thread title when its session record has one);
+5. the agent's own rail note (`codara_workspace_status`);
+6. the latest prompt, then a named tab shared with other agents, then the
+   tab's title or the agent's name: what the row showed before.
+
+A tab's default name ("terminals", "split", "zsh", "Claude Code") is used
+only when nothing above exists. Grok and Antigravity give their
+conversations a title too, but Studio learns which conversation a pane holds
+only when it sleeps; awake, their rows use the note and the prompt.
+
+- **No flicker.** A held name gives way only to a source as good or better:
+  a newer title from the same source replaces it, a worse one never does (a
+  cleared note leaves its text; a new prompt does not replace the program's
+  title). A new session in the pane starts over (`holdAgentName`).
+- **One name everywhere.** The jump palette lists the agent as "Claude Code
+  · <name>", the same name and rename; the rail's agent lines pass it on as
+  the task.
+
+**The line under the name** says what the session waits for or does, from
+what Studio already knows; nothing calls a model:
+
+- Needs you: "Asks:" in Input's colour (`--warn`), then the question it asked
+  (also the row's tooltip, as before).
+- Working: "Working:" in Working's colour (`--info`), then its rail note, else
+  the step or tool it reports.
+- Done, failed or asleep: the last thing it reported, plain. A sleeper's open
+  question is said plain too: asleep wins.
+- Nothing known: the branch, as before; the tooltip names the branch whenever
+  the line shows something else.
+- Long text is cut on a word with an ellipsis at the end; its start is never
+  cut.
+
+**Reading titles cheaply.** Main reads only a transcript's title records
+(`readTranscriptTitles`, the sleep card's parsers, a bounded head and tail
+the first time), once per conversation, then only the bytes appended since,
+and only when the agent moves (a turn starts or ends, it asks, a session
+starts). The activity the view reads hands out what is cached. Nothing is
+logged.
+
 ## Closing a working agent (2026-11)
 
 **Chosen:** closing a terminal tab or pane whose agent is working asks first,
