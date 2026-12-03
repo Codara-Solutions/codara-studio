@@ -151,10 +151,13 @@
   line-height: 16px;
 }
 
-/* An ask is answered from its row: four lines of it, then its options and
-   the agent's pick, two lines each; the rest once the row opens. */
+/* An ask is answered from its row: eight lines of it, then its options and
+   the agent's pick, two lines each; the rest once the row opens. Eight, not
+   four (owner, 3 Dec 2026): at a 320 px panel an ask of 280 characters, its
+   subject, what a yes changes and its conditions, takes seven lines, and
+   four cut its last condition. A shorter ask is drawn as before. */
 .catch-up__group.is-needs .catch-up__what {
-  -webkit-line-clamp: 4;
+  -webkit-line-clamp: 8;
 }
 
 .catch-up__ask {

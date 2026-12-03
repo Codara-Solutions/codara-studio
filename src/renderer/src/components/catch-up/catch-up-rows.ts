@@ -5,7 +5,7 @@
 // not read it again), into its headline and the Markdown drawn under it.
 
 import type { CatchUpAsked, CatchUpLive, CatchUpNoteRef, CatchUpPane, CatchUpQuestion, CatchUpItem } from "@shared/catch-up";
-import { catchUpExplainPending, catchUpListedQuestions, catchUpPlainText, unseenQuestionCount } from "@shared/catch-up";
+import { catchUpAskLead, catchUpExplainPending, catchUpListedQuestions, catchUpPlainText, catchUpRoutineRunning, unseenQuestionCount } from "@shared/catch-up";
 import { catchUpAskedLine } from "@shared/catch-up-asked";
 import { catchUpListMarkdown, parseCatchUpInline, splitCatchUpMarkdown, type CatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
@@ -126,12 +126,20 @@ export function catchUpAskLines(question: Pick<CatchUpQuestion, "text" | "body">
     else options.push(item);
   }
   pick ??= sentences(after).find((sentence) => PICK_RE.test(sentence)) ?? null;
+  // An ask stored before its no-action opening and filler were cut leads with its subject all the same.
+  const said = kept.join(" ");
   return {
-    head: kept.join(" ") || catchUpPlainText(question.text),
+    head: (catchUpAskLead(said) ?? said) || catchUpPlainText(question.text),
     options: options.slice(0, CATCH_UP_ASK_OPTIONS),
     more: Math.max(0, options.length - CATCH_UP_ASK_OPTIONS),
     pick,
   };
+}
+
+/** An ask's plain line, from its subject. */
+function askText(text: string): string {
+  const plain = catchUpPlainText(text);
+  return catchUpAskLead(plain) ?? plain;
 }
 
 function ago(at: number, now: number): string {
@@ -184,16 +192,18 @@ export function catchUpRowGroups(
     const meta = (when: string) => (named ? `${name} · ${when}` : when);
     for (const question of catchUpListedQuestions(pane)) {
       const when = question.asked > 1 ? `asked ${question.asked} times since ${ago(question.firstAt, now)}` : ago(question.lastAt, now);
+      const ask = catchUpAskLines(question);
       needs.push({
         key: `${pane.paneId}:q:${question.key}`,
         target,
-        text: catchUpPlainText(question.text),
+        // An ask with no options is its words as written: its one stored line stops at 280 characters.
+        text: ask.options.length || ask.pick ? askText(question.text) : ask.head,
         meta: meta(when),
         seen: question.seenAt !== null,
         where: where(when),
         noteRef: { paneId: pane.paneId, key: question.key },
         explaining: catchUpExplainPending(pane, question),
-        ask: catchUpAskLines(question),
+        ask,
         source: { kind: "question", item: question },
       });
     }
@@ -229,6 +239,8 @@ export function catchUpRowGroups(
     }
     if (live.has(`pane:${pane.paneId}`)) continue;
     for (const item of pane.running) {
+      // A watch going on is routine: stored before reports were read so, it stays in the file.
+      if (catchUpRoutineRunning(item.text)) continue;
       running.push({ key: `${pane.paneId}:r:${item.key}`, target, text: item.text, meta: name, where: `${name} · ${workspaceName}`, source: plain });
     }
   }
@@ -275,7 +287,8 @@ export function catchUpRowDetail(row: CatchUpRow): CatchUpRowDetail {
   parses += 1;
   let detail: CatchUpRowDetail;
   if (source.kind === "question") {
-    detail = { ...split(source.item.body, catchUpPlainText(source.item.text)), proof: "" };
+    const body = source.item.body;
+    detail = { ...split(body === undefined ? undefined : (catchUpAskLead(body) ?? body), askText(source.item.text)), proof: "" };
   } else if (source.kind === "asked") {
     const item = source.item;
     // The prompt in full only when the headline is not all of it.
