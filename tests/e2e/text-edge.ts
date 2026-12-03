@@ -345,6 +345,9 @@ function measureInPage(args: MeasureArgs): Offender[] {
 }
 
 export async function measure(page: Page, scope: string, areas: Area[]): Promise<Offender[]> {
+  // Text measured in a fallback font while Inter is still loading would be
+  // wider or narrower than what the user sees.
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
   return page.evaluate(measureInPage, { scope, areas, rowMin: ROW_MIN, chipMin: CHIP_MIN, chipVMin: CHIP_V_MIN, all: process.env.TEXT_EDGE_ALL === "1" });
 }
 

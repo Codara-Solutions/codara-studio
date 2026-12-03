@@ -14,6 +14,11 @@ import { measure, offenderKey, table, type Area, type Offender } from "./text-ed
 // TEXT_EDGE_REPORT=<file> writes every finding, allowed ones too, as JSON
 // (TEXT_EDGE_ALL=1 adds every gap measured). TEXT_EDGE_SHOTS=<dir> saves a
 // picture of each surface measured, at twice the pixels.
+// It runs in CI (Linux) on another machine, so nothing here may hang on this
+// one's fonts or speed: Inter and JetBrains Mono ship inside the app
+// (@fontsource), measure() waits for document.fonts.ready, a gap fails only
+// 0.5px under the rule, the gaps that decide it come from padding rather
+// than glyph widths, and every view is measured once it shows its content.
 
 const AREAS: Area[] = [
   { name: "Agents list", selector: ".agent-inbox" },

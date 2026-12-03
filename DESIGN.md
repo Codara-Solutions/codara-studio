@@ -1995,5 +1995,9 @@ or more. Only the lanes fell under them.
   a mark, like an icon, and needs no room.
 - `tests/e2e/text-edge-insets.spec.ts` measures every visible text on the
   main surfaces, menus, palettes and Settings pages and fails on text closer
-  than this or cut. Its allow-list names each exception with its reason;
+  than this or cut. It runs in CI (Linux, the E2E smoke step of
+  `.github/workflows/ci-linux.yml`), so a pull request that brings text too
+  close fails there. The three allowed cases (the Agents list and the
+  Workspace rail while other branches rework them, and the step digits) are
+  the `ALLOWED` list at the top of the spec, each with its reason.
   `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
