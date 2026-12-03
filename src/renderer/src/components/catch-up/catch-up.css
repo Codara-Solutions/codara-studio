@@ -151,6 +151,56 @@
   line-height: 16px;
 }
 
+/* An ask is answered from its row: four lines of it, then its options and
+   the agent's pick, two lines each; the rest once the row opens. */
+.catch-up__group.is-needs .catch-up__what {
+  -webkit-line-clamp: 4;
+}
+
+.catch-up__ask {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 1px;
+}
+
+.catch-up__option,
+.catch-up__pick {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  padding-left: 10px;
+  text-indent: -10px;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.catch-up__option {
+  color: var(--ink-dim);
+}
+
+.catch-up__option::before {
+  content: "– ";
+  color: var(--muted);
+}
+
+.catch-up__option.is-more {
+  color: var(--muted);
+  text-indent: 0;
+}
+
+.catch-up__option.is-more::before {
+  content: none;
+}
+
+.catch-up__pick {
+  padding-left: 0;
+  text-indent: 0;
+  color: var(--ink);
+}
+
 .catch-up__group.is-finished .catch-up__what,
 .catch-up__group.is-running .catch-up__what,
 .catch-up__row.is-seen .catch-up__what {

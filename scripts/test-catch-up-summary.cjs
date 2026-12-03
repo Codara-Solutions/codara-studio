@@ -162,8 +162,8 @@ test("the count of updates, the order, the header", ({ sum }) => {
       ["pull:?#4@session-b", 1],
     ],
   );
-  assert.equal(sum.catchUpSummaryCount(summary), "5 reports from 2 sessions");
-  assert.equal(sum.catchUpSummaryCount({ reports: 1, sessions: 1 }), "1 report from 1 session");
+  assert.equal(sum.catchUpSummaryCount(summary), "5 updates from 2 sessions");
+  assert.equal(sum.catchUpSummaryCount({ results: 1, sessions: 1 }), "1 update from 1 session");
   // Since the last Got it; with none, since the oldest report.
   assert.equal(summary.since, 50 * 1000);
   assert.equal(sum.catchUpFinishedSummary([pane("a", [item("x", 4 * MIN), item("y", 2 * MIN)])]).since, 2 * MIN);

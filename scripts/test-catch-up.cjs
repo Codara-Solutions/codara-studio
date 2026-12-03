@@ -111,7 +111,7 @@ test("a newer report replaces the session's older asks", ({ mod }) => {
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report(["Pick a name for the bucket?", "Ship on Friday?"])), 3 * MIN);
   assert.equal(state.questions.length, 2);
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Still waiting: pick a name for the bucket"), 4 * MIN);
-  assert.deepEqual(state.questions.map((q) => q.text), ["pick a name for the bucket"], "only the newest report's asks show");
+  assert.deepEqual(state.questions.map((q) => q.text), ["Pick a name for the bucket?"], "only the newest report's asks show, in their fuller words");
   assert.equal(state.questions[0].asked, 2, "a Still waiting line is the same question asked again");
 });
 

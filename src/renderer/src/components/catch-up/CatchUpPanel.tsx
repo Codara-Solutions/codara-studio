@@ -14,7 +14,7 @@ import {
   type CatchUpPane,
   type CatchUpSeen,
 } from "@shared/catch-up";
-import { catchUpClock, catchUpFinishedSummary, catchUpFirstSentence, catchUpSummaryCount, type CatchUpSubject } from "@shared/catch-up-summary";
+import { catchUpClock, catchUpFinishedSummary, catchUpResultNotes, catchUpSummaryCount, type CatchUpResultRef, type CatchUpSubject } from "@shared/catch-up-summary";
 import type { NavigationTarget } from "@shared/types";
 import { catchUpAskCount, catchUpRowDetail, catchUpRowGroups, type CatchUpRow } from "./catch-up-rows";
 import { catchUpOthersText, catchUpScope, catchUpScopeSession } from "./catch-up-scope";
@@ -49,16 +49,23 @@ import "./catch-up.css";
 // then the answer's first sentence under it; open, the question in full and
 // the answer as Markdown, with Got it alone. No agent hears of it.
 //
-// Finished is a summary first: one line per subject, where it stands now
-// (src/shared/catch-up-summary.ts, no Markdown parsed). A line opens like any
-// row, on its newest report, with the older ones under "Earlier", each
-// opening the same way.
+// Finished is a summary of what was done: one line per subject, where it
+// stands now, in the words of its newest result (src/shared/catch-up-summary.ts,
+// no Markdown parsed). A line opens like any row, on the report of its newest
+// result, with the older results under "Earlier", each opening its report.
 
-/** A summary line: its subject, and its reports as rows, the newest first. */
+/** One result on a summary line, and the row of the report it opens. */
+interface ResultLine {
+  key: string;
+  result: CatchUpResultRef;
+  row: CatchUpRow;
+}
+
+/** A summary line: its subject, and its results, the newest first. */
 interface SubjectLine {
   key: string;
   subject: CatchUpSubject;
-  rows: CatchUpRow[];
+  results: ResultLine[];
 }
 
 function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
@@ -245,10 +252,13 @@ export default function CatchUpPanel({
     const line = (subject: CatchUpSubject): SubjectLine => ({
       key: `subject:${subject.key}`,
       subject,
-      rows: subject.reports.flatMap((report) => byKey.get(`${report.pane.paneId}:f:${report.item.key}`) ?? []),
+      results: subject.results.flatMap((result) => {
+        const row = byKey.get(`${result.pane.paneId}:f:${result.item.key}`);
+        return row ? [{ key: `${row.key}#r${result.index}`, result, row }] : [];
+      }),
     });
     const finished = {
-      count: summary.reports ? `${catchUpSummaryCount(summary)}, since ${catchUpClock(summary.since, now)}` : "",
+      count: summary.results ? `${catchUpSummaryCount(summary)}, since ${catchUpClock(summary.since, now)}` : "",
       lines: summary.subjects.map(line),
       rest: summary.rest.map(line),
     };
@@ -469,10 +479,10 @@ function notePress(event: MouseEvent): boolean {
 
 /**
  * A note's own actions, at the end of its open row's detail, after the where
- * line. Got it takes `notes`; Explain more asks about the first, the one the
- * row shows. Neither takes the row press's second click (notePress).
+ * line. Got it takes `notes`; Explain more asks about `explain`, the report
+ * the row shows. Neither takes the row press's second click (notePress).
  */
-function NoteActions({ notes, onGotIt, onExplain }: { notes: CatchUpNoteRef[]; onGotIt: OnGotIt; onExplain?: OnExplain }) {
+function NoteActions({ notes, explain, onGotIt, onExplain }: { notes: CatchUpNoteRef[]; explain: CatchUpNoteRef; onGotIt: OnGotIt; onExplain?: OnExplain }) {
   return (
     <span className="catch-up__actions" data-testid="catch-up-note-actions">
       <button
@@ -489,7 +499,7 @@ function NoteActions({ notes, onGotIt, onExplain }: { notes: CatchUpNoteRef[]; o
           type="button"
           className="spark-btn catch-up__act"
           onClick={(event) => {
-            if (notePress(event)) onExplain(notes[0]);
+            if (notePress(event)) onExplain(explain);
           }}
         >
           Explain more
@@ -511,6 +521,7 @@ function RowItem({
   onPress,
   onLink,
   notes,
+  explain = notes?.[0],
   onGotIt,
   onExplain,
   refused,
@@ -523,8 +534,10 @@ function RowItem({
   isOpen: boolean;
   onPress: () => void;
   onLink: OnLink;
-  /** What its own Got it takes off the panel: the note, or a summary line's reports. */
+  /** What its own Got it takes off the panel: the note, or a summary line's results. */
   notes?: CatchUpNoteRef[];
+  /** What its Explain more asks about: the report the row shows (the first note by default). */
+  explain?: CatchUpNoteRef;
   line?: ReactNode;
   testId?: string;
   children?: ReactNode;
@@ -533,10 +546,12 @@ function RowItem({
   const detail = isOpen ? catchUpRowDetail(row) : null;
   const headLinks = detail ? detail.head.filter((part) => part.kind === "link") : [];
   const detailId = `catch-up-detail-${row.key.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-  const actions = notes?.length && onGotIt ? { notes, onGotIt, onExplain } : null;
+  const actions = notes?.length && explain && onGotIt ? { notes, explain, onGotIt, onExplain } : null;
   const asked = row.explaining ? "asked to explain" : "";
   const meta = [row.meta, row.seen ? "seen" : "", asked].filter(Boolean).join(" · ");
-  const refusal = notes?.length && refused?.key === `${notes[0].paneId}:${notes[0].key}` ? refused.reason : null;
+  const refusal = explain && refused?.key === `${explain.paneId}:${explain.key}` ? refused.reason : null;
+  // A closed ask shows itself whole: its options and the agent's pick under it.
+  const ask = !isOpen && row.ask && (row.ask.options.length > 0 || row.ask.pick) ? row.ask : null;
   const mark = rowMark(tone, row);
   return (
     <li
@@ -564,8 +579,19 @@ function RowItem({
         ) : (
           <span className="catch-up__text">
             <span className="catch-up__what">
-              {detail ? <CatchUpInlineText parts={detail.head} /> : row.text}
+              {detail ? <CatchUpInlineText parts={detail.head} /> : ask ? ask.head : row.text}
             </span>
+            {ask && (
+              <span className="catch-up__ask" data-testid="catch-up-ask-lines">
+                {ask.options.map((option, index) => (
+                  <span key={index} className="catch-up__option">
+                    {option}
+                  </span>
+                ))}
+                {ask.more > 0 && <span className="catch-up__option is-more">+{ask.more} more</span>}
+                {ask.pick && <span className="catch-up__pick">{ask.pick}</span>}
+              </span>
+            )}
             {row.note && !detail?.asked && (
               <span className="catch-up__note">{detail?.note ? <CatchUpInlineText parts={detail.note} /> : row.note}</span>
             )}
@@ -665,9 +691,10 @@ function Group({ label, tone, rows, ...handlers }: { label: string; tone: Tone; 
 
 /**
  * Finished as a summary: one line per subject, where it stands now. A line
- * opens on its newest report, with the older ones under "Earlier"; past five
- * lines the last is "and N more", which opens the rest. A line's own Got it
- * takes its reports together; an earlier report's, that report.
+ * opens on the report of its newest result, with the older results under
+ * "Earlier"; past five lines the last is "and N more", which opens the rest.
+ * A line's own Got it takes its results together (a report whose every
+ * listed result is among them goes); an earlier result's, that result.
  */
 function FinishedSummary({
   count,
@@ -703,17 +730,19 @@ function FinishedSummary({
   if (lines.length === 0) return null;
   const now = Date.now();
   const subjectLine = (entry: SubjectLine) => {
-    const [newest, ...earlier] = entry.rows;
+    const [newest, ...earlier] = entry.results;
     const { subject } = entry;
+    if (!newest) return null;
     return (
       <RowItem
         key={entry.key}
-        row={newest}
+        row={newest.row}
         tone="finished"
         isOpen={openKey === entry.key}
-        onPress={() => onPress(entry.key, newest.target)}
+        onPress={() => onPress(entry.key, newest.row.target)}
         onLink={onLink}
-        notes={entry.rows.flatMap((row) => row.noteRef ?? [])}
+        notes={catchUpResultNotes(entry.results.map((line) => line.result))}
+        explain={newest.row.noteRef}
         {...noteProps}
         testId="catch-up-subject"
         line={
@@ -721,8 +750,8 @@ function FinishedSummary({
             {subject.tag && <span className="catch-up__tag">{subject.tag}</span>}
             <span className="catch-up__line-text">{subject.text}</span>
             {subject.state && <span className={`catch-up__state is-${subject.state}`}>{subject.state}</span>}
-            {earlier.length > 0 && <span className="catch-up__updates">{entry.rows.length} updates</span>}
-            {named && <span className="catch-up__updates">{subject.reports[0].pane.title || "Agent"}</span>}
+            {earlier.length > 0 && <span className="catch-up__updates">{entry.results.length} updates</span>}
+            {named && <span className="catch-up__updates">{newest.result.pane.title || "Agent"}</span>}
           </>
         }
       >
@@ -730,20 +759,21 @@ function FinishedSummary({
           <>
             <h4 className="catch-up__label">Earlier</h4>
             <ul className="catch-up__rows is-earlier" onKeyDown={arrowKeys}>
-              {earlier.map((row, index) => (
+              {earlier.map(({ key, row, result }) => (
                 <RowItem
-                  key={row.key}
+                  key={key}
                   row={row}
                   tone="finished"
-                  isOpen={openEarlier === row.key}
-                  onPress={() => setOpenEarlier((current) => (current === row.key ? null : row.key))}
+                  isOpen={openEarlier === key}
+                  onPress={() => setOpenEarlier((current) => (current === key ? null : key))}
                   onLink={onLink}
-                  notes={row.noteRef ? [row.noteRef] : undefined}
+                  notes={catchUpResultNotes([result])}
+                  explain={row.noteRef}
                   {...noteProps}
                   line={
                     <>
-                      <span className="catch-up__time">{catchUpClock(subject.reports[index + 1].item.at, now)}</span>
-                      <span className="catch-up__line-text">{catchUpFirstSentence(row.text)}</span>
+                      <span className="catch-up__time">{catchUpClock(result.item.at, now)}</span>
+                      <span className="catch-up__line-text">{result.text}</span>
                     </>
                   }
                 />

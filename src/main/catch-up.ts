@@ -24,6 +24,7 @@ import {
   emptyCatchUpPane,
   parseCatchUpReport,
   type CatchUpAck,
+  type CatchUpItem,
   type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
@@ -139,8 +140,15 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   return {
     ...clean,
     questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
-    finished: clean.finished.map((item) => time(item, "explainAt")),
+    finished: clean.finished.map((item) => doneList(time(item, "explainAt"))),
   };
+}
+
+/** A report's done results, when they are a list of small whole numbers; else none are. */
+function doneList(item: CatchUpItem): CatchUpItem {
+  if (item.done === undefined || (Array.isArray(item.done) && item.done.every((index) => Number.isInteger(index) && index >= 0 && index < 1000))) return item;
+  const { done: _done, ...rest } = item;
+  return rest;
 }
 
 /** When the pane's newest report or ask came, or when it was last changed. */

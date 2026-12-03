@@ -30,6 +30,8 @@ export interface CatchUpRow {
   explaining?: boolean;
   /** The user's own question, still waiting for its answer. */
   waiting?: boolean;
+  /** An agent's ask as its closed row shows it whole: the ask, its options, the agent's pick. */
+  ask?: CatchUpAskLines;
   /** What the open row is read from: the stored item, or nothing but its line. */
   source:
     | { kind: "question"; item: CatchUpQuestion }
@@ -57,6 +59,69 @@ export interface CatchUpRowGroups {
   asked: CatchUpRow[];
   finished: CatchUpRow[];
   running: CatchUpRow[];
+}
+
+export interface CatchUpAskLines {
+  /** The ask itself, one plain paragraph. */
+  head: string;
+  /** Its options, a plain line each, at most CATCH_UP_ASK_OPTIONS. */
+  options: string[];
+  /** Options past those, shown once the row opens. */
+  more: number;
+  /** The agent's own pick or recommendation, as it wrote it. */
+  pick: string | null;
+}
+
+/** How many options a closed ask shows; the rest are in the opened row. */
+export const CATCH_UP_ASK_OPTIONS = 4;
+
+// "My pick: (a)", "Recommended: wait", "I'd go with backups-eu."
+const PICK_RE = /^\(?(?:(?:my|our) )?(?:pick|choice|recommendation|recommended|suggestion|preference)\)?\s*[:\-–]|^i(?:'d| would)? (?:pick|go with|choose|recommend|suggest|prefer)\b|^(?:i )?recommend\b/i;
+const ASK_ITEM_RE = /^\s*(?:[-*+•]|\d{1,2}[.)]|\(?[a-z]\))\s+/i;
+
+/** Markdown as plain words, without parsing it: a closed row stays cheap. */
+function plainWords(md: string): string {
+  return catchUpPlainText(md)
+    .replace(/\[([^\]]*)\]\([^)\s]*\)/g, "$1")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * An ask as its closed row shows it, read from the ask as written (its steps
+ * under it) without a Markdown parser: the ask, each option on a line of its
+ * own, and the agent's pick apart, so the user can answer from the row.
+ */
+export function catchUpAskLines(question: Pick<CatchUpQuestion, "text" | "body">): CatchUpAskLines {
+  const lines = (question.body ?? question.text).split(/\r?\n/);
+  const head: string[] = [];
+  const items: string[] = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    // A list under the ask: its options or its steps.
+    const marker = head.length ? ASK_ITEM_RE.exec(line) : null;
+    if (marker) items.push(line.slice(marker[0].length));
+    else if (items.length) items[items.length - 1] += ` ${line.trim()}`;
+    else head.push(line);
+  }
+  let pick: string | null = null;
+  const kept: string[] = [];
+  for (const sentence of plainWords(head.join("\n")).split(/(?<=[.!?])\s+/)) {
+    if (pick === null && PICK_RE.test(sentence)) pick = sentence;
+    else kept.push(sentence);
+  }
+  const options: string[] = [];
+  for (const item of items.map(plainWords).filter(Boolean)) {
+    if (pick === null && PICK_RE.test(item)) pick = item;
+    else options.push(item);
+  }
+  return {
+    head: kept.join(" ") || catchUpPlainText(question.text),
+    options: options.slice(0, CATCH_UP_ASK_OPTIONS),
+    more: Math.max(0, options.length - CATCH_UP_ASK_OPTIONS),
+    pick,
+  };
 }
 
 function ago(at: number, now: number): string {
@@ -118,6 +183,7 @@ export function catchUpRowGroups(
         where: where(when),
         noteRef: { paneId: pane.paneId, key: question.key },
         explaining: catchUpExplainPending(pane, question),
+        ask: catchUpAskLines(question),
         source: { kind: "question", item: question },
       });
     }
