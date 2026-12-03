@@ -36,6 +36,8 @@ export interface CensusProcess {
   // The named pipe its standard input reads, by path, when that was read
   // (Linux, for the pane terminal's holders: readStandardInputFifos).
   stdinFifo?: string | null;
+  // Exited, not yet reaped by its parent (Linux, from /proc).
+  zombie?: boolean;
 }
 
 export type CensusVerdict =
@@ -250,6 +252,13 @@ function provePromptHelpers(
   const checkBelow = (pid: number): PromptHelperProof | null => {
     for (const child of children.get(pid) ?? []) {
       if (accepted.has(child.pid)) continue;
+      // The theme's async worker runs each request in a process substitution
+      // and leaves the last one unreaped while the shell sits idle: a zombie,
+      // which runs nothing and holds no memory. Only a childless one passes.
+      if (child.zombie === true && (children.get(child.pid)?.length ?? 0) === 0) {
+        accepted.add(child.pid);
+        continue;
+      }
       if (isHelperProcess(child.command)) {
         if (GITSTATUS_DAEMON_RE.test(executableName(child.command))) daemonGroups.add(child.processGroupId ?? null);
       } else if (notHelperShell(child) !== null) {
@@ -812,5 +821,6 @@ export async function listCensusProcesses(): Promise<CensusProcess[] | null> {
     command: entry.command,
     sessionId: entry.sessionId ?? null,
     processGroupId: entry.processGroupId ?? null,
+    ...(entry.zombie ? { zombie: true } : {}),
   }));
 }

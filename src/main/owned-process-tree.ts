@@ -40,6 +40,9 @@ type ListedProcess = Omit<OwnedProcessIdentity, "depth"> & {
   // them as unknown.
   sessionId?: number;
   processGroupId?: number;
+  // Exited and not yet reaped by its parent (state Z in /proc). Only the
+  // /proc listing says so; absent means running or unknown.
+  zombie?: true;
 };
 
 /**
@@ -278,6 +281,7 @@ async function readLinuxProcess(pid: number, boot: number | null): Promise<Liste
     command,
     ...(parsed.sessionId !== undefined ? { sessionId: parsed.sessionId } : {}),
     ...(parsed.processGroupId !== undefined ? { processGroupId: parsed.processGroupId } : {}),
+    ...(stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) === "Z" ? { zombie: true as const } : {}),
   };
 }
 

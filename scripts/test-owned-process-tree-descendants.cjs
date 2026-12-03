@@ -128,6 +128,25 @@ async function main() {
     );
     check("a mangled stat line is refused", mod.parseProcStat("42 no parens") === null);
     {
+      // A child that exited under a parent that never waits: `sh` forks one
+      // and becomes a `sleep` that never reaps it. The census lets a prompt
+      // worker's zombie through, so only a real zombie may read as one.
+      const holder = spawn("sh", ["-c", "true & exec sleep 6"], { stdio: "ignore" });
+      try {
+        await sleep(400);
+        const listed = await mod.listProcessesWithCommands(0);
+        const parent = listed?.find((entry) => entry.pid === holder.pid);
+        const dead = listed?.filter((entry) => entry.parentPid === holder.pid) ?? [];
+        check(
+          "the /proc listing marks an unreaped child as a zombie and nothing else",
+          parent !== undefined && parent.zombie === undefined && dead.length === 1 && dead[0].zombie === true,
+          { parent, dead },
+        );
+      } finally {
+        holder.kill("SIGKILL");
+      }
+    }
+    {
       // The small-buffer reader: a size-0 /proc file and a file longer than
       // its first buffer both come back whole.
       const cmdline = await mod.readProcFile("/proc/self/cmdline");

@@ -324,6 +324,16 @@ async function main() {
     check("the async worker alone (gitstatus turned off) lets the pane sleep", verdict.ok === true && verdict.note === "prompt helpers 4102 zsh, 4103 zsh", verdict);
     verdict = census([...gitstatus, { ...worker, stdinFifo: "/tmp/p10k.worker.1000.4101.1792000000.fifo" }, keepalive]);
     check("the worker's pipe still under its name passes too", verdict.ok === true, verdict);
+    // The worker leaves its last request's process substitution unreaped.
+    const lastRequest = s(proc(4131, 4102, 4 * 60_000, "[zsh]"), 4104, { zombie: true });
+    verdict = census([...theme, lastRequest]);
+    check("a childless zombie under the worker passes, whenever it started", verdict.ok === true && /4131 \[zsh\]$/.test(verdict.note ?? ""), verdict);
+    verdict = census([...theme, { ...lastRequest, zombie: undefined }]);
+    check("the same process not known to be a zombie keeps the pane awake", refusedFor(verdict, /^terminal holder 4131 \[zsh\] \+\d+s: under a prompt helper$/), verdict);
+    verdict = census([...theme, lastRequest, s(proc(4132, 4131, 4 * 60_000, "sleep 600"), 4104)]);
+    check("a zombie with a child still under it keeps the pane awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+    verdict = census([...theme, s(proc(4133, 1, at(600), "[zsh]"), 4104, { zombie: true })]);
+    check("a zombie outside the copies is not let through", refusedFor(verdict, /^terminal holder 4133 \[zsh\] \+1s: not the pane's shell$/), verdict);
 
     // Negative controls: each must keep the pane awake.
     verdict = census([...theme, s(proc(4120, 1, at(400), ZSH))]);
