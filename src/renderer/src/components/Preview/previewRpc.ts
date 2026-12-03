@@ -25,7 +25,7 @@ import {
   type PageState,
 } from "@shared/browser-change";
 import { snapshotProbe } from "./domSnapshot";
-import { clickProbe, locateProbe, typeProbe, pressKeyProbe } from "./domActions";
+import { clickProbe, fingerProbe, locateProbe, typeProbe, pressKeyProbe } from "./domActions";
 import { assertDriverAllowed, moveAgentCursor, noteDriving, readDriver, type Box, type CursorMove } from "./agent-presence/store";
 import { closeIsolatedTab, openIsolatedTab } from "./isolatedTabs";
 import { isTabAsleep, isTabWaking, takeWakeUrl, wakeTab } from "./tabs-memory/browserTabs";
@@ -607,7 +607,8 @@ async function click(params: Record<string, unknown>): Promise<unknown> {
   const tab = await requireTab(params);
   await approach(tab, params, selector, { action: "Clicking", press: true });
   const before = pageState(tab.handle);
-  const code = `(${clickProbe.toString()})(${JSON.stringify({ selector, watch: true })}, ${createPreviewDOM.toString()})`;
+  // Main says whether the tab emulates touch (preview-tools/core.ts).
+  const code = `(${clickProbe.toString()})(${JSON.stringify({ selector, watch: true, touch: params.touch === true })}, ${createPreviewDOM.toString()}, ${fingerProbe.toString()})`;
   const result = await runGuestScript(tab.handle, code);
   return { ...(result as Record<string, unknown>), change: await clickChange(tab, before) };
 }

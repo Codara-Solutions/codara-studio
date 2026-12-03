@@ -86,6 +86,7 @@ function policyChecks() {
     "Network.loadNetworkResource": /past CORS/,
     "Debugger.setSkipAllPauses": /never freezes/,
     "Debugger.pause": /read-only/,
+    "Emulation.setEmitTouchEventsForMouse": /touch circle/,
   };
   for (const [method, reason] of Object.entries(refused)) {
     const decision = policy.checkCdpCommand(method);

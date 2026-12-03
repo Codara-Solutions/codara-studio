@@ -54,7 +54,10 @@ async function consoleTool(target: BrowserTarget, params: Record<string, unknown
 
 async function emulateTool(target: BrowserTarget, params: Record<string, unknown>): Promise<unknown> {
   const request = normalizeEmulationRequest(params);
-  const state = await applyEmulation(target, request.changes, { reset: request.reset });
+  // Main stamps the driver after scoping the caller (agent-driver.ts); what
+  // it sets is undone when that agent ends (emulation-release.ts).
+  const owner = (params.driver as { key?: unknown } | undefined)?.key;
+  const state = await applyEmulation(target, request.changes, { reset: request.reset, owner: typeof owner === "string" ? owner : undefined });
   const active = describeEmulation(state);
   const summary = Object.keys(active).length ? `Emulating ${Object.keys(active).join(", ")}` : "Emulation off";
   await target.showActivity(summary);

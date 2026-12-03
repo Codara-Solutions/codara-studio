@@ -30,6 +30,8 @@ import { bindPreviewTabGuest, previewCdpSession } from "./browser/preview-cdp";
 import { resolvePreviewGuest, type PreviewGuestInfo } from "./browser/preview-guest";
 import { consoleRing } from "./browser/recorders/console";
 import { clearNetwork, networkRing } from "./browser/recorders/network";
+import { touchEmulated } from "./browser/touch-input";
+import { fingerProbe } from "../renderer/src/components/Preview/domActions";
 import { normalizeKeyModifiers, parseKeyChord, previewKeyEvents } from "./preview-keyboard";
 import { requestPreviewOp } from "./preview-bridge";
 import { isTrustedOnSender, isTrustedPreviewGuest } from "./main-window-trust";
@@ -257,6 +259,14 @@ async function opMouse(params: Record<string, unknown>): Promise<unknown> {
   const px = Math.round(x);
   const py = Math.round(y);
   const button: "left" | "right" = action === "rightclick" ? "right" : "left";
+  if (button === "left" && touchEmulated(previewCdpSession(wc))) {
+    const press = { type: "start", x, y } as const;
+    const lift = { type: "end", x, y, click: true } as const;
+    const steps = new Map([["down", [press]], ["up", [lift]], ["click", [press, lift]], ["dblclick", [press, lift, press, lift]]]).get(action);
+    if (!steps) throw new Error(`unknown mouse action '${action}' (expected down|up|click|dblclick|rightclick)`);
+    for (const step of steps) await finger(wc, step);
+    return { ok: true, action, x, y, button, touch: true };
+  }
   const down = (clickCount: number) =>
     sendMouse(wc, { type: "mouseDown", x: px, y: py, button, clickCount, modifiers });
   const up = (clickCount: number) =>
@@ -299,8 +309,13 @@ async function opDrag(params: Record<string, unknown>): Promise<unknown> {
   const sx = Math.round(start.x);
   const sy = Math.round(start.y);
   let at = { x: sx, y: sy };
-  sendMouse(wc, { type: "mouseMove", x: sx, y: sy });
-  sendMouse(wc, { type: "mouseDown", x: sx, y: sy, button: "left", clickCount: 1 });
+  const touch = touchEmulated(previewCdpSession(wc));
+  if (touch) {
+    await finger(wc, { type: "start", ...at });
+  } else {
+    sendMouse(wc, { type: "mouseMove", x: sx, y: sy });
+    sendMouse(wc, { type: "mouseDown", x: sx, y: sy, button: "left", clickCount: 1 });
+  }
   let finished = false;
   // A Stop or a closed tab mid-drag throws out of the loop. The page must not
   // be left with its button held down, and releasing it where the drag got to
@@ -311,20 +326,37 @@ async function opDrag(params: Record<string, unknown>): Promise<unknown> {
       const mx = Math.round(start.x + (end.x - start.x) * t);
       const my = Math.round(start.y + (end.y - start.y) * t);
       await showCursor(info, params, "Dragging", { x: mx, y: my }, { follow: true });
-      sendMouse(wc, { type: "mouseMove", x: mx, y: my, button: "left" });
+      if (touch) await finger(wc, { type: "move", x: mx, y: my });
+      else sendMouse(wc, { type: "mouseMove", x: mx, y: my, button: "left" });
       at = { x: mx, y: my };
     }
     finished = true;
   } finally {
     const release = finished ? at : { x: sx, y: sy };
-    if (!finished && !wc.isDestroyed()) await abortDrag(wc, release);
-    // The tab can close during the Escape; a throw here would replace the
-    // error that ended the drag.
-    if (!wc.isDestroyed()) {
-      sendMouse(wc, { type: "mouseUp", ...release, button: "left", clickCount: 1 });
+    if (touch) {
+      // A cancelled touch is the finger leaving without a tap or a drop.
+      if (!wc.isDestroyed()) {
+        const lift = finger(wc, { type: finished ? "end" : "cancel", ...release });
+        await (finished ? lift : lift.catch(() => {}));
+      }
+    } else {
+      if (!finished && !wc.isDestroyed()) await abortDrag(wc, release);
+      // The tab can close during the Escape; a throw here would replace the
+      // error that ended the drag.
+      if (!wc.isDestroyed()) {
+        sendMouse(wc, { type: "mouseUp", ...release, button: "left", clickCount: 1 });
+      }
     }
   }
-  return { ok: true, from: start, to: end, steps };
+  return { ok: true, from: start, to: end, steps, ...(touch ? { touch: true } : {}) };
+}
+
+// A tab that emulates touch gets the finger as page events (fingerProbe): a
+// <webview> guest takes no protocol touch input. Run as a user gesture, so a
+// tap can open what only a real tap may (a popup, a file picker).
+async function finger(wc: WebContents, step: Parameters<typeof fingerProbe>[0]): Promise<void> {
+  const played = (await wc.executeJavaScript(`(${fingerProbe.toString()})(${JSON.stringify(step)})`, true)) as { ok?: boolean; error?: string } | null;
+  if (!played?.ok) throw new Error(played?.error ?? "the page did not take the touch");
 }
 
 // Escape cancels a native drag and most drag libraries' drags while the
