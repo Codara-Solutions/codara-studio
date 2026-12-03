@@ -701,10 +701,38 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
 - Colour only for state: the dot always, the state word only for needs you
   (danger, semibold) and working (info). Everything else is muted ink. No new
   tokens: `--rule` for the tree line, the existing agent state tones.
+- A worktree stays attached to its project (asked for on 2026-12-03: "if we
+  close that little triangle the worktrees should hide as well, and we
+  shouldn't let a random workspace be put in between them"). Three rules:
+  - Fold: closing the project's chevron hides everything under it, its own
+    agent lines and all its worktrees with their agent lines and merged
+    fold. Opening it brings them back as they were; the merged fold keeps
+    its own state. Folded, the project row still says what works and waits
+    under it (its roll-up line, the working ring, `aria-busy`).
+  - Nothing in between: a project's worktrees sit right under it, and no
+    other workspace goes between the project and its worktrees or between
+    two of them. A drop aimed anywhere below the middle of the project's
+    own row lands after its last worktree, and the drop slot shows there. A
+    project moves with its worktrees, into and out of folders too; a
+    worktree row cannot be dragged on its own. An order saved by an older
+    build with a workspace in between is put right on load (only the order
+    changes; it is written with the next save).
+  - Connected: worktree rows are children of the project, on its tree line,
+    lighter and without a tile, never drawn like a project.
+- The project is the workspace whose folder is the worktree's repository or,
+  when none is, the nearest workspace whose folder holds it (a workspace
+  that is a folder of repositories: an agent there records the repository
+  below it as the source). Until 2026-12-03 only the first counted, so such
+  worktrees were top-level rows with their own tile.
 - A worktree whose project is not in the rail stays a top-level row, indented
-  as before.
+  as before. So does a workspace opened by hand on a worktree's folder:
+  nothing in the saved state says it is one.
 - Two projects on one folder: the worktree hangs under the one higher in the
   rail as the user sees it.
+- Shortcuts that go by rail position (workspace N, Ctrl+Shift+Tab across
+  workspaces) count as before: each top-level entry in the saved top-level
+  order, a worktree at its own entry right after its project, a folder's
+  members in list order; a project's fold does not change them.
 - Clean up on the fold removes one merged worktree at once; for more, it
   first shows the explorer's confirm with their names.
 - Clean up never ends silently (2026-10-25: Etienne pressed it on a worktree
