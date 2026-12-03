@@ -123,7 +123,15 @@ export interface CatchUpPane {
   sessionSince?: number;
   /** The user's own questions to this session and their answers, oldest first (src/shared/catch-up-asked.ts). */
   asked?: CatchUpAsked[];
+  /**
+   * Asks a newer report closed by not naming them, not the user's answer:
+   * a later "Still waiting" line that names one brings it back whole, its
+   * options and count kept. Oldest first, at most CATCH_UP_CLOSED_MAX; not shown.
+   */
+  closed?: CatchUpQuestion[];
 }
+
+export const CATCH_UP_CLOSED_MAX = 8;
 
 /**
  * A question the user typed to the session, and what became of it. Kept for
@@ -789,8 +797,8 @@ function repeatedAsks(line: string, open: readonly CatchUpQuestion[]): { asks: C
   return { asks: found.size ? [...found] : [], rest: found.size ? rest : [] };
 }
 
-/** A pane with only its rows' one-line texts: the kept Markdown dropped. */
-export function catchUpPlainPane(pane: CatchUpPane): CatchUpPane {
+/** A pane with only its rows' one-line texts: the kept Markdown and the closed asks dropped. */
+export function catchUpPlainPane({ closed: _closed, ...pane }: CatchUpPane): CatchUpPane {
   return {
     ...pane,
     questions: pane.questions.map(({ body: _body, ...question }) => question),
@@ -830,11 +838,14 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   if (report.noResult && report.needs === null && report.asks.length === 0) {
     return report.running === null ? pane : { ...pane, running: runningOf(report.running, at), updatedAt: at };
   }
+  // Asks an earlier report closed by not naming them: one named again comes back whole.
+  const earlier = pane.answered ? [] : (pane.closed ?? []);
   // Each open question matches at most one ask of this report, and two asks
   // of this report are never folded into one.
   const used = new Set<string>();
+  const unused = () => [...before, ...earlier].filter((question) => !used.has(question.key));
   const take = (text: string, md: string | undefined): CatchUpQuestion | null => {
-    const entry = ask(before.filter((question) => !used.has(question.key)), text, at, md);
+    const entry = ask(unused(), text, at, md);
     if (used.has(entry.key)) return null;
     used.add(entry.key);
     return entry;
@@ -846,9 +857,10 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   });
   report.asks.forEach((text, index) => {
     // A "Still waiting" line repeats asks in fewer words, of this report's own
-    // list or open from before: the fuller asks stay, asked once more, and
-    // the line adds no row of its own (only what it names besides them).
-    const repeat = repeatedAsks(text, [...questions, ...before.filter((question) => !used.has(question.key))]);
+    // list, open from before or closed by a report since: the fuller asks
+    // stay, asked once more, and the line adds no row of its own (only what
+    // it names besides them).
+    const repeat = repeatedAsks(text, [...questions, ...unused()]);
     if (repeat.asks.length === 0) {
       const entry = take(text, report.md.asks[index]);
       if (entry) questions.push(entry);
@@ -885,13 +897,18 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   // build finished, with no Still running of its own, clears it; one saying
   // nothing new, with none, leaves it.
   const running = report.noResult && report.running === null ? pane.running : runningOf(report.running ?? [], at);
+  const shown = questions.slice(-QUESTIONS_MAX);
+  const open = new Set(shown.map((question) => question.key));
+  const closed = [...earlier, ...before].filter((question) => !used.has(question.key) && !open.has(question.key)).slice(-CATCH_UP_CLOSED_MAX);
+  const { closed: _closed, ...rest } = pane;
   return {
-    ...pane,
-    questions: questions.slice(-QUESTIONS_MAX),
+    ...rest,
+    questions: shown,
     finished: finished.slice(-FINISHED_MAX),
     running,
     answered: false,
     updatedAt: at,
+    ...(closed.length ? { closed } : {}),
   };
 }
 
@@ -904,12 +921,16 @@ function runningOf(texts: readonly string[], at: number): CatchUpItem[] {
  * it, so he answered them, and they leave at once.
  */
 export function applyCatchUpPrompt(pane: CatchUpPane): CatchUpPane {
-  return pane.questions.length === 0 ? pane : { ...pane, questions: [], answered: false };
+  if (pane.questions.length === 0 && !pane.closed) return pane;
+  const { closed: _closed, ...rest } = pane;
+  return { ...rest, questions: [], answered: false };
 }
 
 /** The agent's session ended (or its program quit): its asks and running work go with it. */
 export function applyCatchUpEnded(pane: CatchUpPane): CatchUpPane {
-  return pane.questions.length === 0 && pane.running.length === 0 ? pane : { ...pane, questions: [], running: [], answered: false };
+  if (pane.questions.length === 0 && pane.running.length === 0 && !pane.closed) return pane;
+  const { closed: _closed, ...rest } = pane;
+  return { ...rest, questions: [], running: [], answered: false };
 }
 
 /**
