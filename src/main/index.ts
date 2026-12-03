@@ -66,6 +66,8 @@ import {
 import { retryPendingAgentTerminalCleanups } from "./agent-terminal-lifecycle";
 import { registerPreviewInput } from "./preview-input";
 import { registerPreviewCdpSessions } from "./browser/preview-cdp";
+import { startEmulationRelease } from "./browser/emulation-release";
+import { subscribeToEvents } from "./orchestration/event-log";
 import { registerPreviewTargets } from "./browser/preview-target";
 import { forwardGuestChords } from "./browser/guest-chords";
 import { registerAgentDelivery } from "./agent-delivery-live";
@@ -84,6 +86,8 @@ import {
   manualTerminalPaneIds,
   noteCodexNotifyInstalled,
   noteHostResume,
+  onTerminalAgentReport,
+  onTerminalPaneRemoved,
   terminalAgentsMidTurn,
 } from "./terminal-agent-notify";
 import { flushAgentTurns, persistAgentTurns } from "./agent-turn-ledger";
@@ -1522,6 +1526,7 @@ app.whenReady().then(async () => {
   registerPreviewTargets();
   registerAgentDelivery();
   registerPreviewInput();
+  startEmulationRelease({ subscribeToEvents, onTerminalAgentReport, onTerminalPaneRemoved });
 
   // Hook RPC server for sub-agents (big-bet "Hook contract for sub-agents to
   // self-report"). Starts before createWindow so the very first worker pty

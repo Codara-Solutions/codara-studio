@@ -115,6 +115,7 @@ const REFUSED_METHODS: Readonly<Record<string, string>> = {
   "Network.loadNetworkResource": "it loads any URL with the profile's cookies, past CORS",
   "Network.setRequestInterception": "request interception is refused (see Fetch)",
   "Runtime.addBinding": "page bindings outlive the snippet",
+  "Emulation.setEmitTouchEventsForMouse": "it turns the user's own mouse pointer into a touch circle across Codara's window; codara_preview_emulate with touch makes the page a touch device, and the click, mouse and drag tools then tap and swipe",
   "Debugger.pause": "the Debugger domain is read-only here",
   "Debugger.setScriptSource": "the Debugger domain is read-only here",
   "Debugger.evaluateOnCallFrame": "the Debugger domain is read-only here",

@@ -28,9 +28,10 @@ import { createPreviewDOM } from "../../../shared/preview-dom";
 import { FIREFOX_PAGE_MOVED_ERROR } from "./protocol";
 import { createPreviewNames } from "../../../shared/preview-names";
 import { snapshotProbe } from "../../../renderer/src/components/Preview/domSnapshot";
-import { clickProbe, typeProbe } from "../../../renderer/src/components/Preview/domActions";
+import { clickProbe, fingerProbe, typeProbe } from "../../../renderer/src/components/Preview/domActions";
 import { parseKeyChord, previewKeyEvents } from "../../preview-keyboard";
-import { applyEmulation } from "../emulation";
+import { applyEmulation, emulationOwnerOf } from "../emulation";
+import { playAsTouch, touchEmulated } from "../touch-input";
 import { consoleRing } from "../recorders/console";
 import { clearNetwork, networkRing } from "../recorders/network";
 import { captureScreenshot, normalizeScreenshotRequest, type ImageCodec } from "../screenshot";
@@ -206,7 +207,8 @@ export async function click(target: BrowserTarget, params: Params): Promise<unkn
   if (!selector) throw new Error("click requires 'selector'");
   await pointAt(target, selector, "click");
   const before = await pageState(target);
-  const result = checked(await run<{ ok?: boolean; error?: string }>(target, probe(clickProbe, { selector, watch: true })));
+  const clicking = { selector, watch: true, touch: touchEmulated(target.session) };
+  const result = checked(await run<{ ok?: boolean; error?: string }>(target, `(${clickProbe.toString()})(${JSON.stringify(clicking)}, ${createPreviewDOM.toString()}, ${fingerProbe.toString()})`));
   if (!before) return result;
   await new Promise((resolve) => setTimeout(resolve, CLICK_SETTLE_MS));
   const read = await Promise.race([
@@ -282,6 +284,13 @@ async function mouseEvents(target: BrowserTarget, steps: InputStep[], ...points:
   return {};
 }
 
+/** Press, move and release steps, played as one finger while the tab emulates touch (touch-input.ts). */
+async function pressEvents(target: BrowserTarget, steps: InputStep[], ...points: { context?: string }[]): Promise<Record<string, unknown>> {
+  if (!touchEmulated(target.session) || scriptsInput(target, "Input.dispatchTouchEvent")) return mouseEvents(target, steps, ...points);
+  await playAsTouch(target.session, steps);
+  return { touch: true };
+}
+
 /** The one page the points were found in (none for coordinates); two different pages: it changed between them. */
 function pageOf(points: { context?: string }[]): string | undefined {
   const pages = [...new Set(points.map((at) => at.context).filter((context): context is string => Boolean(context)))];
@@ -328,7 +337,7 @@ export async function mouse(target: BrowserTarget, params: Params): Promise<unkn
     default:
       throw new Error(`unknown mouse action '${action}' (expected down|up|click|dblclick|rightclick)`);
   }
-  return { ok: true, action, x, y, button, ...(await mouseEvents(target, steps, at)) };
+  return { ok: true, action, x, y, button, ...(await pressEvents(target, steps, at)) };
 }
 
 export async function hover(target: BrowserTarget, params: Params): Promise<unknown> {
@@ -362,7 +371,7 @@ export async function drag(target: BrowserTarget, params: Params): Promise<unkno
     events.push({ type: "mouseMoved", x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t, button: "left", buttons: 1 });
   }
   events.push({ type: "mouseReleased", x: to.x, y: to.y, button: "left", clickCount: 1 });
-  return { ok: true, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, steps, ...(await mouseEvents(target, events, from, to)) };
+  return { ok: true, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, steps, ...(await pressEvents(target, events, from, to)) };
 }
 
 // Keys reach a page in a background tab or an unfocused window only with
@@ -574,7 +583,8 @@ export async function resize(target: BrowserTarget, params: Params): Promise<unk
   // It is the tab's emulated viewport, so emulate reset clears it and the
   // emulation state no longer names a device it replaced.
   const viewport = { width: Math.round(width), height: Math.round(height) };
-  await applyEmulation(target, { viewport, mobile: false });
+  // An agent's resize is undone when it ends, like its emulate.
+  await applyEmulation(target, { viewport, mobile: false }, { owner: emulationOwnerOf(params.driver) });
   return { ok: true, ...viewport, tabId: target.ref, emulated: true };
 }
 

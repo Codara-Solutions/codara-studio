@@ -2,7 +2,7 @@
 // resize works on the tab's DevTools protocol session, so it drives a Codara
 // tab and a shared Chrome tab alike.
 
-import { describeEmulation, applyEmulation, EmulationParamsError, normalizeEmulationRequest } from "../browser/emulation";
+import { describeEmulation, applyEmulation, emulationOwnerOf, EmulationParamsError, normalizeEmulationRequest } from "../browser/emulation";
 import { isFreshPartition } from "../../shared/browser-partition";
 import { newFreshPartition, trackFreshPartition, wipeFreshPartition } from "../browser/fresh-tabs";
 import { NetworkParamsError, networkTool } from "../browser/network-detail";
@@ -54,7 +54,9 @@ async function consoleTool(target: BrowserTarget, params: Record<string, unknown
 
 async function emulateTool(target: BrowserTarget, params: Record<string, unknown>): Promise<unknown> {
   const request = normalizeEmulationRequest(params);
-  const state = await applyEmulation(target, request.changes, { reset: request.reset });
+  // Main stamps the driver after scoping the caller (agent-driver.ts); what
+  // it sets is undone when that agent ends (emulation-release.ts).
+  const state = await applyEmulation(target, request.changes, { reset: request.reset, owner: emulationOwnerOf(params.driver) });
   const active = describeEmulation(state);
   const summary = Object.keys(active).length ? `Emulating ${Object.keys(active).join(", ")}` : "Emulation off";
   await target.showActivity(summary);

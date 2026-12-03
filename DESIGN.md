@@ -81,6 +81,9 @@ cursors in Figma for the name tag beside the arrow.
   .spark-overlay-surface`), the same read tier as the pointing panels.
 - On a tab of the user's own Chrome the extension draws the same hand in
   the page; see "The agent on the user's Chrome page" below.
+- An agent never changes the user's pointer: touch emulation never uses
+  Chromium's mouse-to-touch switch (the tools tap and swipe themselves), and
+  what an agent emulated ends with the agent and with its tab.
 - The component lives in `components/Preview/agent-presence/` with its own
   CSS and store; BrowserPane only mounts it, so the toolbar can move freely.
 

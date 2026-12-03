@@ -26,6 +26,10 @@ async function loadModules() {
       contents: `
         export * from "./cdp-session";
         export * from "./emulation";
+        export * from "./emulation-release";
+        export * from "./touch-input";
+        export { clickProbe, fingerProbe } from "../../renderer/src/components/Preview/domActions";
+        export { createPreviewDOM } from "../../shared/preview-dom";
         export * from "./har";
         export * from "./network-detail";
         export * from "./recorders/console";
@@ -72,6 +76,7 @@ async function until(check, label, timeoutMs = 10_000) {
 function fakeSession() {
   const sent = [];
   const detachListeners = new Set();
+  const disposeListeners = new Set();
   const listeners = new Map();
   const session = {
     sent,
@@ -98,6 +103,8 @@ function fakeSession() {
     emit(method, params = {}) { listeners.get(method)?.(params, method); },
     onDetach(listener) { detachListeners.add(listener); return () => detachListeners.delete(listener); },
     drop() { session.attached = false; for (const listener of detachListeners) listener("target_crashed"); },
+    onDispose(listener) { disposeListeners.add(listener); return () => disposeListeners.delete(listener); },
+    dispose() { session.isDisposed = true; for (const listener of disposeListeners) listener(); },
   };
   return session;
 }
@@ -161,9 +168,9 @@ async function emulationBookkeeping(lib) {
   assert.deepEqual(session.sent.map(([method]) => method), [
     "Emulation.setDeviceMetricsOverride",
     "Emulation.setTouchEmulationEnabled",
-    "Emulation.setEmitTouchEventsForMouse",
     "Emulation.setUserAgentOverride",
-  ]);
+  ], "a phone turns touch on for the page, never Chromium's mouse-to-touch switch, which draws the user's pointer as a touch circle over the whole window");
+  assert.deepEqual(session.sent[1][1], { enabled: true, maxTouchPoints: 5 });
   assert.deepEqual(session.sent[0][1], { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true });
 
   // A resized or re-shown guest loses its device metrics; they come back.
@@ -219,6 +226,190 @@ async function emulationBookkeeping(lib) {
   assert.deepEqual(session.sent.find(([method]) => method === "Network.emulateNetworkConditions")[1], { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   assert.deepEqual(session.sent.find(([method]) => method === "Emulation.setUserAgentOverride")[1], { userAgent: "" });
   assert.deepEqual(lib.currentEmulation(target), lib.emptyEmulation());
+}
+
+const POINTER_SWITCH = "Emulation.setEmitTouchEventsForMouse";
+
+// What an agent emulated is undone when it ends, and nothing of it is left
+// once its tab is gone.
+async function emulationOwnership(lib) {
+  const phone = lib.normalizeEmulationRequest({ device: "phone" }).changes;
+  const a = fakeSession();
+  const b = fakeSession();
+  const c = fakeSession();
+  await lib.applyEmulation({ session: a }, phone, { owner: "run:one" });
+  await lib.applyEmulation({ session: b }, phone, { owner: "pane:p1" });
+  await lib.applyEmulation({ session: c }, { colorScheme: "dark" }, { owner: "run:one" });
+  assert.deepEqual(lib.emulationOwners().sort(), ["pane:p1", "run:one"]);
+  // Reading the state takes nothing over.
+  await lib.applyEmulation({ session: b }, {}, { owner: "run:other" });
+  assert.deepEqual(lib.emulationOwners().sort(), ["pane:p1", "run:one"]);
+
+  for (const session of [a, b, c]) session.sent.length = 0;
+  assert.equal(await lib.releaseEmulation("run:one"), 2);
+  assert.deepEqual(lib.currentEmulation({ session: a }), lib.emptyEmulation(), "the run's phone tab is reset");
+  assert.deepEqual(lib.currentEmulation({ session: c }), lib.emptyEmulation());
+  const methods = a.sent.map(([method]) => method);
+  for (const method of ["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setUserAgentOverride"]) {
+    assert.ok(methods.includes(method), `the release sends ${method}`);
+  }
+  assert.deepEqual(a.sent.find(([method]) => method === "Emulation.setTouchEmulationEnabled")[1], { enabled: false });
+  assert.deepEqual(c.sent, [["Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-color-scheme", value: "" }, { name: "prefers-reduced-motion", value: "" }] }]], "only what was set is undone");
+  assert.equal(b.sent.length, 0, "another agent's tab is left alone");
+  assert.equal(lib.currentEmulation({ session: b }).device, "phone");
+  assert.deepEqual(lib.emulationOwners(), ["pane:p1"]);
+  assert.equal(await lib.releaseEmulation("run:one"), 0, "a second release finds nothing");
+
+  // A closed tab: its session ends, and nothing is kept or sent for it.
+  b.dispose();
+  assert.deepEqual(lib.emulationOwners(), []);
+  assert.equal(await lib.releaseEmulation("pane:p1"), 0);
+  assert.equal(b.sent.length, 0);
+
+  // Two agents on one tab: the first to end leaves the other's phone alone,
+  // whichever order they end in, and the tab is reset once the last one ends.
+  for (const order of [["pane:A", "run:B"], ["run:B", "pane:A"]]) {
+    const shared = fakeSession();
+    await lib.applyEmulation({ session: shared }, phone, { owner: "pane:A" });
+    await lib.applyEmulation({ session: shared }, { colorScheme: "dark" }, { owner: "run:B" });
+    shared.sent.length = 0;
+    assert.equal(await lib.releaseEmulation(order[0]), 0, `${order[0]} ending resets nothing another agent still uses`);
+    assert.equal(shared.sent.length, 0);
+    assert.equal(lib.currentEmulation({ session: shared }).device, "phone");
+    assert.equal(lib.currentEmulation({ session: shared }).touch, true);
+    assert.deepEqual(lib.emulationOwners(), [order[1]]);
+    assert.equal(await lib.releaseEmulation(order[1]), 1, "the last owner ending resets the tab");
+    assert.deepEqual(lib.currentEmulation({ session: shared }), lib.emptyEmulation());
+    assert.deepEqual(lib.emulationOwners(), []);
+  }
+  // An agent asking for what is already in force relies on it too.
+  const same = fakeSession();
+  await lib.applyEmulation({ session: same }, phone, { owner: "run:first" });
+  await lib.applyEmulation({ session: same }, phone, { owner: "run:second" });
+  assert.equal(await lib.releaseEmulation("run:first"), 0);
+  assert.equal(lib.currentEmulation({ session: same }).device, "phone");
+  assert.equal(await lib.releaseEmulation("run:second"), 1);
+
+  // A caller no release ever names ("agent") is not recorded, so it cannot
+  // hold a tab after its real owner ends.
+  const anon = fakeSession();
+  await lib.applyEmulation({ session: anon }, phone, { owner: "run:real" });
+  await lib.applyEmulation({ session: anon }, { colorScheme: "dark" }, { owner: "agent" });
+  assert.deepEqual(lib.emulationOwners(), ["run:real"]);
+  assert.equal(await lib.releaseEmulation("run:real"), 1);
+  assert.deepEqual(lib.currentEmulation({ session: anon }), lib.emptyEmulation());
+  assert.equal(lib.emulationOwnerOf({ key: "agent" }), undefined);
+  assert.equal(lib.emulationOwnerOf({ key: "pid:12" }), "pid:12");
+  assert.equal(lib.emulationOwnerOf(undefined), undefined);
+
+  // A tab whose protocol client already detached lost its overrides with it:
+  // the release forgets the state and sends nothing, so it never attaches again.
+  const gone = fakeSession();
+  await lib.applyEmulation({ session: gone }, phone, { owner: "run:gone" });
+  gone.attached = false;
+  gone.sent.length = 0;
+  assert.equal(await lib.releaseEmulation("run:gone"), 1);
+  assert.equal(gone.sent.length, 0, "nothing is sent to a detached tab");
+  assert.deepEqual(lib.currentEmulation({ session: gone }), lib.emptyEmulation());
+
+  // A call made while a release is resetting the tab waits for it, so the
+  // phone it asks for is sent and held rather than dropped by the reset.
+  const racing = fakeSession();
+  await lib.applyEmulation({ session: racing }, phone, { owner: "run:old" });
+  const slowSend = racing.send;
+  let unblock;
+  const blocked = new Promise((resolve) => { unblock = resolve; });
+  racing.send = async (method, params) => { await blocked; return slowSend(method, params); };
+  const releasing = lib.releaseEmulation("run:old");
+  await tick(5);
+  const asked = lib.applyEmulation({ session: racing }, phone, { owner: "run:new" });
+  await tick(5);
+  unblock();
+  await releasing;
+  const result = await asked;
+  assert.equal(result.device, "phone");
+  assert.equal(lib.currentEmulation({ session: racing }).device, "phone", "the new agent's phone holds after the release");
+  assert.deepEqual(lib.emulationOwners(), ["run:new"]);
+  racing.send = slowSend;
+  assert.equal(await lib.releaseEmulation("run:new"), 1);
+
+  // device none and reset each end the ownership with the emulation.
+  const d = fakeSession();
+  await lib.applyEmulation({ session: d }, phone, { owner: "pid:4242" });
+  await lib.applyEmulation({ session: d }, lib.normalizeEmulationRequest({ device: "none" }).changes, { owner: "pid:4242" });
+  assert.deepEqual(lib.currentEmulation({ session: d }), lib.emptyEmulation());
+  assert.deepEqual(lib.emulationOwners(), []);
+  await lib.applyEmulation({ session: d }, phone, { owner: "pid:4242" });
+  await lib.applyEmulation({ session: d }, {}, { reset: true });
+  assert.deepEqual(lib.emulationOwners(), []);
+
+  // A release that cannot be sent (the tab's protocol went away) still
+  // forgets the state, so a re-attach does not put the phone back.
+  const e = fakeSession();
+  await lib.applyEmulation({ session: e }, phone, { owner: "run:two" });
+  e.send = async () => { throw new Error("detached"); };
+  assert.equal(await lib.releaseEmulation("run:two"), 1);
+  assert.deepEqual(lib.currentEmulation({ session: e }), lib.emptyEmulation());
+
+  for (const session of [a, b, c, d, e]) {
+    assert.ok(!session.sent.some(([method]) => method === POINTER_SWITCH), "the pointer switch is never sent");
+  }
+
+  // Which agent an event ends.
+  assert.equal(lib.endedRunOwner({ type: "run.status_updated", runId: "r1", payload: { status: "complete" } }), "run:r1");
+  assert.equal(lib.endedRunOwner({ type: "run.status_updated", runId: "r1", payload: { nextStatus: "cancelled" } }), "run:r1");
+  assert.equal(lib.endedRunOwner({ type: "run.status_updated", runId: "r1", payload: { status: "running" } }), null);
+  assert.equal(lib.endedRunOwner({ type: "run.deleted", runId: "r1" }), "run:r1");
+  assert.equal(lib.endedRunOwner({ type: "worker.status_updated", runId: "r1", payload: { status: "complete" } }), null);
+  assert.deepEqual(lib.goneProcessOwners(["pid:1", "pid:2", "run:x", "pane:y"], (pid) => pid === 2), ["pid:2"]);
+
+  // The sources it listens to: a run ending, a pane's agent ending, a pane closing.
+  const handlers = {};
+  lib.startEmulationRelease({
+    subscribeToEvents: (handler) => { handlers.run = handler; return () => {}; },
+    onTerminalAgentReport: (listener) => { handlers.report = listener; return () => {}; },
+    onTerminalPaneRemoved: (listener) => { handlers.pane = listener; return () => {}; },
+  });
+  const f = fakeSession();
+  const g = fakeSession();
+  const h = fakeSession();
+  await lib.applyEmulation({ session: f }, phone, { owner: "run:r9" });
+  await lib.applyEmulation({ session: g }, phone, { owner: "pane:p9" });
+  await lib.applyEmulation({ session: h }, phone, { owner: "pane:p8" });
+  handlers.run({ type: "run.status_updated", runId: "r9", payload: { status: "running" } });
+  handlers.report({ paneId: "p9", kind: "report" });
+  await tick(10);
+  assert.deepEqual(lib.emulationOwners().sort(), ["pane:p8", "pane:p9", "run:r9"], "a run or agent still working keeps its emulation");
+  handlers.run({ type: "run.status_updated", runId: "r9", payload: { status: "failed" } });
+  handlers.report({ paneId: "p9", kind: "ended" });
+  handlers.pane("p8");
+  const cleared = () => [f, g, h].every((session) => lib.currentEmulation({ session }).device === null);
+  await until(() => lib.emulationOwners().length === 0 && cleared(), "every ended agent's emulation released", 2_000);
+}
+
+function touchSteps(lib) {
+  const tap = lib.touchStepsFor([
+    { type: "mouseMoved", x: 10, y: 20 },
+    { type: "mousePressed", x: 10, y: 20, button: "left", clickCount: 1, modifiers: 0 },
+    { type: "mouseReleased", x: 10, y: 20, button: "left", clickCount: 1, modifiers: 0 },
+  ]);
+  assert.deepEqual(tap, [
+    { method: "Input.dispatchTouchEvent", params: { type: "touchStart", touchPoints: [{ x: 10, y: 20, id: 0 }], modifiers: 0 } },
+    { method: "Input.dispatchTouchEvent", params: { type: "touchEnd", touchPoints: [], modifiers: 0 } },
+  ], "a click is a tap; the hover before it has no touch equivalent");
+  const swipe = lib.touchStepsFor([
+    { type: "mousePressed", x: 0, y: 0, button: "left" },
+    { type: "mouseMoved", x: 5, y: 0, button: "left", buttons: 1 },
+    { type: "mouseMoved", x: 10, y: 0, button: "left", buttons: 1 },
+    { type: "mouseReleased", x: 10, y: 0, button: "left" },
+  ]).map(({ params }) => params.type);
+  assert.deepEqual(swipe, ["touchStart", "touchMove", "touchMove", "touchEnd"]);
+  const right = { type: "mousePressed", x: 1, y: 1, button: "right" };
+  const wheel = { type: "mouseWheel", x: 1, y: 1, deltaX: 0, deltaY: 40 };
+  assert.deepEqual(lib.touchStepsFor([right, wheel]), [
+    { method: "Input.dispatchMouseEvent", params: right },
+    { method: "Input.dispatchMouseEvent", params: wheel },
+  ], "a right button and a wheel stay mouse input");
 }
 
 function fakeNetSession(lib) {
@@ -481,6 +672,47 @@ function targetFor(lib, session, ref = "tab-1") {
   return target;
 }
 
+// A phone tab is a touch device, and the tools' taps and swipes reach a page
+// that listens only for touch: as protocol touch (a tab of the user's
+// Chrome) and as page events (a Codara tab, fingerProbe).
+async function touchInChromium(lib, session, target, load, origin) {
+  await lib.applyEmulation({ session }, lib.normalizeEmulationRequest({ device: "phone" }).changes, { owner: "run:touch" });
+  await load(`${origin}/?touch`);
+  const setUp = `document.body.innerHTML = '<button id="tap" style="position:absolute;left:20px;top:20px;width:120px;height:60px">Tap</button>';
+    window.log = [];
+    for (const type of ["touchstart", "touchend", "pointerdown", "click"]) {
+      tap.addEventListener(type, (event) => log.push(type + (event.pointerType ? ":" + event.pointerType : "")));
+    }
+    document.body.addEventListener("touchmove", () => log.push("touchmove"));
+    true`;
+  await target.evaluate(setUp);
+  assert.deepEqual(await target.evaluate("[navigator.maxTouchPoints, matchMedia('(pointer: coarse)').matches, 'ontouchstart' in window]"), [5, true, true]);
+  const log = () => target.evaluate("window.log.splice(0)");
+
+  await lib.playAsTouch(session, [{ type: "mousePressed", x: 60, y: 40, button: "left" }, { type: "mouseReleased", x: 60, y: 40, button: "left" }]);
+  await until(async () => (await target.evaluate("window.log.includes('click:touch')")) === true, "a protocol tap clicks");
+  const tapped = await log();
+  assert.deepEqual(tapped.filter((type) => type !== "click:touch"), ["pointerdown:touch", "touchstart", "touchend"]);
+
+  const probe = (step) => `(${lib.fingerProbe.toString()})(${JSON.stringify(step)})`;
+  const click = await target.evaluate(`(${lib.clickProbe.toString()})(${JSON.stringify({ selector: "#tap", touch: true })}, ${lib.createPreviewDOM.toString()}, ${lib.fingerProbe.toString()})`, { awaitPromise: true });
+  assert.equal(click.touch, true);
+  assert.deepEqual(await log(), ["pointerdown:touch", "touchstart", "touchend", "click"], "a click on a touch tab is a tap");
+  for (const step of [{ type: "start", x: 60, y: 40 }, { type: "move", x: 90, y: 40 }, { type: "move", x: 120, y: 40 }, { type: "end", x: 120, y: 40 }]) {
+    assert.equal((await target.evaluate(probe(step))).ok, true);
+  }
+  assert.deepEqual(await log(), ["pointerdown:touch", "touchstart", "touchmove", "touchmove", "touchend"], "a swipe moves the finger and clicks nothing");
+  assert.equal((await target.evaluate(probe({ type: "move", x: 1, y: 1 }))).ok, false, "a move with no finger down is refused");
+
+  await target.evaluate("tap.addEventListener('touchstart', (event) => event.preventDefault()); true");
+  await target.evaluate(`(${lib.clickProbe.toString()})(${JSON.stringify({ selector: "#tap", touch: true })}, ${lib.createPreviewDOM.toString()}, ${lib.fingerProbe.toString()})`, { awaitPromise: true });
+  assert.deepEqual(await log(), ["pointerdown:touch", "touchstart", "touchend"], "a page that cancels the touch gets no click");
+
+  assert.equal(await lib.releaseEmulation("run:touch"), 1);
+  await load(`${origin}/?mouse`);
+  assert.deepEqual(await target.evaluate("[navigator.maxTouchPoints, matchMedia('(pointer: coarse)').matches]"), [0, false], "released, the tab is a desktop again");
+}
+
 async function againstChromium(lib) {
   const chromium = await startCdpChromium();
   if (!chromium) {
@@ -652,6 +884,8 @@ async function againstChromium(lib) {
     assert.equal(empty.sessionStorage.count, 0);
     assert.deepEqual(empty.indexedDB, [], "an open IndexedDB connection does not block the clear");
     assert.deepEqual(empty.cacheStorage, []);
+
+    await touchInChromium(lib, session, target, load, origin);
   } finally {
     for (const session of sessions) session.dispose();
     await site.close();
@@ -664,6 +898,8 @@ async function againstChromium(lib) {
   try {
     emulationLogic(lib);
     await emulationBookkeeping(lib);
+    await emulationOwnership(lib);
+    touchSteps(lib);
     const rows = networkLogic(lib);
     await harLogic(lib, rows);
     navigationAbandons(lib);
