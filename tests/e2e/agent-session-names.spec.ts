@@ -141,10 +141,11 @@ test("an awake session goes by its own name, and says what it asks or does", asy
       await expect(row(page, "p-rota").locator(".agent-inbox-row__title")).toHaveText("Compost rota");
     });
 
-    await test.step("the line under it: Asks, Working, the last report", async () => {
+    await test.step("the line under it: what it asks or does, no state word; Done is one line", async () => {
+      // The lane's heading says the state: the line is the text alone, in
+      // grey, and the state is in the row's spoken name.
       const asks = row(page, "p-plan").locator(".agent-inbox-row__says");
-      await expect(asks).toHaveText("Asks: Plant the tomatoes in bed 2 or bed 4?");
-      await expect(asks.locator(".agent-inbox-row__says-label")).toHaveClass(/is-asks/);
+      await expect(asks).toHaveText("Plant the tomatoes in bed 2 or bed 4?");
       const warn = await page.evaluate(() => {
         const probe = document.createElement("span");
         probe.style.color = "var(--warn)";
@@ -153,11 +154,21 @@ test("an awake session goes by its own name, and says what it asks or does", asy
         probe.remove();
         return color;
       });
-      await expect(asks.locator(".agent-inbox-row__says-label")).toHaveCSS("color", warn);
-      await expect(row(page, "p-probe").locator(".agent-inbox-row__says")).toHaveText("Working: Reading sensor_log.csv");
-      // A seen row in Done is one line (DESIGN.md, "State lanes"): its last
-      // report is its tooltip and is spoken; marked unread, the line is back.
+      await expect(asks).not.toHaveCSS("color", warn);
+      await expect(row(page, "p-plan").locator("[data-agent-card-open]")).toHaveAttribute(
+        "aria-label",
+        /, needs your input, asks: Plant the tomatoes in bed 2 or bed 4\?,/,
+      );
+      await expect(row(page, "p-probe").locator(".agent-inbox-row__says")).toHaveText("Reading sensor_log.csv");
+      await expect(row(page, "p-probe").locator("[data-agent-card-open]")).toHaveAttribute(
+        "aria-label",
+        /, working: Reading sensor_log\.csv,/,
+      );
+      // A row in Done is one line (DESIGN.md, "State lanes"): its last
+      // report is its tooltip and is spoken. Marked unread it stays one
+      // line, its name in the strong ink and weight.
       const rota = row(page, "p-rota");
+      const rotaName = rota.locator(".agent-inbox-row__title");
       await expect(rota).toHaveClass(/is-one/);
       await expect(rota.locator(".agent-inbox-row__says")).toHaveCount(0);
       await expect(rota.locator("[data-agent-card-open]")).toHaveAttribute(
@@ -168,10 +179,14 @@ test("an awake session goes by its own name, and says what it asks or does", asy
         "aria-label",
         /Rota written for December, Sundays stay free\./,
       );
+      await expect(rota).toHaveClass(/is-read/);
+      await expect(rotaName).toHaveCSS("font-weight", "400");
       await rota.locator("[data-agent-card-open]").click({ button: "right" });
       await page.getByRole("menuitem", { name: "Mark unread" }).click();
-      await expect(rota).not.toHaveClass(/is-one/);
-      await expect(rota.locator(".agent-inbox-row__says")).toHaveText("Rota written for December, Sundays stay free.");
+      await expect(rota).not.toHaveClass(/is-read/);
+      await expect(rota).toHaveClass(/is-one/);
+      await expect(rotaName).toHaveCSS("font-weight", "500");
+      await expect(rota.locator(".agent-inbox-row__says")).toHaveCount(0);
       // The question is still the row's tooltip, with the branch the line gave way to.
       await expect(row(page, "p-plan").locator("[data-agent-card-open]")).toHaveAttribute(
         "title",
@@ -180,16 +195,14 @@ test("an awake session goes by its own name, and says what it asks or does", asy
       );
     });
 
-    await test.step("nothing known: the tab's default name and the branch, as before", async () => {
+    await test.step("nothing known: the tab's default name, the branch in its tooltip", async () => {
       await expect(row(page, "p-quiet").locator(".agent-inbox-row__title")).toHaveText("terminals");
       await expect(row(page, "p-quiet").locator(".agent-inbox-row__says")).toHaveCount(0);
-      // Seen, it is one line: the branch is its tooltip; unread, its line.
+      // In Done it is one line: the branch is its tooltip and is spoken.
       await expect(row(page, "p-quiet").locator("[data-agent-card-open]")).toHaveAttribute("title", "terminals\nBranch: main", {
         timeout: 15_000,
       });
-      await row(page, "p-quiet").locator("[data-agent-card-open]").click({ button: "right" });
-      await page.getByRole("menuitem", { name: "Mark unread" }).click();
-      await expect(row(page, "p-quiet").locator(".agent-inbox-row__branch")).toHaveText("main", { timeout: 15_000 });
+      await expect(row(page, "p-quiet").locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, branch main/);
     });
 
     if (SHOTS) {

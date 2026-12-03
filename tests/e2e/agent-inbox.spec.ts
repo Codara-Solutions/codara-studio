@@ -353,22 +353,37 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await viewTab(page, "Agents").click();
     });
 
-    await test.step("needs you and finished on top, three lines, a status word or the age", async () => {
+    await test.step("needs you and finished on top: the lane says the state, the row its age", async () => {
       const inbox = page.locator('[data-agent-shelf="inbox"]');
       await expect(inbox).toHaveCount(5, { timeout: 15_000 });
+      const open = (paneId: string) => row(page, paneId).locator("[data-agent-card-open]");
+      // Asking: no word of its own on the row, the state in its spoken name.
       await expect(row(page, "p-invoice")).toHaveAttribute("data-agent-status", "input");
-      await expect(row(page, "p-invoice").locator(".agent-inbox-row__status")).toHaveText("Input");
+      await expect(row(page, "p-invoice").locator(".agent-inbox-row__status")).toHaveCount(0);
+      await expect(row(page, "p-invoice").locator(".agent-inbox-row__age")).toHaveCount(1);
+      await expect(open("p-invoice")).toHaveAttribute("aria-label", /, needs your input,/);
+      // Failed keeps its word: the Needs you heading cannot tell it apart.
       await expect(row(page, "p-pr30").locator(".agent-inbox-row__status")).toHaveText("Failed");
-      await expect(row(page, "p-usage").locator(".agent-inbox-row__status")).toHaveText("Done");
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__status")).toHaveCount(0);
+      await expect(open("p-usage")).toHaveAttribute("aria-label", /, done,/);
       await expect(row(page, "p-forge").locator(".agent-inbox-row__age")).toHaveText("3h");
+      // Done is one line, read or not; unread, the name is the strong one.
+      for (const paneId of ["p-usage", "p-forge"]) await expect(row(page, paneId)).toHaveClass(/is-one/);
       await expect(row(page, "p-forge")).toHaveClass(/is-read/);
       await expect(row(page, "p-usage")).not.toHaveClass(/is-read/);
-      // What it reported and the pull request on the third line, the branch
-      // on its tooltip; +/- only on a finished PR.
-      await expect(row(page, "p-usage").locator(".agent-inbox-row__says")).toHaveText("PR #61 open, checks passed. Ready for you to merge.");
-      await expect(row(page, "p-usage").locator("[data-agent-card-open]")).toHaveAttribute("title", /Branch: usage-panel-hairlines/, { timeout: 15_000 });
+      const weight = (paneId: string) =>
+        row(page, paneId).locator(".agent-inbox-row__title").evaluate((title) => Number(getComputedStyle(title).fontWeight));
+      expect(await weight("p-usage")).toBeGreaterThan(await weight("p-forge"));
+      // What it reported and the branch are its tooltip and its spoken name;
+      // the pull request stays on the line, +/- in the number's tooltip and
+      // only on a finished PR.
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__says")).toHaveCount(0);
+      await expect(open("p-usage")).toHaveAttribute("title", /^PR #61 open, checks passed\. Ready for you to merge\./);
+      await expect(open("p-usage")).toHaveAttribute("aria-label", /PR #61 open, checks passed\. Ready for you to merge\./);
+      await expect(open("p-usage")).toHaveAttribute("title", /Branch: usage-panel-hairlines/, { timeout: 15_000 });
       await expect(row(page, "p-usage").getByTestId("agent-inbox-pr")).toHaveText("#61✓");
-      await expect(row(page, "p-usage").locator(".agent-inbox-row__diff")).toHaveText("+412 −88");
+      await expect(row(page, "p-usage").getByTestId("agent-inbox-pr")).toHaveAttribute("title", /, \+412 −88$/);
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__diff")).toHaveCount(0);
       await expect(row(page, "p-pr30").getByTestId("agent-inbox-pr")).toHaveAttribute("data-checks", "failing");
       await expect(row(page, "p-pr30").locator(".agent-inbox-row__diff")).toHaveCount(0);
       // The agent mark only where it is not the default agent.
@@ -413,8 +428,11 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
     await test.step("working agents sit on the Working shelf with a live timer", async () => {
       await expect(shelf(page, "Working")).toHaveAccessibleName("Working, 2");
       await expect(row(page, "p-e2e")).toHaveAttribute("data-agent-shelf", "working");
-      await expect(row(page, "p-e2e").locator(".agent-inbox-row__status")).toHaveText("Working18m");
-      await expect(row(page, "p-retro").locator(".agent-inbox-row__status")).toHaveText("Working4m");
+      // The timer alone, grey: the lane says Working, the spoken name too.
+      await expect(row(page, "p-e2e").locator(".agent-inbox-row__status")).toHaveCount(0);
+      await expect(row(page, "p-e2e").locator(".agent-inbox-row__age")).toHaveText("18m");
+      await expect(row(page, "p-retro").locator(".agent-inbox-row__age")).toHaveText("4m");
+      await expect(row(page, "p-e2e").locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, working 18m,/);
     });
 
     await test.step("a merged pull request settled its agent, with a quiet undo", async () => {
@@ -453,12 +471,12 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
     await page.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await railShot(page, "agents-list.png");
 
-    await test.step("hover turns the status into Settle, with no snooze", async () => {
+    await test.step("hover turns the age into Settle, with no snooze", async () => {
       await row(page, "p-usage").hover();
       const settle = row(page, "p-usage").getByRole("button", { name: "Settle Usage panel (hairlines)" });
       await expect(settle).toBeVisible();
       await expect(row(page, "p-usage").getByRole("button", { name: /^Snooze/ })).toHaveCount(0);
-      await expect(row(page, "p-usage").locator(".agent-inbox-row__status")).toBeHidden();
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__age")).toBeHidden();
       if (SHOTS) await row(page, "p-usage").screenshot({ path: join(SHOTS, "agents-hover.png") });
     });
 
@@ -689,6 +707,11 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
         await page.keyboard.type("Reconcile the quarterly supplier invoices and flag every duplicate");
         await page.keyboard.press("Enter");
         if ((await shelf(page, "Settled").getAttribute("aria-expanded")) === "true") await shelf(page, "Settled").click();
+        // One unread row in Done, its name the strong one beside the seen rows.
+        const fresh = page.locator(".agent-inbox-row.is-one", { hasText: "Planner sync" });
+        await fresh.locator("[data-agent-card-open]").click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Mark unread" }).click();
+        await expect(fresh).not.toHaveClass(/is-read/);
         const shoot = async (prefix: string) => {
           for (const width of [196, 240]) {
             await setRailWidth(page, width);

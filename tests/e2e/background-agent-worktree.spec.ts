@@ -157,9 +157,9 @@ test("a background agent working in another workspace's repository shows on that
       await page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Agents/ }).click();
       const card = page.locator(`[data-agent-card="worktree:${made.workspaceId}"]`);
       await expect(card).toBeVisible({ timeout: 15_000 });
-      await expect(card).toContainText("Repo");
+      // A row in Done is one line: its workspace and state are spoken.
       await expect(card).toContainText("Fix the parser");
-      await expect(card.locator(".agent-inbox-row__status")).toHaveText("Done");
+      await expect(card.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, done, .* in Repo/);
       await shot(page, "agents-tab-background-agent.png", ".agent-inbox", ".agent-inbox");
       await page.getByRole("tablist", { name: "Rail view" }).getByRole("tab", { name: /^Workspaces/ }).click();
     });

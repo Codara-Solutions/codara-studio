@@ -2,8 +2,9 @@
    AgentInboxList.tsx and DESIGN.md, "Agents tab", "State lanes"). Each
    state is a lane: one raised group surface holding its heading and its
    rows, with air between lanes. Theme tokens only, no glass and no colour of
-   its own. Colour is for state: the lane heading's icon, the status word and
-   its icon, the check glyph, the +/- counts. Never a tinted lane or a bar. */
+   its own. Colour is for state: the lane heading's icon, a failed row's
+   word, the check glyph, the +/- counts. Rows are grey; never a tinted lane
+   or a bar. */
 
 .agent-inbox {
   /* Small grey text on a group surface: the app's lifted muted, which
@@ -159,15 +160,6 @@
   white-space: nowrap;
 }
 
-/* The word before what a session asks or does wears its state's colour. */
-.agent-inbox-row__says-label.is-asks {
-  color: var(--warn);
-}
-
-.agent-inbox-row__says-label.is-working {
-  color: var(--info);
-}
-
 .agent-inbox-row__title {
   font-size: 13px;
   font-weight: 500;
@@ -228,35 +220,10 @@
   color: var(--inbox-quiet);
 }
 
-.agent-inbox-row__status.is-input {
-  color: var(--warn);
-}
-
+/* The one state word a row keeps: the Needs you heading also covers the
+   agents that ask. */
 .agent-inbox-row__status.is-failed {
   color: var(--danger);
-}
-
-.agent-inbox-row__status.is-done {
-  color: var(--ok);
-}
-
-.agent-inbox-row__status.is-working {
-  color: var(--info);
-}
-
-.agent-inbox-row__timer {
-  margin-left: 2px;
-}
-
-/* In the Working lane the heading says it: the row keeps its live timer and
-   the name keeps the room (the word stays for screen readers). */
-.agent-inbox__shelf.is-working .agent-inbox-row__status.is-working .agent-inbox-row__word {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
 }
 
 .agent-inbox-row__pr {

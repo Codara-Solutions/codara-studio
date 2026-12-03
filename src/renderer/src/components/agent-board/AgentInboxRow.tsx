@@ -11,20 +11,14 @@ import { useTip } from "../tooltip/Tooltip";
 import { useBindingTable } from "../../shortcuts/BindingTableContext";
 import { digitRangeHint } from "../../shortcuts/bindings";
 import { usePullRequestDiff } from "./agentInboxActions";
-import {
-  CheckIcon,
-  ChevronRightIcon,
-  DoneIcon,
-  FailedIcon,
-  InputIcon,
-  WorkingIcon,
-} from "./agentInboxIcons";
+import { CheckIcon, ChevronRightIcon, FailedIcon, WorkingIcon } from "./agentInboxIcons";
 
 // One agent on the Agents tab, in its state's lane: no box, the workspace
-// tile (or the pin's key cap) beside two lines, the name with a status word
-// on the right, then what it asks or does and where. On hover or focus the
-// status slot gives way to Settle. A seen row in Done and a settled one are
-// a single line. The row is a button that opens the agent; its actions are
+// tile (or the pin's key cap) beside two lines, the name with its age on the
+// right, then what it asks or does and where. The lane's heading says the
+// state; the row says it only to screen readers, Failed excepted. On hover
+// or focus the age gives way to Settle. Rows in Done and Settled are a
+// single line. The row is a button that opens the agent; its actions are
 // siblings, never nested inside it.
 
 export type AgentInboxShelf = "inbox" | "working" | "settled";
@@ -32,7 +26,7 @@ export type AgentInboxShelf = "inbox" | "working" | "settled";
 interface Props {
   row: Row;
   shelf: AgentInboxShelf;
-  /** In the Done lane, where a seen row is one line. */
+  /** In the Done lane, where a row is one line. */
   compact: boolean;
   active: boolean;
   focusable: boolean;
@@ -49,13 +43,6 @@ interface Props {
   onFocusRow: (key: string) => void;
 }
 
-const STATUS_ICON = {
-  input: InputIcon,
-  failed: FailedIcon,
-  done: DoneIcon,
-  working: WorkingIcon,
-} as const;
-
 function StatusSlot({ row, shelf, merging }: { row: Row; shelf: AgentInboxShelf; merging: boolean }) {
   if (merging) {
     return (
@@ -65,29 +52,29 @@ function StatusSlot({ row, shelf, merging }: { row: Row; shelf: AgentInboxShelf;
       </span>
     );
   }
-  if (shelf === "settled" || row.status === "age" || !row.statusWord) {
-    // A sleeping agent's moon, as its pane and its rail line show it, where
-    // an idle row has nothing; needs you and done keep their word.
-    if (row.card.sleeping) {
-      return (
-        <span className="agent-inbox-row__age is-asleep" data-testid="agent-asleep-moon" title={AGENT_ASLEEP_LABEL}>
-          <span style={{ display: "inline-flex", color: AGENT_LINE_STATE_TONES.idle }}>
-            <MoonIcon size={10} />
-          </span>
-          {row.time}
-        </span>
-      );
-    }
-    return <span className="agent-inbox-row__age">{row.time}</span>;
+  // The lane's heading says the state, so a row shows only its age (a working
+  // one its live timer). Failed keeps its word: Needs you also holds the
+  // agents that ask, and the heading cannot tell the two apart.
+  if (shelf !== "settled" && row.status === "failed" && row.statusWord) {
+    return (
+      <span className="agent-inbox-row__status is-failed">
+        <FailedIcon />
+        {row.statusWord}
+      </span>
+    );
   }
-  const Icon = STATUS_ICON[row.status as keyof typeof STATUS_ICON];
-  return (
-    <span className={`agent-inbox-row__status is-${row.status}`}>
-      <Icon />
-      <span className="agent-inbox-row__word">{row.statusWord}</span>
-      {row.status === "working" && row.time ? <span className="agent-inbox-row__timer">{row.time}</span> : null}
-    </span>
-  );
+  // A sleeping agent's moon, as its pane and its rail line show it.
+  if (row.card.sleeping) {
+    return (
+      <span className="agent-inbox-row__age is-asleep" data-testid="agent-asleep-moon" title={AGENT_ASLEEP_LABEL}>
+        <span style={{ display: "inline-flex", color: AGENT_LINE_STATE_TONES.idle }}>
+          <MoonIcon size={10} />
+        </span>
+        {row.time}
+      </span>
+    );
+  }
+  return <span className="agent-inbox-row__age">{row.time}</span>;
 }
 
 // The workspace's glyph in its own colour, drawn as the rail's resting tile
@@ -161,12 +148,15 @@ function AgentMark({ row }: { row: Row }) {
   );
 }
 
-function PullRequestBits({ row, withDiff }: { row: Row; withDiff: boolean }) {
+// The +/- counts sit after the number on a two-line row; a one-line row
+// ("tip") keeps the name's room and says them in the number's tooltip.
+function PullRequestBits({ row, diffs }: { row: Row; diffs: "shown" | "tip" | "none" }) {
   const pr = row.pullRequest;
-  const diff = usePullRequestDiff(row.card.workspaceId, pr, withDiff && row.showDiff);
+  const diff = usePullRequestDiff(row.card.workspaceId, pr, diffs !== "none" && row.showDiff);
   if (!pr) return null;
   const phase = pr.phase === "merged" || pr.phase === "closed" || pr.phase === "draft" ? pr.phase : null;
   const checks = pr.phase === "open" || pr.phase === "draft" ? pr.checks : "none";
+  const counts = diff ? `+${diff.additions} −${diff.deletions}` : null;
   return (
     <>
       <span
@@ -174,7 +164,7 @@ function PullRequestBits({ row, withDiff }: { row: Row; withDiff: boolean }) {
         data-testid="agent-inbox-pr"
         data-phase={pr.phase}
         data-checks={pr.checks}
-        title={`Pull request #${pr.number}${phase ? ` (${phase})` : ""}: ${pr.title}`}
+        title={`Pull request #${pr.number}${phase ? ` (${phase})` : ""}: ${pr.title}${diffs === "tip" && counts ? `, ${counts}` : ""}`}
       >
         #{pr.number}
         {phase && <span className="agent-inbox-row__pr-phase">{phase}</span>}
@@ -182,7 +172,7 @@ function PullRequestBits({ row, withDiff }: { row: Row; withDiff: boolean }) {
         {checks === "failing" && <span className="agent-inbox-row__check is-bad" aria-hidden>✕</span>}
         {checks === "pending" && <span className="agent-inbox-row__check is-pending" aria-hidden />}
       </span>
-      {diff && (
+      {diffs === "shown" && diff && (
         <span className="agent-inbox-row__diff" aria-label={`${diff.additions} lines added, ${diff.deletions} removed`}>
           <span className="is-add">+{diff.additions}</span> <span className="is-del">−{diff.deletions}</span>
         </span>
@@ -319,10 +309,17 @@ function AgentInboxRowView({
   // A settled row is one line and out of the way: no chip.
   const chip = settled ? null : agentInboxSubagentChip(row.subagents);
   const kidsOpen = Boolean(chip) && subagentsOpen;
-  // Done keeps a second line while there is something new to read on it,
-  // or a chip to open; once seen it is one line, as Settled is.
-  const oneLine = settled || (compact && row.read && !chip);
-  // What it asks, does or said last; the branch when nothing is known.
+  // A row in Done is one line, as a settled one is: its report and branch
+  // are its tooltip, and only a chip to open adds a line under the name.
+  const oneLine = settled || (compact && !chip);
+  const metaLine = !settled && !compact;
+  const name = renaming ? (
+    <span className="agent-inbox-row__title is-renaming" />
+  ) : (
+    <span className="agent-inbox-row__title">{row.title}</span>
+  );
+  // What it asks, does or said last; the branch when nothing is known. The
+  // lane says the state, so the line has no Asks or Working word of its own.
   const says = row.card.says ?? null;
   const saysLabel = says ? AGENT_SAYS_LABEL[says.kind] : null;
   const third = row.branch ?? row.card.tool ?? row.card.detail ?? row.card.message;
@@ -382,7 +379,7 @@ function AgentInboxRowView({
           aria-label={spoken}
           aria-current={active ? "true" : undefined}
           title={
-            (says || oneLine) && row.branch
+            (says || !metaLine) && row.branch
               ? `${row.card.message ?? row.title}\nBranch: ${row.branch}`
               : (row.card.message ?? row.title)
           }
@@ -393,46 +390,40 @@ function AgentInboxRowView({
           {oneLine ? (
             <span className="agent-inbox-row__line is-one">
               <RowMark row={row} chord={pinChord} named />
-              {renaming ? (
-                <span className="agent-inbox-row__title is-renaming" />
-              ) : (
-                <span className="agent-inbox-row__title">{row.title}</span>
-              )}
-              <PullRequestBits row={row} withDiff={false} />
+              {name}
+              <PullRequestBits row={row} diffs={settled ? "none" : "tip"} />
               {!settled && <AgentMark row={row} />}
               <StatusSlot row={row} shelf={shelf} merging={merging} />
             </span>
           ) : (
             <>
-              <RowMark row={row} chord={pinChord} />
+              <RowMark row={row} chord={pinChord} named={!metaLine} />
               <span className="agent-inbox-row__text">
                 <span className="agent-inbox-row__line is-what">
-                  {renaming ? (
-                    <span className="agent-inbox-row__title is-renaming" />
-                  ) : (
-                    <span className="agent-inbox-row__title">{row.title}</span>
-                  )}
+                  {name}
+                  {!metaLine && <PullRequestBits row={row} diffs="tip" />}
+                  {!metaLine && <AgentMark row={row} />}
                   <StatusSlot row={row} shelf={shelf} merging={merging} />
                 </span>
-                <span className="agent-inbox-row__line is-meta">
-                  {says ? (
-                    <span className="agent-inbox-row__branch agent-inbox-row__says" data-agent-says={says.kind}>
-                      {saysLabel && <span className={`agent-inbox-row__says-label is-${says.kind}`}>{saysLabel}</span>}
-                      {saysLabel ? " " : ""}
-                      {says.text}
-                    </span>
-                  ) : third ? (
-                    <span className="agent-inbox-row__branch">{third}</span>
-                  ) : null}
-                  {says || third ? (
-                    <span className="agent-inbox-row__sep" aria-hidden>
-                      ·
-                    </span>
-                  ) : null}
-                  <span className="agent-inbox-row__ws">{row.card.workspaceName}</span>
-                  <PullRequestBits row={row} withDiff />
-                  <AgentMark row={row} />
-                </span>
+                {metaLine && (
+                  <span className="agent-inbox-row__line is-meta">
+                    {says ? (
+                      <span className="agent-inbox-row__branch agent-inbox-row__says" data-agent-says={says.kind}>
+                        {says.text}
+                      </span>
+                    ) : third ? (
+                      <span className="agent-inbox-row__branch">{third}</span>
+                    ) : null}
+                    {says || third ? (
+                      <span className="agent-inbox-row__sep" aria-hidden>
+                        ·
+                      </span>
+                    ) : null}
+                    <span className="agent-inbox-row__ws">{row.card.workspaceName}</span>
+                    <PullRequestBits row={row} diffs="shown" />
+                    <AgentMark row={row} />
+                  </span>
+                )}
                 {chip && (
                   // Holds the chip's place; the chip itself is a sibling of
                   // this button, since buttons cannot nest.

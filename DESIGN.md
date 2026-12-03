@@ -939,19 +939,25 @@ calmer version: "3 yes B prime seems right". B′ is what is built.
   `--info`, Done's in `--ok`, Settled's grey. No tinted lane, no coloured
   bar on the left. The heading is 38px, 13.5px at weight 650 in `--ink`,
   its count in the mono font, a `--group-hair` line under it when rows
-  follow. Rows keep the state words and the Asks/Working labels the
-  earlier choices gave them; in the Working lane the word itself is left
-  to the heading and the row keeps its live timer.
+  follow.
+- Rows are grey. The heading says the state, so a row's right side is its
+  age only (a working row its live timer), no state word, icon or colour,
+  and the line under the name is the text alone, with no "Asks:" or
+  "Working:" (replacing the coloured words of 2026-11 and of "Session
+  names" below). The state stays in the row's spoken name. One exception:
+  a failed agent keeps "Failed" with its icon in `--danger`, because Needs
+  you also holds the agents that ask and its heading cannot tell the two
+  apart. A sleeping agent keeps its moon.
 - Rows: the tile (or the pin's key cap, 18px, `--panel-3` face,
   `--rule-strong` edge, the digit in `--ink`) beside two lines, the name
-  with its status on the right, then what it asks or does and its
-  workspace. Small grey text on a lane is the app's lifted grey
-  (`--muted` 55% toward `--ink`), which clears 4.5:1 where `--muted` does
-  not.
-- Done is one line per row, 32px, once it is seen: the last report and the
-  branch move to the row's tooltip, the workspace's name to the tile's (or
-  the key cap's). A finished row with something new, or with subagents to
-  open, keeps its second line until it is seen; Mark unread brings it back.
+  with its age on the right, then what it asks or does and its workspace.
+  Small grey text on a lane is the app's lifted grey (`--muted` 55% toward
+  `--ink`), which clears 4.5:1 where `--muted` does not.
+- Done is one line per row, 32px, seen or not. Unread, the name is in the
+  strong ink and weight; seen, in `--ink-dim`. The last report and the
+  branch are the row's tooltip and spoken name, the workspace's name the
+  tile's (or the key cap's) tooltip, the +/- counts the pull request
+  number's. A row with subagents keeps its chip line, in any lane.
 
 ## Merged worktrees leave on their own (2026-11)
 
@@ -1570,8 +1576,10 @@ what Studio already knows; nothing calls a model:
 - Working: "Working:" in Working's colour (`--info`), then its rail note, else
   the step or tool it reports.
 - Done, failed or asleep: the last thing it reported, plain. A sleeper's open
-  question is said plain too: asleep wins. A seen row in Done is one line
-  (see "State lanes"): the report is its tooltip until it is new again.
+  question is said plain too: asleep wins. Since the state lanes
+  (2026-12-03) the "Asks:" and "Working:" words are gone from the line (the
+  lane's heading says it), and a row in Done is one line: the report is its
+  tooltip.
 - Nothing known: the branch, as before; the tooltip names the branch whenever
   the line shows something else.
 - Long text is cut on a word with an ellipsis at the end; its start is never
