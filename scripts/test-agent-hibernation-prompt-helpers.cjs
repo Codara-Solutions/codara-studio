@@ -86,7 +86,7 @@ async function main() {
       "PS1='$ '",
       "unset PROMPT_COMMAND",
       // gitstatus's shape: copies of this shell that leave its tree.
-      '( ( exec 9<>"$FIXTURE_DIR/hold"; read -r -u 9 ) & )',
+      '( ( exec 9<>"$FIXTURE_DIR/hold"; read -r -t 120 -u 9 ) & )',
       "( ( ( exec -a gitstatusd-linux-x86_64 sleep 600 ) & wait ) & )",
       // A job the user let go of, in the run that asks for one.
       '[ -n "$STRAY_JOB" ] && ( sleep 600 & )',
@@ -124,11 +124,14 @@ async function main() {
     let processes = null;
     let holders = null;
     for (let tries = 0; tries < 100; tries += 1) {
-      processes = await listCensusProcesses();
       holders = await listPaneTerminalPids({ pid: pane.pid, ttyPath: pane.ttyPath });
+      processes = await listCensusProcesses();
       const agent = processes?.find((entry) => entry.parentPid === pane.pid && /bin\/claude$/.test(entry.command));
       const mcp = agent && processes.find((entry) => entry.parentPid === agent.pid);
-      if (mcp && holders && holders.length >= want) break;
+      // Holders read before the listing, so every one of them is in it.
+      const listed = holders && processes && holders.every((pid) => processes.some((entry) => entry.pid === pid));
+      const daemon = listed && processes.some((entry) => holders.includes(entry.pid) && /^gitstatusd-linux-x86_64 /.test(entry.command));
+      if (mcp && listed && daemon && holders.length >= want) break;
       await sleep(100);
     }
     return { pane, processes, holders, verdict: classifyPaneProcessTree(processes ?? [], pane.pid, "claude", { terminalPids: holders }) };
@@ -147,7 +150,10 @@ async function main() {
     check("three processes hold the terminal from outside the pane's tree", outside.length === 3, helpers.holders);
     check(
       "the prompt workers on a real terminal let the idle agent sleep, and the verdict names them by program",
-      helpers.verdict.ok === true && /^prompt helpers \d+ bash, \d+ bash, \d+ gitstatusd-linux-x86_64$/.test(helpers.verdict.note ?? ""),
+      helpers.verdict.ok === true &&
+        JSON.stringify(
+          (helpers.verdict.note ?? "").replace(/^prompt helpers /, "").split(", ").map((item) => item.replace(/^\d+ /, "")).sort(),
+        ) === JSON.stringify(["bash", "bash", "gitstatusd-linux-x86_64"]),
       helpers.verdict,
     );
 

@@ -162,7 +162,8 @@ function describeProcess(entry: CensusProcess, agentStart: number | null): strin
   return `${entry.pid} ${name}${age}`;
 }
 
-const POSIX_SHELL_NAME_RE = /^-?(?:zsh|bash|sh|dash|ksh|fish)$/;
+const GITSTATUS_DAEMON_RE = /^gitstatusd(?:-[\w.-]+)?$/;
+const POSIX_SHELL_NAME_RE =/^-?(?:zsh|bash|sh|dash|ksh|fish)$/;
 const LOGIN_OR_INTERACTIVE_FLAG_RE = /^(?:-[il]+|--login|--interactive)$/;
 
 /**
@@ -195,8 +196,9 @@ type PromptHelperProof = { ok: true; pids: number[] } | { ok: false; detail: str
  * runs nothing (isBareShellCommand), with the shell's exact command line, in
  * its session, started within the window after it, and with nothing under it
  * but more such copies and known helpers (HELPER_NAME_RE); or a process under
- * one. And the git status daemon must be among them: copies of the shell
- * alone say nothing about who made them. Anything unknown refuses: a session
+ * one. And gitstatusd must run under one of them, and every copy must have
+ * started with such a one: copies of the shell alone say nothing about who
+ * made them. Anything unknown refuses: a session
  * the listing does not carry (`ps`: macOS, Windows, a Linux /proc that could
  * not be read), a start time, a process that left the listing.
  */
@@ -226,13 +228,15 @@ function provePromptHelpers(
   };
 
   const accepted = new Set<number>();
+  // The copies each holder was traced to, and whether gitstatusd runs under each.
+  const tops: { entry: CensusProcess; daemon: boolean }[] = [];
   let daemon = false;
   // Everything under an accepted copy: more copies or known helpers only.
   const checkBelow = (pid: number): PromptHelperProof | null => {
     for (const child of children.get(pid) ?? []) {
       if (accepted.has(child.pid)) continue;
       if (isHelperProcess(child.command)) {
-        daemon = true;
+        if (GITSTATUS_DAEMON_RE.test(executableName(child.command))) daemon = true;
       } else if (notHelperShell(child) !== null) {
         return refuse(child.pid, "under a prompt helper");
       }
@@ -261,11 +265,22 @@ function provePromptHelpers(
     const why = notHelperShell(top);
     if (why) return refuse(holder.pid, why);
     accepted.add(top.pid);
+    daemon = false;
     const below = checkBelow(top.pid);
     if (below) return below;
     if (!accepted.has(pid)) return refuse(pid, "not a prompt helper");
+    tops.push({ entry: top, daemon });
   }
-  if (!daemon) return refuse(holders[0], "no git status daemon under it");
+  // gitstatus forks all its copies at once, one of them running the daemon.
+  // A copy that came at another moment (a loop of builtins an rc file put in
+  // the background) is not vouched for by a daemon somewhere else.
+  const daemonStarts = tops.filter((top) => top.daemon).map((top) => top.entry.startMs ?? NaN);
+  if (daemonStarts.length === 0) return refuse(holders[0], "no git status daemon under it");
+  for (const { entry } of tops) {
+    if (!daemonStarts.some((start) => Math.abs((entry.startMs ?? NaN) - start) <= START_SLACK_MS)) {
+      return refuse(entry.pid, "not started with the git status daemon's worker");
+    }
+  }
   return { ok: true, pids: [...accepted].sort((a, b) => a - b) };
 }
 

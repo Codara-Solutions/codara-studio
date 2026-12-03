@@ -182,6 +182,19 @@ async function main() {
     check("a copy of the shell started well after it (a subshell typed later) keeps the pane awake", refusedFor(verdict, /^terminal holder 1022 zsh \+480s: started apart/), verdict);
     verdict = prompt([s(proc(1023, 1, -5 * 60_000 + 25_000, "/usr/bin/zsh -l")), s(proc(1024, 1023, -5 * 60_000 + 25_000, "gitstatusd-linux-x86_64"))]);
     check("a copy of the shell started inside the stated window passes", verdict.ok === true, verdict);
+    verdict = prompt([s(proc(1032, 1, -5 * 60_000 + 10_000, "/usr/bin/zsh -l"))]);
+    check(
+      "a childless copy that did not start with gitstatus's workers (an rc file's background loop of builtins) keeps the pane awake",
+      refusedFor(verdict, /^terminal holder 1032 zsh \+10s: not started with the git status daemon's worker$/),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree(
+      [...pTree, unrelated, ...workers.slice(0, 2), s(proc(1033, 1011, -5 * 60_000 + 400, "conhost.exe 0x4"))],
+      1000,
+      "claude",
+      { terminalPids: [...pTree.map((entry) => entry.pid), 1010, 1011, 1033] },
+    );
+    check("another known helper under a copy does not stand in for gitstatusd", refusedFor(verdict, /no git status daemon/), verdict);
     verdict = prompt([s(proc(1025, 1011, 60_000, "node /home/u/watcher.js"))], { terminalPids: holders() });
     check(
       "a worker with a child that is not a known helper keeps the pane awake, even when the child left the terminal",
