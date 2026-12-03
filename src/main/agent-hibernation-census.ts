@@ -29,13 +29,16 @@ export interface CensusProcess {
   command: string;
   // Resident memory in bytes, when the listing carries it (Windows only).
   memoryBytes?: number | null;
+  // Session id, when the listing carries it (Linux, from /proc).
+  sessionId?: number | null;
 }
 
 export type CensusVerdict =
   // memoryBytes: what the pane's whole tree holds, the memory a stop gives
   // back; null when the listing had no memory column (POSIX: the caller then
   // reads it for `pids`, the pane's shell and everything under it).
-  | { ok: true; agentPid: number; members: number; memoryBytes: number | null; pids: number[] }
+  // note: what the census let through besides the tree, for the log.
+  | { ok: true; agentPid: number; members: number; memoryBytes: number | null; pids: number[]; note?: string }
   | {
       ok: false;
       reason: "process-list-unavailable" | "no-agent-process" | "other-processes";
@@ -53,8 +56,16 @@ export const AGENT_BOOT_WINDOW_MS = 60_000;
 // `ps -o lstart` has one-second resolution, so a child can read as starting
 // up to a second BEFORE its parent.
 const START_SLACK_MS = 1_500;
+// powerlevel10k's git status (gitstatus) forks copies of the pane's shell
+// that disown themselves (`&!`): they leave the pane's tree for init (or a
+// subreaper) but stay in the shell's session on its terminal, and one of them
+// runs gitstatusd. The theme starts them while the shell loads, before its
+// first prompt, within a second or two of the shell on an idle machine; a
+// restore that starts many panes at once stretches that several-fold. A
+// shell that appears later came from something typed or run in the pane.
+export const PROMPT_HELPER_START_WINDOW_MS = 30_000;
 
-const SHELL_NAME_RE = /^-?(?:zsh|bash|sh|dash|ksh|fish|pwsh|powershell|cmd)(?:\.exe)?$/i;
+const SHELL_NAME_RE =/^-?(?:zsh|bash|sh|dash|ksh|fish|pwsh|powershell|cmd)(?:\.exe)?$/i;
 // Programs a shell or a console host keeps beside the agent that hold no user
 // work: the powerlevel10k git status daemon and the Windows console hosts.
 const HELPER_NAME_RE = /^(?:gitstatusd(?:-[\w.-]+)?|conhost\.exe|openconsole\.exe)$/i;
@@ -151,6 +162,113 @@ function describeProcess(entry: CensusProcess, agentStart: number | null): strin
   return `${entry.pid} ${name}${age}`;
 }
 
+const POSIX_SHELL_NAME_RE = /^-?(?:zsh|bash|sh|dash|ksh|fish)$/;
+const LOGIN_OR_INTERACTIVE_FLAG_RE = /^(?:-[il]+|--login|--interactive)$/;
+
+/**
+ * An interactive shell that runs nothing it was given: a POSIX shell with at
+ * most login and interactive flags (and the rc file bash takes through
+ * --rcfile, as Codara's bash integration starts it), no script and no -c.
+ */
+export function isBareShellCommand(command: string): boolean {
+  const words = command.trim().split(/\s+/);
+  if (!POSIX_SHELL_NAME_RE.test(words[0]?.split("/").pop() ?? "")) return false;
+  for (let index = 1; index < words.length; index += 1) {
+    const word = words[index];
+    if (LOGIN_OR_INTERACTIVE_FLAG_RE.test(word)) continue;
+    // One word: a path with a space in it reads as a script after it.
+    if ((word === "--rcfile" || word === "--init-file") && index + 1 < words.length && !words[index + 1].startsWith("-")) {
+      index += 1;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+type PromptHelperProof = { ok: true; pids: number[] } | { ok: false; detail: string };
+
+/**
+ * May the processes `holders`, which hold the pane's terminal from outside
+ * its tree, end with the pane? Only when each one is a prompt theme's own
+ * worker (PROMPT_HELPER_START_WINDOW_MS): a copy of the pane's shell, which
+ * runs nothing (isBareShellCommand), with the shell's exact command line, in
+ * its session, started within the window after it, and with nothing under it
+ * but more such copies and known helpers (HELPER_NAME_RE); or a process under
+ * one. And the git status daemon must be among them: copies of the shell
+ * alone say nothing about who made them. Anything unknown refuses: a session
+ * the listing does not carry (`ps`: macOS, Windows, a Linux /proc that could
+ * not be read), a start time, a process that left the listing.
+ */
+function provePromptHelpers(
+  holders: readonly number[],
+  shell: CensusProcess,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  children: ReadonlyMap<number, readonly CensusProcess[]>,
+): PromptHelperProof {
+  // Named by pid, program and age from the pane's shell, never by arguments.
+  const refuse = (pid: number, why: string): PromptHelperProof => {
+    const entry = byPid.get(pid);
+    return { ok: false, detail: `${entry ? describeProcess(entry, shell.startMs) : pid}: ${why}` };
+  };
+  const bareShell = isBareShellCommand(shell.command);
+  // Why `entry` is not a copy of the pane's shell made while it loaded, or null when it is.
+  const notHelperShell = (entry: CensusProcess): string | null => {
+    if (entry.command !== shell.command) return "not the pane's shell";
+    if (!bareShell) return "the pane's shell runs a command";
+    if (typeof entry.sessionId !== "number" || typeof shell.sessionId !== "number") return "session unknown";
+    if (entry.sessionId !== shell.sessionId) return "another session";
+    if (entry.startMs === null || shell.startMs === null) return "start unknown";
+    if (entry.startMs < shell.startMs - START_SLACK_MS || entry.startMs > shell.startMs + PROMPT_HELPER_START_WINDOW_MS) {
+      return "started apart from the pane's shell";
+    }
+    return null;
+  };
+
+  const accepted = new Set<number>();
+  let daemon = false;
+  // Everything under an accepted copy: more copies or known helpers only.
+  const checkBelow = (pid: number): PromptHelperProof | null => {
+    for (const child of children.get(pid) ?? []) {
+      if (accepted.has(child.pid)) continue;
+      if (isHelperProcess(child.command)) {
+        daemon = true;
+      } else if (notHelperShell(child) !== null) {
+        return refuse(child.pid, "under a prompt helper");
+      }
+      accepted.add(child.pid);
+      const below = checkBelow(child.pid);
+      if (below) return below;
+    }
+    return null;
+  };
+
+  for (const pid of holders) {
+    if (accepted.has(pid)) continue;
+    const holder = byPid.get(pid);
+    if (!holder) return refuse(pid, "not listed");
+    // The highest copy of the shell above it: the worker the theme forked.
+    let top = holder;
+    const seen = new Set<number>([holder.pid]);
+    for (
+      let parent = byPid.get(top.parentPid);
+      parent && parent.pid !== shell.pid && !seen.has(parent.pid) && notHelperShell(parent) === null;
+    ) {
+      seen.add(parent.pid);
+      top = parent;
+      parent = byPid.get(top.parentPid);
+    }
+    const why = notHelperShell(top);
+    if (why) return refuse(holder.pid, why);
+    accepted.add(top.pid);
+    const below = checkBelow(top.pid);
+    if (below) return below;
+    if (!accepted.has(pid)) return refuse(pid, "not a prompt helper");
+  }
+  if (!daemon) return refuse(holders[0], "no git status daemon under it");
+  return { ok: true, pids: [...accepted].sort((a, b) => a - b) };
+}
+
 /**
  * Decide whether the tree under `rootPid` (the pane's shell) holds nothing
  * but the idle agent. Pure: the caller supplies one consistent listing.
@@ -164,8 +282,9 @@ export function classifyPaneProcessTree(
     // Every process holding the pane's terminal: its POSIX tty, or on
     // Windows its console. One that is not in the tree under the pane's
     // shell (a job whose parent exited) still uses the pane and dies with
-    // it, so the pane stays awake. A list without the pane's shell in it is
-    // not a real answer.
+    // it, so the pane stays awake, unless it is proved to be the prompt
+    // theme's own worker (provePromptHelpers). A list without the pane's
+    // shell in it is not a real answer.
     terminalPids?: readonly number[] | null;
   } = {},
 ): CensusVerdict {
@@ -209,10 +328,12 @@ export function classifyPaneProcessTree(
   if (options.terminalPids && !options.terminalPids.includes(rootPid)) {
     return { ok: false, reason: "process-list-unavailable", detail: "terminal holders without the pane shell" };
   }
-  for (const pid of options.terminalPids ?? []) {
-    if (pid !== rootPid && !depth.has(pid)) {
-      return { ok: false, reason: "other-processes", detail: `terminal holder ${pid}` };
-    }
+  const outsideHolders = (options.terminalPids ?? []).filter((pid) => pid !== rootPid && !depth.has(pid));
+  let note: string | undefined;
+  if (outsideHolders.length > 0) {
+    const helpers = provePromptHelpers(outsideHolders, byPid.get(rootPid)!, byPid, children);
+    if (!helpers.ok) return { ok: false, reason: "other-processes", detail: `terminal holder ${helpers.detail}` };
+    note = `prompt helpers ${helpers.pids.map((pid) => `${pid} ${executableName(byPid.get(pid)?.command ?? "") || "?"}`).join(", ")}`;
   }
   if (agent.startMs === null) {
     return { ok: false, reason: "process-list-unavailable", detail: "agent start time unknown" };
@@ -284,6 +405,7 @@ export function classifyPaneProcessTree(
     members: tree.length,
     memoryBytes,
     pids: [rootPid, ...tree.map((entry) => entry.pid)],
+    ...(note ? { note } : {}),
   };
 }
 
@@ -587,5 +709,6 @@ export async function listCensusProcesses(): Promise<CensusProcess[] | null> {
     parentPid: entry.parentPid,
     startMs: processStartMs(entry.startedAt),
     command: entry.command,
+    sessionId: entry.sessionId ?? null,
   }));
 }
