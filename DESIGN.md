@@ -1512,7 +1512,9 @@ needs no new place in the rail.
   shows a short bar under it in its holder's workspace colour (muted when
   the workspace has none) and the holder's name as its tooltip; choosing it
   swaps: the holder takes the chooser's old number, or loses its pin when
-  the chooser had none. A holder no longer on screen gives the number up.
+  the chooser had none. A holder whose pane is closed gives the number up;
+  one waiting in the saved layout of a workspace not opened since Studio
+  started is not closed: it is shown, and it swaps.
   The chooser's own number is outlined. "Taken numbers swap" sits under the
   grid. A pinned row also gets Unpin.
 - Keyboard in the grid: the arrows walk it (Up from the top row reaches
@@ -1534,8 +1536,9 @@ needs no new place in the rail.
 - Alt+N works from anywhere, the rail hidden or not: a session opens as a
   click on its row does (workspace, tab, pane focused), but a sleeping one
   shows its sleeping card and stays asleep; a workspace is selected as a
-  click on its row does. A number nobody holds, or whose holder is gone,
-  changes nothing and says how to give one. Like the workspace jump, it is
+  click on its row does; one waiting in a workspace not opened yet opens
+  that workspace on its pane. A number nobody holds changes nothing and
+  says how to give one; one whose holder has closed says so. Like the workspace jump, it is
   off while a dialog is open and, outside macOS, while a full-screen
   terminal program has the keys.
 - Jumping to workspace 1 to 9 by position stays, on the same keys with
@@ -1544,8 +1547,10 @@ needs no new place in the rail.
   Ctrl+Alt is AltGr on Windows, Alt+Shift alone switches the keyboard
   layout on release only. Someone who had bound that command keeps their
   keys; everyone else moves.
-- Pins from before numbers (a time per pane) convert once, in the order
-  they were pinned, to 1, 2, 3 and so on; any past the ninth are unpinned.
+- Pins from before numbers (a time per pane) convert once: the nine most
+  recent stay, numbered 1, 2, 3 and so on in the order they were pinned;
+  older ones are unpinned (old pins outlived their panes, so the oldest are
+  the likeliest dead).
 - Undo of a settle never touches pins, so a number can never come back to
   two holders.
 

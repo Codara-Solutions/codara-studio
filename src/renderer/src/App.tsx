@@ -3430,6 +3430,7 @@ export default function App() {
       layouts: tabs.tabsWorkspaceId
         ? [{ workspaceId: tabs.tabsWorkspaceId, tabs: tabs.tabs }, ...tabs.inactiveWorkspaceLayouts]
         : tabs.inactiveWorkspaceLayouts,
+      savedLayout: savedLayoutTabs,
       attention: terminalAttention,
       activeWorkspaceId: tabs.tabsWorkspaceId,
       activePaneId: activeViewPaneId,
