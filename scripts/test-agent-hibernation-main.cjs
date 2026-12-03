@@ -650,6 +650,15 @@ async function main() {
       r.result.reason === "other-processes" && /^terminal holder 113 zsh \+1s: not in the git status daemon's process group$/.test(r.result.detail ?? "") && r.calls.stop.length === 0,
       r.result,
     );
+    r = await run((t) => {
+      promptPane(t, worker);
+      t.deps.terminalInputs = () => new Promise(() => {});
+    }, request({ placement: "visible", manual: true }));
+    check(
+      "Sleep now: a pipe read that never answers gives up and keeps the pane awake",
+      r.result.reason === "other-processes" && r.calls.stop.length === 0,
+      r.result,
+    );
   }
   r = await run((t) => {
     t.state.duringList = (s) => { s.session = { ...s.session, generationId: "gen-2" }; };

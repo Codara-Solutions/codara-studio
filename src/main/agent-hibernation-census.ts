@@ -681,10 +681,13 @@ export async function listTerminalPids(
 }
 
 /**
- * Linux: for each of `pids` whose standard input is a named pipe, the pipe's
- * path as /proc shows it (ending in " (deleted)" once its name was removed).
- * A pid whose input is anything else, or could not be read, is left out: the
- * census then has no evidence for it and refuses as before. Elsewhere: empty.
+ * Linux: for each of `pids` whose standard input is a named pipe named like a
+ * prompt worker's (P10K_WORKER_FIFO_RE), the pipe's path as /proc shows it
+ * (ending in " (deleted)" once its name was removed). A pid whose input is
+ * anything else, or could not be read, is left out: the census then has no
+ * evidence for it and refuses as before. Elsewhere: empty. Only such a name is
+ * followed to check its type: following any other input (a file on a hung
+ * network mount) could block.
  */
 export async function readStandardInputFifos(
   pids: readonly number[],
@@ -704,9 +707,10 @@ export async function readStandardInputFifos(
       .map(async (pid) => {
         const fd = `/proc/${pid}/fd/0`;
         try {
-          const [target, fifo] = await Promise.all([readlink(fd), isFifo(fd)]);
+          const target = await readlink(fd);
           // An anonymous pipe reads `pipe:[inode]`: no name to judge.
-          if (fifo && target.startsWith("/")) found.set(pid, target);
+          if (!target.startsWith("/") || !P10K_WORKER_FIFO_RE.test(target)) return;
+          if (await isFifo(fd)) found.set(pid, target);
         } catch {
           /* exited, or not ours to read: no evidence */
         }

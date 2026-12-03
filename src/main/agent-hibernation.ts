@@ -110,6 +110,7 @@ const MEMORY_READ_MS = 15_000;
 // Reading what the pane's processes hold (agent-hibernation-census.ts) is a
 // few /proc reads; the sleep never waits on it longer than this.
 const TREE_MEMORY_TIMEOUT_MS = 2_000;
+const TERMINAL_INPUTS_TIMEOUT_MS = 2_000;
 // Sleep now on an agent known only from its screen: this long without output.
 const MANUAL_QUIET_MS = 5_000;
 // Reading the input box off a Claude pane's screen parses the pty's tail
@@ -768,7 +769,10 @@ async function decide(
   if (!terminalPids) {
     return holdCensus({ ok: false, reason: "process-list-unavailable", detail: "terminal holders unreadable" });
   }
-  const inputs = deps.terminalInputs ? await deps.terminalInputs(terminalPids).catch(() => null) : null;
+  // A read that hangs is no evidence: the census then refuses as without it.
+  const inputs = deps.terminalInputs
+    ? await withTimeout(deps.terminalInputs(terminalPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
+    : null;
   const withInputs = (list: CensusProcess[]): CensusProcess[] => (inputs?.size ? withStandardInputs(list, inputs) : list);
   const census = classifyPaneProcessTree(withInputs(processes), first.session.pid, request.runtime, {
     terminalPids,

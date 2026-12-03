@@ -387,15 +387,24 @@ async function main() {
       if (!links[p]) throw Object.assign(new Error("gone"), { code: "ENOENT" });
       return links[p][0];
     };
+    links["/proc/4107/fd/0"] = ["/mnt/share/input.txt", false];
+    links["/proc/4108/fd/0"] = ["/tmp/p10k.worker.1000.4101.1792000000.fifo", false];
+    const followed = [];
     const isFifo = async (p) => {
+      followed.push(p);
       if (!links[p]) throw Object.assign(new Error("gone"), { code: "ENOENT" });
       return links[p][1];
     };
-    const read = await readStandardInputFifos([4102, 4103, 4106, 4199, 4102], { platform: "linux", readlink, isFifo });
+    const read = await readStandardInputFifos([4102, 4103, 4106, 4107, 4108, 4199, 4102], { platform: "linux", readlink, isFifo });
     check(
       "only named pipes are read as evidence, by path",
       JSON.stringify([...read]) === JSON.stringify([[4102, "/tmp/p10k.worker.1000.4101.1792000000.fifo (deleted)"]]),
       [...read],
+    );
+    check(
+      "only an input named like a worker pipe is followed (a file on a hung mount could block)",
+      JSON.stringify(followed.sort()) === JSON.stringify(["/proc/4102/fd/0", "/proc/4108/fd/0"]),
+      followed,
     );
     const elsewhere = await readStandardInputFifos([4102], { platform: "darwin", readlink, isFifo });
     check("other platforms read no pipes", elsewhere.size === 0, [...elsewhere]);
