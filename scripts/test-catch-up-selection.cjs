@@ -161,6 +161,27 @@ test("an ask in the rest of a no-action sentence, or the sentence after it, stil
   assert.ok(head[0].includes("the bucket name for the photos") && head[0].includes("the region for the replica"), head[0]);
   // Still none for a line that asks nothing.
   assert.deepEqual(listed(mod, message(["Nothing right now; the night builder keeps going and you get the board tonight."])), []);
+  for (const line of ["Nothing right now; your gallery is the next thing you get.", "No action needed; CI will confirm the fix tonight."]) {
+    assert.deepEqual(listed(mod, message([line])), [], line);
+  }
+});
+
+test("the stored answer of a report with headings leaves out a question kept after a no-action line", ({ mod }) => {
+  const text = ["The deploy is green.", "", "**Need from you**", "Nothing right now.", "", "Can I merge #41?"].join("\n");
+  assert.deepEqual(mod.parseCatchUpReport(text).needs, ["Can I merge #41?"]);
+  assert.equal(mod.catchUpAnswerMarkdown(text), "The deploy is green.");
+});
+
+test("a blocker after a no-action clause is an ask, with or without request words", ({ mod }) => {
+  for (const ask of ["Nothing blocking, but the Stripe key is still missing.", "Nothing new, except #41 still waits on the bucket name."]) {
+    assert.deepEqual(listed(mod, message([`1. ${ask}`])), [ask], ask);
+    assert.equal(mod.catchUpAskLead(ask), ask, ask);
+  }
+  const next = "The release of #182 is still blocked on the DNS change.";
+  assert.deepEqual(listed(mod, message([`1. Nothing new. ${next}`])), [next]);
+  assert.equal(mod.catchUpAskLead(`Nothing new. ${next}`), next);
+  // Whatever else follows the no-action clause is kept: a decision missed costs more than a line too many.
+  assert.equal(mod.catchUpAskLead("Nothing new; the bucket region for the replica."), "Nothing new; the bucket region for the replica.");
 });
 
 test("a blocker, a reported outcome or a later result is no routine line", ({ mod }) => {
@@ -172,6 +193,8 @@ test("a blocker, a reported outcome or a later result is no routine line", ({ mo
     "A builder is now drafting #41, the deploy is down",
     "Re-armed the monitor after merging #190",
     "Started a reviewer on #41. Merged #40 and deployed it.",
+    "Started a reviewer on #41. Merged #40 once CI was green.",
+    "Started a builder. Deployed #40 when the checks passed.",
   ]) {
     assert.equal(mod.catchUpRoutine(line), false, line);
     assert.deepEqual(mod.parseCatchUpReport(`**Changed**\n- ${line}`).finished, [line], line);
@@ -181,6 +204,9 @@ test("a blocker, a reported outcome or a later result is no routine line", ({ mo
   assert.equal(wake.noResult, undefined);
   // Work that only goes on stays routine, with what is still to come after it.
   assert.equal(mod.catchUpRoutine("A builder agent is now drafting the menu mock-up. I will report when it is done."), true);
+  assert.equal(mod.catchUpRoutine("Started a builder on #41. I'll merge it once CI is green."), true);
+  // A wake-up without headings with a later outcome is a result.
+  assert.equal(mod.parseCatchUpReport("Started a reviewer on #41. Merged #40 once CI was green.").noResult, undefined);
 });
 
 test("a watch or monitor that reports a problem is a Running line", ({ mod }) => {
@@ -188,6 +214,10 @@ test("a watch or monitor that reports a problem is a Running line", ({ mod }) =>
   const parsed = mod.parseCatchUpReport(["**Changed**", "- Trained the menu model", "", "**Still running**", "- Watching CI on #41", ...problems.map((line) => `- ${line}`)].join("\n"));
   assert.deepEqual(parsed.running, problems);
   for (const line of problems) assert.equal(mod.catchUpRoutineRunning(line), false, line);
+  // What a watch only looks out for is nothing it found.
+  for (const line of ["Monitoring prod for errors after the deploy", "Watching CI on #41; I'll tell you if it fails."]) {
+    assert.equal(mod.catchUpRoutineRunning(line), true, line);
+  }
 });
 
 test("a pane stored before this still loads whole, and lists only what matters", ({ mod, store, summary, rows, temp }) => {

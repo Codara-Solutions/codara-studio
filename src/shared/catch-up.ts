@@ -215,13 +215,27 @@ const NO_ACTION_CLAUSE_RE =
 // ask leads with what it is about. Nothing else of the agent's words goes.
 const ASK_FILLER_RE =
   /^(?:\*\*|__)?(?:still waiting(?: on you)?|(?:(?:one|a|another|last|quick|more)\s+){1,2}(?:question|ask|thing)(?: for you)?(?: (?:when|whenever|if) you have (?:a|one) (?:minute|moment|sec(?:ond)?))?|(?:when|whenever|if) you have (?:a|one) (?:minute|moment|sec(?:ond)?)|questions?)\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*/i;
-// After a no-action clause or sentence, the rest is an ask only when it asks
-// something: a question, a request verb in front, a request anywhere ("but
-// please approve #41", "I need the Stripe key"), the user's part ("Your
-// Approve on #182 still unlocks the release") or a list it opens ("two small
-// ones:" over its options). "The board is the next thing you get." asks nothing.
+// After a no-action clause or sentence, the rest is an ask unless it only
+// says what comes next or what goes on ("the board is the next thing you
+// get", "I will post the board tonight") and neither asks nor names a
+// blocker. A request ("but please approve #41", "I need the Stripe key",
+// "Your Approve on #182 still unlocks the release"), a blocker ("the Stripe
+// key is still missing", "#41 still waits on the bucket name") or a list it
+// opens ("two small ones:" over its options) keeps it, and so does anything
+// else: a missed decision costs more than a line too many.
 const REQUEST_RE =
-  /\?|^(?:(?:but|and|so|though|just),?\s+)?(?:please|could you|can you|would you|let me know|tell me|pick|choose|decide|confirm|approve|review|reply|answer|say)\b|\b(?:please|(?:could|can|would|will) you|let me know|tell me|(?:i|we) (?:still )?need|needs? (?:you|your)|approve|confirm|your)\b|:\s*(?:\(|$)/i;
+  /\?|^(?:(?:but|and|so|though|just),?\s+)?(?:please|could you|can you|would you|let me know|tell me|pick|choose|decide|confirm|approve|review|reply|answer|say)\b|(?:[,;:]\s*|\b(?:then|and|but|so|just|please)\s+)(?:pick|choose|decide|confirm|approve|review|reply|answer)\b|\b(?:please|(?:could|can|would|will) you|let me know|tell me|(?:i|we) (?:still )?need|needs? (?:you|your)|your (?:approve|approval|call|answer|decision|key|ok|okay|go|yes|input|review|pick|choice|reply|sign-?off))\b|:\s*(?:\(|$)/i;
+const BLOCKER_RE =
+  /\b(?:needs?|needed|requires?|required|waits?|waiting (?:on|for)|blocked|blocks|blocking|missing|pending|still open|except|unless|before|stuck|until you)\b/i;
+const PASSIVE_REST_RE =
+  /\b(?:next|will|'ll|shall|going to|tonight|tomorrow|later|soon|keeps? going|goes on|on track|as planned|in progress|still running|you(?:'ll)? get)\b/i;
+
+/** Whether what follows a no-action clause or sentence is still an ask. */
+function asksInRest(rest: string): boolean {
+  // A stray list marker ("2.") is no words at all.
+  if (!/\p{L}/u.test(rest)) return false;
+  return REQUEST_RE.test(rest) || BLOCKER_RE.test(rest) || !PASSIVE_REST_RE.test(rest);
+}
 // Where a sentence of Markdown ends: its stop, then any closing marks.
 const SENTENCE_END_RE = /[.!?](?:\*\*|__|["'’”)\]])*(?=\s|$)/;
 
@@ -232,7 +246,7 @@ function noActionSentence(sentence: string): boolean {
   if (!NO_ACTION_CLAUSE_RE.test(clause.trim())) return false;
   // "Nothing new, but please approve #41." asks in the rest of its sentence.
   const rest = plain.slice(clause.length).replace(/^\s*(?:[;,.!]|[-–—])\s*/, "").trim();
-  return !rest || !REQUEST_RE.test(rest);
+  return !rest || !asksInRest(rest);
 }
 
 /**
@@ -256,7 +270,7 @@ export function catchUpAskLead(raw: string): string | null {
   }
   if (!rest) return null;
   const filler = ASK_FILLER_RE.exec(rest);
-  if (passive && !filler && !REQUEST_RE.test(cleanText(rest))) return null;
+  if (passive && !filler && !asksInRest(cleanText(rest))) return null;
   if (filler && filler[0].length < rest.length) rest = raiseQuestion(rest.slice(filler[0].length));
   return rest;
 }
@@ -305,10 +319,10 @@ export function catchUpRoutine(text: string): boolean {
     .map((clause) => clause.replace(/^[\s,]+|[\s,:]+$/g, "").replace(/^(?:and|but|so|while|then)\s+/i, ""))
     .filter(Boolean);
   // A later sentence that reports an outcome makes the line one: "Started a
-  // reviewer on #41. Merged #40." Not one that only says what comes ("I will
-  // report when it is done.").
+  // reviewer on #41. Merged #40 once CI was green." Not one that only says
+  // what comes ("I will report when it is done.").
   const later = end < 0 ? "" : plain.slice(end + 1);
-  if (later.split(/(?<=[.!?])\s+/).some((entry) => OUTCOME_WORD_RE.test(entry) && !/\b(?:will|'ll|when|once|until|if)\b/i.test(entry))) return false;
+  if (later.split(/(?<=[.!?])\s+/).some((entry) => OUTCOME_WORD_RE.test(entry) && !/\b(?:will|shall|going to)\b|'ll\b/i.test(entry))) return false;
   return (
     clauses.length > 0 &&
     clauses.every((clause) => noResultClause(clause) !== null || (!OUTCOME_WORD_RE.test(clause) && ROUTINE_CLAUSE_RES.some((re) => re.test(clause))))
@@ -327,7 +341,9 @@ const WATCH_ITEM_RE = new RegExp(String.raw`^${WATCH_FOUND}(?:${COUNT}(?:[\w/-]+
 
 /** Whether a Still running line is only a watch or monitor going on. */
 export function catchUpRoutineRunning(text: string): boolean {
-  return WATCH_ITEM_RE.test(cleanText(text).replace(LABEL_RE, ""));
+  // What it only watches for found nothing: "Monitoring prod for errors", "I'll tell you if it fails".
+  const said = cleanText(text).replace(LABEL_RE, "").replace(/\b(?:for|if|until|in case|whether)\b[^.;:,]*/gi, "");
+  return WATCH_ITEM_RE.test(said);
 }
 const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;
 // "Nothing new since the last report. Still waiting: your Approve on #12."
@@ -822,7 +838,7 @@ export function catchUpHeadline(message: string): string {
 export function catchUpAnswerMarkdown(written: string): string {
   const message = splitInlineParts(written);
   const report = parseCatchUpReport(message);
-  const askKeys = new Set(report.asks.map(questionKey));
+  const askKeys = new Set([...report.asks, ...(report.needs ?? [])].map(questionKey));
   const out: string[] = [];
   let skipping = false;
   let filled = false;
