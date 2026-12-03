@@ -798,8 +798,10 @@ function RefBadge({ refName }: { refName: string }): React.ReactElement {
       title={refName}
       style={{
         // The subject gives way first; once it is gone the badge ends in an
-        // ellipsis instead of running past the panel's edge.
-        flex: "0 0.01 auto",
+        // ellipsis instead of running past the panel's edge. The shrink is
+        // so small that, while the subject can still give, the badge's share
+        // is under a layout unit and no ellipsis shows.
+        flex: "0 1e-6 auto",
         minWidth: 0,
         maxWidth: 110,
         overflow: "hidden",
