@@ -286,6 +286,20 @@ async function setTheme(page: Page, mode: "dark" | "light"): Promise<void> {
   }, mode);
 }
 
+// Drags the rail's edge to `width` (the layout's own range, LEFT_WIDTH_RANGE).
+async function setRailWidth(page: Page, width: number): Promise<void> {
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}").leftWidth ?? 240);
+  const box = await page.getByRole("separator", { name: "Resize the workspaces panel" }).boundingBox();
+  if (!box) throw new Error("no rail edge");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + (width - (await saved())), y, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(saved).toBe(width);
+}
+
 async function railShot(page: Page, name: string, extra?: { height?: number }): Promise<void> {
   if (!SHOTS) return;
   const box = await page.locator(".agent-inbox").boundingBox();
@@ -625,7 +639,9 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(other.getByRole("menuitemradio", { name: "3, taken by Backtest 2026, swaps" })).toBeVisible();
       if (SHOTS) await other.screenshot({ path: join(SHOTS, "agents-pin-taken.png") });
       // The digit key picks its number by position, as on AZERTY, where the
-      // 7 key types "è" unshifted.
+      // 7 key types "è" unshifted. The grid takes focus a frame after it
+      // shows (AnchoredMenu's autofocus): the key goes in once it has it.
+      await expect(other.locator("[data-pin-number]:focus")).toHaveCount(1);
       await page.evaluate(() =>
         document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "è", code: "Digit7", bubbles: true })),
       );
@@ -663,6 +679,36 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-usage")).toHaveAttribute("data-agent-shelf", "settled");
       await expect(shelf(page, "Snoozed")).toHaveCount(0);
     });
+
+    if (SHOTS) {
+      await test.step("state lanes at the narrowest and the usual width, in both themes", async () => {
+        // A long name, a folded lane (Settled), then an empty one (Needs you).
+        await row(page, "p-retro").locator("[data-agent-card-open]").click({ button: "right" });
+        await page.getByRole("menuitem", { name: "Rename" }).click();
+        await page.keyboard.press("ControlOrMeta+a");
+        await page.keyboard.type("Reconcile the quarterly supplier invoices and flag every duplicate");
+        await page.keyboard.press("Enter");
+        if ((await shelf(page, "Settled").getAttribute("aria-expanded")) === "true") await shelf(page, "Settled").click();
+        const shoot = async (prefix: string) => {
+          for (const width of [196, 240]) {
+            await setRailWidth(page, width);
+            for (const mode of ["dark", "light"] as const) {
+              await page.mouse.move(900, 600);
+              await page.locator("body").evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+              await setTheme(page, mode);
+              await railShot(page, `${prefix}-${width}-${mode}.png`);
+            }
+          }
+        };
+        await shoot("lanes");
+        for (const paneId of ["p-invoice", "p-pr30"]) {
+          await row(page, paneId).locator("[data-agent-card-open]").focus();
+          await page.keyboard.press("e");
+        }
+        await expect(shelf(page, "Needs you")).toHaveAccessibleName("Needs you, 0");
+        await shoot("lanes-empty");
+      });
+    }
   } finally {
     await app.close();
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);

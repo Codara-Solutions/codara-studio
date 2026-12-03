@@ -20,17 +20,20 @@ import {
   WorkingIcon,
 } from "./agentInboxIcons";
 
-// One agent on the Agents tab, as T3 Code draws a thread: no box, three
-// lines (where, what, branch and pull request) and a status word in the top
-// right. On hover or focus the status slot gives way to Settle.
-// A settled agent is one greyed line. The row is a button that opens the
-// agent; its actions are siblings, never nested inside it.
+// One agent on the Agents tab, in its state's lane: no box, the workspace
+// tile (or the pin's key cap) beside two lines, the name with a status word
+// on the right, then what it asks or does and where. On hover or focus the
+// status slot gives way to Settle. A seen row in Done and a settled one are
+// a single line. The row is a button that opens the agent; its actions are
+// siblings, never nested inside it.
 
 export type AgentInboxShelf = "inbox" | "working" | "settled";
 
 interface Props {
   row: Row;
   shelf: AgentInboxShelf;
+  /** In the Done lane, where a seen row is one line. */
+  compact: boolean;
   active: boolean;
   focusable: boolean;
   merging: boolean;
@@ -81,23 +84,26 @@ function StatusSlot({ row, shelf, merging }: { row: Row; shelf: AgentInboxShelf;
   return (
     <span className={`agent-inbox-row__status is-${row.status}`}>
       <Icon />
-      {row.statusWord}
+      <span className="agent-inbox-row__word">{row.statusWord}</span>
       {row.status === "working" && row.time ? <span className="agent-inbox-row__timer">{row.time}</span> : null}
     </span>
   );
 }
 
 // The workspace's glyph in its own colour, drawn as the rail's resting tile
-// draws it; a workspace with no colour keeps the muted tile.
-function WorkspaceTile({ row }: { row: Row }) {
+// draws it; a workspace with no colour keeps the muted tile. A one-line row
+// has no line for the workspace's name: the tile says it on hover.
+function WorkspaceTile({ row, named }: { row: Row; named: boolean }) {
   const color = row.card.workspaceOwnColor;
+  const tip = useTip(row.card.workspaceName);
   return (
     <span
       className={color ? "agent-inbox-row__tile is-tinted" : "agent-inbox-row__tile"}
       style={color ? ({ "--tile-accent": color } as CSSProperties) : undefined}
       aria-hidden
+      {...(named ? tip : null)}
     >
-      <WorkspaceIconGlyph icon={row.card.workspaceIcon ?? undefined} size={10} />
+      <WorkspaceIconGlyph icon={row.card.workspaceIcon ?? undefined} size={11} />
     </span>
   );
 }
@@ -110,12 +116,13 @@ function usePinChord(pin: number | null): string | null {
   return hint ? `${hint} opens it` : null;
 }
 
-// A pinned row's number, as a quiet key cap where the workspace tile sits
-// (DESIGN.md, "Pinned sessions have numbers"): no fill of its own, the
-// workspace's colour only on its bottom edge.
-function PinKeycap({ row, chord }: { row: Row; chord: string | null }) {
+// A pinned row's number, as a grey key cap where the workspace tile sits
+// (DESIGN.md, "Pinned sessions have numbers"): the workspace's colour only
+// on its bottom edge. A one-line row has no workspace line: its tip names it.
+function PinKeycap({ row, chord, named }: { row: Row; chord: string | null; named: boolean }) {
   const color = row.card.workspaceOwnColor;
-  const tip = useTip(chord ?? `Pinned as ${row.pin}`);
+  const label = chord ?? `Pinned as ${row.pin}`;
+  const tip = useTip(named ? `${label} · ${row.card.workspaceName}` : label);
   return (
     <span
       className={color ? "agent-inbox-row__key is-tinted" : "agent-inbox-row__key"}
@@ -129,8 +136,12 @@ function PinKeycap({ row, chord }: { row: Row; chord: string | null }) {
   );
 }
 
-function RowMark({ row, chord }: { row: Row; chord: string | null }) {
-  return row.pin !== null ? <PinKeycap row={row} chord={chord} /> : <WorkspaceTile row={row} />;
+function RowMark({ row, chord, named = false }: { row: Row; chord: string | null; named?: boolean }) {
+  return row.pin !== null ? (
+    <PinKeycap row={row} chord={chord} named={named} />
+  ) : (
+    <WorkspaceTile row={row} named={named} />
+  );
 }
 
 function AgentMark({ row }: { row: Row }) {
@@ -290,6 +301,7 @@ function spokenStatus(row: Row, shelf: AgentInboxShelf): string {
 function AgentInboxRowView({
   row,
   shelf,
+  compact,
   active,
   focusable,
   merging,
@@ -307,6 +319,9 @@ function AgentInboxRowView({
   // A settled row is one line and out of the way: no chip.
   const chip = settled ? null : agentInboxSubagentChip(row.subagents);
   const kidsOpen = Boolean(chip) && subagentsOpen;
+  // Done keeps a second line while there is something new to read on it,
+  // or a chip to open; once seen it is one line, as Settled is.
+  const oneLine = settled || (compact && row.read && !chip);
   // What it asks, does or said last; the branch when nothing is known.
   const says = row.card.says ?? null;
   const saysLabel = says ? AGENT_SAYS_LABEL[says.kind] : null;
@@ -343,6 +358,7 @@ function AgentInboxRowView({
       className={[
         "agent-inbox-row",
         `is-${shelf}`,
+        oneLine ? "is-one" : "",
         active ? "is-active" : "",
         row.read ? "is-read" : "",
         merging ? "is-merging" : "",
@@ -365,47 +381,67 @@ function AgentInboxRowView({
           tabIndex={focusable ? 0 : -1}
           aria-label={spoken}
           aria-current={active ? "true" : undefined}
-          title={says && row.branch ? `${row.card.message ?? row.title}\nBranch: ${row.branch}` : (row.card.message ?? row.title)}
+          title={
+            (says || oneLine) && row.branch
+              ? `${row.card.message ?? row.title}\nBranch: ${row.branch}`
+              : (row.card.message ?? row.title)
+          }
           onClick={() => onOpen(row)}
           onContextMenu={onContextMenu}
           onKeyDown={onKeyDown}
         >
-          {settled ? (
+          {oneLine ? (
             <span className="agent-inbox-row__line is-one">
-              <RowMark row={row} chord={pinChord} />
-              <span className="agent-inbox-row__title">{row.title}</span>
+              <RowMark row={row} chord={pinChord} named />
+              {renaming ? (
+                <span className="agent-inbox-row__title is-renaming" />
+              ) : (
+                <span className="agent-inbox-row__title">{row.title}</span>
+              )}
               <PullRequestBits row={row} withDiff={false} />
+              {!settled && <AgentMark row={row} />}
               <StatusSlot row={row} shelf={shelf} merging={merging} />
             </span>
           ) : (
             <>
-              <span className="agent-inbox-row__line is-where">
-                <RowMark row={row} chord={pinChord} />
-                <span className="agent-inbox-row__ws">{row.card.workspaceName}</span>
-                <StatusSlot row={row} shelf={shelf} merging={merging} />
-              </span>
-              <span className="agent-inbox-row__line is-what">
-                {renaming ? <span className="agent-inbox-row__title is-renaming" /> : <span className="agent-inbox-row__title">{row.title}</span>}
-              </span>
-              <span className="agent-inbox-row__line is-meta">
-                {says ? (
-                  <span className="agent-inbox-row__branch agent-inbox-row__says" data-agent-says={says.kind}>
-                    {saysLabel && <span className={`agent-inbox-row__says-label is-${says.kind}`}>{saysLabel}</span>}
-                    {saysLabel ? " " : ""}
-                    {says.text}
-                  </span>
-                ) : (
-                  <span className="agent-inbox-row__branch">{third ?? ""}</span>
-                )}
-                <PullRequestBits row={row} withDiff />
-                <AgentMark row={row} />
+              <RowMark row={row} chord={pinChord} />
+              <span className="agent-inbox-row__text">
+                <span className="agent-inbox-row__line is-what">
+                  {renaming ? (
+                    <span className="agent-inbox-row__title is-renaming" />
+                  ) : (
+                    <span className="agent-inbox-row__title">{row.title}</span>
+                  )}
+                  <StatusSlot row={row} shelf={shelf} merging={merging} />
+                </span>
+                <span className="agent-inbox-row__line is-meta">
+                  {says ? (
+                    <span className="agent-inbox-row__branch agent-inbox-row__says" data-agent-says={says.kind}>
+                      {saysLabel && <span className={`agent-inbox-row__says-label is-${says.kind}`}>{saysLabel}</span>}
+                      {saysLabel ? " " : ""}
+                      {says.text}
+                    </span>
+                  ) : third ? (
+                    <span className="agent-inbox-row__branch">{third}</span>
+                  ) : null}
+                  {says || third ? (
+                    <span className="agent-inbox-row__sep" aria-hidden>
+                      ·
+                    </span>
+                  ) : null}
+                  <span className="agent-inbox-row__ws">{row.card.workspaceName}</span>
+                  <PullRequestBits row={row} withDiff />
+                  <AgentMark row={row} />
+                </span>
                 {chip && (
-                  // Holds the chip's place on the line; the chip itself is a
-                  // sibling of this button, since buttons cannot nest.
-                  <span className="agent-inbox-row__chip is-ghost" aria-hidden>
-                    {chip.tone && <span className="agent-inbox-row__chip-dot" />}
-                    {chip.label}
-                    <ChevronRightIcon size={12} />
+                  // Holds the chip's place; the chip itself is a sibling of
+                  // this button, since buttons cannot nest.
+                  <span className="agent-inbox-row__line is-chip">
+                    <span className="agent-inbox-row__chip is-ghost" aria-hidden>
+                      {chip.tone && <span className="agent-inbox-row__chip-dot" />}
+                      {chip.label}
+                      <ChevronRightIcon size={12} />
+                    </span>
                   </span>
                 )}
               </span>

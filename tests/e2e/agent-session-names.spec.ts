@@ -155,7 +155,23 @@ test("an awake session goes by its own name, and says what it asks or does", asy
       });
       await expect(asks.locator(".agent-inbox-row__says-label")).toHaveCSS("color", warn);
       await expect(row(page, "p-probe").locator(".agent-inbox-row__says")).toHaveText("Working: Reading sensor_log.csv");
-      await expect(row(page, "p-rota").locator(".agent-inbox-row__says")).toHaveText("Rota written for December, Sundays stay free.");
+      // A seen row in Done is one line (DESIGN.md, "State lanes"): its last
+      // report is its tooltip and is spoken; marked unread, the line is back.
+      const rota = row(page, "p-rota");
+      await expect(rota).toHaveClass(/is-one/);
+      await expect(rota.locator(".agent-inbox-row__says")).toHaveCount(0);
+      await expect(rota.locator("[data-agent-card-open]")).toHaveAttribute(
+        "title",
+        /^Rota written for December, Sundays stay free\./,
+      );
+      await expect(rota.locator("[data-agent-card-open]")).toHaveAttribute(
+        "aria-label",
+        /Rota written for December, Sundays stay free\./,
+      );
+      await rota.locator("[data-agent-card-open]").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Mark unread" }).click();
+      await expect(rota).not.toHaveClass(/is-one/);
+      await expect(rota.locator(".agent-inbox-row__says")).toHaveText("Rota written for December, Sundays stay free.");
       // The question is still the row's tooltip, with the branch the line gave way to.
       await expect(row(page, "p-plan").locator("[data-agent-card-open]")).toHaveAttribute(
         "title",
@@ -167,6 +183,12 @@ test("an awake session goes by its own name, and says what it asks or does", asy
     await test.step("nothing known: the tab's default name and the branch, as before", async () => {
       await expect(row(page, "p-quiet").locator(".agent-inbox-row__title")).toHaveText("terminals");
       await expect(row(page, "p-quiet").locator(".agent-inbox-row__says")).toHaveCount(0);
+      // Seen, it is one line: the branch is its tooltip; unread, its line.
+      await expect(row(page, "p-quiet").locator("[data-agent-card-open]")).toHaveAttribute("title", "terminals\nBranch: main", {
+        timeout: 15_000,
+      });
+      await row(page, "p-quiet").locator("[data-agent-card-open]").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Mark unread" }).click();
       await expect(row(page, "p-quiet").locator(".agent-inbox-row__branch")).toHaveText("main", { timeout: 15_000 });
     });
 
