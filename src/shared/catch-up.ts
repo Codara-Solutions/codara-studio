@@ -204,6 +204,115 @@ function emptyItem(block: Block | "asks", text: string): boolean {
   if (EMPTY_ITEM_RE.test(text)) return true;
   return (block === "needs" || block === "running" || block === "asks") && EMPTY_ASK_RE.test(text);
 }
+
+// The first clause of a sentence that says nothing is needed from the user:
+// "Nothing right now", "No action needed from you", "None for now". Other
+// openings with a no-word ("No rush: pick a name", "Nothing blocks the
+// merge, but confirm ...") are asks.
+const NO_ACTION_CLAUSE_RE =
+  /^(?:nothing|none|n\/?a|not (?:right |just )?(?:now|yet)|no (?:action|actions|decisions?|questions?|asks?|input|blockers?|answers?)(?: (?:is|are))?)(?:\s+(?:is|are|needed|required|pending|open|waiting|blocking|else|more|new|yet|now|today|(?:right|just) now|for now|at the moment|so far|this (?:round|time|turn)|from you|for you|on your (?:side|end)|to (?:decide|do|answer|approve|review)))*$/i;
+// What goes before an ask's subject and says only that it asks: cut, so the
+// ask leads with what it is about. Nothing else of the agent's words goes.
+const ASK_FILLER_RE =
+  /^(?:\*\*|__)?(?:still waiting(?: on you)?|(?:(?:one|a|another|last|quick|more)\s+){1,2}(?:question|ask|thing)(?: for you)?(?: (?:when|whenever|if) you have (?:a|one) (?:minute|moment|sec(?:ond)?))?|(?:when|whenever|if) you have (?:a|one) (?:minute|moment|sec(?:ond)?)|questions?)\s*(?:\*\*|__)?\s*:\s*(?:\*\*|__)?\s*/i;
+// After a no-action sentence, the rest is an ask only when it asks something.
+const REQUEST_RE = /\?|^(?:(?:but|and|so|though),?\s+)?(?:please|could you|can you|would you|let me know|tell me|pick|choose|decide|confirm|approve|review|reply|answer|say)\b/i;
+// Where a sentence of Markdown ends: its stop, then any closing marks.
+const SENTENCE_END_RE = /[.!?](?:\*\*|__|["'’”)\]])*(?=\s|$)/;
+
+function noActionSentence(sentence: string): boolean {
+  const plain = sentence.replace(/\*\*|__|`/g, "").trim();
+  if (plain.includes("?")) return false;
+  const clause = plain.split(/[;:,.!]|\s[-–—]\s/)[0].trim();
+  return NO_ACTION_CLAUSE_RE.test(clause);
+}
+
+/**
+ * An ask as the user should read it, or null when it asks nothing: a no-action
+ * sentence in front of it ("Nothing right now; the gallery is the next thing
+ * you get.") goes, and so does filler before its subject ("Still waiting:",
+ * "One question when you have a minute:"). What is left is the agent's own
+ * words, its first letter raised when the cut left it lower case. Works on
+ * the ask as written (Markdown) and on its plain line alike.
+ */
+export function catchUpAskLead(raw: string): string | null {
+  let rest = raw.trim();
+  let passive = false;
+  // A no-action opening is one clause up to ";" or one sentence; there can be two.
+  for (let guard = 0; guard < 4 && rest; guard += 1) {
+    const end = SENTENCE_END_RE.exec(rest);
+    const cut = end ? (end.index ?? 0) + end[0].length : rest.length;
+    if (!noActionSentence(rest.slice(0, cut))) break;
+    passive = true;
+    rest = rest.slice(cut).trim();
+  }
+  if (!rest) return null;
+  const filler = ASK_FILLER_RE.exec(rest);
+  if (passive && !filler && !REQUEST_RE.test(cleanText(rest))) return null;
+  if (filler && filler[0].length < rest.length) rest = raiseQuestion(rest.slice(filler[0].length));
+  return rest;
+}
+
+const QUESTION_WORD_RE = /^(?:is|are|was|were|am|can|could|should|shall|may|might|must|do|does|did|will|would|have|has|which|what|when|where|who|whom|whose|why|how)\b/;
+
+/** An ask whose filler was cut, as a sentence: "is the rule OK?" reads "Is the rule OK?". Other words stay as written. */
+function raiseQuestion(text: string): string {
+  return QUESTION_WORD_RE.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+}
+
+// Work that only starts or goes on, which is no outcome: "A builder agent is
+// now building the replica", "Reference gallery: an agent is collecting 30
+// references", "Started a reviewer on #12", "The monitor for CI is running",
+// "Watching CI on #12". A watch that found something ("The watch found #12
+// red") and work ready to judge ("The gallery is ready for you") are outcomes.
+const WORKER = String.raw`(?:[\w/-]+\s+){0,3}?(?:agents?|subagents?|builders?|workers?|helpers?|reviewers?|researchers?|sessions?|watch(?:es|ers?)?|monitors?|pollers?|loops?)(?:\s+#?\d{1,4})?`;
+const COUNT = String.raw`(?:(?:a|an|the|one|two|three|four|five|six|\d{1,2}|another|my|our|its|their)\s+)?`;
+const GOING_ON = String.raw`(?:now\s+|still\s+|already\s+|just\s+)?(?:been\s+)?(?:started|running|armed|re-?armed|set up|launched|spawned|(?!(?:failing|blocking|missing|breaking|crashing|erroring|stalling)\b)[a-z]+ing\b)`;
+const ROUTINE_CLAUSE_RES = [
+  // "A builder agent is now building ...", "The monitor for CI is running", "I'm collecting ..."
+  new RegExp(String.raw`^${COUNT}${WORKER}(?:\s+(?:on|for|of|over|in)\s+[^,;]{1,60}?)?\s+(?:is|are|was|were|'s|'re|has|have)\s+${GOING_ON}`, "i"),
+  new RegExp(String.raw`^(?:i|we)\s*(?:am|are|'m|'re)\s+${GOING_ON}`, "i"),
+  // "Started a builder on ...", "Spawned two reviewers", "Re-armed the monitor"
+  new RegExp(String.raw`^(?:(?:i|we)\s+)?(?:(?:have|'ve)\s+)?(?:started|spawned|launched|kicked off|dispatched|set up|armed|re-?armed|briefed|restarted)\s+${COUNT}${WORKER}\b`, "i"),
+  // "Builder 2 started on ...", "Monitor running", "Two reviewers now running"
+  new RegExp(String.raw`^${COUNT}${WORKER}\s+(?:now\s+|still\s+)?(?:started|running|armed|re-?armed|launched|spawned|working|watching|collecting)\b`, "i"),
+  // "Watching CI on #12", "Monitoring the deploy", "Waiting for CI"
+  /^(?:(?:i|we)\s*(?:am|are|'m|'re)\s+)?(?:still\s+)?(?:watching|monitoring|polling|keeping an eye on|waiting (?:for|on) (?!you\b|your\b))/i,
+];
+// A short label in front of a line, three words at most and no outcome of
+// its own: "Reference gallery: ...", "Monitor: ..." (not "Gallery done: ...").
+const LABEL_RE =
+  /^(?![^:]*\b(?:is|are|was|were|done|ready|merged|finished|fixed|failed|blocked|live|shipped|passed|found)\b)(?:\*\*|__)?[\p{L}\p{N}][\p{L}\p{N}/&'-]*(?:\s+[\p{L}\p{N}/&'-]+){0,2}(?:\*\*|__)?:\s+/iu;
+
+/**
+ * Whether a result line only says work started or goes on: every clause of
+ * its first sentence does. Such a line is routine and no Finished outcome.
+ */
+export function catchUpRoutine(text: string): boolean {
+  const plain = cleanText(text);
+  const end = plain.search(/[.!?](?:\s|$)/);
+  const sentence = (end < 0 ? plain : plain.slice(0, end)).replace(LABEL_RE, "");
+  const clauses = sentence
+    .split(/;|\s[-–—]\s|,\s*(?=(?:and|but|so|while|then)\s)/i)
+    .map((clause) => clause.replace(/^[\s,]+|[\s,:]+$/g, "").replace(/^(?:and|but|so|while|then)\s+/i, ""))
+    .filter(Boolean);
+  return (
+    clauses.length > 0 &&
+    clauses.every((clause) => noResultClause(clause) !== null || (!OUTCOME_WORD_RE.test(clause) && ROUTINE_CLAUSE_RES.some((re) => re.test(clause))))
+  );
+}
+
+// A clause that names an outcome is one, whatever it opens with: "Re-armed the CI watch and merged #190".
+const OUTCOME_WORD_RE =
+  /\b(?:merged|shipped|fixed|found|failed|fails|passed|passes|deployed|released|landed|ready|done|finished|opened|closed|approved|blocked|blocks|broke|broken|green|red|live|caught|decided|needs? you|your (?:call|decision|answer|approval))\b/i;
+
+// A watch or monitor listed as still running: routine unless it found something.
+const WATCH_ITEM_RE = new RegExp(String.raw`^${COUNT}(?:[\w/-]+\s+){0,2}?(?:watch(?:es|ers?)?|monitors?|pollers?)\b(?![^.;]*\b(?:found|caught|failed|blocked|red)\b)|^(?:watching|monitoring|polling)\b`, "i");
+
+/** Whether a Still running line is only a watch or monitor going on. */
+export function catchUpRoutineRunning(text: string): boolean {
+  return WATCH_ITEM_RE.test(cleanText(text).replace(LABEL_RE, ""));
+}
 const STILL_WAITING_RE = /^\s*(?:[-*]\s+)?(?:\*\*|__)?still waiting(?:\s+on you)?\s*:?\s*(?:\*\*|__)?\s*:?\s*(.*)$/i;
 // "Nothing new since the last report. Still waiting: your Approve on #12."
 // on one line: what it waits for and what still runs are lines of their own.
@@ -479,9 +588,10 @@ function lastQuestion(message: string): string | null {
   const last = lines[lines.length - 1];
   if (!last || !/\?\s*(?:\*\*|_)?\s*$/.test(last)) return null;
   const text = cleanText(last.replace(ITEM_RE, "$1"));
-  // The question is the last sentence of the line.
+  // The question is the last sentence of the line, from its subject.
   const sentences = text.match(/[^.!?]+[.!?]+/g);
-  return (sentences ? sentences[sentences.length - 1] : text).trim() || null;
+  const question = (sentences ? sentences[sentences.length - 1] : text).trim();
+  return question ? catchUpAskLead(question) : null;
 }
 
 /**
@@ -504,14 +614,23 @@ export function parseCatchUpReport(written: string): CatchUpReport {
   // The open item as written, and its steps with their own markers.
   let openMd = "";
   let subsMd: string[] = [];
+  // The last item of Need from you said nothing is needed ("Nothing right now.").
+  let noAction = false;
   const flush = () => {
     if (block && open !== null) {
-      const text = cleanText(subs.length ? `${open} (${subs.map(cleanText).join(", ")})` : open);
-      // A result line that says nothing came of the turn is no result.
-      if (text && !emptyItem(block, text) && !(block === "finished" && catchUpNoResult(text))) {
+      // An ask without its no-action opening and filler; one that asks nothing is none.
+      const head = block === "needs" ? catchUpAskLead(open) : open;
+      const headMd = block === "needs" && head !== null ? (catchUpAskLead(openMd) ?? head) : openMd;
+      const text = head === null ? "" : cleanText(subs.length ? `${head} (${subs.map(cleanText).join(", ")})` : head);
+      // A result line that says nothing came of the turn, or only that work
+      // started or goes on, is no result; a watch going on is no running work.
+      const routine = (block === "finished" && (catchUpNoResult(text) || catchUpRoutine(text))) || (block === "running" && catchUpRoutineRunning(text));
+      const kept = Boolean(text) && !emptyItem(block, text) && !routine;
+      if (kept) {
         items[block].push(text);
-        md[block].push(itemMarkdown([openMd, ...subsMd].join("\n")));
+        md[block].push(itemMarkdown([headMd, ...subsMd].join("\n")));
       }
+      if (block === "needs") noAction = !kept;
     }
     open = null;
     subs = [];
@@ -536,10 +655,11 @@ export function parseCatchUpReport(written: string): CatchUpReport {
     const waiting = STILL_WAITING_RE.exec(line);
     if (waiting) {
       flush();
-      const text = cleanText(waiting[1]);
+      const lead = catchUpAskLead(raiseQuestion(waiting[1].trim()));
+      const text = lead === null ? "" : cleanText(lead);
       if (text && !emptyItem("asks", text)) {
         asks.push(text);
-        asksMd.push(itemMarkdown(waiting[1]));
+        asksMd.push(itemMarkdown(lead as string));
       }
       continue;
     }
@@ -554,6 +674,7 @@ export function parseCatchUpReport(written: string): CatchUpReport {
     }
     if (head) {
       flush();
+      noAction = false;
       block = head.block;
       filled = Boolean(head.rest.trim());
       blank = false;
@@ -576,7 +697,9 @@ export function parseCatchUpReport(written: string): CatchUpReport {
     const indent = line.length - line.trimStart().length;
     // After a blank line, an unindented sentence that is not an item ends
     // the block: "Let me know if you want anything else." is no question.
-    if (block && blank && !item && indent === 0 && filled) block = null;
+    // Not a question after a line that said nothing is needed: that line was no ask, the question is.
+    const asksOn = block === "needs" && noAction && cleanText(line).includes("?");
+    if (block && blank && !item && indent === 0 && filled && !asksOn) block = null;
     blank = false;
     if (!block) {
       outside = line;
@@ -632,10 +755,13 @@ export function parseCatchUpReport(written: string): CatchUpReport {
       asksMd.unshift(waitingOn[1]);
     }
     const asking = Boolean(question) || (weak.has("needs") && items.needs.length > 0);
-    const finished = summary && !asking && !noResult ? [summary] : [];
+    // An opening that only says work started or goes on ("A builder agent is
+    // now building the replica.") reports no result either.
+    const routine = !noResult && opening >= 0 && catchUpRoutine(openingText);
+    const finished = summary && !asking && !noResult && !routine ? [summary] : [];
     return {
       structured: false,
-      ...(noResult ? { noResult } : {}),
+      ...(noResult || routine ? { noResult: true } : {}),
       finished,
       needs: null,
       asks,
@@ -704,7 +830,9 @@ export function catchUpAnswerMarkdown(written: string): string {
       }
       const indent = line.length - line.trimStart().length;
       // As the parser ends a block: after a blank line, an unindented sentence.
-      if (!(blank && filled && !ITEM_RE.test(line) && indent === 0)) {
+      // A question the parser kept in the block (after a no-action line) is skipped with it.
+      const asked = askKeys.has(questionKey(catchUpAskLead(cleanText(line)) ?? ""));
+      if (asked || !(blank && filled && !ITEM_RE.test(line) && indent === 0)) {
         filled = true;
         blank = false;
         continue;
@@ -723,7 +851,7 @@ export function catchUpAnswerMarkdown(written: string): string {
     let kept = "";
     for (const match of line.matchAll(/[.!?](?=\s)/g)) {
       const end = (match.index ?? 0) + 1;
-      if (questionKey(cleanText(line.slice(end))) === questionKey(closing)) kept = line.slice(0, end);
+      if (questionKey(catchUpAskLead(cleanText(line.slice(end))) ?? "") === questionKey(closing)) kept = line.slice(0, end);
     }
     out[last] = kept;
   }
@@ -1087,14 +1215,19 @@ export function catchUpExplainPending(pane: Pick<CatchUpPane, "updatedAt">, note
   return note.explainAt !== undefined && note.explainAt > pane.updatedAt;
 }
 
-/** The asks the panel lists: not those the user pressed their own Got it on. */
+/**
+ * The asks the panel lists: not those the user pressed their own Got it on,
+ * nor one stored before the parser knew a no-action line ("Nothing right
+ * now; ...") asks nothing. The stored pane keeps it as it was.
+ */
 export function catchUpListedQuestions(pane: CatchUpPane): CatchUpQuestion[] {
-  return pane.questions.filter((question) => question.gotItAt === undefined);
+  return pane.questions.filter((question) => question.gotItAt === undefined && catchUpAskLead(question.text) !== null);
 }
 
 /** The pane as the panel lists it. */
 export function catchUpListedPane(pane: CatchUpPane): CatchUpPane {
-  return pane.questions.some((question) => question.gotItAt !== undefined) ? { ...pane, questions: catchUpListedQuestions(pane) } : pane;
+  const listed = catchUpListedQuestions(pane);
+  return listed.length !== pane.questions.length ? { ...pane, questions: listed } : pane;
 }
 
 /** Open questions of these panes the user has not marked as read. */
@@ -1122,7 +1255,7 @@ export function newerCatchUpCount(shown: readonly CatchUpPane[], next: readonly 
 
 /** Whether a pane has anything for the panel. */
 export function catchUpPaneHasItems(pane: CatchUpPane): boolean {
-  return catchUpListedQuestions(pane).length > 0 || pane.finished.length > 0 || pane.running.length > 0 || (pane.asked?.length ?? 0) > 0;
+  return catchUpListedQuestions(pane).length > 0 || pane.finished.length > 0 || pane.running.some((item) => !catchUpRoutineRunning(item.text)) || (pane.asked?.length ?? 0) > 0;
 }
 
 // ── While a turn runs ─────────────────────────────────────────────────────
@@ -1287,7 +1420,7 @@ export function catchUpOpenQuestions(panes: readonly CatchUpPane[]): Record<stri
     const questions = catchUpListedQuestions(pane);
     if (questions.length === 0 || pane.answered) continue;
     const newest = [...questions].sort((a, b) => Number(a.seenAt !== null) - Number(b.seenAt !== null) || b.lastAt - a.lastAt);
-    out[pane.paneId] = newest[0].text;
+    out[pane.paneId] = catchUpAskLead(newest[0].text) ?? newest[0].text;
   }
   return out;
 }

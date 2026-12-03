@@ -1,0 +1,253 @@
+#!/usr/bin/env node
+"use strict";
+
+// Unit tests for what the Catch-up panel lists (src/shared/catch-up.ts and
+// its readers): only outcomes and blockers, what needs the user's decision,
+// and the answers to what he asked. A no-action line under Need from you
+// ("Nothing right now; ...") is no ask, alone or in front of the real
+// question; the real question leads with its subject, filler cut and every
+// condition kept; work that only starts or goes on, and a watch that is
+// running, is no Finished outcome; panes stored before this read the same.
+// Every message here is invented. Temporary files only.
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const MIN = 60_000;
+
+const TESTS = [];
+function test(name, fn) {
+  TESTS.push({ name, fn });
+}
+
+const PASSIVE = "Nothing right now; the tasting board is the next thing you get.";
+const QUESTION =
+  "Is the wider photo-licence rule OK? A yes lets me also use public-domain recipe photos and open nutrition tables whose licence allows it; still nothing from customers. Copies of rival menus stay reference-only unless you say otherwise.";
+const HEAD = ["**Changed**", "- Trained the second menu model", "", "**Need from you**"];
+
+function message(lines) {
+  return [...HEAD, ...lines].join("\n");
+}
+
+function pane(mod) {
+  return mod.emptyCatchUpPane("pane-1", "ws-1", "tab-1", "Bakery", 0);
+}
+
+/** The asks a pane lists after one report. */
+function listed(mod, text) {
+  const state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(text), MIN);
+  return mod.catchUpListedQuestions(state).map((question) => question.text);
+}
+
+test("a no-action line alone is no ask", ({ mod }) => {
+  for (const line of [PASSIVE, `- ${PASSIVE}`, `1. ${PASSIVE}`, "Nothing needed from you right now; I will post the board tonight.", "No action needed from you this round."]) {
+    assert.deepEqual(listed(mod, message([line])), [], line);
+  }
+  // In the plain sentence form too.
+  assert.deepEqual(listed(mod, `Trained the menu model.\nNeed from you: ${PASSIVE}`), []);
+});
+
+test("a no-action line, then the question: one ask, the question", ({ mod }) => {
+  const shapes = {
+    numbered: [PASSIVE, `1. ${QUESTION}`],
+    bulleted: [`- ${PASSIVE}`, `- ${QUESTION}`],
+    plain: [PASSIVE, "", QUESTION],
+    "still waiting": [PASSIVE, "", `Still waiting: ${QUESTION.charAt(0).toLowerCase()}${QUESTION.slice(1)}`],
+    "numbered still waiting": [`1. ${PASSIVE}`, `2. Still waiting: ${QUESTION}`],
+  };
+  for (const [name, lines] of Object.entries(shapes)) {
+    assert.deepEqual(listed(mod, message(lines)), [QUESTION], name);
+  }
+});
+
+test("one paragraph that opens with no action, then asks: the ask starts at the question", ({ mod }) => {
+  for (const filler of ["One question when you have a minute: ", "Still waiting: ", "Quick question: ", ""]) {
+    const ask = `${filler}${filler ? QUESTION.charAt(0).toLowerCase() : QUESTION.charAt(0)}${QUESTION.slice(1)}`;
+    const text = message([`${PASSIVE} ${ask}`]);
+    assert.deepEqual(listed(mod, text), [QUESTION], JSON.stringify(filler));
+    // The ask as written (shown once the row opens) has no no-action line either.
+    const parsed = mod.parseCatchUpReport(text);
+    assert.equal(parsed.md.needs.join("\n").includes("Nothing right now"), false, JSON.stringify(filler));
+  }
+});
+
+test("every condition of the ask is kept: only filler is cut", ({ mod }) => {
+  const [ask] = listed(mod, message([PASSIVE, "", `Still waiting: ${QUESTION}`]));
+  for (const part of ["photo-licence rule OK?", "A yes lets me", "still nothing from customers", "reference-only unless you say otherwise."]) {
+    assert.ok(ask.includes(part), part);
+  }
+  assert.equal(mod.catchUpAskLead("One question when you have a minute: is the oven timer OK?"), "Is the oven timer OK?");
+});
+
+test("real asks that open with a no-word still count", ({ mod }) => {
+  for (const ask of [
+    "Nothing new, but can I merge #41?",
+    "No rush: pick a name for the new bucket.",
+    "Nothing blocks the merge, but confirm the deploy window.",
+    "None of the photos are licensed; should I drop them?",
+  ]) {
+    assert.deepEqual(listed(mod, message([`1. ${ask}`])), [ask], ask);
+  }
+  // A no-action line, then a request with no question mark.
+  assert.deepEqual(listed(mod, message([`${PASSIVE} Please approve #41 when you can.`])), ["Please approve #41 when you can."]);
+});
+
+test("work that only starts or goes on is no Finished outcome; ready, blocked and results are", ({ mod }) => {
+  const routine = [
+    "A builder agent is now drafting the menu mock-up",
+    "Recipe board: an agent is collecting 25 sample recipes",
+    "Started a reviewer on #41",
+    "The monitor for builders and checks is running",
+    "Watching CI on #41",
+    "Two helpers are now sorting the photo library",
+  ];
+  const outcomes = [
+    "The tasting board is ready for you to judge.",
+    "Blocked: the payment sandbox key expired.",
+    "Merged #41: the menu page loads in one second.",
+    "The CI monitor found #42 red: the oven timer test fails.",
+    "Monitor: deployed #190, the rollout is running",
+  ];
+  const parsed = mod.parseCatchUpReport(["**Changed**", ...[...routine, ...outcomes].map((line) => `- ${line}`)].join("\n"));
+  assert.deepEqual(parsed.finished, outcomes);
+  for (const line of routine) assert.equal(mod.catchUpRoutine(line), true, line);
+  for (const line of outcomes) assert.equal(mod.catchUpRoutine(line), false, line);
+  // A message with no blocks that only says work started is no result, and leaves the open asks as they were.
+  let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(message([`1. ${QUESTION}`])), MIN);
+  const progress = mod.parseCatchUpReport("A builder agent is now drafting the menu mock-up. I will report when it is done.");
+  assert.deepEqual(progress.finished, []);
+  state = mod.applyCatchUpReport(state, progress, 2 * MIN);
+  assert.deepEqual(mod.catchUpListedQuestions(state).map((question) => question.text), [QUESTION]);
+  assert.equal(state.finished.length, 1, "only the first report's result");
+});
+
+test("a watch or monitor still running is no Running line; real work is", ({ mod }) => {
+  const parsed = mod.parseCatchUpReport(
+    ["**Changed**", "- Trained the second menu model", "", "**Still running**", "- The monitor for builders and checks", "- The night builder on #44", "- Watching CI on #41"].join("\n"),
+  );
+  assert.deepEqual(parsed.running, ["The night builder on #44"]);
+});
+
+test("a pane stored before this still loads whole, and lists only what matters", ({ mod, store, summary, rows, temp }) => {
+  const file = path.join(temp, "home", "catch-up.json");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const stored = {
+    paneId: "pane-1",
+    workspaceId: "ws-1",
+    tabId: "tab-1",
+    title: "Bakery",
+    sessionId: "s-1",
+    questions: [
+      { key: mod.questionKey(PASSIVE), text: PASSIVE, asked: 1, firstAt: 2 * MIN, lastAt: 2 * MIN, seenAt: null },
+      {
+        key: mod.questionKey(`${PASSIVE} One question when you have a minute: ${QUESTION}`),
+        text: `${PASSIVE} One question when you have a minute: is the wider photo-licence rule OK?`,
+        body: `${PASSIVE} One question when you have a minute: ${QUESTION.charAt(0).toLowerCase()}${QUESTION.slice(1)}`,
+        asked: 1,
+        firstAt: 2 * MIN,
+        lastAt: 2 * MIN,
+        seenAt: null,
+      },
+    ],
+    finished: [
+      {
+        key: "changed@120000",
+        text: "A builder agent is now drafting the menu mock-up",
+        at: 2 * MIN,
+        items: ["A builder agent is now drafting the menu mock-up", "Recipe board: an agent is collecting 25 sample recipes", "The tasting board is ready for you to judge."],
+      },
+    ],
+    running: [
+      { key: "r1", text: "The monitor for builders and checks", at: 2 * MIN },
+      { key: "r2", text: "The night builder on #44", at: 2 * MIN },
+    ],
+    answered: false,
+    updatedAt: 2 * MIN,
+    gotItAt: null,
+    sessionSince: MIN,
+  };
+  fs.writeFileSync(file, JSON.stringify({ version: 1, panes: [stored] }));
+  const listeners = new Set();
+  const fx = new store.CatchUpStore({
+    file,
+    now: () => 3 * MIN,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    changed: () => {},
+    recordDir: (workspaceId) => path.join(temp, "workspace-data", workspaceId, "catch-up"),
+    recordDirs: () => [],
+  });
+  fx.setEnabled(true);
+  const [loaded] = fx.list("ws-1");
+  assert.deepEqual(loaded, stored, "nothing stored is dropped or rewritten");
+  // The stored no-action ask is no longer listed; the other leads with its question.
+  const asks = mod.catchUpListedQuestions(loaded);
+  assert.equal(asks.length, 1);
+  const groups = rows.catchUpRowGroups([loaded], [], "Bakery", 3 * MIN);
+  assert.equal(groups.needs.length, 1);
+  assert.equal(groups.needs[0].text, "Is the wider photo-licence rule OK?");
+  assert.equal(groups.needs[0].ask.head, QUESTION);
+  const opened = rows.catchUpRowDetail(groups.needs[0]);
+  assert.equal(opened.body.includes("Nothing right now"), false);
+  assert.equal(mod.unseenQuestionCount([loaded]), 1);
+  assert.deepEqual(Object.values(mod.catchUpOpenQuestions([loaded])), ["Is the wider photo-licence rule OK?"]);
+  // Finished: the routine results are no lines; the board ready to judge is.
+  const lines = summary.catchUpFinishedSummary([loaded]);
+  assert.deepEqual([...lines.subjects, ...lines.rest].map((subject) => subject.text), ["The tasting board is ready for you to judge."]);
+  assert.equal(lines.results, 1);
+  // Running: the monitor is routine, the builder stays.
+  assert.deepEqual(groups.running.map((row) => row.text), ["The night builder on #44"]);
+});
+
+async function build(dir, entry) {
+  const outfile = path.join(dir, `${path.basename(entry, ".ts")}-${path.basename(path.dirname(entry))}.cjs`);
+  await esbuild.build({
+    entryPoints: [entry],
+    outfile,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    external: ["electron"],
+    logLevel: "silent",
+  });
+  return require(outfile);
+}
+
+(async () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), "catch-up-selection-"));
+  let failed = 0;
+  try {
+    const mod = await build(out, path.join(ROOT, "src", "shared", "catch-up.ts"));
+    const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"));
+    const summary = await build(out, path.join(ROOT, "src", "shared", "catch-up-summary.ts"));
+    const rows = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-rows.ts"));
+    for (const { name, fn } of TESTS) {
+      const temp = fs.mkdtempSync(path.join(out, "case-"));
+      try {
+        await fn({ mod, store, summary, rows, temp });
+        console.log(`ok - ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.error(`not ok - ${name}`);
+        console.error(err);
+      }
+    }
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+  if (failed) {
+    console.error(`${failed} of ${TESTS.length} failed`);
+    process.exit(1);
+  }
+  console.log(`${TESTS.length} passed`);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

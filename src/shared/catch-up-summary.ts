@@ -15,7 +15,7 @@
 // Pure and shared: the renderer draws it, scripts/test-catch-up-summary.cjs
 // runs it without the app.
 
-import { catchUpNoResult, catchUpPlainText, catchUpResultKey, type CatchUpItem, type CatchUpNoteRef, type CatchUpPane } from "./catch-up";
+import { catchUpNoResult, catchUpPlainText, catchUpRoutine, catchUpResultKey, type CatchUpItem, type CatchUpNoteRef, type CatchUpPane } from "./catch-up";
 
 /** At most this many lines; past it the last line is "and N more". */
 export const CATCH_UP_SUMMARY_LINES = 5;
@@ -116,7 +116,8 @@ function resultsOf(item: CatchUpItem): Array<ResultSource & { ref: Ref | null; l
       ? item.items.map((md, index) => ({ index, source: md, line: md.split("\n").filter((line, at) => at === 0 || !SUB_ITEM_RE.test(line)).join("\n"), markdown: true }))
       : [{ index: 0, source: [item.text, (item.body ?? "").replace(NOT_RESULT_RE, " ")].join("\n"), line: item.text, markdown: false }];
     found = sources
-      .filter((entry) => !catchUpNoResult(entry.line))
+      // Stored before work starting or going on was read as no result: read so here.
+      .filter((entry) => !catchUpNoResult(entry.line) && !catchUpRoutine(entry.line))
       .map((entry) => {
         const ref = firstRef(entry.source);
         return { ...entry, ref, lead: ref || !entry.markdown ? null : leadPhrase(entry.line) };
