@@ -104,9 +104,12 @@ function checkDefaults(lib, platform) {
     // Ctrl+J stays a line feed for the terminal.
     assert.equal(fire(key("j", { ctrl: true })), null);
     for (let digit = 1; digit <= 9; digit += 1) {
-      assert.equal(fire(key(String(digit), { ctrl: true }, `Digit${digit}`)), "workspace.selectByIndex");
+      assert.equal(fire(key(String(digit), { ctrl: true }, `Digit${digit}`)), "agents.openPinned");
+      assert.equal(fire(key(String(digit), { ctrl: true, shift: true }, `Digit${digit}`)), "workspace.selectByIndex");
       assert.equal(fire(key(String(digit), { meta: true }, `Digit${digit}`)), "view.selectByIndex");
     }
+    // Cmd+Shift+3/4/5 stay the system's screenshot keys.
+    assert.equal(fire(key("3", { meta: true, shift: true }, "Digit3")), null);
     assert.equal(fire(key("ArrowLeft", { meta: true, alt: true })), "workspace.back");
     assert.equal(fire(key("ArrowRight", { meta: true, alt: true })), "workspace.forward");
     // Option+arrows stay word movement.
@@ -114,10 +117,19 @@ function checkDefaults(lib, platform) {
   } else {
     assert.equal(fire(key("J", { ctrl: true, shift: true })), "jump.open");
     assert.equal(fire(key("j", { ctrl: true })), null, `${platform}: Ctrl+J must reach the terminal`);
+    const shifted = "!@#$%^&*(";
     for (let digit = 1; digit <= 9; digit += 1) {
-      assert.equal(fire(key(String(digit), { alt: true }, `Digit${digit}`)), "workspace.selectByIndex");
+      assert.equal(fire(key(String(digit), { alt: true }, `Digit${digit}`)), "agents.openPinned");
+      // Alt+Shift+digit types its symbol's key on US layouts and the digit
+      // on AZERTY; the key's position decides either way.
+      assert.equal(fire(key(shifted[digit - 1], { alt: true, shift: true }, `Digit${digit}`)), "workspace.selectByIndex");
+      assert.equal(fire(key(String(digit), { alt: true, shift: true }, `Digit${digit}`)), "workspace.selectByIndex");
       assert.equal(fire(key(String(digit), { ctrl: true }, `Digit${digit}`)), "view.selectByIndex");
     }
+    // Alt+Shift with numpad digits types a character on Windows, never a jump.
+    assert.equal(fire(key("3", { alt: true, shift: true }, "Numpad3")), null);
+    // AltGr with Shift types characters too.
+    assert.equal(fire(key("#", { alt: true, shift: true, altGraph: true }, "Digit3")), null);
     // AltGr (Ctrl+Alt on Windows) types characters, never a jump.
     assert.equal(fire(key("@", { ctrl: true, alt: true, altGraph: true }, "Digit2")), null);
     assert.equal(fire(key("[", { alt: true }, "BracketLeft")), "workspace.back");
@@ -131,13 +143,20 @@ function checkDefaults(lib, platform) {
   assert.equal(fire(key("!", { shift: true }, "Digit1")), null);
 
   // The range chips show modifiers plus the range.
-  const chips = lib.bindingChips(byId("workspace.selectByIndex"), (chord) => [
+  const display = (chord) => [
     ...(chord.ctrl ? ["Ctrl"] : []),
     ...(chord.alt ? ["Alt"] : []),
+    ...(chord.shift ? ["Shift"] : []),
     ...(chord.meta ? ["Cmd"] : []),
     chord.key,
-  ]);
-  assert.deepEqual(chips, platform === "mac" ? ["Ctrl", "1…9"] : ["Alt", "1…9"]);
+  ];
+  const chips = lib.bindingChips(byId("workspace.selectByIndex"), display);
+  assert.deepEqual(chips, platform === "mac" ? ["Ctrl", "Shift", "1…9"] : ["Alt", "Shift", "1…9"]);
+  const pinChips = lib.bindingChips(byId("agents.openPinned"), display);
+  assert.deepEqual(pinChips, platform === "mac" ? ["Ctrl", "1…9"] : ["Alt", "1…9"]);
+  // The row's keycap names one digit of the pinned range.
+  assert.equal(lib.digitRangeHint(table, "agents.openPinned", 3), platform === "mac" ? "⌃3" : "Alt+3");
+  assert.equal(lib.digitRangeHint(buildBindingTable({ "agents.openPinned": null }), "agents.openPinned", 3), "");
 }
 
 function checkDigitRanges(lib) {
@@ -164,9 +183,30 @@ function checkDigitRanges(lib) {
   assert.equal(isUsableDigitRangeChord({ ...altRange, alt: false, ctrl: true }), true);
 
   // A rebound range follows its override, and its old modifiers fall free.
-  const table = buildBindingTable({ "workspace.selectByIndex": "ctrl+shift+1" });
-  assert.equal(findBinding(table, key("3", { ctrl: true, shift: true }, "Digit3"))?.command.id, "workspace.selectByIndex");
-  assert.equal(findBinding(table, key("3", { alt: true }, "Digit3")) ?? null, null);
+  const table = buildBindingTable({ "workspace.selectByIndex": "ctrl+alt+shift+1" });
+  assert.equal(findBinding(table, key("3", { ctrl: true, alt: true, shift: true }, "Digit3"))?.command.id, "workspace.selectByIndex");
+  const workspaceDefault = lib.IS_MAC ? { ctrl: true, shift: true } : { alt: true, shift: true };
+  assert.equal(findBinding(table, key("3", workspaceDefault, "Digit3")) ?? null, null);
+
+  // 2026-12: workspace 1 to 9 moved to Shift plus the old modifiers, and
+  // the old keys open pinned sessions. Someone on the old default (no
+  // override) moves with it; someone who bound the workspace range keeps
+  // their keys, even the old ones, and the pinned range gives way there.
+  const oldModifier = lib.IS_MAC ? { ctrl: true } : { alt: true };
+  const fresh = buildBindingTable({});
+  assert.equal(findBinding(fresh, key("3", oldModifier, "Digit3"))?.command.id, "agents.openPinned");
+  assert.equal(findBinding(fresh, key("3", workspaceDefault, "Digit3"))?.command.id, "workspace.selectByIndex");
+  const keptOld = buildBindingTable({ "workspace.selectByIndex": lib.IS_MAC ? "ctrl+1" : "alt+1" });
+  assert.equal(findBinding(keptOld, key("3", oldModifier, "Digit3"))?.command.id, "workspace.selectByIndex");
+  assert.deepEqual(
+    lib.hiddenDefaults(keptOld, "agents.openPinned").map((hidden) => hidden.by.command.id),
+    ["workspace.selectByIndex"],
+  );
+  // The row's key cap then names no chord: those keys switch workspaces.
+  assert.equal(lib.digitRangeHint(keptOld, "agents.openPinned", 3), "");
+  const keptOther = buildBindingTable({ "workspace.selectByIndex": "ctrl+alt+shift+1" });
+  assert.equal(findBinding(keptOther, key("3", oldModifier, "Digit3"))?.command.id, "agents.openPinned");
+  assert.equal(lib.digitRangeHint(keptOther, "agents.openPinned", 3), lib.IS_MAC ? "⌃3" : "Alt+3");
   // Recording the tab range's modifier (Cmd on macOS, Ctrl elsewhere) for
   // the workspace range names the fixed tab range it would shadow.
   const tabModifier = { ctrl: !lib.IS_MAC, meta: lib.IS_MAC, alt: false, shift: false, key: "5" };
@@ -178,7 +218,7 @@ function checkDigitRanges(lib) {
   const ctrlDigit = { ctrl: true, meta: false, alt: false, shift: false, key: "5" };
   assert.deepEqual(
     findConflicts(buildBindingTable({}), ctrlDigit, "workspace.selectByIndex").map((b) => b.command.id),
-    lib.IS_MAC ? [] : ["view.selectByIndex"],
+    lib.IS_MAC ? ["agents.openPinned"] : ["view.selectByIndex"],
   );
   // A single chord that lands inside a range is a clash too.
   const single = findConflicts(
@@ -186,7 +226,7 @@ function checkDigitRanges(lib) {
     { ctrl: false, meta: false, alt: true, shift: false, key: "3" },
     "jump.open",
   ).map((b) => b.command.id);
-  assert.deepEqual(single, lib.IS_MAC ? [] : ["workspace.selectByIndex"]);
+  assert.deepEqual(single, lib.IS_MAC ? [] : ["agents.openPinned"]);
   // A single chord over the fixed tab range is named too.
   assert.deepEqual(
     findConflicts(buildBindingTable({}), { ...tabModifier, key: "3" }, "worker.newClaude").map((b) => b.command.id),
@@ -200,7 +240,7 @@ function checkDigitRanges(lib) {
   const rangeStorage = lib.IS_MAC ? "ctrl+1" : "alt+1";
   const userBound = buildBindingTable({ "worker.newClaude": rangeStorage });
   assert.equal(findBinding(userBound, key("1", rangeModifier, "Digit1"))?.command.id, "worker.newClaude");
-  assert.equal(findBinding(userBound, key("2", rangeModifier, "Digit2"))?.command.id, "workspace.selectByIndex");
+  assert.equal(findBinding(userBound, key("2", rangeModifier, "Digit2"))?.command.id, "agents.openPinned");
   const jumpStorage = lib.IS_MAC ? "meta+j" : "ctrl+shift+j";
   const jumpEvent = lib.IS_MAC ? key("j", { meta: true }) : key("J", { ctrl: true, shift: true });
   const userJump = buildBindingTable({ "worker.newCodex": jumpStorage });
@@ -488,7 +528,7 @@ function checkHistory(lib) {
 
 function checkWiring() {
   const app = read("src/renderer/src/App.tsx");
-  for (const id of ["jump.open", "workspace.selectByIndex", "workspace.back", "workspace.forward"]) {
+  for (const id of ["jump.open", "agents.openPinned", "workspace.selectByIndex", "workspace.back", "workspace.forward"]) {
     assert.match(app, new RegExp(`"${id.replace(".", "\\.")}": `), `${id} has no handler in App`);
   }
   // The palette is a lazy chunk, like the other overlays.
@@ -514,13 +554,14 @@ function checkWiring() {
   for (const label of [
     "Jump to a workspace, tab or agent",
     "Switch to workspace 1 to 9",
+    "Open pinned session or workspace 1 to 9",
     "Back to the previous workspace",
     "Forward to the next workspace",
   ]) {
     assert.ok(commands.includes(`label: "${label}"`), `missing command label ${label}`);
   }
   const docs = read("docs/shortcuts-and-settings.md");
-  for (const label of ["Jump to a workspace, tab or agent", "Switch to workspace 1 to 9"]) {
+  for (const label of ["Jump to a workspace, tab or agent", "Switch to workspace 1 to 9", "Open pinned session or workspace 1 to 9"]) {
     assert.ok(docs.includes(label), `docs/shortcuts-and-settings.md misses ${label}`);
   }
 }

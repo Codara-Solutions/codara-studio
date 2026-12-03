@@ -2,6 +2,7 @@ import { ctrl, mod, type Chord } from "./chord";
 import { IS_MAC } from "./platform";
 import {
   jumpPaletteDefaultChord,
+  pinnedSessionDefaultChord,
   workspaceBackDefaultChord,
   workspaceForwardDefaultChord,
   workspaceIndexDefaultChord,
@@ -22,6 +23,7 @@ export type CommandId =
   | "runSwitcher.open"
   | "jump.open"
   | "sessions.openPicker"
+  | "agents.openPinned"
   | "workspace.selectByIndex"
   | "workspace.back"
   | "workspace.forward"
@@ -137,8 +139,8 @@ export const COMMANDS: Command[] = [
     defaultChords: [mod("k")],
   },
   // The jump palette and workspace navigation. Per-platform defaults and why:
-  // ./workspace-jump-chords.ts. On macOS Ctrl+1..9 is the workspace range, so
-  // view.selectByIndex answers only Cmd+digit there.
+  // ./workspace-jump-chords.ts. On macOS Ctrl+1..9 is the pinned-session
+  // range, so view.selectByIndex answers only Cmd+digit there.
   {
     id: "jump.open",
     label: "Jump to a workspace, tab or agent",
@@ -150,6 +152,13 @@ export const COMMANDS: Command[] = [
     label: "Resume a session",
     group: "Navigation",
     defaultChords: [mod("h", { shift: true })],
+  },
+  {
+    id: "agents.openPinned",
+    label: "Open pinned session or workspace 1 to 9",
+    group: "Navigation",
+    defaultChords: [pinnedSessionDefaultChord(IS_MAC)],
+    digitRange: true,
   },
   {
     id: "workspace.selectByIndex",

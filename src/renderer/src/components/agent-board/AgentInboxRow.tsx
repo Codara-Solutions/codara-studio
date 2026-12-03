@@ -7,6 +7,9 @@ import { CodaraMark, RuntimeMark } from "../BrandMarks";
 import { MoonIcon } from "../Terminal/AgentSleepControls";
 import { WorkspaceIconGlyph } from "../workspace-icons";
 import { agentBrandColor } from "../../lib/agent-brand";
+import { useTip } from "../tooltip/Tooltip";
+import { useBindingTable } from "../../shortcuts/BindingTableContext";
+import { digitRangeHint } from "../../shortcuts/bindings";
 import { usePullRequestDiff } from "./agentInboxActions";
 import {
   CheckIcon,
@@ -14,7 +17,6 @@ import {
   DoneIcon,
   FailedIcon,
   InputIcon,
-  PinIcon,
   WorkingIcon,
 } from "./agentInboxIcons";
 
@@ -98,6 +100,37 @@ function WorkspaceTile({ row }: { row: Row }) {
       <WorkspaceIconGlyph icon={row.card.workspaceIcon ?? undefined} size={10} />
     </span>
   );
+}
+
+/** "Alt+3 opens it", with the user's binding and the platform's keys; null when unbound. */
+function usePinChord(pin: number | null): string | null {
+  const table = useBindingTable();
+  if (pin === null) return null;
+  const hint = digitRangeHint(table, "agents.openPinned", pin);
+  return hint ? `${hint} opens it` : null;
+}
+
+// A pinned row's number, as a quiet key cap where the workspace tile sits
+// (DESIGN.md, "Pinned sessions have numbers"): no fill of its own, the
+// workspace's colour only on its bottom edge.
+function PinKeycap({ row, chord }: { row: Row; chord: string | null }) {
+  const color = row.card.workspaceOwnColor;
+  const tip = useTip(chord ?? `Pinned as ${row.pin}`);
+  return (
+    <span
+      className={color ? "agent-inbox-row__key is-tinted" : "agent-inbox-row__key"}
+      style={color ? ({ "--tile-accent": color } as CSSProperties) : undefined}
+      data-agent-pin={row.pin ?? undefined}
+      aria-hidden
+      {...tip}
+    >
+      {row.pin}
+    </span>
+  );
+}
+
+function RowMark({ row, chord }: { row: Row; chord: string | null }) {
+  return row.pin !== null ? <PinKeycap row={row} chord={chord} /> : <WorkspaceTile row={row} />;
 }
 
 function AgentMark({ row }: { row: Row }) {
@@ -278,12 +311,13 @@ function AgentInboxRowView({
   const says = row.card.says ?? null;
   const saysLabel = says ? AGENT_SAYS_LABEL[says.kind] : null;
   const third = row.branch ?? row.card.tool ?? row.card.detail ?? row.card.message;
+  const pinChord = usePinChord(row.pin);
   const spoken = [
     row.title,
     spokenStatus(row, shelf),
     says ? [saysLabel?.slice(0, -1).toLowerCase(), says.text].filter(Boolean).join(": ") : null,
     `${row.card.agentLabel} in ${row.card.workspaceName}`,
-    row.pinned ? "pinned" : null,
+    row.pin !== null ? `pinned as ${row.pin}${pinChord ? `, ${pinChord}` : ""}` : null,
     row.branch ? `branch ${row.branch}` : null,
     row.pullRequest ? `pull request ${row.pullRequest.number}` : null,
     chip ? chip.spoken : null,
@@ -338,7 +372,7 @@ function AgentInboxRowView({
         >
           {settled ? (
             <span className="agent-inbox-row__line is-one">
-              <WorkspaceTile row={row} />
+              <RowMark row={row} chord={pinChord} />
               <span className="agent-inbox-row__title">{row.title}</span>
               <PullRequestBits row={row} withDiff={false} />
               <StatusSlot row={row} shelf={shelf} merging={merging} />
@@ -346,13 +380,8 @@ function AgentInboxRowView({
           ) : (
             <>
               <span className="agent-inbox-row__line is-where">
-                <WorkspaceTile row={row} />
+                <RowMark row={row} chord={pinChord} />
                 <span className="agent-inbox-row__ws">{row.card.workspaceName}</span>
-                {row.pinned && (
-                  <span className="agent-inbox-row__pin" title="Pinned" aria-hidden>
-                    <PinIcon size={10} />
-                  </span>
-                )}
                 <StatusSlot row={row} shelf={shelf} merging={merging} />
               </span>
               <span className="agent-inbox-row__line is-what">

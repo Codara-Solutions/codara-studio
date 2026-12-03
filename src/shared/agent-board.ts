@@ -437,6 +437,16 @@ function time(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Where a Cora run's card opens: a Loom pass in the Automations hub, as its
+ * notifications do; everything else as a chat.
+ */
+export function coraRunTarget(run: RunState): NavigationTarget {
+  return run.automationId && !run.boardCardId
+    ? { type: "automation", jobId: run.automationId, runId: run.id, workspaceId: run.workspaceId }
+    : { type: "run", runId: run.id, workspaceId: run.workspaceId };
+}
+
 /** Where a Cora run belongs, or null when it should not be on the board. */
 export function coraRunPlacement(
   run: RunState,
@@ -532,11 +542,7 @@ function coraCard(
       ? { kind: "question", runId: run.id, questionMessageId: question.id, options: question.questionOptions ?? [] }
       : { kind: "message", runId: run.id };
   }
-  // A Loom pass opens in the Automations hub, as its notifications do;
-  // everything else opens as a chat.
-  const target: NavigationTarget = run.automationId && !run.boardCardId
-    ? { type: "automation", jobId: run.automationId, runId: run.id, workspaceId: run.workspaceId }
-    : { type: "run", runId: run.id, workspaceId: run.workspaceId };
+  const target = coraRunTarget(run);
   const note = input.notes?.[`run:${run.id}`]?.text;
   let says: AgentSays | null;
   if (placement.bucket === "working") says = agentSays("working", note, live?.tool, agentBoardLine(live?.text, SAYS_SOURCE_MAX));

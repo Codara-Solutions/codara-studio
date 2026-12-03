@@ -272,7 +272,11 @@ export default function AnchoredMenu({
     const raf = window.requestAnimationFrame(() => {
       const menu = menuRef.current;
       if (!menu) return;
-      const selected = menu.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+      // `data-menu-autofocus` names the row to start on when it is not the
+      // first (the Agents tab's Pin as grid starts on the row's own number).
+      const selected = menu.querySelector<HTMLElement>(
+        '[data-menu-autofocus], [role="option"][aria-selected="true"]',
+      );
       (selected ?? menu.querySelector<HTMLElement>(enabledRows(rows)))?.focus();
     });
     return () => window.cancelAnimationFrame(raf);
