@@ -69,7 +69,14 @@ import { openWorktreeCleanup } from "./worktree-cleanup/open-worktree-cleanup";
 import { PullRequestMark } from "../git/PullRequestMark";
 import { setRepositoryWatched, usePullRequestWatch } from "../git/pullRequestWatchStore";
 import { railRowMerged, type WorktreeRailCleanupResult, type WorktreeRailExternal, type WorktreeRailState } from "@shared/worktree-cleanup";
-import { buildRailFamily, buildRailTree, railFamilyAgentCount, railMergeState, type RailTree } from "@shared/rail-tree";
+import {
+  buildRailFamily,
+  buildRailTree,
+  RAIL_TREE_OPTIONS,
+  railFamilyAgentCount,
+  railMergeState,
+  type RailTree,
+} from "@shared/rail-tree";
 import type { AgentLine } from "@shared/agent-status";
 
 const PANEL_SECTION_MIME = "application/x-codara-panel-section";
@@ -348,9 +355,10 @@ function WorkspaceRail(props: RailProps) {
   const [catchUpEmpty, setCatchUpEmpty] = useState(true);
   const missingWorkspaceIds = useMissingWorkspaces(workspaces);
   // Worktrees whose project is in the rail hang under it rather than in the
-  // top-level list or a folder (see WorkspaceFamily).
+  // top-level list or a folder (see WorkspaceFamily), also when the project
+  // is a folder that holds their repository. App orders with the same tree.
   const railTree = useMemo(
-    () => buildRailTree(workspaces, props.workspaceRailOrder),
+    () => buildRailTree(workspaces, props.workspaceRailOrder, RAIL_TREE_OPTIONS),
     [workspaces, props.workspaceRailOrder],
   );
   const workspaceById = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace])), [workspaces]);
@@ -685,11 +693,12 @@ function WorkspaceRail(props: RailProps) {
       const id = railItemId(element);
       const rect = element.getBoundingClientRect();
       const shift = offsets?.[id] ?? 0;
-      return {
-        id,
-        start: rect.top - listTop + scrollTop - shift,
-        end: railItemBottom(element) - listTop + scrollTop - shift,
-      };
+      const start = rect.top - listTop + scrollTop - shift;
+      const end = railItemBottom(element) - listTop + scrollTop - shift;
+      // Past the project's own row a drop lands after its worktrees.
+      return end > start + rect.height + 0.5
+        ? { id, start, end, split: start + rect.height / 2 }
+        : { id, start, end };
     });
   };
 

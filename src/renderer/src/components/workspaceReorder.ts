@@ -31,6 +31,13 @@ export interface VerticalReorderSlot {
   start: number;
   /** Bottom edge, content-space px. */
   end: number;
+  /**
+   * Where a pointer stops landing before the item and starts landing after
+   * it, when that is not the midpoint: a project's own row centre, so the
+   * worktrees hanging under it are all "after the family" and nothing can be
+   * dropped between a project and its worktrees.
+   */
+  split?: number;
 }
 
 export interface VerticalReorderPlan {
@@ -92,12 +99,12 @@ export function planVerticalReorder(
   // which is what makes upward and downward moves symmetric.
   const others = slots.filter((_, index) => index !== fromIndex);
 
-  // Midpoint scan: the pointer sits after every surviving row whose centre it
-  // has passed. Counting (rather than breaking on the first miss) keeps the
+  // Midpoint scan: the pointer sits after every surviving row whose centre (or
+  // split) it has passed. Counting (rather than breaking on the first miss) keeps the
   // result well-defined even if two boxes were to overlap by a sub-pixel.
   let insertIndex = 0;
   for (const slot of others) {
-    if (pointerY >= (slot.start + slot.end) / 2) insertIndex += 1;
+    if (pointerY >= (slot.split ?? (slot.start + slot.end) / 2)) insertIndex += 1;
   }
 
   const gap = gapFor(slots, fromIndex, fallbackGap);

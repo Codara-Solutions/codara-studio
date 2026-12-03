@@ -7,7 +7,9 @@
  * settles itself, and undo as one quiet line in the footer. The look and the
  * behaviour follow T3 Code; this code is Codara's own. Merge PR in the menu
  * is our addition, and so are the Needs you and Done headings: every row
- * sits under a heading whose count is its rows. See DESIGN.md, "Agents tab".
+ * sits under a heading whose count is its rows. Each section is drawn as a
+ * state lane, one raised surface per state (2026-12). See DESIGN.md,
+ * "Agents tab" and its "State lanes".
  */
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -41,7 +43,7 @@ import {
   useAgentInboxNotice,
   useAgentInboxPrefs,
 } from "./agentInboxStore";
-import { ChevronRightIcon } from "./agentInboxIcons";
+import { CheckIcon, ChevronRightIcon, DoneIcon, InputIcon, WorkingIcon } from "./agentInboxIcons";
 import { pinHolders, standingPinKeys } from "./agentPins";
 import { getAgentBoardSources, useAgentBoardSources } from "./agentBoardSources";
 import type { PinHolder } from "./PinAsGrid";
@@ -64,6 +66,14 @@ const SHELF_KIND: Record<ShelfId, AgentInboxShelf> = {
   settled: "settled",
 };
 const SHELVES = AGENT_INBOX_SECTIONS.map((section) => ({ ...section, shelf: SHELF_KIND[section.id] }));
+// The one place a lane wears its state's colour (agent-inbox.css); Settled
+// is put away and keeps the quiet grey.
+const LANE_ICON: Record<ShelfId, typeof CheckIcon> = {
+  needs: InputIcon,
+  working: WorkingIcon,
+  done: DoneIcon,
+  settled: CheckIcon,
+};
 const SHELVES_KEY = "codara.rail.agents.shelves";
 const DEFAULT_OPEN: Record<ShelfId, boolean> = { needs: true, working: true, done: true, settled: false };
 
@@ -288,13 +298,14 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
 
   const menuEntry = menu ? byKey.get(menu.key) ?? null : null;
 
-  const renderRows = (shelf: AgentInboxShelf, rows: Row[]) => (
+  const renderRows = (id: ShelfId, shelf: AgentInboxShelf, rows: Row[]) => (
     <ul className={`agent-inbox__rows is-${shelf}`}>
       {rows.map((row) => (
         <AgentInboxRow
           key={row.key}
           row={row}
           shelf={shelf}
+          compact={id === "done"}
           active={row.key === activeKey}
           focusable={row.key === tabStop}
           merging={merging.has(row.key)}
@@ -349,6 +360,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
               const rows = view[shelf.id];
               const open = shelves[shelf.id];
               const headingId = `agent-inbox-shelf-${shelf.id}`;
+              const LaneIcon = LANE_ICON[shelf.id];
               return (
                 <section
                   key={shelf.id}
@@ -365,6 +377,9 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
                       aria-expanded={open}
                       onClick={() => toggleShelf(shelf.id)}
                     >
+                      <span className="agent-inbox__shelf-icon" aria-hidden>
+                        <LaneIcon size={14} />
+                      </span>
                       <span className="agent-inbox__shelf-label">{shelf.label}</span>
                       <span className="agent-inbox__shelf-count">{rows.length}</span>
                       <span className="agent-inbox__shelf-chevron" aria-hidden>
@@ -372,7 +387,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
                       </span>
                     </button>
                   </h3>
-                  {open && rows.length > 0 && renderRows(shelf.shelf, rows)}
+                  {open && rows.length > 0 && renderRows(shelf.id, shelf.shelf, rows)}
                 </section>
               );
             })}

@@ -701,10 +701,38 @@ child row lighter than its parent), GitHub's PR list for the check glyphs.
 - Colour only for state: the dot always, the state word only for needs you
   (danger, semibold) and working (info). Everything else is muted ink. No new
   tokens: `--rule` for the tree line, the existing agent state tones.
+- A worktree stays attached to its project (asked for on 2026-12-03: "if we
+  close that little triangle the worktrees should hide as well, and we
+  shouldn't let a random workspace be put in between them"). Three rules:
+  - Fold: closing the project's chevron hides everything under it, its own
+    agent lines and all its worktrees with their agent lines and merged
+    fold. Opening it brings them back as they were; the merged fold keeps
+    its own state. Folded, the project row still says what works and waits
+    under it (its roll-up line, the working ring, `aria-busy`).
+  - Nothing in between: a project's worktrees sit right under it, and no
+    other workspace goes between the project and its worktrees or between
+    two of them. A drop aimed anywhere below the middle of the project's
+    own row lands after its last worktree, and the drop slot shows there. A
+    project moves with its worktrees, into and out of folders too; a
+    worktree row cannot be dragged on its own. An order saved by an older
+    build with a workspace in between is put right on load (only the order
+    changes; it is written with the next save).
+  - Connected: worktree rows are children of the project, on its tree line,
+    lighter and without a tile, never drawn like a project.
+- The project is the workspace whose folder is the worktree's repository or,
+  when none is, the nearest workspace whose folder holds it (a workspace
+  that is a folder of repositories: an agent there records the repository
+  below it as the source). Until 2026-12-03 only the first counted, so such
+  worktrees were top-level rows with their own tile.
 - A worktree whose project is not in the rail stays a top-level row, indented
-  as before.
+  as before. So does a workspace opened by hand on a worktree's folder:
+  nothing in the saved state says it is one.
 - Two projects on one folder: the worktree hangs under the one higher in the
   rail as the user sees it.
+- Shortcuts that go by rail position (workspace N, Ctrl+Shift+Tab across
+  workspaces) count as before: each top-level entry in the saved top-level
+  order, a worktree at its own entry right after its project, a folder's
+  members in list order; a project's fold does not change them.
 - Clean up on the fold removes one merged worktree at once; for more, it
   first shows the explorer's confirm with their names.
 - Clean up never ends silently (2026-10-25: Etienne pressed it on a worktree
@@ -922,6 +950,42 @@ left should have the colour of their workspace like the workspace does!"
   its normal section again.
 - The workspace tile takes the workspace's colour, the rail's way (see the
   first rules above), replacing the muted-ink tiles of 2026-10.
+
+**State lanes (2026-12-03).** The owner, about the list: "I have no idea
+which one I which here and the division between needs you working and done
+is so hard to see where it is... we need to re design this re think this".
+Of four looks drawn from the real tokens he picked B, state lanes: "I like B
+no need for that much colour our the colour bar to the left", and of its
+calmer version: "3 yes B prime seems right". B′ is what is built.
+
+- One surface per state. Each section is a lane: one raised group surface
+  (`--group-surface`, `--group-shadow`, `--radius-surface`, no outline)
+  holding its heading and its rows, 14px of air between lanes, so where one
+  state ends and the next begins shows at a glance. A folded or empty lane
+  is its heading alone.
+- Colour only in the heading icon: Needs you's in `--warn`, Working's in
+  `--info`, Done's in `--ok`, Settled's grey. No tinted lane, no coloured
+  bar on the left. The heading is 38px, 13.5px at weight 650 in `--ink`,
+  its count in the mono font, a `--group-hair` line under it when rows
+  follow.
+- Rows are grey. The heading says the state, so a row's right side is its
+  age only (a working row its live timer), no state word, icon or colour,
+  and the line under the name is the text alone, with no "Asks:" or
+  "Working:" (replacing the coloured words of 2026-11 and of "Session
+  names" below). The state stays in the row's spoken name. One exception:
+  a failed agent keeps "Failed" with its icon in `--danger`, because Needs
+  you also holds the agents that ask and its heading cannot tell the two
+  apart. A sleeping agent keeps its moon.
+- Rows: the tile (or the pin's key cap, 18px, `--panel-3` face,
+  `--rule-strong` edge, the digit in `--ink`) beside two lines, the name
+  with its age on the right, then what it asks or does and its workspace.
+  Small grey text on a lane is the app's lifted grey (`--muted` 55% toward
+  `--ink`), which clears 4.5:1 where `--muted` does not.
+- Done is one line per row, 32px, seen or not. Unread, the name is in the
+  strong ink and weight; seen, in `--ink-dim`. The last report and the
+  branch are the row's tooltip and spoken name, the workspace's name the
+  tile's (or the key cap's) tooltip, the +/- counts the pull request
+  number's. A row with subagents keeps its chip line, in any lane.
 
 ## Merged worktrees leave on their own (2026-11)
 
@@ -1540,7 +1604,10 @@ what Studio already knows; nothing calls a model:
 - Working: "Working:" in Working's colour (`--info`), then its rail note, else
   the step or tool it reports.
 - Done, failed or asleep: the last thing it reported, plain. A sleeper's open
-  question is said plain too: asleep wins.
+  question is said plain too: asleep wins. Since the state lanes
+  (2026-12-03) the "Asks:" and "Working:" words are gone from the line (the
+  lane's heading says it), and a row in Done is one line: the report is its
+  tooltip.
 - Nothing known: the branch, as before; the tooltip names the branch whenever
   the line shows something else.
 - Long text is cut on a word with an ellipsis at the end; its start is never
@@ -1589,16 +1656,20 @@ needs no new place in the rail.
 - Keyboard in the grid: the arrows walk it (Up from the top row reaches
   back), Home and End, Enter, or the digit itself from anywhere in it. It
   opens on the row's own number, else the first free one.
-- A pinned row shows its number as a small quiet key cap in its workspace
-  tile's place: `--panel-3` face, `--rule` edge, mono digit in `--ink-dim`.
+- A pinned row shows its number as a small key cap in its workspace tile's
+  place: `--panel-3` face, `--rule-strong` edge, mono digit in `--ink` (the
+  lanes' raised cap, 2026-12-03; it was `--rule` and `--ink-dim`).
   The tile's colour tints only the cap's bottom edge, never a fill. Its
   tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS),
+  and on a one-line row the workspace after it,
   or only "Pinned as 3" when the user gave those keys to something else.
 - A workspace row in the Workspaces view has the same Pin as (and Unpin) in
   its menu, the same grid in place of the list, and the same key cap right
   after its name (after the branch on a worktree row): the name gives way,
   never the tab count or the hover actions, and the tile keeps the
   workspace's identity.
+  There the cap is the quiet shared one (`--rule` edge, `--ink-dim` digit,
+  15px); the raised cap is the Agents lanes' own.
 - Pinned rows lead their own section, by number; nothing else moves.
 - A session's number belongs to its conversation: the runtime and session id
   Studio holds for the pane (`agentSession`: Claude's forced id, Codex's
@@ -2014,3 +2085,44 @@ workspace colours stay the default and the neutral palette is a choice.
 - No text loses contrast against what it had. The pictures spec in the same
   file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
   states and a contrast list per set to compare.
+
+## Room around text (2026-12)
+
+**Chosen:** text keeps a fixed minimum of room from the inner edge of the
+surface it sits on. 8px in rows, lanes, panels, menus, popovers and dialogs;
+4px across inside chips, badges and key caps (their text box must stay
+inside them top to bottom). Text that does not fit ends in an ellipsis; it
+is never cut by an edge.
+
+**Why:** the owner, on the Source Control lanes on 3 Dec 2026: "there is
+something I see that in a lot of the design we like get too close to the
+edge... I know I have seen this in other places". The lanes' "this checkout"
+sat 2px from its tint and "no PR", the pull request mark, the size and the
+file letters 4px from the surface. The numbers come from what the design
+already does: measured over the main surfaces in both themes at the side
+panels' smallest and default widths, rows keep 8px or more on the left
+everywhere (most 10 to 16px), and chips keep 3 to 4px at the least, most 6px
+or more. Only the lanes fell under them.
+
+**Rules:**
+
+- The edge is the surface's inside: inside its border and padding, and for a
+  tint or band drawn by a `::before` or `::after`, inside that. A control
+  that only shows its box on hover counts, since the box appears around the
+  text.
+- A count or badge on the right keeps its place; the room comes from the
+  row's own padding, the same on every row of a list so the right column
+  stays in line (the lanes use 10px: 8px inside this checkout's tint, which
+  sits 2px in).
+- In a flex row, whatever may run long gets `min-width: 0` and an ellipsis;
+  a badge that gives way does too, after the text beside it.
+- A single digit centred in a small round marker (the pull request steps) is
+  a mark, like an icon, and needs no room.
+- `tests/e2e/text-edge-insets.spec.ts` measures every visible text on the
+  main surfaces, menus, palettes and Settings pages and fails on text closer
+  than this or cut. It runs in CI (Linux, the E2E smoke step of
+  `.github/workflows/ci-linux.yml`), so a pull request that brings text too
+  close fails there. The three allowed cases (the Agents list and the
+  Workspace rail while other branches rework them, and the step digits) are
+  the `ALLOWED` list at the top of the spec, each with its reason.
+  `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.

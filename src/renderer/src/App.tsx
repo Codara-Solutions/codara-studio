@@ -69,6 +69,12 @@ import WorkspaceSwitchHud from "./components/WorkspaceSwitchHud";
 import WorktreeCleanupHost from "./components/worktree-cleanup/WorktreeCleanupHost";
 import { openWorktreeCleanup } from "./components/worktree-cleanup/open-worktree-cleanup";
 import type { RailCleanUpAnswer } from "./components/rail/RailCleanUp";
+import {
+  moveWorkspaceWithFamily,
+  placeNewRailEntries,
+  reorderRailEntry,
+  repairRailFamilies,
+} from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
 import ChatStack from "./tabs/ChatStack";
@@ -605,10 +611,8 @@ function normalizedWorkspaceRailOrder(
     seen.add(id);
     result.push(id);
   }
-  for (const id of eligible) {
-    if (!seen.has(id)) result.push(id);
-  }
-  return result;
+  const added = [...eligible].filter((id) => !seen.has(id));
+  return [...placeNewRailEntries(result, added, workspaces)];
 }
 
 export default function App() {
@@ -1728,9 +1732,12 @@ export default function App() {
         ]);
         if (cancelled) return;
         const coloredGroups = ensureWorkspaceGroupColors(state.workspaceGroups ?? []);
-        setWorkspaces(applyWorkspaceGroupShades(state.workspaces, coloredGroups));
+        // An order saved with a workspace between a project and its
+        // worktrees is put right here; it reaches disk with the next save.
+        const repaired = repairRailFamilies(state.workspaces, state.workspaceRailOrder ?? []);
+        setWorkspaces(applyWorkspaceGroupShades([...repaired.workspaces], coloredGroups));
         setWorkspaceGroups(coloredGroups);
-        setWorkspaceRailOrder(state.workspaceRailOrder ?? []);
+        setWorkspaceRailOrder([...repaired.railOrder]);
         setActiveId(state.activeWorkspaceId);
         setSettings(appSettings);
         setShells(sh);
@@ -3658,45 +3665,19 @@ export default function App() {
 
   const moveWs = useCallback((workspaceId: string, groupId: string | null, beforeWorkspaceId: string | null) => {
     setWorkspaces((list) => {
-      const sourceIndex = list.findIndex((workspace) => workspace.id === workspaceId);
-      if (sourceIndex < 0 || beforeWorkspaceId === workspaceId) return list;
-      const source = list[sourceIndex];
-      const remaining = list.filter((workspace) => workspace.id !== workspaceId);
-      const color = (source.groupId ?? null) === groupId
-        ? source.color
-        : groupId
+      // A project moves with its worktrees; a worktree never moves alone.
+      const moved = moveWorkspaceWithFamily(
+        list,
+        workspaceRailOrderRef.current,
+        workspaceId,
+        groupId,
+        beforeWorkspaceId,
+        (source, remaining) => (source.groupId ?? null) === groupId || groupId
           ? source.color
-          : pickWorkspaceColor(remaining.map((workspace) => workspace.color), source.cwd);
-      const moved: Workspace = groupId
-        ? { ...source, groupId, color }
-        : (() => {
-          const { groupId: _discarded, ...ungrouped } = source;
-          return { ...ungrouped, color };
-        })();
-
-      let insertAt = beforeWorkspaceId
-        ? remaining.findIndex((workspace) => workspace.id === beforeWorkspaceId)
-        : -1;
-      if (insertAt < 0) {
-        let lastInDestination = -1;
-        for (let index = 0; index < remaining.length; index += 1) {
-          if ((remaining[index].groupId ?? null) === groupId) lastInDestination = index;
-        }
-        insertAt = lastInDestination >= 0 ? lastInDestination + 1 : remaining.length;
-      }
-      const next = remaining.slice();
-      next.splice(insertAt, 0, moved);
-      if (next.length === list.length && next.every((workspace, index) =>
-        workspace.id === list[index].id && workspace.groupId === list[index].groupId)) {
-        return list;
-      }
-      const affectedGroups = [source.groupId, groupId]
-        .filter((id): id is string => Boolean(id));
-      return applyWorkspaceGroupShades(
-        next,
-        workspaceGroupsRef.current,
-        [...new Set(affectedGroups)],
+          : pickWorkspaceColor(remaining.map((workspace) => workspace.color), source.cwd),
       );
+      if (!moved) return list;
+      return applyWorkspaceGroupShades(moved.list, workspaceGroupsRef.current, moved.affectedGroups);
     });
   }, []);
 
@@ -3736,15 +3717,8 @@ export default function App() {
 
   const reorderWorkspaceRailItem = useCallback((id: string, beforeItemId: string | null) => {
     setWorkspaceRailOrder((order) => {
-      if (beforeItemId === id) return order;
-      const remaining = order.filter((itemId) => itemId !== id);
-      const insertAt = beforeItemId ? remaining.indexOf(beforeItemId) : remaining.length;
-      if (beforeItemId && insertAt < 0) return order;
-      const next = remaining.slice();
-      next.splice(insertAt, 0, id);
-      return next.length === order.length && next.every((itemId, index) => itemId === order[index])
-        ? order
-        : next;
+      const next = reorderRailEntry(order, workspacesRef.current, id, beforeItemId);
+      return next === order ? order : [...next];
     });
   }, []);
 
