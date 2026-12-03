@@ -1589,6 +1589,49 @@ async function main() {
     out("x1", "\x1b[?1049h\x1b[H\x1b[2J• Renamed the importer.\r\n\r\n› ");
     s = await seen("x1");
     check("Codex: no footer under the row, not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    {
+      // An older empty frame left above the live composer (a resize
+      // leftover), the live footer one the reader does not know: the
+      // stale box is not read for the live one.
+      const stale = ["› \x1b[2mAsk Codex to do anything\x1b[22m", "", "  ? for shortcuts", ""];
+      out("x1", "\x1b[?1049h\x1b[H\x1b[2J" + [...stale, "› tighten the retry", "", "  sol-9 default · 92% context left"].join("\r\n"));
+      s = await seen("x1");
+      check("Codex: an older empty frame above a draft under an unknown footer is not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+    }
+    {
+      // Excluded while the user types, then included again: Codex redraws
+      // only the cells that change, so the screen must come from the pty's
+      // recorded output, not from what the notifier saw before the gap.
+      const placeholder = codexFrame(["› \x1b[2mAsk Codex to do anything\x1b[22m"]);
+      const footerRepaint = "\x1b[5;1H\x1b[2K  gpt-5.6-sol default · Context 91% left";
+      out("x1", placeholder);
+      s = await seen("x1");
+      check("Codex: before the gap the box reads empty", s.ev.composerOnScreen === "empty", s.ev);
+      syncBox("x1");
+      out("x1", codexFrame(["› tighten the retry"]));
+      syncBox(null);
+      out("x1", footerRepaint);
+      s = await seen("x1");
+      check(
+        "Codex: a draft typed while excluded is read from the recorded output once included again",
+        s.ev.composerOnScreen === "text" && s.verdict === "unsent-input",
+        s.ev,
+      );
+      // No recorded output to rebuild from: not read until the next submit.
+      syncBox("x1");
+      H.tails.x1 = [];
+      syncBox(null);
+      out("x1", footerRepaint);
+      s = await seen("x1");
+      check("Codex: included again with nothing recorded, the box is not read", s.ev.composerOnScreen === null && s.verdict === "unsent-input", s.ev);
+      keys("x1", "\r");
+      // The next key a moment after the submit, so it counts as a new draft.
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      keys("x1", "a", "\x7f");
+      out("x1", placeholder);
+      s = await seen("x1");
+      check("Codex: after the next submit the box is read again", s.ev.composerOnScreen === "empty", s.ev);
+    }
 
     // A runtime whose box is not read: today's rule.
     out("g1", claudeFrame([`❯ ${CARET}`]));

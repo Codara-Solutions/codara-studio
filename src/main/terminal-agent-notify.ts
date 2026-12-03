@@ -267,6 +267,10 @@ interface PaneWatcher {
   // box and hibernation asked to see it (prepareTerminalAgentComposer).
   // Codex reads its box from codexScreen.
   composerScreen: AgentComposerScreen | null;
+  // The pane was excluded and included again, and Codex's screen could not
+  // be rebuilt from the pty's recorded output: the box drawn meanwhile went
+  // unseen, so Codex's box is not read until the next submit or clear.
+  composerGap: boolean;
   /** The unsent draft began with "/": a slash command for the agent's program. */
   draftSlash: boolean;
   // A ScheduleWakeup or cron job the Claude session set up (hooks): the agent
@@ -434,12 +438,15 @@ export function syncTerminalNotifyPanes(input: {
       existing.tabId = String(entry.tabId ?? "");
       existing.tabTitle = String(entry.tabTitle ?? "Terminal");
       // An excluded pane's output and keys go unseen: a screen kept across
-      // that gap would show a box that may have changed since.
-      // Codex's screen comes back from the next chunk (onChunk); its flags stay.
+      // that gap would show a box that may have changed since. Codex's
+      // screen comes back from the pty's recorded output, never from the
+      // ring, which missed the gap; its flags stay.
       if (existing.excluded !== Boolean(entry.excluded)) {
         clearComposerScreen(existing);
         existing.codexScreen?.dispose();
         existing.codexScreen = null;
+        existing.composerGap =
+          !entry.excluded && !(existing.runtime === "codex" && seedCodexScreenFromTail(existing));
       }
       existing.excluded = Boolean(entry.excluded);
       existing.runtimeHint = knownRuntimeHint(entry.runtimeHint);
@@ -483,6 +490,7 @@ export function syncTerminalNotifyPanes(input: {
       lastSubmitAt: 0,
       lastComposerClearAt: 0,
       composerScreen: null,
+      composerGap: false,
       draftSlash: false,
       scheduled: new ScheduledWork(),
       scheduledSession: null,
@@ -1281,7 +1289,9 @@ function composerOnScreen(w: PaneWatcher, now: number): ComposerReading | null {
   if (now - w.lastUserInputAt < COMPOSER_ECHO_MS || now - w.lastOutputAt < COMPOSER_QUIET_MS) return null;
   const dimensions = pty.sessionDimensions(w.paneId);
   if (!dimensions) return null;
-  if (w.runtime === "codex") return w.codexScreen?.composer(dimensions.cols, dimensions.rows) ?? null;
+  if (w.runtime === "codex") {
+    return w.composerGap ? null : (w.codexScreen?.composer(dimensions.cols, dimensions.rows) ?? null);
+  }
   return w.composerScreen?.read("claude", dimensions.cols, dimensions.rows) ?? null;
 }
 
@@ -1333,6 +1343,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   if (clears) {
     w.lastComposerClearAt = now;
     clearComposerScreen(w);
+    w.composerGap = false;
   }
   if (data !== undefined && (data === "\x1b" || data.includes("\x03"))) {
     w.lastInterruptKeyAt = now;
@@ -1345,6 +1356,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   const sentText = !answersDialog && (data === undefined || ((typed !== "" || draftBefore) && !w.draftSlash));
   w.lastSubmitAt = now;
   clearComposerScreen(w);
+  w.composerGap = false;
   if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
@@ -2592,14 +2604,21 @@ function adoptProcessRuntime(w: PaneWatcher, runtime: PublicAgentRuntime): void 
   identifyRuntime(w, runtime, "process tree");
   w.agentProcSeen = true;
   emitPaneState(w, "idle");
-  if (runtime !== "codex") return;
+  if (runtime === "codex") seedCodexScreenFromTail(w);
+}
+
+// Codex's screen rebuilt from the pty's recorded output (what a reloaded
+// view replays); false when there is none to build from.
+function seedCodexScreenFromTail(w: PaneWatcher): boolean {
   const dimensions = pty.sessionDimensions(w.paneId);
   const recent = pty.readTailChunks(w.paneId, BOOTSTRAP_TAIL_BYTES) ?? [];
-  if (!dimensions || recent.length === 0) return;
+  if (!dimensions || recent.length === 0) return false;
+  w.codexScreen?.dispose();
   w.codexScreen = new CodexTerminalScreen(dimensions.cols, dimensions.rows, () => {
     w.codexAwaitingIdle = false;
   });
   for (const chunk of recent) w.codexScreen.write(chunk);
+  return true;
 }
 
 // Recover missed launches even when an idle agent emits no more output, and

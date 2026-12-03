@@ -14,8 +14,8 @@ import { applyUnicode11Widths } from "@shared/terminal-unicode";
 //   no rule or glyph row under it. Draft rows are indented under the glyph,
 //   so text a user typed can never pass for the rules around the box.
 // - Codex: the last row starting with "›" at the left edge, then at most
-//   one blank row down to its footer (CODEX_LIVE_IDENTITY or "? for
-//   shortcuts").
+//   one blank row down to its lowest footer (CODEX_LIVE_IDENTITY or "? for
+//   shortcuts"), with no "›" row under that footer.
 // A box that shows nothing but dim text is empty: both CLIs draw their
 // placeholder and suggestions dim (Claude Code inverts the placeholder's
 // first letter as its caret), and never draw typed text dim. Any other
@@ -133,6 +133,11 @@ function readCodex(rows: readonly ScreenRow[]): ComposerReading | null {
     }
   }
   if (footer < 1) return null;
+  // A composer row under the footer: a box drawn lower, whatever its footer
+  // says, is the live one and this would be an older frame.
+  for (let i = footer + 1; i < rows.length; i += 1) {
+    if (rows[i][0]?.ch === "›") return null;
+  }
   let composer = -1;
   for (let i = footer - 1; i >= 0; i -= 1) {
     if (rows[i][0]?.ch === "›") {
