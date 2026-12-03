@@ -1,7 +1,7 @@
 import { Suspense, lazy, useMemo } from "react";
 import { pinAgentAs, unpinAgent, workspacePinKey } from "@shared/agent-inbox";
 import type { Workspace } from "@shared/types";
-import { updateAgentInbox, useAgentInboxPrefs } from "../agent-board/agentInboxStore";
+import { updateAgentInbox, useAgentInboxPin, useAgentInboxPrefs } from "../agent-board/agentInboxStore";
 import { getAgentBoardSources, useAgentBoardSources } from "../agent-board/agentBoardSources";
 import { pinHolders, standingPinKeys, useSessionPinRows } from "../agent-board/agentPins";
 import PinKey, { usePinChord } from "../agent-board/PinKey";
@@ -16,7 +16,7 @@ const PinAsGrid = lazy(loadPinAsGrid);
 
 /** The number this workspace holds, or null. */
 export function useWorkspacePin(workspaceId: string): number | null {
-  return useAgentInboxPrefs().pins[workspacePinKey(workspaceId)] ?? null;
+  return useAgentInboxPin(workspacePinKey(workspaceId));
 }
 
 /** A pinned workspace's key cap, after its name; nothing when unpinned. */

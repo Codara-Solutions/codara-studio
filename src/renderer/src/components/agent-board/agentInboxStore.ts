@@ -87,6 +87,12 @@ export function useAgentInboxPrefs(): AgentInboxPrefs {
   return useSyncExternalStore(subscribe, getAgentInboxPrefs);
 }
 
+/** The number one pin key holds, or null. A caller re-renders only when that number changes,
+ *  not on every change to the Agents list settings: the rail has one caller per workspace row. */
+export function useAgentInboxPin(key: string): number | null {
+  return useSyncExternalStore(subscribe, () => prefs.pins[key] ?? null);
+}
+
 export function useAgentInboxNotice(): AgentInboxNotice | null {
   return useSyncExternalStore(subscribe, () => notice);
 }
