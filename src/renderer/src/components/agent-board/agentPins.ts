@@ -130,7 +130,7 @@ export function openPinnedAgent(number: number): boolean {
   const places = [...boardPlaces, ...layoutPinPlaces(sources.layouts), ...workspacePinPlaces(sources.workspaces)];
   const target = agentPinTarget(getAgentInboxPrefs(), number, places);
   if (!target || !sources.navigate) {
-    emitLocalToast(`Nothing pinned as ${number}`, "Right-click a session or a workspace, then Pin as.");
+    emitLocalToast(`Nothing pinned as ${number}`, "Right-click a session in Agents, then Pin as.");
     return false;
   }
   sources.navigate(target);

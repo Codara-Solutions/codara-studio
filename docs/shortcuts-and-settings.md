@@ -83,12 +83,13 @@ yet; its workspace row is.
 
 #### Pinned numbers
 
-You give a session or a workspace a number from 1 to 9: right-click it, Pin
-as, and pick the number in the 3 by 3 grid (arrow keys and Enter, or type the
-digit). Nine numbers in all, shared by sessions and workspaces. A number
-someone else holds swaps: they take your old number, or lose theirs if you
-had none. Unpin frees it. A pinned session's number shows as a small key cap
-where its workspace tile was; its tooltip names the keys that open it.
+You give a session a number from 1 to 9: right-click its row in the rail's
+Agents view, Pin as, and pick the number in the 3 by 3 grid (arrow keys and
+Enter, or type the digit). Nine numbers in all, one set shared by sessions
+and workspaces. A number someone else holds swaps: they take your old
+number, or lose theirs if you had none. Unpin frees it. A pinned session's
+number shows as a small key cap where its workspace tile was; its tooltip
+names the keys that open it.
 
 `agents.openPinned` opens what holds the number, from anywhere in the app: a
 session's workspace, tab and pane, as clicking its row does (a sleeping

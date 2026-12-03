@@ -875,8 +875,9 @@ section headers and the undo notice in the footer).
   seconds; Ctrl+Z (⌘Z) works while focus is in the list.
 - The right-click menu is T3 Code's, trimmed: Open, Merge PR (our one
   addition, only while the pull request is open with passing checks),
-  Settle, Pin, Rename, Mark unread, Copy link, Delete. Delete's confirmation
-  replaces the list in place.
+  Settle, Pin as (and Unpin on a pinned row), Rename, Mark unread, Copy
+  link, Delete. Delete's confirmation and Pin as's number grid replace the
+  list in place (see "Pinned sessions have numbers").
 - Merge PR re-reads GitHub first. Into main, master or the repository's
   default branch it opens the Git panel's merge confirmation; into any other
   base it squash-merges on the click, pinned to the head commit, and settles
@@ -1483,6 +1484,70 @@ the question itself is not lost, the Catch-up panel lists it.
 - A merged pull request does not settle a sleeper whose question is still
   open in the Agents view (`settlesOnMerge`), although it sits with the
   finished ones while it sleeps: the question is there when it wakes.
+
+## Pinned sessions have numbers (2026-12)
+
+The owner, 2026-12-03, about the rail's Agents list: "can we make it so I
+can choose what session alt 1, alt 2, etc... opens please! a nice way to
+select this this one is the third so it opens alt 3 something like that...
+like if I have them liked or pinned idk". Of the mock-ups he picked, for
+giving numbers, the right-click menu's Pin as with a 3 by 3 grid ("I think I
+like this"), and the same day, after seeing it: "ok but also pin as works in
+the worksapce no?"
+
+**Chosen:** a pin is a number from 1 to 9, and Alt+N (Ctrl+N on macOS)
+opens what holds N. One set of nine numbers, shared by sessions and
+workspaces. Numbers instead of a pinned shelf or a strip of slots: the
+number is the shortcut, so it shows where the eye already is (the row) and
+needs no new place in the rail.
+
+**Rules:**
+
+- At most nine pins in all, each number held once, by a session or a
+  workspace (`pins` in `src/shared/agent-inbox.ts`, under "session:",
+  "pane:", "run:", "worktree:" or "workspace:" keys).
+- The menu's Pin becomes Pin as; its grid replaces the menu's list in place,
+  as Delete's confirmation does (no second floating panel, which a rail at
+  the window's edge has no room for). A free number is plain. A taken one
+  shows a short bar under it in its holder's workspace colour (muted when
+  the workspace has none) and the holder's name as its tooltip; choosing it
+  swaps: the holder takes the chooser's old number, or loses its pin when
+  the chooser had none. A holder no longer on screen gives the number up.
+  The chooser's own number is outlined. "Taken numbers swap" sits under the
+  grid. A pinned row also gets Unpin.
+- Keyboard in the grid: the arrows walk it (Up from the top row reaches
+  back), Home and End, Enter, or the digit itself from anywhere in it. It
+  opens on the row's own number, else the first free one.
+- A pinned row shows its number as a small quiet key cap in its workspace
+  tile's place: `--panel-3` face, `--rule` edge, mono digit in `--ink-dim`.
+  The tile's colour tints only the cap's bottom edge, never a fill. Its
+  tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS).
+- Pinned rows lead their own section, by number; nothing else moves.
+- A session's number belongs to its conversation: the runtime and session id
+  Studio holds for the pane (`agentSession`: Claude's forced id, Codex's
+  discovered one, Pi's and Antigravity's tracked ones), kept as
+  "session:<runtime>:<id>". A resume in a new pane or a wake keeps the
+  number. A pane whose conversation Studio does not know (a plain shell, a
+  Codex id not found yet) keeps it on "pane:<id>", and it moves onto the
+  conversation once that is known. Cora chats and background agents keep
+  their run or worktree key.
+- Alt+N works from anywhere, the rail hidden or not: a session opens as a
+  click on its row does (workspace, tab, pane focused), but a sleeping one
+  shows its sleeping card and stays asleep; a workspace is selected as a
+  click on its row does. A number nobody holds, or whose holder is gone,
+  changes nothing and says how to give one. Like the workspace jump, it is
+  off while a dialog is open and, outside macOS, while a full-screen
+  terminal program has the keys.
+- Jumping to workspace 1 to 9 by position stays, on the same keys with
+  Shift (Alt+Shift+N; Ctrl+Shift+N on macOS). The reasons are in
+  `workspace-jump-chords.ts`: Cmd+Shift+3/4/5 are macOS screenshots,
+  Ctrl+Alt is AltGr on Windows, Alt+Shift alone switches the keyboard
+  layout on release only. Someone who had bound that command keeps their
+  keys; everyone else moves.
+- Pins from before numbers (a time per pane) convert once, in the order
+  they were pinned, to 1, 2, 3 and so on; any past the ninth are unpinned.
+- Undo of a settle never touches pins, so a number can never come back to
+  two holders.
 
 ## Closing a working agent (2026-11)
 
