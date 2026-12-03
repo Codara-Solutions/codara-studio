@@ -62,7 +62,9 @@
 }
 
 /* 6px in, and a chevron cell 2px narrower than the 10px it had, so the
-   branch keeps its place. */
+   branch keeps its place. 10px on the right: the tag, the pull request mark
+   and the size end 8px inside this checkout's tint, which sits 2px in, and
+   10px inside the other lanes' surface (DESIGN.md, "Room around text"). */
 .lane-row {
   appearance: none;
   display: flex;
@@ -70,7 +72,7 @@
   gap: 1px;
   width: calc(100% - 8px);
   margin: 0 4px;
-  padding: 5px 4px 6px 6px;
+  padding: 5px 10px 6px 6px;
   border: 0;
   border-radius: var(--lane-top, 0px) var(--lane-top, 0px) 0 0;
   background: transparent;
@@ -216,7 +218,8 @@
 /* The size sits over a hidden copy of itself in the row (SourceLanesList.tsx):
    the copy keeps the agent line from running under it, and the real one stays
    outside the row's button so it can take focus. 21px is the row's top padding,
-   first line and gap, from the top of .lane-head. */
+   first line and gap, from the top of .lane-head; 14px is the row's 4px margin
+   and 10px right padding. */
 
 .lane-size-spacer {
   visibility: hidden;
@@ -228,7 +231,7 @@
   appearance: none;
   position: absolute;
   top: 21px;
-  right: 8px;
+  right: 14px;
   align-items: center;
   height: 15px;
   padding: 0;
@@ -321,7 +324,7 @@
   width: calc(100% - 8px);
   height: 24px;
   margin: 0 4px;
-  padding: 0 4px 0 19px;
+  padding: 0 10px 0 19px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
@@ -379,7 +382,7 @@
   width: calc(100% - 8px);
   height: 22px;
   margin: 0 4px;
-  padding: 0 4px 0 19px;
+  padding: 0 10px 0 19px;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
