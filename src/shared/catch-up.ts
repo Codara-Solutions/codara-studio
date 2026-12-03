@@ -231,10 +231,11 @@ const NO_RESULT_START_RE =
 const NO_RESULT_ANY_RE =
   /\b(?:nothing new|no news|no (?:new )?(?:changes?|updates?|progress|results?)|nothing (?:has )?(?:changed|happened|finished))(?=\s*(?:$|[.,;:!)]|since\b|so far\b|yet\b|to report\b|for now\b))/i;
 // A clause that only says the watch goes on: "The watch is re-armed", "Re-armed the watch".
+// It may name the one thing it watches ("Re-armed the watch on #191", "for PR 191").
 // Both ends anchored, and no comma or colon between: "Re-armed the watch after
 // merging #190" and "Monitor: deployed #190, the rollout is running" are results.
 const WATCH_RE =
-  /^(?:(?:i|we) )?(?:re-?arm(?:ed)?(?:\s+(?:the |my |our )?(?:[\w-]+ )?(?:watch|watcher|monitor)s?)?|(?:the |my |our )?(?:watch|watcher|monitor)\b[^,:;]{0,40}\b(?:re-?armed|armed|restarted|on|running|set))$/i;
+  /^(?:(?:i|we) )?(?:re-?arm(?:ed)?(?:\s+(?:the |my |our )?(?:[\w-]+ )?(?:watch|watcher|monitor)s?(?:\s+(?:on|for|of)\s+(?:the\s+)?(?:(?:pull request|pr|issue|branch|run|job|release|deploy|build)\s+)?#?[\w./-]+)?)?|(?:the |my |our )?(?:watch|watcher|monitor)\b[^,:;]{0,40}\b(?:re-?armed|armed|restarted|on|running|set))$/i;
 
 function noResultClause(clause: string): "none" | "watch" | null {
   if (NO_RESULT_START_RE.test(clause)) return "none";

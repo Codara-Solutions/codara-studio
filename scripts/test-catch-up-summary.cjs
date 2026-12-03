@@ -376,6 +376,22 @@ test("review round 1: a result followed by no news is still a result", ({ sum, m
   ]);
 });
 
+test("review round 3: a re-armed watch that names what it watches is still no result", ({ mod }) => {
+  for (const text of [
+    "Re-armed the watch on #191; nothing new since the last report.",
+    "Re-armed the CI watch for PR 191; no news yet.",
+    "Re-armed the watch on the release; nothing new since the last report.",
+  ]) {
+    assert.equal(mod.catchUpNoResult(text), true, text);
+  }
+  for (const text of [
+    "Re-armed the watch on #191 and merged #190; nothing new since",
+    "Re-armed the watch for #191 after merging #190; nothing new since the last report.",
+  ]) {
+    assert.equal(mod.catchUpNoResult(text), false, text);
+  }
+});
+
 test("review round 2: a re-armed watch with a result in the same clause is still a result", ({ sum, mod }) => {
   for (const text of [
     "Re-armed the watch after merging #190, nothing new since the last report.",
