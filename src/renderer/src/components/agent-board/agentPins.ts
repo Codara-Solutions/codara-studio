@@ -10,7 +10,7 @@ import {
   type AgentPinPlace,
 } from "@shared/agent-inbox";
 import type { AgentBoardCard, AgentBoardModel } from "@shared/agent-board";
-import type { Workspace } from "@shared/types";
+import { worktreeNoteKey } from "@shared/agent-status";
 import { collectLeaves } from "../../tabs/paneTree";
 import { isDockLeaf } from "../../tabs/dock";
 import { emitLocalToast } from "../../notifications/local-toast";
@@ -123,27 +123,50 @@ export function boardPinPlaces(
   }));
 }
 
+type PinHolderSources = PinLayoutSources & Pick<AgentBoardSources, "runs">;
+
+interface StandingHolder {
+  key: string;
+  title: string;
+  workspaceId: string;
+}
+
+// The holders that stand whether or not they are a row on the board, the
+// same ones standingPinPlaces opens: every workspace, every worktree's
+// background agent (named by its worktree) and every Cora chat.
+function standingHolders(sources: Pick<PinHolderSources, "workspaces" | "runs">): StandingHolder[] {
+  return [
+    ...sources.workspaces.flatMap((workspace) => [
+      { key: workspacePinKey(workspace.id), title: workspace.name, workspaceId: workspace.id },
+      { key: worktreeNoteKey(workspace.id), title: workspace.name, workspaceId: workspace.id },
+    ]),
+    ...sources.runs.map((run) => ({ key: `run:${run.id}`, title: run.title, workspaceId: run.workspaceId })),
+  ];
+}
+
 /**
  * Who holds each number, for the Pin as grid: the session rows on the board,
- * the workspaces that exist and the sessions waiting in a tab layout. A
- * number held by none of them shows as free.
+ * the workspaces, background agents and Cora chats that exist, and the
+ * sessions waiting in a tab layout. A number held by none of them shows as
+ * free.
  */
 export function pinHolders(
   prefs: Pick<AgentInboxPrefs, "pins" | "names">,
   rows: Iterable<AgentInboxRow>,
-  sources: PinLayoutSources,
+  sources: PinHolderSources,
 ): Map<number, PinHolder> {
   const out = new Map<number, PinHolder>();
   const rowList = [...rows];
   const colors = new Map(sources.workspaces.map((workspace) => [workspace.id, workspace.color?.trim() || null]));
-  for (const place of layoutPinHolders(prefs, visiblePinKeys(rowList, sources.workspaces), sources)) {
+  for (const place of layoutPinHolders(prefs, visiblePinKeys(rowList, sources), sources)) {
     const pin = (place.conversation ? prefs.pins[place.conversation] : undefined) ?? prefs.pins[place.key];
     if (pin === undefined) continue;
     out.set(pin, { title: prefs.names[place.key] ?? place.title, color: colors.get(place.workspaceId) ?? null });
   }
-  for (const workspace of sources.workspaces) {
-    const pin = prefs.pins[workspacePinKey(workspace.id)];
-    if (pin !== undefined) out.set(pin, { title: workspace.name, color: workspace.color?.trim() || null });
+  for (const holder of standingHolders(sources)) {
+    const pin = prefs.pins[holder.key];
+    if (pin === undefined) continue;
+    out.set(pin, { title: prefs.names[holder.key] ?? holder.title, color: colors.get(holder.workspaceId) ?? null });
   }
   for (const row of rowList) {
     if (row.pin !== null) out.set(row.pin, { title: row.title, color: row.card.workspaceOwnColor });
@@ -151,28 +174,29 @@ export function pinHolders(
   return out;
 }
 
-/** The pin keys of the rows on the board and of the workspaces. */
+/** The pin keys of the rows on the board and of the standing holders (workspaces, background agents, Cora chats). */
 export function visiblePinKeys(
   rows: Iterable<AgentInboxRow>,
-  workspaces: readonly Pick<Workspace, "id">[],
+  sources: Pick<PinHolderSources, "workspaces" | "runs">,
 ): Set<string> {
   const keys = new Set<string>();
   for (const row of rows) keys.add(row.pinKey).add(row.key);
-  for (const workspace of workspaces) keys.add(workspacePinKey(workspace.id));
+  for (const holder of standingHolders(sources)) keys.add(holder.key);
   return keys;
 }
 
 /**
- * The pin keys whose holder still exists: the board's rows, the workspaces
- * and the panes in any tab layout, saved ones included. A holder outside it
- * (its pane closed) gives its number up when taken; one inside swaps.
+ * The pin keys whose holder still exists: the board's rows, the standing
+ * holders and the panes in any tab layout, saved ones included. A holder
+ * outside it (its pane closed) gives its number up when taken; one inside
+ * swaps.
  */
 export function standingPinKeys(
   prefs: Pick<AgentInboxPrefs, "pins">,
   rows: Iterable<AgentInboxRow>,
-  sources: PinLayoutSources,
+  sources: PinHolderSources,
 ): Set<string> {
-  const keys = visiblePinKeys(rows, sources.workspaces);
+  const keys = visiblePinKeys(rows, sources);
   for (const place of layoutPinHolders(prefs, keys, sources)) {
     keys.add(place.key);
     if (place.conversation) keys.add(place.conversation);
