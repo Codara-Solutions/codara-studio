@@ -266,6 +266,73 @@ async function emulationOwnership(lib) {
   assert.equal(await lib.releaseEmulation("pane:p1"), 0);
   assert.equal(b.sent.length, 0);
 
+  // Two agents on one tab: the first to end leaves the other's phone alone,
+  // whichever order they end in, and the tab is reset once the last one ends.
+  for (const order of [["pane:A", "run:B"], ["run:B", "pane:A"]]) {
+    const shared = fakeSession();
+    await lib.applyEmulation({ session: shared }, phone, { owner: "pane:A" });
+    await lib.applyEmulation({ session: shared }, { colorScheme: "dark" }, { owner: "run:B" });
+    shared.sent.length = 0;
+    assert.equal(await lib.releaseEmulation(order[0]), 0, `${order[0]} ending resets nothing another agent still uses`);
+    assert.equal(shared.sent.length, 0);
+    assert.equal(lib.currentEmulation({ session: shared }).device, "phone");
+    assert.equal(lib.currentEmulation({ session: shared }).touch, true);
+    assert.deepEqual(lib.emulationOwners(), [order[1]]);
+    assert.equal(await lib.releaseEmulation(order[1]), 1, "the last owner ending resets the tab");
+    assert.deepEqual(lib.currentEmulation({ session: shared }), lib.emptyEmulation());
+    assert.deepEqual(lib.emulationOwners(), []);
+  }
+  // An agent asking for what is already in force relies on it too.
+  const same = fakeSession();
+  await lib.applyEmulation({ session: same }, phone, { owner: "run:first" });
+  await lib.applyEmulation({ session: same }, phone, { owner: "run:second" });
+  assert.equal(await lib.releaseEmulation("run:first"), 0);
+  assert.equal(lib.currentEmulation({ session: same }).device, "phone");
+  assert.equal(await lib.releaseEmulation("run:second"), 1);
+
+  // A caller no release ever names ("agent") is not recorded, so it cannot
+  // hold a tab after its real owner ends.
+  const anon = fakeSession();
+  await lib.applyEmulation({ session: anon }, phone, { owner: "run:real" });
+  await lib.applyEmulation({ session: anon }, { colorScheme: "dark" }, { owner: "agent" });
+  assert.deepEqual(lib.emulationOwners(), ["run:real"]);
+  assert.equal(await lib.releaseEmulation("run:real"), 1);
+  assert.deepEqual(lib.currentEmulation({ session: anon }), lib.emptyEmulation());
+  assert.equal(lib.emulationOwnerOf({ key: "agent" }), undefined);
+  assert.equal(lib.emulationOwnerOf({ key: "pid:12" }), "pid:12");
+  assert.equal(lib.emulationOwnerOf(undefined), undefined);
+
+  // A tab whose protocol client already detached lost its overrides with it:
+  // the release forgets the state and sends nothing, so it never attaches again.
+  const gone = fakeSession();
+  await lib.applyEmulation({ session: gone }, phone, { owner: "run:gone" });
+  gone.attached = false;
+  gone.sent.length = 0;
+  assert.equal(await lib.releaseEmulation("run:gone"), 1);
+  assert.equal(gone.sent.length, 0, "nothing is sent to a detached tab");
+  assert.deepEqual(lib.currentEmulation({ session: gone }), lib.emptyEmulation());
+
+  // A call made while a release is resetting the tab waits for it, so the
+  // phone it asks for is sent and held rather than dropped by the reset.
+  const racing = fakeSession();
+  await lib.applyEmulation({ session: racing }, phone, { owner: "run:old" });
+  const slowSend = racing.send;
+  let unblock;
+  const blocked = new Promise((resolve) => { unblock = resolve; });
+  racing.send = async (method, params) => { await blocked; return slowSend(method, params); };
+  const releasing = lib.releaseEmulation("run:old");
+  await tick(5);
+  const asked = lib.applyEmulation({ session: racing }, phone, { owner: "run:new" });
+  await tick(5);
+  unblock();
+  await releasing;
+  const result = await asked;
+  assert.equal(result.device, "phone");
+  assert.equal(lib.currentEmulation({ session: racing }).device, "phone", "the new agent's phone holds after the release");
+  assert.deepEqual(lib.emulationOwners(), ["run:new"]);
+  racing.send = slowSend;
+  assert.equal(await lib.releaseEmulation("run:new"), 1);
+
   // device none and reset each end the ownership with the emulation.
   const d = fakeSession();
   await lib.applyEmulation({ session: d }, phone, { owner: "pid:4242" });

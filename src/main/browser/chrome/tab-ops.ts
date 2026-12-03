@@ -30,7 +30,7 @@ import { createPreviewNames } from "../../../shared/preview-names";
 import { snapshotProbe } from "../../../renderer/src/components/Preview/domSnapshot";
 import { clickProbe, fingerProbe, typeProbe } from "../../../renderer/src/components/Preview/domActions";
 import { parseKeyChord, previewKeyEvents } from "../../preview-keyboard";
-import { applyEmulation } from "../emulation";
+import { applyEmulation, emulationOwnerOf } from "../emulation";
 import { playAsTouch, touchEmulated } from "../touch-input";
 import { consoleRing } from "../recorders/console";
 import { clearNetwork, networkRing } from "../recorders/network";
@@ -583,7 +583,8 @@ export async function resize(target: BrowserTarget, params: Params): Promise<unk
   // It is the tab's emulated viewport, so emulate reset clears it and the
   // emulation state no longer names a device it replaced.
   const viewport = { width: Math.round(width), height: Math.round(height) };
-  await applyEmulation(target, { viewport, mobile: false });
+  // An agent's resize is undone when it ends, like its emulate.
+  await applyEmulation(target, { viewport, mobile: false }, { owner: emulationOwnerOf(params.driver) });
   return { ok: true, ...viewport, tabId: target.ref, emulated: true };
 }
 

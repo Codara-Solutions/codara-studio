@@ -219,9 +219,23 @@ const watched = new WeakSet<CdpSession>();
 // Sessions whose media and metrics another caller drives for a while (the
 // sizes capture); the resize watcher must not put the tab's own back then.
 const held = new WeakMap<CdpSession, number>();
-// Which agent set a tab's emulation, so it can be undone when that agent
-// ends. Strong references, dropped when the session ends.
-const owners = new Map<CdpSession, string>();
+// The agents that set a tab's emulation, so it can be undone once the last
+// of them ends: one agent ending must not take a phone away from another
+// still working on the same tab. Strong references, dropped when the
+// session ends.
+const owners = new Map<CdpSession, Set<string>>();
+// A release resetting a tab; a call on that tab waits for it, or it would
+// read the state the reset is about to drop.
+const releasing = new WeakMap<CdpSession, Promise<void>>();
+// Owners something releases (emulation-release.ts). Any other key, such as
+// "agent" for a caller with no run, pane or pid, would hold a tab forever.
+const RELEASABLE_OWNER = /^(run|pane|pid):./;
+
+/** The owner key to record for a call main stamped with this driver (agent-driver.ts), if any. */
+export function emulationOwnerOf(driver: unknown): string | undefined {
+  const key = driver && typeof driver === "object" ? (driver as { key?: unknown }).key : undefined;
+  return typeof key === "string" && RELEASABLE_OWNER.test(key) ? key : undefined;
+}
 
 export function currentEmulation(target: { session: CdpSession }): EmulationState {
   return { ...(states.get(target.session) ?? emptyEmulation()) };
@@ -391,7 +405,15 @@ export async function applyEmulation(
   changes: EmulationSettings,
   options: { reset?: boolean; owner?: string } = {},
 ): Promise<EmulationState> {
-  const session = target.session;
+  await releasing.get(target.session);
+  return applyNow(target.session, changes, options);
+}
+
+async function applyNow(
+  session: CdpSession,
+  changes: EmulationSettings,
+  options: { reset?: boolean; owner?: string },
+): Promise<EmulationState> {
   const previous = states.get(session) ?? emptyEmulation();
   const next: EmulationState = { ...(options.reset ? emptyEmulation() : previous), ...changes };
   settleDeviceName(next);
@@ -407,8 +429,14 @@ export async function applyEmulation(
     owners.delete(session);
   } else {
     states.set(session, next);
-    // A call that changed nothing (reading the state) takes nothing over.
-    if (options.owner && groups.size) owners.set(session, options.owner);
+    // A call that names nothing (reading the state) owns nothing; one that
+    // sets what is already in force relies on it, so it holds it too.
+    const named = options.reset || Object.keys(changes).length > 0;
+    if (options.owner && RELEASABLE_OWNER.test(options.owner) && named) {
+      const set = owners.get(session) ?? new Set<string>();
+      set.add(options.owner);
+      owners.set(session, set);
+    }
   }
   watchSession(session);
   return { ...next };
@@ -420,7 +448,9 @@ export async function resetEmulation(target: { session: CdpSession }): Promise<v
 
 /** The agents (driver keys, agent-driver.ts) whose emulation is in force on some tab. */
 export function emulationOwners(): string[] {
-  return [...new Set(owners.values())];
+  const all = new Set<string>();
+  for (const set of owners.values()) for (const owner of set) all.add(owner);
+  return [...all];
 }
 
 /**
@@ -430,14 +460,27 @@ export function emulationOwners(): string[] {
  */
 export async function releaseEmulation(owner: string): Promise<number> {
   let count = 0;
-  for (const [session, key] of [...owners]) {
-    if (key !== owner) continue;
+  for (const [session, set] of [...owners]) {
+    if (!set.delete(owner)) continue;
+    // Another agent still relies on this tab's emulation.
+    if (set.size) continue;
     owners.delete(session);
     if (session.isDisposed) continue;
     count += 1;
-    await resetEmulation({ session }).catch(() => {});
-    // A reset that could not be sent must not come back on a re-attach.
-    states.delete(session);
+    // A detached client's overrides went with it; attaching again only to
+    // clear them would bring a browser's debugging bar back.
+    if (!session.isAttached()) {
+      states.delete(session);
+      continue;
+    }
+    const reset = applyNow(session, {}, { reset: true })
+      .then(() => {})
+      .catch(() => {})
+      // A reset that could not be sent must not come back on a re-attach.
+      .then(() => { states.delete(session); });
+    releasing.set(session, reset);
+    await reset;
+    if (releasing.get(session) === reset) releasing.delete(session);
   }
   return count;
 }
