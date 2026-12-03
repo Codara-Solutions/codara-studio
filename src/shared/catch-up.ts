@@ -223,15 +223,45 @@ function splitInlineParts(message: string): string {
 // What says that nothing came of a turn: it reports no result, only what it
 // still waits for or what still runs. "Nothing finished yet since the last
 // report.", "Re-armed the watch; nothing new since the last report.", "Still
-// waiting on your Approve." A real result that mentions nothing new ("nothing
-// new broke") is still one.
-const NO_RESULT_RE =
-  /^(?:still (?:nothing|no\b|waiting|running|working|watching|building|in progress|on it)|(?:i am|i'm|we are|we're) (?:still )?(?:waiting|watching)\b|waiting (?:for|on) (?:you|your)\b|nothing (?:new|yet|finished|done|happened|to report)\b)|\b(?:nothing new|no news|no (?:new )?(?:changes?|updates?|progress|results?)|nothing (?:has )?(?:changed|happened|finished))(?=\s*(?:$|[.,;:!)]|since\b|so far\b|yet\b|to report\b|for now\b))/i;
+// waiting on your Approve." Only the first sentence counts, and every clause
+// of it must say so: "Merged #190; no news yet on #191." and "Fixed the
+// parser; nothing new broke." are results.
+const NO_RESULT_START_RE =
+  /^(?:still (?:nothing|no\b|waiting|running|working|watching|building|in progress|on it)|(?:i am|i'm|we are|we're) (?:still )?(?:waiting|watching)\b|waiting (?:for|on) (?:you|your)\b|nothing (?:new|yet|finished|done|happened|to report)\b)/i;
+const NO_RESULT_ANY_RE =
+  /\b(?:nothing new|no news|no (?:new )?(?:changes?|updates?|progress|results?)|nothing (?:has )?(?:changed|happened|finished))(?=\s*(?:$|[.,;:!)]|since\b|so far\b|yet\b|to report\b|for now\b))/i;
+// A clause that only says the watch goes on: "The watch is re-armed", "Re-armed the watch".
+const WATCH_RE = /^(?:(?:i|we) )?(?:re-?arm(?:ed)?\b|(?:the |my |our )?(?:watch|watcher|monitor)\b.{0,40}\b(?:re-?armed|armed|restarted|on|running|set)$)/i;
+
+function noResultClause(clause: string): "none" | "watch" | null {
+  if (NO_RESULT_START_RE.test(clause)) return "none";
+  const said = NO_RESULT_ANY_RE.exec(clause);
+  if (said) {
+    const before = clause.slice(0, said.index).replace(/[\s,]*(?:\b(?:and|but|so)\b)?[\s,]*$/i, "");
+    return !before || WATCH_RE.test(before) ? "none" : null;
+  }
+  return WATCH_RE.test(clause) ? "watch" : null;
+}
 
 /** Whether a result line, or a message's opening line, reports no result. */
 export function catchUpNoResult(text: string): boolean {
-  return NO_RESULT_RE.test(cleanText(text));
+  const plain = cleanText(text);
+  const end = plain.search(/[.!?](?:\s|$)/);
+  const sentence = end < 0 ? plain : plain.slice(0, end);
+  let none = false;
+  for (const raw of sentence.split(/;|\s[-\u2013\u2014]\s/)) {
+    const clause = raw.replace(/^[\s,]+|[\s,:]+$/g, "");
+    if (!clause) continue;
+    const kind = noResultClause(clause);
+    if (!kind) return false;
+    if (kind === "none") none = true;
+  }
+  return none;
 }
+
+// An opening line that waits on the user ("I'm waiting for your approval on
+// #182.") is an ask, as a Still waiting line is.
+const WAITING_ON_YOU_RE = /^(?:(?:i am|i'm|we are|we're) (?:still )?)?waiting (?:for|on) ((?:you|your)\b.*)$/i;
 const ITEM_RE = /^\s*(?:\d{1,2}[.)]|[-*•])\s+(.*)$/;
 const BOLD_HEADING_RE = /^\s*(?:#{1,6}\s*)?(?:\*\*|__)([^*_]{1,48}?)\s*:?\s*(?:\*\*|__)\s*:?\s*(.*)$/;
 const HASH_HEADING_RE = /^\s*#{1,6}\s+(.{1,48}?)\s*:?\s*$/;
@@ -589,7 +619,13 @@ export function parseCatchUpReport(written: string): CatchUpReport {
     // Still running lines are kept all the same.
     const lines = message.split(/\r?\n/);
     const opening = headlineLine(lines);
-    const noResult = opening >= 0 && catchUpNoResult(plainLine(lines[opening], tableLines(lines)[opening]).text);
+    const openingText = opening >= 0 ? plainLine(lines[opening], tableLines(lines)[opening]).text : "";
+    const noResult = opening >= 0 && catchUpNoResult(openingText);
+    const waitingOn = noResult ? WAITING_ON_YOU_RE.exec(cleanText(openingText).replace(/([.!?])\s.*$/, "$1")) : null;
+    if (waitingOn) {
+      asks.unshift(waitingOn[1]);
+      asksMd.unshift(waitingOn[1]);
+    }
     const asking = Boolean(question) || (weak.has("needs") && items.needs.length > 0);
     const finished = summary && !asking && !noResult ? [summary] : [];
     return {
@@ -848,6 +884,11 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     const entry = ask(unused(), text, at, md);
     if (used.has(entry.key)) return null;
     used.add(entry.key);
+    // A closed ask asked again in full is news again: unseen, with no Got it.
+    if (!before.some((question) => question.key === entry.key) && earlier.some((question) => question.key === entry.key)) {
+      const { gotItAt: _gotItAt, ...fresh } = entry;
+      return { ...fresh, seenAt: null };
+    }
     return entry;
   };
   const questions: CatchUpQuestion[] = [];
@@ -870,7 +911,8 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
       if (used.has(question.key)) continue;
       used.add(question.key);
       // The same ask in more words than the one kept, which has no steps under it: the newer wording.
-      const fuller = repeat.asks.length === 1 && !question.body && cleanText(text).length > question.text.length;
+      // Not when a part of the line is an ask of its own: that part would show twice.
+      const fuller = repeat.asks.length === 1 && repeat.rest.length === 0 && !question.body && cleanText(text).length > question.text.length;
       questions.push({ ...question, ...(fuller ? { text: cleanText(text) } : {}), asked: question.asked + 1, lastAt: at });
     }
     if (repeat.rest.length) {
@@ -995,8 +1037,8 @@ export function applyCatchUpNoteGotIt(pane: CatchUpPane, keys: readonly string[]
   let partly = false;
   const finished = pane.finished.flatMap((item) => {
     if (wanted.has(item.key)) return [];
-    const taken = results.get(item.key)?.filter((index) => !item.done?.includes(index));
-    if (!taken?.length) return [item];
+    const taken = [...new Set(results.get(item.key))].filter((index) => !item.done?.includes(index));
+    if (!taken.length) return [item];
     partly = true;
     return [{ ...item, done: [...(item.done ?? []), ...taken].sort((a, b) => a - b) }];
   });

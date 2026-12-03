@@ -138,8 +138,10 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   // A pane saved before panes kept when their session began: its earlier
   // reports may be a cleared session's, so the read tool starts at the newest.
   if (clean.sessionSince === undefined) clean.sessionSince = newestNoteAt(clean);
+  const kept = closedList(clean);
   return {
-    ...closedList(clean),
+    ...kept,
+    ...(kept.closed ? { closed: kept.closed.map((question) => time(question, "gotItAt", "explainAt")) } : {}),
     questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
     finished: clean.finished.map((item) => doneList(time(item, "explainAt"))),
   };
