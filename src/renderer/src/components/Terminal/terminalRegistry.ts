@@ -66,6 +66,9 @@ export interface ShareableStudioTerminal {
   groupId?: string;
   // For main's ownership checks after a relaunch: who opened the pane.
   agentOwner?: TerminalAgentOwner;
+  // The pane carries a worker chip (the user runs an agent in it). Agents
+  // calling terminal.list see it; a paired phone's list leaves it out.
+  agentPane?: true;
 }
 
 type ListShareableStudioTerminalsFn = () => ShareableStudioTerminal[];

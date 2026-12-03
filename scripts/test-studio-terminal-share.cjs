@@ -364,6 +364,49 @@ async function main() {
   );
 
   await test(
+    "a pane the user runs an agent in is never on the phone, from either inventory source",
+    async () => {
+      const pty = fakePtyManager();
+      globalThis.__studioSharePty = pty;
+      // The same items main's cached copy holds: terminal.list sees the agent
+      // pane, the phone must not.
+      globalThis.__studioShareBridge = {
+        requestTerminalOp: async () => [
+          inventoryItem("pane-shell"),
+          inventoryItem("pane-agy", { profile: "antigravity", agentPane: true }),
+          inventoryItem("pane-claude", { profile: "claude", agentPane: true }),
+        ],
+      };
+      pty.open("pane-shell", ["$ "]);
+      pty.open("pane-agy", ["agent conversation"]);
+      pty.open("pane-claude", ["agent conversation"]);
+      const store = new StudioTerminalShareStore();
+      const listed = await store.list("phone-a");
+      assert.deepEqual(listed.map((item) => item.desktopPaneId), ["pane-shell"]);
+
+      for (const paneId of ["pane-agy", "pane-claude"]) {
+        assert.throws(
+          () => store.attach("phone-a", `studio-${paneId}`, 0, "phone-a-sub", subscriber().callbacks),
+          (error) => error.code === "UNKNOWN_TERMINAL",
+          `${paneId} cannot be read from the phone`,
+        );
+        assert.throws(
+          () => store.write("phone-a", `studio-${paneId}`, "phone-a-sub", "sta-guess", 1, "hi\r"),
+          (error) => error.code === "UNKNOWN_TERMINAL",
+          `${paneId} cannot be typed into from the phone`,
+        );
+        assert.deepEqual(pty.session(paneId).writes, []);
+      }
+      assert.equal(studioPaneWatchedFromPhone("pane-agy"), false);
+
+      const attached = store.attach("phone-a", "studio-pane-shell", 0, "phone-a-sub", subscriber().callbacks);
+      store.write("phone-a", "studio-pane-shell", "phone-a-sub", attached.attachmentId, 1, "ls\r");
+      assert.deepEqual(pty.session("pane-shell").writes, ["ls\r"]);
+      store.shutdown();
+    },
+  );
+
+  await test(
     "preserves pi and antigravity profiles and normalizes malformed profiles to shell",
     async () => {
       const pty = fakePtyManager();

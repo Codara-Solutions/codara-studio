@@ -315,8 +315,12 @@ function acceptInventory(payload: unknown): boolean {
   if (!Array.isArray(payload) || payload.length > MAX_INVENTORY_ENTRIES || !payload.every(isInventoryEntry)) return false;
   inventory = payload;
   if (unansweredMutations.size === 0) awaitingInventoryAfterMutation = false;
+  // An agent pane is not on the phone (isPhoneShareablePane), so a pane
+  // gaining or losing its agent changes what the phone shows.
   const fingerprint = JSON.stringify(
-    payload.map((entry) => [entry.paneId, entry.tabId, entry.workspaceId, entry.title ?? null, entry.profile ?? null]),
+    payload
+      .filter((entry) => entry.agentPane === undefined || entry.agentPane === false)
+      .map((entry) => [entry.paneId, entry.tabId, entry.workspaceId, entry.title ?? null, entry.profile ?? null]),
   );
   const changed = fingerprint !== phoneFingerprint;
   phoneFingerprint = fingerprint;

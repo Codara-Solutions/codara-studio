@@ -6002,6 +6002,7 @@ export default function App() {
               ...(leaf.cwd ? { cwd: leaf.cwd } : {}),
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
+              ...(leaf.worker ? { agentPane: true as const } : {}),
               // Preserve all five agent runtimes (including pi and antigravity)
               // so paired phones render the matching engine identity.
               profile: leaf.agentSession?.runtime ?? "shell",

@@ -21,6 +21,17 @@ interface StudioTerminalInventoryItem {
   title?: string;
   cwd?: string;
   profile: RemoteTerminalCreateRequest["profile"];
+  agentPane?: boolean;
+}
+
+/**
+ * Whether a paired phone may list, read and type into this inventory pane.
+ * The inventory also feeds agents' terminal.list, which includes panes the
+ * user runs an agent in; the phone never got those and must not now. Main's
+ * cached copy can answer the phone's list, so the filter lives here.
+ */
+export function isPhoneShareablePane(item: { agentPane?: unknown }): boolean {
+  return item.agentPane === undefined || item.agentPane === false;
 }
 
 interface ReplayEntry {
@@ -266,7 +277,7 @@ export class StudioTerminalShareStore implements RemoteTerminalLeaseStore {
       pty.resourceSnapshot().sessions.map((session) => [session.id, session]),
     );
     for (const item of inventory) {
-      if (!item || typeof item.paneId !== "string" || !pty.exists(item.paneId)) {
+      if (!item || typeof item.paneId !== "string" || !isPhoneShareablePane(item) || !pty.exists(item.paneId)) {
         continue;
       }
       const terminalId = this.terminalIdForPane(item.paneId);

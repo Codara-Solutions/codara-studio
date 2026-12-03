@@ -301,7 +301,8 @@ assert.equal(state.applyTerminalAgentState(deadManual, "idle", { runtime: "antig
 // terminal.list and a paired phone list the workspace's terminals from one
 // renderer inventory. A pane the user runs Claude Code or agy in carries a
 // manual worker chip; dropping it with Cora's workers left terminal.list empty
-// in a workspace of agent tabs.
+// in a workspace of agent tabs. It is listed flagged agentPane, which keeps it
+// off the phone exactly as before (test-studio-terminal-share.cjs).
 assert.equal(state.isListedStudioTerminal({}), true, "a plain shell is listed");
 assert.equal(
   state.isListedStudioTerminal({ worker: state.createManualAgentLaunchWorker("antigravity", "pane-agy") }),
@@ -314,6 +315,11 @@ const app = fs.readFileSync(path.join(root, "src/renderer/src/App.tsx"), "utf8")
 const listing = app.slice(app.indexOf("listShareableTerminals"));
 assert.match(listing.slice(0, 2500), /if \(!isListedStudioTerminal\(leaf\)\) return;/, "the inventory uses the rule above");
 assert.doesNotMatch(listing.slice(0, 2500), /leaf\.origin \|\| leaf\.worker\)/, "not every worker chip");
+assert.match(
+  listing.slice(0, 2500),
+  /\.\.\.\(leaf\.worker \? \{ agentPane: true as const \} : \{\}\)/,
+  "every pane with a worker chip is flagged for the phone's filter",
+);
 
 console.log(
   "PASS terminal agent launch identity, detector-confirmed injectability, and monotonic readiness state",
