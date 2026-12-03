@@ -346,7 +346,8 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
 // registry, so the registry's shape stays the keyboard dispatcher's own.
 const SHORTCUT_KEYWORDS: Partial<Record<CommandId, string>> = {
   "jump.open": "palette switcher go to navigate find search",
-  "workspace.selectByIndex": "number digit switch",
+  "agents.openPinned": "pin pinned number digit agent session open jump alt",
+  "workspace.selectByIndex": "number digit switch shift",
   "workspace.back": "previous history navigate",
   "workspace.forward": "next history navigate",
   "quickCommands.open": "palette snippet saved script prompt run",

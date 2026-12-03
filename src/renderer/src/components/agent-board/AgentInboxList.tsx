@@ -14,10 +14,11 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { KeyboardEvent } from "react";
 import {
   AGENT_INBOX_SECTIONS,
+  pinAgentAs,
   renameAgent,
-  setAgentPinned,
   setAgentUnread,
   settleAgent,
+  unpinAgent,
   unsettleAgent,
   type AgentInboxRow as Row,
   type AgentInboxSectionId,
@@ -41,6 +42,8 @@ import {
   useAgentInboxPrefs,
 } from "./agentInboxStore";
 import { ChevronRightIcon } from "./agentInboxIcons";
+import { pinHolders, visiblePinKeys } from "./agentPins";
+import { useAgentBoardSources } from "./agentBoardSources";
 import type { AgentBoardState } from "./useAgentBoard";
 import { RAIL_VIEW_PANEL_ID } from "./railView";
 import "./agent-inbox.css";
@@ -111,6 +114,13 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
     for (const section of sections) for (const row of section.rows) map.set(row.key, { row, shelf: section.shelf });
     return map;
   }, [sections]);
+  // Who holds each number, sessions and workspaces, for the Pin as grid; a
+  // number held by nobody on screen is free to take.
+  const { workspaces } = useAgentBoardSources();
+  const boardRows = useMemo(() => [...byKey.values()].map((entry) => entry.row), [byKey]);
+  const holders = useMemo(() => pinHolders(prefs, boardRows, workspaces), [prefs, boardRows, workspaces]);
+  const pinKeysRef = useRef<ReadonlySet<string>>(new Set());
+  pinKeysRef.current = useMemo(() => visiblePinKeys(boardRows, workspaces), [boardRows, workspaces]);
   // Merges finish after an await: they read the row as it is by then.
   const byKeyRef = useRef(byKey);
   byKeyRef.current = byKey;
@@ -201,7 +211,17 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
       merge: startMerge,
       settle: onSettle,
       restore: onRestore,
-      pin: (row, pinned) => updateAgentInbox((current) => setAgentPinned(current, row.key, pinned, Date.now())),
+      pinAs: (row, number) =>
+        updateAgentInbox((current) =>
+          pinAgentAs(current, row.key, number, {
+            conversations: row.pinKey !== row.key ? { [row.key]: row.pinKey } : undefined,
+            onBoard: (key) => pinKeysRef.current.has(key),
+          }),
+        ),
+      unpin: (row) =>
+        updateAgentInbox((current) =>
+          unpinAgent(current, row.key, row.pinKey !== row.key ? { [row.key]: row.pinKey } : undefined),
+        ),
       rename: (row) => setRenaming(row.key),
       unread: (row, unread) => updateAgentInbox((current) => setAgentUnread(current, row.key, unread, Date.now())),
       copyLink: (row) => {
@@ -374,6 +394,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
         onView={(next) => setMenu((current) => (current ? { ...current, view: next } : current))}
         settled={menuEntry?.shelf === "settled"}
         unread={Boolean(menu && prefs.unread[menu.key] !== undefined)}
+        holders={holders}
         onClose={() => setMenu(null)}
         actions={actions}
       />

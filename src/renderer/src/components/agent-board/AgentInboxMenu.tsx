@@ -1,30 +1,36 @@
 import type { ReactNode, RefObject } from "react";
 import type { AgentInboxRow } from "@shared/agent-inbox";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
+import PinAsGrid, { type PinHolder } from "./PinAsGrid";
 import {
   CheckIcon,
+  ChevronRightIcon,
   CopyIcon,
   MergeIcon,
   OpenIcon,
   PinIcon,
   RenameIcon,
   TrashIcon,
+  UnpinIcon,
   UnreadIcon,
 } from "./agentInboxIcons";
 
 // The Agents tab's right-click menu: T3 Code's thread menu, trimmed to Open,
-// Merge PR (ours, only while the pull request is ready), Settle, Pin, Rename,
-// Mark unread, Copy link and Delete. Delete's confirmation replaces the list
-// in place, so the menu never opens a second floating panel.
+// Merge PR (ours, only while the pull request is ready), Settle, Pin as,
+// Unpin, Rename, Mark unread, Copy link and Delete. Pin as's grid of numbers
+// and Delete's confirmation replace the list in place, so the menu never
+// opens a second floating panel (which a rail at the window's edge has no
+// room for).
 
-export type AgentInboxMenuView = "main" | "delete";
+export type AgentInboxMenuView = "main" | "pin" | "delete";
 
 export interface AgentInboxMenuActions {
   open: (row: AgentInboxRow) => void;
   merge: (row: AgentInboxRow) => void;
   settle: (row: AgentInboxRow) => void;
   restore: (row: AgentInboxRow) => void;
-  pin: (row: AgentInboxRow, pinned: boolean) => void;
+  pinAs: (row: AgentInboxRow, number: number) => void;
+  unpin: (row: AgentInboxRow) => void;
   rename: (row: AgentInboxRow) => void;
   unread: (row: AgentInboxRow, unread: boolean) => void;
   copyLink: (row: AgentInboxRow) => void;
@@ -39,6 +45,8 @@ interface Props {
   onView: (view: AgentInboxMenuView) => void;
   settled: boolean;
   unread: boolean;
+  /** Who holds each number: sessions on the board and workspaces. */
+  holders: ReadonlyMap<number, PinHolder>;
   onClose: () => void;
   actions: AgentInboxMenuActions;
 }
@@ -81,6 +89,7 @@ export default function AgentInboxMenu({
   onView,
   settled,
   unread,
+  holders,
   onClose,
   actions,
 }: Props) {
@@ -89,7 +98,20 @@ export default function AgentInboxMenu({
     action();
   };
   let body: ReactNode = null;
-  if (row && view === "delete") {
+  if (row && view === "pin") {
+    body = (
+      <PinAsGrid
+        name={row.title}
+        own={row.pin}
+        holders={holders}
+        onBack={() => onView("main")}
+        onPick={(number) => {
+          onClose();
+          actions.pinAs(row, number);
+        }}
+      />
+    );
+  } else if (row && view === "delete") {
     const terminal = row.card.source === "terminal";
     body = (
       <div className="agent-inbox-menu__confirm">
@@ -116,7 +138,18 @@ export default function AgentInboxMenu({
         ) : (
           <Item icon={<CheckIcon />} label="Settle" hint="E" onSelect={run(() => actions.settle(row))} />
         )}
-        <Item icon={<PinIcon />} label={row.pinned ? "Unpin" : "Pin"} onSelect={run(() => actions.pin(row, !row.pinned))} />
+        <Item
+          icon={<PinIcon />}
+          label="Pin as"
+          hint={
+            <>
+              {row.pin !== null ? <span className="agent-inbox-menu__pin-now">{row.pin}</span> : null}
+              <ChevronRightIcon size={11} />
+            </>
+          }
+          onSelect={() => onView("pin")}
+        />
+        {row.pin !== null ? <Item icon={<UnpinIcon />} label="Unpin" onSelect={run(() => actions.unpin(row))} /> : null}
         <Separator />
         <Item icon={<RenameIcon />} label="Rename" onSelect={run(() => actions.rename(row))} />
         <Item

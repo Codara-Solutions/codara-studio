@@ -49,6 +49,7 @@ import { requestAutomationFocus, requestWorkflowRunFocus } from "./components/au
 import { requestDraftPrefill } from "./components/chat/composer/pending-prefill";
 import WorkspaceRail from "./components/WorkspaceRail";
 import { publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
+import { openPinnedAgent } from "./components/agent-board/agentPins";
 import { BackgroundAgentNotice } from "./components/workspace-status/BackgroundAgentNotice";
 import {
   onSessionSearchRequest,
@@ -6296,6 +6297,10 @@ export default function App() {
         setJumpPaletteOpen((open) => !open);
       },
       "workspace.selectByIndex": handleSelectWorkspaceByIndex,
+      "agents.openPinned": (event) => {
+        const digit = digitFromEvent(event);
+        if (digit !== null) openPinnedAgent(digit);
+      },
       "workspace.back": () => {
         workspaceJump.back();
       },
@@ -6646,15 +6651,20 @@ export default function App() {
       // A terminal tab opened behind Settings or another modal dialog appears
       // out of sight, so the chord stays with the dialog.
       if (id === "tab.newTerminal" && visibleModalDialog()) return true;
-      if (id === "workspace.selectByIndex" || id === "workspace.back" || id === "workspace.forward") {
+      if (
+        id === "workspace.selectByIndex" ||
+        id === "agents.openPinned" ||
+        id === "workspace.back" ||
+        id === "workspace.forward"
+      ) {
         // Switching workspaces behind a dialog (the jump palette, Settings,
         // Fix with agent) happens out of sight and leaves the dialog
         // describing the old workspace.
         if (visibleModalDialog()) return true;
-        // Windows and Linux bind these to Alt+1..9 and Alt+[ ]. Full-screen
-        // terminal programs (irssi, weechat, nano, mc) use those keys, so
-        // they keep them while one has the keyboard. A shell prompt or an
-        // agent CLI still gives them to Codara.
+        // Windows and Linux bind these to Alt+1..9, Alt+Shift+1..9 and
+        // Alt+[ ]. Full-screen terminal programs (irssi, weechat, nano, mc)
+        // use those keys, so they keep them while one has the keyboard. A
+        // shell prompt or an agent CLI still gives them to Codara.
         if (!IS_MAC && event.target instanceof Element) {
           const session = event.target.closest(".codara-terminal-session");
           const paneId = session?.getAttribute("data-pane-id");

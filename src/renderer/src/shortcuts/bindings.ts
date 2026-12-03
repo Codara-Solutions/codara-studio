@@ -77,6 +77,13 @@ export function commandHint(overrides: KeybindingOverrides, id: CommandId): stri
   return chord ? chordToHint(chord) : "";
 }
 
+/** One digit of a range command as bound now ("Alt+3", "⌃3" on macOS); "" when unbound. */
+export function digitRangeHint(table: BindingTable, id: CommandId, digit: number): string {
+  const binding = table.find((b) => b.command.id === id);
+  const chord = binding?.command.digitRange ? binding.chords[0] : undefined;
+  return chord ? chordToHint({ ...chord, key: String(digit) }) : "";
+}
+
 /** The key caps for a command as bound now ("Ctrl", "Shift", "H"); empty when unbound. */
 export function commandKeys(table: BindingTable, id: CommandId, mac: boolean = IS_MAC): string[] {
   const binding = table.find((b) => b.command.id === id);

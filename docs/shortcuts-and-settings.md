@@ -42,7 +42,8 @@ never trigger Codara's shortcuts.
 | Switch Cora run | Mod+K | `runSwitcher.open` |
 | Jump to a workspace, tab or agent | Cmd+J on macOS, Ctrl+Shift+J on Windows and Linux | `jump.open` |
 | Resume a session | Mod+Shift+H | `sessions.openPicker` |
-| Switch to workspace 1 to 9 | Ctrl+1 ... Ctrl+9 on macOS, Alt+1 ... Alt+9 on Windows and Linux | `workspace.selectByIndex` |
+| Open pinned session or workspace 1 to 9 | Ctrl+1 ... Ctrl+9 on macOS, Alt+1 ... Alt+9 on Windows and Linux | `agents.openPinned` |
+| Switch to workspace 1 to 9 (by position in the rail) | Ctrl+Shift+1 ... Ctrl+Shift+9 on macOS, Alt+Shift+1 ... Alt+Shift+9 on Windows and Linux | `workspace.selectByIndex` |
 | Back to the previous workspace | Cmd+Option+Left on macOS, Alt+[ on Windows and Linux | `workspace.back` |
 | Forward to the next workspace | Cmd+Option+Right on macOS, Alt+] on Windows and Linux | `workspace.forward` |
 | Open Automations | Mod+Shift+A | `automations.open` |
@@ -80,6 +81,28 @@ tab closed in the meantime is not selected; a toast says so.
 Tabs of a workspace you have not opened since Codara started are not listed
 yet; its workspace row is.
 
+#### Pinned numbers
+
+You give a session or a workspace a number from 1 to 9: right-click it, Pin
+as, and pick the number in the 3 by 3 grid (arrow keys and Enter, or type the
+digit). Nine numbers in all, shared by sessions and workspaces. A number
+someone else holds swaps: they take your old number, or lose theirs if you
+had none. Unpin frees it. A pinned session's number shows as a small key cap
+where its workspace tile was; its tooltip names the keys that open it.
+
+`agents.openPinned` opens what holds the number, from anywhere in the app: a
+session's workspace, tab and pane, as clicking its row does (a sleeping
+session shows its sleeping card and stays asleep until you resume it), or a
+workspace, as clicking its row does. A number nobody holds does nothing but
+say how to give one.
+
+A session's number belongs to its conversation when Codara knows it (Claude
+Code, Codex, Grok, Pi and Antigravity sessions Codara started or detected),
+so resuming the conversation in another pane, or waking it, keeps the
+number. A pane whose conversation Codara does not know keeps the number on
+the pane. Pins made before numbers existed became 1, 2, 3 and so on in the
+order they were pinned; any past the ninth were unpinned.
+
 #### Workspace 1 to 9, back and forward
 
 `workspace.selectByIndex` counts the workspaces as the rail shows them, top
@@ -96,8 +119,13 @@ history. A workspace deleted since is skipped.
 
 Why these defaults: Ctrl+J is a new line in a terminal (Claude Code and Pi
 use it), so Windows and Linux open the palette with Ctrl+Shift+J. Ctrl+Alt is
-AltGr on Windows, which types characters like @ and #, so the workspace range
-there is Alt+digit. Ctrl+Alt+Left and Right switch desktops on GNOME,
+AltGr on Windows, which types characters like @ and #, so the digit ranges
+there use Alt. Alt+digit opens pinned numbers (Ctrl+digit on macOS, since
+Cmd+digit switches tabs and Cmd+Shift+3, 4 and 5 take screenshots), and the
+workspace range by position moved to the same keys with Shift in December
+2026. If you had recorded your own keys for the workspace range, they stay
+yours, even the old Alt+digit; the pinned range then shows as taken in
+Keybindings until you give it other keys. Ctrl+Alt+Left and Right switch desktops on GNOME,
 Cinnamon and Xfce and Alt+Left and Right move by word, hence Alt+[ and Alt+].
 On a layout without [ and ] keys, rebind back and forward in Keybindings.
 
@@ -120,7 +148,7 @@ On a layout without [ and ] keys, rebind back and forward in Keybindings.
 
 | Action | Default | Command id |
 |---|---|---|
-| Switch to tab 1 to 9 | Mod+1 ... Mod+9 (fixed; on macOS Cmd only, since Ctrl+1 ... Ctrl+9 switch workspaces) | `view.selectByIndex` |
+| Switch to tab 1 to 9 | Mod+1 ... Mod+9 (fixed; on macOS Cmd only, since Ctrl+1 ... Ctrl+9 open pinned numbers) | `view.selectByIndex` |
 | New chat | Mod+Alt+N | `chat.new` |
 | New terminal tab | Mod+T (works from a focused terminal too; does nothing while a modal dialog such as Settings is open) | `tab.newTerminal` |
 | Quick Open file | Mod+P | `tab.newEditor` |
