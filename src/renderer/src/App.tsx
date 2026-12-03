@@ -1733,7 +1733,7 @@ export default function App() {
         if (cancelled) return;
         const coloredGroups = ensureWorkspaceGroupColors(state.workspaceGroups ?? []);
         // An order saved with a workspace between a project and its
-        // worktrees is put right here, and saved so, once.
+        // worktrees is put right here; it reaches disk with the next save.
         const repaired = repairRailFamilies(state.workspaces, state.workspaceRailOrder ?? []);
         setWorkspaces(applyWorkspaceGroupShades([...repaired.workspaces], coloredGroups));
         setWorkspaceGroups(coloredGroups);
