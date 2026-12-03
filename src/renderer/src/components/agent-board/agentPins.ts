@@ -197,7 +197,8 @@ export function publishBoardPinPlaces(places: readonly AgentPinPlace[] | null): 
 export function openPinnedAgent(number: number): boolean {
   const sources = getAgentBoardSources();
   const prefs = getAgentInboxPrefs();
-  if (agentPinHolder(prefs, number) === null) {
+  const holder = agentPinHolder(prefs, number);
+  if (holder === null) {
     emitLocalToast(`Nothing pinned as ${number}`, "Right-click a session in Agents, then Pin as.");
     return false;
   }
@@ -205,7 +206,8 @@ export function openPinnedAgent(number: number): boolean {
   const target =
     agentPinTarget(prefs, number, places) ?? agentPinTarget(prefs, number, layoutPinPlaces(savedPinLayouts(sources)));
   if (!target || !sources.navigate) {
-    emitLocalToast(`Pin ${number} is not open here`, "Its session has closed.");
+    const gone = holder.startsWith(workspacePinKey("")) ? "Its workspace is gone." : "Its session has closed.";
+    emitLocalToast(`Pin ${number} is not open here`, gone);
     return false;
   }
   sources.navigate(target);

@@ -663,6 +663,11 @@ async function testPinsInSavedLayouts(I) {
   toasts.length = 0;
   check("Alt+N on a holder that has closed opens nothing", !P.openPinnedAgent(4) && went.length === 1);
   check("and says it is not open, not that nothing is pinned", toasts[0]?.title === "Pin 4 is not open here", toasts);
+  check("and that its session has closed", toasts[0]?.body === "Its session has closed.", toasts);
+  P.updateAgentInbox((current) => I.pinAgentAs(current, I.workspacePinKey("ws-deleted"), 8));
+  toasts.length = 0;
+  check("Alt+N on a workspace that is gone opens nothing", !P.openPinnedAgent(8) && went.length === 1);
+  check("and says its workspace is gone, not a session", toasts[0]?.body === "Its workspace is gone.", toasts);
   P.publishAgentBoardSources(null);
 }
 
