@@ -154,6 +154,12 @@
    rest a copy laid over the box shows it, in the grey Chromium uses for
    placeholders, ending in an ellipsis before the button (border 1px plus
    padding 9px on the left, 30px on the right). */
+/* The same grey when the field shows its own placeholder (focused, empty),
+   so the hint does not change colour on focus in either colour scheme. */
+.scm-commit-message::placeholder {
+  color: #757575;
+}
+
 .scm-commit-message.is-resting::placeholder {
   color: transparent;
 }

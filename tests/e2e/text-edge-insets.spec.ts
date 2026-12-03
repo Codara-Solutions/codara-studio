@@ -36,7 +36,9 @@ const AREAS: Area[] = [
 
 // Findings the guard lets pass, each with its reason. Keep it short: a new
 // entry needs a reason a designer would accept, not "it was like that".
-const ALLOWED: Array<{ area: string; text?: RegExp; reason: string }> = [
+// A rule with `surface` matches only text drawn on that surface, and never
+// lets text that is cut through.
+const ALLOWED: Array<{ area: string; text?: RegExp; surface?: RegExp; reason: string }> = [
   // Measured, not fixed here: other pull requests are reworking these two
   // (src/renderer/src/components/agent-board/, WorkspaceRail.tsx and rail/).
   // Take them off this list once those land.
@@ -45,9 +47,15 @@ const ALLOWED: Array<{ area: string; text?: RegExp; reason: string }> = [
   // The pull request journey's step numbers: one digit centred in a 14px
   // circle, 3px each side. A mark, like an icon, not a label; a wider circle
   // would move the line that joins the steps.
-  { area: "Source Control", text: /^\d$/, reason: "a digit in a step circle" },
+  { area: "Source Control", surface: /^span\.pr-step-mark$/, text: /^\d$/, reason: "a digit in a step circle" },
 ];
-const allowed = (row: Offender) => ALLOWED.some((rule) => rule.area === row.area && (!rule.text || rule.text.test(row.text)));
+const allowed = (row: Offender) =>
+  ALLOWED.some(
+    (rule) =>
+      rule.area === row.area &&
+      (!rule.text || rule.text.test(row.text)) &&
+      (!rule.surface || (rule.surface.test(row.surface) && row.side !== "cut")),
+  );
 
 const SHOTS = process.env.TEXT_EDGE_SHOTS;
 const DARK = "codara-classic" as const;
@@ -289,6 +297,28 @@ async function setTheme(page: Page, theme: typeof DARK | typeof LIGHT): Promise<
   await page.evaluate((value) => window.spark.preferences.set("theme", value), theme);
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
 }
+
+// The allow-list stays narrow: the step circle's digit passes, the same digit
+// on any other surface of the panel (a count chip, a tab) does not, nor does
+// a cut digit.
+test("the allow-list lets only the step circle's digit through", () => {
+  const row = (surface: string, side: Offender["side"]): Offender => ({
+    area: "Source Control",
+    surface,
+    selector: surface,
+    text: "3",
+    side,
+    gap: side === "cut" ? 0 : 3,
+    min: 4,
+  });
+  expect(allowed(row("span.pr-step-mark", "left"))).toBe(true);
+  expect(allowed(row("span.pr-step-mark", "right"))).toBe(true);
+  expect(allowed(row("span.pr-step-mark", "cut"))).toBe(false);
+  expect(allowed(row("button.scm-view-tab", "right"))).toBe(false);
+  expect(allowed(row("span", "left"))).toBe(false);
+  expect(allowed({ ...row("span.pr-step-mark", "left"), text: "12" })).toBe(false);
+  expect(allowed({ ...row("span.pr-step-mark", "left"), area: "Explorer" })).toBe(false);
+});
 
 test("text keeps its room from the edge of its surface", async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");

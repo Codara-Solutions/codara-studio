@@ -800,7 +800,10 @@ function RefBadge({ refName }: { refName: string }): React.ReactElement {
         // The subject gives way first; once it is gone the badge ends in an
         // ellipsis instead of running past the panel's edge. The shrink is
         // so small that, while the subject can still give, the badge's share
-        // is under a layout unit and no ellipsis shows.
+        // is under a layout unit and no ellipsis shows. This needs the
+        // `flex: 1` spacer beside it: with the spacer gone the row's shrink
+        // factors sum under 1, only 1e-6 of the overflow is taken back and
+        // the badge runs past the edge again.
         flex: "0 1e-6 auto",
         minWidth: 0,
         maxWidth: 110,
