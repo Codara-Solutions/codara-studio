@@ -127,6 +127,14 @@ async function main() {
         JSON.stringify({ parentPid: 7, startTicks: 12345, name: "x" }),
     );
     check("a mangled stat line is refused", mod.parseProcStat("42 no parens") === null);
+    check(
+      "a lone exited process reads as a zombie",
+      mod.parseProcStat("42 (x) Z 7 41 42 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 12345 0 0")?.zombie === true,
+    );
+    check(
+      "a main thread that exited while other threads run is not a zombie",
+      mod.parseProcStat("42 (x) Z 7 41 42 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 3 0 12345 0 0")?.zombie === undefined,
+    );
     {
       // A child that exited under a parent that never waits: `sh` forks one
       // and becomes a `sleep` that never reaps it. The census lets a prompt
