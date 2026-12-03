@@ -40,6 +40,9 @@ type ListedProcess = Omit<OwnedProcessIdentity, "depth"> & {
   // them as unknown.
   sessionId?: number;
   processGroupId?: number;
+  // Exited and not yet reaped by its parent (state Z in /proc). Only the
+  // /proc listing says so; absent means running or unknown.
+  zombie?: true;
 };
 
 /**
@@ -226,10 +229,10 @@ export function lstartStamp(epochSeconds: number): string {
   return `${DAYS[at.getDay()]} ${MONTHS[at.getMonth()]} ${String(at.getDate()).padStart(2, " ")} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())} ${at.getFullYear()}`;
 }
 
-/** Parent pid, process group and session ids, start time in clock ticks and name from /proc/<pid>/stat. */
+/** Parent pid, process group and session ids, start time in clock ticks, name and zombie mark from /proc/<pid>/stat. */
 export function parseProcStat(
   text: string,
-): { parentPid: number; processGroupId?: number; sessionId?: number; startTicks: number; name: string } | null {
+): { parentPid: number; processGroupId?: number; sessionId?: number; startTicks: number; name: string; zombie?: true } | null {
   // The name sits in parentheses and may itself hold spaces and parentheses.
   const open = text.indexOf("(");
   const close = text.lastIndexOf(")");
@@ -239,6 +242,10 @@ export function parseProcStat(
   const processGroupId = Number(fields[2]);
   const sessionId = Number(fields[3]);
   const startTicks = Number(fields[19]);
+  // A zombie runs nothing only when it is alone in its thread group: a main
+  // thread that called pthread_exit also reads Z while its other threads
+  // keep working, and they are counted with it until the group is reaped.
+  const zombie = fields[0] === "Z" && fields[17] === "1";
   if (!Number.isSafeInteger(parentPid) || parentPid < 0 || !Number.isFinite(startTicks)) return null;
   return {
     parentPid,
@@ -247,6 +254,7 @@ export function parseProcStat(
     ...(Number.isSafeInteger(sessionId) && sessionId > 0 ? { sessionId } : {}),
     startTicks,
     name: text.slice(open + 1, close),
+    ...(zombie ? { zombie: true as const } : {}),
   };
 }
 
@@ -278,6 +286,7 @@ async function readLinuxProcess(pid: number, boot: number | null): Promise<Liste
     command,
     ...(parsed.sessionId !== undefined ? { sessionId: parsed.sessionId } : {}),
     ...(parsed.processGroupId !== undefined ? { processGroupId: parsed.processGroupId } : {}),
+    ...(parsed.zombie ? { zombie: true as const } : {}),
   };
 }
 

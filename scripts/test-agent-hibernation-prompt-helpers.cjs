@@ -11,7 +11,9 @@
 // shape of Codara's bash integration). Its rc file does what powerlevel10k's
 // gitstatus does while zsh loads: one subshell forks copies of the shell that
 // disown themselves, one waiting on a pipe, one running a stand-in
-// `gitstatusd`, and exits, so they keep its process group.
+// `gitstatusd`, and exits, so they keep its process group. In one run it also
+// stages powerlevel10k's async worker: a copy reading a named pipe called
+// after the shell's pid, and a keepalive, from a subshell that exits.
 // Then it starts a stand-in agent (a Node script named `claude`, with one
 // MCP-like child) the way a user types `claude`. The census reads the real
 // process list and the real terminal holders. The Electron end to end cannot
@@ -67,7 +69,7 @@ async function main() {
     plugins: [sharedAlias],
     logLevel: "silent",
   });
-  const { classifyPaneProcessTree, listCensusProcesses, listPaneTerminalPids } = require(outfile);
+  const { classifyPaneProcessTree, listCensusProcesses, listPaneTerminalPids, readStandardInputFifos, withStandardInputs } = require(outfile);
 
   const bin = path.join(dir, "bin");
   fs.mkdirSync(bin);
@@ -98,6 +100,11 @@ async function main() {
       // copy of the shell, started in the same second as the workers, in a
       // group of its own as zsh's job control puts it.
       '[ -n "$RC_LOOP" ] && ( ( exec 8<>"$FIXTURE_DIR/hold"; read -r -t 120 -u 8 ) & )',
+      // powerlevel10k's async worker's shape (internal/worker.zsh): from a
+      // subshell in a group of its own, a copy that reads requests from a
+      // pipe named after this shell's pid, removed once open, and a
+      // keepalive copy; the subshell exits.
+      '[ -n "$P10K_WORKER" ] && ( f="$FIXTURE_DIR/p10k.worker.$UID.$$.1792000000.fifo"; mkfifo "$f"; ( exec 0<>"$f"; rm -f "$f"; read -r -t 120 ) & ( exec 7<>"$FIXTURE_DIR/hold"; read -r -t 120 -u 7 ) & )',
       "set +m",
       "claude",
       "",
@@ -163,13 +170,14 @@ async function main() {
         FIXTURE_DIR: dir,
         ...(extra === "stray" ? { STRAY_JOB: "1" } : {}),
         ...(extra === "loop" ? { RC_LOOP: "1" } : {}),
+        ...(extra === "worker" ? { P10K_WORKER: "1" } : {}),
       },
     });
     pty.onData(() => {});
     const pane = { pty, pid: pty.pid, ttyPath: pty._pty };
     panes.push(pane);
     // Until the agent, its child and every worker are up.
-    const want = extra ? 7 : 6;
+    const want = extra === "worker" ? 8 : extra ? 7 : 6;
     let processes = null;
     let holders = null;
     for (let tries = 0; tries < 100; tries += 1) {
@@ -183,7 +191,9 @@ async function main() {
       if (mcp && listed && daemon && holders.length >= want) break;
       await sleep(100);
     }
-    return { pane, processes, holders, verdict: classifyPaneProcessTree(processes ?? [], pane.pid, "claude", { terminalPids: holders }) };
+    // The standard-input pipes, read as agent-hibernation reads them.
+    const listed = withStandardInputs(processes ?? [], await readStandardInputFifos(holders ?? []));
+    return { pane, processes: listed, holders, verdict: classifyPaneProcessTree(listed, pane.pid, "claude", { terminalPids: holders }) };
   };
 
   try {
@@ -227,6 +237,19 @@ async function main() {
         loop.verdict.reason === "other-processes" &&
         /^terminal holder \d+ bash \+\d+s: not in the git status daemon's process group$/.test(loop.verdict.detail ?? ""),
       loop.verdict,
+    );
+
+    const worker = await runPane("worker");
+    console.log(`  with powerlevel10k's async worker: ${JSON.stringify({ ...worker.verdict, pids: undefined })}`);
+    const reader = (worker.processes ?? []).find((entry) => /\/p10k\.worker\.\d+\.\d+\.\d+\.fifo \(deleted\)$/.test(entry.stdinFifo ?? ""));
+    check("the worker's pipe is read from /proc, removed name and all", reader !== undefined && reader.stdinFifo.includes(`.${worker.pane.pid}.`), sessionShape(worker));
+    check(
+      "the async worker and its keepalive, proved by the pipe, let the idle agent sleep",
+      worker.verdict.ok === true &&
+        JSON.stringify(
+          (worker.verdict.note ?? "").replace(/^prompt helpers /, "").split(", ").map((item) => item.replace(/^\d+ /, "")).sort(),
+        ) === JSON.stringify(["bash", "bash", "bash", "bash", "gitstatusd-linux-x86_64"]),
+      worker.verdict,
     );
   } finally {
     // Everything the panes started is in their sessions: the workers left

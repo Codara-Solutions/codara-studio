@@ -62,6 +62,9 @@ async function main() {
     procKbField,
     parsePsRss,
     readTreeMemoryBytes,
+    readStandardInputFifos,
+    withStandardInputs,
+    PROMPT_HELPER_START_WINDOW_MS,
   } = require(outfile);
 
   let failures = 0;
@@ -272,6 +275,141 @@ async function main() {
     const asBash = (entry) => (entry.command === "/usr/bin/zsh -l" ? { ...entry, command: bashShell } : entry);
     verdict = classifyPaneProcessTree([...pTree, ...workers].map(asBash), 1000, "claude", { terminalPids: holders() });
     check("bash with Codara's rc file and the same workers may sleep", verdict.ok === true && /1010 bash/.test(verdict.note ?? ""), verdict);
+  }
+
+  // ── powerlevel10k's async worker holding the terminal ──
+  // internal/worker.zsh, _p9k_worker_start: a process substitution the theme
+  // put in a group of its own (4104) forks the worker (4102), which reads its
+  // requests from a named pipe called after the pane's shell (4101), and a
+  // keepalive (4103), then execs `true` and exits. Both are copies of the
+  // shell, disowned to init, in its session and on its terminal. gitstatus's
+  // copies (4106, 4107) and daemon (4108) share the group of their own
+  // subshell (4105), as above.
+  {
+    const SID = 4101;
+    const at = (offsetMs) => -5 * 60_000 + offsetMs;
+    const s = (entry, processGroupId = entry.pid, extra = {}) => ({ ...entry, sessionId: SID, processGroupId, ...extra });
+    const ZSH = "/usr/bin/zsh -l";
+    const FIFO = "/tmp/p10k.worker.1000.4101.1792000000.fifo (deleted)";
+    const pTree = [
+      s(proc(4101, 1, at(0), ZSH)),
+      s(proc(4110, 4101, 0, "node /usr/local/bin/claude")),
+      s(proc(4111, 4110, 1_000, "npm exec @modelcontextprotocol/server-github"), 4110),
+    ];
+    const gitstatus = [
+      s(proc(4106, 1, at(400), ZSH), 4105),
+      s(proc(4107, 1, at(900), ZSH), 4105),
+      s(proc(4108, 4107, at(900), "/home/u/.cache/gitstatus/gitstatusd-linux-x86_64 -G v1.5.4 -s -1 -u -1 -t 16"), 4105),
+    ];
+    const worker = s(proc(4102, 1, at(600), ZSH), 4104, { stdinFifo: FIFO });
+    const keepalive = s(proc(4103, 1, at(600), ZSH), 4104);
+    const theme = [...gitstatus, worker, keepalive];
+    const census = (list, options = {}) =>
+      classifyPaneProcessTree([...pTree, ...list, unrelated], 4101, "claude", {
+        terminalPids: options.terminalPids ?? [...pTree, ...list].map((entry) => entry.pid),
+      });
+    const refusedFor = (v, re) => !v.ok && v.reason === "other-processes" && re.test(v.detail ?? "");
+    const NOT_IN_GROUP = /not in the git status daemon's process group$/;
+
+    verdict = census(theme);
+    check(
+      "the theme's async worker and keepalive, beside gitstatus, let the pane sleep and are named among the helpers that end with it",
+      verdict.ok === true &&
+        verdict.agentPid === 4110 &&
+        verdict.note === "prompt helpers 4102 zsh, 4103 zsh, 4106 zsh, 4107 zsh, 4108 gitstatusd-linux-x86_64" &&
+        JSON.stringify(verdict.pids) === "[4101,4110,4111]",
+      verdict,
+    );
+    verdict = census([worker, keepalive]);
+    check("the async worker alone (gitstatus turned off) lets the pane sleep", verdict.ok === true && verdict.note === "prompt helpers 4102 zsh, 4103 zsh", verdict);
+    verdict = census([...gitstatus, { ...worker, stdinFifo: "/tmp/p10k.worker.1000.4101.1792000000.fifo" }, keepalive]);
+    check("the worker's pipe still under its name passes too", verdict.ok === true, verdict);
+    // The worker leaves its last request's process substitution unreaped.
+    const lastRequest = s(proc(4131, 4102, 4 * 60_000, "[zsh]"), 4104, { zombie: true });
+    verdict = census([...theme, lastRequest]);
+    check("a childless zombie under the worker passes, whenever it started", verdict.ok === true && /4131 \[zsh\]$/.test(verdict.note ?? ""), verdict);
+    verdict = census([...theme, { ...lastRequest, zombie: undefined }]);
+    check("the same process not known to be a zombie keeps the pane awake", refusedFor(verdict, /^terminal holder 4131 \[zsh\] \+\d+s: under a prompt helper$/), verdict);
+    verdict = census([...theme, lastRequest, s(proc(4132, 4131, 4 * 60_000, "sleep 600"), 4104)]);
+    check("a zombie with a child still under it keeps the pane awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+    verdict = census([...theme, s(proc(4133, 1, at(600), "[zsh]"), 4104, { zombie: true })]);
+    check("a zombie outside the copies is not let through", refusedFor(verdict, /^terminal holder 4133 \[zsh\] \+1s: not the pane's shell$/), verdict);
+
+    // Negative controls: each must keep the pane awake.
+    verdict = census([...theme, s(proc(4120, 1, at(400), ZSH))]);
+    check(
+      "a loop of the same shell in a group of its own, without the worker's pipe, keeps the pane awake",
+      refusedFor(verdict, /^terminal holder 4120 zsh \+0s: not in the git status daemon's process group$/),
+      verdict,
+    );
+    verdict = census([...gitstatus, s(proc(4120, 1, at(400), ZSH), 4120, { stdinFifo: FIFO })]);
+    check("a copy reading the worker's pipe that leads its own group (a job, not the theme's subshell) keeps the pane awake", refusedFor(verdict, NOT_IN_GROUP), verdict);
+    verdict = census([...gitstatus, { ...worker, stdinFifo: "/tmp/p10k.worker.1000.4201.1792000000.fifo (deleted)" }, keepalive]);
+    check("a worker whose pipe names another shell's pid keeps the pane awake", refusedFor(verdict, /^terminal holder 4102 zsh \+1s: not in the git status daemon's process group$/), verdict);
+    verdict = census([...gitstatus, { ...worker, stdinFifo: "/tmp/build-queue.fifo" }, keepalive]);
+    check("a copy reading some other named pipe keeps the pane awake", refusedFor(verdict, NOT_IN_GROUP), verdict);
+    verdict = census([...gitstatus, worker, { ...keepalive, stdinFifo: FIFO }]);
+    check("two copies reading the worker's pipe in one group keep the pane awake", refusedFor(verdict, NOT_IN_GROUP), verdict);
+    verdict = census([...theme, s(proc(4130, 4102, 10 * 60_000, "node /home/u/app/node_modules/.bin/vite build --watch"), 4104)]);
+    check("a worker with a real child under it (a build) keeps the pane awake", refusedFor(verdict, /^terminal holder 4130 node \+\d+s: under a prompt helper$/), verdict);
+    verdict = census([...theme, s(proc(4130, 4103, at(600), "df -P ."), 4104)]);
+    check("even a child started with the worker keeps the pane awake when it is not a copy of the shell", refusedFor(verdict, /^terminal holder 4130 df \+1s: under a prompt helper$/), verdict);
+    verdict = census([...gitstatus, { ...worker, startMs: T0 + at(PROMPT_HELPER_START_WINDOW_MS + 5_000) }, keepalive]);
+    check("a worker-shaped copy started outside the window keeps the pane awake", refusedFor(verdict, /^terminal holder 4102 zsh \+35s: started apart from the pane's shell$/), verdict);
+    verdict = classifyPaneProcessTree([...pTree, ...theme, unrelated, s(proc(4140, 1, 60_000, "node /home/u/watcher.js"), 4104)], 4101, "claude", {
+      terminalPids: [...pTree, ...theme].map((entry) => entry.pid),
+    });
+    check("anything else in the worker's group keeps the pane awake, even off the terminal", refusedFor(verdict, /^terminal holder 4140 node \+\d+s: in the prompt worker's process group$/), verdict);
+    verdict = census([...gitstatus, s(proc(4104, 1, at(600), ZSH), 4104), worker, keepalive], { terminalPids: [...pTree, ...gitstatus, worker, keepalive].map((entry) => entry.pid) });
+    check("a worker group whose leader is still alive keeps the pane awake", refusedFor(verdict, /^terminal holder 4102 zsh \+1s: not in the git status daemon's process group$/), verdict);
+    verdict = census([...gitstatus, { ...worker, processGroupId: 4101 }, { ...keepalive, processGroupId: 4101 }]);
+    check("a worker in the pane shell's own group keeps the pane awake", refusedFor(verdict, NOT_IN_GROUP), verdict);
+    verdict = census([...gitstatus, { ...worker, processGroupId: 4105 }, { ...keepalive, processGroupId: 4105 }]);
+    check("a pipe reader in gitstatus's group is judged as gitstatus's copy", verdict.ok === true, verdict);
+    verdict = census([...gitstatus, worker, keepalive].map((entry) => ({ ...entry, sessionId: null })));
+    check("a listing without sessions refuses", refusedFor(verdict, /session unknown$/), verdict);
+    verdict = census([...gitstatus, worker, keepalive].map((entry) => ({ ...entry, processGroupId: null })));
+    check("a listing without process groups refuses", refusedFor(verdict, NOT_IN_GROUP), verdict);
+    verdict = census([...gitstatus, { ...worker, stdinFifo: undefined }, keepalive]);
+    check("a listing without standard inputs (ps: macOS, or an unreadable /proc) refuses", refusedFor(verdict, /^terminal holder 4102 zsh \+1s: not in the git status daemon's process group$/), verdict);
+    verdict = census([{ ...worker, stdinFifo: null }, keepalive]);
+    check("without gitstatus and without the pipe, the copies keep the pane awake", refusedFor(verdict, /no git status daemon/), verdict);
+  }
+
+  // ── Reading the standard-input pipes (Linux /proc) ──
+  {
+    const links = {
+      "/proc/4102/fd/0": ["/tmp/p10k.worker.1000.4101.1792000000.fifo (deleted)", true],
+      "/proc/4103/fd/0": ["/dev/null", false],
+      "/proc/4106/fd/0": ["pipe:[90210]", true],
+    };
+    const readlink = async (p) => {
+      if (!links[p]) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      return links[p][0];
+    };
+    links["/proc/4107/fd/0"] = ["/mnt/share/input.txt", false];
+    links["/proc/4108/fd/0"] = ["/tmp/p10k.worker.1000.4101.1792000000.fifo", false];
+    const followed = [];
+    const isFifo = async (p) => {
+      followed.push(p);
+      if (!links[p]) throw Object.assign(new Error("gone"), { code: "ENOENT" });
+      return links[p][1];
+    };
+    const read = await readStandardInputFifos([4102, 4103, 4106, 4107, 4108, 4199, 4102], { platform: "linux", readlink, isFifo });
+    check(
+      "only named pipes are read as evidence, by path",
+      JSON.stringify([...read]) === JSON.stringify([[4102, "/tmp/p10k.worker.1000.4101.1792000000.fifo (deleted)"]]),
+      [...read],
+    );
+    check(
+      "only an input named like a worker pipe is followed (a file on a hung mount could block)",
+      JSON.stringify(followed.sort()) === JSON.stringify(["/proc/4102/fd/0", "/proc/4108/fd/0"]),
+      followed,
+    );
+    const elsewhere = await readStandardInputFifos([4102], { platform: "darwin", readlink, isFifo });
+    check("other platforms read no pipes", elsewhere.size === 0, [...elsewhere]);
+    const marked = withStandardInputs([proc(4102, 1, 0, "/usr/bin/zsh -l"), proc(4103, 1, 0, "/usr/bin/zsh -l")], read);
+    check("the pipes join the listing", marked[0].stdinFifo === read.get(4102) && marked[1].stdinFifo === undefined, marked);
   }
   for (const [command, bare] of [
     ["/usr/bin/zsh -l", true],

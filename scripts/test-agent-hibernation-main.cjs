@@ -619,6 +619,46 @@ async function main() {
         check("Sleep now logs why it refused, by program only", said.some((line) => line.includes("Sleep now refused: other-processes (terminal holder 120 sleep")) && !said.some((line) => line.includes("3600")), said);
       }
     }
+    // powerlevel10k's async worker (113, reading the pane shell's worker
+    // pipe) and its keepalive (114), left by a subshell (108) that exited.
+    const worker = [
+      { pid: 113, parentPid: 1, startMs: shellAt + 1_000, command: "/usr/bin/zsh -l", sessionId: 100, processGroupId: 108 },
+      { pid: 114, parentPid: 1, startMs: shellAt + 1_000, command: "/usr/bin/zsh -l", sessionId: 100, processGroupId: 108 },
+    ];
+    const asked = [];
+    const said = [];
+    r = await run((t) => {
+      promptPane(t, worker);
+      t.deps.terminalInputs = async (pids) => {
+        asked.push([...pids]);
+        return new Map([[113, "/tmp/p10k.worker.1000.100.1792000000.fifo (deleted)"]]);
+      };
+      t.deps.log = (line) => said.push(line);
+    }, request({ placement: "visible", manual: true }));
+    check(
+      "Sleep now: the theme's async worker, proved by the pipe it reads, lets the pane sleep",
+      r.result.ok === true && r.calls.stop.length === 1 && said.some((line) => line.endsWith(", prompt helpers 110 zsh, 111 zsh, 112 gitstatusd-linux-x86_64, 113 zsh, 114 zsh)")),
+      { result: r.result, said },
+    );
+    check("the pipes are read for the terminal's holders", JSON.stringify(asked) === JSON.stringify([[100, 101, 102, 110, 111, 112, 113, 114]]), asked);
+    r = await run((t) => {
+      promptPane(t, worker);
+      t.deps.terminalInputs = async () => new Map();
+    }, request({ placement: "visible", manual: true }));
+    check(
+      "Sleep now: without the worker's pipe the same copies keep the pane awake",
+      r.result.reason === "other-processes" && /^terminal holder 113 zsh \+1s: not in the git status daemon's process group$/.test(r.result.detail ?? "") && r.calls.stop.length === 0,
+      r.result,
+    );
+    r = await run((t) => {
+      promptPane(t, worker);
+      t.deps.terminalInputs = () => new Promise(() => {});
+    }, request({ placement: "visible", manual: true }));
+    check(
+      "Sleep now: a pipe read that never answers gives up and keeps the pane awake",
+      r.result.reason === "other-processes" && r.calls.stop.length === 0,
+      r.result,
+    );
   }
   r = await run((t) => {
     t.state.duringList = (s) => { s.session = { ...s.session, generationId: "gen-2" }; };
