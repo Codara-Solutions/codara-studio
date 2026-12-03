@@ -225,7 +225,7 @@ const CLAUDE_LIVE_IDENTITY: RegExp[] = [
   /\bbypass\s*permissions\s*on\b/i,
 ];
 
-const CODEX_LIVE_IDENTITY: RegExp[] = [
+export const CODEX_LIVE_IDENTITY: RegExp[] = [
   /OpenAI\s*Codex/,
   /\bWorking\s*\((?:\d+\s*h\s*)?(?:\d+\s*m\s*)?\d+\s*s\s*[·•]\s*esc/i,
   /Context\s+\d+%\s+(?:used|left)/i,

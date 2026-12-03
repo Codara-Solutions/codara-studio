@@ -305,6 +305,11 @@ export interface AgentHibernationEvidence {
   // The last Ctrl+C that emptied the box while the agent sat at its prompt:
   // for hibernation's unsent-text rule only. Optional: an older main omits it.
   lastComposerClearAt?: number;
+  // What the agent's input box shows on its screen, read only while the
+  // stamps above say text may be unsent: "empty" overrules them, "text"
+  // confirms them. Null or absent when the box cannot be read (Grok, Pi,
+  // Antigravity, a layout not recognized, a key or output a moment ago).
+  composerOnScreen?: "empty" | "text" | null;
   // What the session scheduled for later (a ScheduleWakeup, cron jobs), in a
   // few words for the log; null or absent when nothing is.
   scheduledWork?: string | null;
@@ -362,10 +367,21 @@ export function judgeAgentEvidence(
   ) {
     return "agent-busy";
   }
-  if (evidence.lastComposerEditAt > Math.max(evidence.lastSubmitAt, evidence.lastComposerClearAt ?? 0)) {
-    return "unsent-input";
-  }
+  if (unsentInputBelieved(evidence) && evidence.composerOnScreen !== "empty") return "unsent-input";
   return null;
+}
+
+/** Keys that could leave text in the box came after the last submit and the last clear. */
+export function unsentInputBelieved(evidence: AgentHibernationEvidence): boolean {
+  return evidence.lastComposerEditAt > Math.max(evidence.lastSubmitAt, evidence.lastComposerClearAt ?? 0);
+}
+
+/** For the log: what the screen said about a box the keys say holds unsent text. */
+export function composerSeen(evidence: AgentHibernationEvidence | null): string | null {
+  if (!evidence || !unsentInputBelieved(evidence)) return null;
+  if (evidence.composerOnScreen === "empty") return "input box empty on screen";
+  if (evidence.composerOnScreen === "text") return "text in the input box on screen";
+  return "input box not read";
 }
 
 /**

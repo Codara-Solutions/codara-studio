@@ -40,7 +40,9 @@ const RELAUNCH_TEST_TIMEOUT = WINDOWS ? 240_000 : 120_000;
 // takes typed text into its box, and turns a submit into a short turn.
 // working: starts a turn at launch and never ends it, painting its spinner.
 // memory: holds a fixed buffer and starts an MCP-like child holding another.
-type Mode = "plain" | "dev-server" | "repaint" | "working" | "memory";
+// box: draws Claude Code's input box (a rule, the glyph row, a rule, the
+// footer) in the alternate screen, and edits its draft as keys arrive.
+type Mode = "plain" | "dev-server" | "repaint" | "working" | "memory" | "box";
 
 // What the memory fake and its child hold, filled so every page is resident.
 const AGENT_HOLD_MB = 160;
@@ -640,6 +642,53 @@ test("unsent text keeps a repainting Claude awake until Ctrl+C empties its box",
   }
 });
 
+// The keys say a draft in both tests below; the box on screen decides.
+async function typeIntoBoxThenLeave(page: Page, keys: () => Promise<void>): Promise<void> {
+  await pane(page).locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
+  await expect(pane(page).locator(".xterm-helper-textarea")).toBeFocused();
+  await keys();
+  await pane(page, SHELL_PANE_ID).locator(".xterm-host").dispatchEvent("mousedown", { button: 0 });
+}
+
+test("text typed and erased with Backspace leaves an empty box, and the pane sleeps", { tag: "@ci" }, async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("box", { hooks: true, withShellPane: true });
+  const { app, page, logs } = await launch(fixture);
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await typeIntoBoxThenLeave(page, async () => {
+      await page.keyboard.type("half a thought");
+      for (let i = 0; i < "half a thought".length; i += 1) await page.keyboard.press("Backspace");
+    });
+    await expectAsleep(page, logs, first);
+    const slept = logs.find((line) => line.includes(`pane=${PANE_ID} claude is sleeping`)) ?? "";
+    expect(slept, logs.join("\n")).toContain("input box empty on screen");
+    expect(logs.some((line) => line.includes("half a thought")), logs.join("\n")).toBe(false);
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+test("text left in the box keeps the pane awake, and the log says text was seen", { tag: "@ci" }, async () => {
+  test.setTimeout(TEST_TIMEOUT);
+  const fixture = await prepareFixture("box", { hooks: true, withShellPane: true });
+  const { app, page, logs } = await launch(fixture);
+  try {
+    const [first] = await waitForLaunches(fixture, 1);
+    await typeIntoBoxThenLeave(page, () => page.keyboard.type("half a thought"));
+    const kept = `pane=${PANE_ID} stays awake: unsent-input (text in the input box on screen)`;
+    await expect.poll(() => logs.some((line) => line.includes(kept)) || logs.join("\n"), { timeout: SLEEP_TIMEOUT }).toBe(true);
+    await page.waitForTimeout(IDLE_MS + TICK_MS * 2);
+    await expect(page.getByTestId("pane-sleeping-chip")).toHaveCount(0);
+    expect(isAlive(first.pid)).toBe(true);
+    expect(logs.some((line) => line.includes("half a thought")), logs.join("\n")).toBe(false);
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
 test("Sleep now says why it leaves an agent running, then puts it to sleep at once and keeps the pin", async () => {
   test.setTimeout(TEST_TIMEOUT);
   const fixture = await prepareFixture("repaint", { hooks: true });
@@ -1101,7 +1150,36 @@ process.stdin.on("data", (data) => {
   process.stdout.write(text);
 });
 `
-      : mode === "working"
+      : mode === "box"
+        ? `
+let draft = "";
+const draw = () => {
+  const cols = process.stdout.columns || 80;
+  const rows = process.stdout.rows || 24;
+  const rule = "\\u2500".repeat(cols);
+  // Claude Code's footer says "? for shortcuts" only under an empty box.
+  const footer = draft ? "  esc\\u00d72 to clear" : "  ? for shortcuts";
+  process.stdout.write("\\x1b[" + (rows - 3) + ";1H\\x1b[J" + rule + "\\r\\n\\u276f " + draft + "\\x1b[7m \\x1b[27m\\r\\n" + rule + "\\r\\n" + footer);
+};
+process.stdout.write("\\x1b[?1049h\\x1b[H\\x1b[2J");
+draw();
+process.stdout.on("resize", draw);
+if (process.stdin.isTTY) process.stdin.setRawMode(true);
+process.stdin.resume();
+process.stdin.on("data", (data) => {
+  for (const ch of data.toString()) {
+    if (ch === "\\x7f" || ch === "\\b") draft = draft.slice(0, -1);
+    else if (ch === "\\x03") draft = "";
+    else if (ch === "\\r") {
+      draft = "";
+      hook("UserPromptSubmit", { prompt: "done" });
+      setTimeout(() => hook("Stop", { last_assistant_message: "Done." }), 300);
+    } else if (ch >= " ") draft += ch;
+  }
+  draw();
+});
+`
+        : mode === "working"
         ? `
 setTimeout(() => hook("UserPromptSubmit", { prompt: "build it" }), 600);
 let seconds = 0;
