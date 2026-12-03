@@ -646,7 +646,7 @@ In every set, except `codara_spawn_terminals`, which is only in `execute`.
 |---|---|
 | `codara_terminal_create` | Opens a new terminal tab owned by the agent, tinted so you can see an agent drives it, in the tab group `group` names. Temporary terminals close when the run finishes; `retention: "service"` keeps one (a dev server, say) until the run is deleted. `workspace` opens it in another workspace instead; see [Terminals in another workspace](#terminals-in-another-workspace). `worktree` opens it in a new worktree; see [A terminal in a new worktree](#a-terminal-in-a-new-worktree). |
 | `codara_terminal_run` | Runs one command in a terminal the agent created, or in a new one, and waits for it: returns the exit code, the output and a `cursor`. With Codara's shell integration the shell reports when the command ended; otherwise the call returns once output has been quiet. A command still running at `timeoutMs` (default 30 seconds, at most 10 minutes) keeps running. Refuses a pane that is busy, including one another `codara_terminal_run` call is still using. `group` puts a new terminal in a tab group, or moves the tab of `paneId` into it. |
-| `codara_terminal_list` | Lists the terminal panes in the agent's workspace: the tab's `link` (and `groupLink` in a group), title, tab group, cwd, which agent CLI runs there and its state, whether the shell is running a command, which pane is the caller's and which ones it may write to. Terminals the agent opened in other workspaces are listed too, with their `workspaceId`. |
+| `codara_terminal_list` | Lists the terminal panes in the agent's workspace, panes running an agent CLI included (a Cora worker's pane is not: it has its own view): the tab's `link` (and `groupLink` in a group), title, tab group, cwd, which agent CLI runs there and its state, whether the shell is running a command, which pane is the caller's and which ones it may write to. Terminals the agent opened in other workspaces are listed too, with their `workspaceId`. |
 | `codara_terminal_write` | Types into a terminal the agent created, or into the session of a dev server Codara keeps (to answer its prompts), submitting with Enter by default. |
 | `codara_terminal_read` | Reads a terminal pane without escape codes. Returns a `cursor`; pass it back as `since` to get only output written after it. `mode: "screen"` renders what a full-screen program (an agent CLI, vim, top) shows instead of the raw stream. |
 | `codara_terminal_close` | Closes a terminal the agent created, after a Codara restart too (see [Tab links](#tab-links)). It cannot close yours or another run's. |
@@ -923,7 +923,7 @@ subagents.
 |---|---|
 | `codara_session_start` | Starts one: `brief`, `runtime` (`claude` or `codex`), and optionally `model`, `effort`, `workspace`, `title`, `group`, and `worktree` (`branch`, `base`, `purpose`) to run it in a new worktree. Returns the session's `id` and its tab. |
 | `codara_session_wait` | Waits until a session in `ids` finishes or needs you (`mode: "any"`, the default) or all of them do (`mode: "all"`). It also returns on `timeoutSeconds` (default 120, at most 540) with `reason: "timeout"`, so a caller waits in short steps. |
-| `codara_session_status` | One session with `id`, with its whole final message, or the list of the workspace's sessions, newest first, with each message cut to 500 characters. |
+| `codara_session_status` | One session with `id`, with its whole final message, or the list of the workspace's sessions, newest first, with each message cut to 500 characters. `id` also takes a pane id, a `codara://tab` link or a tab id (see [Naming a session by its tab](#naming-a-session-by-its-tab)); a session you did not start reads as `codara_session_list_all` shows it. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
 
 A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
@@ -967,11 +967,21 @@ session: Cora's own chat is not a terminal.
 `codara_session_list_all` lists every agent session in a terminal pane, in
 every workspace, as the rail's Agents view shows it. It is read-only and takes
 no parameters. Each entry has `id` (the pane id), `title` (the tab's title),
-`workspaceId`, `workspace` (its name), `runtime` (`claude`, `codex`, `grok` or
-`pi`), `state` and `lastActivity` (when it entered that state, ISO 8601). The
+`workspaceId`, `workspace` (its name), `runtime` (`claude`, `codex`,
+`antigravity`, `grok` or `pi`), `state` and `lastActivity` (when it entered that state, ISO 8601). The
 `state` is `needs_you`, `working`, `done` (its turn just ended) or `idle`, in
 that order, the latest first within each, at most 100. Only agents you run
 outside a Cora chat get it, and an agent in an imported pull request is refused.
+
+### Naming a session by its tab
+
+`codara_session_relay` (`target`), `codara_session_status` and
+`codara_session_message` (`id`) also take a tab's `codara://tab` link or its
+tab id. It names the tab's agent pane when exactly one agent runs in the tab.
+A tab with no agent, or with several, is refused with what it holds (each
+pane's id, its agent and its title), so you can pass the pane id you mean. A
+group link, a link Codara cannot read, or a tab that has closed is refused;
+an id nobody knows points at `codara_session_list_all`.
 
 ### Relaying a message, with your approval
 
@@ -981,7 +991,7 @@ you to send one for it. Nothing is sent until you press **Send**.
 
 | Parameter | What it is |
 |---|---|
-| `target` | The session's `id` from `codara_session_list_all` (a `codara_session_start` id works too). |
+| `target` | The session's `id` from `codara_session_list_all` (a `codara_session_start` id, a `codara://tab` link or a tab id work too). |
 | `text` | The message, up to 4,000 characters. |
 | `sender` | Who is asking, such as `Grok Bot`: letters, digits, spaces and `. _ ' -`, up to 40 characters. Names that pass for you or Codara (`you`, `me`, `user`, `etienne`, `codara`, `codara studio`, `studio`, `system`) are refused. |
 | `reason` | Optional, up to 300 characters, shown to you with the text. |
@@ -1001,10 +1011,17 @@ Codara submits any prompt there, prefixed with
 Rules:
 
 - The call is refused, and nothing waits, when the target does not exist, has
-  ended, is not Claude Code or Codex, is working, is waiting for you, or has
-  text you are typing. If it became busy by the time you press Send, Send says
-  so and the message keeps waiting; if it ended, the message is dropped as
-  `undeliverable`.
+  ended, is not Claude Code, Codex or Antigravity, is working, is waiting for
+  you, or has text you are typing. If it became busy by the time you press
+  Send, Send says so and the message keeps waiting; if it ended, the message
+  is dropped as `undeliverable`. Grok and Pi are refused: Codara sees only
+  their screen, which cannot tell their prompt from a dialog.
+- Antigravity takes the message only when its tab shows it idle at its prompt
+  and `agy` itself says so: one `agy` process in the tab (and no other
+  program), holding one open conversation, which `agy` does not mark busy
+  (nor any of its subagents). Codara reads this when you press Send, too.
+  Where it cannot be read (an asleep tab, Windows, another program in the
+  tab), the call is refused and says why.
 - The text is shown as plain text and never run or followed by Codara. Control
   characters are removed, and a text, sender or reason with invisible
   characters (zero-width, bidirectional, tag or blank characters) is refused,

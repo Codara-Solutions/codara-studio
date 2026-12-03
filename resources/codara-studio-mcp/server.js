@@ -457,7 +457,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_status",
     description:
-      "One session's status and final message, or without id every session started from your workspace: starting, working, needs_you, finished, failed or closed.",
+      "One session's status and final message, or without id every session your workspace started: starting, working, needs_you, finished, failed or closed. id may be a tab link.",
     inputSchema: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -497,11 +497,11 @@ const SESSION_RELAY_TOOLS = [
   {
     name: "codara_session_relay",
     description:
-      "Ask the user to send text to a session you did not start. Nothing is sent: the user sees it and picks Send or Dismiss. Refused for a dead or busy target. mode answer: the user's reply from their phone, typed in without Send only if they allowed it and you run outside Codara; else it waits and notAnswered says why. With only relayId: pending, sent, dismissed, expired, undeliverable or answered.",
+      "Ask the user to send text to a session you did not start. The user sees it and picks Send or Dismiss. Refused if dead or busy. mode answer: the user's reply from their phone, typed in without Send only if they allowed it and you run outside Codara; else it waits and notAnswered says why. With only relayId: pending, sent, dismissed, expired, undeliverable or answered.",
     inputSchema: {
       type: "object",
       properties: {
-        target: { type: "string", description: "Session id from codara_session_list_all." },
+        target: { type: "string", description: "Session id (codara_session_list_all) or codara://tab link." },
         text: { type: "string", description: "Max 4000 characters." },
         sender: { type: "string", description: "Who asks, e.g. Grok Bot." },
         reason: { type: "string" },

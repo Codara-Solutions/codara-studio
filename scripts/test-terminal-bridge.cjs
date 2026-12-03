@@ -81,6 +81,24 @@ async function main() {
     respond(sent[2].reqId, { tabId: "tab-3" });
     assert.equal(late.length, 1);
     console.log("PASS a terminal op answered after its timeout reaches onLate");
+
+    // Phones hear only changes to what they show, and an agent pane is not
+    // on the phone: a pane gaining its agent leaves the phone's list (a ping),
+    // a retitled agent pane changes nothing there.
+    const pings = [];
+    bridge.onStudioTerminalInventoryChanged(() => pings.push("ping"));
+    const pushInventory = (inventory) =>
+      globalThis.__bridgeStub.listeners.get("terminal-bridge:inventory-changed")({}, inventory);
+    const pane = (paneId, extra = {}) => ({ paneId, tabId: `tab-${paneId}`, workspaceId: "ws-1", title: "Shell", profile: "shell", ...extra });
+    pushInventory([pane("pane-a"), pane("pane-b")]);
+    assert.equal(pings.length, 1, "first inventory");
+    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true })]);
+    assert.equal(pings.length, 2, "a pane gaining its agent leaves the phone's list");
+    pushInventory([pane("pane-a"), pane("pane-b", { agentPane: true, title: "agy" })]);
+    assert.equal(pings.length, 2, "a retitled agent pane is not news to the phone");
+    pushInventory([pane("pane-a"), pane("pane-b")]);
+    assert.equal(pings.length, 3, "back at its shell prompt, it is on the phone again");
+    console.log("PASS the phone's inventory ping leaves agent panes out");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }

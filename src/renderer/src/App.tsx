@@ -187,6 +187,7 @@ import { isRunOwnedTab } from "./tabs/types";
 import {
   applyTerminalAgentState,
   createManualAgentLaunchWorker,
+  isListedStudioTerminal,
   terminalAgentCensus,
   workerForRunningAgent,
 } from "./tabs/terminalAgentState";
@@ -5992,9 +5993,7 @@ export default function App() {
         for (const tab of layout.tabs) {
           if (tab.kind !== "terminal") continue;
           forEachTerminalLeaf(tab.root, (leaf) => {
-            // Phone-owned panes are already durable terminal leases, and Cora
-            // workers already have their purpose-built graph terminal surface.
-            if (leaf.origin || leaf.worker) return;
+            if (!isListedStudioTerminal(leaf)) return;
             shared.push({
               paneId: leaf.paneId,
               tabId: tab.id,
@@ -6003,6 +6002,7 @@ export default function App() {
               ...(leaf.cwd ? { cwd: leaf.cwd } : {}),
               ...(tab.group ? { group: tab.group.name, groupId: tab.group.id } : {}),
               ...(leaf.agentOwner ? { agentOwner: leaf.agentOwner } : {}),
+              ...(leaf.worker ? { agentPane: true as const } : {}),
               // Preserve all five agent runtimes (including pi and antigravity)
               // so paired phones render the matching engine identity.
               profile: leaf.agentSession?.runtime ?? "shell",
