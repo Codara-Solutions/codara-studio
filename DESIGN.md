@@ -875,8 +875,9 @@ section headers and the undo notice in the footer).
   seconds; Ctrl+Z (⌘Z) works while focus is in the list.
 - The right-click menu is T3 Code's, trimmed: Open, Merge PR (our one
   addition, only while the pull request is open with passing checks),
-  Settle, Pin, Rename, Mark unread, Copy link, Delete. Delete's confirmation
-  replaces the list in place.
+  Settle, Pin as (and Unpin on a pinned row), Rename, Mark unread, Copy
+  link, Delete. Delete's confirmation and Pin as's number grid replace the
+  list in place (see "Pinned sessions have numbers").
 - Merge PR re-reads GitHub first. Into main, master or the repository's
   default branch it opens the Git panel's merge confirmation; into any other
   base it squash-merges on the click, pinned to the head commit, and settles
@@ -1483,6 +1484,146 @@ the question itself is not lost, the Catch-up panel lists it.
 - A merged pull request does not settle a sleeper whose question is still
   open in the Agents view (`settlesOnMerge`), although it sits with the
   finished ones while it sleeps: the question is there when it wakes.
+
+## Session names in the Agents list (2026-12)
+
+**Chosen:** a row in the rail's Agents list says which session it is and
+what it is up to. The owner, 2026-12-03: "we need a better way to go trought
+here like I have no idea which one I which here". Before, the bold line of an
+awake agent was the first words of the last prompt, cut off, or the tab's
+default name ("terminals"), and the line under it only the branch. This is
+part 2 of 3: numbered pins and the shortcut, and the lanes look, are their
+own changes; this one only changes which text a row shows.
+
+**The name** (the bold line) is the first of these that exists:
+
+1. the user's rename of the row (Rename in the row's menu);
+2. the name of a tab that holds this agent alone, when it is not a default
+   name (a session started with a title gets its tab named after it);
+3. the user's rename inside the agent program (Claude Code's `/rename`,
+   Pi's session name);
+4. the title the program gave the conversation (Claude Code's generated
+   title, Codex's thread title when its session record has one);
+5. the agent's own rail note (`codara_workspace_status`);
+6. the latest prompt, then a named tab shared with other agents, then the
+   tab's title or the agent's name: what the row showed before.
+
+A tab's default name ("terminals", "split", "zsh", "Claude Code") is used
+only when nothing above exists. Grok and Antigravity give their
+conversations a title too, but Studio learns which conversation a pane holds
+only when it sleeps; awake, their rows use the note and the prompt.
+
+- **No flicker.** A held name gives way only to a source as good or better:
+  a newer title from the same source replaces it, a worse one never does (a
+  cleared note leaves its text; a new prompt does not replace the program's
+  title). A new session in the pane starts over, and so does a new
+  conversation in the same agent (`/clear`, `/resume`); a tab's name is let
+  go once the tab no longer names it (renamed, or a second agent joined it).
+- **The right conversation** (`agent-pane-conversation.ts`). A pane's
+  session record counts only for the agent now in it: not one that ended
+  or predates it, not a `claude -p` the agent runs inside its turn (Claude
+  changes conversation only on `/clear` or `/resume`, between turns), not
+  the previous Pi's session that Pi's tracker marks live again until the new
+  Pi has its own. When unsure, the row has no program title.
+- A note written before the agent now in the pane started, or before its
+  `/clear` or `/resume`, belongs to an earlier conversation and is ignored. A
+  note that is the name is not said again on the line under it.
+- **One name everywhere.** The jump palette lists the agent as "Claude Code
+  · <name>", the same name and rename; the rail's agent lines pass it on as
+  the task.
+
+**The line under the name** says what the session waits for or does, from
+what Studio already knows; nothing calls a model:
+
+- Needs you: "Asks:" in Input's colour (`--warn`), then the question it asked
+  (also the row's tooltip, as before).
+- Working: "Working:" in Working's colour (`--info`), then its rail note, else
+  the step or tool it reports.
+- Done, failed or asleep: the last thing it reported, plain. A sleeper's open
+  question is said plain too: asleep wins.
+- Nothing known: the branch, as before; the tooltip names the branch whenever
+  the line shows something else.
+- Long text is cut on a word with an ellipsis at the end; its start is never
+  cut.
+
+**Reading titles cheaply.** Main reads only a transcript's title records
+(`readTranscriptTitles`, the sleep card's parsers, a bounded head and tail
+the first time), once per conversation, then only the bytes appended since,
+and only when the agent moves (a turn starts or ends, it asks, a session
+starts). The activity the view reads hands out what is cached. Nothing is
+logged.
+
+## Pinned sessions have numbers (2026-12)
+
+The owner, 2026-12-03, about the rail's Agents list: "can we make it so I
+can choose what session alt 1, alt 2, etc... opens please! a nice way to
+select this this one is the third so it opens alt 3 something like that...
+like if I have them liked or pinned idk". Of the mock-ups he picked, for
+giving numbers, the right-click menu's Pin as with a 3 by 3 grid ("I think I
+like this"), and the same day, after seeing it: "ok but also pin as works in
+the worksapce no?"
+
+**Chosen:** a pin is a number from 1 to 9, and Alt+N (Ctrl+N on macOS)
+opens what holds N. One set of nine numbers, shared by sessions and
+workspaces. Numbers instead of a pinned shelf or a strip of slots: the
+number is the shortcut, so it shows where the eye already is (the row) and
+needs no new place in the rail.
+
+**Rules:**
+
+- At most nine pins in all, each number held once, by a session or a
+  workspace (`pins` in `src/shared/agent-inbox.ts`, under "session:",
+  "pane:", "run:", "worktree:" or "workspace:" keys).
+- The menu's Pin becomes Pin as; its grid replaces the menu's list in place,
+  as Delete's confirmation does (no second floating panel, which a rail at
+  the window's edge has no room for). A free number is plain. A taken one
+  shows a short bar under it in its holder's workspace colour (muted when
+  the workspace has none) and the holder's name as its tooltip; choosing it
+  swaps: the holder takes the chooser's old number, or loses its pin when
+  the chooser had none. A holder whose pane is closed gives the number up;
+  one waiting in the saved layout of a workspace not opened since Studio
+  started is not closed: it is shown, and it swaps.
+  The chooser's own number is outlined. "Taken numbers swap" sits under the
+  grid. A pinned row also gets Unpin.
+- Keyboard in the grid: the arrows walk it (Up from the top row reaches
+  back), Home and End, Enter, or the digit itself from anywhere in it. It
+  opens on the row's own number, else the first free one.
+- A pinned row shows its number as a small quiet key cap in its workspace
+  tile's place: `--panel-3` face, `--rule` edge, mono digit in `--ink-dim`.
+  The tile's colour tints only the cap's bottom edge, never a fill. Its
+  tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS).
+- Pinned rows lead their own section, by number; nothing else moves.
+- A session's number belongs to its conversation: the runtime and session id
+  Studio holds for the pane (`agentSession`: Claude's forced id, Codex's
+  discovered one, Pi's and Antigravity's tracked ones), kept as
+  "session:<runtime>:<id>". A resume in a new pane or a wake keeps the
+  number. A pane whose conversation Studio does not know (a plain shell, a
+  Codex id not found yet) keeps it on "pane:<id>", and it moves onto the
+  conversation once that is known. Cora chats and background agents keep
+  their run or worktree key.
+- Alt+N works from anywhere, the rail hidden or not: a session opens as a
+  click on its row does (workspace, tab, pane focused), but a sleeping one
+  shows its sleeping card and stays asleep; a workspace is selected as a
+  click on its row does; one waiting in a workspace not opened yet opens
+  that workspace on its pane. A number nobody holds switches to the
+  workspace at that place in the rail, as these keys did before pins had
+  numbers, so nobody's habit breaks on the day pins arrive; with no
+  workspace there either it changes nothing and says how to give one. A
+  number whose holder has closed says so. Like the workspace jump, it is
+  off while a dialog is open and, outside macOS, while a full-screen
+  terminal program has the keys.
+- Jumping to workspace 1 to 9 by position stays, on the same keys with
+  Shift (Alt+Shift+N; Ctrl+Shift+N on macOS). The reasons are in
+  `workspace-jump-chords.ts`: Cmd+Shift+3/4/5 are macOS screenshots,
+  Ctrl+Alt is AltGr on Windows, Alt+Shift alone switches the keyboard
+  layout on release only. Someone who had bound that command keeps their
+  keys; everyone else moves.
+- Pins from before numbers (a time per pane) convert once: the nine most
+  recent stay, numbered 1, 2, 3 and so on in the order they were pinned;
+  older ones are unpinned (old pins outlived their panes, so the oldest are
+  the likeliest dead).
+- Undo of a settle never touches pins, so a number can never come back to
+  two holders.
 
 ## Closing a working agent (2026-11)
 

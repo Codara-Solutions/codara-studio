@@ -68,6 +68,8 @@ export interface JumpSources {
   attention?: Readonly<Record<string, Readonly<Record<string, { tabId: string; kind: string }>>>>;
   /** Panes main's monitor reports an agent CLI in, workspace to pane. */
   detectedAgents?: Readonly<Record<string, Readonly<Record<string, true>>>>;
+  /** Each agent's name in the rail's Agents list, by pane id, so a session has one name. */
+  agentNames?: Readonly<Record<string, string>>;
   recency?: Readonly<Record<string, number>>;
 }
 
@@ -180,13 +182,14 @@ export function buildJumpEntries(sources: JumpSources): JumpEntry[] {
           const place =
             (chip?.source === "spark" ? chip.title : undefined) ??
             (cells.length > 1 ? `${tab.title || "Terminal"} pane ${index + 1}` : tab.title || "Terminal");
+          const sessionName = sources.agentNames?.[leaf.paneId];
           out.push({
             ...shared,
             id: `pane:${leaf.paneId}`,
             kind: "agent",
-            label: `${name} · ${place}`,
+            label: sessionName ? `${name} · ${sessionName}` : `${name} · ${place}`,
             detail: workspace.name,
-            keywords: `${tabKeywords} ${runtime ?? ""} agent terminal`,
+            keywords: `${tabKeywords} ${runtime ?? ""} ${sessionName ? place : ""} agent terminal`,
             runtime: runtime ?? undefined,
             target: { workspaceId: workspace.id, tabId: tab.id, paneId: leaf.paneId },
             status,

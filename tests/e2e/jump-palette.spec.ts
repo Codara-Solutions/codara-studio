@@ -18,7 +18,7 @@ const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === "darwin";
 const MOD = IS_MAC ? "Meta" : "Control";
 const JUMP = IS_MAC ? "Meta+j" : "Control+Shift+J";
-const WORKSPACE = (digit: number) => (IS_MAC ? `Control+${digit}` : `Alt+${digit}`);
+const WORKSPACE = (digit: number) => (IS_MAC ? `Control+Shift+${digit}` : `Alt+Shift+${digit}`);
 const BACK = IS_MAC ? "Meta+Alt+ArrowLeft" : "Alt+BracketLeft";
 const FORWARD = IS_MAC ? "Meta+Alt+ArrowRight" : "Alt+BracketRight";
 

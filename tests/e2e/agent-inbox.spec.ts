@@ -12,12 +12,16 @@ import { join } from "node:path";
 // (Needs you, Working, Done, Settled), each row's icon in its workspace's
 // colour, hover actions, the menu, settle with undo, one-click merge into a
 // non-main base, the confirmation for main, and a merged pull request that
-// settles itself.
+// settles itself. A pin is a number: Pin as 3 from the grid, the row's key
+// cap, and Alt+3 (Ctrl+3 on macOS) opening that session from another
+// workspace.
 //
 // AGENT_INBOX_SHOTS=<dir> saves the screenshots the pull request shows, the
 // full view in the dark and the light theme among them.
 
 const MIN = 60_000;
+const IS_MAC = process.platform === "darwin";
+const PINNED = (digit: number) => (IS_MAC ? `Control+${digit}` : `Alt+${digit}`);
 const SHOTS = process.env.AGENT_INBOX_SHOTS;
 
 // Kitchen has no colour of its own: its rows keep the muted tile.
@@ -345,8 +349,10 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-forge").locator(".agent-inbox-row__age")).toHaveText("3h");
       await expect(row(page, "p-forge")).toHaveClass(/is-read/);
       await expect(row(page, "p-usage")).not.toHaveClass(/is-read/);
-      // Branch and pull request on the third line; +/- only on a finished PR.
-      await expect(row(page, "p-usage")).toContainText("usage-panel-hairlines", { timeout: 15_000 });
+      // What it reported and the pull request on the third line, the branch
+      // on its tooltip; +/- only on a finished PR.
+      await expect(row(page, "p-usage").locator(".agent-inbox-row__says")).toHaveText("PR #61 open, checks passed. Ready for you to merge.");
+      await expect(row(page, "p-usage").locator("[data-agent-card-open]")).toHaveAttribute("title", /Branch: usage-panel-hairlines/, { timeout: 15_000 });
       await expect(row(page, "p-usage").getByTestId("agent-inbox-pr")).toHaveText("#61✓");
       await expect(row(page, "p-usage").locator(".agent-inbox-row__diff")).toHaveText("+412 −88");
       await expect(row(page, "p-pr30").getByTestId("agent-inbox-pr")).toHaveAttribute("data-checks", "failing");
@@ -457,7 +463,7 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
         "Open",
         "Merge PR #61",
         "Settle",
-        "Pin",
+        "Pin as",
         "Rename",
         "Mark read",
         "Copy link",
@@ -584,11 +590,67 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await field.press("Enter");
       await expect(row(page, "p-forge").locator(".agent-inbox-row__title")).toHaveText("Backtest 2026");
       await row(page, "p-forge").locator("[data-agent-card-open]").click({ button: "right" });
-      await page.getByRole("menu", { name: "Actions for Backtest 2026" }).getByRole("menuitem", { name: "Pin" }).click();
+      const menu = page.getByRole("menu", { name: "Actions for Backtest 2026" });
+      await menu.getByRole("menuitem", { name: "Pin as" }).click();
+      const grid = menu.getByRole("group", { name: "Pin Backtest 2026 as" });
+      await expect(grid.getByRole("menuitemradio")).toHaveCount(9);
+      // The grid starts on the first free number, and the arrows walk it.
+      await expect(grid.getByRole("menuitemradio", { name: "1, free" })).toBeFocused();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      await expect(grid.getByRole("menuitemradio", { name: "3, free" })).toBeFocused();
+      if (SHOTS) {
+        const box = await menu.boundingBox();
+        if (box) {
+          await page.screenshot({
+            path: join(SHOTS, "agents-pin-as.png"),
+            clip: { x: Math.max(0, box.x - 200), y: Math.max(0, box.y - 40), width: box.width + 224, height: box.height + 64 },
+          });
+        }
+      }
+      await page.keyboard.press("Enter");
+      await expect(menu).toHaveCount(0);
+      const key = row(page, "p-forge").locator("[data-agent-pin]");
+      await expect(key).toHaveText("3");
+      await expect(row(page, "p-forge").locator('[data-testid="workspace-icon-tile"]')).toHaveCount(0);
       await expect(page.locator('[data-agent-section="done"] [data-agent-card]').first()).toHaveAttribute(
         "data-agent-card",
         "pane:p-forge",
       );
+      if (SHOTS) await row(page, "p-forge").screenshot({ path: join(SHOTS, "agents-pin-keycap.png") });
+      // A taken number names its holder in the grid of another row.
+      await row(page, "p-e2e").locator("[data-agent-card-open]").click({ button: "right" });
+      const other = page.getByRole("menu", { name: "Actions for Full e2e on Cora" });
+      await other.getByRole("menuitem", { name: "Pin as" }).click();
+      await expect(other.getByRole("menuitemradio", { name: "3, taken by Backtest 2026, swaps" })).toBeVisible();
+      if (SHOTS) await other.screenshot({ path: join(SHOTS, "agents-pin-taken.png") });
+      // The digit key picks its number by position, as on AZERTY, where the
+      // 7 key types "è" unshifted.
+      await page.evaluate(() =>
+        document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "è", code: "Digit7", bubbles: true })),
+      );
+      await expect(other).toHaveCount(0);
+      await expect(row(page, "p-e2e").locator("[data-agent-pin]")).toHaveText("7");
+      await expect(row(page, "p-forge").locator("[data-agent-pin]")).toHaveText("3");
+    });
+
+    await test.step("Alt+3 opens the pinned session from another workspace", async () => {
+      await viewTab(page, "Workspaces").click();
+      await page.locator('[data-workspace-id="ws-cos"]').first().click();
+      await expect(page.locator('[data-workspace-id="ws-cos"]').first()).toHaveAttribute("data-active", "true");
+      // A number nobody holds, with no workspace at that place in the rail
+      // either, changes nothing.
+      await page.keyboard.press(PINNED(9));
+      await page.waitForTimeout(300);
+      await expect(page.locator('[data-workspace-id="ws-cos"]').first()).toHaveAttribute("data-active", "true");
+      // A number nobody holds still switches to the workspace at that place,
+      // as the keys did before pins had numbers.
+      await page.keyboard.press(PINNED(2));
+      await expect(page.locator('[data-workspace-id="ws-sub"]').first()).toHaveAttribute("data-active", "true");
+      await page.keyboard.press(PINNED(3));
+      await expect(page.locator('[data-workspace-id="ws-trading"]').first()).toHaveAttribute("data-active", "true", { timeout: 10_000 });
+      await viewTab(page, "Agents").click();
+      await expect(row(page, "p-forge")).toBeVisible();
     });
 
     await test.step("what the user decided survives a reload", async () => {

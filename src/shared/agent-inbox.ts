@@ -9,8 +9,10 @@
 // where each agent stands; this file adds what the user decided about it,
 // which the renderer keeps in localStorage.
 
-import { formatAgentSpan, type AgentBoardCard, type AgentBoardModel } from "./agent-board";
+import { coraRunTarget, formatAgentSpan, type AgentBoardCard, type AgentBoardModel } from "./agent-board";
+import { worktreeNoteKey } from "./agent-status";
 import type { PullRequestWatchState } from "./pull-request-watch";
+import type { NavigationTarget, RunState } from "./types";
 
 /** The agent most rows run; only other agents show their mark on a row. */
 export const AGENT_INBOX_DEFAULT_RUNTIME = "claude";
@@ -26,10 +28,20 @@ export interface AgentInboxSettle {
   auto?: string;
 }
 
+/** Pins are the numbers 1 to 9: Alt+N (Ctrl+N on macOS) opens pin N. */
+export const AGENT_PIN_COUNT = 9;
+
 /** What the user decided about each agent, by board card key. */
 export interface AgentInboxPrefs {
   settled: Record<string, AgentInboxSettle>;
-  pinned: Record<string, number>;
+  /**
+   * The number 1 to 9 each pinned session or workspace holds, each number
+   * held once. A session's is kept under its conversation
+   * ("session:claude:<id>") when Studio knows it, so a resumed or woken
+   * session keeps its number in a new pane, and under its card key otherwise
+   * (agentPinKey); a workspace's under "workspace:<id>" (workspacePinKey).
+   */
+  pins: Record<string, number>;
   names: Record<string, string>;
   unread: Record<string, number>;
   /**
@@ -41,7 +53,7 @@ export interface AgentInboxPrefs {
 }
 
 export function emptyAgentInboxPrefs(): AgentInboxPrefs {
-  return { settled: {}, pinned: {}, names: {}, unread: {}, autoSettled: {} };
+  return { settled: {}, pins: {}, names: {}, unread: {}, autoSettled: {} };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -50,6 +62,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function validKey(key: string): boolean {
   return /^(?:pane|run|worktree):[\w.:-]{1,200}$/.test(key);
+}
+
+function validPinKey(key: string): boolean {
+  return validKey(key) || /^(?:session:[a-z]{1,20}:[\w.-]{1,200}|workspace:[\w.:-]{1,200})$/.test(key);
+}
+
+/**
+ * A workspace's pin key. The nine numbers are one set: each holds a session
+ * (its conversation or card key) or a workspace, and every rule (swap,
+ * unpin, at most nine) is the same for both kinds.
+ */
+export function workspacePinKey(workspaceId: string): string {
+  return `workspace:${workspaceId}`;
+}
+
+export function isAgentPinNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= AGENT_PIN_COUNT;
+}
+
+/**
+ * The key a conversation's pin is kept under, or null when the id is not one
+ * the CLIs mint (then the pin stays on the pane).
+ */
+export function agentConversationKey(runtime: string, sessionId: string | null | undefined): string | null {
+  if (!sessionId) return null;
+  const key = `session:${runtime}:${sessionId}`;
+  return validPinKey(key) ? key : null;
 }
 
 function finite(value: unknown): number | null {
@@ -65,7 +104,9 @@ function capped<T>(entries: [string, T][], at: (value: T) => number): Record<str
 /**
  * Stored prefs, with anything malformed or older than the TTL left out. Keys
  * this version no longer keeps (`snoozed`, from before snooze was removed)
- * are ignored, so the next save drops them.
+ * are ignored, so the next save drops them. Pins from before numbers
+ * (`pinned`, a time per card) become numbers once: the nine most recent
+ * stay pinned, the earliest of them takes 1, and any older are unpinned.
  */
 export function parseAgentInboxPrefs(raw: unknown, now: number): AgentInboxPrefs {
   const prefs = emptyAgentInboxPrefs();
@@ -87,7 +128,7 @@ export function parseAgentInboxPrefs(raw: unknown, now: number): AgentInboxPrefs
     }
     return capped(out, (value) => value);
   };
-  prefs.pinned = stamps(raw.pinned);
+  prefs.pins = isRecord(raw.pins) ? parsePins(raw.pins) : convertPinned(stamps(raw.pinned));
   prefs.unread = stamps(raw.unread);
   for (const [key, value] of Object.entries(isRecord(raw.names) ? raw.names : {})) {
     const name = typeof value === "string" ? cleanAgentInboxName(value) : null;
@@ -97,6 +138,26 @@ export function parseAgentInboxPrefs(raw: unknown, now: number): AgentInboxPrefs
     if (validKey(key) && typeof value === "string" && value) prefs.autoSettled[key] = value.slice(0, 300);
   }
   return prefs;
+}
+
+// A number held twice keeps its first holder, so a hand-edited or merged
+// store never shows two rows with one number.
+function parsePins(raw: Record<string, unknown>): Record<string, number> {
+  const out: Record<string, number> = {};
+  const taken = new Set<number>();
+  for (const [key, value] of Object.entries(raw)) {
+    if (!validPinKey(key) || !isAgentPinNumber(value) || taken.has(value)) continue;
+    taken.add(value);
+    out[key] = value;
+  }
+  return out;
+}
+
+// Old pins were never removed when their pane closed, so the oldest are the
+// likeliest dead: the nine newest are kept, then numbered oldest first.
+function convertPinned(pinned: Record<string, number>): Record<string, number> {
+  const order = Object.entries(pinned).sort((a, b) => a[1] - b[1] || (a[0] < b[0] ? -1 : 1));
+  return Object.fromEntries(order.slice(-AGENT_PIN_COUNT).map(([key], index) => [key, index + 1]));
 }
 
 /** A name typed for a row: one line, trimmed; null clears it. */
@@ -137,6 +198,8 @@ export interface AgentInboxContext {
   pullRequests: Readonly<Record<string, PullRequestWatchState | undefined>>;
   /** Each workspace's current branch, by workspace id. */
   branches?: Readonly<Record<string, string | null | undefined>>;
+  /** The conversation each card runs, by card key, where Studio knows it (agentConversationKey). */
+  conversations?: Readonly<Record<string, string>>;
 }
 
 function allCards(model: AgentBoardModel): AgentBoardCard[] {
@@ -187,6 +250,7 @@ export function reconcileAgentInbox(
     next ??= {
       ...prefs,
       settled: { ...prefs.settled },
+      pins: { ...prefs.pins },
       autoSettled: { ...prefs.autoSettled },
     };
     return next;
@@ -197,6 +261,17 @@ export function reconcileAgentInbox(
   // user does not wake it: it is a row of its own (groupAgentInboxCards).
   const { children } = groupAgentInboxCards(model, prefs);
   for (const card of allCards(model)) {
+    // A pin made before Studio knew the conversation moves onto it, so the
+    // number follows the conversation into its next pane. When that
+    // conversation already held a number (from an older pane), the choice
+    // made on this pane is the newer one and wins; the old number frees.
+    const conversation = context.conversations?.[card.key];
+    const panePin = prefs.pins[card.key];
+    if (conversation && panePin !== undefined) {
+      const target = edit();
+      delete target.pins[card.key];
+      target.pins[conversation] = panePin;
+    }
     const kids = children.get(card.key) ?? [];
     const pr = context.pullRequests[card.workspaceId];
     const settle = prefs.settled[card.key];
@@ -209,7 +284,8 @@ export function reconcileAgentInbox(
     if (!pr || pr.phase !== "merged" || !settlesOnMerge(card)) continue;
     const ref = pullRequestRef(pr);
     const current = next ?? prefs;
-    if (current.settled[card.key] || prefs.pinned[card.key] || current.autoSettled[card.key] === ref) continue;
+    if (current.settled[card.key] || agentPinOf(current, card.key, context.conversations) !== null) continue;
+    if (current.autoSettled[card.key] === ref) continue;
     const target = edit();
     target.settled[card.key] = { at: context.now, auto: ref };
     target.autoSettled[card.key] = ref;
@@ -237,7 +313,10 @@ export interface AgentInboxRow {
   time: string;
   /** Seen and nothing new: the title is dimmed. */
   read: boolean;
-  pinned: boolean;
+  /** The number 1 to 9 it is pinned as; null when not pinned. */
+  pin: number | null;
+  /** Where its pin is kept: its conversation when known, else `key`. */
+  pinKey: string;
   /** The agent's mark is shown only when it is not the default agent. */
   showAgent: boolean;
   branch: string | null;
@@ -308,7 +387,8 @@ function row(card: AgentBoardCard, prefs: AgentInboxPrefs, context: AgentInboxCo
     statusWord: word,
     time: card.since > 0 ? agentInboxSpan(span) : "",
     read: card.bucket === "done" && !card.unseen && !unread,
-    pinned: prefs.pinned[card.key] !== undefined,
+    pin: agentPinOf(prefs, card.key, context.conversations),
+    pinKey: agentPinKey(card.key, context.conversations),
     showAgent: card.runtime !== AGENT_INBOX_DEFAULT_RUNTIME,
     branch: context.branches?.[card.workspaceId] ?? null,
     pullRequest: pr,
@@ -407,9 +487,9 @@ export function buildAgentInbox(
     else if (card.bucket === "working") working.push(entry);
     else done.push(entry);
   }
-  // Pinned rows lead, the earliest pin first; the board's order stays
+  // Pinned rows lead their section, by number; the board's order stays
   // otherwise.
-  const pinnedOrder = (entry: AgentInboxRow) => prefs.pinned[entry.key] ?? Number.POSITIVE_INFINITY;
+  const pinnedOrder = (entry: AgentInboxRow) => entry.pin ?? Number.POSITIVE_INFINITY;
   const byPin = (a: AgentInboxRow, b: AgentInboxRow) => {
     const pa = pinnedOrder(a);
     const pb = pinnedOrder(b);
@@ -433,11 +513,14 @@ export function buildAgentInbox(
 // Actions, each with what undo needs
 // ---------------------------------------------------------------------------
 
-/** What one key held before an action, for undo. */
+/**
+ * What one key held before an action, for undo. Pins are not in it: no
+ * undoable action changes one, and putting a number back could hand it to a
+ * second row.
+ */
 export interface AgentInboxSnapshot {
   key: string;
   settled?: AgentInboxSettle;
-  pinned?: number;
   names?: string;
   unread?: number;
 }
@@ -446,7 +529,6 @@ export function snapshotAgentInbox(prefs: AgentInboxPrefs, keys: readonly string
   return keys.map((key) => ({
     key,
     ...(prefs.settled[key] ? { settled: prefs.settled[key] } : {}),
-    ...(prefs.pinned[key] !== undefined ? { pinned: prefs.pinned[key] } : {}),
     ...(prefs.names[key] !== undefined ? { names: prefs.names[key] } : {}),
     ...(prefs.unread[key] !== undefined ? { unread: prefs.unread[key] } : {}),
   }));
@@ -459,7 +541,7 @@ export function snapshotAgentInbox(prefs: AgentInboxPrefs, keys: readonly string
 export function restoreAgentInbox(prefs: AgentInboxPrefs, snapshots: readonly AgentInboxSnapshot[]): AgentInboxPrefs {
   const next = clone(prefs);
   for (const snap of snapshots) {
-    for (const field of ["settled", "pinned", "names", "unread"] as const) {
+    for (const field of ["settled", "names", "unread"] as const) {
       const value = snap[field];
       const map = next[field] as Record<string, unknown>;
       if (value === undefined) delete map[snap.key];
@@ -472,7 +554,7 @@ export function restoreAgentInbox(prefs: AgentInboxPrefs, snapshots: readonly Ag
 function clone(prefs: AgentInboxPrefs): AgentInboxPrefs {
   return {
     settled: { ...prefs.settled },
-    pinned: { ...prefs.pinned },
+    pins: { ...prefs.pins },
     names: { ...prefs.names },
     unread: { ...prefs.unread },
     autoSettled: { ...prefs.autoSettled },
@@ -520,11 +602,129 @@ export function unsettleAgent(prefs: AgentInboxPrefs, key: string): AgentInboxPr
   return next;
 }
 
-export function setAgentPinned(prefs: AgentInboxPrefs, key: string, pinned: boolean, now: number): AgentInboxPrefs {
+// ---------------------------------------------------------------------------
+// Numbered pins
+// ---------------------------------------------------------------------------
+
+/** Where a card's pin is kept: its conversation when Studio knows it, else the card key. */
+export function agentPinKey(key: string, conversations?: Readonly<Record<string, string>>): string {
+  return conversations?.[key] ?? key;
+}
+
+/** The number a card is pinned as, kept under its conversation or its own key; null when none. */
+export function agentPinOf(
+  prefs: Pick<AgentInboxPrefs, "pins">,
+  key: string,
+  conversations?: Readonly<Record<string, string>>,
+): number | null {
+  const conversation = conversations?.[key];
+  const pin = (conversation ? prefs.pins[conversation] : undefined) ?? prefs.pins[key];
+  return isAgentPinNumber(pin) ? pin : null;
+}
+
+/** The key that holds `number`, or null. */
+export function agentPinHolder(prefs: Pick<AgentInboxPrefs, "pins">, number: number): string | null {
+  for (const [key, pin] of Object.entries(prefs.pins)) if (pin === number) return key;
+  return null;
+}
+
+export interface AgentPinOptions {
+  conversations?: Readonly<Record<string, string>>;
+  /**
+   * Whether a holder is on the board now. One that is not (its pane closed)
+   * gives its number up instead of taking the chooser's old one, so no
+   * number hides behind a session nobody sees. Everyone is by default.
+   */
+  onBoard?: (pinKey: string) => boolean;
+}
+
+/**
+ * Pins the card as `number`. A number someone else holds swaps: they take the
+ * chooser's old number, or lose theirs when the chooser had none. The numbers
+ * stay unique, so there are never more than nine pins.
+ */
+export function pinAgentAs(
+  prefs: AgentInboxPrefs,
+  key: string,
+  number: number,
+  options: AgentPinOptions = {},
+): AgentInboxPrefs {
+  if (!isAgentPinNumber(number)) return prefs;
+  const own = agentPinKey(key, options.conversations);
+  const before = agentPinOf(prefs, key, options.conversations);
+  if (before === number && prefs.pins[own] === number) return prefs;
   const next = clone(prefs);
-  if (pinned) next.pinned[key] = now;
-  else delete next.pinned[key];
+  delete next.pins[key];
+  delete next.pins[own];
+  const holder = agentPinHolder(next, number);
+  if (holder !== null) {
+    delete next.pins[holder];
+    if (before !== null && (options.onBoard?.(holder) ?? true)) next.pins[holder] = before;
+  }
+  next.pins[own] = number;
   return next;
+}
+
+export function unpinAgent(
+  prefs: AgentInboxPrefs,
+  key: string,
+  conversations?: Readonly<Record<string, string>>,
+): AgentInboxPrefs {
+  const own = agentPinKey(key, conversations);
+  if (prefs.pins[key] === undefined && prefs.pins[own] === undefined) return prefs;
+  const next = clone(prefs);
+  delete next.pins[key];
+  delete next.pins[own];
+  return next;
+}
+
+/** Somewhere a pin can lead: a card on the board, or a pane in the layouts. */
+export interface AgentPinPlace {
+  key: string;
+  conversation?: string | null;
+  target: NavigationTarget;
+}
+
+/**
+ * The places that stand whether the board is on screen or not: every
+ * workspace (selected as a click on its row does), every Cora chat (opened
+ * as its row does) and every worktree's background agent (its worktree
+ * selected). Listed after the board's own places, which win: a background
+ * agent's row opens where it came from.
+ */
+export function standingPinPlaces(
+  workspaces: readonly { id: string }[],
+  runs: readonly RunState[],
+): AgentPinPlace[] {
+  return [
+    ...workspaces.flatMap((workspace): AgentPinPlace[] => [
+      { key: workspacePinKey(workspace.id), target: { type: "workspace", workspaceId: workspace.id } },
+      { key: worktreeNoteKey(workspace.id), target: { type: "workspace", workspaceId: workspace.id } },
+    ]),
+    ...runs.map((run) => ({ key: `run:${run.id}`, target: coraRunTarget(run) })),
+  ];
+}
+
+/**
+ * Where pin `number` opens, or null when nobody on screen holds it. The
+ * first place that matches wins, so callers list the board's cards before
+ * the bare panes. A sleeping agent opens on its sleeping card: the jump never
+ * wakes it, only the user's own Resume does.
+ */
+export function agentPinTarget(
+  prefs: Pick<AgentInboxPrefs, "pins">,
+  number: number,
+  places: readonly AgentPinPlace[],
+): NavigationTarget | null {
+  const holder = agentPinHolder(prefs, number);
+  if (holder === null) return null;
+  const place = places.find((entry) => entry.key === holder || (entry.conversation ?? null) === holder);
+  if (!place) return null;
+  if (place.target.type === "terminal" && place.target.resume) {
+    const { resume: _resume, ...rest } = place.target;
+    return rest;
+  }
+  return place.target;
 }
 
 export function renameAgent(prefs: AgentInboxPrefs, key: string, name: string): AgentInboxPrefs {

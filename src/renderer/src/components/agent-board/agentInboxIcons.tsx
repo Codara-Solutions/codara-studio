@@ -69,7 +69,13 @@ export const PinIcon = ({ size }: { size?: number }) => (
   </Icon>
 );
 
-export const RenameIcon = ({ size }: { size?: number }) => (
+export const UnpinIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="M12 17v5M15 9.3V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8M9 4.5V6M9 9v1.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2V16a1 1 0 0 0 1 1h11M2 2l20 20" />
+  </Icon>
+);
+
+export const RenameIcon =({ size }: { size?: number }) => (
   <Icon size={size}>
     <path d="M12 20h9M16.4 3.6a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z" />
   </Icon>
@@ -104,5 +110,11 @@ export const OpenIcon = ({ size }: { size?: number }) => (
 export const ChevronRightIcon = ({ size }: { size?: number }) => (
   <Icon size={size}>
     <path d="m9 18 6-6-6-6" />
+  </Icon>
+);
+
+export const ChevronLeftIcon = ({ size }: { size?: number }) => (
+  <Icon size={size}>
+    <path d="m15 18-6-6 6-6" />
   </Icon>
 );
