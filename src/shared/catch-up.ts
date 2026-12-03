@@ -30,6 +30,8 @@ export interface CatchUpReport {
   md: { finished: string[]; needs: string[]; asks: string[]; verified: string[] };
   /** A message with no blocks: what follows its first sentence, as Markdown. */
   body: string | null;
+  /** A message with no blocks that says nothing came of the turn ("Nothing new since the last report"). */
+  noResult?: boolean;
 }
 
 export interface CatchUpQuestion {
@@ -584,6 +586,7 @@ export function parseCatchUpReport(written: string): CatchUpReport {
     const finished = summary && !asking && !noResult ? [summary] : [];
     return {
       structured: false,
+      ...(noResult ? { noResult } : {}),
       finished,
       needs: null,
       asks,
@@ -818,10 +821,15 @@ function ask(questions: CatchUpQuestion[], text: string, at: number, md?: string
  * report's alone: its list of open asks, its "Still waiting" lines and a
  * closing question; a report that asks nothing leaves none. An ask it
  * repeats keeps its count and whether it was seen. The report's results are
- * one Finished item, which replaces an item with the same headline.
+ * one Finished item, which replaces an item with the same headline. A
+ * wake-up that says nothing came of the turn says nothing new about the asks
+ * or the work running either: what it does not name stays as it was.
  */
 export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at: number): CatchUpPane {
   const before = pane.answered ? [] : pane.questions;
+  if (report.noResult && report.needs === null && report.asks.length === 0) {
+    return report.running === null ? pane : { ...pane, running: runningOf(report.running, at), updatedAt: at };
+  }
   // Each open question matches at most one ask of this report, and two asks
   // of this report are never folded into one.
   const used = new Set<string>();
@@ -874,8 +882,9 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     finished = [...finished.filter((item) => questionKey(item.text) !== same), { key, text: headline, at, ...items, ...proof, ...body }];
   }
   // What runs is what the latest report says runs: a wake-up saying the
-  // build finished, with no Still running of its own, clears it.
-  const running = (report.running ?? []).slice(0, RUNNING_MAX).map((text) => ({ key: questionKey(text), text, at }));
+  // build finished, with no Still running of its own, clears it; one saying
+  // nothing new, with none, leaves it.
+  const running = report.noResult && report.running === null ? pane.running : runningOf(report.running ?? [], at);
   return {
     ...pane,
     questions: questions.slice(-QUESTIONS_MAX),
@@ -884,6 +893,10 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     answered: false,
     updatedAt: at,
   };
+}
+
+function runningOf(texts: readonly string[], at: number): CatchUpItem[] {
+  return texts.slice(0, RUNNING_MAX).map((text) => ({ key: questionKey(text), text, at }));
 }
 
 /**

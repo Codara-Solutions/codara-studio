@@ -106,7 +106,10 @@ test("the same question in three reports is one row asked 3 times", ({ mod }) =>
 
 test("a newer report replaces the session's older asks", ({ mod }) => {
   let state = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Pick a name for the bucket?"])), MIN);
-  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Background build finished, nothing new."), 2 * MIN);
+  // A wake-up that says nothing came of the turn says nothing about the asks either.
+  const quiet = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Nothing new since the last report."), 90_000);
+  assert.equal(quiet, state, "a report with no result and no asks leaves the asks and what runs as they were");
+  state = mod.applyCatchUpReport(state, mod.parseCatchUpReport("Background build finished."), 2 * MIN);
   assert.deepEqual(state.questions, [], "a report that asks nothing leaves no ask");
   state = mod.applyCatchUpReport(state, mod.parseCatchUpReport(report(["Pick a name for the bucket?", "Ship on Friday?"])), 3 * MIN);
   assert.equal(state.questions.length, 2);
@@ -730,6 +733,7 @@ test("a shorter Still waiting repeat keeps the fuller ask and adds none; one lin
   assert.equal(state.questions.length, 2);
   const fuller = state.questions.map((question) => [question.text, question.body]);
   for (const [at, line] of [
+    [90_000, "Nothing finished yet since the last report."],
     [2 * MIN, "Still waiting: your Approve on [#182](https://github.com/acme/almanac/pull/182), the bucket name."],
     [3 * MIN, "Nothing new since the last report. Still running: the builders. Still waiting: your Approve on #182 and the bucket name."],
   ]) {
