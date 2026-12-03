@@ -1521,7 +1521,13 @@ needs no new place in the rail.
 - A pinned row shows its number as a small quiet key cap in its workspace
   tile's place: `--panel-3` face, `--rule` edge, mono digit in `--ink-dim`.
   The tile's colour tints only the cap's bottom edge, never a fill. Its
-  tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS).
+  tooltip names the real chord ("Alt+3 opens it", "⌃3 opens it" on macOS),
+  or only "Pinned as 3" when the user gave those keys to something else.
+- A workspace row in the Workspaces view has the same Pin as (and Unpin) in
+  its menu, the same grid in place of the list, and the same key cap right
+  after its name (after the branch on a worktree row): the name gives way,
+  never the tab count or the hover actions, and the tile keeps the
+  workspace's identity.
 - Pinned rows lead their own section, by number; nothing else moves.
 - A session's number belongs to its conversation: the runtime and session id
   Studio holds for the pane (`agentSession`: Claude's forced id, Codex's

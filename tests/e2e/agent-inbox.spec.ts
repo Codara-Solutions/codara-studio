@@ -646,6 +646,33 @@ test("the Agents tab is an inbox with sections, settle, undo and merge", async (
       await expect(row(page, "p-forge")).toBeVisible();
     });
 
+    await test.step("a workspace takes a number too, and the chord selects it", async () => {
+      await viewTab(page, "Workspaces").click();
+      const finance = page.locator('[data-workspace-id="ws-cos"]').first();
+      await finance.click({ button: "right" });
+      const menu = page.getByRole("menu", { name: "Workspace actions" });
+      await menu.getByRole("menuitem", { name: "Pin as" }).click();
+      const grid = menu.getByRole("group", { name: "Pin Finance as" });
+      await expect(grid.getByRole("menuitemradio", { name: "3, taken by Backtest 2026, swaps" })).toBeVisible();
+      await expect(grid.getByRole("menuitemradio", { name: "1, free" })).toBeFocused();
+      if (SHOTS) await menu.screenshot({ path: join(SHOTS, "workspace-pin-as.png") });
+      await page.keyboard.press("5");
+      await expect(menu).toHaveCount(0);
+      await expect(finance.locator("[data-agent-pin]").first()).toHaveText("5");
+      if (SHOTS) await finance.screenshot({ path: join(SHOTS, "workspace-pin-keycap.png") });
+      await page.locator('[data-workspace-id="ws-trading"]').first().click();
+      await expect(page.locator('[data-workspace-id="ws-trading"]').first()).toHaveAttribute("data-active", "true");
+      await page.keyboard.press(PINNED(5));
+      await expect(finance).toHaveAttribute("data-active", "true", { timeout: 10_000 });
+      // One set of nine: the workspace's 5 shows as taken in a session's grid.
+      await viewTab(page, "Agents").click();
+      await row(page, "p-forge").locator("[data-agent-card-open]").click({ button: "right" });
+      const rowMenu = page.getByRole("menu", { name: "Actions for Backtest 2026" });
+      await rowMenu.getByRole("menuitem", { name: "Pin as" }).click();
+      await expect(rowMenu.getByRole("menuitemradio", { name: "5, taken by Finance, swaps" })).toBeVisible();
+      await page.keyboard.press("Escape");
+    });
+
     await test.step("what the user decided survives a reload", async () => {
       await page.reload();
       await page.waitForLoadState("domcontentloaded");

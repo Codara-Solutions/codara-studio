@@ -138,32 +138,6 @@
   color: var(--ink-dim);
 }
 
-/* A pinned row's number in the tile's place: a quiet key cap, the app's
-   .spark-kbd at the tile's size. No fill of its own; the workspace colour
-   tints only its bottom edge. */
-.agent-inbox-row__key {
-  flex: 0 0 auto;
-  display: inline-grid;
-  place-items: center;
-  box-sizing: border-box;
-  width: 15px;
-  height: 15px;
-  border: 1px solid var(--rule);
-  border-radius: 4px;
-  background: var(--panel-3);
-  box-shadow: inset 0 -1.5px 0 var(--rule-strong);
-  color: var(--ink-dim);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.agent-inbox-row__key.is-tinted {
-  box-shadow: inset 0 -1.5px 0 color-mix(in oklab, var(--tile-accent) 70%, transparent);
-}
-
 .agent-inbox-row__status,
 .agent-inbox-row__age {
   flex: 0 0 auto;
@@ -522,7 +496,7 @@
 }
 
 .agent-inbox-row.is-settled .agent-inbox-row__tile,
-.agent-inbox-row.is-settled .agent-inbox-row__key {
+.agent-inbox-row.is-settled .pin-key {
   opacity: 0.55;
 }
 
@@ -684,70 +658,6 @@
 .agent-inbox-menu__pin-now {
   margin-right: 4px;
   font-family: var(--font-mono);
-}
-
-/* Pin as: the numbers 1 to 9 in a 3 by 3 grid, in place of the list. */
-.agent-pin-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 28px);
-  gap: 6px;
-  padding: 4px 8px 2px;
-}
-
-.agent-pin-grid__cell {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid var(--rule);
-  border-radius: 6px;
-  background: var(--panel-3);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  cursor: default;
-  transition: background var(--motion-fast) var(--ease-out);
-}
-
-.agent-pin-grid__cell:hover {
-  background: var(--hover-strong);
-}
-
-.agent-pin-grid__cell:focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* Held by another row: a short bar in its workspace's colour. */
-.agent-pin-grid__cell.is-taken::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  bottom: 4px;
-  width: 10px;
-  height: 2px;
-  margin-left: -5px;
-  border-radius: 1px;
-  background: var(--muted-2);
-}
-
-.agent-pin-grid__cell.is-taken.is-tinted::after {
-  background: var(--tile-accent);
-}
-
-.agent-pin-grid__cell.is-own {
-  border-color: var(--rule-strong);
-  background: var(--hover-strong);
-  font-weight: 600;
-}
-
-.agent-pin-grid__note {
-  margin: 4px 8px 4px;
-  color: var(--muted);
-  font-size: 11px;
 }
 
 .agent-inbox-menu__confirm {
