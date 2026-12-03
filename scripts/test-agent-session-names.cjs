@@ -433,6 +433,31 @@ function checkConversations(conv, registry) {
   pi.of({ ...resumed, state: "working" });
   check("Pi: a resumed session is taken once a turn ends in it", pi.of({ ...resumed, state: "done" })?.sessionId === "h-2");
 
+  // The app's order: the first Pi exits, the board drops the pane (no agent
+  // in it), then a new Pi starts and the tracker re-marks the old session.
+  const gap = createPaneConversations(() => record);
+  record = rec("h-5", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + MIN) });
+  gap.of(piPane);
+  gap.keep(new Set());
+  record = rec("h-5", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 30 * MIN) });
+  check(
+    "Pi: the last Pi's session is not the new one's after the pane had no agent",
+    gap.of(fresh) === null && gap.of({ ...fresh, state: "working" }) === null,
+  );
+  record = rec("h-6", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 31 * MIN) });
+  check("Pi: and its own session is taken then", gap.of({ ...fresh, state: "working" })?.sessionId === "h-6");
+  // Only so many left panes are remembered.
+  const many = createPaneConversations(() => record);
+  for (let i = 0; i < 70; i += 1) {
+    record = rec(`m-${i}`, { runtime: "pi", active: true, source: "process", timestamp: at(T0 + MIN) });
+    many.of({ ...piPane, paneId: `q-${i}` });
+    many.keep(new Set());
+  }
+  record = rec("m-69", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 30 * MIN) });
+  check("Pi: the newest left pane is remembered", many.of({ ...fresh, paneId: "q-69" }) === null);
+  record = rec("m-0", { runtime: "pi", active: true, source: "process", timestamp: at(T0 + 30 * MIN) });
+  check("Pi: the oldest of more than 64 is not", many.of({ ...fresh, paneId: "q-0" })?.sessionId === "m-0");
+
   panes.keep(new Set());
   record = rec("c-9", { source: "prompt", timestamp: at(T0 + 80 * MIN) });
   check("a closed pane is forgotten", panes.of(pane({ state: "working" }))?.sessionId === "c-9");

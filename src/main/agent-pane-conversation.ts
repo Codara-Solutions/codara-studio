@@ -37,13 +37,15 @@ export interface PaneConversation {
 export interface PaneConversations {
   /** The pane's conversation now, or null when it is not known. */
   of: (pane: ConversationPane) => PaneConversation | null;
-  /** Forgets panes that are no longer awake agents. */
+  /** Forgets panes that are no longer awake agents, but for the id of their last conversation. */
   keep: (paneIds: ReadonlySet<string>) => void;
 }
 
 // A hook can land a little before the notifier sees the agent start.
 const START_SLACK_MS = 5_000;
 const MID_TURN = new Set(["working", "blocked", "stalled", "background"]);
+// Panes whose last conversation is remembered after their agent left.
+const PREVIOUS_MAX = 64;
 
 interface PaneState {
   sessionSince: number;
@@ -59,6 +61,10 @@ interface PaneState {
 
 export function createPaneConversations(latest: (paneId: string) => SessionStartRecord | null): PaneConversations {
   const panes = new Map<string, PaneState>();
+  // The last conversation of a pane whose agent left. The board drops the
+  // pane's state then (`keep`), and the next agent in the pane still has to be
+  // told apart from it (`before`). Newest last; the oldest goes at the cap.
+  const previous = new Map<string, string>();
 
   return {
     of(pane) {
@@ -69,7 +75,7 @@ export function createPaneConversations(latest: (paneId: string) => SessionStart
           runtime: pane.runtime,
           current: null,
           last: null,
-          before: state?.last ?? state?.before ?? null,
+          before: state?.last ?? state?.before ?? previous.get(pane.paneId) ?? null,
           turnSeen: false,
           turnEnded: false,
         };
@@ -102,7 +108,17 @@ export function createPaneConversations(latest: (paneId: string) => SessionStart
       return state.current;
     },
     keep(paneIds) {
-      for (const paneId of panes.keys()) if (!paneIds.has(paneId)) panes.delete(paneId);
+      for (const [paneId, state] of panes) {
+        if (paneIds.has(paneId)) continue;
+        const last = state.last ?? state.before;
+        if (last) {
+          previous.delete(paneId);
+          previous.set(paneId, last);
+          const oldest = previous.keys().next();
+          if (previous.size > PREVIOUS_MAX && !oldest.done) previous.delete(oldest.value);
+        }
+        panes.delete(paneId);
+      }
     },
   };
 }
