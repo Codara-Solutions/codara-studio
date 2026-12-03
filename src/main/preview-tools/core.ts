@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { localFilePath } from "@shared/local-file-address";
 import { callTarget, markAgentAction, markAgentActionDone } from "../browser/agent-action";
 import { findElements } from "../browser/find";
+import { touchEmulated } from "../browser/touch-input";
 import { browserBackend, resolveBrowserTarget, type BrowserTarget } from "../browser/targets";
 import { normalizeWaitRequest, waitForPage, WaitRequestError } from "../browser/wait";
 import { requestPreviewOp, type PreviewOpName } from "../preview-bridge";
@@ -111,6 +112,13 @@ async function find(params: Record<string, unknown>): Promise<unknown> {
   return { ...result, hint: "Nothing matched. Try other words, or read the page with codara_preview_snapshot." };
 }
 
+// The click is played in the page; while the tab emulates touch it is a tap.
+// Set here, never by the caller.
+async function click(params: Record<string, unknown>): Promise<unknown> {
+  const target = await callTarget(params);
+  return requestPreviewOp("click", { ...params, touch: target ? touchEmulated(target.session) : false });
+}
+
 export const corePreviewTools: PreviewToolTable = {
   "preview.list": list,
   "preview.navigate": acting(navigate),
@@ -118,7 +126,7 @@ export const corePreviewTools: PreviewToolTable = {
   "preview.url": rendererOp("url"),
   "preview.snapshot": rendererOp("snapshot"),
   "preview.evaluate": acting(rendererOp("evaluate")),
-  "preview.click": acting(rendererOp("click")),
+  "preview.click": acting(click),
   "preview.type": acting(rendererOp("type")),
   "preview.wait_for": { run: waitFor, targets: "any" },
   "preview.find": { run: find, targets: "any" },

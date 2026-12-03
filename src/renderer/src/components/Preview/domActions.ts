@@ -18,7 +18,66 @@ export async function locateProbe(opts: { selector: string }, createDOM: typeof 
   }
 }
 
-export async function clickProbe(opts: { selector: string; watch?: boolean }, createDOM: typeof createPreviewDOM) {
+/**
+ * One finger on a page that emulates touch, played as the page's own events:
+ * pointer events of type touch and touch events, and for a tap the mouse
+ * events and the click a phone sends after them. Chromium takes no protocol
+ * touch input for a Codara tab (a <webview> guest), and its mouse-to-touch
+ * switch turns the user's own pointer into a touch circle, so the events are
+ * made here. Between the steps of a swipe the finger waits on window. A page
+ * that cancels touchstart or touchend gets no mouse events and no click, as
+ * on a phone.
+ */
+export function fingerProbe(step: { type: "start" | "move" | "end" | "cancel"; x: number; y: number; click?: boolean }, at?: Element | null) {
+  const host = window as unknown as { __codaraFinger?: { target: Element; prevented: boolean } };
+  const { x, y } = step;
+  if (step.type === "start") host.__codaraFinger = { target: at ?? document.elementFromPoint(x, y) ?? document.body, prevented: false };
+  const finger = host.__codaraFinger;
+  if (!finger) return { ok: false, clicked: false, error: "No finger is on the page: a swipe begins with a press." };
+  const target = finger.target;
+  const base = { bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y };
+  const pointer = (type: string, pressure: number) => target.dispatchEvent(new PointerEvent(type, {
+    ...base, pointerId: 1, pointerType: "touch", isPrimary: true, width: 1, height: 1, pressure,
+    button: type === "pointermove" ? -1 : 0, buttons: pressure ? 1 : 0,
+  }));
+  const touch = typeof Touch === "function" && typeof TouchEvent === "function"
+    ? new Touch({ identifier: 1, target, clientX: x, clientY: y, screenX: x, screenY: y, pageX: x + scrollX, pageY: y + scrollY })
+    : null;
+  const touchEvent = (type: string, down: boolean) => !touch || target.dispatchEvent(new TouchEvent(type, {
+    ...base, touches: down ? [touch] : [], targetTouches: down ? [touch] : [], changedTouches: [touch],
+  }));
+  let clicked = false;
+  if (step.type === "start") {
+    pointer("pointerdown", 0.5);
+    finger.prevented = !touchEvent("touchstart", true);
+  } else if (step.type === "move") {
+    pointer("pointermove", 0.5);
+    touchEvent("touchmove", true);
+  } else if (step.type === "end") {
+    delete host.__codaraFinger;
+    pointer("pointerup", 0);
+    const ended = touchEvent("touchend", false);
+    if (step.click && ended && !finger.prevented) {
+      const mouse = { ...base, button: 0 };
+      target.dispatchEvent(new MouseEvent("mousedown", mouse));
+      target.dispatchEvent(new MouseEvent("mouseup", mouse));
+      if (target instanceof HTMLElement) target.click();
+      else target.dispatchEvent(new MouseEvent("click", mouse));
+      clicked = true;
+    }
+  } else {
+    delete host.__codaraFinger;
+    pointer("pointercancel", 0);
+    touchEvent("touchcancel", false);
+  }
+  return { ok: true, clicked, tag: target.tagName.toLowerCase() };
+}
+
+export async function clickProbe(
+  opts: { selector: string; watch?: boolean; touch?: boolean },
+  createDOM: typeof createPreviewDOM,
+  finger?: typeof fingerProbe,
+) {
   const dom = createDOM();
   const el = await dom.ready(opts.selector);
   const { x, y } = dom.point(el);
@@ -41,6 +100,12 @@ export async function clickProbe(opts: { selector: string; watch?: boolean }, cr
     };
   }
   const opts2 = { bubbles: true, cancelable: true, view: window, clientX: x, clientY: y, button: 0 } as MouseEventInit;
+  if (opts.touch && finger) {
+    // The tab emulates a touch device: a click is a tap.
+    finger({ type: "start", x, y }, el);
+    const tap = finger({ type: "end", x, y, click: true });
+    return { ok: true, tag: el.tagName.toLowerCase(), x, y, touch: true, ...(tap.clicked ? {} : { clicked: false }) };
+  }
   el.dispatchEvent(new PointerEvent("pointerdown", opts2 as PointerEventInit));
   el.dispatchEvent(new MouseEvent("mousedown", opts2));
   el.dispatchEvent(new PointerEvent("pointerup", opts2 as PointerEventInit));

@@ -3,7 +3,8 @@
 // pixel ratio, mobile, touch, user agent). It works on any tab with a
 // session, so a Codara tab and a shared Chrome tab behave the same.
 //
-// Settings live with the tab's session until reset. A partial call changes
+// Settings live with the tab's session until reset, or until the agent that
+// set them ends (releaseEmulation). A partial call changes
 // only the fields it names. The Emulation domain has no enable command; its
 // overrides last as long as the protocol client that set them, so they are
 // sent again after the session re-attaches, and device metrics again after
@@ -218,6 +219,23 @@ const watched = new WeakSet<CdpSession>();
 // Sessions whose media and metrics another caller drives for a while (the
 // sizes capture); the resize watcher must not put the tab's own back then.
 const held = new WeakMap<CdpSession, number>();
+// The agents that set a tab's emulation, so it can be undone once the last
+// of them ends: one agent ending must not take a phone away from another
+// still working on the same tab. Strong references, dropped when the
+// session ends.
+const owners = new Map<CdpSession, Set<string>>();
+// A release resetting a tab; a call on that tab waits for it, or it would
+// read the state the reset is about to drop.
+const releasing = new WeakMap<CdpSession, Promise<void>>();
+// Owners something releases (emulation-release.ts). Any other key, such as
+// "agent" for a caller with no run, pane or pid, would hold a tab forever.
+const RELEASABLE_OWNER = /^(run|pane|pid):./;
+
+/** The owner key to record for a call main stamped with this driver (agent-driver.ts), if any. */
+export function emulationOwnerOf(driver: unknown): string | undefined {
+  const key = driver && typeof driver === "object" ? (driver as { key?: unknown }).key : undefined;
+  return typeof key === "string" && RELEASABLE_OWNER.test(key) ? key : undefined;
+}
 
 export function currentEmulation(target: { session: CdpSession }): EmulationState {
   return { ...(states.get(target.session) ?? emptyEmulation()) };
@@ -282,8 +300,11 @@ async function sendGroup(session: CdpSession, group: Group, state: EmulationStat
       });
       return;
     case "touch":
+      // Never Emulation.setEmitTouchEventsForMouse: Chromium then draws the
+      // user's own mouse pointer as a touch circle over the whole window,
+      // and it stays after the tab is gone. The input tools send touch
+      // themselves while touch is on (touch-input.ts).
       await session.send("Emulation.setTouchEmulationEnabled", state.touch ? { enabled: true, maxTouchPoints: 5 } : { enabled: false });
-      await session.send("Emulation.setEmitTouchEventsForMouse", { enabled: state.touch === true, configuration: state.mobile ? "mobile" : "desktop" });
       return;
     case "userAgent":
       // An empty user agent removes the override.
@@ -330,6 +351,7 @@ async function metricsHold(session: CdpSession, state: EmulationState): Promise<
 function watchSession(session: CdpSession): void {
   if (watched.has(session)) return;
   watched.add(session);
+  session.onDispose?.(() => owners.delete(session));
   // Electron resets a guest's device metrics when its <webview> is resized
   // or shown (a background tab brought forward), and the page's frame
   // resizes with it; put the metrics back when they no longer hold.
@@ -381,9 +403,17 @@ function watchSession(session: CdpSession): void {
 export async function applyEmulation(
   target: { session: CdpSession },
   changes: EmulationSettings,
-  options: { reset?: boolean } = {},
+  options: { reset?: boolean; owner?: string } = {},
 ): Promise<EmulationState> {
-  const session = target.session;
+  await releasing.get(target.session);
+  return applyNow(target.session, changes, options);
+}
+
+async function applyNow(
+  session: CdpSession,
+  changes: EmulationSettings,
+  options: { reset?: boolean; owner?: string },
+): Promise<EmulationState> {
   const previous = states.get(session) ?? emptyEmulation();
   const next: EmulationState = { ...(options.reset ? emptyEmulation() : previous), ...changes };
   settleDeviceName(next);
@@ -391,19 +421,68 @@ export async function applyEmulation(
   for (const key of Object.keys(next) as Array<keyof EmulationState>) {
     if (!sameValue(previous[key], next[key])) groups.add(GROUP_OF[key]);
   }
-  // Touch events from mouse input follow the mobile flag too.
-  if (groups.has("metrics") && next.touch) groups.add("touch");
   for (const group of ALL_GROUPS) {
     if (groups.has(group)) await sendGroup(session, group, next);
   }
-  if (sameValue(next, emptyEmulation())) states.delete(session);
-  else states.set(session, next);
+  if (sameValue(next, emptyEmulation())) {
+    states.delete(session);
+    owners.delete(session);
+  } else {
+    states.set(session, next);
+    // A call that names nothing (reading the state) owns nothing; one that
+    // sets what is already in force relies on it, so it holds it too.
+    const named = options.reset || Object.keys(changes).length > 0;
+    if (options.owner && RELEASABLE_OWNER.test(options.owner) && named) {
+      const set = owners.get(session) ?? new Set<string>();
+      set.add(options.owner);
+      owners.set(session, set);
+    }
+  }
   watchSession(session);
   return { ...next };
 }
 
 export async function resetEmulation(target: { session: CdpSession }): Promise<void> {
   await applyEmulation(target, {}, { reset: true });
+}
+
+/** The agents (driver keys, agent-driver.ts) whose emulation is in force on some tab. */
+export function emulationOwners(): string[] {
+  const all = new Set<string>();
+  for (const set of owners.values()) for (const owner of set) all.add(owner);
+  return [...all];
+}
+
+/**
+ * The agent stopped using the browser (its run or pane session ended): every
+ * tab it emulated goes back to its own settings, so nothing it set outlives
+ * its use of the tab. Returns how many tabs were reset.
+ */
+export async function releaseEmulation(owner: string): Promise<number> {
+  let count = 0;
+  for (const [session, set] of [...owners]) {
+    if (!set.delete(owner)) continue;
+    // Another agent still relies on this tab's emulation.
+    if (set.size) continue;
+    owners.delete(session);
+    if (session.isDisposed) continue;
+    count += 1;
+    // A detached client's overrides went with it; attaching again only to
+    // clear them would bring a browser's debugging bar back.
+    if (!session.isAttached()) {
+      states.delete(session);
+      continue;
+    }
+    const reset = applyNow(session, {}, { reset: true })
+      .then(() => {})
+      .catch(() => {})
+      // A reset that could not be sent must not come back on a re-attach.
+      .then(() => { states.delete(session); });
+    releasing.set(session, reset);
+    await reset;
+    if (releasing.get(session) === reset) releasing.delete(session);
+  }
+  return count;
 }
 
 /**
