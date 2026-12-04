@@ -66,6 +66,12 @@ export const AGENT_BOOT_WINDOW_MS = 60_000;
 // `ps -o lstart` has one-second resolution, so a child can read as starting
 // up to a second BEFORE its parent.
 const START_SLACK_MS = 1_500;
+// What one of Codex's own servers starts with itself (npx's shell and node, a
+// Python venv's interpreter) comes up within a second or two of it. Codex can
+// open its servers with the first message, inside a turn, so a model calling
+// a server's command-running tool soon after must not pass: past this window
+// a process under a server is judged like any other child.
+export const CODEX_SERVER_START_WINDOW_MS = 5_000;
 // powerlevel10k's git status (gitstatus) forks copies of the pane's shell
 // that disown themselves (`&!`): they leave the pane's tree for init (or a
 // subreaper) but stay in the shell's session on its terminal, and one of them
@@ -253,13 +259,12 @@ function isCodexOwnServer(
 /**
  * Is `entry` part of one of Codex's own servers (`servers`, proved above it):
  * a process the server started with itself, in its process group and its
- * session, within the boot window of the server's own start?
+ * session, within CODEX_SERVER_START_WINDOW_MS of the server's own start?
  */
 function startedWithCodexServer(
   entry: CensusProcess,
   servers: ReadonlyMap<number, CensusProcess>,
   byPid: ReadonlyMap<number, CensusProcess>,
-  bootWindowMs: number,
 ): boolean {
   const seen = new Set<number>();
   let server: CensusProcess | undefined;
@@ -275,7 +280,7 @@ function startedWithCodexServer(
     entry.processGroupId === server.pid &&
     entry.sessionId === server.sessionId &&
     entry.startMs >= server.startMs - START_SLACK_MS &&
-    entry.startMs <= server.startMs + bootWindowMs
+    entry.startMs <= server.startMs + CODEX_SERVER_START_WINDOW_MS
   );
 }
 
@@ -603,13 +608,16 @@ export function classifyPaneProcessTree(
       // helper runs or by where Codex started them. What they started with
       // themselves goes with them; anything later is judged on its own.
       if (runtime === "codex") {
+        const late = entry.startMs === null || entry.startMs > agentStart + bootWindowMs;
         if (isCodexOwnHelper(entry, agent.pid, byPid, underAgent) || isCodexOwnServer(entry, agent.pid, byPid, underAgent)) {
           codexServers.set(entry.pid, entry);
-          const late = entry.startMs === null || entry.startMs > agentStart + bootWindowMs;
           if (late) codexHelpers.push(entry);
           continue;
         }
-        if (startedWithCodexServer(entry, codexServers, byPid, bootWindowMs)) continue;
+        if (startedWithCodexServer(entry, codexServers, byPid)) {
+          if (late) codexHelpers.push(entry);
+          continue;
+        }
       }
       if (entry.startMs === null) {
         return { ok: false, reason: "process-list-unavailable", detail: `start of ${entry.pid} unknown` };

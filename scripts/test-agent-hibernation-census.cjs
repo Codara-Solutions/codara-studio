@@ -576,7 +576,7 @@ async function main() {
     verdict = classifyPaneProcessTree(pane, 620, "codex");
     check(
       "codex: MCP servers opened with the first message, and what they started with themselves, may sleep",
-      verdict.ok === true && /codex helpers 622 python3 \+78s, 623 npm \+78s, 626 codex-code-mode-host \+83s$/.test(verdict.note ?? ""),
+      verdict.ok === true && /codex helpers 622 python3 \+78s, 623 npm \+78s, 626 codex-code-mode-host \+83s, 624 sh \+79s, 625 node \+79s$/.test(verdict.note ?? ""),
       verdict,
     );
     verdict = classifyPaneProcessTree([shell, agent, ...servers.map((entry) => ({ ...entry, startMs: entry.startMs - 75_000 }))], 620, "codex");
@@ -588,6 +588,10 @@ async function main() {
       ["a late child whose session is unknown", proc(627, 621, 120_000, "node /tmp/fake-work.js"), /^late child 627 node/],
       ["a shell in Codex's session, in a group of its own", at(proc(627, 621, 120_000, "/bin/sh -c fake"), 620, 627), /^late child 627 sh/],
       ["a process a server started later", at(proc(627, 622, 200_000, "node /tmp/fake-browser.js"), 620, 622), /^late child 627 node \+200s$/],
+      // A turn calling a command-running tool of a server opened with the same
+      // message: the command runs in the server's group and session.
+      ["a command a server ran in its group during the turn", at(proc(627, 622, 98_000, "/bin/sh -c 'npm run dev'"), 620, 622), /^late child 627 sh \+98s$/],
+      ["a process a server started a few seconds after itself", at(proc(627, 622, 84_000, "node /tmp/fake-work.js"), 620, 622), /^late child 627 node \+84s$/],
       ["a process a server started outside its group", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 620, 627), /^late child 627 node \+79s$/],
       ["a process a server started in another session", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 627, 622), /^late child 627 node \+79s$/],
     ];
