@@ -62,6 +62,7 @@ import {
   type CensusProcess,
 } from "./agent-hibernation-census";
 import {
+  agentBusyDetail,
   composerSeen,
   idleMsUnderPressure,
   isAgentHibernationRuntime,
@@ -585,7 +586,12 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
       ? { ok: false, result: { ok: false, reason: stateRefusal, ...(seen ? { detail: seen } : {}) } }
       : null;
   if (stateRefusal && !unsent) {
-    const detail = stateRefusal === "scheduled-work" ? evidence?.scheduledWork : null;
+    const detail =
+      stateRefusal === "scheduled-work"
+        ? evidence?.scheduledWork
+        : stateRefusal === "agent-busy"
+          ? agentBusyDetail(evidence)
+          : null;
     return { ok: false, result: { ok: false, reason: stateRefusal, ...(detail ? { detail } : {}) } };
   }
   const now = deps.now();
@@ -640,8 +646,8 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
 }
 
 // One line per change of verdict; a sleep or a failed stop always logs. The
-// not-idle detail carries ages that change every tick, so only the reason
-// counts as a change there. A pane kept awake for the same reason is logged
+// not-idle detail carries ages that change every tick and the agent-busy one
+// counts of tool calls and tasks, so only the reason counts as a change there. A pane kept awake for the same reason is logged
 // again once an hour with the detail of the moment, so a pane that never
 // sleeps says why in the log of any day, not only on the line that started it.
 function noteVerdict(paneId: string, result: AgentHibernationResult, deps: AgentHibernationDeps, context: string): void {
@@ -651,7 +657,9 @@ function noteVerdict(paneId: string, result: AgentHibernationResult, deps: Agent
     return;
   }
   if (result.reason === "in-flight") return;
-  const key = result.reason === "not-idle-long-enough" ? result.reason : `${result.reason}|${result.detail ?? ""}`;
+  const key = result.reason === "not-idle-long-enough" || result.reason === "agent-busy"
+    ? result.reason
+    : `${result.reason}|${result.detail ?? ""}`;
   const now = deps.now();
   const previous = lastLogged.get(paneId);
   const same = previous?.key === key;

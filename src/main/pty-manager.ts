@@ -227,6 +227,8 @@ interface Session {
   // A `claude` or `codex` started here carries Codara's per-launch flags:
   // Codara started it, or the pane's shell defines the wrapper functions.
   agentFlagsReachCli: boolean;
+  // The command Codara started the pane with, as given (before its flags).
+  startupCommand?: string;
   // Revokes the pane's own socket token (SPARK_PANE_TOKEN) once its process
   // is gone, so a leaked copy cannot act for a pane that no longer exists.
   revokePaneAccess?: () => void;
@@ -1593,6 +1595,7 @@ function doSpawn(
     lastOutputAt: createdAt,
     lastAttachAt: createdAt,
     agentFlagsReachCli: AGENT_WRAPPING_FAMILIES.has(opts.shell.family) || Boolean(opts.startupCommand),
+    startupCommand: opts.startupCommand?.trim() || undefined,
     cwd,
     pty,
     webContents: opts.webContents ?? stranded?.webContents ?? null,
@@ -2263,6 +2266,11 @@ export function killIfGeneration(
  */
 export function sessionAgentFlagsReachCli(id: string): boolean {
   return sessions.get(id)?.agentFlagsReachCli === true;
+}
+
+/** The command Codara started the pane with; undefined for a plain shell or a remote pane. */
+export function sessionStartupCommand(id: string): string | undefined {
+  return sessions.get(id)?.startupCommand;
 }
 
 export function nativeCodexProfileId(id: string): string | undefined {

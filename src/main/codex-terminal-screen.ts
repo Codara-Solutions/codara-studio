@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/headless";
-import { classifyCodexScreen } from "@shared/agent-patterns";
+import { classifyCodexScreen, classifyCodexTurnScreen } from "@shared/agent-patterns";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 
@@ -37,6 +37,12 @@ export class CodexTerminalScreen {
   state(): "working" | "idle" | null {
     if (this.disposed || this.pending > 0) return null;
     return this.readState();
+  }
+
+  /** state(), except that a busy line for MCP servers starting reads idle. */
+  turnState(): "working" | "idle" | null {
+    if (this.disposed || this.pending > 0) return null;
+    return classifyCodexTurnScreen(this.readFrame());
   }
 
   /** Its input box as the screen shows it (agent-composer-screen.ts); null while bytes are still parsed. */
