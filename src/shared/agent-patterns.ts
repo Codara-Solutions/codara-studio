@@ -343,6 +343,60 @@ export function runtimeFromCommandLine(cmdLine: string): AgentRuntime | null {
   return null;
 }
 
+const CODEX_BARE_FLAGS = new Set([
+  "--yolo",
+  "--dangerously-bypass-approvals-and-sandbox",
+  "--full-auto",
+  "--search",
+  "--oss",
+  "--no-alt-screen",
+  "--last",
+  "--all",
+]);
+const CODEX_VALUE_FLAGS = new Set([
+  "-m", "--model", "-c", "--config", "-p", "--profile", "-s", "--sandbox",
+  "-a", "--ask-for-approval", "-C", "--cd", "--add-dir", "-i", "--image",
+  "--enable", "--disable", "--local-provider",
+]);
+
+/**
+ * Whether a Codex launch command gives Codex a prompt to run at once: false
+ * only for a plain `codex [resume|fork <id>]` with flags this reads; null for
+ * anything else (shell syntax, a substitution, an unknown flag), which a
+ * caller must treat as possibly carrying one.
+ */
+export function codexLaunchPrompted(cmdLine: string): boolean | null {
+  if (/[;&|<>$`()\\\r\n]/.test(cmdLine)) return null;
+  const words = cmdLine.trim().match(/"[^"]*"|'[^']*'|[^\s"']+|["']/g);
+  if (!words || words.some((word) => word === '"' || word === "'")) return null;
+  const tokens = words.map((word) => /^["']/.test(word) ? word.slice(1, -1) : word);
+  let index = 0;
+  const wrapper = tokens[0].toLowerCase().replace(/\.exe$/, "").split(/[/\\]/).pop();
+  if (wrapper && AGENT_LAUNCH_WRAPPERS.has(wrapper)) {
+    index = 1;
+    while (index < tokens.length && tokens[index].startsWith("-")) index += 1;
+  }
+  if (runtimeFromExecutable(tokens[index] ?? "") !== "codex") return null;
+  index += 1;
+  if (tokens[index] === "resume" || tokens[index] === "fork") {
+    index += 1;
+    if (tokens[index] !== undefined && !tokens[index].startsWith("-")) index += 1;
+  }
+  for (; index < tokens.length; index += 1) {
+    const token = tokens[index];
+    if (CODEX_BARE_FLAGS.has(token)) continue;
+    const eq = token.indexOf("=");
+    if (token.startsWith("--") && eq > 0 && CODEX_VALUE_FLAGS.has(token.slice(0, eq))) continue;
+    if (CODEX_VALUE_FLAGS.has(token) && index + 1 < tokens.length) {
+      index += 1;
+      continue;
+    }
+    if (token === "--" || !token.startsWith("-")) return true;
+    return null;
+  }
+  return false;
+}
+
 // Which first-party agent a live PROCESS is, from its `ps` command line. This
 // is the process-tree counterpart of runtimeFromCommandLine: that one reads a
 // shell command as typed (so `npx codex` resolves through the wrapper list),
@@ -719,6 +773,16 @@ export function classifyTail(
 // A rendered Codex frame separates the live status line from editable prompt
 // text. Only the status block immediately above the current composer can assert
 // work; quoted status text inside a draft or older transcript cannot.
+// Codex draws its MCP start-up as a busy status line ("Starting MCP servers
+// (1/3): name (0s • esc to interrupt)", older "Booting MCP server: name")
+// with or without a turn. Blanked to a bullet, which ends the live block.
+const CODEX_STARTUP_STATUS_RE = /^\s*(?:[•◦▌]\s*)?(?:Booting\s+MCP\s+server|Starting\s+MCP\s+servers?)\b.*$/gim;
+
+/** classifyCodexScreen, not counting Codex's MCP start-up line as a turn. */
+export function classifyCodexTurnScreen(tail: string): "working" | "idle" | null {
+  return classifyCodexScreen(stripAnsi(tail).replace(CODEX_STARTUP_STATUS_RE, "•"));
+}
+
 export function classifyCodexScreen(tail: string): "working" | "idle" | null {
   const lines = stripAnsi(tail).split(/\r?\n/);
   let composer = -1;

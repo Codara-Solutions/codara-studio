@@ -63,6 +63,7 @@ const notifyHarness = {
         "./pty-manager":
           "export function hasSession(id){ return !globalThis.__QG.dead.has(id); }\n" +
           "export function sessionAgentFlagsReachCli(){ return true; }\n" +
+          "export function sessionStartupCommand(){ return undefined; }\n" +
           "export function tap(id, h){ globalThis.__QG.taps.set(id, h); return () => globalThis.__QG.taps.delete(id); }\n" +
           "export function onExit(){ return () => {}; }\n" +
           "export function readTailChunks(){ return []; }\n" +

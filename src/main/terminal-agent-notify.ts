@@ -3,6 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import {
   classifyTail,
+  codexLaunchPrompted,
   coercePublicRuntime,
   countTeammateEvents,
   isPassThroughProcessCommand,
@@ -336,6 +337,11 @@ interface PaneWatcher {
   // anything shows a turn in this session, that report is start-up, not work.
   codexTurnSeen: boolean;
   codexStarting: boolean;
+  // Whether this Codex was launched with a prompt to run (null: unknown,
+  // which counts as with one). The pane's startup command speaks for the
+  // first launch only, until a shell command or an agent exit is seen.
+  codexLaunchPrompted: boolean | null;
+  startupCommandSpent: boolean;
   codexTitleBlocked: boolean;
   codexAnnouncedTurnIds: string[];
   codexRollout: CodexRolloutTail | null;
@@ -526,6 +532,8 @@ export function syncTerminalNotifyPanes(input: {
       codexAwaitingIdle: false,
       codexTurnSeen: false,
       codexStarting: false,
+      codexLaunchPrompted: null,
+      startupCommandSpent: false,
       codexTitleBlocked: false,
       codexAnnouncedTurnIds: [],
       codexRollout: null,
@@ -725,6 +733,7 @@ function resetAgentSession(w: PaneWatcher): void {
   w.lastProgramState = null;
   w.codexTurnSeen = false;
   w.codexStarting = false;
+  w.codexLaunchPrompted = null;
   w.lastTurnEnd = null;
   w.codexAnnouncedTurnIds = [];
   w.codexRollout = null;
@@ -936,7 +945,7 @@ function sweepTrustedClaude(w: PaneWatcher, now: number): void {
 function sweepCodexScreen(w: PaneWatcher, now: number): void {
   // A turn Codex was launched with (a session's brief) paints its busy footer
   // while the servers still start, and nothing else announces it.
-  if (w.codexScreen && w.codexStarting && w.codexScreen.state() === "working") {
+  if (w.codexScreen && w.codexStarting && w.codexScreen.turnState() === "working") {
     codexTurnSeen(w, now, "busy footer on screen");
   }
   if (!w.codexScreen || w.signals.programStatus || w.codexTitleBlocked) return;
@@ -1009,6 +1018,17 @@ function codexTurnSeen(w: PaneWatcher, now: number, why: string): void {
   w.codexStarting = false;
   tanLog(`pane=${w.paneId} Codex turn seen (${why}) while it reported working`);
   if (w.lastProgramState === "working" && w.state !== "blocked") enterWorking(w, now);
+}
+
+// A Codex with a prompt on its command line starts a turn of its own, maybe
+// only once its servers are up; only one known to have none can report
+// "working" with no turn.
+function codexLaunchedWithoutPrompt(w: PaneWatcher): boolean {
+  if (w.codexLaunchPrompted === null && !w.startupCommandSpent) {
+    const startup = pty.sessionStartupCommand(w.paneId);
+    if (startup) w.codexLaunchPrompted = codexLaunchPrompted(startup);
+  }
+  return w.codexLaunchPrompted === false;
 }
 
 function codexHasStructuredDone(w: PaneWatcher): boolean {
@@ -2168,22 +2188,27 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
   switch (report.state) {
     case "working":
       if (w.state === "blocked") promptResolved(w, now);
-      else if (w.runtime === "codex" && !w.codexTurnSeen && w.codexScreen?.state() !== "working") {
+      else if (
+        w.runtime === "codex" &&
+        !w.codexTurnSeen &&
+        codexLaunchedWithoutPrompt(w) &&
+        w.codexScreen?.turnState() !== "working"
+      ) {
         // The servers are starting and no turn exists: the chip stays where
         // it is (launching) and the pane reads idle.
         if (!w.codexStarting) tanLog(`pane=${w.paneId} Codex reports working before any turn (starting up), state stays ${w.state}`);
         w.codexStarting = true;
-      } else if (w.runtime === "codex" && !w.codexTurnSeen) {
-        codexTurnSeen(w, now, "busy footer on screen");
-        if (w.state !== "working") enterWorking(w, now);
-      }
-      // Only a transition into working is new activity (a queued message
-      // started); repeated working reports carry progress.
-      else if (previous !== "working") {
-        cancelPendingDone(w, "program working again");
-        enterWorking(w, now);
       } else {
-        w.lastWorkingAt = now;
+        // A held start-up whose turn shows now moves to working here.
+        codexTurnSeen(w, now, "working report with a busy footer or a launch prompt");
+        // Only a transition into working is new activity (a queued message
+        // started); repeated working reports carry progress.
+        if (previous !== "working") {
+          cancelPendingDone(w, "program working again");
+          enterWorking(w, now);
+        } else {
+          w.lastWorkingAt = now;
+        }
       }
       return;
     case "blocked":
@@ -2312,15 +2337,22 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
   // command marker beats banner sniffing), then live-state classification.
   w.ring = (w.ring + decoded).slice(-RING_MAX);
   let launchedRuntime: PublicAgentRuntime | null = null;
+  let launchCommand = "";
   for (const m of newMatches(OSC633E_G, text, carryLen)) {
-    const fromCmd = runtimeFromCommandLine(unescapeOsc633(m[1] ?? ""));
+    w.startupCommandSpent = true;
+    const command = unescapeOsc633(m[1] ?? "");
+    const fromCmd = runtimeFromCommandLine(command);
     const publicRuntime = fromCmd ? coercePublicRuntime(fromCmd) : null;
-    if (publicRuntime) launchedRuntime = publicRuntime;
+    if (publicRuntime) {
+      launchedRuntime = publicRuntime;
+      launchCommand = command;
+    }
   }
   if (launchedRuntime) {
     // A shell command marker means the user launched an agent. Launching a
     // TUI is not an agent turn.
     identifyRuntime(w, launchedRuntime, "command marker");
+    if (launchedRuntime === "codex") w.codexLaunchPrompted = codexLaunchPrompted(launchCommand);
     rearm(paneSourceKey(w.paneId));
   } else if (!w.runtime || w.lastEmittedState === null) {
     const window = w.ring.slice(-(decoded.length + SNIFF_OVERLAP));
@@ -2565,6 +2597,7 @@ function heuristicIdle(w: PaneWatcher, now: number, why: string, confirmMs: numb
 // stream (prompt marker, alt-screen leave) or in the process tree.
 function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   tanLog(`pane=${w.paneId} agent exited (${reason}); state was ${w.state}`);
+  w.startupCommandSpent = true;
   // A turn that was still mid-work when the TUI vanished ended somehow;
   // surface it. The user quitting the agent themselves is watching the pane.
   if (

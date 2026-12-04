@@ -521,6 +521,7 @@ const notifierStubs = {
         "./pty-manager":
           "export function hasSession(){ return true; }\n" +
           "export function sessionAgentFlagsReachCli(){ return true; }\n" +
+          "export function sessionStartupCommand(){ return undefined; }\n" +
           "export function tap(id, h){ globalThis.__AS.taps.set(id, h); return () => globalThis.__AS.taps.delete(id); }\n" +
           "export function onExit(id, h){ globalThis.__AS.exits.set(id, h); return () => globalThis.__AS.exits.delete(id); }\n" +
           "export function readTailChunks(){ return []; }\n" +

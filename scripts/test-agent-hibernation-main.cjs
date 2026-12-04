@@ -105,6 +105,7 @@ const harnessPlugin = (stubNotifier) => ({
               "export function sleepOutput(){ return null; }\n" +
               "export function hasSession(id){ return globalThis.__AH.live ? globalThis.__AH.live.has(id) : true; }\n" +
               "export function sessionAgentFlagsReachCli(){ return true; }\n" +
+              "export function sessionStartupCommand(){ return undefined; }\n" +
               "export function tap(id, h){ globalThis.__AH.taps.set(id, h); return () => globalThis.__AH.taps.delete(id); }\n" +
               "export function onExit(id, h){ globalThis.__AH.exits.set(id, h); return () => globalThis.__AH.exits.delete(id); }\n" +
               "export function readTailChunks(id){ return globalThis.__AH.tails?.[id] ?? []; }\n" +
@@ -1827,6 +1828,8 @@ async function main() {
     held.state.evidence.chipState = "working";
     for (let minute = 0; minute <= 125; minute += 1) {
       clock = NOW + minute * MIN;
+      // The counts in an agent-busy detail change as tools run: still the same refusal.
+      held.state.evidence.pendingToolCalls = minute % 3;
       await ah.hibernateAgentPane(request(), held.deps);
     }
     check(
