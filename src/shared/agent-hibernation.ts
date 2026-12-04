@@ -371,6 +371,26 @@ export function judgeAgentEvidence(
   return null;
 }
 
+/**
+ * For the log: which evidence held an agent judged "agent-busy", in the order
+ * judgeAgentEvidence reads it, so a refusal can be traced to its cause.
+ */
+export function agentBusyDetail(evidence: AgentHibernationEvidence | null): string | null {
+  if (!evidence) return null;
+  const held: string[] = [];
+  if (evidence.state !== "idle") {
+    held.push(`state ${evidence.state}${evidence.structured === true ? " (reported by the agent)" : " (read from the screen)"}`);
+  }
+  if (evidence.chipState === "background") held.push("chip background");
+  if (evidence.turnActive) held.push("turn open");
+  if (evidence.pendingDone) held.push("turn end pending");
+  if (evidence.pendingToolCalls > 0) held.push(`${evidence.pendingToolCalls} pending tool call${evidence.pendingToolCalls === 1 ? "" : "s"}`);
+  if (evidence.backgroundRunning > 0) held.push(`${evidence.backgroundRunning} background task${evidence.backgroundRunning === 1 ? "" : "s"}`);
+  if (evidence.teammatesActive > 0) held.push(`${evidence.teammatesActive} teammate${evidence.teammatesActive === 1 ? "" : "s"}`);
+  if (evidence.codexAwaitingIdle) held.push("awaiting Codex's idle screen");
+  return held.length > 0 ? held.join(", ") : null;
+}
+
 /** Keys that could leave text in the box came after the last submit and the last clear. */
 export function unsentInputBelieved(evidence: AgentHibernationEvidence): boolean {
   return evidence.lastComposerEditAt > Math.max(evidence.lastSubmitAt, evidence.lastComposerClearAt ?? 0);

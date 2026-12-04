@@ -59,6 +59,7 @@ import {
   type CensusProcess,
 } from "./agent-hibernation-census";
 import {
+  agentBusyDetail,
   composerSeen,
   idleMsUnderPressure,
   isAgentHibernationRuntime,
@@ -578,7 +579,12 @@ function judgeNow(request: AgentHibernationRequest, deps: AgentHibernationDeps, 
       ? { ok: false, result: { ok: false, reason: stateRefusal, ...(seen ? { detail: seen } : {}) } }
       : null;
   if (stateRefusal && !unsent) {
-    const detail = stateRefusal === "scheduled-work" ? evidence?.scheduledWork : null;
+    const detail =
+      stateRefusal === "scheduled-work"
+        ? evidence?.scheduledWork
+        : stateRefusal === "agent-busy"
+          ? agentBusyDetail(evidence)
+          : null;
     return { ok: false, result: { ok: false, reason: stateRefusal, ...(detail ? { detail } : {}) } };
   }
   const now = deps.now();

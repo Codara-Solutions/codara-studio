@@ -331,6 +331,11 @@ interface PaneWatcher {
   codexIdleSince: number | null;
   // Explicit outcomes outrank an old busy frame until Codex paints its composer idle.
   codexAwaitingIdle: boolean;
+  // Codex reports "working" from launch until its MCP servers have started,
+  // turn or no turn (0.173: 30 s with servers that never answer). Before
+  // anything shows a turn in this session, that report is start-up, not work.
+  codexTurnSeen: boolean;
+  codexStarting: boolean;
   codexTitleBlocked: boolean;
   codexAnnouncedTurnIds: string[];
   codexRollout: CodexRolloutTail | null;
@@ -519,6 +524,8 @@ export function syncTerminalNotifyPanes(input: {
       codexScreen: null,
       codexIdleSince: null,
       codexAwaitingIdle: false,
+      codexTurnSeen: false,
+      codexStarting: false,
       codexTitleBlocked: false,
       codexAnnouncedTurnIds: [],
       codexRollout: null,
@@ -716,6 +723,8 @@ function resetAgentSession(w: PaneWatcher): void {
   w.scheduledSession = null;
   w.dialogWindowUntil = 0;
   w.lastProgramState = null;
+  w.codexTurnSeen = false;
+  w.codexStarting = false;
   w.lastTurnEnd = null;
   w.codexAnnouncedTurnIds = [];
   w.codexRollout = null;
@@ -925,6 +934,11 @@ function sweepTrustedClaude(w: PaneWatcher, now: number): void {
 }
 
 function sweepCodexScreen(w: PaneWatcher, now: number): void {
+  // A turn Codex was launched with (a session's brief) paints its busy footer
+  // while the servers still start, and nothing else announces it.
+  if (w.codexScreen && w.codexStarting && w.codexScreen.state() === "working") {
+    codexTurnSeen(w, now, "busy footer on screen");
+  }
   if (!w.codexScreen || w.signals.programStatus || w.codexTitleBlocked) return;
   const dimensions = pty.sessionDimensions(w.paneId);
   if (dimensions) w.codexScreen.resize(dimensions.cols, dimensions.rows);
@@ -984,6 +998,17 @@ function closeUnstartedCodexTurn(w: PaneWatcher, now: number): void {
   // Not an announcement: codexCompleted must not take a completion right
   // after this for a repeat of one already announced.
   turn.announcedAt = 0;
+}
+
+// Something showed a Codex turn in this session. A "working" report held back
+// as start-up is now the turn's.
+function codexTurnSeen(w: PaneWatcher, now: number, why: string): void {
+  if (w.runtime !== "codex" || w.codexTurnSeen) return;
+  w.codexTurnSeen = true;
+  if (!w.codexStarting) return;
+  w.codexStarting = false;
+  tanLog(`pane=${w.paneId} Codex turn seen (${why}) while it reported working`);
+  if (w.lastProgramState === "working" && w.state !== "blocked") enterWorking(w, now);
 }
 
 function codexHasStructuredDone(w: PaneWatcher): boolean {
@@ -1358,6 +1383,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   clearComposerScreen(w);
   w.composerGap = false;
   if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
+  if (!answersDialog) codexTurnSeen(w, now, "submit");
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
   // slash command, a turn the user stopped) leaves an idle turn behind, and
@@ -1738,6 +1764,8 @@ function codexCompleted(
   why: string,
 ): void {
   if (!rememberCodexTurn(w, turnId)) return;
+  w.codexTurnSeen = true;
+  w.codexStarting = false;
   if (typeof message === "string") w.finalMessage = message;
   // The same completion from the notify program and the session file.
   const repeat = !turnActive(w) && w.turn?.announced === true && now - w.turn.announcedAt < 5_000;
@@ -1822,6 +1850,7 @@ function handleCodexRolloutEvent(w: PaneWatcher, event: CodexRolloutEvent): void
   }
   if (event.type === "task_started") {
     w.codexAwaitingIdle = false;
+    codexTurnSeen(w, now, "session file task_started");
     if (!w.signals.programStatus && !w.codexTitleBlocked) enterWorking(w, now);
     // Program status or an approval owns the chip, but the turn is still
     // work seen since the submit: closeUnstartedCodexTurn must leave it open.
@@ -2133,9 +2162,21 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
   }
   const previous = w.lastProgramState;
   w.lastProgramState = report.state;
+  // What the last "working" stood for when it was only Codex starting up.
+  const startupOnly = w.codexStarting;
+  if (report.state !== "working") w.codexStarting = false;
   switch (report.state) {
     case "working":
       if (w.state === "blocked") promptResolved(w, now);
+      else if (w.runtime === "codex" && !w.codexTurnSeen && w.codexScreen?.state() !== "working") {
+        // The servers are starting and no turn exists: the chip stays where
+        // it is (launching) and the pane reads idle.
+        if (!w.codexStarting) tanLog(`pane=${w.paneId} Codex reports working before any turn (starting up), state stays ${w.state}`);
+        w.codexStarting = true;
+      } else if (w.runtime === "codex" && !w.codexTurnSeen) {
+        codexTurnSeen(w, now, "busy footer on screen");
+        if (w.state !== "working") enterWorking(w, now);
+      }
       // Only a transition into working is new activity (a queued message
       // started); repeated working reports carry progress.
       else if (previous !== "working") {
@@ -2146,6 +2187,8 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
       }
       return;
     case "blocked":
+      // A sign-in prompt can come before any turn; the others ask inside one.
+      if (report.kind !== "auth") w.codexTurnSeen ||= w.runtime === "codex";
       needsYou(w, now, blockedBody(report.kind, report.msg), `program status blocked${report.kind ? ` ${report.kind}` : ""}`);
       return;
     case "done":
@@ -2161,13 +2204,14 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
       });
       return;
     case "idle": {
-      const wasActive = previous === "working" || previous === "blocked";
+      const wasActive = (previous === "working" && !startupOnly) || previous === "blocked";
       w.state = "idle";
       emitPaneState(w, "idle");
       if (!wasActive) return;
       if (w.runtime === "codex") {
-        // Codex has no `done`: idle after working is the turn end, and an
-        // interrupt looks the same, so a structured source is preferred.
+        // Codex reports a finished turn as `done` (0.173) or, before that, as
+        // idle after working; an interrupt looks the same, so a structured
+        // source is preferred.
         w.codexAwaitingIdle = true;
         w.codexScreen?.markCompleted();
         codexTurnEndedOnScreen(w, now);

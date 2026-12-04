@@ -1731,6 +1731,81 @@ async function main() {
   await store.flush();
   fs.rmSync(sessionsDir, { recursive: true, force: true });
 
+  // Codex reports "working" from launch until its MCP servers have started,
+  // with or without a turn (0.173: idle, then working a moment later, then
+  // idle once the servers are up or gave up, tens of seconds on). A resumed
+  // Codex nobody typed into has no turn: it reads idle and may sleep. A turn,
+  // typed or launched with a prompt, stays busy.
+  const hibernationOut = path.join(os.tmpdir(), "spark-tan-test", "agent-hibernation-shared.cjs");
+  await esbuild.build({
+    entryPoints: [path.join(SHARED_DIR, "agent-hibernation.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile: hibernationOut,
+    alias: { "@shared": SHARED_DIR },
+    logLevel: "silent",
+  });
+  const { judgeAgentEvidence } = require(hibernationOut);
+  const startIds = ["cs-resume", "cs-turn", "cs-brief"];
+  mod.syncTerminalNotifyPanes({
+    workspaceId: "ws-codex-start",
+    panes: startIds.map((paneId) => ({ paneId, tabId: `t-${paneId}`, tabTitle: "Codex", excluded: false })),
+  });
+  for (const id of startIds) T.dimensions.set(id, { cols: 100, rows: 20 });
+  const codexFrame = (status) =>
+    `\x1b[2J\x1b[H>_ OpenAI Codex (v0.173.0)\x1b[5;1H${status}\x1b[7;1H› Ask Codex to do anything\x1b[9;1H  gpt-6-astra high fast · ~/src\x1b[10;1H  ? for shortcuts`;
+  const startCodex = (id, command) => {
+    feed(id, `\x1b]633;E;${command}\x07`);
+    feed(id, codexFrame(""));
+    feed(id, "\x1b]7501;state=idle:app=codex\x1b\\");
+    feed(id, "\x1b]7501;state=working:app=codex\x1b\\");
+  };
+  const startVerdict = (id) => judgeAgentEvidence(mod.terminalAgentHibernationEvidence(id), "codex");
+  const beforeStart = alertCount();
+  startCodex("cs-resume", "codex resume 00000000-0000-4000-8000-00000000c0de --yolo");
+  await sleep(12_000);
+  const resumed = mod.terminalAgentHibernationEvidence("cs-resume");
+  check(
+    "codex start-up: working reported before any turn leaves a resumed Codex idle, its chip never working",
+    resumed?.state === "idle" &&
+      ["launching", "idle"].includes(resumed.chipState) &&
+      resumed.turnActive === false &&
+      !T.chips.some((chip) => chip.paneId === "cs-resume" && chip.state === "working"),
+  );
+  check("codex start-up: so it may be put to sleep", startVerdict("cs-resume") === null, startVerdict("cs-resume"));
+  check("codex start-up: and the quit guard does not count it as mid-turn", !mod.terminalAgentsMidTurn().some((entry) => entry.paneId === "cs-resume"));
+  feed("cs-resume", "\x1b]7501;state=idle:app=codex\x1b\\");
+  await sleep(2_000);
+  check(
+    "codex start-up: the idle once the servers are up is no turn end",
+    alertCount() === beforeStart && mod.terminalAgentHibernationEvidence("cs-resume")?.chipState === "idle" && startVerdict("cs-resume") === null,
+  );
+
+  // A message sent while the servers still start is a turn at once.
+  startCodex("cs-turn", "codex --yolo");
+  await sleep(2_000);
+  mod.noteTerminalUserInput("cs-turn", "fix the parser\r");
+  await sleep(1_200);
+  check("codex start-up: a turn sent during start-up reads working", mod.terminalAgentHibernationEvidence("cs-turn")?.state === "working");
+  check("codex start-up: and is refused as busy", startVerdict("cs-turn") === "agent-busy");
+  feed("cs-turn", "\x1b]7501;state=done:app=codex\x1b\\");
+  feed("cs-turn", "\x1b]7501;state=working:app=codex\x1b\\");
+  check("codex start-up: after a turn, a working report is the next turn", mod.terminalAgentHibernationEvidence("cs-turn")?.state === "working");
+
+  // A prompt on the command line (a session's brief) submits nothing in the
+  // pane: its busy footer, painted while the servers still start, shows it.
+  startCodex("cs-brief", 'codex --yolo -- "$(cat brief.md)"');
+  await sleep(1_200);
+  check("codex start-up: before its footer, a launch with a prompt reads idle", mod.terminalAgentHibernationEvidence("cs-brief")?.state === "idle");
+  feed("cs-brief", codexFrame("• Starting MCP servers (2/3): fixture (3s • esc to interrupt)"));
+  await sleep(1_200);
+  check("codex start-up: its busy footer makes it working", mod.terminalAgentHibernationEvidence("cs-brief")?.state === "working");
+  check("codex start-up: and refused as busy", startVerdict("cs-brief") === "agent-busy");
+  feed("cs-brief", codexFrame("• Ran the tests"));
+  await sleep(2_000);
+  check("codex start-up: the turn's working holds while the servers still start", startVerdict("cs-brief") === "agent-busy");
+
   // With Codara's notify on Codex launches, a screen-read finish waits a
   // moment for Codex's own message, but only in a pane whose shell passes
   // the program on: a typed `codex` in fish or cmd never sends one.

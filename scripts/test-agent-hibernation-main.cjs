@@ -885,6 +885,29 @@ async function main() {
     logged.state.evidence.lastComposerEditAt = NOW - 90 * MIN;
     await ah.hibernateAgentPane(manual(), logged.deps);
     check("and a sleep by hand says so", /^pane=pane-1 claude is sleeping \(visible, Sleep now, census/.test(said[0] ?? ""), said);
+
+    // An agent-busy refusal names the evidence that held it, so the log
+    // tells a reported working state from an open turn or pending tools.
+    said.length = 0;
+    ah.resetAgentHibernationForTests();
+    const busy = makeDeps({ log: (line) => said.push(line) });
+    Object.assign(busy.state.evidence, { state: "working", chipState: "working", structured: true, turnActive: true, pendingToolCalls: 2 });
+    const busyResult = await ah.hibernateAgentPane(manual(), busy.deps);
+    check(
+      "Sleep now's agent-busy refusal says which evidence held it",
+      busyResult.ok === false &&
+        busyResult.reason === "agent-busy" &&
+        busyResult.detail === "state working (reported by the agent), turn open, 2 pending tool calls" &&
+        said[0] === "pane=pane-1 Sleep now refused: agent-busy (state working (reported by the agent), turn open, 2 pending tool calls)",
+      { busyResult, said },
+    );
+    Object.assign(busy.state.evidence, { state: "idle", chipState: "idle", structured: true, turnActive: false, pendingToolCalls: 0, codexAwaitingIdle: true, backgroundRunning: 1 });
+    const heldResult = await ah.hibernateAgentPane(manual(), busy.deps);
+    check(
+      "and names background work and a Codex idle screen still awaited",
+      heldResult.ok === false && heldResult.detail === "1 background task, awaiting Codex's idle screen",
+      heldResult,
+    );
   }
 
   // ── Census backoff ──
@@ -1809,9 +1832,9 @@ async function main() {
     check(
       "the same refusal is logged again each hour, with how long it has held",
       lines.length === 3 &&
-        lines[0] === "pane=pane-1 stays awake: agent-busy" &&
-        lines[1] === "pane=pane-1 stays awake: agent-busy (still, for 60 min)" &&
-        lines[2] === "pane=pane-1 stays awake: agent-busy (still, for 120 min)",
+        lines[0] === "pane=pane-1 stays awake: agent-busy (state working (read from the screen))" &&
+        lines[1] === "pane=pane-1 stays awake: agent-busy (state working (read from the screen), still, for 60 min)" &&
+        lines[2] === "pane=pane-1 stays awake: agent-busy (state working (read from the screen), still, for 120 min)",
       lines,
     );
 
