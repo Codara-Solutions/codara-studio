@@ -1905,6 +1905,56 @@ async function main() {
   check("idle clock: the startup prompt shows as blocked", promptChip?.state === "blocked");
   check("idle clock: a startup prompt is not a turn", mod.terminalAgentLastTurnAt((id) => id === "ws-prompt") === null);
 
+  // Codex 0.174 reports `done` at a turn's end before its notify program
+  // runs, then paints nothing until the next prompt: no idle frame follows
+  // the notify. The pane must still read as at rest, or it never sleeps.
+  mod.syncTerminalNotifyPanes({ workspaceId: "ws-done", panes: [
+    { paneId: "c-done", tabId: "tc-done", tabTitle: "Codex", excluded: false },
+    { paneId: "c-done-late", tabId: "tc-done-late", tabTitle: "Codex", excluded: false },
+    { paneId: "c-done-busy", tabId: "tc-done-busy", tabTitle: "Codex", excluded: false },
+  ] });
+  const restEvidence = (id) => mod.terminalAgentHibernationEvidence(id);
+  for (const id of ["c-done", "c-done-late", "c-done-busy"]) {
+    T.dimensions.set(id, { cols: 100, rows: 20 });
+    feed(id, "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.174.0)                          │\r\n");
+    feed(id, "\x1b]7501;state=idle:app=codex\x1b\\");
+    await sleep(1_000);
+    mod.noteTerminalUserInput(id, "rename the module\r");
+    feed(id, "\x1b]7501;state=working:app=codex\x1b\\");
+    feed(id, "\x1b[2J\x1b[H• Working (1s • esc to interrupt)\x1b[3;1H› Ask Codex to do anything\x1b[4;1Hgpt-6-astra high · ~/src");
+  }
+  await sleep(3_000);
+  const codexTurnComplete = (id, turnId) => mod.noteTerminalHookEvent(id, "CodexNotify", {
+    type: "agent-turn-complete", "turn-id": turnId, "input-messages": ["rename the module"], "last-assistant-message": "Renamed the module.",
+  });
+  for (const id of ["c-done", "c-done-late"]) {
+    feed(id, "\x1b[2J\x1b[H• Renamed the module.\r\n\r\n› Ask Codex to do anything\r\ngpt-6-astra high · ~/src");
+  }
+  await sleep(500);
+  feed("c-done", "\x1b]7501;state=done:app=codex\x1b\\");
+  await sleep(50);
+  codexTurnComplete("c-done", "d-1");
+  await sleep(5_000);
+  let ev = restEvidence("c-done");
+  check(
+    "codex done then notify: the pane reads at rest, no idle frame awaited",
+    ev.state === "idle" && ev.turnActive === false && ev.codexAwaitingIdle === false,
+  );
+  codexTurnComplete("c-done-late", "d-2");
+  await sleep(50);
+  feed("c-done-late", "\x1b]7501;state=done:app=codex\x1b\\");
+  await sleep(5_000);
+  ev = restEvidence("c-done-late");
+  check(
+    "codex notify then done: the pane reads at rest too",
+    ev.state === "idle" && ev.turnActive === false && ev.codexAwaitingIdle === false,
+  );
+  // Notify while Codex still reports working, its busy footer on screen:
+  // the wait for Codex's own end stays.
+  codexTurnComplete("c-done-busy", "d-3");
+  await sleep(500);
+  check("codex notify before Codex's own end still waits for it", restEvidence("c-done-busy").codexAwaitingIdle === true);
+
   mod.disposeAllTerminalAgentWatchers();
   check("explicit watcher disposal detaches every tap", T.taps.size === 0);
   console.log(`\nAll ${pass} terminal-agent-notify checks passed.`);
