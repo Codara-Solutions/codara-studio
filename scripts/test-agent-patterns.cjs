@@ -836,5 +836,24 @@ check("the product name alone does not arm a pane", ap.sniffRuntime("cat notes.m
 check("typed agy is antigravity", ap.runtimeFromCommandLine("agy --mode plan"), "antigravity");
 check("typed agy through a path is antigravity", ap.runtimeFromCommandLine("/home/u/.local/bin/agy"), "antigravity");
 
+// ── Codex launch prompt: false only when surely none, null when unsure ──
+check("a plain codex launch carries no prompt", ap.codexLaunchPrompted("codex --yolo"), false);
+check("a resume carries no prompt", ap.codexLaunchPrompted("codex resume 00000000-0000-4000-8000-00000000c0de --yolo -m gpt-6-astra -c model_reasoning_effort=high"), false);
+check("resume --last carries no prompt", ap.codexLaunchPrompted("npx codex resume --last"), false);
+check("a prompt after -- is a prompt", ap.codexLaunchPrompted('codex --yolo -- "fix the parser"'), true);
+check("a positional prompt is a prompt", ap.codexLaunchPrompted("codex 'fix the parser'"), true);
+check("a prompt after a resumed session is a prompt", ap.codexLaunchPrompted("codex resume 00000000-0000-4000-8000-00000000c0de go on"), true);
+check("a substituted prompt is unknown", ap.codexLaunchPrompted('codex --yolo -- "$(cat brief.md)"'), null);
+check("shell syntax is unknown", ap.codexLaunchPrompted("codex --yolo; echo done"), null);
+check("an unknown flag is unknown", ap.codexLaunchPrompted("codex --future-flag"), null);
+check("another agent is unknown", ap.codexLaunchPrompted("claude --resume x"), null);
+
+// ── Codex MCP start-up status is not a turn footer ──
+const CODEX_STARTING = "• Starting MCP servers (2/3): fixture (3s • esc to interrupt)\n\n› Ask Codex to do anything\n\n  ? for shortcuts";
+check("codex start-up line reads working on the plain classifier", ap.classifyCodexScreen(CODEX_STARTING), "working");
+check("codex start-up line is no turn", ap.classifyCodexTurnScreen(CODEX_STARTING), "idle");
+check("an older booting line is no turn", ap.classifyCodexTurnScreen(CODEX_STARTING.replace("Starting MCP servers (2/3): fixture", "Booting MCP server: fixture")), "idle");
+check("a turn's footer is a turn", ap.classifyCodexTurnScreen(CODEX_STARTING.replace("Starting MCP servers (2/3): fixture", "Working")), "working");
+
 process.exitCode = failures === 0 ? 0 : 1;
 console.log(failures === 0 ? "\nAll agent-pattern checks passed." : `\n${failures} check(s) FAILED.`);

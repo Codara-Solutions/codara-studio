@@ -92,6 +92,7 @@ const harnessPlugin = {
             init +
             "export function hasSession(){ return true; }\n" +
             "export function sessionAgentFlagsReachCli(id){ return !globalThis.__TAN.unwrappedPanes?.has(id); }\n" +
+            "export function sessionStartupCommand(id){ return globalThis.__TAN.startupCommands?.get(id); }\n" +
             "export function tap(id, h){ globalThis.__TAN.taps.set(id, h); return () => globalThis.__TAN.taps.delete(id); }\n" +
             "export function onExit(id, h){ globalThis.__TAN.exits.set(id, h); return () => globalThis.__TAN.exits.delete(id); }\n" +
             "export function readTailChunks(id){ return globalThis.__TAN.tails.get(id) ?? []; }\n" +
@@ -1730,6 +1731,117 @@ async function main() {
   stopStore();
   await store.flush();
   fs.rmSync(sessionsDir, { recursive: true, force: true });
+
+  // Codex reports "working" from launch until its MCP servers have started,
+  // with or without a turn (0.173: idle, then working a moment later, then
+  // idle once the servers are up or gave up, tens of seconds on). A resumed
+  // Codex nobody typed into has no turn: it reads idle and may sleep. A turn,
+  // typed or launched with a prompt, stays busy.
+  const hibernationOut = path.join(os.tmpdir(), "spark-tan-test", "agent-hibernation-shared.cjs");
+  await esbuild.build({
+    entryPoints: [path.join(SHARED_DIR, "agent-hibernation.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile: hibernationOut,
+    alias: { "@shared": SHARED_DIR },
+    logLevel: "silent",
+  });
+  const { judgeAgentEvidence } = require(hibernationOut);
+  const startIds = ["cs-resume", "cs-turn", "cs-brief", "cs-studio", "cs-studio-brief", "cs-unknown"];
+  mod.syncTerminalNotifyPanes({
+    workspaceId: "ws-codex-start",
+    panes: startIds.map((paneId) => ({ paneId, tabId: `t-${paneId}`, tabTitle: "Codex", excluded: false })),
+  });
+  for (const id of startIds) T.dimensions.set(id, { cols: 100, rows: 20 });
+  const codexFrame = (status) =>
+    `\x1b[2J\x1b[H>_ OpenAI Codex (v0.173.0)\x1b[5;1H${status}\x1b[7;1H› Ask Codex to do anything\x1b[9;1H  gpt-6-astra high fast · ~/src\x1b[10;1H  ? for shortcuts`;
+  // A Codex resumed with a server that is slow to start: Codex 0.173 paints
+  // this busy line until the servers are up, turn or no turn.
+  const startingServers = "• Starting MCP servers (2/3): fixture (3s • esc to interrupt)";
+  const startCodex = (id, command) => {
+    if (command !== null) feed(id, `\x1b]633;E;${command}\x07`);
+    feed(id, codexFrame(""));
+    feed(id, "\x1b]7501;state=idle:app=codex\x1b\\");
+    feed(id, "\x1b]7501;state=working:app=codex\x1b\\");
+  };
+  const startVerdict = (id) => judgeAgentEvidence(mod.terminalAgentHibernationEvidence(id), "codex");
+  const beforeStart = alertCount();
+  startCodex("cs-resume", "codex resume 00000000-0000-4000-8000-00000000c0de --yolo");
+  feed("cs-resume", codexFrame(startingServers));
+  await sleep(12_000);
+  const resumed = mod.terminalAgentHibernationEvidence("cs-resume");
+  check(
+    "codex start-up: working reported before any turn leaves a resumed Codex idle, its chip never working",
+    resumed?.state === "idle" &&
+      ["launching", "idle"].includes(resumed.chipState) &&
+      resumed.turnActive === false &&
+      !T.chips.some((chip) => chip.paneId === "cs-resume" && chip.state === "working"),
+  );
+  check("codex start-up: its servers' busy line is no turn, so it may be put to sleep", startVerdict("cs-resume") === null, startVerdict("cs-resume"));
+  check("codex start-up: and the quit guard does not count it as mid-turn", !mod.terminalAgentsMidTurn().some((entry) => entry.paneId === "cs-resume"));
+  feed("cs-resume", "\x1b]7501;state=idle:app=codex\x1b\\");
+  await sleep(2_000);
+  check(
+    "codex start-up: the idle once the servers are up is no turn end",
+    alertCount() === beforeStart && mod.terminalAgentHibernationEvidence("cs-resume")?.chipState === "idle" && startVerdict("cs-resume") === null,
+  );
+
+  // A message sent while the servers still start is a turn at once.
+  startCodex("cs-turn", "codex --yolo");
+  await sleep(2_000);
+  mod.noteTerminalUserInput("cs-turn", "fix the parser\r");
+  await sleep(1_200);
+  check("codex start-up: a turn sent during start-up reads working", mod.terminalAgentHibernationEvidence("cs-turn")?.state === "working");
+  check("codex start-up: and is refused as busy", startVerdict("cs-turn") === "agent-busy");
+  feed("cs-turn", "\x1b]7501;state=done:app=codex\x1b\\");
+  feed("cs-turn", "\x1b]7501;state=working:app=codex\x1b\\");
+  check("codex start-up: after a turn, a working report is the next turn", mod.terminalAgentHibernationEvidence("cs-turn")?.state === "working");
+
+  // A prompt on the command line (a session's brief) submits nothing in the
+  // pane, and Codex may start it only once its servers are up: its first
+  // working report is the turn, whatever the screen shows.
+  startCodex("cs-brief", 'codex --yolo -- "fix the parser"');
+  feed("cs-brief", codexFrame(startingServers));
+  await sleep(1_200);
+  check("codex start-up: a launch with a prompt reads working at once", mod.terminalAgentHibernationEvidence("cs-brief")?.state === "working");
+  check("codex start-up: and is refused as busy", startVerdict("cs-brief") === "agent-busy");
+  check("codex start-up: and the quit guard counts it", mod.terminalAgentsMidTurn().some((entry) => entry.paneId === "cs-brief"));
+  feed("cs-brief", codexFrame("• Ran the tests"));
+  await sleep(2_000);
+  check("codex start-up: the turn's working holds while the servers still start", startVerdict("cs-brief") === "agent-busy");
+
+  // Codara's own launches run the agent as the shell's command, with no
+  // command marker: the pane's startup command says whether a prompt came.
+  (T.startupCommands ??= new Map()).set("cs-studio", "codex resume 00000000-0000-4000-8000-00000000c0de --yolo");
+  T.startupCommands.set("cs-studio-brief", 'codex --yolo -- "fix the parser"');
+  startCodex("cs-studio", null);
+  startCodex("cs-studio-brief", null);
+  // With no command line at all, a prompt may have come.
+  startCodex("cs-unknown", null);
+  await sleep(1_200);
+  check("codex start-up: a resume Codara started reads idle", startVerdict("cs-studio") === null, startVerdict("cs-studio"));
+  check("codex start-up: a brief Codara started reads working", startVerdict("cs-studio-brief") === "agent-busy");
+  check("codex start-up: a launch whose command is unknown reads working", startVerdict("cs-unknown") === "agent-busy");
+  // A later launch in the same pane is the user's, typed into the shell.
+  feed("cs-studio", "\x1b]133;A\x1b\\");
+  feed("cs-studio", "\x1b]7501;state=working:app=codex\x1b\\");
+  await sleep(1_200);
+  check("codex start-up: the startup command speaks for the first launch only", startVerdict("cs-studio") === "agent-busy");
+  // A pane that ran a typed `codex` and then slept wakes as a new process
+  // with Codara's resume command: that command speaks for the woken launch.
+  mod.syncTerminalNotifyPanes({
+    workspaceId: "ws-codex-start",
+    panes: [...startIds, "cs-wake"].map((paneId) => ({ paneId, tabId: `t-${paneId}`, tabTitle: "Codex", excluded: false })),
+  });
+  T.dimensions.set("cs-wake", { cols: 100, rows: 20 });
+  startCodex("cs-wake", "codex --yolo");
+  await sleep(1_200);
+  T.exits.get("cs-wake")?.({ exitCode: null, hibernated: true });
+  T.startupCommands.set("cs-wake", "codex resume 00000000-0000-4000-8000-00000000c0de --yolo");
+  startCodex("cs-wake", null);
+  await sleep(1_200);
+  check("codex start-up: a pane woken from sleep reads its new startup command", startVerdict("cs-wake") === null, startVerdict("cs-wake"));
 
   // With Codara's notify on Codex launches, a screen-read finish waits a
   // moment for Codex's own message, but only in a pane whose shell passes
