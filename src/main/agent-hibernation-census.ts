@@ -243,6 +243,19 @@ function codexParent(
  * session, each in a process group of its own. It starts them when the
  * session opens, which can be the first message, long after boot. A shell is
  * never taken for one.
+ *
+ * This rests on that one Codex behaviour, seen with Codex 0.174 on Linux
+ * (tool commands: session id == pid; servers and the code mode host: Codex's
+ * session id, process group id == pid): servers get no session of their own,
+ * commands do. There is no age limit, since a server opens with a session's
+ * first message, and the server is not matched against Codex's configuration:
+ * that lives in the user's config.toml, its profiles, the account's Codex
+ * home and Codara's `-c` overrides, whose env tables can hold tokens, and the
+ * census reads none of them. A Codex that ran a command able to outlive its
+ * turn in its own session, in a group of its own but without a session of
+ * its own, would have that command pass here at any age. The "codex layout"
+ * checks in scripts/test-agent-hibernation-census.cjs pin both sides; change
+ * them with this proof.
  */
 function isCodexOwnServer(
   entry: CensusProcess,

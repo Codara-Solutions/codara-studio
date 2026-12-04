@@ -613,6 +613,26 @@ async function main() {
       "codex",
     );
     check("codex: a server-like process under a tool command stays awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+
+    // Codex layout (Codex 0.174, Linux), what isCodexOwnServer rests on:
+    // servers get no session of their own, commands do. The same program
+    // under Codex an hour after boot, told apart only by its session. If a
+    // Codex release leaves a command in Codex's session, in a group of its
+    // own, that command reads as the second case and sleeps: these two
+    // checks and the proof then change together.
+    const layout = (sessionId) => at(proc(627, 621, 3_600_000, "/opt/fake-tool/serve --port 3000"), sessionId, 627);
+    verdict = classifyPaneProcessTree([...pane, layout(627)], 620, "codex");
+    check(
+      "codex layout: a command Codex ran (a session of its own) stays awake at any age",
+      !verdict.ok && verdict.reason === "other-processes" && /^late child 627 serve \+3600s$/.test(verdict.detail ?? ""),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree([...pane, layout(620)], 620, "codex");
+    check(
+      "codex layout: a non-shell child in Codex's session leading its own group is taken for a server at any age",
+      verdict.ok === true && /627 serve \+3600s/.test(verdict.note ?? ""),
+      verdict,
+    );
   }
 
   // Pi, by package path and by its bare name.
