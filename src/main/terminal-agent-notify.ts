@@ -627,6 +627,8 @@ function attach(w: PaneWatcher): void {
     w.runtime = w.runtimeHint;
     w.runtimeFromScreen = false;
     resetAgentSession(w);
+    // The next process (a woken agent, a respawn) brings its own startup command.
+    w.startupCommandSpent = false;
     w.lastOutputAt = 0;
     w.lastEmittedState = null;
     attach(w);

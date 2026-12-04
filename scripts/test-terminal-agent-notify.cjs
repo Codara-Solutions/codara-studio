@@ -1828,6 +1828,20 @@ async function main() {
   feed("cs-studio", "\x1b]7501;state=working:app=codex\x1b\\");
   await sleep(1_200);
   check("codex start-up: the startup command speaks for the first launch only", startVerdict("cs-studio") === "agent-busy");
+  // A pane that ran a typed `codex` and then slept wakes as a new process
+  // with Codara's resume command: that command speaks for the woken launch.
+  mod.syncTerminalNotifyPanes({
+    workspaceId: "ws-codex-start",
+    panes: [...startIds, "cs-wake"].map((paneId) => ({ paneId, tabId: `t-${paneId}`, tabTitle: "Codex", excluded: false })),
+  });
+  T.dimensions.set("cs-wake", { cols: 100, rows: 20 });
+  startCodex("cs-wake", "codex --yolo");
+  await sleep(1_200);
+  T.exits.get("cs-wake")?.({ exitCode: null, hibernated: true });
+  T.startupCommands.set("cs-wake", "codex resume 00000000-0000-4000-8000-00000000c0de --yolo");
+  startCodex("cs-wake", null);
+  await sleep(1_200);
+  check("codex start-up: a pane woken from sleep reads its new startup command", startVerdict("cs-wake") === null, startVerdict("cs-wake"));
 
   // With Codara's notify on Codex launches, a screen-read finish waits a
   // moment for Codex's own message, but only in a pane whose shell passes
