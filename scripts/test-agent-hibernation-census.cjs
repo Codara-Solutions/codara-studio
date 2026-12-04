@@ -556,6 +556,54 @@ async function main() {
     check("readExecutables + withExecutables: the read paths prove the host", verdict.ok === true, verdict);
   }
 
+  // Codex can open its MCP servers with the session's first message, long
+  // after boot, as a real pane showed. It starts them in its own session, each
+  // in a group of its own; its tool commands, background terminals and `!`
+  // commands each get a session of their own.
+  {
+    const at = (entry, sessionId, processGroupId) => ({ ...entry, sessionId, processGroupId });
+    const shell = at(proc(620, 1, -1_000, "/bin/bash --noprofile --norc -ic codex resume abc --yolo"), 620, 620);
+    const agent = at(proc(621, 620, 0, "/opt/fake-codex/bin/codex resume abc --yolo"), 620, 620);
+    const servers = [
+      at(proc(622, 621, 78_000, "python3 /opt/fake-mcp/server.py"), 620, 622),
+      at(proc(623, 621, 78_000, "npm exec @fake/mcp-server@latest"), 620, 623),
+      at(proc(624, 623, 78_500, "sh -c fake-mcp"), 620, 623),
+      at(proc(625, 624, 78_600, "node /opt/fake-npx/node_modules/.bin/fake-mcp"), 620, 623),
+      // The code mode host, without its executable: proved by where it runs.
+      at(proc(626, 621, 83_000, "/opt/fake-codex/bin/codex-code-mode-host --listen grpc+stdio://"), 620, 626),
+    ];
+    const pane = [shell, agent, ...servers];
+    verdict = classifyPaneProcessTree(pane, 620, "codex");
+    check(
+      "codex: MCP servers opened with the first message, and what they started with themselves, may sleep",
+      verdict.ok === true && /codex helpers 622 python3 \+78s, 623 npm \+78s, 626 codex-code-mode-host \+83s$/.test(verdict.note ?? ""),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree([shell, agent, ...servers.map((entry) => ({ ...entry, startMs: entry.startMs - 75_000 }))], 620, "codex");
+    check("codex: servers opened at boot sleep without a note", verdict.ok === true && verdict.note === undefined, verdict);
+    const refused = [
+      ["a background terminal (its own session)", at(proc(627, 621, 120_000, "sleep 913"), 627, 627), /^late child 627 sleep \+120s$/],
+      ["a tool command (its own session)", at(proc(627, 621, 120_000, "/usr/bin/zsh -c 'npm run dev'"), 627, 627), /^late child 627 zsh \+120s$/],
+      ["a late child in Codex's own group", at(proc(627, 621, 120_000, "node /tmp/fake-work.js"), 620, 620), /^late child 627 node/],
+      ["a late child whose session is unknown", proc(627, 621, 120_000, "node /tmp/fake-work.js"), /^late child 627 node/],
+      ["a shell in Codex's session, in a group of its own", at(proc(627, 621, 120_000, "/bin/sh -c fake"), 620, 627), /^late child 627 sh/],
+      ["a process a server started later", at(proc(627, 622, 200_000, "node /tmp/fake-browser.js"), 620, 622), /^late child 627 node \+200s$/],
+      ["a process a server started outside its group", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 620, 627), /^late child 627 node \+79s$/],
+      ["a process a server started in another session", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 627, 622), /^late child 627 node \+79s$/],
+    ];
+    for (const [name, extra, detail] of refused) {
+      verdict = classifyPaneProcessTree([...pane, extra], 620, "codex");
+      check(`codex: with its servers, ${name} stays awake`, !verdict.ok && verdict.reason === "other-processes" && detail.test(verdict.detail ?? ""), verdict);
+    }
+    // Run by a command Codex ran: in its session and group, but its parent is no Codex.
+    verdict = classifyPaneProcessTree(
+      [...pane, at(proc(627, 621, 120_000, "/opt/fake-tool"), 627, 627), at(proc(628, 627, 121_000, "python3 /opt/fake-mcp/server.py"), 620, 628)],
+      620,
+      "codex",
+    );
+    check("codex: a server-like process under a tool command stays awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+  }
+
   // Pi, by package path and by its bare name.
   verdict = classifyPaneProcessTree(
     [proc(400, 1, -1_000, "/bin/zsh -ic pi"), proc(401, 400, 0, "node /home/u/.npm-global/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js")],

@@ -199,10 +199,8 @@ function isCodexOwnHelper(
   underAgent: ReadonlySet<number>,
 ): boolean {
   if (!CODEX_OWN_HELPER_NAMES.has(executableName(entry.command))) return false;
-  const parent = byPid.get(entry.parentPid);
-  if (!parent || (parent.pid !== agentPid && !(underAgent.has(parent.pid) && commandRunsAgent(parent.command, "codex")))) {
-    return false;
-  }
+  const parent = codexParent(entry, agentPid, byPid, underAgent);
+  if (!parent) return false;
   const own = entry.executable ? splitExecutable(entry.executable) : null;
   const codex = parent.executable ? splitExecutable(parent.executable) : null;
   return (
@@ -212,6 +210,72 @@ function isCodexOwnHelper(
     own.name === executableName(entry.command) &&
     codex.name === CODEX_EXECUTABLE_NAME &&
     own.dir === codex.dir
+  );
+}
+
+// The Codex that started `entry`: the agent, or a Codex under it.
+function codexParent(
+  entry: CensusProcess,
+  agentPid: number,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  underAgent: ReadonlySet<number>,
+): CensusProcess | null {
+  const parent = byPid.get(entry.parentPid);
+  if (!parent) return null;
+  return parent.pid === agentPid || (underAgent.has(parent.pid) && commandRunsAgent(parent.command, "codex")) ? parent : null;
+}
+
+/**
+ * Is `entry` a server Codex started itself (an MCP server from its
+ * configuration, its code mode host) rather than a command it ran for work?
+ * Codex runs every tool command, background terminal and `!` command in a
+ * session of its own, off the pane's terminal. Its servers stay in its
+ * session, each in a process group of its own. It starts them when the
+ * session opens, which can be the first message, long after boot. A shell is
+ * never taken for one.
+ */
+function isCodexOwnServer(
+  entry: CensusProcess,
+  agentPid: number,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  underAgent: ReadonlySet<number>,
+): boolean {
+  const parent = codexParent(entry, agentPid, byPid, underAgent);
+  return (
+    parent !== null &&
+    typeof entry.sessionId === "number" &&
+    entry.sessionId === parent.sessionId &&
+    entry.processGroupId === entry.pid &&
+    !isShellProcess(entry.command)
+  );
+}
+
+/**
+ * Is `entry` part of one of Codex's own servers (`servers`, proved above it):
+ * a process the server started with itself, in its process group and its
+ * session, within the boot window of the server's own start?
+ */
+function startedWithCodexServer(
+  entry: CensusProcess,
+  servers: ReadonlyMap<number, CensusProcess>,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  bootWindowMs: number,
+): boolean {
+  const seen = new Set<number>();
+  let server: CensusProcess | undefined;
+  for (let cursor = byPid.get(entry.parentPid); cursor && !seen.has(cursor.pid); cursor = byPid.get(cursor.parentPid)) {
+    seen.add(cursor.pid);
+    server = servers.get(cursor.pid);
+    if (server) break;
+  }
+  return (
+    server !== undefined &&
+    server.startMs !== null &&
+    entry.startMs !== null &&
+    entry.processGroupId === server.pid &&
+    entry.sessionId === server.sessionId &&
+    entry.startMs >= server.startMs - START_SLACK_MS &&
+    entry.startMs <= server.startMs + bootWindowMs
   );
 }
 
@@ -515,6 +579,7 @@ export function classifyPaneProcessTree(
 
   const agentStart = agent.startMs;
   const codexHelpers: CensusProcess[] = [];
+  const codexServers = new Map<number, CensusProcess>();
   for (const entry of tree) {
     if (entry.pid === agent.pid) continue;
     // Antigravity's proof (antigravity-presence.ts) is read off one agy
@@ -534,11 +599,17 @@ export function classifyPaneProcessTree(
       // Only the server itself is exempt from the clock: anything under it is
       // judged like any other child.
       if (commandRunsCodaraMcpServer(entry.command)) continue;
-      // The same for Codex's own helper, proved by its executable: anything
-      // under it is still judged on its own.
-      if (runtime === "codex" && isCodexOwnHelper(entry, agent.pid, byPid, underAgent)) {
-        codexHelpers.push(entry);
-        continue;
+      // The same for Codex's own helper and servers, proved by the file the
+      // helper runs or by where Codex started them. What they started with
+      // themselves goes with them; anything later is judged on its own.
+      if (runtime === "codex") {
+        if (isCodexOwnHelper(entry, agent.pid, byPid, underAgent) || isCodexOwnServer(entry, agent.pid, byPid, underAgent)) {
+          codexServers.set(entry.pid, entry);
+          const late = entry.startMs === null || entry.startMs > agentStart + bootWindowMs;
+          if (late) codexHelpers.push(entry);
+          continue;
+        }
+        if (startedWithCodexServer(entry, codexServers, byPid, bootWindowMs)) continue;
       }
       if (entry.startMs === null) {
         return { ok: false, reason: "process-list-unavailable", detail: `start of ${entry.pid} unknown` };
