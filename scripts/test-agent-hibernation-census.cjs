@@ -581,6 +581,9 @@ async function main() {
     );
     verdict = classifyPaneProcessTree([shell, agent, ...servers.map((entry) => ({ ...entry, startMs: entry.startMs - 75_000 }))], 620, "codex");
     check("codex: servers opened at boot sleep without a note", verdict.ok === true && verdict.note === undefined, verdict);
+    // Start times are whole seconds: a worker the server starts at once can read a second later.
+    verdict = classifyPaneProcessTree([...pane, at(proc(627, 622, 79_000, "node /opt/fake-mcp/worker.js"), 620, 622)], 620, "codex");
+    check("codex: a worker a server started with itself, one tick later, sleeps with it", verdict.ok === true && /627 node \+79s/.test(verdict.note ?? ""), verdict);
     const refused = [
       ["a background terminal (its own session)", at(proc(627, 621, 120_000, "sleep 913"), 627, 627), /^late child 627 sleep \+120s$/],
       ["a tool command (its own session)", at(proc(627, 621, 120_000, "/usr/bin/zsh -c 'npm run dev'"), 627, 627), /^late child 627 zsh \+120s$/],
@@ -592,6 +595,10 @@ async function main() {
       // message: the command runs in the server's group and session.
       ["a command a server ran in its group during the turn", at(proc(627, 622, 98_000, "/bin/sh -c 'npm run dev'"), 620, 622), /^late child 627 sh \+98s$/],
       ["a process a server started a few seconds after itself", at(proc(627, 622, 84_000, "node /tmp/fake-work.js"), 620, 622), /^late child 627 node \+84s$/],
+      // A fast server asked by a quick model to run a command 3 s after it
+      // started: inside the server's start window, not within a second of it.
+      ["a command a fast server ran 3 s after itself", at(proc(627, 622, 81_000, "/bin/sh -c 'npm run dev'"), 620, 622), /^late child 627 sh \+81s$/],
+      ["a process started under a server's start-up chain seconds after its parent", at(proc(627, 625, 81_500, "node /tmp/fake-work.js"), 620, 623), /^late child 627 node \+82s$/],
       ["a process a server started outside its group", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 620, 627), /^late child 627 node \+79s$/],
       ["a process a server started in another session", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 627, 622), /^late child 627 node \+79s$/],
     ];

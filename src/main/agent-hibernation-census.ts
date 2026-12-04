@@ -70,7 +70,11 @@ const START_SLACK_MS = 1_500;
 // Python venv's interpreter) comes up within a second or two of it. Codex can
 // open its servers with the first message, inside a turn, so a model calling
 // a server's command-running tool soon after must not pass: past this window
-// a process under a server is judged like any other child.
+// a process under a server is judged like any other child. Inside it, each
+// step of the start-up chain (npm exec, its `sh -c`, node) also follows its
+// own parent within START_SLACK_MS: a fast server can be asked to run a
+// command a few seconds after it started, never within a second of it, since
+// that takes a model's round trip.
 export const CODEX_SERVER_START_WINDOW_MS = 5_000;
 // powerlevel10k's git status (gitstatus) forks copies of the pane's shell
 // that disown themselves (`&!`): they leave the pane's tree for init (or a
@@ -259,28 +263,35 @@ function isCodexOwnServer(
 /**
  * Is `entry` part of one of Codex's own servers (`servers`, proved above it):
  * a process the server started with itself, in its process group and its
- * session, within CODEX_SERVER_START_WINDOW_MS of the server's own start?
+ * session, within CODEX_SERVER_START_WINDOW_MS of the server's own start and
+ * within START_SLACK_MS of its own parent's? The tree is judged from the top
+ * down, so every step between it and the server passed the same test.
  */
 function startedWithCodexServer(
   entry: CensusProcess,
   servers: ReadonlyMap<number, CensusProcess>,
   byPid: ReadonlyMap<number, CensusProcess>,
 ): boolean {
+  const parent = byPid.get(entry.parentPid);
   const seen = new Set<number>();
   let server: CensusProcess | undefined;
-  for (let cursor = byPid.get(entry.parentPid); cursor && !seen.has(cursor.pid); cursor = byPid.get(cursor.parentPid)) {
+  for (let cursor = parent; cursor && !seen.has(cursor.pid); cursor = byPid.get(cursor.parentPid)) {
     seen.add(cursor.pid);
     server = servers.get(cursor.pid);
     if (server) break;
   }
   return (
     server !== undefined &&
+    parent !== undefined &&
     server.startMs !== null &&
+    parent.startMs !== null &&
     entry.startMs !== null &&
     entry.processGroupId === server.pid &&
     entry.sessionId === server.sessionId &&
     entry.startMs >= server.startMs - START_SLACK_MS &&
-    entry.startMs <= server.startMs + CODEX_SERVER_START_WINDOW_MS
+    entry.startMs <= server.startMs + CODEX_SERVER_START_WINDOW_MS &&
+    entry.startMs >= parent.startMs - START_SLACK_MS &&
+    entry.startMs <= parent.startMs + START_SLACK_MS
   );
 }
 
