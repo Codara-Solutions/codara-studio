@@ -64,6 +64,9 @@ async function main() {
     readTreeMemoryBytes,
     readStandardInputFifos,
     withStandardInputs,
+    readExecutables,
+    withExecutables,
+    codexHelperProbePids,
     PROMPT_HELPER_START_WINDOW_MS,
   } = require(outfile);
 
@@ -456,6 +459,102 @@ async function main() {
   check("codex's wrapper and native binary may sleep", verdict.ok === true && verdict.agentPid === 301, verdict);
   verdict = classifyPaneProcessTree([...codex, proc(303, 302, 4_000, "/bin/bash -lc 'npm test'")], 300, "codex");
   check("a login shell running a codex tool command keeps the pane awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+
+  // Codex's own code mode host, as a real pane showed it: Codex (started by
+  // Codara with `-c` overrides, so not on the shared app-server daemon) runs
+  // its MCP servers at boot and the host at its first turn, 83 s later, and
+  // keeps it after the turn.
+  {
+    const bin = "/opt/fake-codex/releases/1.0.0/bin";
+    const exe = (entry, path) => ({ ...entry, executable: path });
+    const shell = proc(600, 1, -1_000, "/bin/bash --noprofile --norc -ic codex -c mcp_servers.x={} resume abc --yolo");
+    const agent = exe(proc(601, 600, 0, `${bin}/codex -c mcp_servers.x={} resume abc --yolo`), `${bin}/codex`);
+    const mcpServer = proc(602, 601, 8_000, "python3 /opt/fake-mcp/server.py");
+    const host = exe(proc(603, 601, 83_000, `${bin}/codex-code-mode-host --listen grpc+stdio://`), `${bin}/codex-code-mode-host`);
+    const pane = [shell, agent, mcpServer, host];
+    verdict = classifyPaneProcessTree(pane, 600, "codex");
+    check(
+      "codex: an idle pane with only its MCP servers and its own code mode host may sleep",
+      verdict.ok === true && verdict.agentPid === 601 && verdict.pids.includes(603) && /codex helpers 603 codex-code-mode-host \+83s/.test(verdict.note ?? ""),
+      verdict,
+    );
+    check(
+      "codex: the probe asks for the host's and its parent's executables only",
+      JSON.stringify(codexHelperProbePids(pane.map(({ executable, ...rest }) => rest), 600, "codex")) === JSON.stringify([601, 603]) &&
+        codexHelperProbePids(pane, 600, "claude").length === 0,
+      codexHelperProbePids(pane, 600, "codex"),
+    );
+    check(
+      "codex: the probe looks only in the pane's tree",
+      codexHelperProbePids([...pane, proc(700, 1, 0, `${bin}/codex-code-mode-host --listen grpc+stdio://`)], 600, "codex").includes(700) === false,
+    );
+    verdict = classifyPaneProcessTree([...pane, proc(604, 601, 120_000, "sleep 913")], 600, "codex");
+    check(
+      "codex: the host plus a command the agent left running stays awake, naming the command",
+      !verdict.ok && verdict.reason === "other-processes" && /^late child 604 sleep \+120s$/.test(verdict.detail ?? ""),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree([...pane, proc(604, 601, 120_000, "/usr/bin/zsh -lc 'npm run dev'")], 600, "codex");
+    check("codex: the host plus a tool shell stays awake", !verdict.ok && /^tool shell 604/.test(verdict.detail ?? ""), verdict);
+    verdict = classifyPaneProcessTree([...pane, proc(604, 603, 90_000, "node /tmp/fake-work.js")], 600, "codex");
+    check(
+      "codex: a process under the host is judged on its own",
+      !verdict.ok && /^late child 604 node \+90s$/.test(verdict.detail ?? ""),
+      verdict,
+    );
+    const lookalikes = [
+      ["no executable read (macOS, Windows, unreadable /proc)", proc(603, 601, 83_000, `${bin}/codex-code-mode-host --listen grpc+stdio://`), agent],
+      ["its file in another folder", exe({ ...host }, "/tmp/fake-elsewhere/codex-code-mode-host"), agent],
+      ["another program under the name (exec -a)", exe({ ...host }, "/usr/bin/sleep"), agent],
+      ["the name only in its arguments", exe(proc(603, 601, 83_000, `/usr/bin/sleep 900 ${bin}/codex-code-mode-host`), `${bin}/codex-code-mode-host`), agent],
+      ["its parent's executable unknown", host, proc(601, 600, 0, `${bin}/codex -c mcp_servers.x={} resume abc --yolo`)],
+      ["its parent not Codex's executable", host, exe({ ...agent }, `${bin}/node`)],
+    ];
+    for (const [name, candidate, parent] of lookalikes) {
+      verdict = classifyPaneProcessTree([shell, parent, mcpServer, candidate], 600, "codex");
+      check(`codex: a look-alike host stays a late child: ${name}`, !verdict.ok && /^late child 603 /.test(verdict.detail ?? ""), verdict);
+    }
+    // Run by a shell the agent used: its parent is no Codex.
+    verdict = classifyPaneProcessTree(
+      [shell, agent, mcpServer, proc(604, 601, 82_000, "/bin/sh -c fake"), exe({ ...host, parentPid: 604 }, `${bin}/codex-code-mode-host`)],
+      600,
+      "codex",
+    );
+    check("codex: a host started by another process under Codex stays awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+    // npm's Codex: the wrapper is the agent, the native binary starts the host.
+    const vendor = "/opt/fake-npm/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex";
+    verdict = classifyPaneProcessTree(
+      [
+        proc(300, 1, -1_000, "/usr/bin/zsh -f -ic codex resume abc; exec zsh -i"),
+        exe(proc(301, 300, 0, "node /opt/fake-npm/lib/node_modules/@openai/codex/bin/codex.js resume abc"), "/usr/bin/node"),
+        exe(proc(302, 301, 300, `${vendor}/codex resume abc`), `${vendor}/codex`),
+        exe(proc(303, 302, 95_000, `${vendor}/codex-code-mode-host --listen grpc+stdio://`), `${vendor}/codex-code-mode-host (deleted)`),
+      ],
+      300,
+      "codex",
+    );
+    check("codex: under npm's wrapper the native binary's host may sleep too", verdict.ok === true && verdict.agentPid === 301, verdict);
+
+    const links = new Map([
+      ["/proc/601/exe", `${bin}/codex`],
+      ["/proc/603/exe", `${bin}/codex-code-mode-host`],
+      ["/proc/605/exe", "pipe:[1]"],
+    ]);
+    const readlink = async (path) => {
+      if (!links.has(path)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return links.get(path);
+    };
+    const read = await readExecutables([601, 603, 604, 605, 603], { platform: "linux", readlink });
+    check(
+      "readExecutables: each readable /proc/<pid>/exe path, nothing for the rest",
+      read.size === 2 && read.get(601) === `${bin}/codex` && read.get(603) === `${bin}/codex-code-mode-host`,
+      [...read],
+    );
+    check("readExecutables: nothing outside Linux", (await readExecutables([601], { platform: "darwin", readlink })).size === 0);
+    const withExe = withExecutables(pane.map(({ executable, ...rest }) => rest), read);
+    verdict = classifyPaneProcessTree(withExe, 600, "codex");
+    check("readExecutables + withExecutables: the read paths prove the host", verdict.ok === true, verdict);
+  }
 
   // Pi, by package path and by its bare name.
   verdict = classifyPaneProcessTree(

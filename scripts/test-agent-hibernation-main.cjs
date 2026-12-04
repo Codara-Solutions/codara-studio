@@ -660,6 +660,71 @@ async function main() {
       r.result,
     );
   }
+  {
+    // An idle Codex after its first turn: its code mode host started with
+    // that turn, long after boot, and stays.
+    const bin = "/opt/fake-codex/bin";
+    const codexPane = (t, extra = []) => {
+      t.state.evidence = { ...t.state.evidence, runtime: "codex" };
+      t.state.processes = [
+        { pid: 100, parentPid: 1, startMs: NOW - 200 * MIN, command: "/bin/bash -ic codex resume abc --yolo" },
+        { pid: 101, parentPid: 100, startMs: NOW - 200 * MIN, command: `${bin}/codex resume abc --yolo` },
+        { pid: 102, parentPid: 101, startMs: NOW - 200 * MIN + 2_000, command: "node /srv/mcp/index.js" },
+        { pid: 103, parentPid: 101, startMs: NOW - 120 * MIN, command: `${bin}/codex-code-mode-host --listen grpc+stdio://` },
+        ...extra,
+      ];
+      t.state.terminalPids = [100, 101, 102, 103, ...extra.map((entry) => entry.pid)];
+    };
+    const files = new Map([[101, `${bin}/codex`], [103, `${bin}/codex-code-mode-host`]]);
+    const asked = [];
+    const said = [];
+    const codexSleepNow = request({ runtime: "codex", placement: "visible", manual: true });
+    r = await run((t) => {
+      codexPane(t);
+      t.deps.executables = async (pids) => {
+        asked.push([...pids]);
+        return files;
+      };
+      t.deps.log = (line) => said.push(line);
+    }, codexSleepNow);
+    check(
+      "Sleep now: an idle Codex with its own code mode host sleeps, the host named in the log",
+      r.result.ok === true && r.calls.stop.length === 1 && said.some((line) => line.includes("codex helpers 103 codex-code-mode-host")),
+      { result: r.result, said },
+    );
+    check("the executables are read for the host and its Codex only", JSON.stringify(asked) === JSON.stringify([[101, 103]]), asked);
+    r = await run((t) => {
+      codexPane(t);
+      t.deps.executables = async () => new Map();
+    }, codexSleepNow);
+    check(
+      "Sleep now: without the executables the host keeps the pane awake",
+      r.result.reason === "other-processes" && /^late child 103 codex-code-mode-host/.test(r.result.detail ?? "") && r.calls.stop.length === 0,
+      r.result,
+    );
+    r = await run((t) => {
+      codexPane(t);
+      t.deps.executables = () => new Promise(() => {});
+    }, codexSleepNow);
+    check("Sleep now: an executable read that never answers keeps the pane awake", r.result.reason === "other-processes" && r.calls.stop.length === 0, r.result);
+    r = await run((t) => {
+      codexPane(t, [{ pid: 104, parentPid: 101, startMs: NOW - 100 * MIN, command: "sleep 913" }]);
+      t.deps.executables = async () => files;
+    }, codexSleepNow);
+    check(
+      "Sleep now: the host plus a command Codex left running stays awake, naming the command",
+      r.result.reason === "other-processes" && /^late child 104 sleep/.test(r.result.detail ?? "") && r.calls.stop.length === 0,
+      r.result,
+    );
+    asked.length = 0;
+    r = await run((t) => {
+      t.deps.executables = async (pids) => {
+        asked.push([...pids]);
+        return new Map();
+      };
+    });
+    check("no executable is read for a pane without a Codex helper", r.result.ok === true && asked.length === 0, asked);
+  }
   r = await run((t) => {
     t.state.duringList = (s) => { s.session = { ...s.session, generationId: "gen-2" }; };
   });
