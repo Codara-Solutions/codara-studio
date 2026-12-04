@@ -38,6 +38,9 @@ export interface CensusProcess {
   stdinFifo?: string | null;
   // Exited, not yet reaped by its parent (Linux, from /proc).
   zombie?: boolean;
+  // The file it runs as the kernel reports it, when that was read (Linux,
+  // for Codex's own helpers and their parents: readExecutables).
+  executable?: string | null;
 }
 
 export type CensusVerdict =
@@ -63,6 +66,16 @@ export const AGENT_BOOT_WINDOW_MS = 60_000;
 // `ps -o lstart` has one-second resolution, so a child can read as starting
 // up to a second BEFORE its parent.
 const START_SLACK_MS = 1_500;
+// What one of Codex's own servers starts with itself (npx's shell and node, a
+// Python venv's interpreter) comes up within a second or two of it. Codex can
+// open its servers with the first message, inside a turn, so a model calling
+// a server's command-running tool soon after must not pass: past this window
+// a process under a server is judged like any other child. Inside it, each
+// step of the start-up chain (npm exec, its `sh -c`, node) also follows its
+// own parent within START_SLACK_MS: a fast server can be asked to run a
+// command a few seconds after it started, never within a second of it, since
+// that takes a model's round trip.
+export const CODEX_SERVER_START_WINDOW_MS = 5_000;
 // powerlevel10k's git status (gitstatus) forks copies of the pane's shell
 // that disown themselves (`&!`): they leave the pane's tree for init (or a
 // subreaper) but stay in the shell's session on its terminal, and one of them
@@ -76,6 +89,15 @@ export const PROMPT_HELPER_START_WINDOW_MS = 30_000;
 // `$tmpdir/p10k.worker.$EUID.<shell pid>.$EPOCHSECONDS.fifo`, and the worker
 // removes the name once it has the pipe open as its standard input.
 const P10K_WORKER_FIFO_RE = /(?:^|\/)p10k\.worker\.\d+\.(\d+)\.\d+\.fifo(?: \(deleted\))?$/;
+
+// Codex's code mode host: Codex starts it with a session's first turn, which
+// can come any time after boot, and keeps it for as long as it runs. It holds
+// no user work (a resumed Codex starts its own), so it may sleep with the
+// pane once proved to be Codex's (isCodexOwnHelper). Codex 0.174 with the
+// user's shared app-server daemon runs it under the daemon instead; Codex
+// started with `-c` overrides, as Codara starts it, runs it under itself.
+const CODEX_OWN_HELPER_NAMES = new Set(["codex-code-mode-host"]);
+const CODEX_EXECUTABLE_NAME = "codex";
 
 const SHELL_NAME_RE =/^-?(?:zsh|bash|sh|dash|ksh|fish|pwsh|powershell|cmd)(?:\.exe)?$/i;
 // Programs a shell or a console host keeps beside the agent that hold no user
@@ -160,6 +182,164 @@ export function isToolShell(command: string): boolean {
     LOGIN_COMMAND_SHELL_RE.test(command) ||
     WINDOWS_POWERSHELL_TOOL_RE.test(command)
   );
+}
+
+// A path as /proc/<pid>/exe reads it, without the mark a file replaced or
+// removed since the process started carries (Codex updates itself).
+function splitExecutable(path: string): { dir: string; name: string } | null {
+  const clean = path.replace(/ \(deleted\)$/, "");
+  const slash = clean.lastIndexOf("/");
+  if (!clean.startsWith("/") || slash < 0) return null;
+  return { dir: clean.slice(0, slash), name: clean.slice(slash + 1) };
+}
+
+/**
+ * Is `entry`, under the Codex agent `agentPid`, one of Codex's own helpers
+ * (CODEX_OWN_HELPER_NAMES)? Proved, not named: the file it runs, as the
+ * kernel reports it rather than its command line, is the helper's, in the
+ * same folder as the Codex executable of its parent, which is the agent or a
+ * Codex under it (npm's wrapper runs the native binary as a child). A listing
+ * without executables (`ps`: macOS, Windows, an unreadable /proc) proves
+ * nothing, and such a process is judged like any other child.
+ */
+function isCodexOwnHelper(
+  entry: CensusProcess,
+  agentPid: number,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  underAgent: ReadonlySet<number>,
+): boolean {
+  if (!CODEX_OWN_HELPER_NAMES.has(executableName(entry.command))) return false;
+  const parent = codexParent(entry, agentPid, byPid, underAgent);
+  if (!parent) return false;
+  const own = entry.executable ? splitExecutable(entry.executable) : null;
+  const codex = parent.executable ? splitExecutable(parent.executable) : null;
+  return (
+    own !== null &&
+    codex !== null &&
+    CODEX_OWN_HELPER_NAMES.has(own.name) &&
+    own.name === executableName(entry.command) &&
+    codex.name === CODEX_EXECUTABLE_NAME &&
+    own.dir === codex.dir
+  );
+}
+
+// The Codex that started `entry`: the agent, or a Codex under it.
+function codexParent(
+  entry: CensusProcess,
+  agentPid: number,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  underAgent: ReadonlySet<number>,
+): CensusProcess | null {
+  const parent = byPid.get(entry.parentPid);
+  if (!parent) return null;
+  return parent.pid === agentPid || (underAgent.has(parent.pid) && commandRunsAgent(parent.command, "codex")) ? parent : null;
+}
+
+/**
+ * Is `entry` a server Codex started itself (an MCP server from its
+ * configuration, its code mode host) rather than a command it ran for work?
+ * Codex runs every tool command, background terminal and `!` command in a
+ * session of its own, off the pane's terminal. Its servers stay in its
+ * session, each in a process group of its own. It starts them when the
+ * session opens, which can be the first message, long after boot. A shell is
+ * never taken for one.
+ *
+ * This rests on that one Codex behaviour, seen with Codex 0.174 on Linux
+ * (tool commands: session id == pid; servers and the code mode host: Codex's
+ * session id, process group id == pid): servers get no session of their own,
+ * commands do. There is no age limit, since a server opens with a session's
+ * first message, and the server is not matched against Codex's configuration:
+ * that lives in the user's config.toml, its profiles, the account's Codex
+ * home and Codara's `-c` overrides, whose env tables can hold tokens, and the
+ * census reads none of them. A Codex that ran a command able to outlive its
+ * turn in its own session, in a group of its own but without a session of
+ * its own, would have that command pass here at any age. The "codex layout"
+ * checks in scripts/test-agent-hibernation-census.cjs pin both sides; change
+ * them with this proof.
+ */
+function isCodexOwnServer(
+  entry: CensusProcess,
+  agentPid: number,
+  byPid: ReadonlyMap<number, CensusProcess>,
+  underAgent: ReadonlySet<number>,
+): boolean {
+  const parent = codexParent(entry, agentPid, byPid, underAgent);
+  return (
+    parent !== null &&
+    typeof entry.sessionId === "number" &&
+    entry.sessionId === parent.sessionId &&
+    entry.processGroupId === entry.pid &&
+    !isShellProcess(entry.command)
+  );
+}
+
+/**
+ * Is `entry` part of one of Codex's own servers (`servers`, proved above it):
+ * a process the server started with itself, in its process group and its
+ * session, within CODEX_SERVER_START_WINDOW_MS of the server's own start and
+ * within START_SLACK_MS of its own parent's? The tree is judged from the top
+ * down, so every step between it and the server passed the same test.
+ */
+function startedWithCodexServer(
+  entry: CensusProcess,
+  servers: ReadonlyMap<number, CensusProcess>,
+  byPid: ReadonlyMap<number, CensusProcess>,
+): boolean {
+  const parent = byPid.get(entry.parentPid);
+  const seen = new Set<number>();
+  let server: CensusProcess | undefined;
+  for (let cursor = parent; cursor && !seen.has(cursor.pid); cursor = byPid.get(cursor.parentPid)) {
+    seen.add(cursor.pid);
+    server = servers.get(cursor.pid);
+    if (server) break;
+  }
+  return (
+    server !== undefined &&
+    parent !== undefined &&
+    server.startMs !== null &&
+    parent.startMs !== null &&
+    entry.startMs !== null &&
+    entry.processGroupId === server.pid &&
+    entry.sessionId === server.sessionId &&
+    entry.startMs >= server.startMs - START_SLACK_MS &&
+    entry.startMs <= server.startMs + CODEX_SERVER_START_WINDOW_MS &&
+    entry.startMs >= parent.startMs - START_SLACK_MS &&
+    entry.startMs <= parent.startMs + START_SLACK_MS
+  );
+}
+
+/**
+ * The pids whose executables the census needs to prove Codex's own helpers
+ * in the pane's tree under `rootPid`: each process named like one, and its
+ * parent. Empty for other agents.
+ */
+export function codexHelperProbePids(
+  processes: readonly CensusProcess[],
+  rootPid: number,
+  runtime: AgentHibernationRuntime,
+): number[] {
+  if (runtime !== "codex") return [];
+  const children = new Map<number, CensusProcess[]>();
+  for (const entry of processes) {
+    const list = children.get(entry.parentPid) ?? [];
+    list.push(entry);
+    children.set(entry.parentPid, list);
+  }
+  const pids = new Set<number>();
+  const seen = new Set<number>([rootPid]);
+  const queue = [rootPid];
+  while (queue.length > 0) {
+    for (const child of children.get(queue.shift()!) ?? []) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      queue.push(child.pid);
+      if (CODEX_OWN_HELPER_NAMES.has(executableName(child.command))) {
+        pids.add(child.pid);
+        pids.add(child.parentPid);
+      }
+    }
+  }
+  return [...pids].sort((a, b) => a - b);
 }
 
 // What a refusal names: the program and its age, never its arguments, which
@@ -427,6 +607,8 @@ export function classifyPaneProcessTree(
   mark(agent.pid);
 
   const agentStart = agent.startMs;
+  const codexHelpers: CensusProcess[] = [];
+  const codexServers = new Map<number, CensusProcess>();
   for (const entry of tree) {
     if (entry.pid === agent.pid) continue;
     // Antigravity's proof (antigravity-presence.ts) is read off one agy
@@ -446,6 +628,21 @@ export function classifyPaneProcessTree(
       // Only the server itself is exempt from the clock: anything under it is
       // judged like any other child.
       if (commandRunsCodaraMcpServer(entry.command)) continue;
+      // The same for Codex's own helper and servers, proved by the file the
+      // helper runs or by where Codex started them. What they started with
+      // themselves goes with them; anything later is judged on its own.
+      if (runtime === "codex") {
+        const late = entry.startMs === null || entry.startMs > agentStart + bootWindowMs;
+        if (isCodexOwnHelper(entry, agent.pid, byPid, underAgent) || isCodexOwnServer(entry, agent.pid, byPid, underAgent)) {
+          codexServers.set(entry.pid, entry);
+          if (late) codexHelpers.push(entry);
+          continue;
+        }
+        if (startedWithCodexServer(entry, codexServers, byPid)) {
+          if (late) codexHelpers.push(entry);
+          continue;
+        }
+      }
       if (entry.startMs === null) {
         return { ok: false, reason: "process-list-unavailable", detail: `start of ${entry.pid} unknown` };
       }
@@ -459,6 +656,10 @@ export function classifyPaneProcessTree(
     if (isHelperProcess(entry.command)) continue;
     if (isShellProcess(entry.command) && onlyHelpersBelow(entry.pid, children)) continue;
     return { ok: false, reason: "other-processes", detail: `sibling ${describeProcess(entry, agentStart)}` };
+  }
+  if (codexHelpers.length > 0) {
+    const helpers = `codex helpers ${codexHelpers.map((entry) => describeProcess(entry, agentStart)).join(", ")}`;
+    note = note ? `${note}; ${helpers}` : helpers;
   }
   let memoryBytes: number | null = 0;
   for (const entry of [byPid.get(rootPid)!, ...tree]) {
@@ -717,6 +918,38 @@ export async function readStandardInputFifos(
       }),
   );
   return found;
+}
+
+/**
+ * Linux: the file each of `pids` runs, from /proc/<pid>/exe. A pid that could
+ * not be read (exited, not ours) is left out, and the census then has no
+ * evidence for it. Elsewhere: empty.
+ */
+export async function readExecutables(
+  pids: readonly number[],
+  options: { platform?: NodeJS.Platform; readlink?: (path: string) => Promise<string> } = {},
+): Promise<Map<number, string>> {
+  const found = new Map<number, string>();
+  if ((options.platform ?? process.platform) !== "linux") return found;
+  const readlink = options.readlink ?? ((path: string) => fsp.readlink(path));
+  await Promise.all(
+    [...new Set(pids)]
+      .filter((pid) => Number.isSafeInteger(pid) && pid > 0)
+      .map(async (pid) => {
+        try {
+          const target = await readlink(`/proc/${pid}/exe`);
+          if (target.startsWith("/")) found.set(pid, target);
+        } catch {
+          /* exited, or not ours to read: no evidence */
+        }
+      }),
+  );
+  return found;
+}
+
+/** `processes` with the executables read for some of them. */
+export function withExecutables(processes: readonly CensusProcess[], executables: ReadonlyMap<number, string>): CensusProcess[] {
+  return processes.map((entry) => (executables.has(entry.pid) ? { ...entry, executable: executables.get(entry.pid) } : entry));
 }
 
 /** `processes` with the standard-input pipes read for some of them. */

@@ -64,6 +64,9 @@ async function main() {
     readTreeMemoryBytes,
     readStandardInputFifos,
     withStandardInputs,
+    readExecutables,
+    withExecutables,
+    codexHelperProbePids,
     PROMPT_HELPER_START_WINDOW_MS,
   } = require(outfile);
 
@@ -456,6 +459,181 @@ async function main() {
   check("codex's wrapper and native binary may sleep", verdict.ok === true && verdict.agentPid === 301, verdict);
   verdict = classifyPaneProcessTree([...codex, proc(303, 302, 4_000, "/bin/bash -lc 'npm test'")], 300, "codex");
   check("a login shell running a codex tool command keeps the pane awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+
+  // Codex's own code mode host, as a real pane showed it: Codex (started by
+  // Codara with `-c` overrides, so not on the shared app-server daemon) runs
+  // its MCP servers at boot and the host at its first turn, 83 s later, and
+  // keeps it after the turn.
+  {
+    const bin = "/opt/fake-codex/releases/1.0.0/bin";
+    const exe = (entry, path) => ({ ...entry, executable: path });
+    const shell = proc(600, 1, -1_000, "/bin/bash --noprofile --norc -ic codex -c mcp_servers.x={} resume abc --yolo");
+    const agent = exe(proc(601, 600, 0, `${bin}/codex -c mcp_servers.x={} resume abc --yolo`), `${bin}/codex`);
+    const mcpServer = proc(602, 601, 8_000, "python3 /opt/fake-mcp/server.py");
+    const host = exe(proc(603, 601, 83_000, `${bin}/codex-code-mode-host --listen grpc+stdio://`), `${bin}/codex-code-mode-host`);
+    const pane = [shell, agent, mcpServer, host];
+    verdict = classifyPaneProcessTree(pane, 600, "codex");
+    check(
+      "codex: an idle pane with only its MCP servers and its own code mode host may sleep",
+      verdict.ok === true && verdict.agentPid === 601 && verdict.pids.includes(603) && /codex helpers 603 codex-code-mode-host \+83s/.test(verdict.note ?? ""),
+      verdict,
+    );
+    check(
+      "codex: the probe asks for the host's and its parent's executables only",
+      JSON.stringify(codexHelperProbePids(pane.map(({ executable, ...rest }) => rest), 600, "codex")) === JSON.stringify([601, 603]) &&
+        codexHelperProbePids(pane, 600, "claude").length === 0,
+      codexHelperProbePids(pane, 600, "codex"),
+    );
+    check(
+      "codex: the probe looks only in the pane's tree",
+      codexHelperProbePids([...pane, proc(700, 1, 0, `${bin}/codex-code-mode-host --listen grpc+stdio://`)], 600, "codex").includes(700) === false,
+    );
+    verdict = classifyPaneProcessTree([...pane, proc(604, 601, 120_000, "sleep 913")], 600, "codex");
+    check(
+      "codex: the host plus a command the agent left running stays awake, naming the command",
+      !verdict.ok && verdict.reason === "other-processes" && /^late child 604 sleep \+120s$/.test(verdict.detail ?? ""),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree([...pane, proc(604, 601, 120_000, "/usr/bin/zsh -lc 'npm run dev'")], 600, "codex");
+    check("codex: the host plus a tool shell stays awake", !verdict.ok && /^tool shell 604/.test(verdict.detail ?? ""), verdict);
+    verdict = classifyPaneProcessTree([...pane, proc(604, 603, 90_000, "node /tmp/fake-work.js")], 600, "codex");
+    check(
+      "codex: a process under the host is judged on its own",
+      !verdict.ok && /^late child 604 node \+90s$/.test(verdict.detail ?? ""),
+      verdict,
+    );
+    const lookalikes = [
+      ["no executable read (macOS, Windows, unreadable /proc)", proc(603, 601, 83_000, `${bin}/codex-code-mode-host --listen grpc+stdio://`), agent],
+      ["its file in another folder", exe({ ...host }, "/tmp/fake-elsewhere/codex-code-mode-host"), agent],
+      ["another program under the name (exec -a)", exe({ ...host }, "/usr/bin/sleep"), agent],
+      ["the name only in its arguments", exe(proc(603, 601, 83_000, `/usr/bin/sleep 900 ${bin}/codex-code-mode-host`), `${bin}/codex-code-mode-host`), agent],
+      ["its parent's executable unknown", host, proc(601, 600, 0, `${bin}/codex -c mcp_servers.x={} resume abc --yolo`)],
+      ["its parent not Codex's executable", host, exe({ ...agent }, `${bin}/node`)],
+    ];
+    for (const [name, candidate, parent] of lookalikes) {
+      verdict = classifyPaneProcessTree([shell, parent, mcpServer, candidate], 600, "codex");
+      check(`codex: a look-alike host stays a late child: ${name}`, !verdict.ok && /^late child 603 /.test(verdict.detail ?? ""), verdict);
+    }
+    // Run by a shell the agent used: its parent is no Codex.
+    verdict = classifyPaneProcessTree(
+      [shell, agent, mcpServer, proc(604, 601, 82_000, "/bin/sh -c fake"), exe({ ...host, parentPid: 604 }, `${bin}/codex-code-mode-host`)],
+      600,
+      "codex",
+    );
+    check("codex: a host started by another process under Codex stays awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+    // npm's Codex: the wrapper is the agent, the native binary starts the host.
+    const vendor = "/opt/fake-npm/lib/node_modules/@openai/codex/vendor/x86_64-unknown-linux-musl/codex";
+    verdict = classifyPaneProcessTree(
+      [
+        proc(300, 1, -1_000, "/usr/bin/zsh -f -ic codex resume abc; exec zsh -i"),
+        exe(proc(301, 300, 0, "node /opt/fake-npm/lib/node_modules/@openai/codex/bin/codex.js resume abc"), "/usr/bin/node"),
+        exe(proc(302, 301, 300, `${vendor}/codex resume abc`), `${vendor}/codex`),
+        exe(proc(303, 302, 95_000, `${vendor}/codex-code-mode-host --listen grpc+stdio://`), `${vendor}/codex-code-mode-host (deleted)`),
+      ],
+      300,
+      "codex",
+    );
+    check("codex: under npm's wrapper the native binary's host may sleep too", verdict.ok === true && verdict.agentPid === 301, verdict);
+
+    const links = new Map([
+      ["/proc/601/exe", `${bin}/codex`],
+      ["/proc/603/exe", `${bin}/codex-code-mode-host`],
+      ["/proc/605/exe", "pipe:[1]"],
+    ]);
+    const readlink = async (path) => {
+      if (!links.has(path)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+      return links.get(path);
+    };
+    const read = await readExecutables([601, 603, 604, 605, 603], { platform: "linux", readlink });
+    check(
+      "readExecutables: each readable /proc/<pid>/exe path, nothing for the rest",
+      read.size === 2 && read.get(601) === `${bin}/codex` && read.get(603) === `${bin}/codex-code-mode-host`,
+      [...read],
+    );
+    check("readExecutables: nothing outside Linux", (await readExecutables([601], { platform: "darwin", readlink })).size === 0);
+    const withExe = withExecutables(pane.map(({ executable, ...rest }) => rest), read);
+    verdict = classifyPaneProcessTree(withExe, 600, "codex");
+    check("readExecutables + withExecutables: the read paths prove the host", verdict.ok === true, verdict);
+  }
+
+  // Codex can open its MCP servers with the session's first message, long
+  // after boot, as a real pane showed. It starts them in its own session, each
+  // in a group of its own; its tool commands, background terminals and `!`
+  // commands each get a session of their own.
+  {
+    const at = (entry, sessionId, processGroupId) => ({ ...entry, sessionId, processGroupId });
+    const shell = at(proc(620, 1, -1_000, "/bin/bash --noprofile --norc -ic codex resume abc --yolo"), 620, 620);
+    const agent = at(proc(621, 620, 0, "/opt/fake-codex/bin/codex resume abc --yolo"), 620, 620);
+    const servers = [
+      at(proc(622, 621, 78_000, "python3 /opt/fake-mcp/server.py"), 620, 622),
+      at(proc(623, 621, 78_000, "npm exec @fake/mcp-server@latest"), 620, 623),
+      at(proc(624, 623, 78_500, "sh -c fake-mcp"), 620, 623),
+      at(proc(625, 624, 78_600, "node /opt/fake-npx/node_modules/.bin/fake-mcp"), 620, 623),
+      // The code mode host, without its executable: proved by where it runs.
+      at(proc(626, 621, 83_000, "/opt/fake-codex/bin/codex-code-mode-host --listen grpc+stdio://"), 620, 626),
+    ];
+    const pane = [shell, agent, ...servers];
+    verdict = classifyPaneProcessTree(pane, 620, "codex");
+    check(
+      "codex: MCP servers opened with the first message, and what they started with themselves, may sleep",
+      verdict.ok === true && /codex helpers 622 python3 \+78s, 623 npm \+78s, 626 codex-code-mode-host \+83s, 624 sh \+79s, 625 node \+79s$/.test(verdict.note ?? ""),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree([shell, agent, ...servers.map((entry) => ({ ...entry, startMs: entry.startMs - 75_000 }))], 620, "codex");
+    check("codex: servers opened at boot sleep without a note", verdict.ok === true && verdict.note === undefined, verdict);
+    // Start times are whole seconds: a worker the server starts at once can read a second later.
+    verdict = classifyPaneProcessTree([...pane, at(proc(627, 622, 79_000, "node /opt/fake-mcp/worker.js"), 620, 622)], 620, "codex");
+    check("codex: a worker a server started with itself, one tick later, sleeps with it", verdict.ok === true && /627 node \+79s/.test(verdict.note ?? ""), verdict);
+    const refused = [
+      ["a background terminal (its own session)", at(proc(627, 621, 120_000, "sleep 913"), 627, 627), /^late child 627 sleep \+120s$/],
+      ["a tool command (its own session)", at(proc(627, 621, 120_000, "/usr/bin/zsh -c 'npm run dev'"), 627, 627), /^late child 627 zsh \+120s$/],
+      ["a late child in Codex's own group", at(proc(627, 621, 120_000, "node /tmp/fake-work.js"), 620, 620), /^late child 627 node/],
+      ["a late child whose session is unknown", proc(627, 621, 120_000, "node /tmp/fake-work.js"), /^late child 627 node/],
+      ["a shell in Codex's session, in a group of its own", at(proc(627, 621, 120_000, "/bin/sh -c fake"), 620, 627), /^late child 627 sh/],
+      ["a process a server started later", at(proc(627, 622, 200_000, "node /tmp/fake-browser.js"), 620, 622), /^late child 627 node \+200s$/],
+      // A turn calling a command-running tool of a server opened with the same
+      // message: the command runs in the server's group and session.
+      ["a command a server ran in its group during the turn", at(proc(627, 622, 98_000, "/bin/sh -c 'npm run dev'"), 620, 622), /^late child 627 sh \+98s$/],
+      ["a process a server started a few seconds after itself", at(proc(627, 622, 84_000, "node /tmp/fake-work.js"), 620, 622), /^late child 627 node \+84s$/],
+      // A fast server asked by a quick model to run a command 3 s after it
+      // started: inside the server's start window, not within a second of it.
+      ["a command a fast server ran 3 s after itself", at(proc(627, 622, 81_000, "/bin/sh -c 'npm run dev'"), 620, 622), /^late child 627 sh \+81s$/],
+      ["a process started under a server's start-up chain seconds after its parent", at(proc(627, 625, 81_500, "node /tmp/fake-work.js"), 620, 623), /^late child 627 node \+82s$/],
+      ["a process a server started outside its group", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 620, 627), /^late child 627 node \+79s$/],
+      ["a process a server started in another session", at(proc(627, 622, 78_500, "node /tmp/fake-work.js"), 627, 622), /^late child 627 node \+79s$/],
+    ];
+    for (const [name, extra, detail] of refused) {
+      verdict = classifyPaneProcessTree([...pane, extra], 620, "codex");
+      check(`codex: with its servers, ${name} stays awake`, !verdict.ok && verdict.reason === "other-processes" && detail.test(verdict.detail ?? ""), verdict);
+    }
+    // Run by a command Codex ran: in its session and group, but its parent is no Codex.
+    verdict = classifyPaneProcessTree(
+      [...pane, at(proc(627, 621, 120_000, "/opt/fake-tool"), 627, 627), at(proc(628, 627, 121_000, "python3 /opt/fake-mcp/server.py"), 620, 628)],
+      620,
+      "codex",
+    );
+    check("codex: a server-like process under a tool command stays awake", !verdict.ok && verdict.reason === "other-processes", verdict);
+
+    // Codex layout (Codex 0.174, Linux), what isCodexOwnServer rests on:
+    // servers get no session of their own, commands do. The same program
+    // under Codex an hour after boot, told apart only by its session. If a
+    // Codex release leaves a command in Codex's session, in a group of its
+    // own, that command reads as the second case and sleeps: these two
+    // checks and the proof then change together.
+    const layout = (sessionId) => at(proc(627, 621, 3_600_000, "/opt/fake-tool/serve --port 3000"), sessionId, 627);
+    verdict = classifyPaneProcessTree([...pane, layout(627)], 620, "codex");
+    check(
+      "codex layout: a command Codex ran (a session of its own) stays awake at any age",
+      !verdict.ok && verdict.reason === "other-processes" && /^late child 627 serve \+3600s$/.test(verdict.detail ?? ""),
+      verdict,
+    );
+    verdict = classifyPaneProcessTree([...pane, layout(620)], 620, "codex");
+    check(
+      "codex layout: a non-shell child in Codex's session leading its own group is taken for a server at any age",
+      verdict.ok === true && /627 serve \+3600s/.test(verdict.note ?? ""),
+      verdict,
+    );
+  }
 
   // Pi, by package path and by its bare name.
   verdict = classifyPaneProcessTree(

@@ -1799,7 +1799,11 @@ function codexCompleted(
   if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;
-  w.codexAwaitingIdle = true;
+  // Codex 0.174 reports `done` before notify and then paints nothing more
+  // until the next prompt, so no idle frame would ever clear the wait, and
+  // the pane would read busy (agent hibernation) until the user typed again.
+  // Its own `done` is the end the wait stands for.
+  w.codexAwaitingIdle = !(w.signals.programStatus && w.lastProgramState === "done");
   w.codexScreen?.markCompleted();
   if (!w.signals.programStatus) emitPaneState(w, "idle");
   if (userInput === false) {
@@ -2221,7 +2225,11 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
     case "done":
       w.state = "idle";
       emitPaneState(w, "idle");
-      if (w.runtime === "codex") return;
+      if (w.runtime === "codex") {
+        // Notify or the session file can report the turn's end first.
+        w.codexAwaitingIdle = false;
+        return;
+      }
       // With hooks, the Stop hook's list of background work may still be on
       // its way; the hook's own done replaces this one.
       requestDone(w, {

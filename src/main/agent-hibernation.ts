@@ -51,10 +51,13 @@ import {
 import { studioPaneWatchedFromPhone } from "./remote-access/studio-terminal-share";
 import {
   classifyPaneProcessTree,
+  codexHelperProbePids,
   listCensusProcesses,
   listPaneTerminalPids,
+  readExecutables,
   readStandardInputFifos,
   readTreeMemoryBytes,
+  withExecutables,
   withStandardInputs,
   type CensusProcess,
 } from "./agent-hibernation-census";
@@ -134,6 +137,9 @@ export interface AgentHibernationDeps {
   // The named pipes those holders read as standard input (Linux): the
   // evidence for a prompt theme's async worker. Absent: no evidence.
   terminalInputs?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string>>;
+  // The files these processes run (Linux): the evidence for Codex's own
+  // helpers. Absent: no evidence.
+  executables?: (pids: readonly number[]) => Promise<ReadonlyMap<number, string>>;
   // What these processes hold in memory, for a listing without a memory
   // column (POSIX); null when it cannot be read for all of them.
   treeMemory?: (pids: readonly number[]) => Promise<number | null>;
@@ -312,6 +318,7 @@ const defaultDeps: AgentHibernationDeps = {
   listProcesses: () => listCensusProcesses(),
   terminalPids: (pane) => listPaneTerminalPids(pane),
   terminalInputs: (pids) => readStandardInputFifos(pids),
+  executables: (pids) => readExecutables(pids),
   treeMemory: (pids) => readTreeMemoryBytes(pids),
   stop: (paneId, generationId) => pty.hibernate(paneId, generationId, STOP_GRACE_MS),
   log: (line) => logMain("agent-hibernation", line),
@@ -781,7 +788,15 @@ async function decide(
   const inputs = deps.terminalInputs
     ? await withTimeout(deps.terminalInputs(terminalPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
     : null;
-  const withInputs = (list: CensusProcess[]): CensusProcess[] => (inputs?.size ? withStandardInputs(list, inputs) : list);
+  const helperPids = codexHelperProbePids(processes, first.session.pid, request.runtime);
+  const executables =
+    helperPids.length > 0 && deps.executables
+      ? await withTimeout(deps.executables(helperPids).catch(() => null), TERMINAL_INPUTS_TIMEOUT_MS, null)
+      : null;
+  const withInputs = (list: CensusProcess[]): CensusProcess[] => {
+    const read = inputs?.size ? withStandardInputs(list, inputs) : list;
+    return executables?.size ? withExecutables(read, executables) : read;
+  };
   const census = classifyPaneProcessTree(withInputs(processes), first.session.pid, request.runtime, {
     terminalPids,
   });
