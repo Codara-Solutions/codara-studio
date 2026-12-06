@@ -580,6 +580,10 @@ pull request watcher: REST parsing, the backoff, rows, alerts and the green
 note; `test-ci-agent-nudge` covers telling the agent, once per failing
 commit and never mid-turn, and the ETag reads; `tests/e2e/pr-watch-agent.spec.ts`
 runs it end to end with a scripted `gh`),
+`test-git-status-untracked-limit` (a status with 200,000 untracked files
+lists at most 1,000 of them, counts the rest by folder and stays within a
+time budget the old sort failed; an ordinary status keeps the old entries
+and order),
 `test-worktrees`, `test-worktree-delete-dialog`, `test-untrusted-pr-policy`
 (the checkout of an imported pull request stays untrusted, whatever path
 tricks it tries), `test-agent-worktrees` (worktrees agents create and remove
