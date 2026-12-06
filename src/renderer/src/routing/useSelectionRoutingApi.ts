@@ -74,7 +74,11 @@ function deliveryTarget(destinationId: string): AgentDeliveryTarget | null {
 }
 
 export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): SelectionRoutingApi {
-  const { activeWorkspace, runs, activeRunId, tabs, activeTab, activePaneId, detectedAgents, paneRuntime, selectRun, refreshRuns } = inputs;
+  const { activeWorkspace, activeTab, activePaneId } = inputs;
+  // Read live inputs through a ref (matching useQuickCommandsApi) so context
+  // consumers like BrowserPane never re-render when runs or tabs tick at 1 Hz.
+  const live = useRef(inputs);
+  live.current = inputs;
 
   // The terminal pane the user was last in, whatever is on screen now: a send
   // from a browser tab defaults to the agent there. A browser cell docked in
@@ -88,20 +92,34 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
 
   const destinationsFor = useCallback(
     (tabId: string | null): { destinations: RoutingDestination[]; defaultId: string } => {
+      const state = live.current;
       const owner = tabId ? previewTabOwner(tabId) : null;
       const altScreen = new Set<string>();
-      for (const [paneId, state] of paneRuntime.current) if (state.altScreenActive) altScreen.add(paneId);
-      const panes = paneDestinations(tabs, runs, { detected: detectedAgents, altScreen }, lastFocusedPaneId.current);
-      const chats = chatDestinations(runs, activeRunId, owner?.runId ? [owner.runId] : [], Boolean(activeWorkspace));
+      for (const [paneId, entry] of state.paneRuntime.current) {
+        if (entry.altScreenActive) altScreen.add(paneId);
+      }
+      const panes = paneDestinations(
+        state.tabs,
+        state.runs,
+        { detected: state.detectedAgents, altScreen },
+        lastFocusedPaneId.current,
+      );
+      const chats = chatDestinations(
+        state.runs,
+        state.activeRunId,
+        owner?.runId ? [owner.runId] : [],
+        Boolean(state.activeWorkspace),
+      );
       const destinations: RoutingDestination[] = [...panes, ...chats, INBOX_DESTINATION];
-      return { destinations, defaultId: defaultDestination(destinations, owner, activeRunId) };
+      return { destinations, defaultId: defaultDestination(destinations, owner, state.activeRunId) };
     },
-    [activeRunId, activeWorkspace, detectedAgents, paneRuntime, runs, tabs],
+    [],
   );
 
   const route = useCallback(
     async (payload: SelectionPayload, destinationId: string, options: RouteOptions = {}): Promise<RouteResult> => {
-      const workspace = activeWorkspace;
+      const state = live.current;
+      const workspace = state.activeWorkspace;
       if (!workspace) throw new Error("Open a workspace first.");
       const label = destinationsFor(payload.tabId ?? null).destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
       if (destinationId === "chat-new") {
@@ -116,8 +134,8 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
         });
         // Bind to the originating workspace: the user may have switched away
         // during the startAutopilot await.
-        selectRun(run.id, workspace.id);
-        void refreshRuns(workspace.id);
+        state.selectRun(run.id, workspace.id);
+        void state.refreshRuns(workspace.id);
         return { outcome: "started", label };
       }
       const target = deliveryTarget(destinationId);
@@ -134,28 +152,30 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
       });
       return { outcome: result.outcome, label };
     },
-    [activeWorkspace, destinationsFor, refreshRuns, selectRun],
+    [destinationsFor],
   );
 
   const tabSession = useCallback(
     (tabId: string): string | null => {
+      const state = live.current;
       const owner = previewTabOwner(tabId);
       if (owner?.paneId) {
-        const pane = paneDestinations(tabs, runs, { detected: detectedAgents, altScreen: new Set() }, null)
+        const pane = paneDestinations(state.tabs, state.runs, { detected: state.detectedAgents, altScreen: new Set() }, null)
           .find((d) => d.paneId === owner.paneId);
         return pane ? pane.label : `agent pane ${owner.paneId}`;
       }
       if (owner?.runId) {
-        const run = runs.find((candidate) => candidate.id === owner.runId);
+        const run = state.runs.find((candidate) => candidate.id === owner.runId);
         return `Cora run ${owner.runId}${run?.title ? ` (${run.title})` : ""}`;
       }
       return null;
     },
-    [detectedAgents, runs, tabs],
+    [],
   );
 
+  const workspaceId = activeWorkspace?.id ?? null;
   return useMemo(
-    () => ({ workspaceId: activeWorkspace?.id ?? null, destinationsFor, route, tabSession }),
-    [activeWorkspace?.id, destinationsFor, route, tabSession],
+    () => ({ workspaceId, destinationsFor, route, tabSession }),
+    [workspaceId, destinationsFor, route, tabSession],
   );
 }

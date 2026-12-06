@@ -21,6 +21,51 @@ import React, { useEffect, useRef, useState } from "react";
 import { leavesRunListUnchanged } from "@shared/live-events";
 import type { RunState } from "@shared/types";
 
+function sameRunsList(prev: readonly RunState[], next: readonly RunState[]): boolean {
+  if (prev.length !== next.length) return false;
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i];
+    const b = next[i];
+    if (a === b) continue;
+    if (
+      a.id !== b.id ||
+      a.workspaceId !== b.workspaceId ||
+      a.status !== b.status ||
+      a.updatedAt !== b.updatedAt ||
+      a.seen !== b.seen ||
+      a.title !== b.title ||
+      a.blockedOn?.questionMessageId !== b.blockedOn?.questionMessageId ||
+      a.blockedOn?.blockedAt !== b.blockedOn?.blockedAt ||
+      a.blockedOn?.backendFailure !== b.blockedOn?.backendFailure ||
+      a.autopilot?.status !== b.autopilot?.status ||
+      a.autopilot?.updatedAt !== b.autopilot?.updatedAt ||
+      a.managerTurnRecovery?.id !== b.managerTurnRecovery?.id ||
+      a.managerTurnRecovery?.state !== b.managerTurnRecovery?.state ||
+      a.steps.length !== b.steps.length ||
+      a.workerTasks.length !== b.workerTasks.length ||
+      a.workerAttempts.length !== b.workerAttempts.length ||
+      a.sparkCalls.length !== b.sparkCalls.length ||
+      a.humanMessages.length !== b.humanMessages.length
+    ) {
+      return false;
+    }
+    const lastAttemptA = a.workerAttempts[a.workerAttempts.length - 1];
+    const lastAttemptB = b.workerAttempts[b.workerAttempts.length - 1];
+    if (
+      lastAttemptA?.id !== lastAttemptB?.id ||
+      lastAttemptA?.status !== lastAttemptB?.status
+    ) {
+      return false;
+    }
+    const lastCallA = a.sparkCalls[a.sparkCalls.length - 1];
+    const lastCallB = b.sparkCalls[b.sparkCalls.length - 1];
+    if (lastCallA?.id !== lastCallB?.id || lastCallA?.status !== lastCallB?.status) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function useGlobalRuns(booted: boolean): {
   runs: RunState[];
   runsRef: React.MutableRefObject<RunState[]>;
@@ -37,15 +82,22 @@ export function useGlobalRuns(booted: boolean): {
   const runsRef = useRef(runs);
   runsRef.current = runs;
 
-  // Best-effort global re-list. No workspaceId → every run, every workspace.
-  // Errors are swallowed (copying App's refreshRunsFor): this is opportunistic
-  // and surfaced elsewhere if it matters.
+  // Best-effort global re-list. Prefer lightweight run summaries when main
+  // exposes them, and skip state replacement when nothing changed so no-op
+  // refreshes never trigger a full App re-render.
   const refresh = async (): Promise<void> => {
     try {
-      const next = await window.spark.orchestration.listRuns();
-      // A caller that awaits refresh() reads the ref next, before any re-render.
-      runsRef.current = next;
-      setRuns(next);
+      const orchestration = window.spark.orchestration as typeof window.spark.orchestration & {
+        listRunSummaries?: () => Promise<RunState[]>;
+      };
+      const next = orchestration.listRunSummaries
+        ? await orchestration.listRunSummaries()
+        : await orchestration.listRuns();
+      if (!sameRunsList(runsRef.current, next)) {
+        // A caller that awaits refresh() reads the ref next, before any re-render.
+        runsRef.current = next;
+        setRuns(next);
+      }
       setLoaded(true);
     } catch {
       /* Surface details elsewhere; this is opportunistic. */

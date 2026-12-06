@@ -603,11 +603,17 @@ const LIVE_REPORT_ATTEMPT_STATUSES = new Set<WorkerAttempt["status"]>([
 // failure can rewrite a report in place, so a path alone would keep showing the
 // first run's report. A live attempt has no report of its own yet; whatever
 // file sits at its path belongs to the previous run, so it is not shown.
-export function useRunReports(run: RunState): ReadonlyMap<string, WorkerReport> {
+const EMPTY_RUN_REPORTS: ReadonlyMap<string, WorkerReport> = new Map();
+
+export function useRunReports(
+  run: RunState,
+  enabled = true,
+): ReadonlyMap<string, WorkerReport> {
   const cacheRef = useRef<Map<string, WorkerReport>>(new Map());
   const [, bump] = useState(0);
 
   const sourceByAttempt = useMemo(() => {
+    if (!enabled) return null;
     const map = new Map<string, { path: string; key: string }>();
     for (const attempt of run.workerAttempts) {
       if (!attempt.finalReportPath || LIVE_REPORT_ATTEMPT_STATUSES.has(attempt.status)) continue;
@@ -617,9 +623,10 @@ export function useRunReports(run: RunState): ReadonlyMap<string, WorkerReport> 
       });
     }
     return map;
-  }, [run.workerAttempts]);
+  }, [enabled, run.workerAttempts]);
 
   useEffect(() => {
+    if (!enabled || !sourceByAttempt) return undefined;
     let cancelled = false;
     const missing = new Map<string, string>();
     for (const { path, key } of sourceByAttempt.values()) {
@@ -649,9 +656,10 @@ export function useRunReports(run: RunState): ReadonlyMap<string, WorkerReport> 
     return () => {
       cancelled = true;
     };
-  }, [sourceByAttempt]);
+  }, [enabled, sourceByAttempt]);
 
   return useMemo(() => {
+    if (!enabled || !sourceByAttempt) return EMPTY_RUN_REPORTS;
     const next = new Map<string, WorkerReport>();
     for (const [attemptId, { key }] of sourceByAttempt) {
       const report = cacheRef.current.get(key);
@@ -660,5 +668,5 @@ export function useRunReports(run: RunState): ReadonlyMap<string, WorkerReport> 
     return next;
     // cacheRef.current.size advances when a freshly loaded report lands via
     // the bump() re-render, which is exactly when this map must be rebuilt.
-  }, [sourceByAttempt, cacheRef.current.size]);
+  }, [enabled, sourceByAttempt, cacheRef.current.size]);
 }

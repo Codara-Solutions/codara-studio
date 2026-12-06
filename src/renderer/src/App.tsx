@@ -62,8 +62,6 @@ import {
 import { runShownInTab } from "./components/session-search/cora-runs";
 import { isSafeSessionId, normalizeSessionSearchPreferences, type SessionSearchHit } from "@shared/session-search";
 import StatusBar from "./components/StatusBar";
-import SearchPanel from "./components/Search/SearchPanel";
-import FileSearchPanel from "./components/Search/FileSearchPanel";
 import ToastHost from "./components/Toast";
 import WorkspaceSwitchHud from "./components/WorkspaceSwitchHud";
 import WorktreeCleanupHost from "./components/worktree-cleanup/WorktreeCleanupHost";
@@ -82,7 +80,7 @@ import { boardBackend } from "./components/board/board-backend";
 import { peekChatComposerChipConfig } from "./components/chat/ChatComposer";
 import InnerTabStrip from "./tabs/InnerTabStrip";
 import TerminalStack from "./tabs/TerminalStack";
-import { buildDockIndex, isDockLeaf } from "./tabs/dock";
+import { buildDockIndex, isDockLeaf, type DockRef } from "./tabs/dock";
 import SplitDropOverlay from "./tabs/SplitDropOverlay";
 import PreviewStack from "./tabs/PreviewStack";
 import {
@@ -116,7 +114,6 @@ import {
 } from "./components/Terminal/terminalScreenModes";
 import { mergeSessionStart } from "./components/Terminal/resume-policy";
 import { copyTerminalContext } from "./components/Terminal/terminalActions";
-import DiffStack from "./tabs/DiffStack";
 import { useSharedGitStatus } from "./git/useSharedGitStatus";
 import { useSourceRepo } from "./git/useSourceRepo";
 import { useWorkspaceBranches } from "./git/useWorkspaceBranches";
@@ -126,7 +123,6 @@ import ChromePairingPrompt from "./components/chrome/ChromePairingPrompt";
 import FirefoxReloadNotice from "./components/chrome/FirefoxReload";
 import CrossWorkspacePrompt from "./components/cross-workspace/CrossWorkspacePrompt";
 import TabActionPrompt from "./components/tab-actions/TabActionPrompt";
-import SshManagerDialog from "./components/remote/SshManagerDialog";
 import HostKeyPrompt from "./components/remote/HostKeyPrompt";
 import { isRemotePath, makeRemotePath, type RemoteHostConfig } from "@shared/remote";
 import {
@@ -307,7 +303,11 @@ const CopyBranchDeleteDialog = lazy(() =>
   })),
 );
 const ShortcutsDialog = lazy(() => import("./shortcuts/ShortcutsDialog"));
+const SearchPanel = lazy(() => import("./components/Search/SearchPanel"));
+const FileSearchPanel = lazy(() => import("./components/Search/FileSearchPanel"));
+const SshManagerDialog = lazy(() => import("./components/remote/SshManagerDialog"));
 const EditorStack = lazy(() => import("./tabs/EditorStack"));
+const DiffStack = lazy(() => import("./tabs/DiffStack"));
 const RunsStack = lazy(() => import("./tabs/RunsStack"));
 const AutomationsStack = lazy(() => import("./tabs/AutomationsStack"));
 const UsageStack = lazy(() => import("./tabs/UsageStack"));
@@ -325,6 +325,7 @@ let rendererReadySignaled = false;
 const CHAT_TAB_LABEL = "Cora";
 const NO_TABS: readonly Tab[] = [];
 const NO_DETECTED_AGENTS: Readonly<Record<string, true>> = {};
+const EMPTY_DOCK_INDEX: ReadonlyMap<TabId, DockRef> = new Map();
 
 // The label is the same for every chat, so hovering is how parallel chats are
 // told apart: the run's title and what it is doing.
@@ -554,9 +555,10 @@ function hasLiveAgentTerminal(tabs: Tab[]): boolean {
     let live = false;
     forEachTerminalLeaf(tab.root, (leaf) => {
       if (
-        leaf.agentSession?.active === true ||
-        leaf.worker?.state === "running" ||
-        leaf.worker?.agentRunning === true
+        !leaf.hibernation &&
+        (leaf.agentSession?.active === true ||
+          leaf.worker?.state === "running" ||
+          leaf.worker?.agentRunning === true)
       ) {
         live = true;
       }
@@ -682,7 +684,15 @@ export default function App() {
   const [capabilitiesProfileId, setCapabilitiesProfileId] = useState<string | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMounted, setSearchMounted] = useState(false);
   const [fileSearchOpen, setFileSearchOpen] = useState(false);
+  const [fileSearchMounted, setFileSearchMounted] = useState(false);
+  useEffect(() => {
+    if (searchOpen) setSearchMounted(true);
+  }, [searchOpen]);
+  useEffect(() => {
+    if (fileSearchOpen) setFileSearchMounted(true);
+  }, [fileSearchOpen]);
   // Pure renderer overlay — reads the active run, displays cost / events /
   // context-window / failure tabs. Toggled via the `session.openInspector`
   // shortcut (Mod+Shift+I).
@@ -912,6 +922,40 @@ export default function App() {
     markPaneAsleep,
     setPaneAgentSession: tabs.setPaneAgentSession,
   });
+
+  // Sleeping-only background workspaces keep their metadata in
+  // inactiveWorkspaceLayouts without mounting heavy xterm trees. Register
+  // their hibernated panes with main here so delivery and the quit census keep
+  // them asleep even if the user never switches to that workspace before quit.
+  const reportedInactiveAsleepRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!booted) return;
+    const currentAsleep = new Set<string>();
+    for (const layout of tabs.inactiveWorkspaceLayouts) {
+      for (const tab of layout.tabs) {
+        if (tab.kind !== "terminal") continue;
+        forEachTerminalLeaf(tab.root, (leaf) => {
+          if (!leaf.hibernation) return;
+          currentAsleep.add(leaf.paneId);
+          if (reportedInactiveAsleepRef.current.has(leaf.paneId)) return;
+          reportedInactiveAsleepRef.current.add(leaf.paneId);
+          void window.spark.agentHibernation
+            ?.restoredAsleep?.({
+              paneId: leaf.paneId,
+              runtime: leaf.hibernation.runtime,
+              sleptAt: leaf.hibernation.sleptAt,
+              summary: leaf.hibernation.summary ?? null,
+            })
+            .catch(() => {
+              reportedInactiveAsleepRef.current.delete(leaf.paneId);
+            });
+        });
+      }
+    }
+    for (const id of reportedInactiveAsleepRef.current) {
+      if (!currentAsleep.has(id)) reportedInactiveAsleepRef.current.delete(id);
+    }
+  }, [booted, tabs.inactiveWorkspaceLayouts]);
 
   // One shared git status/log poll per active workspace — feeds the Source
   // Control panel, the explorer's changed-file decorations, and the diff
@@ -2205,9 +2249,18 @@ export default function App() {
                 ...run,
                 workerAttempts: run.workerAttempts.map((attempt) => {
                   const item = byAttempt.get(attempt.id);
-                  return item
-                    ? { ...attempt, runtimeActivity: item.runtimeActivity, runtimeActivityAt: item.runtimeActivityAt }
-                    : attempt;
+                  if (
+                    !item ||
+                    (item.runtimeActivity === attempt.runtimeActivity &&
+                      item.runtimeActivityAt === attempt.runtimeActivityAt)
+                  ) {
+                    return attempt;
+                  }
+                  return {
+                    ...attempt,
+                    runtimeActivity: item.runtimeActivity,
+                    runtimeActivityAt: item.runtimeActivityAt,
+                  };
                 }),
               };
             });
@@ -2958,14 +3011,30 @@ export default function App() {
   //      in focusTerminalTarget, which switches workspace if needed (queue +
   //      replay, same pattern as pendingSpawnTerminalsRef) and then activates
   //      the tab + pane.
-  useEffect(() => {
-    if (!booted) return;
+  // Compute a topology-only payload + key for terminalNotify.sync so switching
+  // tabs, writing scrollback, resizing splits, or ticking runtimeState never
+  // triggers redundant sync IPCs for every workspace.
+  const terminalNotifyPlan = useMemo(() => {
+    const workspaceNameById = new Map(workspaces.map((w) => [w.id, w.name]));
     const layouts = [
       ...tabs.inactiveWorkspaceLayouts,
       ...(tabs.tabsWorkspaceId ? [{ workspaceId: tabs.tabsWorkspaceId, tabs: tabs.tabs }] : []),
     ];
+    const entries: Array<{
+      workspaceId: string;
+      workspaceName: string;
+      panes: Array<{
+        paneId: string;
+        tabId: string;
+        tabTitle: string;
+        excluded: boolean;
+        runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
+      }>;
+    }> = [];
+    const keyParts: string[] = [];
     for (const layout of layouts) {
       const workspaceId = layout.workspaceId;
+      const workspaceName = workspaceNameById.get(workspaceId) ?? "";
       const panes: Array<{
         paneId: string;
         tabId: string;
@@ -2973,59 +3042,44 @@ export default function App() {
         excluded: boolean;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
       }> = [];
+      keyParts.push(`ws:${workspaceId}\u001f${workspaceName}`);
       for (const tab of layout.tabs) {
         if (tab.kind !== "terminal") continue;
         const workersTab = tab.scope?.kind === "workers";
         forEachTerminalLeaf(tab.root, (leaf) => {
+          const excluded = workersTab || leaf.worker?.source === "spark";
+          const runtimeHint =
+            leaf.agentSession?.active === true
+              ? leaf.agentSession.runtime
+              : leaf.worker?.agentRunning !== false &&
+                  (leaf.worker?.runtime === "claude" || leaf.worker?.runtime === "codex")
+                ? leaf.worker.runtime
+                : null;
           panes.push({
             paneId: leaf.paneId,
             tabId: tab.id,
             tabTitle: tab.title,
-            // Cora-spawned worker panes are excluded from terminal-agent alerts
-            // for their WHOLE lifetime, not just while state==="running". The
-            // run-store lifecycle already alerts these workers; the pty tap must
-            // never speak for them. The old state gate leaked at TEARDOWN: state
-            // leaves "running" (worker_attempt.finished flips it to "done") while
-            // the CLI is still painting its exit / a lingering permission prompt,
-            // so the pane became watched and that boot/exit prompt matched the
-            // broad "blocked" patterns → a bogus "needs you" toast for a prompt
-            // nobody had to answer. `leaf.worker.source` is never cleared to null
-            // once set to "spark" (only manual chips clear; spark panes keep their
-            // metadata with agentRunning:false), so this covers the pane until it
-            // is closed.
-            //
-            // Reachability: `source:"spark"` panes are created inside a
-            // workers-scoped tab (ensureWorkerTerminalTab), already covered by the
-            // `workersTab` clause. The spark clause therefore only bites once such
-            // a pane is DETACHED/moved into a plain tab (detachTerminalPaneToNewTab
-            // / moveTerminalPane carry the worker meta across). No chip regression
-            // for the orchestration lifecycle: a running spark pane was ALREADY not
-            // fed by this tap; its chip comes from the run-store worker lifecycle
-            // (worker_attempt.* → setLeafWorker) and the renderer visible-buffer
-            // poller, both independent of `excluded`.
-            //
-            // Known trade-off (accepted): if a user DETACHES a done worker pane and
-            // manually runs `claude`/`codex` in it, that reused session no longer
-            // fires done/blocked toasts and — while the pane is hidden — its chip
-            // runtimeState can go stale (the notifier tap was the only hidden-pane
-            // writer; teardown via alt-screen exit still clears it). This is a rare
-            // path and the bogus-alert fix is worth it; if it ever needs alerts,
-            // clear leaf.worker on detach so the pane reads as a plain terminal.
-            excluded: workersTab || leaf.worker?.source === "spark",
-            runtimeHint:
-              leaf.agentSession?.active === true
-                ? leaf.agentSession.runtime
-                : leaf.worker?.agentRunning !== false &&
-                    (leaf.worker?.runtime === "claude" || leaf.worker?.runtime === "codex")
-                  ? leaf.worker.runtime
-                  : null,
+            excluded,
+            runtimeHint,
           });
+          keyParts.push(
+            `${leaf.paneId}\u001f${tab.id}\u001f${tab.title}\u001f${excluded ? 1 : 0}\u001f${runtimeHint ?? ""}`,
+          );
         });
       }
+      entries.push({ workspaceId, workspaceName, panes });
+    }
+    return { key: keyParts.join("\u001e"), entries };
+  }, [tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts, workspaces]);
+  const terminalNotifyPlanRef = useRef(terminalNotifyPlan);
+  terminalNotifyPlanRef.current = terminalNotifyPlan;
+
+  useEffect(() => {
+    if (!booted) return;
+    for (const { workspaceId, workspaceName, panes } of terminalNotifyPlanRef.current.entries) {
       // Prune activity-spin entries for panes that closed while this workspace
       // was hidden: a pane removed off-screen never gets a clearing state event,
-      // so drop any tracked paneId no longer in the live pane list. Same
-      // same-object-when-unchanged discipline as the notifier effect.
+      // so drop any tracked paneId no longer in the live pane list.
       const livePaneIds = new Set(panes.map((p) => p.paneId));
       const pruneClosedPanes = (current: Record<string, Record<string, true>>) => {
         const ws = current[workspaceId];
@@ -3045,10 +3099,6 @@ export default function App() {
       };
       setTerminalWorking(pruneClosedPanes);
       setTerminalAgents(pruneClosedPanes);
-      // Optional chaining: during dev HMR the renderer can be newer than the
-      // preload of a long-lived instance; degrade to no-op instead of throwing
-      // inside the effect.
-      const workspaceName = workspaces.find((w) => w.id === workspaceId)?.name ?? "";
       window.spark.terminalNotify
         ?.sync?.({ workspaceId, workspaceName, panes })
         ?.then((states) => {
@@ -3058,41 +3108,48 @@ export default function App() {
           /* registry sync is best-effort; the next layout change retries */
         });
     }
-  }, [booted, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts, workspaces, reconcileTerminalAgentState]);
+  }, [booted, terminalNotifyPlan.key, reconcileTerminalAgentState]);
+
+  const attentionActiveTab = tabs.tabs.find((t) => t.id === tabs.activeId);
+  const attentionRunId = visibleRunIdForTab(attentionActiveTab);
+  const attentionPaneId =
+    attentionActiveTab?.kind === "terminal" ? attentionActiveTab.activePaneId : null;
+  const attentionZoomedPaneId =
+    attentionActiveTab?.kind === "terminal" ? (attentionActiveTab.zoomedPaneId ?? null) : null;
 
   useEffect(() => {
     if (!booted) return;
-    // Report the unified attention snapshot — window focus plus the
-    // (workspace, tab, run, pane) the user is looking at — so the notify
-    // policy can suppress alerts for the surface already on screen. The
-    // (workspace, tab) pair comes from the tabs state itself so it stays
-    // internally consistent even on the one render where a workspace switch
-    // has flipped activeId but tabs still hold the previous layout.
-    const activeTab = tabs.tabs.find((t) => t.id === tabs.activeId);
+    // Report the unified attention snapshot using scalar coordinates only so
+    // unrelated tab updates do not churn focus/blur listeners or send no-op IPCs.
     const send = () => {
       window.spark.ui
         .setAttention?.({
           focused: document.hasFocus(),
           workspaceId: tabs.tabsWorkspaceId,
           tabId: tabs.activeId,
-          runId: visibleRunIdForTab(activeTab),
-          paneId: activeTab?.kind === "terminal" ? activeTab.activePaneId : null,
-          zoomedPaneId: activeTab?.kind === "terminal" ? (activeTab.zoomedPaneId ?? null) : null,
+          runId: attentionRunId,
+          paneId: attentionPaneId,
+          zoomedPaneId: attentionZoomedPaneId,
         })
         ?.catch(() => {
           /* suppression context is best-effort */
         });
     };
     send();
-    // Re-send on focus/blur so the `focused` bit tracks alt-tab (main also
-    // queries live window focus; this keeps the snapshot honest).
     window.addEventListener("focus", send);
     window.addEventListener("blur", send);
     return () => {
       window.removeEventListener("focus", send);
       window.removeEventListener("blur", send);
     };
-  }, [booted, tabs.tabs, tabs.tabsWorkspaceId, tabs.activeId]);
+  }, [
+    booted,
+    tabs.tabsWorkspaceId,
+    tabs.activeId,
+    attentionRunId,
+    attentionPaneId,
+    attentionZoomedPaneId,
+  ]);
 
   // ── Terminal-agent attention (rail dot) ─────────────────────────────────
   useEffect(() => {
@@ -3134,21 +3191,15 @@ export default function App() {
         });
     };
     reconcile();
-    // Skip ticks while the window is hidden — the live onState channel above
-    // keeps delivering transitions either way, and a hidden window has no chip
-    // to correct. Returning to visible reconciles immediately so anything the
-    // renderer missed is repaired before the user reads the tabs.
-    const interval = window.setInterval(() => {
-      if (document.visibilityState !== "visible") return;
-      reconcile();
-    }, 1_500);
+    // Rely on live onState push events while the window is visible, and
+    // reconcile once when returning from hidden so missed transitions repair
+    // without polling snapshot() every 1.5 s.
     const onVisibility = () => {
       if (document.visibilityState === "visible") reconcile();
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
-      window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibility);
       off?.();
     };
@@ -7501,13 +7552,15 @@ export default function App() {
         )}
 
         {remoteConnectOpen && (
-          <SshManagerDialog
-            onClose={() => {
-              pendingRemoteGroupIdRef.current = null;
-              setRemoteConnectOpen(false);
-            }}
-            onPick={(host, remotePath) => void createRemoteWs(host, remotePath)}
-          />
+          <Suspense fallback={null}>
+            <SshManagerDialog
+              onClose={() => {
+                pendingRemoteGroupIdRef.current = null;
+                setRemoteConnectOpen(false);
+              }}
+              onPick={(host, remotePath) => void createRemoteWs(host, remotePath)}
+            />
+          </Suspense>
         )}
         <RemoteAuthPrompt />
         <HostKeyPrompt />
@@ -7638,20 +7691,28 @@ export default function App() {
           </Suspense>
         ) : null}
 
-        <SearchPanel
-          open={searchOpen}
-          cwd={activeWorkspace?.cwd ?? null}
-          onClose={closeSearch}
-          onOpenFile={handleSearchOpenFile}
-        />
+        {(searchMounted || searchOpen) && (
+          <Suspense fallback={null}>
+            <SearchPanel
+              open={searchOpen}
+              cwd={activeWorkspace?.cwd ?? null}
+              onClose={closeSearch}
+              onOpenFile={handleSearchOpenFile}
+            />
+          </Suspense>
+        )}
 
-        <FileSearchPanel
-          open={fileSearchOpen}
-          cwd={activeWorkspace?.cwd ?? null}
-          onClose={closeFileSearch}
-          onOpenFile={handleSearchOpenFile}
-          onOpenFolder={openFolderAsWorkspace}
-        />
+        {(fileSearchMounted || fileSearchOpen) && (
+          <Suspense fallback={null}>
+            <FileSearchPanel
+              open={fileSearchOpen}
+              cwd={activeWorkspace?.cwd ?? null}
+              onClose={closeFileSearch}
+              onOpenFile={handleSearchOpenFile}
+              onOpenFolder={openFolderAsWorkspace}
+            />
+          </Suspense>
+        )}
 
         <WorkspaceSwitchHud
           workspace={activeWorkspace}
@@ -8229,12 +8290,15 @@ const Workspace = React.memo(function Workspace({
     liveTerminalWorkspaceIds,
   ]);
 
-  const browserWorkspaceLayers = [
-    ...(tabs.tabsWorkspaceId ? [{ workspaceId: tabs.tabsWorkspaceId, tabs: visibleTabs, active: true }] : []),
-    ...tabs.inactiveWorkspaceLayouts
-      .filter((layout) => validWorkspaceIds.has(layout.workspaceId) && layout.workspaceId !== tabs.tabsWorkspaceId)
-      .map((layout) => ({ ...layout, active: false })),
-  ];
+  const browserWorkspaceLayers = useMemo(
+    () => [
+      ...(tabs.tabsWorkspaceId ? [{ workspaceId: tabs.tabsWorkspaceId, tabs: visibleTabs, active: true }] : []),
+      ...tabs.inactiveWorkspaceLayouts
+        .filter((layout) => validWorkspaceIds.has(layout.workspaceId) && layout.workspaceId !== tabs.tabsWorkspaceId)
+        .map((layout) => ({ ...layout, active: false })),
+    ],
+    [tabs.tabsWorkspaceId, visibleTabs, tabs.inactiveWorkspaceLayouts, validWorkspaceIds],
+  );
 
   // Tabs the top strip renders: chat + workspace-level tabs only. Run-owned
   // tabs (workers and Runs) are surfaced inside the chat
@@ -8949,19 +9013,23 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
-        <DiffStack
-          tabs={visibleTabs}
-          activeId={effectiveActiveId}
-          dockIndex={dockIndex}
-          cwd={gitCwd ?? workspace?.cwd ?? null}
-          status={gitStatus}
-          gitVersion={gitVersion}
-          onOpenFile={onSparkOpenFile}
-          onChanged={onGitChanged}
-          onCloseTab={handleTabClose}
-          onOpenFileDiff={openReviewFileDiff}
-          onLaunchAgent={launchReviewAgent}
-        />
+        {visibleTabs.some((tab) => tab.kind === "diff") && (
+          <Suspense fallback={null}>
+            <DiffStack
+              tabs={visibleTabs}
+              activeId={effectiveActiveId}
+              dockIndex={dockIndex}
+              cwd={gitCwd ?? workspace?.cwd ?? null}
+              status={gitStatus}
+              gitVersion={gitVersion}
+              onOpenFile={onSparkOpenFile}
+              onChanged={onGitChanged}
+              onCloseTab={handleTabClose}
+              onOpenFileDiff={openReviewFileDiff}
+              onLaunchAgent={launchReviewAgent}
+            />
+          </Suspense>
+        )}
         {/* A bounded set of mounted TerminalStacks. The active workspace is
             visible; one recent workspace stays warm for instant switching and
             bridge-owned background terminals stay mounted while in use. */}
@@ -9032,7 +9100,7 @@ const Workspace = React.memo(function Workspace({
             workspaceActive={layer.active}
             tabs={layer.tabs}
             activeId={layer.active ? effectiveActiveId : null}
-            dockIndex={dockIndex}
+            dockIndex={layer.active ? dockIndex : EMPTY_DOCK_INDEX}
             onUrlChange={onPreviewUrlChange}
           />
         ))}
@@ -9043,6 +9111,7 @@ const Workspace = React.memo(function Workspace({
               tabs={visibleTabs}
               activeId={effectiveActiveId}
               workspace={workspace}
+              validWorkspaceIds={validWorkspaceIds}
               runs={runs}
               runsWorkspaceId={runsWorkspaceId}
               activeRunId={activeRunId}

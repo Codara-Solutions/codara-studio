@@ -2,6 +2,7 @@ import {
   Suspense,
   forwardRef,
   lazy,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -817,7 +818,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   return <DocumentFindContext.Provider value={findContext}>{pane}</DocumentFindContext.Provider>;
 });
 
-export default EditorPane;
+export default memo(EditorPane);
 
 function EditorMessage({ text, danger = false }: { text: string; danger?: boolean }) {
   return (

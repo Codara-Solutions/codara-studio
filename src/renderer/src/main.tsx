@@ -7,16 +7,24 @@ import { registerPreviewRpcHandler } from "./components/Preview/previewRpc";
 import { registerTerminalRpcHandler } from "./components/Terminal/terminalRpc";
 // Bundled fonts (previously fetched from Google Fonts at runtime, which
 // delayed the first styled paint on a cold cache and dropped the app to
-// system fallbacks when offline). Weights mirror the old css2 request:
-// Inter 400/500/600/700, JetBrains Mono 400/500/700/800.
-import "@fontsource/inter/400.css";
-import "@fontsource/inter/500.css";
-import "@fontsource/inter/600.css";
-import "@fontsource/inter/700.css";
-import "@fontsource/jetbrains-mono/400.css";
-import "@fontsource/jetbrains-mono/500.css";
-import "@fontsource/jetbrains-mono/700.css";
-import "@fontsource/jetbrains-mono/800.css";
+// system fallbacks when offline). Load latin and latin-ext subsets only
+// (skipping cyrillic/greek/vietnamese woff2 files to cut bundle assets).
+import "@fontsource/inter/latin-400.css";
+import "@fontsource/inter/latin-ext-400.css";
+import "@fontsource/inter/latin-500.css";
+import "@fontsource/inter/latin-ext-500.css";
+import "@fontsource/inter/latin-600.css";
+import "@fontsource/inter/latin-ext-600.css";
+import "@fontsource/inter/latin-700.css";
+import "@fontsource/inter/latin-ext-700.css";
+import "@fontsource/jetbrains-mono/latin-400.css";
+import "@fontsource/jetbrains-mono/latin-ext-400.css";
+import "@fontsource/jetbrains-mono/latin-500.css";
+import "@fontsource/jetbrains-mono/latin-ext-500.css";
+import "@fontsource/jetbrains-mono/latin-700.css";
+import "@fontsource/jetbrains-mono/latin-ext-700.css";
+import "@fontsource/jetbrains-mono/latin-800.css";
+import "@fontsource/jetbrains-mono/latin-ext-800.css";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 

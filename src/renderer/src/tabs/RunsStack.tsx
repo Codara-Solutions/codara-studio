@@ -12,6 +12,7 @@ interface Props {
   tabs: Tab[];
   activeId: TabId | null;
   workspace: Workspace | null;
+  validWorkspaceIds?: ReadonlySet<string>;
   runs: RunState[];
   // Which workspace `runs` belongs to. During a workspace switch the lifted
   // payload still holds the LEAVING workspace's list until listRuns resolves;
@@ -29,10 +30,13 @@ interface Props {
 // changes (tab list, active id, workspace, runs, selection). With the
 // useTabs API object memoized, an unrelated App state change no longer
 // drags RunsView through a re-render.
+const MAX_RETAINED_RUNS_WORKSPACES = 2;
+
 function RunsStack({
   tabs,
   activeId,
   workspace,
+  validWorkspaceIds,
   runs,
   runsWorkspaceId,
   activeRunId,
@@ -44,19 +48,30 @@ function RunsStack({
     () => tabs.filter((t): t is RunsTab => t.kind === "runs"),
     [tabs],
   );
-  // Retain each workspace's last OWNED payload so the stale window renders the
-  // workspace's own runs (or a neutral surface when none were ever owned),
-  // never another workspace's list.
+  // Retain each workspace's last OWNED payload up to a small LRU cap so the
+  // stale window renders the workspace's own runs without keeping deleted or
+  // long-idle workspaces in memory forever.
   const retainedByWorkspaceRef = useRef(
     new Map<string, { runs: RunState[]; activeRunId: string | null }>(),
   );
+  const retainedMap = retainedByWorkspaceRef.current;
+  if (validWorkspaceIds) {
+    for (const id of Array.from(retainedMap.keys())) {
+      if (!validWorkspaceIds.has(id)) retainedMap.delete(id);
+    }
+  }
   const ownsRunPayload = workspace !== null && runsWorkspaceId === workspace.id;
   if (ownsRunPayload) {
-    retainedByWorkspaceRef.current.set(workspace.id, { runs, activeRunId });
+    // Refresh LRU position by deleting and re-inserting.
+    retainedMap.delete(workspace.id);
+    retainedMap.set(workspace.id, { runs, activeRunId });
+    while (retainedMap.size > MAX_RETAINED_RUNS_WORKSPACES) {
+      const oldest = retainedMap.keys().next().value;
+      if (oldest === undefined || oldest === workspace.id) break;
+      retainedMap.delete(oldest);
+    }
   }
-  const retained = workspace
-    ? retainedByWorkspaceRef.current.get(workspace.id)
-    : undefined;
+  const retained = workspace ? retainedMap.get(workspace.id) : undefined;
   const effectiveRuns = ownsRunPayload ? runs : (retained?.runs ?? null);
   const effectiveActiveRunId = ownsRunPayload
     ? activeRunId

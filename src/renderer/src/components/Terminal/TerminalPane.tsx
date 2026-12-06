@@ -1,5 +1,5 @@
 import type { SearchAddon } from "@xterm/addon-search";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import type {
   PtyExitInfo,
   RuntimeState,
@@ -114,7 +114,8 @@ interface Props {
 // viewport.
 const HIDDEN_PANE_TRANSFORM = "translateX(-100000px)";
 
-export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
+export const TerminalPane = memo(
+  forwardRef<TerminalPaneHandle, Props>(
   function TerminalPane(
     {
       sessionId,
@@ -283,5 +284,5 @@ export const TerminalPane = forwardRef<TerminalPaneHandle, Props>(
         {linkMenu ? <TerminalLinkMenu request={linkMenu} onClose={closeLinkMenu} /> : null}
       </div>
     );
-  },
+  }),
 );

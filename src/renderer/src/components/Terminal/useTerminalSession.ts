@@ -108,6 +108,141 @@ const FIT_DEBOUNCE_MS = 8;
 // renderer, so a machine that can't hold a context (GPU eviction storms, driver
 // flake) doesn't thrash a new addon on every tab switch.
 const WEBGL_MAX_RELOADS = 3;
+// Release a hidden pane's WebGL2 context and glyph atlas after it stays off
+// screen for 15 s, reclaiming 4-16 MB of GPU/renderer memory per hidden pane.
+// Revealing the pane loads WebGL again before fitting.
+const HIDDEN_WEBGL_RELEASE_MS = 15_000;
+// Cap concurrent hidden boot restores so restoring many agent panes never
+// thundering-herds disk probes and PTY spawns at once. Visible panes bypass
+// this queue immediately (priority 0).
+const BACKGROUND_BOOT_RESTORE_CONCURRENCY = 2;
+const BACKGROUND_BOOT_RESTORE_STAGGER_MS = 80;
+
+interface BackgroundBootRestoreWaiter {
+  cancelled: boolean;
+  promoted: boolean;
+  wake: (countedSlot: boolean) => void;
+}
+
+let activeBackgroundBootRestores = 0;
+let lastBackgroundBootRestoreStartAt = 0;
+const pendingBackgroundBootRestores: BackgroundBootRestoreWaiter[] = [];
+
+function pumpBackgroundBootRestores(): void {
+  while (
+    activeBackgroundBootRestores < BACKGROUND_BOOT_RESTORE_CONCURRENCY &&
+    pendingBackgroundBootRestores.length > 0
+  ) {
+    const next = pendingBackgroundBootRestores.shift();
+    if (!next || next.cancelled || next.promoted) continue;
+    const now = Date.now();
+    const waitMs = Math.max(
+      0,
+      lastBackgroundBootRestoreStartAt + BACKGROUND_BOOT_RESTORE_STAGGER_MS - now,
+    );
+    activeBackgroundBootRestores += 1;
+    lastBackgroundBootRestoreStartAt = now + waitMs;
+    if (waitMs > 0) {
+      window.setTimeout(() => {
+        if (next.cancelled || next.promoted) {
+          activeBackgroundBootRestores = Math.max(0, activeBackgroundBootRestores - 1);
+          pumpBackgroundBootRestores();
+          return;
+        }
+        next.wake(true);
+      }, waitMs);
+    } else {
+      next.wake(true);
+    }
+  }
+}
+
+function acquireBackgroundBootRestoreSlot(): {
+  promise: Promise<() => void>;
+  promote: () => void;
+  cancel: () => void;
+} {
+  let settled = false;
+  let waiter: BackgroundBootRestoreWaiter | null = null;
+  let resolveSlot: ((release: () => void) => void) | null = null;
+  const finish = (countedSlot: boolean) => {
+    if (settled) return;
+    settled = true;
+    let released = false;
+    resolveSlot?.(() => {
+      if (released || !countedSlot) return;
+      released = true;
+      activeBackgroundBootRestores = Math.max(0, activeBackgroundBootRestores - 1);
+      pumpBackgroundBootRestores();
+    });
+  };
+  const promise = new Promise<() => void>((resolve) => {
+    resolveSlot = resolve;
+    waiter = { cancelled: false, promoted: false, wake: finish };
+    pendingBackgroundBootRestores.push(waiter);
+    pumpBackgroundBootRestores();
+  });
+  return {
+    promise,
+    promote: () => {
+      if (!waiter || settled) return;
+      waiter.promoted = true;
+      const idx = pendingBackgroundBootRestores.indexOf(waiter);
+      if (idx >= 0) pendingBackgroundBootRestores.splice(idx, 1);
+      finish(false);
+    },
+    cancel: () => {
+      if (!waiter || settled) return;
+      waiter.cancelled = true;
+      const idx = pendingBackgroundBootRestores.indexOf(waiter);
+      if (idx >= 0) pendingBackgroundBootRestores.splice(idx, 1);
+      finish(false);
+    },
+  };
+}
+
+// Coalesce concurrent preferences.load() IPCs across panes restoring at boot.
+const SHARED_PREFS_TTL_MS = 2_000;
+type LoadedPreferences = Awaited<ReturnType<typeof window.spark.preferences.load>>;
+let sharedPrefsPromise: Promise<LoadedPreferences | null> | null = null;
+let sharedPrefsExpiresAt = 0;
+
+function loadPreferencesShared(): Promise<LoadedPreferences | null> {
+  const now = Date.now();
+  if (sharedPrefsPromise && now < sharedPrefsExpiresAt) return sharedPrefsPromise;
+  const pending = window.spark.preferences.load().catch(() => null);
+  sharedPrefsPromise = pending;
+  sharedPrefsExpiresAt = now + SHARED_PREFS_TTL_MS;
+  void pending.then((value) => {
+    if (value === null && sharedPrefsPromise === pending) {
+      sharedPrefsPromise = null;
+      sharedPrefsExpiresAt = 0;
+    }
+  });
+  return pending;
+}
+
+// Coalesce initial terminalNotify.snapshot() IPCs when several panes mount at
+// once; steady-state updates arrive via terminalNotify.onState push events.
+const SHARED_NOTIFY_SNAPSHOT_TTL_MS = 500;
+type TerminalNotifySnapshot = Awaited<
+  ReturnType<NonNullable<NonNullable<typeof window.spark.terminalNotify>["snapshot"]>>
+>;
+let sharedNotifySnapshotPromise: Promise<TerminalNotifySnapshot> | null = null;
+let sharedNotifySnapshotExpiresAt = 0;
+
+function loadTerminalNotifySnapshotShared(): Promise<TerminalNotifySnapshot> | null {
+  const snapshotFn = window.spark.terminalNotify?.snapshot;
+  if (!snapshotFn) return null;
+  const now = Date.now();
+  if (sharedNotifySnapshotPromise && now < sharedNotifySnapshotExpiresAt) {
+    return sharedNotifySnapshotPromise;
+  }
+  const pending = snapshotFn().catch(() => [] as TerminalNotifySnapshot);
+  sharedNotifySnapshotPromise = pending;
+  sharedNotifySnapshotExpiresAt = now + SHARED_NOTIFY_SNAPSHOT_TTL_MS;
+  return pending;
+}
 // Whether this renderer process can create a WebGL2 context at all. With
 // hardware acceleration off (the Wayland software fallback) it cannot, and
 // the addon then fails inside term.open where the error is swallowed, leaving
@@ -117,7 +252,9 @@ let webgl2Supported: boolean | null = null;
 function canUseWebgl2(): boolean {
   if (webgl2Supported !== null) return webgl2Supported;
   try {
-    const gl = document.createElement("canvas").getContext("webgl2");
+    const gl = document
+      .createElement("canvas")
+      .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
     webgl2Supported = gl !== null;
     // Chromium caps live contexts per window; give the probe's back now.
     gl?.getExtension("WEBGL_lose_context")?.loseContext();
@@ -813,6 +950,9 @@ export function useTerminalSession({
   hibernationRef.current = hibernation;
   const sleepingRef = useRef(false);
   const wakeRef = useRef<(() => void) | null>(null);
+  const releaseHiddenWebglRef = useRef<(() => void) | null>(null);
+  const ensureVisibleWebglRef = useRef<(() => void) | null>(null);
+  const promoteBootRestoreRef = useRef<(() => void) | null>(null);
   const onWokeRef = useRef(onWoke);
   onWokeRef.current = onWoke;
   const onAsleepRef = useRef(onAsleep);
@@ -1262,6 +1402,7 @@ export function useTerminalSession({
       };
       const loadWebgl = (): boolean => {
         if (!canUseWebgl2()) return false;
+        if (!visibleRef.current || hibernatedRef.current) return false;
         try {
           const addon = new WebglAddon();
           attachWebglLossHandler(addon);
@@ -1274,6 +1415,35 @@ export function useTerminalSession({
           return false;
         }
       };
+
+      const releaseHiddenWebgl = () => {
+        if (!webgl || visibleRef.current) return;
+        try {
+          webgl.dispose();
+        } catch {
+          /* ignore */
+        }
+        webgl = null;
+        webglLost = false;
+      };
+      releaseHiddenWebglRef.current = releaseHiddenWebgl;
+      cleanups.push(() => {
+        if (releaseHiddenWebglRef.current === releaseHiddenWebgl) {
+          releaseHiddenWebglRef.current = null;
+        }
+      });
+
+      const ensureVisibleWebgl = () => {
+        if (!webgl && !webglLost && visibleRef.current && !hibernatedRef.current) {
+          if (loadWebgl()) refitAfterRendererSwapRef.current?.();
+        }
+      };
+      ensureVisibleWebglRef.current = ensureVisibleWebgl;
+      cleanups.push(() => {
+        if (ensureVisibleWebglRef.current === ensureVisibleWebgl) {
+          ensureVisibleWebglRef.current = null;
+        }
+      });
 
       // Renderer recovery on pane re-activation. Two failure modes are healed
       // here, both invisible until the pane is shown again — this is the fix for
@@ -2753,50 +2923,41 @@ export function useTerminalSession({
           reportRuntimeState(state.state);
         }
       };
-      const offAgentState = window.spark.terminalNotify?.onState?.(observeAgentState);
+      const offAgentState = window.spark.terminalNotify?.onState?.((state) => {
+        observeAgentState(state);
+        if (
+          !disposed &&
+          !activeRuntime &&
+          !readOnlyRef.current &&
+          onAgentStateRef.current &&
+          state.paneId === sessionId &&
+          state.runtime !== null &&
+          state.state !== "done" &&
+          state.state !== "error"
+        ) {
+          setAgentRunning(state.runtime);
+        }
+      });
       cleanups.push(() => offAgentState?.());
       const initialAgentStateRevision = agentStateRevision;
-      void window.spark.terminalNotify?.snapshot?.()
+      void loadTerminalNotifySnapshotShared()
         ?.then((states) => {
-          if (!disposed && agentStateRevision === initialAgentStateRevision) states.forEach(observeAgentState);
+          if (disposed) return;
+          if (agentStateRevision === initialAgentStateRevision) states.forEach(observeAgentState);
+          if (!activeRuntime && !readOnlyRef.current && onAgentStateRef.current) {
+            const live = states.find(
+              (state) =>
+                state.paneId === sessionId &&
+                state.runtime !== null &&
+                state.state !== "done" &&
+                state.state !== "error",
+            );
+            if (live?.runtime) setAgentRunning(live.runtime);
+          }
         })
         ?.catch(() => undefined);
       const osc633Dispose = term.parser.registerOscHandler(633, handleOsc633);
       cleanups.push(() => osc633Dispose.dispose());
-      let presenceCheckInflight = false;
-      const presenceTimer = window.setInterval(() => {
-        if (activeRuntime || !visibleRef.current) return;
-        if (!onAgentStateRef.current) return;
-        const host = termRef.current;
-        if (!host) return;
-        if (agentPhase === "idle" && !redetectSuppressedAfterExit) {
-          const live = liveRuntimeFromTail(readTerminalTail(host, STATE_TAIL_ROWS));
-          if (live) {
-            setAgentRunning(live);
-            return;
-          }
-        }
-        // Main also checks the process tree, so a silent session can recover
-        // without its banner or footer. Use the normal agent callback to create
-        // the manual worker chip even if this pane has no saved agent session.
-        if (presenceCheckInflight || readOnlyRef.current || !window.spark.terminalNotify?.snapshot) return;
-        presenceCheckInflight = true;
-        const revision = agentPhaseRevision;
-        void window.spark.terminalNotify.snapshot()
-          .then((states) => {
-            if (disposed || activeRuntime || !visibleRef.current || agentPhaseRevision !== revision) return;
-            const live = states.find((state) =>
-              state.paneId === sessionId &&
-              state.runtime !== null &&
-              state.state !== "done" &&
-              state.state !== "error",
-            );
-            if (live?.runtime) setAgentRunning(live.runtime);
-          })
-          .catch(() => undefined)
-          .finally(() => { presenceCheckInflight = false; });
-      }, 1_000);
-      cleanups.push(() => window.clearInterval(presenceTimer));
       // FinalTerm OSC 133;A is the generic "prompt start" marker emitted by
       // spark.ps1 alongside 633;A. Treating it as a second source means a
       // missed or out-of-order 633 sequence doesn't strand the chip in
@@ -3296,7 +3457,7 @@ export function useTerminalSession({
         let session = agentSessionRef.current;
         if (!session?.sessionId) return;
         if (readOnlyRef.current || inputBlockedRef.current) return;
-        const prefs = await window.spark.preferences.load().catch(() => null);
+        const prefs = await loadPreferencesShared();
         if (prefs?.restoreAgentSessions !== true) return;
         if (disposed) return;
         // Heal from the SessionStart hook trail: the live-event path usually
@@ -3709,8 +3870,47 @@ export function useTerminalSession({
       const spawnOrSleep: typeof window.spark.pty.spawn = sleepingAtMount
         ? async (args) => ({ id: args.id, pid: 0, attached: true, startupCommandHandled: false })
         : window.spark.pty.spawn;
+      let fetchedLatestStart = false;
+      let cachedLatestStart: SessionStartRecord | null = null;
+      // Visible panes restore immediately (priority 0). Hidden panes acquire a
+      // bounded background restore slot so opening many background workspaces
+      // at boot never thundering-herds disk probes and PTY spawns at once.
+      let releaseBootSlot: (() => void) | null = null;
+      if (
+        !sleepingAtMount &&
+        !visibleRef.current &&
+        !liveSnapshot &&
+        !readOnlyRef.current &&
+        !inputBlockedRef.current
+      ) {
+        const ticket = acquireBackgroundBootRestoreSlot();
+        promoteBootRestoreRef.current = ticket.promote;
+        cleanups.push(() => {
+          if (promoteBootRestoreRef.current === ticket.promote) {
+            promoteBootRestoreRef.current = null;
+          }
+          ticket.cancel();
+        });
+        releaseBootSlot = await ticket.promise;
+        if (promoteBootRestoreRef.current === ticket.promote) {
+          promoteBootRestoreRef.current = null;
+        }
+        if (disposed) {
+          releaseBootSlot();
+          return;
+        }
+      }
+      const finishBootSlot = () => {
+        if (!releaseBootSlot) return;
+        const release = releaseBootSlot;
+        releaseBootSlot = null;
+        release();
+      };
+      cleanups.push(finishBootSlot);
       if (!sleepingAtMount && !cmd && !readOnlyRef.current && !inputBlockedRef.current && !autorunFiredSessions.has(sessionId)) {
         const start = await window.spark.agentSession.latestStart?.(sessionId).catch(() => null);
+        fetchedLatestStart = true;
+        cachedLatestStart = start ?? null;
         if (start?.restoreOnBoot && start.active) {
           const healed = mergeSessionStart(bootSession, start);
           if (healed) {
@@ -3733,12 +3933,14 @@ export function useTerminalSession({
         bootResumeEntered = true;
         let restore = bootSession;
         logRestore(`pane=${sessionId} boot-resume gate entered (${restore.runtime} id=${restore.sessionId})`);
-        const prefs = await window.spark.preferences.load().catch(() => null);
+        const prefs = await loadPreferencesShared();
         if (prefs?.restoreAgentSessions === true) {
           // Heal the pointer from the SessionStart hook trail first, so the
           // resume targets the session that ACTUALLY last ran here (in-TUI
           // `/resume` and `/clear` moved the id without discovery noticing).
-          const healed = await fetchSessionStartHeal(sessionId, restore);
+          const healed = fetchedLatestStart
+            ? mergeSessionStart(restore, cachedLatestStart)
+            : await fetchSessionStartHeal(sessionId, restore);
           if (healed) {
             logRestore(
               `pane=${sessionId} pointer healed from SessionStart hook (${restore.sessionId} -> ${healed.sessionId})`,
@@ -3915,7 +4117,10 @@ export function useTerminalSession({
         }
         // A tool being updated refused it: the resume stays for the next mount.
         if (!/ is updating\. Try again in a few minutes\./.test((err as Error).message)) consumeBootResume();
+        finishBootSlot();
         return;
+      } finally {
+        finishBootSlot();
       }
 
       // A computed resume/fresh command that spawn did NOT deliver
@@ -3955,12 +4160,14 @@ export function useTerminalSession({
         !resumeHintShown.has(sessionId)
       ) {
         resumeHintShown.add(sessionId);
-        const hintPrefs = await window.spark.preferences.load().catch(() => null);
+        const hintPrefs = await loadPreferencesShared();
         if (hintPrefs?.restoreAgentSessions === true && !disposed) {
           // Heal before hinting, so the printed command reopens the session
           // the user actually left here (not one they `/resume`d away from).
           let hintSession = agentSession;
-          const healed = await fetchSessionStartHeal(sessionId, hintSession);
+          const healed = fetchedLatestStart
+            ? mergeSessionStart(hintSession, cachedLatestStart)
+            : await fetchSessionStartHeal(sessionId, hintSession);
           if (healed && !disposed) {
             logRestore(
               `pane=${sessionId} inactive pointer healed from SessionStart hook (${hintSession.sessionId} -> ${healed.sessionId})`,
@@ -4464,10 +4671,31 @@ export function useTerminalSession({
       hiddenReplayPendingRef.current = false;
       return;
     }
+    promoteBootRestoreRef.current?.();
     if (prev === false && hiddenBufferRef.current.length > 0) {
       hiddenReplayPendingRef.current = true;
     }
   }, [visible]);
+
+  // Free a hidden pane's WebGL2 context and glyph atlas once it stays off
+  // screen past HIDDEN_WEBGL_RELEASE_MS; when a pane stays visible after a
+  // workspace/tab switch, upgrade it to WebGL after a brief settle delay so
+  // rapid workspace switching never stalls compiling WebGL shaders.
+  useEffect(() => {
+    if (visible) {
+      if (hibernated) return;
+      const upgradeTimer = window.setTimeout(() => {
+        if (visibleRef.current && !hibernatedRef.current) {
+          ensureVisibleWebglRef.current?.();
+        }
+      }, 250);
+      return () => window.clearTimeout(upgradeTimer);
+    }
+    const timer = window.setTimeout(() => {
+      if (!visibleRef.current) releaseHiddenWebglRef.current?.();
+    }, HIDDEN_WEBGL_RELEASE_MS);
+    return () => window.clearTimeout(timer);
+  }, [visible, hibernated]);
 
   // Agent hibernation: a sleeping pane resumes only once the user asked for
   // it (Resume, Enter) and it is on screen. Showing it alone never does:

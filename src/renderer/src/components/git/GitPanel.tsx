@@ -82,7 +82,7 @@ interface Props extends SourceLanesContext {
 // src/main/git-ops.ts. Changes holds one lane per checkout of the project, the
 // active checkout's lane holding its branch, the commit box, the change lists
 // and the history. Slots into the rail's collapsible section layout.
-export default function GitPanel({
+function GitPanel({
   cwd,
   workspace,
   sourceRepo,
@@ -210,27 +210,28 @@ export default function GitPanel({
     if (saved !== null && bodyRef.current) bodyRef.current.scrollTop = saved;
   }, [tab]);
 
-  // Per-file counts follow the shared status poll: every gitVersion bump
-  // re-reads the cached numstat (same 2s TTL as status, so this coalesces
-  // with the panel's normal polling instead of adding git traffic).
+  // Per-file counts follow the shared status poll, gated on the panel being
+  // expanded on the Changes tab so hidden/collapsed panels never fire git
+  // diffStats IPCs at boot.
   useEffect(() => {
     if (!cwd || !status?.isRepo) {
       setDiffStats(null);
       return;
     }
+    if (collapsed || tab !== "changes") return;
     let cancelled = false;
     void window.spark.git.diffStats(cwd).then(
       (stats) => {
         if (!cancelled) setDiffStats(stats);
       },
       () => {
-        /* decoration only — keep the previous stats on a failed read */
+        /* decoration only; keep the previous stats on a failed read */
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [cwd, status?.isRepo, gitVersion]);
+  }, [collapsed, tab, cwd, status?.isRepo, gitVersion]);
 
   // Run one git mutation: block re-entrancy, surface failures, refresh after.
   const runAction = useCallback(
@@ -1072,3 +1073,5 @@ function ErrorStrip({
     </div>
   );
 }
+
+export default React.memo(GitPanel);

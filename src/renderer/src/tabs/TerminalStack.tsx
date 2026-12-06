@@ -996,6 +996,28 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
   // tree-order keeps every pane's React key/position stable across the drag.
   const renderLeaves = baseLayout.leaves;
 
+  // Stable per-pane ref callbacks so memoized TerminalPane instances keep the
+  // same ref identity across parent renders.
+  const paneRefCallbacksRef = useRef(
+    new Map<string, (h: TerminalPaneHandle | null) => void>(),
+  );
+  const setHandleRef = useRef(setHandle);
+  setHandleRef.current = setHandle;
+  const getPaneRef = useCallback((paneId: string) => {
+    let cb = paneRefCallbacksRef.current.get(paneId);
+    if (!cb) {
+      cb = (h: TerminalPaneHandle | null) => setHandleRef.current(paneId, h);
+      paneRefCallbacksRef.current.set(paneId, cb);
+    }
+    return cb;
+  }, []);
+  useEffect(() => {
+    const live = new Set(renderLeaves.map((box) => box.leaf.paneId));
+    for (const id of paneRefCallbacksRef.current.keys()) {
+      if (!live.has(id)) paneRefCallbacksRef.current.delete(id);
+    }
+  }, [renderLeaves]);
+
   // Hand every docked cell's rect to the Stack that owns its content. This
   // runs on every render (no dep array): TerminalTabPane is memoized per tab,
   // so it only re-renders when THIS tab's layout, drag or visibility actually
@@ -1307,7 +1329,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               />
             ) : null}
             <TerminalPane
-              ref={(h) => setHandle(leaf.paneId, h)}
+              ref={getPaneRef(leaf.paneId)}
               sessionId={leaf.paneId}
               // Pi worker panes attach to the main-owned display session and
               // must never be able to spawn a real shell of their own; every
@@ -3273,20 +3295,10 @@ function deriveChipTone(worker: TerminalLeafWorker): ChipTone {
       };
 }
 
-// Live "3m 12s" readout for a running worker. Ticks once a second while a
-// start timestamp is provided; callers pass undefined once the attempt is done
-// (no finish timestamp is carried on the leaf, so a frozen value would drift).
-function useWorkerElapsed(startedAt: string | undefined): string | null {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!startedAt) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
-    return () => window.clearInterval(timer);
-  }, [startedAt]);
-  if (!startedAt) return null;
-  const startMs = Date.parse(startedAt);
-  if (!Number.isFinite(startMs)) return null;
+// Live "3m 12s" readout for a running worker. Writes straight to the DOM node
+// once a second so ticking does not trigger a React re-render of the pane
+// header.
+function formatWorkerElapsed(startMs: number, now: number): string {
   const totalSeconds = Math.max(0, Math.floor((now - startMs) / 1000));
   const hours = Math.floor(totalSeconds / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);
@@ -3294,6 +3306,29 @@ function useWorkerElapsed(startedAt: string | undefined): string | null {
   if (hours > 0) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
   if (minutes > 0) return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
   return `${seconds}s`;
+}
+
+function WorkerElapsedText({ startedAt }: { startedAt: string | undefined }) {
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+  const startMs = startedAt ? Date.parse(startedAt) : Number.NaN;
+  const valid = Number.isFinite(startMs);
+  useEffect(() => {
+    if (!valid) return;
+    const update = () => {
+      if (spanRef.current) {
+        spanRef.current.textContent = formatWorkerElapsed(startMs, Date.now());
+      }
+    };
+    update();
+    const timer = window.setInterval(update, 1_000);
+    return () => window.clearInterval(timer);
+  }, [startMs, valid]);
+  if (!valid) return null;
+  return (
+    <span ref={spanRef} style={{ flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
+      {formatWorkerElapsed(startMs, Date.now())}
+    </span>
+  );
 }
 
 // Per-pane header row for Cora worker terminals: names the worker (task
@@ -3313,7 +3348,7 @@ function WorkerPaneHeader({
 }) {
   const tone = deriveChipTone(worker);
   const title = worker.title?.trim() || "Cora worker";
-  const elapsed = useWorkerElapsed(worker.state === "running" ? worker.startedAt : undefined);
+  const elapsedStart = worker.state === "running" ? worker.startedAt : undefined;
   const runtimeLabel =
     worker.runtime === "claude"
       ? "Claude"
@@ -3405,9 +3440,7 @@ function WorkerPaneHeader({
           {engine}
         </span>
       ) : null}
-      {elapsed ? (
-        <span style={{ flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>{elapsed}</span>
-      ) : null}
+      <WorkerElapsedText startedAt={elapsedStart} />
       {/* Only the status word is a live region — the ticking elapsed readout
           above must stay outside it, or it would be announced every second. */}
       <span

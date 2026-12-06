@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { AddRunMessageAttachmentInput, BoardCard, RunState, Workspace } from "@shared/types";
 import type { SectionHeaderDragProps } from "../panels/SectionHeader";
 import ChatPanel from "./chat/ChatPanel";
@@ -43,7 +43,7 @@ interface Props {
 // This owns the "new chat" draft toggle and the run-mutation calls (start /
 // delete / pause); the conversation and composer talk to the orchestration
 // IPC directly, so the controller stays thin.
-export default function OrchestrationSidebar({
+function OrchestrationSidebar({
   workspace,
   runs,
   activeRunId,
@@ -265,3 +265,5 @@ function deriveDraftChatTitle(note: string, workspaceName: string): string {
   const lastSpace = cut.lastIndexOf(" ");
   return `${(lastSpace > 24 ? cut.slice(0, lastSpace) : cut).trimEnd()}...`;
 }
+
+export default memo(OrchestrationSidebar);

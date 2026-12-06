@@ -1110,7 +1110,15 @@ async function main() {
     ah.resetAgentHibernationForTests();
     H.live = new Set();
     H.placed = new Set();
-    check("a restored sleeping pane is recorded", ah.registerRestoredAsleep({ paneId: "r1", runtime: "codex", sleptAt: 1234 }) === true);
+    check(
+      "a restored sleeping pane is recorded",
+      ah.registerRestoredAsleep({ paneId: "r1", runtime: "codex", sleptAt: 1234 }) === true,
+    );
+    check(
+      "re-registering an already-sleeping pane keeps its existing record intact",
+      ah.registerRestoredAsleep({ paneId: "r1", runtime: "codex", sleptAt: 9999 }) === true &&
+        ah.takeSleepingPane("r1", false)?.sleptAt === 1234,
+    );
     check(
       "it is asleep for delivery and the quit census before the renderer has placed it",
       ah.agentPaneAsleep("r1") === true && ah.sleepingAgentPanes().get("r1") === "codex",

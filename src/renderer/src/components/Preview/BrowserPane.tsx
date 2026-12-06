@@ -1,6 +1,7 @@
 import {
   forwardRef,
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -1309,4 +1310,4 @@ function EmptyState({ onFocusAddress }: { onFocusAddress: () => void }) {
   );
 }
 
-export default BrowserPane;
+export default memo(BrowserPane);

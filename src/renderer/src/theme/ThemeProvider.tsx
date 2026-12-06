@@ -150,6 +150,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       }
       applyGlassTuning();
     });
+    void window.spark.gpuDrawing
+      ?.status?.()
+      .then((gpuStatus) => {
+        if (!alive) return;
+        if (gpuStatus && gpuStatus.activeNow === false) {
+          document.documentElement.dataset.gpu = "software";
+        } else {
+          delete document.documentElement.dataset.gpu;
+        }
+      })
+      .catch(() => undefined);
     const off = window.spark.preferences.onChanged((change) => {
       if (change.key === "glassEffects") {
         applyGlassAttr(change.value !== false);

@@ -497,6 +497,9 @@ export function registerRestoredAsleep(input: unknown, now = Date.now()): boolea
   if (typeof value.paneId !== "string" || !value.paneId || value.paneId.length > 256) return false;
   if (!isAgentHibernationRuntime(value.runtime)) return false;
   if (pty.hasSession(value.paneId)) return false;
+  // Keep an existing sleeping entry intact (for example a pane that fell
+  // asleep live in this session and holds its output tail and session pointer).
+  if (sleepingEntry(value.paneId)) return true;
   const sleptAt = typeof value.sleptAt === "number" && Number.isFinite(value.sleptAt) ? value.sleptAt : now;
   const previous = sleeping.get(value.paneId);
   if (previous) forget(value.paneId, previous);

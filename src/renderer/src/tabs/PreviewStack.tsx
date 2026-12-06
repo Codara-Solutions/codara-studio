@@ -90,6 +90,20 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
     return cb;
   };
 
+  // Stable per-tab onReady callbacks so memoized BrowserPane instances do not
+  // receive a fresh closure on every PreviewStack render.
+  const readyCallbacks = useRef(new Map<TabId, (webContentsId: number) => void>());
+  const getReadyCallback = (id: TabId) => {
+    let cb = readyCallbacks.current.get(id);
+    if (!cb) {
+      cb = (webContentsId: number) => {
+        window.spark.previewBridge.announce?.({ tabId: id, webContentsId });
+      };
+      readyCallbacks.current.set(id, cb);
+    }
+    return cb;
+  };
+
   // Stable per-tab callback refs: an inline arrow would re-register (and so
   // re-apply geometry) on every render.
   const dockRefs = useRef(new Map<TabId, (el: HTMLDivElement | null) => void>());
@@ -145,6 +159,12 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
     }
     for (const id of callbacks.current.keys()) {
       if (!live.has(id)) callbacks.current.delete(id);
+    }
+    for (const id of readyCallbacks.current.keys()) {
+      if (!live.has(id)) readyCallbacks.current.delete(id);
+    }
+    for (const id of dockRefs.current.keys()) {
+      if (!live.has(id)) dockRefs.current.delete(id);
     }
     for (const id of handles.current.keys()) {
       if (!live.has(id)) {
@@ -240,9 +260,7 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
               visible={visible}
               workspaceId={workspaceId}
               onUrlChange={getUrlCallback(t.id)}
-              onReady={(webContentsId) =>
-                window.spark.previewBridge.announce?.({ tabId: t.id, webContentsId })
-              }
+              onReady={getReadyCallback(t.id)}
             />
           </div>
         );

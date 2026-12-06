@@ -739,8 +739,13 @@ a { color: inherit; }
 }
 
 @keyframes spark-shimmer {
-  0%   { background-position: -120% 0; }
-  100% { background-position: 220% 0; }
+  0%, 100% { opacity: 0.45; transform: translateZ(0); }
+  50%      { opacity: 1; transform: translateZ(0); }
+}
+
+@keyframes spark-shimmer-slide {
+  0%   { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(200%, 0, 0); }
 }
 
 @keyframes spark-spin {
@@ -1528,6 +1533,7 @@ a { color: inherit; }
 
 .codara-terminal-session {
   container-type: inline-size;
+  contain: layout style paint;
 }
 
 /* Cora worker terminals open as observation surfaces. The veil makes the
@@ -1691,19 +1697,30 @@ a { color: inherit; }
    Under reduced motion it settles to a plain accent rail: still clearly the
    live lane, just not travelling. */
 .runs-track-live {
+  position: relative;
+  overflow: hidden;
+  background: color-mix(in oklch, var(--accent) 16%, transparent);
+}
+.runs-track-live::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
   background: linear-gradient(
     90deg,
-    color-mix(in oklch, var(--accent) 16%, transparent) 0%,
-    var(--accent) 45%,
-    color-mix(in oklch, var(--accent) 16%, transparent) 100%
+    transparent 0%,
+    var(--accent) 50%,
+    transparent 100%
   );
-  background-size: 220% 100%;
-  animation: spark-shimmer 1.7s linear infinite;
+  animation: spark-shimmer-slide 1.7s linear infinite;
+  will-change: transform;
 }
 @media (prefers-reduced-motion: reduce) {
   .runs-track-live {
-    animation: none;
     background: color-mix(in oklch, var(--accent) 62%, transparent);
+  }
+  .runs-track-live::after {
+    display: none;
   }
 }
 
@@ -2798,6 +2815,10 @@ a { color: inherit; }
 /* Inter's tabular figures (the body default) also give the hyphen a fixed
    advance, which spaced out every "run-store" in prose. Chat text sets
    normal figures; times, durations and counters opt back in inline. */
+.cora-conversation {
+  contain: layout style paint;
+}
+
 .cora-conversation,
 .cora-welcome,
 .cora-header-meta,
@@ -2851,20 +2872,16 @@ a { color: inherit; }
   opacity: 1;
 }
 
-/* The chat composer is a plain raised surface. The glass rim and sheen made
-   its top edge the brightest line on screen. */
-.composer-shell.spark-glass--strong,
-html:not([data-glass="off"]) .composer-shell.spark-glass--strong {
+/* The chat composer is a plain raised surface. It stays solid with glass on
+   or off, avoiding any backdrop filter over the streaming conversation. */
+.composer-shell {
   background-color: var(--panel);
   background-image: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
   border: 1px solid var(--rule);
   border-radius: 16px;
   box-shadow: var(--lift-hi);
 }
-.composer-shell.spark-glass--strong:focus-within,
-html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
+.composer-shell:focus-within {
   border-color: var(--rule-strong);
 }
 
@@ -5054,6 +5071,22 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
     backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
     contain: paint;
+  }
+  /* Under software rendering (Wayland fallback or headless Xvfb), SVG
+     feDisplacementMap filters run on the CPU and spike GPU-process usage.
+     Keep clean translucent frost without the refraction lens there. */
+  html[data-gpu="software"]:not([data-glass="off"]) .spark-glass,
+  html[data-gpu="software"]:not([data-glass="off"]) .spark-menu {
+    -webkit-backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
+    backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
+  }
+  html[data-gpu="software"]:not([data-glass="off"]) .spark-glass--strong {
+    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
+    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
+  }
+  html[data-gpu="software"]:not([data-glass="off"]) .spark-toast {
+    -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
+    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
   }
   /* Menus nested in either face match its opaque reading pane rather than
      frost it: they open over its dense rows, and inside the nav they would

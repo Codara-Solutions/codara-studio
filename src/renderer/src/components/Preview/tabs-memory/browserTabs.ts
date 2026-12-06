@@ -3,7 +3,7 @@
 // and URL to show while it has no page. BrowserPane reports here; the toolbar
 // chip, the tabs popover and the agent bridge (previewRpc.ts) read and wake.
 
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { presenceState } from "../agent-presence/store";
 import { sleepBlocker, tabsToAutoSleep, type SleepBlocker, type SleepCandidate } from "./sleepPolicy";
 
@@ -26,10 +26,13 @@ export interface BrowserTabRecord {
 
 const records = new Map<string, BrowserTabRecord>();
 const listeners = new Set<() => void>();
+const tabListeners = new Map<string, Set<() => void>>();
+const autoSleepListeners = new Set<() => void>();
 let version = 0;
 let list: BrowserTabRecord[] = [];
 let appMemoryBytes: number | null = null;
 let workspaceNames = new Map<string, string>();
+const EMPTY_UNSUBSCRIBE = () => undefined;
 
 const AUTO_SLEEP_KEY = "codara.browser.autoSleep";
 let autoSleep = readAutoSleep();
@@ -53,16 +56,46 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+function emitTab(id: string): void {
+  const set = tabListeners.get(id);
+  if (!set) return;
+  for (const listener of set) listener();
+}
+
+function subscribeTab(id: string | undefined, listener: () => void): () => void {
+  if (!id) return EMPTY_UNSUBSCRIBE;
+  let set = tabListeners.get(id);
+  if (!set) {
+    set = new Set();
+    tabListeners.set(id, set);
+  }
+  set.add(listener);
+  return () => {
+    set?.delete(listener);
+    if (set?.size === 0) tabListeners.delete(id);
+  };
+}
+
+function subscribeAutoSleep(listener: () => void): () => void {
+  autoSleepListeners.add(listener);
+  return () => autoSleepListeners.delete(listener);
+}
+
 function patch(id: string, change: Partial<BrowserTabRecord>): void {
   const current = records.get(id);
   if (!current) return;
   let changed = false;
+  let nonMemoryChanged = false;
   for (const key of Object.keys(change) as Array<keyof BrowserTabRecord>) {
-    if (current[key] !== change[key]) changed = true;
+    if (current[key] !== change[key]) {
+      changed = true;
+      if (key !== "memoryBytes") nonMemoryChanged = true;
+    }
   }
   if (!changed) return;
   records.set(id, { ...current, ...change });
   emit();
+  if (nonMemoryChanged) emitTab(id);
 }
 
 export function noteBrowserTab(id: string, input: { workspaceId: string | null; url: string; isolated: boolean }): void {
@@ -87,13 +120,17 @@ export function noteBrowserTab(id: string, input: { workspaceId: string | null; 
   });
   ensureTimer();
   emit();
+  emitTab(id);
   readMemorySoon();
 }
 
 export function forgetBrowserTab(id: string): void {
   wakeUrls.delete(id);
   wakingTabs.delete(id);
-  if (records.delete(id)) emit();
+  if (records.delete(id)) {
+    emit();
+    emitTab(id);
+  }
 }
 
 export function noteTabPage(id: string, page: { title?: string; url?: string }): void {
@@ -217,6 +254,7 @@ export function setAutoSleepEnabled(enabled: boolean): void {
     /* the choice holds for this session only */
   }
   emit();
+  for (const listener of autoSleepListeners) listener();
   if (enabled) runAutoSleep();
 }
 
@@ -314,6 +352,7 @@ export function watchTabMemory(fast: boolean): () => void {
 }
 
 const getVersion = () => version;
+const getAutoSleep = () => autoSleep;
 
 export function useBrowserTabs(): BrowserTabRecord[] {
   useSyncExternalStore(subscribe, getVersion, getVersion);
@@ -321,11 +360,14 @@ export function useBrowserTabs(): BrowserTabRecord[] {
 }
 
 export function useBrowserTab(id: string | undefined): BrowserTabRecord | null {
-  useSyncExternalStore(subscribe, getVersion, getVersion);
-  return id ? records.get(id) ?? null : null;
+  const subscribeThisTab = useCallback(
+    (listener: () => void) => subscribeTab(id, listener),
+    [id],
+  );
+  const getSnapshot = useCallback(() => (id ? records.get(id) ?? null : null), [id]);
+  return useSyncExternalStore(subscribeThisTab, getSnapshot, getSnapshot);
 }
 
 export function useAutoSleep(): boolean {
-  useSyncExternalStore(subscribe, getVersion, getVersion);
-  return autoSleep;
+  return useSyncExternalStore(subscribeAutoSleep, getAutoSleep, getAutoSleep);
 }

@@ -292,20 +292,43 @@ function useMissingWorkspaces(workspaces: Workspace[]): Set<string> {
     let alive = true;
     const check = async () => {
       const local = workspaces.filter((workspace) => !workspace.remote);
-      const results = await Promise.all(
-        local.map(async (workspace) => {
-          try {
-            const result = await window.spark.fs.pathExists({ target: workspace.cwd });
-            return result?.exists === false ? workspace.id : null;
-          } catch {
-            // An errored probe is not evidence of absence — leave the row alone
-            // rather than striking through a workspace that is probably fine.
-            return null;
-          }
-        }),
-      );
+      if (local.length === 0) {
+        if (alive) setMissing((current) => (current.size === 0 ? current : new Set()));
+        return;
+      }
+      const pathsExist = (
+        window.spark.fs as { pathsExist?: (paths: string[]) => Promise<Record<string, boolean>> }
+      ).pathsExist;
+      let next: Set<string>;
+      if (typeof pathsExist === "function") {
+        try {
+          const existsByPath: Record<string, boolean> = await pathsExist(
+            local.map((workspace) => workspace.cwd),
+          );
+          next = new Set(
+            local
+              .filter((workspace) => existsByPath?.[workspace.cwd] === false)
+              .map((workspace) => workspace.id),
+          );
+        } catch {
+          return;
+        }
+      } else {
+        const results = await Promise.all(
+          local.map(async (workspace) => {
+            try {
+              const result = await window.spark.fs.pathExists({ target: workspace.cwd });
+              return result?.exists === false ? workspace.id : null;
+            } catch {
+              // An errored probe is not evidence of absence; leave the row alone
+              // rather than striking through a workspace that is probably fine.
+              return null;
+            }
+          }),
+        );
+        next = new Set(results.filter((id): id is string => id !== null));
+      }
       if (!alive) return;
-      const next = new Set(results.filter((id): id is string => id !== null));
       setMissing((current) =>
         current.size === next.size && [...next].every((id) => current.has(id)) ? current : next,
       );

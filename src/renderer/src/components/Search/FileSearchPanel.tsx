@@ -42,7 +42,7 @@ const DISPLAY_LIMIT = 250;
 const DEBOUNCE_MS = 250;
 const FILE_LIST_CACHE_MS = 30_000;
 
-export default function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props) {
+function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props) {
   const [query, setQuery] = useState("");
   // The scoring pass below walks every file in the workspace (up to the
   // listFiles cap of 10k) with a fuzzy character walk, so it must not run per
@@ -982,3 +982,5 @@ function fuzzyScore(path: string, token: string): number | null {
   }
   return Math.max(40, 220 - gapPenalty);
 }
+
+export default React.memo(FileSearchPanel);

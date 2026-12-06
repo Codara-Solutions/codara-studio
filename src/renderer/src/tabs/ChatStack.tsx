@@ -96,25 +96,28 @@ function ChatStack({
     runs: RunState[];
     activeRunId: string | null;
   };
-  // Keep one Cora surface mounted per visited workspace. This preserves the
-  // conversation DOM, scroll position, composer state, and controller state
-  // while an editor/terminal or another workspace is in front. Only one panel
-  // per workspace is retained because chat tabs share the same run store.
-  // Keyed `workspaceId::tabId`: a workspace may need TWO surfaces alive at
-  // once — the chat filling the workbench and a different chat docked inside a
-  // terminal tab's grid. Without that, docking a chat and then selecting
-  // another one would leave the docked cell showing nothing.
+  // Keep Cora mounted for the active workspace plus at most one most-recent
+  // inactive workspace so switching back is instant while visited workspaces
+  // cannot leak DOM nodes, event histories, and file indexes without bound.
+  const MAX_RETAINED_CHAT_WORKSPACES = 2;
   const retainedByWorkspaceRef = useRef<Map<string, RetainedChat>>(new Map());
+  const workspaceLruRef = useRef<string[]>([]);
   const retained = retainedByWorkspaceRef.current;
   for (const key of Array.from(retained.keys())) {
     if (!validWorkspaceIds.has(retained.get(key)!.workspace.id)) retained.delete(key);
   }
+  workspaceLruRef.current = workspaceLruRef.current.filter((id) => validWorkspaceIds.has(id));
 
   // Skip retention on the one flip render where `tabs` still belongs to the
-  // leaving workspace — writing then would point the entering workspace's
+  // leaving workspace: writing then would point the entering workspace's
   // retained entry at a tab id from another workspace (mirrors the
   // runsWorkspaceId ownership gate below).
   if (workspace && tabsWorkspaceId === workspace.id) {
+    const lru = workspaceLruRef.current;
+    const existingIdx = lru.indexOf(workspace.id);
+    if (existingIdx >= 0) lru.splice(existingIdx, 1);
+    lru.push(workspace.id);
+
     const keyFor = (tabId: TabId) => `${workspace.id}::${tabId}`;
     const ownedKeys = Array.from(retained.keys()).filter(
       (key) => retained.get(key)!.workspace.id === workspace.id,
@@ -144,6 +147,23 @@ function ChatStack({
         activeRunId: ownsRunPayload ? activeRunId : (previous?.activeRunId ?? null),
       });
     }
+
+    // Evict least-recently-used inactive workspaces above the cap.
+    while (lru.length > MAX_RETAINED_CHAT_WORKSPACES) {
+      const oldest = lru.find((id) => id !== workspace.id);
+      if (!oldest) break;
+      lru.splice(lru.indexOf(oldest), 1);
+      for (const key of Array.from(retained.keys())) {
+        if (retained.get(key)!.workspace.id === oldest) retained.delete(key);
+      }
+    }
+  }
+
+  // Prune stale dock ref callbacks for tabs no longer retained.
+  const liveRetainedTabIds = new Set<TabId>();
+  for (const entry of retained.values()) liveRetainedTabIds.add(entry.tab.id);
+  for (const id of dockRefs.current.keys()) {
+    if (!liveRetainedTabIds.has(id)) dockRefs.current.delete(id);
   }
 
   if (retained.size === 0) return null;

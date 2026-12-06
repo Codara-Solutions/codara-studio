@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -97,7 +98,7 @@ function buildRows(state: ResultsState, collapsed: Set<string>): Row[] {
   return rows;
 }
 
-export default function SearchPanel({ open, cwd, onClose, onOpenFile }: Props) {
+function SearchPanel({ open, cwd, onClose, onOpenFile }: Props) {
   const [query, setQuery] = useState("");
   const [isRegex, setIsRegex] = useState(false);
   const [caseSensitive, setCaseSensitive] = useState(false);
@@ -962,3 +963,5 @@ function truncateRight(text: string, max: number): string {
   if (text.length <= max) return text;
   return `${text.slice(0, max)}…`;
 }
+
+export default memo(SearchPanel);

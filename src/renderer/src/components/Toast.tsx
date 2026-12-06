@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type {
   InAppNotificationTone,
   NavigationTarget,
@@ -93,7 +93,7 @@ async function markRead(id: string): Promise<void> {
   }
 }
 
-export default function ToastHost({
+function ToastHost({
   navigateTo,
   resolveQuestion,
   activeView,
@@ -642,3 +642,5 @@ export function NotifyGlyphSvg({ glyph, size = 13 }: { glyph: NotifyGlyph; size?
     </svg>
   );
 }
+
+export default memo(ToastHost);
