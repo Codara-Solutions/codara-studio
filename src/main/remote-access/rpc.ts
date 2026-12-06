@@ -440,6 +440,8 @@ export interface RemoteGitStatus {
   behind: number;
   staged: RemoteGitChange[];
   unstaged: RemoteGitChange[];
+  /** Untracked files the desktop did not list because there were too many. */
+  untrackedNotListed?: number;
   hasConflicts: boolean;
   error?: string;
 }

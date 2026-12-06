@@ -2749,6 +2749,30 @@ export interface GitStatus {
    * slash ("src/"), or "" at the root. File paths are from the root.
    */
   prefix?: string;
+  /**
+   * Untracked files left out of `unstaged` because there were too many to
+   * list. Staged and tracked changes are always listed in full.
+   */
+  untrackedNotListed?: GitUntrackedNotListed;
+}
+
+export interface GitUntrackedNotListed {
+  count: number;
+  /** The folders holding most of them, largest first. */
+  folders: GitUntrackedFolder[];
+}
+
+export interface GitUntrackedFolder {
+  /** From the repository root, with a trailing slash; "" for the root. */
+  path: string;
+  count: number;
+}
+
+/** Every changed file, including untracked files too many to list. */
+export function gitChangeCount(
+  status: Pick<GitStatus, "staged" | "unstaged" | "untrackedNotListed">,
+): number {
+  return status.staged.length + status.unstaged.length + (status.untrackedNotListed?.count ?? 0);
 }
 
 /** Added/removed line counts for one changed file (git diff --numstat). */

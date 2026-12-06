@@ -19,6 +19,7 @@ import {
   isNotARepo,
   runGit,
 } from "./git-exec";
+import { limitUntracked } from "./git-untracked-limit";
 
 // The git backend for the Source Control panel: cached status / log reads
 // plus the mutating operations (stage, commit, push, …). Every git call goes
@@ -164,16 +165,21 @@ async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
   const staged = new Map<string, GitFileDiffStat>();
   const unstaged = new Map<string, GitFileDiffStat>();
   try {
-    const [stagedOut, unstagedOut, untrackedOut] = await Promise.all([
+    // Only the untracked files the status lists get counted: reading every
+    // file of a folder with a hundred thousand of them is what stalls.
+    const [stagedOut, unstagedOut, status] = await Promise.all([
       runGit(cwd, ["diff", "--cached", "--numstat", "-z", "--no-ext-diff"]).then((r) => r.stdout).catch(() => ""),
       runGit(cwd, ["diff", "--numstat", "-z", "--no-ext-diff"]).then((r) => r.stdout).catch(() => ""),
-      runGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]).then((r) => r.stdout).catch(() => ""),
+      getGitStatus(cwd).catch(() => null),
     ]);
     parseNumstatZ(stagedOut, staged);
     parseNumstatZ(unstagedOut, unstaged);
-    const untrackedPaths = untrackedOut.split("\0").filter(Boolean);
+    const untrackedPaths = (status?.unstaged ?? []).filter((file) => file.untracked).map((file) => file.path);
+    // Status paths are from the repository root, which is above a workspace
+    // opened in a subfolder.
+    const root = join(cwd, ...(status?.prefix ?? "").split("/").filter(Boolean).map(() => ".."));
     const untrackedStats = await Promise.all(
-      untrackedPaths.map((path) => statUntracked(cwd, path)),
+      untrackedPaths.map((path) => statUntracked(root, path)),
     );
     untrackedPaths.forEach((path, index) => unstaged.set(path, untrackedStats[index]));
   } catch {
@@ -274,16 +280,24 @@ function addEntry(
   }
 }
 
+// localeCompare with options builds a collator on every call; one shared
+// collator gives the same order at a fraction of the cost.
+const PATH_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+
 function sortChanges(list: GitFileChange[]): void {
-  list.sort((a, b) => a.path.localeCompare(b.path, undefined, { sensitivity: "base" }));
+  list.sort((a, b) => PATH_COLLATOR.compare(a.path, b.path));
 }
 
-function parseStatus(stdout: string): GitStatus {
+// Exported for the tests, which time it on synthetic git output.
+export function parseStatus(stdout: string): GitStatus {
   // `-z` makes every record (headers included) NUL-terminated and leaves
   // paths literal/unquoted.
   const records = stdout.split("\0");
   const staged: GitFileChange[] = [];
   const unstaged: GitFileChange[] = [];
+  // Git prints untracked entries after every tracked one, so appending them
+  // after the loop keeps the order the stable sort sees.
+  const untracked: string[] = [];
   let oid: string | undefined;
   let head: string | undefined;
   let upstream: string | undefined;
@@ -337,7 +351,7 @@ function parseStatus(stdout: string): GitStatus {
 
     if (type === "?") {
       const path = record.slice(2);
-      if (path) unstaged.push({ path, status: "untracked", staged: false, untracked: true });
+      if (path) untracked.push(path);
       continue;
     }
     // type "!" — ignored files, skipped.
@@ -352,6 +366,10 @@ function parseStatus(stdout: string): GitStatus {
     detached = true;
   }
 
+  const { listed, notListed } = limitUntracked(untracked);
+  for (const path of listed) {
+    unstaged.push({ path, status: "untracked", staged: false, untracked: true });
+  }
   sortChanges(staged);
   sortChanges(unstaged);
 
@@ -365,6 +383,7 @@ function parseStatus(stdout: string): GitStatus {
     staged,
     unstaged,
     hasConflicts,
+    ...(notListed ? { untrackedNotListed: notListed } : {}),
   };
 }
 
