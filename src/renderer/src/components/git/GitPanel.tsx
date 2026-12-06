@@ -20,6 +20,7 @@ import SectionHeader, { type SectionHeaderDragProps } from "../../panels/Section
 import { ReviewNotesIcon } from "../review/ReviewNotesIcon";
 import ChangeList from "./ChangeList";
 import ChangeSection from "./ChangeSection";
+import UntrackedNotListed from "./UntrackedNotListed";
 import BranchMenu from "./BranchMenu";
 import CommitComposer, { GitSyncButtons, GitSyncNote } from "./CommitComposer";
 import CommitDetail from "./CommitDetail";
@@ -559,7 +560,8 @@ export default function GitPanel({
   const staged = status?.staged ?? [];
   const unstaged = status?.unstaged ?? [];
   const stagedCount = staged.length;
-  const unstagedCount = unstaged.length;
+  const notListed = status?.untrackedNotListed;
+  const unstagedCount = unstaged.length + (notListed?.count ?? 0);
   const changeCount = stagedCount + unstagedCount;
   const canCommit = message.trim().length > 0 && changeCount > 0;
   const canGenerateMessage = changeCount > 0;
@@ -841,7 +843,9 @@ export default function GitPanel({
                             actions={[
                               {
                                 key: "discard-all",
-                                title: "Discard all changes",
+                                // Deletes only files someone could see: the
+                                // new files not listed are kept.
+                                title: notListed ? "Discard the listed changes" : "Discard all changes",
                                 icon: <UndoIcon />,
                                 onClick: discardAll,
                                 danger: true,
@@ -872,6 +876,7 @@ export default function GitPanel({
                               onStageFolder={stageFolder}
                               onDiscardFolder={discardFolder}
                             />
+                            {notListed ? <UntrackedNotListed notListed={notListed} /> : null}
                           </ChangeSection>
                         )}
 

@@ -12,7 +12,7 @@ import type {
   GitHubPullRequestSummary,
   GitHubRepositoryIdentity,
 } from "@shared/github";
-import type { GitOpResult, GitStatus } from "@shared/types";
+import { gitChangeCount, type GitOpResult, type GitStatus } from "@shared/types";
 import {
   createGitHubCliAdapter,
   invalidateGitHubStatusCache,
@@ -505,7 +505,7 @@ async function readOpenPullRequest(
 }
 
 function hasDirtyFiles(status: GitStatus): boolean {
-  return status.staged.length > 0 || status.unstaged.length > 0;
+  return gitChangeCount(status) > 0;
 }
 
 function succeed(

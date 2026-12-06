@@ -12,7 +12,7 @@ import {
   type GitHubWorkspaceStatus,
   isValidShareBranchName,
 } from "@shared/github";
-import type { GitStatus } from "@shared/types";
+import { gitChangeCount, type GitStatus } from "@shared/types";
 import { ChevronIcon } from "../icons";
 import GitHubWorkQueue from "./GitHubWorkQueue";
 import FixWithAgentButton from "./fix/FixWithAgentButton";
@@ -296,7 +296,7 @@ export default function GitHubSection({
     ? `${ready.repository.url.replace(/\/+$/, "")}/issues`
     : null;
 
-  const dirtyCount = gitStatus ? gitStatus.staged.length + gitStatus.unstaged.length : 0;
+  const dirtyCount = gitStatus ? gitChangeCount(gitStatus) : 0;
 
   return (
     <section aria-label={view === "issues" ? "GitHub issues and pull requests" : "Pull request"}>
@@ -520,7 +520,7 @@ function publishBlockReason(
   // topic branch on the way — but only when there is actually work to share.
   if (
     status.branch === defaultBranch &&
-    status.staged.length + status.unstaged.length === 0 &&
+    gitChangeCount(status) === 0 &&
     status.ahead === 0
   ) {
     return "No new work to share yet. Everything is already on GitHub.";
@@ -552,7 +552,7 @@ function ShareForReviewDialog({
   onClose: () => void;
   onPublished: () => void;
 }): React.ReactElement {
-  const dirty = gitStatus.staged.length + gitStatus.unstaged.length;
+  const dirty = gitChangeCount(gitStatus);
   const onDefaultBranch = gitStatus.branch === repository.defaultBranch;
   const [drafting, setDrafting] = useState(true);
   const [draftSource, setDraftSource] = useState<GitHubShareDraft["source"] | null>(null);
@@ -1370,7 +1370,7 @@ function JourneyTimeline({
   onShare: () => void;
   onShowChanges?: () => void;
 }): React.ReactElement {
-  const dirty = gitStatus ? gitStatus.staged.length + gitStatus.unstaged.length : 0;
+  const dirty = gitStatus ? gitChangeCount(gitStatus) : 0;
   const ahead = gitStatus?.ahead ?? 0;
 
   type Step = {
