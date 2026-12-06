@@ -1,4 +1,4 @@
-import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
+import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -91,6 +91,30 @@ async function expectAsleep(page: Page, logs: string[], first: Launch): Promise<
   await expect.poll(() => isAlive(first.pid), { timeout: 15_000 }).toBe(false);
 }
 
+const stripTab = (page: Page, tabId = "restored-terminal") => page.locator(`.spark-tab[data-tab-id="${tabId}"]`);
+
+// A tab shows the agent its panes hold: the agent's mark, and the moon while
+// every agent in it sleeps. A plain terminal keeps the prompt glyph.
+async function expectAwakeAgentTab(tab: Locator, runtime: string): Promise<void> {
+  await expect(tab.locator(`[data-agent-runtime="${runtime}"]`)).toBeVisible();
+  await expect(tab.locator("[data-agent-runtime]")).not.toHaveAttribute("data-asleep", "true");
+  await expect(tab.getByTestId("tab-asleep-mark")).toHaveCount(0);
+  await expect(tab).not.toContainText("❯");
+}
+
+async function expectAsleepAgentTab(tab: Locator, runtime: string): Promise<void> {
+  await expect(tab.locator(`[data-agent-runtime="${runtime}"]`)).toBeVisible();
+  await expect(tab.locator("[data-agent-runtime]")).toHaveAttribute("data-asleep", "true");
+  await expect(tab.getByTestId("tab-asleep-mark")).toBeVisible();
+  await expect(tab).not.toContainText("❯");
+}
+
+async function expectPlainTerminalTab(tab: Locator): Promise<void> {
+  await expect(tab).toContainText("❯");
+  await expect(tab.locator("[data-agent-runtime]")).toHaveCount(0);
+  await expect(tab.getByTestId("tab-asleep-mark")).toHaveCount(0);
+}
+
 const OPEN_QUESTION = "Keep the old importer or remove it?";
 
 // With AGENT_RAIL_SHOTS set to a folder, the left panel as it is now, at the
@@ -144,6 +168,7 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
     expect(isAlive(first[0].pid)).toBe(true);
 
     const workspaceA = page.locator('[data-workspace-id="ws-a"]');
+    await expectAwakeAgentTab(stripTab(page), "claude");
     // The pane's xterm (and the output in it) must be the same object after
     // the sleep and the wake: the pane is kept, only its processes stop.
     const terminalNode = pane(page).locator(".xterm").first();
@@ -163,6 +188,8 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
     // Opening the workspace shows the card and launches nothing.
     await workspaceA.evaluate((row) => (row as HTMLElement).click());
     await expect(sleepingCard(page)).toBeVisible();
+    // Its tab still reads as the agent, asleep, never as a plain terminal.
+    await expectAsleepAgentTab(stripTab(page), "claude");
     await expect(sleepingCard(page).getByTestId("pane-sleeping-title"), logs.join("\n")).toHaveText("Fix the zebra parser");
     // The line is the user's content: it never reaches the log.
     expect(logs.some((line) => line.includes("zebra"))).toBe(false);
@@ -183,6 +210,7 @@ test("an idle Claude pane in a background workspace sleeps, shows its card, and 
     await expect(page.getByTestId("pane-sleeping-chip")).toHaveCount(0);
     await expect(page.getByTestId("pane-sleeping-card")).toHaveCount(0);
     await expect(workspaceA).not.toHaveAttribute("data-agent-sleeping");
+    await expectAwakeAgentTab(stripTab(page), "claude");
     expect(
       await terminalNode.evaluate(
         (node) => (window as unknown as { __codaraKeptTerminalNode?: Element }).__codaraKeptTerminalNode === node,
@@ -336,6 +364,7 @@ test("a pane still asleep when Codara quits comes back asleep and resumes on Res
     ({ app, page, logs } = await launch(fixture, { seed: false }));
     await page.locator('[data-workspace-id="ws-a"]').evaluate((row) => (row as HTMLElement).click());
     await expect(sleepingCard(page), logs.join("\n")).toBeVisible({ timeout: 30_000 });
+    await expectAsleepAgentTab(stripTab(page), "claude");
     await expectNoLaunchFor(fixture, 1, TICK_MS * 4);
     expect(logs.some((line) => line.includes(`pane=${PANE_ID} claude restored asleep`)), logs.join("\n")).toBe(true);
 
@@ -343,6 +372,112 @@ test("a pane still asleep when Codara quits comes back asleep and resumes on Res
     const launches = await waitForLaunches(fixture, 2);
     expect(launches[1].args).toEqual(expect.arrayContaining(["--resume", SESSION_ID]));
     await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await app.close();
+    await cleanup(fixture);
+  }
+});
+
+// With TAB_STRIP_SHOTS set to a folder, the tab strip (and the jump palette)
+// at the default and the narrowest window, dark and light: the pull
+// request's proof. Run headless like the rest.
+const TAB_SHOTS = process.env.TAB_STRIP_SHOTS;
+const JUMP_CHORD = process.platform === "darwin" ? "Meta+j" : "Control+Shift+J";
+
+async function tabStripShots(app: ElectronApplication, page: Page): Promise<void> {
+  if (!TAB_SHOTS) return;
+  const palette = page.getByTestId("jump-palette");
+  for (const [label, width] of [["default", 1280], ["narrowest", 720]] as const) {
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0]?.setSize(w, 800), width);
+    for (const [mode, theme] of SHOT_THEMES) {
+      await page.evaluate((id) => window.spark.preferences.set("theme", id), theme);
+      await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await page.mouse.move(5, 790);
+      await page.waitForTimeout(300);
+      const box = await page.locator(".spark-tabbar").first().boundingBox();
+      if (!box) throw new Error("no tab strip");
+      await page.screenshot({ path: join(TAB_SHOTS, `tab-strip-${label}-${mode}.png`), clip: box });
+      if (label !== "default") continue;
+      await page.keyboard.press(JUMP_CHORD);
+      await expect(palette).toBeVisible();
+      await page.waitForTimeout(300);
+      await palette.screenshot({ path: join(TAB_SHOTS, `jump-palette-${mode}.png`) });
+      await page.keyboard.press("Escape");
+      await expect(palette).toHaveCount(0);
+    }
+  }
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 800));
+}
+
+test("a Codex restored asleep shows Codex asleep on its tab and in the jump palette, beside an awake agent and a plain terminal", async () => {
+  test.setTimeout(RELAUNCH_TEST_TIMEOUT);
+  const fixture = await prepareFixture("plain");
+  const codexPane = "codex-pane";
+  const leaf = (paneId: string, extra: Record<string, unknown> = {}) => ({ kind: "leaf", paneId, cwd: fixture.workspaceA, ...extra });
+  const session = (runtime: string, sessionId: string) => ({
+    runtime,
+    sessionId,
+    cwd: fixture.workspaceA,
+    capturedAt: "2026-07-18T00:00:00.000Z",
+    active: true,
+  });
+  const tabs = [
+    {
+      id: "codex-asleep",
+      kind: "terminal",
+      title: "terminals",
+      activePaneId: codexPane,
+      root: leaf(codexPane, {
+        agentSession: session("codex", "22222222-3333-4444-8555-666666666666"),
+        restoreAsleep: { runtime: "codex", sleptAt: Date.now() - 40 * 60_000 },
+      }),
+    },
+    {
+      id: "restored-terminal",
+      kind: "terminal",
+      title: "terminals 2",
+      activePaneId: PANE_ID,
+      root: leaf(PANE_ID, { agentSession: session("claude", SESSION_ID) }),
+    },
+    { id: "plain-terminal", kind: "terminal", title: "terminals 3", activePaneId: SHELL_PANE_ID, root: leaf(SHELL_PANE_ID) },
+  ];
+  // The awake Claude must stay awake for the length of the test.
+  const { app, page, logs } = await launch(fixture, {
+    env: { CODARA_E2E_HIBERNATION_IDLE_MS: String(10 * 60_000) },
+    layout: { tabs, activeId: "restored-terminal" },
+  });
+  try {
+    await expect(page.getByRole("status", { name: "CLAUDE ready" })).toBeVisible({ timeout: 30_000 });
+    await tabStripShots(app, page);
+    await expectAwakeAgentTab(stripTab(page), "claude");
+    await expectAsleepAgentTab(stripTab(page, "codex-asleep"), "codex");
+    await expectPlainTerminalTab(stripTab(page, "plain-terminal"));
+    await expect(stripTab(page, "codex-asleep")).toHaveAttribute("title", "terminals, Codex asleep");
+    await expect(stripTab(page, "restored-terminal")).toHaveAttribute("title", "terminals 2");
+    await expect(stripTab(page, "plain-terminal")).toHaveAttribute("title", "terminals 3");
+
+    // Shown, it is the same sleeping Codex the pane says it is.
+    await stripTab(page, "codex-asleep").click();
+    await expect(pane(page, codexPane).getByTestId("pane-sleeping-chip"), logs.join("\n")).toHaveAttribute(
+      "aria-label",
+      "CODEX sleeping",
+      { timeout: 30_000 },
+    );
+    await expectAsleepAgentTab(stripTab(page, "codex-asleep"), "codex");
+    expect((await readLaunches(fixture)).length).toBe(1);
+
+    await page.keyboard.press(JUMP_CHORD);
+    const palette = page.getByTestId("jump-palette");
+    await expect(palette).toBeVisible();
+    const codexRow = palette.locator(`[data-jump-id="pane:${codexPane}"]`);
+    await expect(codexRow).toHaveAttribute("data-jump-kind", "agent");
+    await expect(codexRow.locator("[data-jump-status]")).toHaveAttribute("data-jump-status", "asleep");
+    await expect(codexRow.locator("[data-jump-status]")).toHaveText("Asleep");
+    await expect(palette.locator(`[data-jump-id="pane:${PANE_ID}"]`)).toHaveAttribute("data-jump-kind", "agent");
+    await expect(palette.locator('[data-jump-id="tab:plain-terminal"]')).toHaveAttribute("data-jump-kind", "terminal");
+    await expect(palette.locator('[data-jump-id="tab:codex-asleep"]')).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(palette).toHaveCount(0);
   } finally {
     await app.close();
     await cleanup(fixture);
@@ -937,7 +1072,18 @@ async function studioMemory(
 
 async function launch(
   fixture: Fixture,
-  { seed = true, env = {}, args = [] }: { seed?: boolean; env?: Record<string, string>; args?: string[] } = {},
+  {
+    seed = true,
+    env = {},
+    args = [],
+    layout,
+  }: {
+    seed?: boolean;
+    env?: Record<string, string>;
+    args?: string[];
+    // ws-a's saved tabs, in place of the one restored Claude pane.
+    layout?: { tabs: unknown[]; activeId: string };
+  } = {},
 ): Promise<{ app: ElectronApplication; page: Page; logs: string[] }> {
   const fixtureShell = join(fixture.binDir, "bash");
   if (!WINDOWS) {
@@ -993,19 +1139,24 @@ async function launch(
   const root = fixture.options.withShellPane
     ? { kind: "split", direction: "horizontal", ratio: 0.5, a: restored, b: { kind: "leaf", paneId: SHELL_PANE_ID, cwd: fixture.workspaceA } }
     : restored;
+  const saved = layout ?? {
+    tabs: [
+      {
+        id: "restored-terminal",
+        kind: "terminal",
+        title: "terminals",
+        activePaneId: fixture.options.withShellPane ? SHELL_PANE_ID : PANE_ID,
+        root,
+      },
+    ],
+    activeId: "restored-terminal",
+  };
   await page.addInitScript(
-    ({ root, activePaneId }) => {
+    ({ saved }) => {
       if (sessionStorage.getItem("codara-e2e-keep-layout")) return;
-      localStorage.setItem(
-        "spark.tabs:ws-a",
-        JSON.stringify({
-          v: 6,
-          tabs: [{ id: "restored-terminal", kind: "terminal", title: "terminals", activePaneId, root }],
-          activeId: "restored-terminal",
-        }),
-      );
+      localStorage.setItem("spark.tabs:ws-a", JSON.stringify({ v: 6, ...saved }));
     },
-    { root, activePaneId: fixture.options.withShellPane ? SHELL_PANE_ID : PANE_ID },
+    { saved },
   );
   await page.reload();
   await page.waitForLoadState("domcontentloaded");
