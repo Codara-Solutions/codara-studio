@@ -673,7 +673,9 @@ uploads nothing. A watchdog thread notices when the main process stops
 answering for 5 seconds, notes the stack of the JavaScript that blocks it, and
 records the freeze once it ends (or at the next start, if it never did). Time
 the app spends waiting for your answer in one of its own dialogs, such as the
-question before quitting while Cora works, is not a freeze.
+question before quitting while Cora works, is not a freeze. A shorter stall
+of 1 second or more gets the same record with its stack, at most 6 an hour,
+and does not count as a freeze.
 Crashes of the app or its processes leave a crash report in
 `~/.codarastudio/crash-dumps/`. Settings, About shows the count under
 **Freezes and crashes**.
@@ -689,7 +691,8 @@ Environment variables turn parts of it off: `CODARA_HANG_WATCHDOG=0` (freeze
 detection), `CODARA_HANG_WATCHDOG_STACKS=0` (no stacks; they are also skipped
 while a debugger is attached, unless set to `1`), `CODARA_CRASH_REPORTER=0`
 (crash reports) and `CODARA_EVENT_LOOP_PROBE=0` (the event loop delay).
-`CODARA_HANG_WATCHDOG_THRESHOLD_MS` changes the 5 second threshold.
+`CODARA_HANG_WATCHDOG_THRESHOLD_MS` changes the 5 second threshold, and
+`CODARA_HANG_WATCHDOG_STALL_MS` the 1 second one (`0`: no stall records).
 
 ### Quitting, restarting and updating while agents work
 

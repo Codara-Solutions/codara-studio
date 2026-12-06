@@ -25,6 +25,12 @@ export interface HangStackFrame {
  */
 export interface HangRecord {
   id: string;
+  /**
+   * "stall": a shorter silence (1 s by default) recorded for its stack, a few
+   * an hour at most; not a freeze, so the freeze counts leave it out. Absent
+   * on a freeze.
+   */
+  kind?: "stall";
   /** Epoch ms of the last heartbeat before the freeze. */
   startedAt: number;
   /** Epoch ms when the watchdog noticed it. */

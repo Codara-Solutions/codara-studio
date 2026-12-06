@@ -87,7 +87,7 @@ const README = (now: Date): string =>
     "",
     "system.json                     App, Electron and OS versions, memory, processes",
     "logs/main.log, main.log.1       The main process log",
-    "diagnostics/hangs.jsonl         Each time the main process stopped answering",
+    "diagnostics/hangs.jsonl         Each time the main process stopped answering, and a few shorter stalls",
     "diagnostics/breadcrumbs*.json   Recent notable events, this session and the last",
     "diagnostics/event-loop.json     Main event loop delay, one window a minute",
     "crash-dumps.json                Crash reports kept on this computer",
@@ -166,6 +166,7 @@ export function summarizeDiagnostics(
   flags: { watchdog: boolean; crashReporter: boolean },
   now: number,
 ): DiagnosticsSummary {
+  hangs = hangs.filter((hang) => hang.kind !== "stall");
   const recent = hangs.filter((hang) => now - hang.detectedAt <= RECENT_WINDOW_MS);
   const last = hangs.length > 0 ? hangs[hangs.length - 1] : null;
   return {

@@ -10,18 +10,21 @@ export interface HangDetectorConfig {
   thresholdMs: number;
   /** How often the watchdog thread calls tick(). */
   checkIntervalMs: number;
+  /** A shorter silence reported once as "stalled"; 0 or absent: none. */
+  stallThresholdMs?: number;
   now: () => number;
 }
 
 export type HangDetectorEvent =
+  | { kind: "stalled"; startedAt: number; unresponsiveMs: number }
   | { kind: "detected"; startedAt: number; unresponsiveMs: number }
   | { kind: "ongoing"; unresponsiveMs: number }
   | { kind: "recovered"; durationMs: number };
 
 export interface HangDetector {
-  /** The main thread answered. Returns "recovered" when it ends a freeze. */
+  /** The main thread answered. Returns "recovered" when it ends a stall or a freeze. */
   heartbeat(): HangDetectorEvent | null;
-  /** The watchdog's own clock. Returns "detected" once per freeze, then "ongoing". */
+  /** The watchdog's own clock. Returns "stalled" once per stall, "detected" once per freeze, then "ongoing". */
   tick(): HangDetectorEvent | null;
 }
 
@@ -29,14 +32,17 @@ export function createHangDetector(config: HangDetectorConfig): HangDetector {
   let lastHeartbeatAt = config.now();
   let lastTickAt = lastHeartbeatAt;
   let frozen = false;
+  let stalled = false;
+  const stallMs = config.stallThresholdMs && config.stallThresholdMs < config.thresholdMs ? config.stallThresholdMs : 0;
   return {
     heartbeat() {
       const now = config.now();
       const silence = now - lastHeartbeatAt;
       lastHeartbeatAt = now;
-      if (!frozen) return null;
+      const ended = frozen || stalled;
       frozen = false;
-      return { kind: "recovered", durationMs: silence };
+      stalled = false;
+      return ended ? { kind: "recovered", durationMs: silence } : null;
     },
     tick() {
       const now = config.now();
@@ -45,13 +51,20 @@ export function createHangDetector(config: HangDetectorConfig): HangDetector {
       if (frozen) return { kind: "ongoing", unresponsiveMs: now - lastHeartbeatAt };
       // The watchdog's own timer stalled as well, so the whole process was
       // suspended (system sleep, App Nap, a stopped process). The silence says
-      // nothing about the main thread; start counting again from now.
-      if (tickGap > config.checkIntervalMs * 4) {
+      // nothing about the main thread; start counting again from now. Never
+      // under 2 s: a fast check interval must not read a busy machine's late
+      // tick as a sleep.
+      if (tickGap > Math.max(config.checkIntervalMs * 4, 2_000)) {
         lastHeartbeatAt = now;
+        stalled = false;
         return null;
       }
       const silence = now - lastHeartbeatAt;
-      if (silence < config.thresholdMs) return null;
+      if (silence < config.thresholdMs) {
+        if (!stallMs || stalled || silence < stallMs) return null;
+        stalled = true;
+        return { kind: "stalled", startedAt: lastHeartbeatAt, unresponsiveMs: silence };
+      }
       frozen = true;
       return { kind: "detected", startedAt: lastHeartbeatAt, unresponsiveMs: silence };
     },

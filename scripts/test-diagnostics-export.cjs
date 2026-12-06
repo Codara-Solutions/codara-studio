@@ -432,6 +432,8 @@ async function main() {
     assert.equal(summary.hangs.total, 3);
     assert.equal(summary.hangs.recent, 2);
     assert.equal(summary.hangs.longestRecentMs, 7_400);
+    const stall = { ...hang, kind: "stall", detectedAt: nowMs - 1_000, durationMs: 1_300 };
+    assert.deepEqual(exporter.summarizeDiagnostics([...hangs, stall], dumps, flags, nowMs), summary, "a stall record is not a freeze");
     assert.equal(
       shared.describeDiagnosticsSummary(summary, fmt),
       "2 freezes in the last 7 days, the longest 7.4 s. Last one 2026-10-14T12:00, 5.2 s, did not recover. 1 crash report kept (3.0 MB), the last 2026-10-14T12:00.",
