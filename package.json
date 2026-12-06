@@ -41,6 +41,7 @@
     "test:cora-cli": "node scripts/test-cora-cli.cjs",
     "test:overlay-performance": "node scripts/test-overlay-performance.cjs",
     "build": "node --max-old-space-size=4096 node_modules/electron-vite/bin/electron-vite.js build",
+    "build:native": "node scripts/build-native.cjs",
     "test:renderer-chunks": "node scripts/test-renderer-chunks.mjs",
     "test:preview-webview": "node scripts/test-browser-pane-webview-liveness.cjs && node scripts/test-preview-navigation.cjs && node scripts/test-browser-storage-boundary.cjs",
     "prestart": "node scripts/stamp-dev-electron-icon.cjs",
@@ -355,6 +356,14 @@
           "!.gitignore",
           "!README.md",
           "!STORE.md"
+        ]
+      },
+      {
+        "from": "resources/native",
+        "to": "native",
+        "filter": [
+          "codara-accel.${os}-${arch}.node",
+          "codara-accel.${platform}-${arch}.node"
         ]
       }
     ],

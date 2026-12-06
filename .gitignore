@@ -44,3 +44,7 @@ logs/
 **/IndexedDB/*.indexeddb.*/
 **/WebStorage/QuotaManager*
 **/Network Persistent State
+
+# Rust native accelerator build outputs
+native/**/target/
+resources/native/*.node
