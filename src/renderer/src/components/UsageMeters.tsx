@@ -18,7 +18,7 @@ import type { UsageForecastReport } from "@shared/usage-forecast";
 import { msUntilUsageReset } from "./usage-reset-timer";
 import UsagePanel, { ProviderGlyph, providerName } from "./usage/UsagePanel";
 import { glanceLimits, hairlineLimit, hairlineSentence, outlookEnd } from "./usage/usage-glance";
-import { useUsageForecast } from "./usage/useUsageForecast";
+import { BOOT_FORECAST_DEFER_MS, useUsageForecast } from "./usage/useUsageForecast";
 import { usePreferences } from "../preferences/usePreferences";
 import { useTip } from "./tooltip/Tooltip";
 
@@ -177,7 +177,9 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   const roster = useRosterAccounts();
   const { preferences } = usePreferences();
   const forecastOn = preferences.usageForecast !== false;
-  const forecast = useUsageForecast(forecastOn);
+  const forecast = useUsageForecast(forecastOn, {
+    deferMs: openFrom ? 0 : BOOT_FORECAST_DEFER_MS,
+  });
 
   const load = useCallback((force: boolean) => {
     window.spark.piSubscriptions

@@ -1,4 +1,4 @@
-import { readFile, rmdir, stat } from "node:fs/promises";
+import { open, readFile, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import type {
@@ -19,7 +19,8 @@ import {
   isNotARepo,
   runGit,
 } from "./git-exec";
-import { limitUntracked } from "./git-untracked-limit";
+import { limitUntracked, MAX_LISTED_UNTRACKED } from "./git-untracked-limit";
+import { getNativeAccel } from "./native-accel";
 
 // The git backend for the Source Control panel: cached status / log reads
 // plus the mutating operations (stage, commit, push, …). Every git call goes
@@ -142,18 +143,30 @@ function parseNumstatZ(stdout: string, into: Map<string, GitFileDiffStat>): void
 
 // Untracked files never appear in `git diff`, but a review list without their
 // line counts reads as "empty change". Count the lines ourselves; NUL bytes
-// mark a binary. Capped read keeps a stray huge asset from stalling the poll.
-const UNTRACKED_STAT_MAX_BYTES = 4 * 1024 * 1024;
-async function statUntracked(cwd: string, relPath: string): Promise<GitFileDiffStat> {
+// mark a binary. Strict per-file, file-count, concurrency, and total-byte caps
+// keep a large untracked tree from exhausting memory or file descriptors.
+const MAX_UNTRACKED_STAT_BYTES = 512 * 1024;
+const MAX_UNTRACKED_STAT_FILES = 500;
+const MAX_UNTRACKED_TOTAL_BYTES = 16 * 1024 * 1024;
+const UNTRACKED_STAT_CONCURRENCY = 8;
+
+async function statUntracked(
+  cwd: string,
+  relPath: string,
+  budget: { remaining: number },
+): Promise<GitFileDiffStat | null> {
   try {
     const abs = join(cwd, relPath);
     const size = (await stat(abs)).size;
-    if (size > UNTRACKED_STAT_MAX_BYTES) return { additions: 0, deletions: 0, binary: true };
+    if (size > MAX_UNTRACKED_STAT_BYTES) return { additions: 0, deletions: 0, binary: true };
+    if (size > budget.remaining) return null;
+    budget.remaining -= size;
     const buffer = await readFile(abs);
     if (buffer.includes(0)) return { additions: 0, deletions: 0, binary: true };
     if (buffer.length === 0) return { additions: 0, deletions: 0, binary: false };
     let lines = 0;
-    for (const byte of buffer) if (byte === 10) lines++;
+    let pos = -1;
+    while ((pos = buffer.indexOf(10, pos + 1)) !== -1) lines++;
     if (buffer[buffer.length - 1] !== 10) lines++;
     return { additions: lines, deletions: 0, binary: false };
   } catch {
@@ -178,12 +191,50 @@ async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
     // Status paths are from the repository root, which is above a workspace
     // opened in a subfolder.
     const root = join(cwd, ...(status?.prefix ?? "").split("/").filter(Boolean).map(() => ".."));
-    const untrackedStats = await Promise.all(
-      untrackedPaths.map((path) => statUntracked(root, path)),
-    );
-    untrackedPaths.forEach((path, index) => unstaged.set(path, untrackedStats[index]));
+    if (untrackedPaths.length > 0 && !isRemotePath(cwd)) {
+      let handledByNative = false;
+      const accel = getNativeAccel();
+      if (accel) {
+        try {
+          const stats = accel.countUntrackedLinesFast(
+            root,
+            untrackedPaths,
+            MAX_UNTRACKED_STAT_BYTES,
+            MAX_UNTRACKED_STAT_FILES,
+            MAX_UNTRACKED_TOTAL_BYTES,
+          );
+          for (const entry of stats) {
+            if (entry.skipped) continue;
+            unstaged.set(entry.path, {
+              additions: entry.insertions,
+              deletions: 0,
+              binary: entry.binary,
+            });
+          }
+          handledByNative = true;
+        } catch {
+          // Fall back to bounded JS counting below.
+        }
+      }
+      if (!handledByNative) {
+        const capped = untrackedPaths.slice(0, MAX_UNTRACKED_STAT_FILES);
+        const budget = { remaining: MAX_UNTRACKED_TOTAL_BYTES };
+        let cursor = 0;
+        const workerCount = Math.min(UNTRACKED_STAT_CONCURRENCY, capped.length);
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < capped.length) {
+              if (budget.remaining <= 0) break;
+              const path = capped[cursor++];
+              const fileStat = await statUntracked(root, path, budget);
+              if (fileStat !== null) unstaged.set(path, fileStat);
+            }
+          }),
+        );
+      }
+    }
   } catch {
-    // Stats are decoration — a failure must never break the change lists.
+    // Stats are decoration: a failure must never break the change lists.
   }
   return {
     staged: Object.fromEntries(staged),
@@ -283,6 +334,7 @@ function addEntry(
 // localeCompare with options builds a collator on every call; one shared
 // collator gives the same order at a fraction of the cost.
 const PATH_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+const NATIVE_PORCELAIN_MIN_BYTES = 32 * 1024;
 
 function sortChanges(list: GitFileChange[]): void {
   list.sort((a, b) => PATH_COLLATOR.compare(a.path, b.path));
@@ -290,6 +342,35 @@ function sortChanges(list: GitFileChange[]): void {
 
 // Exported for the tests, which time it on synthetic git output.
 export function parseStatus(stdout: string): GitStatus {
+  if (stdout.length > NATIVE_PORCELAIN_MIN_BYTES) {
+    const accel = getNativeAccel();
+    if (accel?.parsePorcelainV2LimitedFast) {
+      try {
+        const parsed = accel.parsePorcelainV2LimitedFast(
+          Buffer.from(stdout, "utf8"),
+          MAX_LISTED_UNTRACKED,
+        );
+        const staged = parsed.staged as GitFileChange[];
+        const unstaged = parsed.unstaged as GitFileChange[];
+        sortChanges(staged);
+        sortChanges(unstaged);
+        return {
+          isRepo: true,
+          branch: parsed.branch || undefined,
+          detached: Boolean(parsed.detached),
+          upstream: parsed.upstream || undefined,
+          ahead: parsed.ahead,
+          behind: parsed.behind,
+          staged,
+          unstaged,
+          hasConflicts: Boolean(parsed.hasConflicts),
+          ...(parsed.untrackedNotListed ? { untrackedNotListed: parsed.untrackedNotListed } : {}),
+        };
+      } catch {
+        // Fall back to JS parser below.
+      }
+    }
+  }
   // `-z` makes every record (headers included) NUL-terminated and leaves
   // paths literal/unquoted.
   const records = stdout.split("\0");
@@ -756,6 +837,9 @@ function parseDiff(relPath: string, raw: string): GitDiff {
   return { path: relPath, binary: false, lines };
 }
 
+const MAX_UNTRACKED_DIFF_BYTES = 4 * 1024 * 1024;
+const UNTRACKED_BINARY_SNIFF_BYTES = 8 * 1024;
+
 // `git diff` shows nothing for untracked files, so synthesise an all-added
 // diff straight from the file's contents. Exported so the commit-message
 // module can include untracked content in its prompt.
@@ -766,19 +850,54 @@ export async function readUntrackedAsDiff(cwd: string, relPath: string): Promise
   // keys on) also holds on remote ssh:// workspaces where local fs calls don't.
   if (relPath.endsWith("/")) return listUntrackedDirAsDiff(cwd, relPath);
   try {
-    const buf = await readFile(join(cwd, relPath));
+    const abs = join(cwd, relPath);
+    const info = await stat(abs);
+    let buf: Buffer;
+    let truncatedBytes = 0;
+    if (info.size > MAX_UNTRACKED_DIFF_BYTES) {
+      const handle = await open(abs, "r");
+      try {
+        const sniff = Buffer.allocUnsafe(UNTRACKED_BINARY_SNIFF_BYTES);
+        const sniffRead = await handle.read(sniff, 0, UNTRACKED_BINARY_SNIFF_BYTES, 0);
+        if (sniff.subarray(0, sniffRead.bytesRead).includes(0)) {
+          return { path: relPath, binary: true, lines: [] };
+        }
+        buf = Buffer.allocUnsafe(MAX_UNTRACKED_DIFF_BYTES);
+        let offset = sniffRead.bytesRead;
+        sniff.copy(buf, 0, 0, offset);
+        while (offset < MAX_UNTRACKED_DIFF_BYTES) {
+          const { bytesRead } = await handle.read(buf, offset, MAX_UNTRACKED_DIFF_BYTES - offset, offset);
+          if (bytesRead === 0) break;
+          offset += bytesRead;
+        }
+        buf = buf.subarray(0, offset);
+        truncatedBytes = Math.max(0, info.size - offset);
+      } finally {
+        await handle.close().catch(() => undefined);
+      }
+    } else {
+      buf = await readFile(abs);
+    }
     if (buf.includes(0)) return { path: relPath, binary: true, lines: [] };
     const textLines = buf.toString("utf8").split(/\r?\n/);
-    // A trailing newline leaves a final empty element — drop it so the line
-    // count matches the file.
-    if (textLines.length > 0 && textLines[textLines.length - 1] === "") textLines.pop();
+    // Drop a trailing empty element from a final newline, or a torn last line
+    // when the read was capped at MAX_UNTRACKED_DIFF_BYTES.
+    if (textLines.length > 0 && (textLines[textLines.length - 1] === "" || (truncatedBytes > 0 && textLines.length > 1))) {
+      textLines.pop();
+    }
     const lines: GitDiffLine[] = [
       { kind: "hunk", text: `@@ -0,0 +1,${textLines.length} @@` },
     ];
     for (const line of textLines.slice(0, MAX_DIFF_LINES)) {
       lines.push({ kind: "add", text: `+${line}` });
     }
-    if (textLines.length > MAX_DIFF_LINES) {
+    if (truncatedBytes > 0) {
+      const totalMb = (info.size / (1024 * 1024)).toFixed(1);
+      lines.push({
+        kind: "meta",
+        text: `... file truncated (${totalMb} MB total, showing first ${Math.min(textLines.length, MAX_DIFF_LINES)} lines)`,
+      });
+    } else if (textLines.length > MAX_DIFF_LINES) {
       lines.push({
         kind: "meta",
         text: `… ${textLines.length - MAX_DIFF_LINES} more lines`,

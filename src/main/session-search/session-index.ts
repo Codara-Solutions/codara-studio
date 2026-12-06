@@ -74,6 +74,9 @@ const CHUNK_CHARS = 8_000;
 /** A pass commits and pauses after this many transcript bytes or messages. */
 const SLICE_BYTES = 2 * 1024 * 1024;
 const SLICE_MESSAGES = 400;
+const DISCOVER_STAT_CONCURRENCY = 32;
+const PROGRESS_THROTTLE_MS = 100;
+const PROGRESS_THROTTLE_FILES = 50;
 const RUN_JSON_MAX_BYTES = 16 * 1024 * 1024;
 const SUMMARY_MAX_BYTES = 512 * 1024;
 const CODEX_INDEX_MAX_BYTES = 8 * 1024 * 1024;
@@ -259,6 +262,23 @@ export function parseSessionKey(key: string): { agent: SessionSearchAgent; sessi
   const sessionId = key.slice(colon + 1);
   if (!isSessionSearchAgent(agent) || !sessionId) return null;
   return { agent, sessionId };
+}
+
+interface SessionMessageDelta {
+  count: number;
+  minTs: number | null;
+  maxTs: number | null;
+}
+
+function summarizeMessageDelta(messages: readonly IndexedMessage[]): SessionMessageDelta {
+  let minTs: number | null = null;
+  let maxTs: number | null = null;
+  for (const message of messages) {
+    if (message.at === null) continue;
+    if (minTs === null || message.at < minTs) minTs = message.at;
+    if (maxTs === null || message.at > maxTs) maxTs = message.at;
+  }
+  return { count: messages.length, minTs, maxTs };
 }
 
 /** What a summary row says, so a changed title or preview reads the row again. */
@@ -575,21 +595,41 @@ export class SessionIndex {
     pacer: IndexPacer,
     out: DiscoveredFile[],
   ): Promise<void> {
+    let checkpointBucket = Math.floor(out.length / 200);
+    const pendingStat: Array<{ path: string; sessionId: string }> = [];
+    const flushStatBatch = async (): Promise<void> => {
+      if (pendingStat.length === 0) return;
+      const batch = pendingStat.splice(0, pendingStat.length);
+      const stats = await Promise.all(
+        batch.map((item) => fs.lstat(item.path).catch(() => null)),
+      );
+      for (let i = 0; i < batch.length; i += 1) {
+        const stat = stats[i];
+        // Never follow a link: Codara's own account homes link back into the
+        // personal folders, which are walked as roots of their own.
+        if (!stat?.isFile()) continue;
+        const item = batch[i];
+        out.push({
+          agent: root.agent,
+          path: item.path,
+          sessionId: item.sessionId,
+          size: stat.size,
+          mtimeMs: Math.floor(stat.mtimeMs),
+          ino: `${stat.dev}:${stat.ino}`,
+          root: root.dir,
+        });
+      }
+      const nextBucket = Math.floor(out.length / 200);
+      if (nextBucket > checkpointBucket) {
+        checkpointBucket = nextBucket;
+        await pacer.checkpoint();
+      }
+    };
     const add = async (path: string, sessionId: string): Promise<void> => {
-      const stat = await fs.lstat(path).catch(() => null);
-      // Never follow a link: Codara's own account homes link back into the
-      // personal folders, which are walked as roots of their own.
-      if (!stat?.isFile()) return;
-      out.push({
-        agent: root.agent,
-        path,
-        sessionId,
-        size: stat.size,
-        mtimeMs: Math.floor(stat.mtimeMs),
-        ino: `${stat.dev}:${stat.ino}`,
-        root: root.dir,
-      });
-      if (out.length % 200 === 0) await pacer.checkpoint();
+      pendingStat.push({ path, sessionId });
+      if (pendingStat.length >= DISCOVER_STAT_CONCURRENCY) {
+        await flushStatBatch();
+      }
     };
     const dirs = async (dir: string) =>
       (await fs.readdir(dir, { withFileTypes: true })).filter((entry) => entry.isDirectory() && !entry.isSymbolicLink());
@@ -607,7 +647,7 @@ export class SessionIndex {
             if (UUID_SESSION_ID.test(sessionId)) await add(join(root.dir, folder.name, entry.name), sessionId);
           }
         }
-        return;
+        break;
       case "codex": {
         // sessions/YYYY/MM/DD/rollout-*.jsonl, or the flat archived_sessions.
         const pending = [root.dir];
@@ -625,7 +665,7 @@ export class SessionIndex {
             }
           }
         }
-        return;
+        break;
       }
       case "grok":
         // sessions/<encoded folder>/<session>/chat_history.jsonl
@@ -636,7 +676,7 @@ export class SessionIndex {
             await add(join(groupDir, session.name, "chat_history.jsonl"), session.name);
           }
         }
-        return;
+        break;
       case "pi":
         // sessions/--<folder>--/<created>_<session>.jsonl
         for (const bucket of await dirs(root.dir)) {
@@ -645,14 +685,14 @@ export class SessionIndex {
             if (match) await add(join(root.dir, bucket.name, entry.name), match[1]);
           }
         }
-        return;
+        break;
       case "cora":
         // runs/<run id>/run.json
         for (const run of await dirs(root.dir)) {
           if (!CORA_RUN_ID.test(run.name)) continue;
           await add(join(root.dir, run.name, "run.json"), run.name);
         }
-        return;
+        break;
       case "antigravity": {
         // One database, not a folder of transcripts: each conversation is an
         // entry of its own that changes when its summary row does.
@@ -673,6 +713,7 @@ export class SessionIndex {
         return;
       }
     }
+    await flushStatBatch();
   }
 
   // ── A pass ──────────────────────────────────────────────────────────────
@@ -725,6 +766,8 @@ export class SessionIndex {
       removedFiles: 0,
     };
     onProgress({ filesTotal: found.length, filesDone: 0 });
+    let lastProgressAt = Date.now();
+    let lastProgressDone = 0;
     const codexTitles = await this.codexThreadTitles(roots, agents);
 
     try {
@@ -735,7 +778,16 @@ export class SessionIndex {
         summary.bytesRead += read.bytes;
         summary.skippedLines += read.skippedLines;
         done += 1;
-        onProgress({ filesTotal: found.length, filesDone: done });
+        const now = Date.now();
+        if (
+          done === found.length ||
+          done - lastProgressDone >= PROGRESS_THROTTLE_FILES ||
+          now - lastProgressAt >= PROGRESS_THROTTLE_MS
+        ) {
+          lastProgressAt = now;
+          lastProgressDone = done;
+          onProgress({ filesTotal: found.length, filesDone: done });
+        }
       }
       summary.removedFiles = await this.removeVanished(found, readRoots, agents, pacer, options.keepRemoved === true);
       this.setMeta("lastSyncAt", String(Date.now()));
@@ -787,15 +839,27 @@ export class SessionIndex {
    * Its transcript is back: once the file has given messages, they replace
    * the kept copy. An empty or unreadable file leaves the copy as it is.
    */
-  private reviveKept(sessionRow: number): void {
+  private reviveKept(sessionRow: number): boolean {
     const revived = this.stmt(`
       SELECT 1 FROM sessions s WHERE s.id = ? AND s.kept_at IS NOT NULL
         AND EXISTS (SELECT 1 FROM messages WHERE session_row = s.id AND file_row != 0 AND part >= 0)
     `).get(sessionRow);
-    if (!revived) return;
+    if (!revived) return false;
     this.stmt("DELETE FROM messages_fts WHERE rowid IN (SELECT id FROM messages WHERE session_row = ? AND file_row = 0 AND part >= 0)").run(sessionRow);
     this.stmt("DELETE FROM messages WHERE session_row = ? AND file_row = 0 AND part >= 0").run(sessionRow);
     this.stmt("UPDATE sessions SET kept_at = NULL, kept_bytes = NULL WHERE id = ?").run(sessionRow);
+    return true;
+  }
+
+  /** Recompute message aggregates once after deleting messages (reset or revive). */
+  private recountSessionMessages(sessionRow: number): void {
+    this.stmt(`
+      UPDATE sessions SET
+        message_count = (SELECT COUNT(*) FROM messages WHERE session_row = ? AND part = 0),
+        started_at = (SELECT MIN(ts) FROM messages WHERE session_row = ? AND part = 0),
+        last_at = (SELECT MAX(ts) FROM messages WHERE session_row = ? AND part = 0)
+      WHERE id = ?
+    `).run(sessionRow, sessionRow, sessionRow, sessionRow);
   }
 
   private deleteFileMessages(fileRow: number): void {
@@ -819,11 +883,20 @@ export class SessionIndex {
     file: DiscoveredFile,
     fallbackTitle: string | null,
     workspaceId: string | null = null,
+    delta?: SessionMessageDelta,
   ): void {
-    this.reviveKept(sessionRow);
+    const revived = this.reviveKept(sessionRow);
+    if (revived) this.recountSessionMessages(sessionRow);
     const cwdKey = state.cwd ? sessionCwdKey(state.cwd, this.platform) : null;
     const title = state.customTitle ?? fallbackTitle ?? sessionTitle(state);
     const previous = this.stmt("SELECT title FROM sessions WHERE id = ?").get(sessionRow);
+    const countDelta = revived ? 0 : (delta?.count ?? 0);
+    const batchMinTs = revived ? null : (delta?.minTs ?? null);
+    const batchMaxTs = revived ? null : (delta?.maxTs ?? null);
+    const minTs =
+      state.startedAt !== null && batchMinTs !== null
+        ? Math.min(state.startedAt, batchMinTs)
+        : (state.startedAt ?? batchMinTs);
     this.stmt(`
       UPDATE sessions SET
         cwd = COALESCE(cwd, ?),
@@ -837,12 +910,19 @@ export class SessionIndex {
             OR ? >= COALESCE((SELECT mtime FROM files WHERE path = transcript), 0)
           THEN ? ELSE transcript END,
         workspace_id = COALESCE(?, workspace_id),
-        message_count = (SELECT COUNT(*) FROM messages WHERE session_row = ? AND part = 0),
-        started_at = MIN(
-          COALESCE(?, 9e15),
-          COALESCE((SELECT MIN(ts) FROM messages WHERE session_row = ? AND part = 0), 9e15)
-        ),
-        last_at = (SELECT MAX(ts) FROM messages WHERE session_row = ? AND part = 0)
+        message_count = message_count + ?,
+        started_at = CASE
+          WHEN started_at IS NULL THEN ?
+          WHEN ? IS NULL THEN started_at
+          WHEN ? < started_at THEN ?
+          ELSE started_at
+        END,
+        last_at = CASE
+          WHEN last_at IS NULL THEN ?
+          WHEN ? IS NULL THEN last_at
+          WHEN ? > last_at THEN ?
+          ELSE last_at
+        END
       WHERE id = ?
     `).run(
       state.cwd,
@@ -854,13 +934,17 @@ export class SessionIndex {
       file.mtimeMs,
       file.path,
       workspaceId,
-      sessionRow,
-      state.startedAt,
-      sessionRow,
-      sessionRow,
+      countDelta,
+      minTs,
+      minTs,
+      minTs,
+      minTs,
+      batchMaxTs,
+      batchMaxTs,
+      batchMaxTs,
+      batchMaxTs,
       sessionRow,
     );
-    this.stmt("UPDATE sessions SET started_at = NULL WHERE id = ? AND started_at >= 9e15").run(sessionRow);
     if (title && title !== previous?.title) {
       this.stmt("UPDATE sessions SET title = ? WHERE id = ?").run(title, sessionRow);
       // The title is searchable too, as its own row (part -1, no file).
@@ -951,6 +1035,7 @@ export class SessionIndex {
         this.stmt("UPDATE files SET session_row = ? WHERE id = ?").run(sessionRow, fileRow);
         this.dropSessionIfEmpty(previousSession);
       }
+      this.recountSessionMessages(sessionRow);
     }
     // Until the read completes, the stored size is how far it got, so a pass
     // cut short never leaves the file looking unchanged.
@@ -967,11 +1052,12 @@ export class SessionIndex {
     // Each slice commits its messages together with the offset just past
     // the last line they came from, so a pass cut short resumes exactly there.
     const flush = async (endOffset: number, done: boolean) => {
+      const delta = summarizeMessageDelta(pending);
       this.begin();
       for (const message of pending) this.insertMessage(sessionRow, fileRow as number, message);
       pending.length = 0;
       this.saveFile(fileRow, file, sessionRow, endOffset, done ? file.size : endOffset, state, false);
-      this.updateSession(sessionRow, state, file, titleFor());
+      this.updateSession(sessionRow, state, file, titleFor(), null, delta);
       this.commit();
       await pacer.checkpoint();
     };
@@ -1038,7 +1124,10 @@ export class SessionIndex {
     this.begin();
     const sessionRow = this.sessionRow("cora", file.sessionId);
     let fileRow: number | null = row ? num(row.id) : null;
-    if (fileRow !== null) this.deleteFileMessages(fileRow);
+    if (fileRow !== null) {
+      this.deleteFileMessages(fileRow);
+      this.recountSessionMessages(sessionRow);
+    }
     if (!run) {
       fileRow = this.saveFile(fileRow, file, sessionRow, file.size, file.size, state, true);
       this.dropSessionIfEmpty(sessionRow);
@@ -1053,7 +1142,7 @@ export class SessionIndex {
     }
     fileRow = this.saveFile(fileRow, file, sessionRow, file.size, file.size, state, false);
     for (const message of run.messages) this.insertMessage(sessionRow, fileRow, message);
-    this.updateSession(sessionRow, state, file, null, run.workspaceId);
+    this.updateSession(sessionRow, state, file, null, run.workspaceId, summarizeMessageDelta(run.messages));
     this.commit();
     return { bytes: file.size, reset: true, skippedLines: 0 };
   }
@@ -1069,10 +1158,16 @@ export class SessionIndex {
     this.begin();
     const sessionRow = this.sessionRow("antigravity", file.sessionId);
     let fileRow: number | null = row ? num(row.id) : null;
-    if (fileRow !== null) this.deleteFileMessages(fileRow);
+    if (fileRow !== null) {
+      this.deleteFileMessages(fileRow);
+      this.recountSessionMessages(sessionRow);
+    }
     fileRow = this.saveFile(fileRow, file, sessionRow, file.size, file.size, state, false);
-    if (summary.preview) this.insertMessage(sessionRow, fileRow, { role: "assistant", text: summary.preview, at: summary.lastAt });
-    this.updateSession(sessionRow, state, file, summary.title || null);
+    const previewMessages: IndexedMessage[] = summary.preview
+      ? [{ role: "assistant", text: summary.preview, at: summary.lastAt }]
+      : [];
+    for (const message of previewMessages) this.insertMessage(sessionRow, fileRow, message);
+    this.updateSession(sessionRow, state, file, summary.title || null, null, summarizeMessageDelta(previewMessages));
     // A conversation with a title and no preview has no message, and still lists.
     if (summary.title) {
       this.stmt(

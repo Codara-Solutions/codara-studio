@@ -10,6 +10,7 @@
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { getNativeAccel } from "../native-accel";
 import { isCodaraManagedCliPath } from "./codara-managed-cli-roots";
 
 /**
@@ -498,6 +499,7 @@ export async function inspectClaudeTranscriptTail(
 // self-heals as it does for any transcript it cannot repair).
 const REPAIR_FIRST_WINDOW_BYTES = 1024 * 1024;
 export const REPAIR_SCAN_MAX_BYTES = 32 * 1024 * 1024;
+const REPAIR_FULL_BACKUP_MAX_BYTES = 16 * 1024 * 1024;
 
 /**
  * Where a transcript's torn tail starts: the offset just past the newline
@@ -507,6 +509,15 @@ export const REPAIR_SCAN_MAX_BYTES = 32 * 1024 * 1024;
  * line it would have to judge.
  */
 export function transcriptRepairCut(window: Buffer, size: number): number | "keep" | "more" {
+  const accel = getNativeAccel();
+  if (accel?.transcriptRepairCutFast) {
+    try {
+      const nativeCut = accel.transcriptRepairCutFast(window, size);
+      if (nativeCut !== null) return nativeCut;
+    } catch {
+      // Fall back to JS cut scan below.
+    }
+  }
   const base = size - window.length;
   // A final newline ends the last line; it does not start an empty one.
   let lineEnd = window.length > 0 && window[window.length - 1] === 0x0a ? window.length - 1 : window.length;
@@ -531,10 +542,11 @@ export function transcriptRepairCut(window: Buffer, size: number): number | "kee
 
 /**
  * Truncate a transcript's trailing partial JSON line so `claude --resume`
- * accepts it. Keeps a `<path>.bak` copy first (best-effort), then cuts the
- * file just past the newline that ends the last fully-parseable record. A
- * no-op when the tail already parses. Claude only — Codex rollout formats are
- * not safely truncatable this way.
+ * accepts it. Keeps a `<path>.bak` backup first (full copy up to 16 MB, or the
+ * trimmed tail for huge transcripts so gigabyte files never pay a full copy),
+ * then cuts the file just past the newline that ends the last fully-parseable
+ * record. A no-op when the tail already parses. Claude only: Codex rollout
+ * formats are not safely truncatable this way.
  *
  * Returns true when a repair was written.
  */
@@ -560,7 +572,12 @@ export async function repairClaudeTranscriptTail(
         want = Math.min(size, maxScan, want * 2);
         continue;
       }
-      await fs.copyFile(path, `${path}.bak`).catch(() => undefined);
+      if (size <= REPAIR_FULL_BACKUP_MAX_BYTES) {
+        await fs.copyFile(path, `${path}.bak`).catch(() => undefined);
+      } else {
+        const tailOffset = Math.max(0, cut - (size - want));
+        await fs.writeFile(`${path}.bak`, window.subarray(tailOffset)).catch(() => undefined);
+      }
       await handle.truncate(cut);
       return true;
     }

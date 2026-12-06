@@ -1,4 +1,6 @@
 import { app, BrowserWindow, powerMonitor, powerSaveBlocker } from "electron";
+import { promises as fs } from "node:fs";
+import { delimiter, join } from "node:path";
 import {
   NO_KEEP_AWAKE_ACTIVITY,
   normalizeKeepAwakeMode,
@@ -15,9 +17,9 @@ import { subscribeAgentBoardChanged } from "../agent-board-signal";
 import { terminalAgentStateSnapshot } from "../terminal-agent-notify";
 import { runtimeStateIsBusy } from "@shared/types";
 import { combineKeepAwakeActivity, countWorkingTerminalAgents } from "./activity";
-import { batteryFrom, readLinuxPower, systemPowerSupplyProbe } from "./battery";
+import { POWER_SUPPLY_DIR, batteryFrom, readLinuxPower, type LinuxPowerReading } from "./battery";
 import { KeepAwakeController, type LidHold, type SleepBlocker } from "./controller";
-import { detectLidSupport, systemLidSupportProbe } from "./lid-support";
+import { detectLidSupport, type LidSupport } from "./lid-support";
 import { LinuxLidInhibitor } from "./linux-lid-inhibitor";
 
 // Keep the computer awake while agents work: the Electron side. The decision
@@ -37,13 +39,33 @@ import { LinuxLidInhibitor } from "./linux-lid-inhibitor";
 const STATUS_CHANNEL = "keepAwake:changed";
 const RUN_STORE_DELAY_MS = 2_000;
 const EVENT_REFRESH_MS = 500;
+const BATTERY_PROBE_MIN_INTERVAL_MS = 2_000;
+const SYSTEM_BIN_DIRS = ["/usr/bin", "/bin", "/usr/local/bin"] as const;
+const POWER_SUPPLY_FIELDS = [
+  "type",
+  "online",
+  "scope",
+  "present",
+  "status",
+  "capacity",
+  "energy_now",
+  "charge_now",
+  "energy_full",
+  "charge_full",
+] as const;
 
 let controller: KeepAwakeController | null = null;
+let starting = false;
+let stopped = false;
+let initPromise: Promise<void> | null = null;
 const teardown: Array<() => void> = [];
 let runStore: typeof import("../orchestration/run-store") | null = null;
 let workflowDriver: typeof import("../orchestration/workflow-driver") | null = null;
 let simulated: KeepAwakeActivity = { ...NO_KEEP_AWAKE_ACTIVITY };
 let simulatedBattery: KeepAwakeBattery | null = null;
+let cachedLinuxPower: LinuxPowerReading | null = null;
+let batteryProbeInFlight: Promise<void> | null = null;
+let lastBatteryProbeAt = 0;
 
 function log(message: string): void {
   logMain("keep-awake", message);
@@ -81,12 +103,122 @@ function readActivity(): KeepAwakeActivity {
   };
 }
 
+function sameLinuxPower(a: LinuxPowerReading | null, b: LinuxPowerReading): boolean {
+  return (
+    a !== null &&
+    a.hasBattery === b.hasBattery &&
+    a.level === b.level &&
+    a.charging === b.charging &&
+    a.discharging === b.discharging &&
+    a.mainsOnline === b.mainsOnline
+  );
+}
+
+async function readLinuxPowerAsync(dir = POWER_SUPPLY_DIR): Promise<LinuxPowerReading> {
+  const names = await fs.readdir(dir).catch(() => [] as string[]);
+  const files = new Map<string, string>();
+  await Promise.all(
+    names.map(async (name) => {
+      const supplyDir = join(dir, name);
+      const typePath = join(supplyDir, "type");
+      const type = await fs.readFile(typePath, "utf8").catch(() => "");
+      files.set(typePath, type);
+      const trimmedType = type.trim();
+      if (trimmedType !== "Mains" && trimmedType !== "Battery") return;
+      await Promise.all(
+        POWER_SUPPLY_FIELDS.slice(1).map(async (field) => {
+          const full = join(supplyDir, field);
+          const text = await fs.readFile(full, "utf8").catch(() => "");
+          if (text) files.set(full, text);
+        }),
+      );
+    }),
+  );
+  return readLinuxPower(
+    {
+      readDir: (target) => (target === dir ? names : []),
+      readFile: (target) => files.get(target) ?? "",
+    },
+    dir,
+  );
+}
+
+function scheduleBatteryProbe(force = false): void {
+  if (E2E_BACKGROUND || stopped || batteryProbeInFlight) return;
+  const now = Date.now();
+  if (!force && cachedLinuxPower !== null && now - lastBatteryProbeAt < BATTERY_PROBE_MIN_INTERVAL_MS) return;
+  lastBatteryProbeAt = now;
+  const probe = readLinuxPowerAsync()
+    .then((reading) => {
+      if (stopped) return;
+      const changed = !sameLinuxPower(cachedLinuxPower, reading);
+      cachedLinuxPower = reading;
+      if (changed) controller?.refresh("battery");
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (batteryProbeInFlight === probe) batteryProbeInFlight = null;
+    });
+  batteryProbeInFlight = probe;
+}
+
 // Only read while the user wants the lid held (controller.ts), and only on
 // Linux, the one platform with a lid hold. Under the e2e suite the battery
 // is whatever the spec simulates: the runner's own battery must not decide.
 function readBattery(): KeepAwakeBattery | null {
   if (E2E_BACKGROUND) return simulatedBattery ? { ...simulatedBattery } : null;
-  return batteryFrom(readLinuxPower(systemPowerSupplyProbe()), powerMonitor.isOnBatteryPower());
+  scheduleBatteryProbe();
+  if (cachedLinuxPower === null) return null;
+  return batteryFrom(cachedLinuxPower, powerMonitor.isOnBatteryPower());
+}
+
+async function probeLidSupportAsync(): Promise<LidSupport> {
+  const pathDirs = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
+  if (process.platform !== "linux") {
+    return detectLidSupport({
+      platform: process.platform,
+      exists: () => false,
+      readDir: () => [],
+      readFile: () => "",
+      pathDirs,
+    });
+  }
+  const existing = new Set<string>();
+  const checkExists = async (target: string): Promise<boolean> => {
+    try {
+      await fs.access(target);
+      existing.add(target);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  let hasCommand = false;
+  if (await checkExists("/run/systemd/system")) {
+    const candidates = [...SYSTEM_BIN_DIRS, ...pathDirs]
+      .filter((dir) => dir.startsWith("/"))
+      .map((dir) => join(dir, "systemd-inhibit"));
+    for (const candidate of candidates) {
+      if (await checkExists(candidate)) {
+        hasCommand = true;
+        break;
+      }
+    }
+  }
+  const acpiEntries = hasCommand
+    ? await fs.readdir("/proc/acpi/button/lid").catch(() => [] as string[])
+    : [];
+  const inputDevices =
+    hasCommand && acpiEntries.length === 0
+      ? await fs.readFile("/proc/bus/input/devices", "utf8").catch(() => "")
+      : "";
+  return detectLidSupport({
+    platform: process.platform,
+    exists: (target) => existing.has(target),
+    readDir: (target) => (target === "/proc/acpi/button/lid" ? acpiEntries : []),
+    readFile: (target) => (target === "/proc/bus/input/devices" ? inputDevices : ""),
+    pathDirs,
+  });
 }
 
 interface E2eHoldRecord {
@@ -203,13 +335,8 @@ function attachOrchestration(): void {
   teardown.push(() => clearTimeout(timer));
 }
 
-/** After the window exists and preferences are loaded. */
-export function startKeepAwake(): void {
-  if (controller) return;
-  const e2eLidForced = E2E_BACKGROUND && process.env.CODARA_E2E_KEEP_AWAKE_LID === "1";
-  const support = E2E_BACKGROUND
-    ? { supported: e2eLidForced, command: null, reason: "e2e" }
-    : detectLidSupport(systemLidSupportProbe());
+function wireKeepAwakeController(support: LidSupport): void {
+  if (controller || stopped) return;
   log(`lid hold ${support.supported ? "available" : `unavailable: ${support.reason}`}`);
 
   let blocker: SleepBlocker = electronBlocker;
@@ -252,8 +379,14 @@ export function startKeepAwake(): void {
   teardown.push(() => powerMonitor.off("resume", onResume));
   // Unplugging can find the battery already low, and plugging in brings the
   // lid hold back at once; the poll covers the charge draining in between.
-  const onBattery = () => controller?.refresh("on battery");
-  const onAc = () => controller?.refresh("on mains");
+  const onBattery = () => {
+    scheduleBatteryProbe(true);
+    controller?.refresh("on battery");
+  };
+  const onAc = () => {
+    scheduleBatteryProbe(true);
+    controller?.refresh("on mains");
+  };
   powerMonitor.on("on-battery", onBattery);
   powerMonitor.on("on-ac", onAc);
   teardown.push(() => {
@@ -261,16 +394,45 @@ export function startKeepAwake(): void {
     powerMonitor.off("on-ac", onAc);
   });
   attachOrchestration();
+}
 
-  // The preferences cache is warm by now; load() is a no-op then and covers
-  // the case where it was not.
-  void loadPreferences()
-    .then(() => controller?.start())
-    .catch(() => controller?.start());
+/** After the window exists and preferences are loaded. */
+export function startKeepAwake(): void {
+  if (controller || starting) return;
+  starting = true;
+  stopped = false;
+  const e2eLidForced = E2E_BACKGROUND && process.env.CODARA_E2E_KEEP_AWAKE_LID === "1";
+  if (E2E_BACKGROUND) {
+    wireKeepAwakeController({ supported: e2eLidForced, command: null, reason: "e2e" });
+    initPromise = loadPreferences()
+      .then(() => {
+        if (!stopped) controller?.start();
+      })
+      .catch(() => {
+        if (!stopped) controller?.start();
+      });
+    return;
+  }
+
+  // Probe /proc/bus/input/devices, /proc/acpi/button/lid, and systemd-inhibit
+  // asynchronously so startup never blocks the main thread on /proc or sysfs.
+  initPromise = Promise.all([probeLidSupportAsync(), loadPreferences().catch(() => undefined)])
+    .then(([support]) => {
+      if (stopped) return;
+      wireKeepAwakeController(support);
+      controller?.start();
+    })
+    .catch((err) => {
+      log(`lid probe failed: ${String(err)}`);
+      if (stopped) return;
+      wireKeepAwakeController({ supported: false, command: null, reason: "probe failed" });
+      controller?.start();
+    });
 }
 
 /** Release every hold for good. Runs on quit and on process exit. */
 export function stopKeepAwake(): void {
+  stopped = true;
   for (const dispose of teardown.splice(0)) {
     try {
       dispose();
@@ -286,7 +448,10 @@ export function keepAwakeStatus(): KeepAwakeStatus | null {
 }
 
 export function registerKeepAwakeIpc(handle: IpcHandle): void {
-  handle("keepAwake:status", async (): Promise<KeepAwakeStatus | null> => keepAwakeStatus());
+  handle("keepAwake:status", async (): Promise<KeepAwakeStatus | null> => {
+    if (initPromise) await initPromise;
+    return keepAwakeStatus();
+  });
 }
 
 // will-quit fires once every window closed and no handler cancelled the

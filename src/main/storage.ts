@@ -91,6 +91,9 @@ let settingsWriting: Promise<void> = Promise.resolve();
 // was replaced). It is written back unchanged until the user enters another
 // key, so a save made meanwhile never drops it.
 let undecryptableOpenRouterKey: string | null = null;
+// Cached ciphertext for the last decrypted or encrypted OpenRouter key so
+// saving unrelated settings skips a redundant safeStorage round-trip.
+let cachedEncryptedOpenRouterKey: { plain: string; encrypted: string } | null = null;
 // Whether the settings file holds a scrollback line limit. Once it does, the
 // number is someone's choice and is always written back.
 let terminalScrollbackLineLimitStored = false;
@@ -176,6 +179,7 @@ async function readSettingsFromDisk(): Promise<{
     );
     return { settings, plaintextKey: false };
   }
+  cachedEncryptedOpenRouterKey = { plain: key, encrypted };
   return { settings: { ...settings, openRouterApiKey: key }, plaintextKey: false };
 }
 
@@ -247,15 +251,24 @@ function settingsForDisk(settings: AppSettings): SettingsOnDisk {
       : settings;
   const { openRouterApiKey, ...rest } = chosen;
   if (!openRouterApiKey) {
+    cachedEncryptedOpenRouterKey = null;
     return undecryptableOpenRouterKey
       ? { ...rest, [ENCRYPTED_OPENROUTER_KEY]: undecryptableOpenRouterKey }
       : chosen;
   }
+  if (
+    process.env.CODARA_DISABLE_KEYCHAIN !== "1" &&
+    cachedEncryptedOpenRouterKey?.plain === openRouterApiKey
+  ) {
+    return { ...rest, [ENCRYPTED_OPENROUTER_KEY]: cachedEncryptedOpenRouterKey.encrypted };
+  }
   const encrypted = encryptOpenRouterKey(openRouterApiKey);
   if (encrypted === null) {
+    cachedEncryptedOpenRouterKey = null;
     notePlaintextKey();
     return chosen;
   }
+  cachedEncryptedOpenRouterKey = { plain: openRouterApiKey, encrypted };
   return { ...rest, [ENCRYPTED_OPENROUTER_KEY]: encrypted };
 }
 
@@ -430,7 +443,10 @@ function normalizeStringArray(value: unknown): string[] {
   return [...new Set(value.filter((item): item is string => typeof item === "string" && item.trim().length > 0))];
 }
 
-async function writeToDisk(state: AppState): Promise<void> {
+async function writeToDisk(
+  state: AppState,
+  options?: { syncDir?: boolean },
+): Promise<void> {
   const persisted: AppState = {
     activeWorkspaceId: state.activeWorkspaceId,
     workspaceGroups: normalizeWorkspaceGroups(state.workspaceGroups),
@@ -448,7 +464,7 @@ async function writeToDisk(state: AppState): Promise<void> {
     }),
   };
   const json = JSON.stringify(persisted, null, 2);
-  await writeFileAtomic(statePath(), json);
+  await writeFileAtomic(statePath(), json, options);
 }
 
 /** Resolves true when the written file holds the key encrypted. */
@@ -623,23 +639,38 @@ export function onStateSaved(listener: (state: AppState) => void): () => void {
   return () => stateSavedListeners.delete(listener);
 }
 
+function isOnlyActiveWorkspaceChange(previous: AppState | null, next: AppState): boolean {
+  if (!previous || previous.activeWorkspaceId === next.activeWorkspaceId) return false;
+  return (
+    JSON.stringify(previous.workspaces) === JSON.stringify(next.workspaces) &&
+    JSON.stringify(previous.workspaceGroups) === JSON.stringify(next.workspaceGroups) &&
+    JSON.stringify(previous.workspaceRailOrder) === JSON.stringify(next.workspaceRailOrder)
+  );
+}
+
 async function enqueueStateWrite(
   produce: () => Promise<AppState>,
   // Runs once the write is durable, before the next queued write starts.
   durable?: (next: AppState) => void,
 ): Promise<AppState> {
   const operation = writing.then(async () => {
+    const previous = cache;
     const next = await produce();
-    await writeToDisk(next);
+    const activeOnly = isOnlyActiveWorkspaceChange(previous, next);
+    await writeToDisk(next, activeOnly ? { syncDir: false } : undefined);
     // What was just written is known; an unreadable mark never outlives it.
     delete (next as unknown as Record<symbol, unknown>)[UNREADABLE_STATE];
     cache = next;
     durable?.(next);
-    for (const listener of stateSavedListeners) {
-      try {
-        listener(next);
-      } catch (err) {
-        console.error("[storage] state-saved listener failed:", err);
+    // None of the state-saved subscribers track activeWorkspaceId; skipping
+    // the fan-out on pure workspace switches avoids redundant repo/queue work.
+    if (!activeOnly) {
+      for (const listener of stateSavedListeners) {
+        try {
+          listener(next);
+        } catch (err) {
+          console.error("[storage] state-saved listener failed:", err);
+        }
       }
     }
     return next;

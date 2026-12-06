@@ -6,6 +6,43 @@ import type { UsageForecastReport } from "@shared/usage-forecast";
 
 const FRESH_MS = 60_000;
 const POLL_MS = 5 * 60_000;
+/** Delay before the title bar kicks off its first background forecast scan on
+ * boot so startup does not spawn the usage-scan worker while panes restore. */
+export const BOOT_FORECAST_DEFER_MS = 15_000;
+const PERSISTED_FORECAST_KEY = "codara:usageForecast:lastReport";
+const PERSISTED_FORECAST_MAX_AGE_MS = 6 * 60 * 60_000;
+
+function readPersistedForecast(): UsageForecastReport | null {
+  try {
+    const storage = typeof window !== "undefined" ? window.localStorage : undefined;
+    if (!storage) return null;
+    const raw = storage.getItem(PERSISTED_FORECAST_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { at?: unknown; report?: unknown } | null;
+    if (!parsed || typeof parsed.at !== "number" || Date.now() - parsed.at > PERSISTED_FORECAST_MAX_AGE_MS) {
+      return null;
+    }
+    const report = parsed.report as UsageForecastReport | null | undefined;
+    if (!report || typeof report !== "object" || !Array.isArray(report.windows)) return null;
+    return report;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedForecast(report: UsageForecastReport | null): void {
+  try {
+    const storage = typeof window !== "undefined" ? window.localStorage : undefined;
+    if (!storage) return;
+    if (!report) {
+      storage.removeItem(PERSISTED_FORECAST_KEY);
+      return;
+    }
+    storage.setItem(PERSISTED_FORECAST_KEY, JSON.stringify({ at: Date.now(), report }));
+  } catch {
+    // Storage quota or unavailable storage: keep in-memory cache only.
+  }
+}
 
 let cached: { at: number; report: UsageForecastReport | null } | null = null;
 let inflight: Promise<UsageForecastReport | null> | null = null;
@@ -49,6 +86,7 @@ export function loadUsageForecast(force = false): Promise<UsageForecastReport | 
       (report) => {
         if (started !== generation) return null;
         cached = { at: Date.now(), report };
+        writePersistedForecast(report);
         for (const listener of listeners) listener({ report });
         return report;
       },
@@ -92,6 +130,7 @@ export function forgetUsageForecast(): void {
   cached = null;
   inflight = null;
   forcedAfter = null;
+  writePersistedForecast(null);
 }
 
 export interface UsageForecastState {
@@ -100,15 +139,27 @@ export interface UsageForecastState {
   error: string | null;
 }
 
-export function useUsageForecast(enabled: boolean): UsageForecastState {
-  const [report, setReport] = useState<UsageForecastReport | null>(enabled ? (cached?.report ?? null) : null);
-  const [loading, setLoading] = useState(enabled && cached === null);
+export interface UseUsageForecastOptions {
+  /** Delay the initial IPC refresh when no in-memory report is cached yet. */
+  deferMs?: number;
+}
+
+export function useUsageForecast(
+  enabled: boolean,
+  options?: UseUsageForecastOptions,
+): UsageForecastState {
+  const deferMs = options?.deferMs ?? 0;
+  const [report, setReport] = useState<UsageForecastReport | null>(() =>
+    enabled ? (cached?.report ?? readPersistedForecast()) : null,
+  );
+  const [loading, setLoading] = useState(enabled && cached === null && deferMs <= 0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!enabled) {
       forgetUsageForecast();
       setReport(null);
+      setLoading(false);
       return;
     }
     let alive = true;
@@ -120,25 +171,42 @@ export function useUsageForecast(enabled: boolean): UsageForecastState {
       }
       setReport(update.report);
       setError(null);
+      setLoading(false);
     });
-    setLoading(true);
-    loadUsageForecast()
-      .then((next) => {
-        if (!alive) return;
-        setReport(next);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (alive) setError(messageOf(err));
-      })
-      .finally(() => {
-        if (alive) setLoading(false);
-      });
+
+    const runFetch = () => {
+      if (!alive) return;
+      if (!cached || Date.now() - cached.at >= FRESH_MS) setLoading(true);
+      loadUsageForecast()
+        .then((next) => {
+          if (!alive) return;
+          setReport(next);
+          setError(null);
+        })
+        .catch((err: unknown) => {
+          if (alive) setError(messageOf(err));
+        })
+        .finally(() => {
+          if (alive) setLoading(false);
+        });
+    };
+
+    let deferTimer: number | null = null;
+    if (cached !== null || deferMs <= 0) {
+      runFetch();
+    } else {
+      deferTimer = window.setTimeout(() => {
+        deferTimer = null;
+        runFetch();
+      }, deferMs);
+    }
+
     return () => {
       alive = false;
+      if (deferTimer !== null) window.clearTimeout(deferTimer);
       unwatch();
     };
-  }, [enabled]);
+  }, [enabled, deferMs]);
 
   return { report, loading, error };
 }

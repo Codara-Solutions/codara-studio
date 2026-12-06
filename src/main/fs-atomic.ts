@@ -23,7 +23,7 @@ export async function syncDirectory(path: string): Promise<void> {
 export async function writeFileAtomic(
   path: string,
   content: string,
-  options?: { mode?: number; outsideWrite?: OutsideWriteCapability },
+  options?: { mode?: number; outsideWrite?: OutsideWriteCapability; syncDir?: boolean },
 ): Promise<void> {
   assertCodaraOwnedWrite(path, options?.outsideWrite);
   const dir = dirname(path);
@@ -50,10 +50,11 @@ export async function writeFileAtomic(
     await fs.rename(tmp, path);
     // Persist the directory entry as well as the file contents. Without this,
     // a power loss after rename can resurrect the previous name/content even
-    // though the file handle itself was fsynced. Some Windows filesystems do
-    // not permit opening a directory handle; that platform keeps rename's
-    // best-effort semantics.
-    await syncDirectory(dir);
+    // though the file handle itself was fsynced. High-frequency UI state saves
+    // can opt out via syncDir: false to avoid double-fsync stalls.
+    if (options?.syncDir !== false) {
+      await syncDirectory(dir);
+    }
   } catch (err) {
     if (handle) {
       try {

@@ -51,6 +51,9 @@ let store: ChromeLinkStore | null = null;
 let backend: ChromeTargetBackend | null = null;
 let unregisterBackend: (() => void) | null = null;
 let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
+let starting = false;
+let stopped = false;
+let initPromise: Promise<void> | null = null;
 // The updates the user asked for in this run, by link: the version and when.
 // A reload is sent only from here, never because a browser connected.
 const reloadAsks = new Map<string, ExtensionUpdateAsk>();
@@ -339,83 +342,106 @@ function broadcast(): void {
 
 /** After the agent socket and the window exist. */
 export function startChromeLink(): void {
-  if (server || process.env.CODARA_CHROME_LINK === "0") return;
-  const dir = join(codaraHome(), "chrome-link");
-  store = new ChromeLinkStore(join(dir, "links.json"));
-  setChromeActivityFile(join(dir, "activity.jsonl"));
-  setChromeAgentLabeler(agentLabel);
-  loadPresenceSettings(join(dir, "presence.json"));
-  loadChromeStops(join(dir, "presence-stops.json"), store.list().map((paired) => paired.linkId));
-  setChromeConnectedLinks(() => server?.links().map((link) => link.linkId) ?? []);
-  setChromeStopsListener((linkId) => {
-    const link = server?.links().find((candidate) => candidate.linkId === linkId);
-    if (link) sendStops(link);
-    broadcast();
-  });
-  const linkServer = new ChromeLinkServer({ store, app: { name: "Codara", version: app.getVersion() }, ports: linkPorts() });
-  const chromeBackend = new ChromeTargetBackend(linkServer);
-  server = linkServer;
-  backend = chromeBackend;
-  setChromeLinkRuntime({ server: linkServer, backend: chromeBackend });
-  linkServer.onLinkUp((link) => {
-    link.onTabs(() => {
-      chromeBackend.syncTabs(link);
-      keepChromeStopsFor(link.linkId, link.session, link.tabs.keys());
-    });
-    link.onMessage((message) => onPresenceMessage(link, message));
-    link.send({ type: "presence_settings", ...presenceSettings() });
-    sendStops(link);
-    unregisterBackend ??= registerBrowserBackend(chromeBackend);
-  });
-  linkServer.onLinkDown((link) => {
-    chromeBackend.forgetLink(link);
-    chromeLinkDown(link.linkId, Boolean(store?.list().some((paired) => paired.linkId === link.linkId)));
-    if (linkServer.links().length === 0) {
-      unregisterBackend?.();
-      unregisterBackend = null;
-    }
-  });
-  linkServer.onPairingRequest(() => {
-    // The prompt is in the window; make sure the user notices it.
-    for (const window of BrowserWindow.getAllWindows()) {
-      if (!window.isDestroyed() && !window.isFocused()) window.flashFrame(true);
-    }
-  });
-  linkServer.onChange(broadcast);
-  onChromeActivity(broadcast);
-  setChromeUsageSink((entry, ref, driver) => {
-    const links = linkServer.links();
-    const link = ref.linkId ? linkServer.link(ref.linkId) : links.find((candidate) => candidate.tabs.has(ref.tabId));
-    link?.send({
-      type: "usage",
-      tabId: ref.tabId,
-      agent: entry.agent,
-      tool: entry.tool,
-      at: Date.parse(entry.at),
-      ...(driver ? { key: driver.key, name: driver.name, runtime: driver.runtime } : {}),
-    });
-  });
-  void linkServer.start().then((port) => {
-    if (port === null) console.warn(`[chrome-link] ${linkServer.error}`);
-  });
+  if (server || starting || process.env.CODARA_CHROME_LINK === "0") return;
+  starting = true;
+  stopped = false;
   app.once("will-quit", () => {
-    chromeBackend.dispose();
-    void linkServer.stop();
+    stopped = true;
+    backend?.dispose();
+    if (server) void server.stop();
   });
+  // Yield off the synchronous app.whenReady() tick so loading links.json,
+  // presence.json, and presence-stops.json does not block first window paint.
+  initPromise = new Promise<void>((resolve) => setImmediate(resolve)).then(() => {
+    if (stopped || server) return;
+    const dir = join(codaraHome(), "chrome-link");
+    store = new ChromeLinkStore(join(dir, "links.json"));
+    setChromeActivityFile(join(dir, "activity.jsonl"));
+    setChromeAgentLabeler(agentLabel);
+    loadPresenceSettings(join(dir, "presence.json"));
+    loadChromeStops(join(dir, "presence-stops.json"), store.list().map((paired) => paired.linkId));
+    setChromeConnectedLinks(() => server?.links().map((link) => link.linkId) ?? []);
+    setChromeStopsListener((linkId) => {
+      const link = server?.links().find((candidate) => candidate.linkId === linkId);
+      if (link) sendStops(link);
+      broadcast();
+    });
+    const linkServer = new ChromeLinkServer({ store, app: { name: "Codara", version: app.getVersion() }, ports: linkPorts() });
+    const chromeBackend = new ChromeTargetBackend(linkServer);
+    server = linkServer;
+    backend = chromeBackend;
+    setChromeLinkRuntime({ server: linkServer, backend: chromeBackend });
+    linkServer.onLinkUp((link) => {
+      link.onTabs(() => {
+        chromeBackend.syncTabs(link);
+        keepChromeStopsFor(link.linkId, link.session, link.tabs.keys());
+      });
+      link.onMessage((message) => onPresenceMessage(link, message));
+      link.send({ type: "presence_settings", ...presenceSettings() });
+      sendStops(link);
+      unregisterBackend ??= registerBrowserBackend(chromeBackend);
+    });
+    linkServer.onLinkDown((link) => {
+      chromeBackend.forgetLink(link);
+      chromeLinkDown(link.linkId, Boolean(store?.list().some((paired) => paired.linkId === link.linkId)));
+      if (linkServer.links().length === 0) {
+        unregisterBackend?.();
+        unregisterBackend = null;
+      }
+    });
+    linkServer.onPairingRequest(() => {
+      // The prompt is in the window; make sure the user notices it.
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed() && !window.isFocused()) window.flashFrame(true);
+      }
+    });
+    linkServer.onChange(broadcast);
+    onChromeActivity(broadcast);
+    setChromeUsageSink((entry, ref, driver) => {
+      const links = linkServer.links();
+      const link = ref.linkId ? linkServer.link(ref.linkId) : links.find((candidate) => candidate.tabs.has(ref.tabId));
+      link?.send({
+        type: "usage",
+        tabId: ref.tabId,
+        agent: entry.agent,
+        tool: entry.tool,
+        at: Date.parse(entry.at),
+        ...(driver ? { key: driver.key, name: driver.name, runtime: driver.runtime } : {}),
+      });
+    });
+    void linkServer.start().then((port) => {
+      if (port === null) console.warn(`[chrome-link] ${linkServer.error}`);
+    });
+  });
+}
+
+async function waitForChromeLinkInit(): Promise<void> {
+  if (initPromise) await initPromise;
 }
 
 /** Register this area's channels with the trusted-sender `handle`. */
 export function registerChromeLinkIpc(handle: IpcHandle): void {
-  handle("chromeLink:state", async (): Promise<ChromeLinkState> => chromeLinkState());
-  handle("chromeLink:approve", async (_event, id: unknown): Promise<boolean> => (typeof id === "string" ? server?.approve(id) ?? false : false));
-  handle("chromeLink:deny", async (_event, id: unknown): Promise<boolean> => (typeof id === "string" ? server?.deny(id) ?? false : false));
+  handle("chromeLink:state", async (): Promise<ChromeLinkState> => {
+    await waitForChromeLinkInit();
+    return chromeLinkState();
+  });
+  handle("chromeLink:approve", async (_event, id: unknown): Promise<boolean> => {
+    await waitForChromeLinkInit();
+    return typeof id === "string" ? server?.approve(id) ?? false : false;
+  });
+  handle("chromeLink:deny", async (_event, id: unknown): Promise<boolean> => {
+    await waitForChromeLinkInit();
+    return typeof id === "string" ? server?.deny(id) ?? false : false;
+  });
   handle("chromeLink:disconnect", async (_event, linkId: unknown): Promise<boolean> => {
+    await waitForChromeLinkInit();
     if (typeof linkId !== "string") return false;
     forgetChromeStops(linkId);
     return server?.unpair(linkId) ?? false;
   });
   // Give a tab back to an agent the user stopped there from the page.
   handle("chromeLink:giveBack", async (_event, linkId: unknown, tabId: unknown, key: unknown): Promise<boolean> => {
+    await waitForChromeLinkInit();
     if (typeof linkId !== "string" || typeof tabId !== "number" || typeof key !== "string") return false;
     // The extension's copy follows from the list Codara sends (now, or when it reconnects).
     stopChromeDriver(linkId, tabId, key, false);
@@ -425,6 +451,7 @@ export function registerChromeLinkIpc(handle: IpcHandle): void {
   // is off for the next session once Settings shows it.
   handle("chromeLink:separateBrowserTools", async (): Promise<SeparateBrowserTool[]> => applyKeepAgentsInChrome());
   handle("chromeLink:setPresence", async (_event, patch: unknown): Promise<ChromePresenceSettings> => {
+    await waitForChromeLinkInit();
     const changes = patch && typeof patch === "object" ? (patch as Partial<ChromePresenceSettings>) : {};
     const current = presenceSettings();
     const next = {
@@ -457,6 +484,7 @@ export function registerChromeLinkIpc(handle: IpcHandle): void {
     return folder;
   });
   handle("chromeLink:updateExtension", async (_event, which: unknown): Promise<void> => {
+    await waitForChromeLinkInit();
     if (!which || typeof which !== "object") throw new Error("Which extension to update is missing.");
     updateExtension(which as { linkId?: unknown; extensionId?: unknown });
   });

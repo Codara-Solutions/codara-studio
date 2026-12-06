@@ -126,8 +126,32 @@ function markCacheDirty(): void {
  * Per-entry errors are swallowed: session files rotate and vanish while a walk
  * is in flight, and a partial listing beats failing the page.
  */
+const LIST_STAT_CONCURRENCY = 32;
+
 export async function listTranscriptFiles(root: string, sinceMs: number): Promise<TranscriptFile[]> {
   const found: TranscriptFile[] = [];
+  const pendingPaths: string[] = [];
+
+  const flushBatch = async (): Promise<void> => {
+    if (pendingPaths.length === 0) return;
+    const batch = pendingPaths.splice(0, pendingPaths.length);
+    const results = await Promise.all(
+      batch.map(async (child) => {
+        try {
+          const stats = await fs.stat(child);
+          if (stats.mtimeMs >= sinceMs) {
+            return { path: child, size: stats.size, mtimeMs: stats.mtimeMs };
+          }
+        } catch {
+          // Vanished between readdir and stat.
+        }
+        return null;
+      }),
+    );
+    for (const item of results) {
+      if (item !== null) found.push(item);
+    }
+  };
 
   const walk = async (dir: string): Promise<void> => {
     let entries;
@@ -147,18 +171,15 @@ export async function listTranscriptFiles(root: string, sinceMs: number): Promis
         continue;
       }
       if (!entry.name.endsWith(".jsonl")) continue;
-      try {
-        const stats = await fs.stat(child);
-        if (stats.mtimeMs >= sinceMs) {
-          found.push({ path: child, size: stats.size, mtimeMs: stats.mtimeMs });
-        }
-      } catch {
-        // Vanished between readdir and stat.
+      pendingPaths.push(child);
+      if (pendingPaths.length >= LIST_STAT_CONCURRENCY) {
+        await flushBatch();
       }
     }
   };
 
   await walk(root);
+  await flushBatch();
   return found;
 }
 

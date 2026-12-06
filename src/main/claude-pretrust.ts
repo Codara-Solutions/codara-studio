@@ -172,6 +172,78 @@ export async function claudeTrustKeyForCwd(
 
 export type ClaudeTrustWrite = "added" | "present" | "no-config" | "no-record";
 
+interface PretrustCacheEntry {
+  mtimeMs: number;
+  size: number;
+  ino: number;
+  trusted: true;
+}
+
+const MAX_PRETRUST_CACHE_ENTRIES = 2048;
+// Keyed by `${configFile}\0${projectKey}`. Invalidated automatically when the
+// config file's mtime, size, or inode changes so restored panes skip redundant
+// lock acquisitions and full JSON parses of `.claude.json` at startup.
+const pretrustCache = new Map<string, PretrustCacheEntry>();
+const fileQueues = new Map<string, Promise<unknown>>();
+
+function pretrustCacheKey(file: string, key: string): string {
+  return `${file}\0${key}`;
+}
+
+function invalidatePretrustCacheForFile(file: string): void {
+  const prefix = `${file}\0`;
+  for (const entryKey of pretrustCache.keys()) {
+    if (entryKey.startsWith(prefix)) pretrustCache.delete(entryKey);
+  }
+}
+
+function isCachedTrusted(
+  file: string,
+  key: string,
+  stats: { mtimeMs: number; size: number; ino: number },
+): boolean {
+  const cached = pretrustCache.get(pretrustCacheKey(file, key));
+  if (!cached) return false;
+  if (cached.mtimeMs === stats.mtimeMs && cached.size === stats.size && cached.ino === stats.ino) {
+    return cached.trusted;
+  }
+  invalidatePretrustCacheForFile(file);
+  return false;
+}
+
+function cacheTrustedProjects(
+  file: string,
+  stats: { mtimeMs: number; size: number; ino: number },
+  projects: Record<string, unknown>,
+): void {
+  invalidatePretrustCacheForFile(file);
+  if (pretrustCache.size > MAX_PRETRUST_CACHE_ENTRIES) pretrustCache.clear();
+  for (const [projectKey, value] of Object.entries(projects)) {
+    if (isRecord(value) && value.hasTrustDialogAccepted === true) {
+      pretrustCache.set(pretrustCacheKey(file, projectKey), {
+        mtimeMs: stats.mtimeMs,
+        size: stats.size,
+        ino: stats.ino,
+        trusted: true,
+      });
+    }
+  }
+}
+
+function serializeForConfigFile<T>(file: string, task: () => Promise<T>): Promise<T> {
+  const previous = fileQueues.get(file) ?? Promise.resolve();
+  const next = previous.then(task);
+  const tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  fileQueues.set(file, tail);
+  void tail.then(() => {
+    if (fileQueues.get(file) === tail) fileQueues.delete(file);
+  });
+  return next;
+}
+
 async function readJsonObject(file: string): Promise<Record<string, unknown> | null> {
   const stats = await fs.lstat(file).catch(() => null);
   if (!stats?.isFile()) return null;
@@ -220,52 +292,100 @@ async function readConfigOutsideItsLock(file: string): Promise<Record<string, un
  */
 export async function addClaudeFolderTrust(home: ClaudeLiveHome, key: string): Promise<ClaudeTrustWrite> {
   const file = await claudeGlobalConfigFile(home);
-  if (!(await fs.lstat(file).catch(() => null))?.isFile()) return "no-config";
-  const record = claudePretrustedFoldersFile(home);
-  const release = await lock(record, {
-    realpath: false,
-    lockfilePath: `${record}.lock`,
-    retries: { retries: 20, minTimeout: 50, maxTimeout: 500 },
-    stale: 10_000,
-  });
-  try {
-    const current = await readConfigOutsideItsLock(file);
-    if (!current) return "no-config";
-    // An unreadable list is never rewritten: the folders it held would leave
-    // it and claude-follow would copy their trust to the user's file.
-    const list = await readClaudePretrustedFolders(home);
-    if (list.kind === "unreadable") return "no-record";
-    const listed = list.kind === "listed" ? list.folders : new Set<string>();
-    const projects = isRecord(current.projects) ? current.projects : {};
-    const entry = projects[key];
-    if (isRecord(entry) && entry.hasTrustDialogAccepted === true) return "present";
-    if (!listed.has(key)) {
-      listed.add(key);
-      await atomicWritePrivateFile(record, formatClaudePretrustedFolders(listed));
-    }
-    let seen = false;
-    let added = false;
-    await updateClaudeGlobalConfig(
-      home,
-      (config) => {
-        seen = true;
-        if (config.projects !== undefined && !isRecord(config.projects)) return null;
-        const inner = (config.projects ?? {}) as Record<string, unknown>;
-        const existing = inner[key];
-        if (existing !== undefined && !isRecord(existing)) return null;
-        if (isRecord(existing) && existing.hasTrustDialogAccepted === true) return null;
-        added = true;
-        const base = isRecord(existing) ? existing : structuredClone(CLAUDE_DEFAULT_PROJECT_CONFIG);
-        return { ...config, projects: { ...inner, [key]: { ...base, hasTrustDialogAccepted: true } } };
-      },
-      undefined,
-      { onlyIfExists: true },
-    );
-    if (!seen) return "no-config";
-    return added ? "added" : "present";
-  } finally {
-    await release().catch(() => undefined);
+  const initialStats = await fs.lstat(file).catch(() => null);
+  if (!initialStats?.isFile()) {
+    invalidatePretrustCacheForFile(file);
+    return "no-config";
   }
+  if (isCachedTrusted(file, key, initialStats)) return "present";
+
+  return serializeForConfigFile(file, async () => {
+    const freshStats = await fs.lstat(file).catch(() => null);
+    if (!freshStats?.isFile()) {
+      invalidatePretrustCacheForFile(file);
+      return "no-config";
+    }
+    if (isCachedTrusted(file, key, freshStats)) return "present";
+
+    const record = claudePretrustedFoldersFile(home);
+    const release = await lock(record, {
+      realpath: false,
+      lockfilePath: `${record}.lock`,
+      retries: { retries: 20, minTimeout: 50, maxTimeout: 500 },
+      stale: 10_000,
+    });
+    try {
+      const statsBeforeRead = await fs.lstat(file).catch(() => null);
+      if (!statsBeforeRead?.isFile()) {
+        invalidatePretrustCacheForFile(file);
+        return "no-config";
+      }
+      if (isCachedTrusted(file, key, statsBeforeRead)) return "present";
+      const current = await readConfigOutsideItsLock(file);
+      if (!current) {
+        invalidatePretrustCacheForFile(file);
+        return "no-config";
+      }
+      const statsAfterRead = await fs.lstat(file).catch(() => null);
+      // An unreadable list is never rewritten: the folders it held would leave
+      // it and claude-follow would copy their trust to the user's file.
+      const list = await readClaudePretrustedFolders(home);
+      if (list.kind === "unreadable") return "no-record";
+      const listed = list.kind === "listed" ? list.folders : new Set<string>();
+      const projects = isRecord(current.projects) ? current.projects : {};
+      if (
+        statsAfterRead?.isFile() &&
+        statsAfterRead.mtimeMs === statsBeforeRead.mtimeMs &&
+        statsAfterRead.size === statsBeforeRead.size &&
+        statsAfterRead.ino === statsBeforeRead.ino
+      ) {
+        cacheTrustedProjects(file, statsAfterRead, projects);
+      }
+      const entry = projects[key];
+      if (isRecord(entry) && entry.hasTrustDialogAccepted === true) return "present";
+      if (!listed.has(key)) {
+        listed.add(key);
+        await atomicWritePrivateFile(record, formatClaudePretrustedFolders(listed));
+      }
+      let seen = false;
+      let added = false;
+      let updatedProjects: Record<string, unknown> | null = null;
+      await updateClaudeGlobalConfig(
+        home,
+        (config) => {
+          seen = true;
+          if (config.projects !== undefined && !isRecord(config.projects)) return null;
+          const inner = (config.projects ?? {}) as Record<string, unknown>;
+          const existing = inner[key];
+          if (existing !== undefined && !isRecord(existing)) return null;
+          if (isRecord(existing) && existing.hasTrustDialogAccepted === true) {
+            updatedProjects = inner;
+            return null;
+          }
+          added = true;
+          const base = isRecord(existing) ? existing : structuredClone(CLAUDE_DEFAULT_PROJECT_CONFIG);
+          const nextProjects = { ...inner, [key]: { ...base, hasTrustDialogAccepted: true } };
+          updatedProjects = nextProjects;
+          return { ...config, projects: nextProjects };
+        },
+        undefined,
+        { onlyIfExists: true },
+      );
+      if (!seen) {
+        invalidatePretrustCacheForFile(file);
+        return "no-config";
+      }
+      if (updatedProjects) {
+        const statsAfterWrite = await fs.lstat(file).catch(() => null);
+        if (statsAfterWrite?.isFile()) {
+          cacheTrustedProjects(file, statsAfterWrite, updatedProjects);
+        }
+      }
+      return added ? "added" : "present";
+    } finally {
+      await release().catch(() => undefined);
+    }
+  });
 }
 
 export interface ClaudePretrustDeps {

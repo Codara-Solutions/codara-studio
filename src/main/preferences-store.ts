@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   APP_THEME_IDS,
@@ -40,13 +40,42 @@ const PREFS_FILE = "spark-preferences.json";
 // The startup reads skip a pipe, a device or a runaway file (defaults instead).
 const PREFS_SYNC_MAX_BYTES = 16 * 1024 * 1024;
 
+// Unified in-memory cache shared by loadPreferences(), getPreferenceSync(),
+// getPreferenceCached(), and setPreference() so boot reads
+// spark-preferences.json at most once. Tracked by path so a home directory
+// switch (legacy migration or tests) invalidates it cleanly.
 let cache: AppPreferences | null = null;
-// Separate cache for getPreferenceSync(): the sync reader is invoked before
-// app.whenReady() so it cannot share the async cache (which is populated by
-// loadPreferences() during IPC init). Once filled it is reused across calls
-// in the same process, so a single boot only pays one fs.readFileSync.
-let syncCache: AppPreferences | null = null;
+let cachePath: string | null = null;
+let cacheFromSync = false;
+let cacheSyncStat: { mtimeMs: number; ctimeMs: number; size: number; ino: number } | null = null;
 let writing: Promise<void> = Promise.resolve();
+
+function statSyncSafe(filePath: string): { mtimeMs: number; ctimeMs: number; size: number; ino: number } | null {
+  try {
+    const st = statSync(filePath);
+    return { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino };
+  } catch {
+    return null;
+  }
+}
+
+async function statAsyncSafe(filePath: string): Promise<{ mtimeMs: number; ctimeMs: number; size: number; ino: number } | null> {
+  try {
+    const st = await fs.stat(filePath);
+    return { mtimeMs: st.mtimeMs, ctimeMs: st.ctimeMs, size: st.size, ino: st.ino };
+  } catch {
+    return null;
+  }
+}
+
+function sameFileStat(
+  a: { mtimeMs: number; ctimeMs: number; size: number; ino: number } | null,
+  b: { mtimeMs: number; ctimeMs: number; size: number; ino: number } | null,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.size === b.size && a.ino === b.ino;
+}
 
 function prefsPath(): string {
   return join(codaraHome(), PREFS_FILE);
@@ -494,13 +523,31 @@ async function writeToDisk(prefs: AppPreferences): Promise<void> {
 let loading: Promise<AppPreferences> | null = null;
 
 export async function loadPreferences(): Promise<AppPreferences> {
-  if (cache) return cache;
+  const target = prefsPath();
+  if (cache && cachePath === target) {
+    if (!cacheFromSync) return cache;
+    const currentStat = await statAsyncSafe(target);
+    if (sameFileStat(cacheSyncStat, currentStat)) {
+      cacheFromSync = false;
+      cacheSyncStat = null;
+      return cache;
+    }
+    cache = null;
+    cachePath = null;
+    cacheFromSync = false;
+    cacheSyncStat = null;
+  }
   // One read for every early caller, and a value set while it was in flight
   // wins over what it read: a second read landing late would otherwise put
   // the old value back in the cache, and the next save would write it.
   loading ??= readFromDisk()
     .then((read) => {
-      cache ??= read;
+      if (!cache || cachePath !== target) {
+        cache = read;
+        cachePath = target;
+        cacheFromSync = false;
+        cacheSyncStat = null;
+      }
       return cache;
     })
     .finally(() => {
@@ -534,6 +581,9 @@ export async function setPreference<K extends PrefKey>(
     ...(key === "usageForecast" ? { usageForecastChosen: true } : {}),
   });
   cache = next;
+  cachePath = prefsPath();
+  cacheFromSync = false;
+  cacheSyncStat = null;
   for (const listener of preferenceListeners) {
     try {
       listener(key, next);
@@ -573,32 +623,36 @@ function readFromDiskSync(): AppPreferences {
 
 // Synchronously read a single preference. Used before app.whenReady() to
 // honour flags that must be known during process startup (e.g. whether to
-// start the Remote Access relay). Falls back to the default for the key
-// when the prefs file is absent (first launch) or unparseable.
+// start the Remote Access relay). Populates the unified cache so later
+// loadPreferences() calls do not re-read disk. Falls back to the default for
+// the key when the prefs file is absent (first launch) or unparseable.
 export function getPreferenceSync<K extends PrefKey>(key: K): AppPreferences[K] {
-  if (!syncCache) {
-    syncCache = readFromDiskSync();
+  const target = prefsPath();
+  if (!cache || cachePath !== target) {
+    const st = statSyncSafe(target);
+    cache = readFromDiskSync();
+    cachePath = target;
+    cacheFromSync = true;
+    cacheSyncStat = st;
   }
-  const value = syncCache[key];
+  const value = cache[key];
   return value === undefined ? DEFAULT_PREFERENCES[key] : value;
 }
 
 // Synchronously read a single preference straight from disk, leaving the
-// getPreferenceSync cache alone: for the startup switches, which run before
-// the Codara home's legacy migration and so must not pin what later reads see.
+// shared cache alone: for the startup switches, which run before the Codara
+// home's legacy migration and so must not pin what later reads see.
 export function readPreferenceFromDiskSync<K extends PrefKey>(key: K): AppPreferences[K] {
   const value = readFromDiskSync()[key];
   return value === undefined ? DEFAULT_PREFERENCES[key] : value;
 }
 
-// Synchronously read a single preference from the LIVE async cache, the same
-// `cache` that loadPreferences() fills and setPreference() updates on every
-// toggle. Unlike getPreferenceSync (whose separate syncCache never invalidates
-// after the first read), this reflects in-session changes immediately. Returns
-// the default when the cache hasn't been warmed yet (call loadPreferences()
-// during boot to warm it) so callers always get a sensible value.
+// Synchronously read a single preference from the LIVE cache, the same
+// `cache` that loadPreferences(), getPreferenceSync(), and setPreference()
+// maintain. Reflects in-session changes immediately, returning the default
+// when the cache has not been warmed yet.
 export function getPreferenceCached<K extends PrefKey>(key: K): AppPreferences[K] {
-  if (!cache) return DEFAULT_PREFERENCES[key];
+  if (!cache || cachePath !== prefsPath()) return DEFAULT_PREFERENCES[key];
   const value = cache[key];
   return value === undefined ? DEFAULT_PREFERENCES[key] : value;
 }

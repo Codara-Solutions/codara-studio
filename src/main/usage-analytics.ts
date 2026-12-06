@@ -11,7 +11,7 @@
 // the page has been idle for a while, which returns the memo's memory; the
 // persisted cache keeps the next scan warm.
 
-import { readFileSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { codaraHome } from "./codara-home";
@@ -25,11 +25,16 @@ import type {
 } from "./usage-scan-worker";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
 
+/** Cap the worker thread's V8 heap so transcript scans never pin hundreds of MB. */
+export const USAGE_SCAN_RESOURCE_LIMITS = {
+  maxOldGenerationSizeMb: 256,
+  maxYoungGenerationSizeMb: 32,
+};
+
 const WORKER_IDLE_MS = 3 * 60 * 1000;
-/** While the forecast is on it scans every 10 to 15 minutes (a 10-minute
- * cache checked on a 5-minute poll). A worker that exited in between would
- * reload the whole memo from disk for each scan, so it is kept past the next. */
-const FORECAST_WORKER_KEEP_MS = 20 * 60 * 1000;
+/** Keep the forecast worker warm briefly after a scan, then let it exit so
+ * its transcript memo heap is returned to the OS instead of sitting pinned. */
+const FORECAST_WORKER_KEEP_MS = 2 * 60 * 1000;
 
 async function resolveProviderRoots(): Promise<UsageScanRoot[]> {
   const roots: UsageScanRoot[] = [];
@@ -72,23 +77,30 @@ function messageOf(err: unknown): string {
 
 /* ── Worker ──────────────────────────────────────────────────────────────── */
 
-let cachedWorkerCode: string | null | undefined;
+let cachedWorkerPath: string | null | undefined;
 
 // The worker runs from source text (`eval: true`), so loading it never
 // depends on the thread resolving a path inside the packaged app's asar. The
 // build writes it to out/main; this module may itself land in out/main/chunks.
-function usageScanWorkerCode(): string | null {
-  if (cachedWorkerCode !== undefined) return cachedWorkerCode;
-  cachedWorkerCode = null;
+// Read asynchronously and retain only the resolved path so the bundle string
+// does not stay pinned in the main process heap.
+async function loadUsageScanWorkerCode(): Promise<string | null> {
+  if (cachedWorkerPath === null) return null;
+  if (cachedWorkerPath !== undefined) {
+    return fs.readFile(cachedWorkerPath, "utf8").catch(() => null);
+  }
   for (const dir of [__dirname, dirname(__dirname)]) {
+    const candidate = join(dir, "usage-scan-worker.js");
     try {
-      cachedWorkerCode = readFileSync(join(dir, "usage-scan-worker.js"), "utf8");
-      break;
+      const code = await fs.readFile(candidate, "utf8");
+      cachedWorkerPath = candidate;
+      return code;
     } catch {
       // Not here; try the parent of a chunk directory.
     }
   }
-  return cachedWorkerCode;
+  cachedWorkerPath = null;
+  return null;
 }
 
 interface PendingScan {
@@ -111,7 +123,7 @@ function settleAll(err: Error): void {
 }
 
 function startWorker(code: string): Worker {
-  const thread = new Worker(code, { eval: true });
+  const thread = new Worker(code, { eval: true, resourceLimits: USAGE_SCAN_RESOURCE_LIMITS });
   thread.unref();
   thread.on("message", (reply: UsageScanReply) => {
     const scan = pending.get(reply.id);
@@ -190,7 +202,7 @@ export async function readUsageSummary(input: UsageSummaryInput): Promise<UsageS
     cachePath: join(codaraHome(), "usage-scan-cache.json"),
     input,
   };
-  const code = usageScanWorkerCode();
+  const code = worker !== null ? "" : await loadUsageScanWorkerCode();
   // A build without the worker bundle (unit harnesses, a stale out/) still
   // answers, on this thread.
   return code === null ? scanUsage(request) : scanOnWorker<UsageSummary>(code, { request });
@@ -214,7 +226,7 @@ export async function readForecastScan(
     nowMs: Date.now(),
   };
   const signals = { roots, memoPath: join(codaraHome(), "usage-forecast-signals.json"), sinceMs: signalsSinceMs };
-  const code = usageScanWorkerCode();
+  const code = worker !== null ? "" : await loadUsageScanWorkerCode();
   if (code === null) {
     const { runForecastScan } = await import("./usage-scan-worker");
     return runForecastScan(timeline, signals);

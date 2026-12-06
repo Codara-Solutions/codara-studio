@@ -25,6 +25,30 @@ const SKIPPED_FILE_LIST_DIRS = new Set([
   "coverage",
 ]);
 
+const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+
+// ASCII fast path avoids per-comparison Intl.Collator construction, falling
+// back to NAME_COLLATOR only when non-ASCII code points are encountered.
+function compareNamesFast(a: string, b: string): number {
+  const lenA = a.length;
+  const lenB = b.length;
+  const minLen = lenA < lenB ? lenA : lenB;
+  for (let i = 0; i < minLen; i++) {
+    let ca = a.charCodeAt(i);
+    let cb = b.charCodeAt(i);
+    if (ca >= 128 || cb >= 128) return NAME_COLLATOR.compare(a, b);
+    if (ca >= 65 && ca <= 90) ca += 32;
+    if (cb >= 65 && cb <= 90) cb += 32;
+    if (ca !== cb) return ca - cb;
+  }
+  if (lenA !== lenB) {
+    if (lenA > minLen && a.charCodeAt(minLen) >= 128) return NAME_COLLATOR.compare(a, b);
+    if (lenB > minLen && b.charCodeAt(minLen) >= 128) return NAME_COLLATOR.compare(a, b);
+    return lenA - lenB;
+  }
+  return 0;
+}
+
 export async function listDir(dir: string): Promise<FsEntry[]> {
   if (isRemotePath(dir)) return remoteFs.remoteListDir(dir);
   let entries: import("node:fs").Dirent[];
@@ -49,7 +73,7 @@ export async function listDir(dir: string): Promise<FsEntry[]> {
 
   out.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    return compareNamesFast(a.name, b.name);
   });
   return out;
 }
@@ -58,9 +82,7 @@ export async function listFiles(root: string): Promise<FileListResult> {
   if (isRemotePath(root)) return remoteFs.remoteListFiles(root);
   const files: FsEntry[] = [];
   await collectFiles(root, files, root);
-  files.sort((a, b) =>
-    a.path.localeCompare(b.path, undefined, { sensitivity: "base" }),
-  );
+  files.sort((a, b) => compareNamesFast(a.path, b.path));
   return {
     files,
     truncated: files.length >= MAX_FILE_LIST_FILES,

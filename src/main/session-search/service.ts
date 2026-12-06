@@ -12,7 +12,7 @@
 // - the thread is stopped after IDLE_STOP_MS without work, so an idle app
 //   holds none of its memory.
 
-import { promises as fs, readFileSync, realpathSync } from "node:fs";
+import { promises as fs } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -38,6 +38,7 @@ import {
 } from "@shared/session-search";
 import { codaraHome } from "../codara-home";
 import { onSessionDeleted } from "./deleted-sessions";
+import { subscribeToEvents } from "../orchestration/event-log";
 import type { IpcHandle } from "../ipc";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "../preferences-store";
 import { provideAgentSessionSearch, type AgentSessionSearch } from "../preview-tools/session-search";
@@ -208,7 +209,7 @@ export async function scopeKeysFor(scope: SessionSearchScope, cwd: string | null
   if (scope === "all" || !cwd) return null;
   const folders = new Set<string>([resolve(cwd)]);
   try {
-    folders.add(realpathSync.native(cwd));
+    folders.add(await fs.realpath(cwd));
   } catch {
     // A folder that is gone still scopes by its name.
   }
@@ -220,23 +221,31 @@ export async function scopeKeysFor(scope: SessionSearchScope, cwd: string | null
 
 // ── The index thread ──────────────────────────────────────────────────────
 
-let cachedWorkerCode: string | null | undefined;
+let cachedWorkerPath: string | null | undefined;
+let startingWorker: Promise<Worker> | null = null;
+let workerEpoch = 0;
 
 // Run from source text (`eval: true`) so loading never depends on the thread
 // resolving a path inside the packaged app's asar. The build writes it to
-// out/main; this module may itself land in out/main/chunks.
-function workerCode(): string | null {
-  if (cachedWorkerCode !== undefined) return cachedWorkerCode;
-  cachedWorkerCode = null;
+// out/main; this module may itself land in out/main/chunks. Read asynchronously
+// and cache only the path so the worker bundle string is not retained in main.
+async function loadWorkerCode(): Promise<string | null> {
+  if (cachedWorkerPath === null) return null;
+  if (cachedWorkerPath !== undefined) {
+    return fs.readFile(cachedWorkerPath, "utf8").catch(() => null);
+  }
   for (const dir of [__dirname, dirname(__dirname)]) {
+    const candidate = join(dir, WORKER_FILE);
     try {
-      cachedWorkerCode = readFileSync(join(dir, WORKER_FILE), "utf8");
-      break;
+      const code = await fs.readFile(candidate, "utf8");
+      cachedWorkerPath = candidate;
+      return code;
     } catch {
       // Not here; try the parent of a chunk directory.
     }
   }
-  return cachedWorkerCode;
+  cachedWorkerPath = null;
+  return null;
 }
 
 type JobInput = SessionIndexJob extends infer J ? (J extends { id: number } ? Omit<J, "id"> : never) : never;
@@ -283,15 +292,31 @@ function startWorker(code: string): Worker {
   return thread;
 }
 
-function call<T>(job: JobInput): Promise<T> {
+async function ensureWorker(): Promise<Worker> {
+  if (worker !== null) return worker;
+  if (!startingWorker) {
+    const epoch = workerEpoch;
+    const attempt = loadWorkerCode()
+      .then((code) => {
+        if (code === null) throw new Error("Session search is not part of this build.");
+        if (epoch !== workerEpoch) throw new Error("The session index stopped.");
+        if (worker === null) worker = startWorker(code);
+        return worker;
+      })
+      .finally(() => {
+        if (startingWorker === attempt) startingWorker = null;
+      });
+    startingWorker = attempt;
+  }
+  return startingWorker;
+}
+
+async function call<T>(job: JobInput): Promise<T> {
   if (idleTimer !== null) {
     clearTimeout(idleTimer);
     idleTimer = null;
   }
-  const code = workerCode();
-  if (code === null) return Promise.reject(new Error("Session search is not part of this build."));
-  if (worker === null) worker = startWorker(code);
-  const thread = worker;
+  const thread = await ensureWorker();
   const id = nextJobId++;
   return new Promise<T>((resolvePromise, reject) => {
     pending.set(id, {
@@ -378,6 +403,7 @@ function armIdleStop(): void {
 
 /** Closes the index cleanly (bounded) and ends the thread. */
 async function stopWorker(): Promise<void> {
+  workerEpoch += 1;
   if (idleTimer !== null) {
     clearTimeout(idleTimer);
     idleTimer = null;
@@ -993,10 +1019,64 @@ async function flushDrops(): Promise<void> {
 }
 
 onSessionDeleted((agent, sessionId) => void dropDeletedSession(agent, sessionId));
-void import("../orchestration/run-store").then(
-  ({ onRunDeleted }) => onRunDeleted(({ runId }) => dropDeletedSession("cora", runId)),
-  () => undefined,
-);
+
+type RunDeletionSubscribe = (
+  listener: (input: { runId: string }) => void | Promise<void>,
+) => () => void;
+
+let runDeletionHookUnsub: (() => void) | null = null;
+let attachingRunDeletionHook = false;
+const droppedRunIdsByHook = new Set<string>();
+
+/**
+ * Wire run-store deletion notifications without eagerly importing run-store.ts
+ * at boot. Can be called once run-store is loaded, and is also attached lazily
+ * on the first lightweight `run.deleted` event from event-log.
+ */
+export function registerSessionSearchRunDeletionHook(subscribe: RunDeletionSubscribe): () => void {
+  if (runDeletionHookUnsub) {
+    runDeletionHookUnsub();
+    runDeletionHookUnsub = null;
+  }
+  const unsub = subscribe(({ runId }) => {
+    droppedRunIdsByHook.add(runId);
+    if (droppedRunIdsByHook.size > 200) {
+      const oldest = droppedRunIdsByHook.values().next().value;
+      if (oldest !== undefined) droppedRunIdsByHook.delete(oldest);
+    }
+    return dropDeletedSession("cora", runId);
+  });
+  runDeletionHookUnsub = unsub;
+  return () => {
+    if (runDeletionHookUnsub === unsub) runDeletionHookUnsub = null;
+    unsub();
+  };
+}
+
+// Subscribe via lightweight event-log instead of importing 23k-line run-store.ts
+// at boot. A `run.deleted` event only fires once run-store.ts is already loaded,
+// so we attach onRunDeleted lazily then and ensure the deleted run is dropped.
+subscribeToEvents((event) => {
+  if (event.type !== "run.deleted" || !event.runId) return;
+  const runId = event.runId;
+  if (!runDeletionHookUnsub && !attachingRunDeletionHook) {
+    attachingRunDeletionHook = true;
+    void import("../orchestration/run-store")
+      .then(({ onRunDeleted }) => {
+        if (!runDeletionHookUnsub) registerSessionSearchRunDeletionHook(onRunDeleted);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        attachingRunDeletionHook = false;
+      });
+  }
+  // Fallback in case the run's deletion finished before onRunDeleted attached.
+  const timer = setTimeout(() => {
+    if (droppedRunIdsByHook.delete(runId)) return;
+    void dropDeletedSession("cora", runId);
+  }, 500);
+  timer.unref();
+});
 
 /** Removes every kept copy; works with search off, where they otherwise wait to be told. */
 export async function forgetKeptSessions(): Promise<SessionSearchStatus> {

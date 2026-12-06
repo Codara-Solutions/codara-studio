@@ -115,15 +115,20 @@ function isSameProcess(record: GpuDrawingRunning): boolean {
  * the userData override is settled: it resolves the Codara home.
  */
 export function decideGpuDrawingAtStartup(nativeWayland: boolean): GpuDrawingPlan {
-  bootId = nativeWayland ? readBootId() : null;
+  const preference = nativeWayland && readPreferenceFromDiskSync(PREFERENCE) === true;
+  const state = nativeWayland ? readState() : {};
+  // Skip reading /proc/sys/kernel/random/boot_id and /proc/<pid>/stat on the
+  // default path where acceleration is off and no previous running record exists.
+  const needsProcInfo = nativeWayland && (preference || state.running !== undefined);
+  bootId = needsProcInfo ? readBootId() : null;
   plan = planGpuDrawing({
     nativeWayland,
     env: process.env[GPU_DRAWING_ENV],
-    preference: nativeWayland && readPreferenceFromDiskSync(PREFERENCE) === true,
-    state: nativeWayland ? readState() : {},
+    preference,
+    state,
     pid: process.pid,
     bootId,
-    startTicks: nativeWayland ? readStartTicks(process.pid) : null,
+    startTicks: nativeWayland && preference ? readStartTicks(process.pid) : null,
     isRunning: isSameProcess,
     now: new Date().toISOString(),
   });
@@ -144,7 +149,10 @@ export function startGpuDrawingSafetyNet(): void {
     `drawing with the graphics card: ${current.hardware ? "on" : "off"} (source=${current.source})` +
       (fallback ? ` fallback=${fallback.reason} since ${fallback.at}` : ""),
   );
-  updateState((fresh) => stateWhenLockOwned(fresh, current, { pid: process.pid, bootId, isRunning: isSameProcess }));
+  updateState((fresh) => {
+    if (fresh.running?.bootId && bootId === null) bootId = readBootId();
+    return stateWhenLockOwned(fresh, current, { pid: process.pid, bootId, isRunning: isSameProcess });
+  });
   if (current.turnOffPreference) {
     void setPreference(PREFERENCE, false).catch((err) => {
       console.warn("[gpu-drawing] could not turn the preference off:", err);

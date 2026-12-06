@@ -343,6 +343,28 @@ export function applyGrokSummary(raw: string, state: TranscriptState): void {
 // ── Pi: ~/.pi/agent/sessions/--<folder>--/<created>_<session>.jsonl ────────
 
 export const parsePiLine: LineParser = (line, state, emit) => {
+  // Fast pre-filter before JSON.parse: skip non-prose records and toolResult
+  // messages (which carry most of a Pi transcript's bytes).
+  const isMessage = line.includes('"type":"message"') || line.includes('"type": "message"');
+  if (isMessage) {
+    if (
+      !line.includes('"role":"user"') &&
+      !line.includes('"role": "user"') &&
+      !line.includes('"role":"assistant"') &&
+      !line.includes('"role": "assistant"')
+    ) {
+      return;
+    }
+  } else if (
+    !line.includes('"type":"session"') &&
+    !line.includes('"type": "session"') &&
+    !line.includes('"type":"session_info"') &&
+    !line.includes('"type": "session_info"') &&
+    !line.includes('"type":"model_change"') &&
+    !line.includes('"type": "model_change"')
+  ) {
+    return;
+  }
   const record = parseRecord(line);
   if (!record) return;
   const at = timestampOf(record.timestamp);

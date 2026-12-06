@@ -1,4 +1,4 @@
-import { watch, existsSync, readdirSync, promises as fsp, FSWatcher } from "node:fs";
+import { watch, promises as fsp, FSWatcher } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { WebContents } from "electron";
@@ -570,12 +570,14 @@ export async function addWatchRoot(webContents: WebContents, root: string): Prom
   }
 
   // A workspace whose folder has been moved or deleted is a normal, expected
-  // state — the workspace list outlives the directory. fs.watch would throw
+  // state: the workspace list outlives the directory. fs.watch would throw
   // ENOENT here, and because every window re-runs this on boot, one stale
   // workspace produced several multi-line stack traces in the dev console on
   // every start. Report it once per path, in one line, and skip: there is
   // nothing to watch, and it is not an error worth a stack.
-  if (!existsSync(root)) {
+  const rootExists = await fsp.access(root).then(() => true, () => false);
+  if (latestArm.get(id)?.get(root) !== sequence || webContents.isDestroyed()) return;
+  if (!rootExists) {
     if (!missingRootsReported.has(root)) {
       missingRootsReported.add(root);
       console.warn(`[fs-watcher] skipping missing workspace ${root}`);
@@ -647,14 +649,19 @@ export async function addWatchRoot(webContents: WebContents, root: string): Prom
       // recursively so its descendants are covered going forward.
       if (NATIVE_RECURSIVE && !IGNORED_NAMES.has(firstSegment)) {
         const childAbsolute = resolve(root, firstSegment);
-        try {
-          const stat = readdirSync(childAbsolute, { withFileTypes: true });
-          // readdirSync only succeeds on directories; if it threw, the child is a
-          // file (or was deleted) and needs no dedicated recursive watcher.
-          void stat;
-          watchTopLevelDir(state, childAbsolute);
-          void startRecursiveWatcher(state, webContents);
-        } catch { /* not a directory (file change or deletion): nothing to watch */ }
+        if (!state.recursiveDirs.has(childAbsolute)) {
+          void fsp.stat(childAbsolute).then(
+            (st) => {
+              if (!st.isDirectory()) return;
+              if (getState(id, root) !== state || webContents.isDestroyed()) return;
+              watchTopLevelDir(state, childAbsolute);
+              void startRecursiveWatcher(state, webContents);
+            },
+            () => {
+              /* not a directory (file change or deletion): nothing to watch */
+            },
+          );
+        }
       }
 
       stageChange(state, root, rel);
