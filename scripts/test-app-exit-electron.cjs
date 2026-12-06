@@ -485,7 +485,7 @@ async function displayConnectionLost() {
   check("it is gone within about 2 s, not after Electron's 10 s watchdog", exited !== null && tookMs < 3_000, () => (exited ? `${tookMs} ms` : `still alive${stackOf(app.child)}`));
   const log = mainLog(home);
   const unrequested = log.indexOf(`quit not started by Studio (no before-quit, no will-quit, no exit call of its own): Electron ends the app this way when the display server or session bus connection is lost (x11 display socket present`);
-  const saved = new RegExp(`session lost: agent sessions and breadcrumbs saved in \\d+ ms; helper pid (\\d+) ends this process if it is still running in 2000 ms, then relaunches Studio \\(pid ${pid}\\)`).exec(log);
+  const saved = new RegExp(`session lost: agent sessions and breadcrumbs saved in \\d+ ms; helper pid (\\d+) ends this process if it is still running in 2000 ms, then relaunches Studio(?:, session bus not checked \\(no socket file in its address\\))? \\(pid ${pid}\\)`).exec(log);
   check("main.log says the quit was not Studio's, then that it saved and handed over", unrequested !== -1 && saved !== null && saved.index > unrequested, log.slice(-1200));
   if (saved) launched.add(Number(saved[1]));
   const relaunchLine = /session-loss relauncher \(pid \d+\): relaunched as pid (\d+) \(1 of 3 this hour/;
