@@ -1,5 +1,5 @@
 // Main-process side of the freeze watchdog: starts the watchdog thread
-// (hang-watchdog-worker.ts), sends it a heartbeat every second and mirrors
+// (hang-watchdog-worker.ts), sends it a heartbeat four times a second and mirrors
 // breadcrumbs to it, and writes each freeze it reports to main.log once the
 // main thread is answering again. A freeze the app never came back from (it
 // was force quit or killed) is still on disk as the marker file, and is
@@ -8,7 +8,10 @@
 // Environment, for tests and troubleshooting:
 //   CODARA_HANG_WATCHDOG=0                     no watchdog
 //   CODARA_HANG_WATCHDOG_THRESHOLD_MS=5000     silence that counts as a freeze
-//   CODARA_HANG_WATCHDOG_HEARTBEAT_MS=1000
+//   CODARA_HANG_WATCHDOG_STALL_MS=1000         shorter silence recorded for its
+//                                              stack, 6 an hour at most; 0: off
+//   CODARA_HANG_WATCHDOG_HEARTBEAT_MS=250      a heartbeat a second would read
+//                                              a 0.2 s stall as a 1.2 s silence
 //   CODARA_HANG_WATCHDOG_STACKS=0|1            stack capture off, or on even
 //                                              while a debugger is attached
 
@@ -30,6 +33,9 @@ import {
 export interface HangWatchdogSettings {
   enabled: boolean;
   thresholdMs: number;
+  /** 0: no stall records. */
+  stallThresholdMs: number;
+  stallsPerHour: number;
   heartbeatMs: number;
   checkIntervalMs: number;
   captureStack: boolean;
@@ -38,6 +44,12 @@ export interface HangWatchdogSettings {
 
 const MAX_LOG_BYTES = 512 * 1024;
 const BREADCRUMBS_PER_HANG = 25;
+// A stall record is a few KB in hangs.jsonl and one main.log line, and its
+// stack pauses the main thread once more. Six an hour is the event-loop
+// probe's own pace for notable delays (one per 10 minutes): an ordinary day's
+// few stalls all get a stack, and an hour of them stays near a tenth of the
+// file's 512 KB, so it cannot rotate the freeze records away.
+const STALLS_PER_HOUR = 6;
 
 function positive(value: string | undefined, fallback: number, min: number): number {
   const parsed = Number(value);
@@ -51,12 +63,16 @@ function positive(value: string | undefined, fallback: number, min: number): num
  * e2e suite, whose Playwright driver attaches without breakpoints).
  */
 export function hangWatchdogSettings(env: NodeJS.ProcessEnv, debuggerAttached: boolean): HangWatchdogSettings {
-  const heartbeatMs = positive(env.CODARA_HANG_WATCHDOG_HEARTBEAT_MS, 1_000, 50);
+  const heartbeatMs = positive(env.CODARA_HANG_WATCHDOG_HEARTBEAT_MS, 250, 50);
   const thresholdMs = Math.max(positive(env.CODARA_HANG_WATCHDOG_THRESHOLD_MS, 5_000, 200), heartbeatMs * 2);
+  const stallMs = env.CODARA_HANG_WATCHDOG_STALL_MS?.trim() === "0" ? 0 : positive(env.CODARA_HANG_WATCHDOG_STALL_MS, 1_000, 200);
   const stacks = env.CODARA_HANG_WATCHDOG_STACKS?.trim();
   return {
     enabled: env.CODARA_HANG_WATCHDOG?.trim() !== "0",
     thresholdMs,
+    // A silence shorter than two heartbeats is the main thread's ordinary rhythm.
+    stallThresholdMs: stallMs >= heartbeatMs * 2 && stallMs < thresholdMs ? stallMs : 0,
+    stallsPerHour: STALLS_PER_HOUR,
     heartbeatMs,
     checkIntervalMs: Math.max(25, Math.min(500, Math.round(heartbeatMs / 2))),
     captureStack: stacks === "1" || (stacks !== "0" && !debuggerAttached),
@@ -132,8 +148,12 @@ function frameLabel(frame: { fn: string; url: string; line: number; column: numb
 export function formatHangLine(record: HangRecord, previousSession = false): string {
   const length = formatDuration(record.durationMs);
   const head = previousSession
-    ? `the previous session stopped responding for at least ${length} and closed before it recovered`
-    : `main process did not respond for ${length}${record.recovered ? " and recovered" : ""}`;
+    ? record.kind === "stall"
+      ? `the previous session stalled for at least ${length} and closed before it recovered`
+      : `the previous session stopped responding for at least ${length} and closed before it recovered`
+    : record.kind === "stall"
+      ? `main thread stalled for ${length}`
+      : `main process did not respond for ${length}${record.recovered ? " and recovered" : ""}`;
   const facts: string[] = [];
   if (record.cpuPercent !== null) facts.push(`cpu ${record.cpuPercent}%`);
   if (record.rssBytes !== null) facts.push(`rss ${Math.round(record.rssBytes / (1024 * 1024))} MB`);
@@ -185,6 +205,8 @@ export function startHangWatchdog(dir: string, settings: HangWatchdogSettings): 
   const workerData: HangWatchdogWorkerData = {
     pid: process.pid,
     thresholdMs: settings.thresholdMs,
+    stallThresholdMs: settings.stallThresholdMs,
+    stallsPerHour: settings.stallsPerHour,
     checkIntervalMs: settings.checkIntervalMs,
     logPath: hangLogFile(dir),
     markerPath: hangMarkerFile(dir),
