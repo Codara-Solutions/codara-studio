@@ -14,6 +14,7 @@
 
 import { readFileSync, rmSync, appendFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { Worker } from "node:worker_threads";
 import type { HangRecord } from "@shared/diagnostics";
 import { formatDuration } from "@shared/diagnostics";
@@ -153,6 +154,17 @@ interface ActiveWatchdog {
 }
 
 let active: ActiveWatchdog | null = null;
+// performance.now(), which a wall-clock change does not move.
+let lastHeartbeatAt = 0;
+
+/**
+ * How long ago the main thread last sent a heartbeat, or null when the
+ * watchdog is not running. Read on the main thread, so a value well over the
+ * heartbeat interval means it was blocked until just now.
+ */
+export function msSinceLastHeartbeat(): number | null {
+  return active ? Math.round(performance.now() - lastHeartbeatAt) : null;
+}
 const hangListeners = new Set<(record: HangRecord) => void>();
 
 export function onHangRecorded(listener: (record: HangRecord) => void): () => void {
@@ -201,7 +213,11 @@ export function startHangWatchdog(dir: string, settings: HangWatchdogSettings): 
       // The worker already exited.
     }
   };
-  const heartbeat = setInterval(() => post({ type: "heartbeat" }), settings.heartbeatMs);
+  lastHeartbeatAt = performance.now();
+  const heartbeat = setInterval(() => {
+    lastHeartbeatAt = performance.now();
+    post({ type: "heartbeat" });
+  }, settings.heartbeatMs);
   heartbeat.unref();
   const unsubscribe = onBreadcrumb((crumb) => post({ type: "breadcrumb", crumb }));
   post({ type: "breadcrumbs", crumbs: recentBreadcrumbs(BREADCRUMBS_PER_HANG) });

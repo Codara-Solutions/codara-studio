@@ -28,9 +28,11 @@ import { stopCrashpadHandlerOnAppImageExit } from "./appimage-crashpad";
 import { flushBreadcrumbsSync, recentBreadcrumbs, recordBreadcrumb, startBreadcrumbPersistence } from "./breadcrumbs";
 import { listCrashDumps, pruneCrashDumps } from "./crash-dumps";
 import {
+  describeMainThreadNow,
+  eventLoopProbeNow,
   eventLoopProbeRunning,
   recentEventLoopWindows,
-  setEventLoopProbeSampling,
+  setEventLoopProbeFocused,
   startEventLoopProbe,
   stopEventLoopProbe,
 } from "./event-loop-probe";
@@ -39,6 +41,7 @@ import {
   hangWatchdogRunning,
   hangWatchdogSettings,
   holdDuringSyncDialogs,
+  msSinceLastHeartbeat,
   startHangWatchdog,
   stopHangWatchdog,
 } from "./hang-watchdog";
@@ -159,7 +162,7 @@ export function startDiagnostics(): void {
     startHangWatchdog(dir, hangWatchdogSettings(process.env, inspector.url() !== undefined));
     syncDialogsHeld = holdDuringSyncDialogs(dialog);
     if (startEventLoopProbe((line) => logMain("event-loop", line), process.env, powerMonitor)) {
-      sampleEventLoopWhileFocused();
+      reportFocusToEventLoopProbe();
     }
     watchProcessDeaths();
   } catch (error) {
@@ -172,13 +175,18 @@ export function startDiagnostics(): void {
   });
 }
 
-// The probe samples from startup on, then only while a Codara window has
-// focus. Blur fires before the next window gains focus, so the check waits
-// a turn.
-function sampleEventLoopWhileFocused(): void {
-  const update = (): void => setEventLoopProbeSampling(BrowserWindow.getFocusedWindow() !== null);
+// The probe samples all the time; focus only decides which windows count
+// toward its hourly summary. Blur fires before the next window gains focus,
+// so the check waits a turn.
+function reportFocusToEventLoopProbe(): void {
+  const update = (): void => setEventLoopProbeFocused(BrowserWindow.getFocusedWindow() !== null);
   app.on("browser-window-focus", update);
   app.on("browser-window-blur", () => setImmediate(update));
+}
+
+/** For the line of a quit Studio did not start: the probe's window in progress and the last heartbeat. */
+export function describeMainThreadBeforeQuit(): string {
+  return describeMainThreadNow(eventLoopProbeNow(), msSinceLastHeartbeat());
 }
 
 function redactionContext(): RedactionContext {
