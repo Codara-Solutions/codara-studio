@@ -55,8 +55,9 @@ export function createHangDetector(config: HangDetectorConfig): HangDetector {
       // under 2 s: a fast check interval must not read a busy machine's late
       // tick as a sleep.
       if (tickGap > Math.max(config.checkIntervalMs * 4, 2_000)) {
+        // A stall already reported stays open, so the next heartbeat still
+        // ends its record.
         lastHeartbeatAt = now;
-        stalled = false;
         return null;
       }
       const silence = now - lastHeartbeatAt;

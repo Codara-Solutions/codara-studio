@@ -147,7 +147,9 @@ function frameLabel(frame: { fn: string; url: string; line: number; column: numb
 export function formatHangLine(record: HangRecord, previousSession = false): string {
   const length = formatDuration(record.durationMs);
   const head = previousSession
-    ? `the previous session stopped responding for at least ${length} and closed before it recovered`
+    ? record.kind === "stall"
+      ? `the previous session stalled for at least ${length} and closed before it recovered`
+      : `the previous session stopped responding for at least ${length} and closed before it recovered`
     : record.kind === "stall"
       ? `main thread stalled for ${length}`
       : `main process did not respond for ${length}${record.recovered ? " and recovered" : ""}`;

@@ -218,7 +218,10 @@ export function runHangWatchdogWorker(deps: WatchdogDeps): void {
   const crumbs: Breadcrumb[] = [];
   let cpuMark = deps.cpuUsage();
   let cpuMarkAt = deps.now();
-  let current: { record: HangRecord; capture: Promise<void> } | null = null;
+  // settled: the stack capture has finished. answeredFirst: a heartbeat came
+  // before that, so the pause most likely landed after the main thread got
+  // going again (a block in native code never reaches a pause).
+  let current: { record: HangRecord; capture: Promise<void>; settled: boolean; answeredFirst: boolean } | null = null;
   let markerWrittenAt = 0;
   let sequence = 0;
   let holds = 0;
@@ -269,30 +272,40 @@ export function runHangWatchdogWorker(deps: WatchdogDeps): void {
       breadcrumbs: crumbs.slice(),
     };
     writeMarker(record);
-    const capture =
-      config.captureStack && deps.inspector
-        ? deps
-            .captureMainThreadStack({
-              inspector: deps.inspector,
-              // Done long before the freeze threshold, whose own capture follows.
-              timeoutMs: stall ? Math.min(config.stackTimeoutMs, config.stallThresholdMs) : config.stackTimeoutMs,
-              maxFrames: 32,
-            })
-            .then((result) => {
-              record.stack = result.frames;
-              record.stackNote = result.note;
-              if (current?.record === record) writeMarker(record);
-            })
-            .catch(() => {
-              record.stackNote = "Stack capture failed.";
-            })
-        : Promise.resolve();
-    current = { record, capture };
+    const entry = { record, capture: Promise.resolve(), settled: true, answeredFirst: false };
+    if (config.captureStack && deps.inspector) {
+      entry.settled = false;
+      entry.capture = deps
+        .captureMainThreadStack({
+          inspector: deps.inspector,
+          // Done long before the freeze threshold, whose own capture follows.
+          timeoutMs: stall ? Math.min(config.stackTimeoutMs, config.stallThresholdMs) : config.stackTimeoutMs,
+          maxFrames: 32,
+        })
+        .then((result) => {
+          record.stack = result.frames;
+          record.stackNote = result.note;
+          if (entry.answeredFirst && result.frames?.length) {
+            const late =
+              "The main thread answered before this stack was taken, so it likely shows the code that ran next, not what blocked it (a block in native code).";
+            record.stackNote = result.note ? `${late} ${result.note}` : late;
+          }
+          if (current?.record === record) writeMarker(record);
+        })
+        .catch(() => {
+          record.stackNote = "Stack capture failed.";
+        })
+        .finally(() => {
+          entry.settled = true;
+        });
+    }
+    current = entry;
   };
 
   const onRecovered = (durationMs: number): void => {
     if (!current) return;
     const { record, capture } = current;
+    if (!current.settled) current.answeredFirst = true;
     current = null;
     record.recovered = true;
     record.durationMs = durationMs;
@@ -337,6 +350,13 @@ export function runHangWatchdogWorker(deps: WatchdogDeps): void {
       crumbs.splice(0, crumbs.length, ...message.crumbs.slice(-config.breadcrumbLimit));
     } else if (message.type === "shutdown") {
       clearInterval(timer);
+      // A stall still open at quit is most often synchronous quit work, not a
+      // hang; its marker would be read next start as a session that closed
+      // while frozen. A freeze keeps its marker.
+      if (current?.record.kind === "stall") {
+        current = null;
+        attempt(() => fs.rmSync(config.markerPath, { force: true }));
+      }
       attempt(() => port.close());
     }
   });

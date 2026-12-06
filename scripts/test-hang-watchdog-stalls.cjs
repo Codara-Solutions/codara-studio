@@ -48,7 +48,8 @@ const { runHangWatchdogWorker } = load("src/main/diagnostics/hang-watchdog-worke
 const watchdog = load("src/main/diagnostics/hang-watchdog.ts");
 
 // The watchdog thread's program, run here on a fake port, files and stack capture.
-function startWorker(overrides = {}) {
+// captureDelayMs: how long the stack capture takes before it settles.
+function startWorker(overrides = {}, { captureDelayMs = 0 } = {}) {
   let listener = null;
   const posted = [];
   const files = new Map();
@@ -69,6 +70,7 @@ function startWorker(overrides = {}) {
     createHangDetector,
     captureMainThreadStack: async () => {
       captures += 1;
+      if (captureDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, captureDelayMs));
       return { frames: [{ fn: "busyWork", url: "file:///fake/out/main/index.js", line: 12, column: 3 }], note: null };
     },
     now: () => Date.now(),
@@ -88,6 +90,8 @@ function startWorker(overrides = {}) {
       await this.run(ms, ms);
       await clock.advance(0);
     },
+    // Silent: the watchdog's clock goes on, no heartbeat at all.
+    silence: (ms) => clock.advance(ms),
     records: () => (files.get(log) ?? "").split("\n").filter(Boolean).map((line) => JSON.parse(line)),
     marker: () => files.get("/fake/hang-pending.json") ?? null,
     messages: () => posted.filter((message) => message.type === "hang").length,
@@ -129,6 +133,72 @@ function startWorker(overrides = {}) {
     assert.equal(worker.messages(), 1);
     assert.equal(worker.marker(), null, "the marker is gone once it recovered");
     assert.equal(watchdog.formatHangLine(records[0]), "main thread stalled for 1.3 s; cpu 0%, rss 0 MB; stack: busyWork (index.js:12:3)");
+  });
+
+  await check("a stall that ends before its stack capture settles says the stack is likely the code that ran next", async () => {
+    const worker = startWorker({}, { captureDelayMs: 500 });
+    await worker.run(1_000);
+    await worker.block(1_300);
+    await worker.run(1_000);
+    worker.stop();
+    const records = worker.records();
+    assert.equal(records.length, 1, JSON.stringify(records));
+    assert.equal(records[0].stack.length, 1, "the frames are kept");
+    assert.match(records[0].stackNote, /answered before this stack was taken/);
+
+    const settledFirst = startWorker({}, { captureDelayMs: 100 });
+    await settledFirst.run(1_000);
+    await settledFirst.block(1_300);
+    await settledFirst.run(1_000);
+    settledFirst.stop();
+    assert.equal(settledFirst.records()[0].stackNote, null, "a capture that settled during the stall carries no note");
+  });
+
+  await check("a stall open across a suspend-sized tick gap still ends with its record and clears the marker", async () => {
+    let now = 0;
+    const detector = createHangDetector({ thresholdMs: 5_000, checkIntervalMs: 125, stallThresholdMs: 1_000, now: () => now });
+    for (; now < 1_000; ) {
+      now += 125;
+      detector.tick();
+    }
+    now += 3_000;
+    assert.equal(detector.tick(), null, "the gap reads as a suspend");
+    now += 125;
+    assert.equal(detector.heartbeat()?.kind, "recovered", "the stall already reported still ends");
+
+    const worker = startWorker();
+    await worker.run(1_000);
+    await worker.silence(1_100);
+    clock.stall(3_000);
+    await worker.block(250);
+    await worker.run(500);
+    worker.stop();
+    assert.equal(worker.records().length, 1);
+    assert.equal(worker.records()[0].recovered, true);
+    assert.equal(worker.marker(), null);
+  });
+
+  await check("a stall still open at quit leaves no marker; a freeze still open at quit keeps it", async () => {
+    const stall = startWorker();
+    await stall.run(1_000);
+    await stall.silence(1_300);
+    assert.notEqual(stall.marker(), null);
+    stall.stop();
+    await clock.advance(0);
+    assert.equal(stall.marker(), null);
+    assert.equal(stall.records().length, 0);
+
+    const freeze = startWorker();
+    await freeze.run(1_000);
+    await freeze.silence(5_500);
+    freeze.stop();
+    await clock.advance(0);
+    assert.equal(JSON.parse(freeze.marker()).kind, undefined);
+  });
+
+  await check("a stall left from the previous session is worded as a stall", () => {
+    const record = { kind: "stall", durationMs: 1_300, cpuPercent: null, rssBytes: null, stack: null, stackNote: null };
+    assert.equal(watchdog.formatHangLine(record, true), "the previous session stalled for at least 1.3 s and closed before it recovered");
   });
 
   await check("at most 6 stall records in any hour, then one again after the hour", async () => {
