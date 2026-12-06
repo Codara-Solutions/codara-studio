@@ -760,7 +760,80 @@ function assertManagerDecisionMutationCurrent(runId: string | undefined): void {
 
 // A run's pasted keys outlive a restart beside the Pi sessions, which hold
 // them already; never in the run's own folder.
-setPastedKeyDir(() => join(codaraHome(), "pi-agent", "pasted-keys"));
+const pastedKeyDir = (): string => join(codaraHome(), "pi-agent", "pasted-keys");
+setPastedKeyDir(pastedKeyDir);
+
+// Async index of runs that have a persisted pasted-keys file on disk, plus any
+// run that had a secret scrubbed in this session. Lets hot saves and streaming
+// events skip synchronous readFileSync and recursive walks for the vast
+// majority of runs that never had a pasted secret.
+let pastedKeyRunsRoot: string | null = null;
+let pastedKeyRunsOnDisk: Set<string> | null = null;
+let pastedKeyRunsLoading: Promise<void> | null = null;
+const sessionPastedKeyRuns = new Set<string>();
+let unclaimedPastedSecretCount = 0;
+
+function ensurePastedKeyIndexAsync(): void {
+  const dir = pastedKeyDir();
+  if (pastedKeyRunsRoot !== dir) {
+    pastedKeyRunsRoot = dir;
+    pastedKeyRunsOnDisk = null;
+    pastedKeyRunsLoading = null;
+  }
+  if (pastedKeyRunsOnDisk || pastedKeyRunsLoading) return;
+  pastedKeyRunsLoading = fs
+    .readdir(dir)
+    .then((entries) => {
+      const ids = new Set<string>();
+      for (const name of entries) {
+        if (name.endsWith(".json")) ids.add(name.slice(0, -".json".length));
+      }
+      if (pastedKeyRunsRoot === dir) {
+        pastedKeyRunsOnDisk = ids;
+      }
+    })
+    .catch(() => {
+      if (pastedKeyRunsRoot === dir && !pastedKeyRunsOnDisk) {
+        pastedKeyRunsOnDisk = new Set();
+      }
+    })
+    .finally(() => {
+      if (pastedKeyRunsRoot === dir) pastedKeyRunsLoading = null;
+    });
+}
+
+function scrubRunPastedText(raw: string, runId?: string): string {
+  const scrubbed = scrubPastedText(raw, runId ?? "");
+  if (scrubbed !== raw) {
+    if (runId) sessionPastedKeyRuns.add(runId);
+    else unclaimedPastedSecretCount += 1;
+  } else if (runId && unclaimedPastedSecretCount > 0) {
+    sessionPastedKeyRuns.add(runId);
+  }
+  return scrubbed;
+}
+
+function forgetRunPastedKeyIndex(runId: string): void {
+  sessionPastedKeyRuns.delete(runId);
+  pastedKeyRunsOnDisk?.delete(runId);
+}
+
+function redactRunPayload<T>(runId: string | null | undefined, value: T): T {
+  if (!runId) return value;
+  const dir = pastedKeyDir();
+  if (pastedKeyRunsRoot !== dir) {
+    ensurePastedKeyIndexAsync();
+  }
+  if (
+    pastedKeyRunsRoot === dir &&
+    pastedKeyRunsOnDisk !== null &&
+    !pastedKeyRunsOnDisk.has(runId) &&
+    !sessionPastedKeyRuns.has(runId)
+  ) {
+    return value;
+  }
+  return redactPastedSecretsIn(runId, value);
+}
 
 // Events are written to events.jsonl; a key the user pasted never is
 // (pasted-secrets.ts), even when the model repeats it.
@@ -768,7 +841,7 @@ const appendEvent = (
   ...[input, ...rest]: Parameters<typeof appendEventRaw>
 ): ReturnType<typeof appendEventRaw> => {
   assertManagerDecisionMutationCurrent(input.runId);
-  return appendEventRaw(redactPastedSecretsIn(input.runId, input), ...rest);
+  return appendEventRaw(redactRunPayload(input.runId, input), ...rest);
 };
 
 const appendEvents = (
@@ -776,7 +849,7 @@ const appendEvents = (
 ): ReturnType<typeof appendEventsRaw> => {
   for (const input of inputs) assertManagerDecisionMutationCurrent(input.runId);
   return appendEventsRaw(
-    inputs.map((input) => redactPastedSecretsIn(input.runId, input)),
+    inputs.map((input) => redactRunPayload(input.runId, input)),
     ...rest,
   );
 };
@@ -785,12 +858,86 @@ const appendBufferedEvent = (
   ...[input, ...rest]: Parameters<typeof appendBufferedEventRaw>
 ): ReturnType<typeof appendBufferedEventRaw> => {
   assertManagerDecisionMutationCurrent(input.runId);
-  return appendBufferedEventRaw(redactPastedSecretsIn(input.runId, input), ...rest);
+  return appendBufferedEventRaw(redactRunPayload(input.runId, input), ...rest);
 };
 
-// One-shot per process: fired lazily from listRuns(). Keeps the runs/ dir
-// from growing unbounded (see RUN_RETENTION_KEEP).
+// One-shot per process: deferred after boot from listRuns(). Keeps the runs/
+// dir from growing unbounded (see RUN_RETENTION_KEEP).
+const RETENTION_SWEEP_DELAY_MS = 15_000;
 let didRetentionSweep = false;
+
+// Directory listing cache for listRuns() keyed by runsRoot() + directory
+// nanosecond mtime, plus a single-pass boot recovery scope so the 9 boot
+// recovery passes share one scan instead of calling readdir 10 times.
+let knownRunsRoot: string | null = null;
+let knownRunIds: Set<string> | null = null;
+let knownRunsDirMtimeNs = -1n;
+let bootScanDepth = 0;
+let bootScanRunIds: string[] | null = null;
+let bootScanRoot: string | null = null;
+
+// Runs whose directory has already been created on disk.
+const MAX_KNOWN_RUN_ARTIFACT_DIRS = 512;
+const knownRunArtifactDirs = new Set<string>();
+
+function rememberRunArtifactDir(runId: string): void {
+  knownRunArtifactDirs.delete(runId);
+  knownRunArtifactDirs.add(runId);
+  while (knownRunArtifactDirs.size > MAX_KNOWN_RUN_ARTIFACT_DIRS) {
+    const oldest = knownRunArtifactDirs.keys().next().value;
+    if (oldest === undefined) break;
+    knownRunArtifactDirs.delete(oldest);
+  }
+}
+
+// Trailing-debounced save queue for non-critical status-only mutations
+// (bridgeRuntimeStateToAttempt, markRunSeen). Cancelled immediately when an
+// authoritative saveRun executes for the same run, and drained on quit.
+interface PendingCoalescedSave {
+  timer: ReturnType<typeof setTimeout>;
+  run: RunState;
+}
+const pendingCoalescedSaves = new Map<string, PendingCoalescedSave>();
+
+function cancelCoalescedRunSave(runId: string): void {
+  const pending = pendingCoalescedSaves.get(runId);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingCoalescedSaves.delete(runId);
+}
+
+function scheduleCoalescedRunSave(run: RunState, delayMs: number): void {
+  runCache.set(run.id, run);
+  const existing = pendingCoalescedSaves.get(run.id);
+  if (existing) {
+    clearTimeout(existing.timer);
+  }
+  const timer = setTimeout(() => {
+    pendingCoalescedSaves.delete(run.id);
+    const latest = runCache.get(run.id) ?? run;
+    void saveRun(latest, { skipNormalize: true }).catch(() => undefined);
+  }, delayMs);
+  timer.unref?.();
+  pendingCoalescedSaves.set(run.id, { timer, run });
+}
+
+async function flushCoalescedRunSaves(runId?: string): Promise<void> {
+  const entries = runId
+    ? (() => {
+        const one = pendingCoalescedSaves.get(runId);
+        return one ? [[runId, one] as const] : [];
+      })()
+    : [...pendingCoalescedSaves.entries()];
+  if (entries.length === 0) return;
+  await Promise.all(
+    entries.map(([id, pending]) => {
+      clearTimeout(pending.timer);
+      pendingCoalescedSaves.delete(id);
+      const latest = runCache.get(id) ?? pending.run;
+      return saveRun(latest, { skipNormalize: true }).catch(() => undefined);
+    }),
+  );
+}
 const runDeletedListeners = new Set<
   (input: { workspaceId: string; runId: string }) => void | Promise<void>
 >();
@@ -1471,17 +1618,27 @@ async function runRetentionSweep(): Promise<void> {
         let status: unknown;
         let createdMs = Number.NEGATIVE_INFINITY;
         let readable = false;
-        try {
-          const raw = await fs.readFile(runPath(name), "utf8");
-          const parsed = JSON.parse(raw) as { createdAt?: unknown; status?: unknown };
+        const cached = runCache.get(name);
+        if (cached) {
           readable = true;
-          status = parsed.status;
-          if (typeof parsed.createdAt === "string") {
-            const parsedMs = Date.parse(parsed.createdAt);
+          status = cached.status;
+          if (typeof cached.createdAt === "string") {
+            const parsedMs = Date.parse(cached.createdAt);
             if (Number.isFinite(parsedMs)) createdMs = parsedMs;
           }
-        } catch {
-          // unreadable/corrupt means protected below
+        } else {
+          try {
+            const raw = await fs.readFile(runPath(name), "utf8");
+            const parsed = JSON.parse(raw) as { createdAt?: unknown; status?: unknown };
+            readable = true;
+            status = parsed.status;
+            if (typeof parsed.createdAt === "string") {
+              const parsedMs = Date.parse(parsed.createdAt);
+              if (Number.isFinite(parsedMs)) createdMs = parsedMs;
+            }
+          } catch {
+            // unreadable/corrupt means protected below
+          }
         }
         if (!Number.isFinite(createdMs)) {
           try {
@@ -1515,28 +1672,167 @@ async function runRetentionSweep(): Promise<void> {
   }
 }
 
-export async function listRuns(workspaceId?: string): Promise<RunState[]> {
-  // Lazy, one-shot retention sweep. Fire-and-forget so the user's first
-  // listRuns() doesn't pay the cost of N stats + rms; the next refresh will
-  // already see the pruned tree.
-  if (!didRetentionSweep) {
-    didRetentionSweep = true;
-    void runRetentionSweep();
+async function listRunDirNames(): Promise<string[]> {
+  const root = runsRoot();
+  if (bootScanDepth > 0 && bootScanRunIds !== null && bootScanRoot === root) {
+    return bootScanRunIds;
   }
-
-  let names: string[];
+  if (knownRunsRoot !== root) {
+    knownRunsRoot = root;
+    knownRunIds = null;
+    knownRunsDirMtimeNs = -1n;
+  }
+  let dirMtimeNs = -1n;
   try {
-    names = await fs.readdir(runsRoot());
+    const stat = await fs.stat(root, { bigint: true });
+    dirMtimeNs = stat.mtimeNs;
   } catch (err: unknown) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      knownRunIds = new Set();
+      knownRunsDirMtimeNs = -1n;
+      if (bootScanDepth > 0) {
+        bootScanRunIds = [];
+        bootScanRoot = root;
+      }
+      return [];
+    }
     throw err;
   }
+  if (knownRunIds !== null && dirMtimeNs === knownRunsDirMtimeNs) {
+    const names = [...knownRunIds];
+    if (bootScanDepth > 0) {
+      bootScanRunIds = names;
+      bootScanRoot = root;
+    }
+    return names;
+  }
+  let names: string[];
+  try {
+    names = await fs.readdir(root);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      knownRunIds = new Set();
+      knownRunsDirMtimeNs = -1n;
+      return [];
+    }
+    throw err;
+  }
+  knownRunIds = new Set(names);
+  knownRunsDirMtimeNs = dirMtimeNs;
+  if (bootScanDepth > 0) {
+    bootScanRunIds = names;
+    bootScanRoot = root;
+  }
+  return names;
+}
 
+/**
+ * Scope a multi-pass boot sequence so all nested listRuns() calls share a
+ * single directory scan and reuse the live runCache entries across passes.
+ */
+export async function withBootRunScan<T>(fn: () => Promise<T>): Promise<T> {
+  bootScanDepth += 1;
+  try {
+    return await fn();
+  } finally {
+    bootScanDepth -= 1;
+    if (bootScanDepth === 0) {
+      bootScanRunIds = null;
+      bootScanRoot = null;
+    }
+  }
+}
+
+/** Single-pass boot recovery covering all 9 managed-run recovery steps. */
+export async function recoverRunsOnBoot(): Promise<void> {
+  await withBootRunScan(async () => {
+    await recoverPendingConversationRewinds();
+    await recoverAbandonedActiveRpcQuestions();
+    await recoverOrphanedManagerTurns();
+    await recoverManagerTurnRecoveries();
+    await recoverPendingManagerResumes();
+    await recoverQueuedManagerInputs();
+    await recoverOrphanedManagedWorkerAttempts();
+    await completeSettledManagedRunsAfterRestart();
+    await pauseManagedRunsAfterRestart();
+  });
+}
+
+export async function listRuns(workspaceId?: string): Promise<RunState[]> {
+  ensurePastedKeyIndexAsync();
+  // Deferred one-shot retention sweep so startup never pays a second disk scan
+  // or N stats + rms while the window is booting.
+  if (!didRetentionSweep) {
+    didRetentionSweep = true;
+    const timer = setTimeout(() => {
+      void runRetentionSweep();
+    }, RETENTION_SWEEP_DELAY_MS);
+    timer.unref?.();
+  }
+
+  const names = await listRunDirNames();
   const runs = await Promise.all(names.map((name) => getRun(name)));
   return runs
     .filter((run): run is RunState => Boolean(run))
     .filter((run) => !workspaceId || run.workspaceId === workspaceId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+function summarizeRun(run: RunState): RunState {
+  const {
+    whiteboard: _whiteboard,
+    board: _board,
+    resultManifest: _resultManifest,
+    settingsSnapshot: _settingsSnapshot,
+    checkpoints: _checkpoints,
+    assumptions: _assumptions,
+    ...rest
+  } = run;
+  const keepQuestionIds = new Set<string>();
+  if (run.status === "blocked" || run.blockedOn) {
+    if (run.blockedOn?.questionMessageId) keepQuestionIds.add(run.blockedOn.questionMessageId);
+    for (const msg of unresolvedRunQuestions(run.humanMessages)) keepQuestionIds.add(msg.id);
+  }
+  const tailStart = Math.max(0, run.humanMessages.length - 4);
+  const humanMessages = run.humanMessages
+    .filter((msg, idx) => idx >= tailStart || keepQuestionIds.has(msg.id))
+    .map((msg) => {
+      if (keepQuestionIds.has(msg.id)) return msg;
+      const trimmedMessage = msg.message.length > 500 ? `${msg.message.slice(0, 500)}...` : msg.message;
+      const attachments = msg.attachments?.length ? [] : msg.attachments;
+      return trimmedMessage === msg.message && attachments === msg.attachments
+        ? msg
+        : { ...msg, message: trimmedMessage, ...(attachments ? { attachments } : {}) };
+    });
+  return {
+    ...rest,
+    ...(run.settingsSnapshot
+      ? {
+          settingsSnapshot: {
+            ...(typeof run.settingsSnapshot.workspaceCwd === "string"
+              ? { workspaceCwd: run.settingsSnapshot.workspaceCwd }
+              : {}),
+            ...(run.settingsSnapshot.projectPolicyMode !== undefined
+              ? { projectPolicyMode: run.settingsSnapshot.projectPolicyMode }
+              : {}),
+          },
+        }
+      : {}),
+    plans: run.plans.map((plan) => (plan.rawContent ? { ...plan, rawContent: "" } : plan)),
+    humanMessages,
+  };
+}
+
+/**
+ * Lightweight RunState projection for the workspace rail, global switcher, and
+ * cross-workspace status surfaces. Strips heavy document payloads (plan
+ * rawContent, whiteboard, board, resultManifest, checkpoints, assumptions, and
+ * older humanMessages) while keeping all status, title, workspace, timestamp,
+ * step, worker, and open-question metadata intact.
+ */
+export async function listRunSummaries(workspaceId?: string): Promise<RunState[]> {
+  const runs = await listRuns(workspaceId);
+  return runs.map(summarizeRun);
 }
 
 /** Keep persisted chats resumable when a named Cora profile is deleted. New
@@ -1674,7 +1970,7 @@ export async function startAutopilot(input: StartAutopilotInput): Promise<RunSta
   // The first message names the chat and, on the direct lane, becomes the
   // worker's task; scrubbed here, before either is written. Only the live
   // prompt that delivers it sees the key (pasted-secrets.ts).
-  if (input.initialUserNote) input = { ...input, initialUserNote: scrubPastedText(input.initialUserNote) };
+  if (input.initialUserNote) input = { ...input, initialUserNote: scrubRunPastedText(input.initialUserNote) };
   // "Always verify edits with a worker" promises a verifier on every change,
   // which only the managed path provides; an explicit direct request from the
   // caller still wins.
@@ -7511,24 +7807,21 @@ async function askManagerBackendUnderTurnLock(
         streamGauge.contextWindowTokens = event.contextWindowTokens;
       }
     }
-    void (async () => {
-      const current = await getRun(run.id);
-      if (!current || conversationEpoch(current) !== preparedTurn.conversationEpoch) return;
-      if (!current.sparkCalls.some(
-        (call) => call.id === callId && call.status === "started" && !call.completedAt,
-      )) return;
+    const emitForRun = (current: RunState | null): void => {
+      if (
+        !acceptingStreamEvents ||
+        !current ||
+        conversationEpoch(current) !== preparedTurn.conversationEpoch ||
+        !isManagerTurnCurrent(current, callId, preparedTurn.conversationEpoch) ||
+        !current.sparkCalls.some(
+          (call) => call.id === callId && call.status === "started" && !call.completedAt,
+        )
+      ) {
+        return;
+      }
       // Startup/system/tool stream records are not proof that the prompt reached
       // the provider. Only the backend's explicit onPromptAccepted callback may
       // advance input ownership to submitted.
-      const stillCurrent = await getRun(run.id);
-      if (
-        !acceptingStreamEvents ||
-        !stillCurrent ||
-        !isManagerTurnCurrent(stillCurrent, callId, preparedTurn.conversationEpoch) ||
-        !stillCurrent.sparkCalls.some(
-          (call) => call.id === callId && call.status === "started" && !call.completedAt,
-        )
-      ) return;
       const input = {
         timestamp: new Date().toISOString(),
         workspaceId: run.workspaceId,
@@ -7541,11 +7834,10 @@ async function askManagerBackendUnderTurnLock(
         },
       };
       // assistant_block is the only stream kind emitted at token cadence (one
-      // per text delta; see pi-turn). Buffer it so a
-      // streaming turn costs one journal append and one IPC send per ~50ms
-      // instead of per token. Every other kind (tool_use, tool_result,
-      // system_note, usage, error) is low-rate and appends directly — which also
-      // flushes whatever is buffered ahead of it, preserving emission order.
+      // per text delta; see pi-turn). Buffer it so a streaming turn costs one
+      // journal append and one IPC send per ~50ms instead of per token. Every
+      // other kind (tool_use, tool_result, system_note, usage, error) is
+      // low-rate and appends directly, flushing whatever is buffered ahead.
       if (event.kind === "assistant_block") {
         appendBufferedEvent(input);
         return;
@@ -7557,10 +7849,20 @@ async function askManagerBackendUnderTurnLock(
         broadcastLiveEvent({ ...input, id: `chat-tool-progress:${callId}:${event.toolUseId}` });
         return;
       }
-      await appendEvent(input);
-    })().catch((err) => {
-      console.warn("[run-store] appendEvent for chat stream event failed:", err);
-    });
+      void appendEvent(input).catch((err) => {
+        console.warn("[run-store] appendEvent for chat stream event failed:", err);
+      });
+    };
+    const cached = runCache.get(run.id);
+    if (cached) {
+      emitForRun(cached);
+      return;
+    }
+    void getRun(run.id)
+      .then((current) => emitForRun(current))
+      .catch((err) => {
+        console.warn("[run-store] appendEvent for chat stream event failed:", err);
+      });
   };
 
   // A Stop that landed while the prompt was prepared already settled this
@@ -11415,7 +11717,7 @@ export async function postRunQuestion(input: PostRunQuestionInput): Promise<Post
 
 /** Validate and answer exactly one question, then apply its resume strategy. */
 export async function answerRunQuestion(input: AnswerRunQuestionInput): Promise<RunState> {
-  input = { ...input, message: scrubPastedText(input.message, input.runId) };
+  input = { ...input, message: scrubRunPastedText(input.message, input.runId) };
   const run = await requireRun(input.runId);
   if (activeConversationRewinds.has(run.id)) {
     throw new Error("Conversation rewind is still in progress. Try answering again when it finishes.");
@@ -12970,7 +13272,7 @@ export async function addRunMessage(
   // A person may paste a key into the chat. Everything below writes the text
   // to run.json, events.jsonl or a worker's prompt, so it is scrubbed first;
   // only the live prompt that delivers it sees the key (pasted-secrets.ts).
-  if (input.author === "user") input = { ...input, message: scrubPastedText(input.message, input.runId) };
+  if (input.author === "user") input = { ...input, message: scrubRunPastedText(input.message, input.runId) };
   let run = await requireRun(input.runId);
   // A desktop chat may start on the direct lane; a follow-up that needs
   // parallel workers or a Studio surface the direct worker cannot write
@@ -14985,6 +15287,8 @@ export async function markRunSeen(input: MarkRunSeenInput): Promise<RunState> {
     type: "run.seen",
     message: "Run marked seen",
     payload: { previousSeen: run.seen ?? false },
+    skipNormalize: true,
+    deferSaveMs: 300,
     mutate: (draft, timestamp) => {
       if (draft.seen === true) return false;
       draft.seen = true;
@@ -16062,6 +16366,8 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
   await forgetRunMemory(run);
   await forgetRunLearning(run);
   forgetPastedKeys(run.id);
+  forgetRunPastedKeyIndex(run.id);
+  cancelCoalescedRunSave(run.id);
   await appendEvent({
     timestamp,
     workspaceId: run.workspaceId,
@@ -16113,6 +16419,9 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
   // Evict from the in-memory cache so a later getRun for this id falls
   // through to disk (and correctly returns null now that the file is gone).
   runCache.delete(run.id);
+  knownRunIds?.delete(run.id);
+  knownRunArtifactDirs.delete(run.id);
+  knownRunsDirMtimeNs = -1n;
   for (const listener of runDeletedListeners) {
     try {
       await listener({ workspaceId: run.workspaceId, runId: run.id });
@@ -19189,13 +19498,17 @@ function fallbackEffortHintForRuntime(
 }
 
 
-async function saveRun(run: RunState): Promise<void> {
+async function saveRun(
+  run: RunState,
+  options?: { skipNormalize?: boolean },
+): Promise<void> {
+  cancelCoalescedRunSave(run.id);
   const previous = runWriteQueues.get(run.id) ?? Promise.resolve();
   const next = previous
     .catch(() => {
       /* keep later writes moving after an earlier failure */
     })
-    .then(() => writeRunFile(run));
+    .then(() => writeRunFile(run, options?.skipNormalize === true));
   runWriteQueues.set(run.id, next);
   try {
     await next;
@@ -19211,19 +19524,35 @@ async function saveRun(run: RunState): Promise<void> {
   }
 }
 
-async function writeRunFile(run: RunState): Promise<void> {
-  normalizeRun(run);
+async function writeRunFile(run: RunState, skipNormalize = false): Promise<void> {
+  if (!skipNormalize) normalizeRun(run);
   // Keep the in-memory cache current. saveRun is the only caller and it
   // always routes here, so setting the cache here covers every persist path
   // (createRun, commitRunChange, and every ad-hoc saveRun in this module).
   runCache.set(run.id, run);
-  await fs.mkdir(runDir(run.id), { recursive: true });
+  if (!knownRunArtifactDirs.has(run.id)) {
+    await fs.mkdir(runDir(run.id), { recursive: true });
+    rememberRunArtifactDir(run.id);
+  }
+  if (knownRunIds && !knownRunIds.has(run.id)) {
+    knownRunIds.add(run.id);
+    knownRunsDirMtimeNs = -1n;
+  }
   const path = runPath(run.id);
   const tmp = `${path}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
-  // run.json is machine-read, never shown to a human, so persist it compact —
-  // no pretty-print whitespace. Human-facing artifacts (spark-call request/
-  // response files, final reports) stay pretty-printed elsewhere.
-  await fs.writeFile(tmp, JSON.stringify(redactPastedSecretsIn(run.id, run)), "utf8");
+  // run.json is machine-read, never shown to a human, so persist it compact
+  // with no pretty-print whitespace. Human-facing artifacts (spark-call
+  // request/response files, final reports) stay pretty-printed elsewhere.
+  const serialized = JSON.stringify(redactRunPayload(run.id, run));
+  try {
+    await fs.writeFile(tmp, serialized, "utf8");
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    knownRunArtifactDirs.delete(run.id);
+    await fs.mkdir(runDir(run.id), { recursive: true });
+    rememberRunArtifactDir(run.id);
+    await fs.writeFile(tmp, serialized, "utf8");
+  }
   let lastError: unknown = null;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
@@ -19657,6 +19986,8 @@ async function commitRunChange(
     workerTaskId?: string;
     payload?: Record<string, unknown>;
     sparkCallId?: string;
+    skipNormalize?: boolean;
+    deferSaveMs?: number;
     mutate: (draft: RunState, timestamp: string) => void | false;
   },
 ): Promise<RunState> {
@@ -19694,7 +20025,11 @@ async function commitRunChange(
       if (prevStatus !== "complete" && latest.status === "complete") {
         latest.seen = false;
       }
-      await saveRun(latest);
+      if (change.deferSaveMs && change.deferSaveMs > 0 && !isTerminalRunStatus(latest.status)) {
+        scheduleCoalescedRunSave(latest, change.deferSaveMs);
+      } else {
+        await saveRun(latest, change.skipNormalize ? { skipNormalize: true } : undefined);
+      }
       nextStatus = latest.status;
       persisted = true;
 
@@ -19841,8 +20176,8 @@ function scheduleRunCompletionTail(runId: string, completedRun?: RunState): void
 export async function flushRunCompletionTails(runId?: string): Promise<void> {
   // Shutdown funnels through here (main/index.ts flushAllStores), so it is also
   // where a quit mid-stream drains any coalesced chat.assistant_block events
-  // that have not hit their flush timer yet.
-  await flushBufferedEvents(runId);
+  // and coalesced status-only saves that have not hit their flush timer yet.
+  await Promise.all([flushBufferedEvents(runId), flushCoalescedRunSaves(runId)]);
   const pending = runId
     ? [runCompletionTails.get(runId)].filter(Boolean)
     : [...runCompletionTails.values()];
@@ -20506,8 +20841,9 @@ function bridgeRuntimeStateToAttempt(
   targetRun.updatedAt = timestamp;
   // Same fire-and-forget save pattern reportTerminalState uses: the
   // event below is the authoritative UI trigger, the run.json rewrite
-  // is bookkeeping that mustn't block the hook RPC reply.
-  void saveRun(targetRun).catch(() => undefined);
+  // is bookkeeping that mustn't block the hook RPC reply. Coalesce rapid
+  // runtime-state transitions into one disk write per 500 ms.
+  scheduleCoalescedRunSave(targetRun, 500);
   void appendEvent({
     timestamp,
     workspaceId: targetRun.workspaceId,

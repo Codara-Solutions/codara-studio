@@ -22,15 +22,7 @@ import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
 import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
 import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
-import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
-import {
-  listKeys as listSshKeys,
-  generateKey as generateSshKey,
-  importKey as importSshKey,
-  deleteKey as deleteSshKey,
-} from "./remote/ssh-keys";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import { browseRemoteDir } from "./remote/browse";
 import {
   answerAuthPrompt,
   answerHostKeyPrompt,
@@ -80,7 +72,6 @@ function assertLocalWorkspace(cwd: string, feature: string): void {
 }
 import { loadSettings, loadState, saveSettings, saveState } from "./storage";
 import { workspaceAllowedRoots } from "./workspace-state-edits";
-import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
@@ -100,7 +91,6 @@ import {
 import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
 import { streamGrep, type StreamGrepHandle } from "./search/grep";
-import { remoteStreamGrep } from "./remote/remote-search";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
 import type {
   SavedWorkflow,
@@ -173,10 +163,6 @@ import type {
   MemoryItemsView,
   MemoryLearningSettings,
 } from "@shared/memory-items";
-import {
-  deleteWorkerSession,
-  listAllWorkerSessions,
-} from "./worker-sessions";
 import {
   centerSummary,
   clearCenter,
@@ -857,11 +843,11 @@ function notifyViewFromIpc(
 }
 
 export function registerIpc(): void {
-  handle("onboarding:load", () => loadOnboardingProgress());
-  handle("onboarding:save", (_event, value: unknown) => saveOnboardingProgress(value));
-  handle("onboarding:check", () => setupService.check());
-  handle("onboarding:install", (_event, tool: unknown) => setupService.installTool(tool));
-  handle("onboarding:install-status", () => setupService.installStatus());
+  handle("onboarding:load", async () => (await import("./onboarding")).loadOnboardingProgress());
+  handle("onboarding:save", async (_event, value: unknown) => (await import("./onboarding")).saveOnboardingProgress(value));
+  handle("onboarding:check", async () => (await import("./onboarding")).setupService.check());
+  handle("onboarding:install", async (_event, tool: unknown) => (await import("./onboarding")).setupService.installTool(tool));
+  handle("onboarding:install-status", async () => (await import("./onboarding")).setupService.installStatus());
   // Account changes never close a terminal: a deleted account's home waits
   // for its terminals to exit. The pty layer owns the session table, so the
   // services learn which lease owners are still alive from it.
@@ -1224,9 +1210,6 @@ export function registerIpc(): void {
     return inspectWorkerModelCatalog(input?.force === true);
   });
 
-  // Remote access imports agent-sync directly, so its trash and Pi wiring must
-  // be in place before any phone-initiated removal, not on first IPC use.
-  void getAgentSync();
   handle(
     "agents:sync",
     async (_e, input?: { cwd?: string | null; dryRun?: boolean }) => {
@@ -1935,43 +1918,67 @@ export function registerIpc(): void {
   // tracked cwd), then checks via fs.stat. Sandboxed against the same
   // allow-list as the other read primitives so a hostile pty can't make the
   // renderer probe arbitrary disk locations.
+  const checkPathExists = async (
+    targetInput: unknown,
+    baseDirInput?: unknown,
+  ): Promise<{ exists: boolean; isFile: boolean; resolved: string }> => {
+    const target = typeof targetInput === "string" ? targetInput : "";
+    if (!target) return { exists: false, isFile: false, resolved: "" };
+    const base =
+      typeof baseDirInput === "string" && baseDirInput.length > 0
+        ? baseDirInput
+        : undefined;
+    // Terminal ctrl-click link probing is a local-fs feature; for a remote
+    // pane the base cwd is a ssh:// path and there's nothing local to stat.
+    if (isRemotePath(target) || (base && isRemotePath(base))) {
+      return { exists: false, isFile: false, resolved: target };
+    }
+    // `~/` is the user's home, as in a shell; an absolute target ignores
+    // the pane's cwd.
+    const expanded = /^~(?=[\\/])/.test(target) ? `${homedir()}${sep}${target.slice(2)}` : target;
+    // A relative name with no known folder names nothing; resolving it
+    // against Codara's own working directory would be a guess.
+    if (!base && !isAbsolute(expanded)) return { exists: false, isFile: false, resolved: expanded };
+    // Joined as text: kernelPath resolves any ".." through links the way
+    // the file will be read.
+    const resolved = await kernelPath(base && !isAbsolute(expanded) ? `${base}${sep}${expanded}` : expanded);
+    try {
+      await assertAllowedReadPathResolved(resolved);
+    } catch {
+      return { exists: false, isFile: false, resolved };
+    }
+    try {
+      const stat = await fs.stat(resolved);
+      return { exists: true, isFile: stat.isFile(), resolved };
+    } catch {
+      return { exists: false, isFile: false, resolved };
+    }
+  };
+
   handle(
     "fs:pathExists",
     async (
       _e,
       args: { target: string; baseDir?: string },
-    ): Promise<{ exists: boolean; isFile: boolean; resolved: string }> => {
-      const target = typeof args?.target === "string" ? args.target : "";
-      if (!target) return { exists: false, isFile: false, resolved: "" };
-      const base =
-        typeof args?.baseDir === "string" && args.baseDir.length > 0
-          ? args.baseDir
-          : undefined;
-      // Terminal ctrl-click link probing is a local-fs feature; for a remote
-      // pane the base cwd is a ssh:// path and there's nothing local to stat.
-      if (isRemotePath(target) || (base && isRemotePath(base))) {
-        return { exists: false, isFile: false, resolved: target };
+    ): Promise<{ exists: boolean; isFile: boolean; resolved: string }> =>
+      checkPathExists(args?.target, args?.baseDir),
+  );
+
+  // Batch path existence probe replacing N parallel fs:pathExists IPCs on focus.
+  const MAX_PATHS_EXIST_BATCH = 500;
+  handle(
+    "fs:pathsExist",
+    async (_e, paths: string[]): Promise<Record<string, boolean>> => {
+      if (!Array.isArray(paths) || paths.length === 0) return {};
+      const unique = [
+        ...new Set(paths.filter((p): p is string => typeof p === "string" && p.length > 0)),
+      ].slice(0, MAX_PATHS_EXIST_BATCH);
+      const results = await Promise.all(unique.map((target) => checkPathExists(target)));
+      const out: Record<string, boolean> = {};
+      for (let i = 0; i < unique.length; i += 1) {
+        out[unique[i]] = results[i].exists;
       }
-      // `~/` is the user's home, as in a shell; an absolute target ignores
-      // the pane's cwd.
-      const expanded = /^~(?=[\\/])/.test(target) ? `${homedir()}${sep}${target.slice(2)}` : target;
-      // A relative name with no known folder names nothing; resolving it
-      // against Codara's own working directory would be a guess.
-      if (!base && !isAbsolute(expanded)) return { exists: false, isFile: false, resolved: expanded };
-      // Joined as text: kernelPath resolves any ".." through links the way
-      // the file will be read.
-      const resolved = await kernelPath(base && !isAbsolute(expanded) ? `${base}${sep}${expanded}` : expanded);
-      try {
-        await assertAllowedReadPathResolved(resolved);
-      } catch {
-        return { exists: false, isFile: false, resolved };
-      }
-      try {
-        const stat = await fs.stat(resolved);
-        return { exists: true, isFile: stat.isFile(), resolved };
-      } catch {
-        return { exists: false, isFile: false, resolved };
-      }
+      return out;
     },
   );
 
@@ -2973,6 +2980,11 @@ export function registerIpc(): void {
     return listRuns(workspaceId);
   });
 
+  handle("orchestration:listRunSummaries", async (_e, workspaceId?: string): Promise<RunState[]> => {
+    const { listRunSummaries } = await getRunStore();
+    return listRunSummaries(workspaceId);
+  });
+
   handle("orchestration:listEvents", async (_e, runId: string): Promise<SparkEvent[]> => {
     return listEvents(runId);
   });
@@ -3146,26 +3158,24 @@ export function registerIpc(): void {
 
   // Push accepted board writes at every window. Board commits ride the
   // orchestration event bus (run.board_updated / run.board_nudged), so the
-  // push is derived from it rather than a second listener registry. Cadence is
-  // human-scale (drags, card edits, agent lane moves), so a plain
-  // getAllWindows fan-out is enough.
-  void (async () => {
-    const { getRun } = await getRunStore();
-    subscribeToEvents((event) => {
-      if (!event.runId) return;
-      if (event.type !== "run.board_updated" && event.type !== "run.board_nudged") return;
-      const runId = event.runId;
-      void getRun(runId)
-        .then((run) => {
-          if (!run?.board) return;
-          for (const win of BrowserWindow.getAllWindows()) {
-            if (win.webContents.isDestroyed()) continue;
-            win.webContents.send("board:changed", { runId, board: run.board });
-          }
-        })
-        .catch((err: unknown) => console.warn("[board] change push failed:", err));
-    });
-  })().catch((err: unknown) => console.error("[board] change push wiring failed:", err));
+  // push is derived from it rather than a second listener registry. Load
+  // run-store lazily only when a board event actually fires so boot does not
+  // eagerly pull in run-store during IPC registration.
+  subscribeToEvents((event) => {
+    if (!event.runId) return;
+    if (event.type !== "run.board_updated" && event.type !== "run.board_nudged") return;
+    const runId = event.runId;
+    void getRunStore()
+      .then(({ getRun }) => getRun(runId))
+      .then((run) => {
+        if (!run?.board) return;
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (win.webContents.isDestroyed()) continue;
+          win.webContents.send("board:changed", { runId, board: run.board });
+        }
+      })
+      .catch((err: unknown) => console.warn("[board] change push failed:", err));
+  });
 
   // ── Scheduler ───────────────────────────────────────────────────────────
   // Thin IPC over the scheduler registry stub (scheduler.ts). Cron firing is
@@ -3568,10 +3578,11 @@ export function registerIpc(): void {
   handle(
     "agentSession:listAll",
     async (): Promise<WorkerSessionSummary[]> => {
-      const [execution, claudeExecution, grokExecution] = await Promise.all([
+      const [execution, claudeExecution, grokExecution, { listAllWorkerSessions }] = await Promise.all([
         resolveNewNativeCodexProfile(),
         resolveNewNativeClaudeProfile(),
         resolveNewNativeGrokProfile(),
+        import("./worker-sessions"),
       ]);
       const items = await listAllWorkerSessions({
         codexHome: execution.stateHome,
@@ -3595,6 +3606,7 @@ export function registerIpc(): void {
       if (typeof input?.cwd === "string") {
         assertLocalWorkspace(input.cwd, "Worker session deletion");
       }
+      const { deleteWorkerSession } = await import("./worker-sessions");
       if (input.runtime === "claude") {
         const execution = await resolveFrozenNativeClaudeProfile(
           input.nativeClaudeProfileId,
@@ -4185,7 +4197,10 @@ export function registerIpc(): void {
       const searchId = `search-${Date.now().toString(36)}-${(searchCounter++).toString(36)}`;
       const hitChannel = `search:hit:${searchId}`;
       const doneChannel = `search:done:${searchId}`;
-      const handle = (remote ? remoteStreamGrep : streamGrep)(
+      const runGrep = remote
+        ? (await import("./remote/remote-search")).remoteStreamGrep
+        : streamGrep;
+      const handle = runGrep(
         opts,
         // streamGrep batches hits, so each message carries an array — keeps
         // a 2000-hit search to a handful of IPC sends.
@@ -4318,11 +4333,12 @@ export function registerIpc(): void {
   // the host (main-only, with its proxy argv) so remote:connect can use it.
   handle(
     "remote:codara-boxes:list",
-    async (): Promise<CodaraBoxesListResult> => listCodaraBoxes(),
+    async (): Promise<CodaraBoxesListResult> => (await import("./remote/codara-boxes")).listCodaraBoxes(),
   );
   handle(
     "remote:codara-boxes:connect-info",
     async (_e, boxId: string): Promise<CodaraBoxConnectInfoResult> => {
+      const { codaraBoxConnectInfo, isBoxId } = await import("./remote/codara-boxes");
       if (!isBoxId(boxId)) return { ok: false, code: "failed", message: "That is not a box id." };
       const info = await codaraBoxConnectInfo(boxId);
       if (!info.ok) return info;
@@ -4349,19 +4365,22 @@ export function registerIpc(): void {
     disconnectHost(hostId);
   });
   // SSH key management for the SSH manager dialog's Keys tab.
-  handle("sshKeys:list", async (): Promise<SshKeyInfo[]> => listSshKeys());
+  handle("sshKeys:list", async (): Promise<SshKeyInfo[]> => (await import("./remote/ssh-keys")).listKeys());
   handle(
     "sshKeys:generate",
     async (
       _e,
       opts: { name: string; passphrase?: string; comment?: string },
-    ): Promise<SshKeyInfo> => generateSshKey(opts),
+    ): Promise<SshKeyInfo> => (await import("./remote/ssh-keys")).generateKey(opts),
   );
   handle(
     "sshKeys:import",
-    async (_e, sourcePath: string): Promise<SshKeyImportResult> => importSshKey(sourcePath),
+    async (_e, sourcePath: string): Promise<SshKeyImportResult> =>
+      (await import("./remote/ssh-keys")).importKey(sourcePath),
   );
-  handle("sshKeys:delete", async (_e, name: string): Promise<void> => deleteSshKey(name));
+  handle("sshKeys:delete", async (_e, name: string): Promise<void> =>
+    (await import("./remote/ssh-keys")).deleteKey(name),
+  );
   handle(
     "remote:status",
     async (_e, hostId: string): Promise<RemoteConnectionStatus> => getConnectionStatus(hostId),
@@ -4369,7 +4388,7 @@ export function registerIpc(): void {
   handle(
     "remote:browse",
     async (_e, args: { hostId: string; path: string | null }): Promise<RemoteBrowseResult> =>
-      browseRemoteDir(args.hostId, args.path),
+      (await import("./remote/browse")).browseRemoteDir(args.hostId, args.path),
   );
   ipcMain.on("remote:authPromptAnswer", (e, answer: RemoteAuthPromptAnswer) => {
     // Answers an SSH auth prompt (password/passphrase/host-key acceptance);
@@ -4381,6 +4400,12 @@ export function registerIpc(): void {
   // device summaries, the pairing state, and the QR payload string; key
   // material and pairing secret internals stay in main.
   handle("remoteAccess:getStatus", async (_event): Promise<RemoteAccessStatus> => {
+    if (!remoteAccessMod && getPreferenceCached("remoteAccessEnabled") !== true) {
+      const prefs = await loadPreferences();
+      if (prefs.remoteAccessEnabled !== true) {
+        return { state: "disabled", detail: "", port: null, relayReady: false };
+      }
+    }
     const service = await getRemoteAccess();
     return service.getStatus();
   });

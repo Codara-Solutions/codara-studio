@@ -137,7 +137,7 @@ async function main() {
     /deleteAgentTerminalRun\(run\.id\)/,
     "settlement cleanup must preserve explicitly retained service terminals",
   );
-  const saveAt = commit.indexOf("await saveRun(latest)");
+  const saveAt = commit.search(/await saveRun\(latest\b/);
   const settleAt = commit.indexOf("settleAgentTerminalRun(run.id)");
   const appendAt = commit.indexOf("await appendEvents(events)");
   assert(

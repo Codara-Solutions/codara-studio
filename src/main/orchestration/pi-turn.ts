@@ -199,7 +199,7 @@ export class PiTurnAccumulator {
   private readonly toolIds = new Set<string>();
   private readonly completedToolIds = new Set<string>();
   private readonly failedToolIds = new Set<string>();
-  private readonly streamedText = new Map<string, string>();
+  private readonly streamedText = new Map<string, string[]>();
   private readonly completedText = new Map<string, string>();
   private readonly assistantOrder: string[] = [];
   private assistantSequence = 0;
@@ -264,7 +264,12 @@ export class PiTurnAccumulator {
       // agree with, and minting one would count a phantom assistant message.
       if (!message && !this.currentAssistantId) return;
       const messageId = message ? this.ensureAssistant(message) : this.currentAssistantId!;
-      this.streamedText.set(messageId, `${this.streamedText.get(messageId) ?? ""}${delta.delta}`);
+      let chunks = this.streamedText.get(messageId);
+      if (!chunks) {
+        chunks = [];
+        this.streamedText.set(messageId, chunks);
+      }
+      chunks.push(delta.delta);
       this.onStream?.({ kind: "assistant_block", messageId, text: delta.delta });
       return;
     }
@@ -462,7 +467,7 @@ export class PiTurnAccumulator {
       ? (
           this.completedText.has(finalAssistantId)
             ? this.completedText.get(finalAssistantId)
-            : this.streamedText.get(finalAssistantId)
+            : this.streamedText.get(finalAssistantId)?.join("")
         )?.trim() ?? ""
       : "";
     return {

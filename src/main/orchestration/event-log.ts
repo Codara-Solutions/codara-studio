@@ -48,11 +48,25 @@ interface RunJournalState {
 const runAppendQueues = new Map<string, Promise<void>>();
 const runJournalStates = new Map<string, RunJournalState>();
 
+// Bounded LRU cache of parsed event journals per run so warm chat switches
+// and cursor pagination avoid re-reading and re-parsing events.jsonl on main.
+const MAX_CACHED_RUN_EVENTS = 16;
+const runEventsCache = new Map<string, SparkEvent[]>();
+
+// Runs whose directory has already been ensured on disk; avoids a redundant
+// recursive mkdir syscall on every 50 ms flush batch.
+const MAX_KNOWN_RUN_DIRS = 512;
+const knownRunDirs = new Set<string>();
+
+// Tail window for readJournalState so opening a large journal for append reads
+// only the final 32 KB instead of parsing the entire file from byte 0.
+const JOURNAL_STATE_TAIL_BYTES = 32 * 1024;
+
 // Token-cadence stream events (chat.assistant_block) arrive tens-to-hundreds of
 // times a second. Appending each one individually costs a mkdir + appendFile and
 // a webContents.send per window per token. appendBufferedEvent parks them in a
-// per-run buffer that is drained as ONE appendEvents batch — one file append,
-// one IPC message — every STREAM_FLUSH_INTERVAL_MS.
+// per-run buffer that is drained as ONE appendEvents batch (one file append,
+// one IPC message) every STREAM_FLUSH_INTERVAL_MS.
 const STREAM_FLUSH_INTERVAL_MS = 50;
 // Hard ceiling so a burst that outruns the timer cannot grow the buffer without
 // bound (or produce a single multi-megabyte append).
@@ -60,41 +74,143 @@ const MAX_BUFFERED_EVENTS = 256;
 
 interface PendingBuffer {
   inputs: AppendEventInput[];
+  bufferedCount: number;
   timer: ReturnType<typeof setTimeout> | null;
 }
 
 const pendingBuffers = new Map<string, PendingBuffer>();
 
+function touchRunEventsCache(runId: string, events: SparkEvent[]): void {
+  runEventsCache.delete(runId);
+  runEventsCache.set(runId, events);
+  while (runEventsCache.size > MAX_CACHED_RUN_EVENTS) {
+    const oldest = runEventsCache.keys().next().value;
+    if (oldest === undefined) break;
+    runEventsCache.delete(oldest);
+  }
+}
+
+function rememberRunDir(runId: string): void {
+  knownRunDirs.delete(runId);
+  knownRunDirs.add(runId);
+  while (knownRunDirs.size > MAX_KNOWN_RUN_DIRS) {
+    const oldest = knownRunDirs.keys().next().value;
+    if (oldest === undefined) break;
+    knownRunDirs.delete(oldest);
+  }
+}
+
+function canCoalesceAssistantBlock(
+  previous: AppendEventInput,
+  next: AppendEventInput,
+): boolean {
+  if (previous.type !== "chat.assistant_block" || next.type !== "chat.assistant_block") {
+    return false;
+  }
+  if (previous.id !== undefined || next.id !== undefined) return false;
+  if (
+    previous.workspaceId !== next.workspaceId ||
+    previous.runId !== next.runId ||
+    previous.stepId !== next.stepId ||
+    previous.workerTaskId !== next.workerTaskId ||
+    previous.attemptId !== next.attemptId ||
+    previous.sparkCallId !== next.sparkCallId ||
+    previous.message !== next.message
+  ) {
+    return false;
+  }
+  const prevPayload = previous.payload;
+  const nextPayload = next.payload;
+  if (!prevPayload || !nextPayload) return false;
+  if (
+    typeof prevPayload.messageId !== "string" ||
+    prevPayload.messageId.length === 0 ||
+    prevPayload.messageId !== nextPayload.messageId
+  ) {
+    return false;
+  }
+  if (prevPayload.conversationEpoch !== nextPayload.conversationEpoch) return false;
+  return typeof prevPayload.text === "string" && typeof nextPayload.text === "string";
+}
+
 function validSequence(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
+function scanFullJournalState(raw: string): RunJournalState {
+  let journalPosition = 0;
+  let highWater = 0;
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    journalPosition += 1;
+    highWater = Math.max(highWater, journalPosition);
+    try {
+      const parsed = JSON.parse(line) as { sequence?: unknown };
+      if (validSequence(parsed.sequence)) highWater = Math.max(highWater, parsed.sequence);
+    } catch {
+      // A malformed historical line still occupies a journal position. It is
+      // skipped by listEvents, but new events must advance past it.
+    }
+  }
+  return {
+    highWater,
+    needsLeadingNewline: raw.length > 0 && !/[\r\n]$/.test(raw),
+  };
+}
+
 async function readJournalState(runId: string): Promise<RunJournalState> {
+  const filePath = eventsPath(runId);
+  let handle: fs.FileHandle | null = null;
   try {
-    const raw = await fs.readFile(eventsPath(runId), "utf8");
-    let journalPosition = 0;
-    let highWater = 0;
-    for (const line of raw.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      journalPosition += 1;
-      highWater = Math.max(highWater, journalPosition);
-      try {
-        const parsed = JSON.parse(line) as { sequence?: unknown };
-        if (validSequence(parsed.sequence)) highWater = Math.max(highWater, parsed.sequence);
-      } catch {
-        // A malformed historical line still occupies a journal position. It is
-        // skipped by listEvents, but new events must advance past it.
+    handle = await fs.open(filePath, "r");
+    const stat = await handle.stat();
+    if (stat.size === 0) {
+      return { highWater: 0, needsLeadingNewline: false };
+    }
+    if (stat.size <= JOURNAL_STATE_TAIL_BYTES) {
+      const buffer = Buffer.allocUnsafe(stat.size);
+      const { bytesRead } = await handle.read(buffer, 0, stat.size, 0);
+      return scanFullJournalState(buffer.subarray(0, bytesRead).toString("utf8"));
+    }
+
+    const offset = stat.size - JOURNAL_STATE_TAIL_BYTES;
+    const buffer = Buffer.allocUnsafe(JOURNAL_STATE_TAIL_BYTES);
+    const { bytesRead } = await handle.read(buffer, 0, JOURNAL_STATE_TAIL_BYTES, offset);
+    const tail = buffer.subarray(0, bytesRead).toString("utf8");
+    const needsLeadingNewline = tail.length > 0 && !/[\r\n]$/.test(tail);
+    const firstNewline = tail.indexOf("\n");
+    if (firstNewline !== -1) {
+      let maxSeq = 0;
+      let lastNonEmptyHasSeq = false;
+      for (const line of tail.slice(firstNewline + 1).split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        lastNonEmptyHasSeq = false;
+        try {
+          const parsed = JSON.parse(line) as { sequence?: unknown };
+          if (validSequence(parsed.sequence)) {
+            maxSeq = Math.max(maxSeq, parsed.sequence);
+            lastNonEmptyHasSeq = true;
+          }
+        } catch {
+          // Malformed trailing line triggers fallback to the full scan below.
+        }
+      }
+      if (maxSeq > 0 && lastNonEmptyHasSeq) {
+        return { highWater: maxSeq, needsLeadingNewline };
       }
     }
-    return {
-      highWater,
-      needsLeadingNewline: raw.length > 0 && !/[\r\n]$/.test(raw),
-    };
+
+    // Fallback when no sequenced trailing line fits in the tail window
+    // (legacy unsequenced journal, oversized final line, or corrupt tail).
+    const raw = await fs.readFile(filePath, "utf8");
+    return scanFullJournalState(raw);
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return { highWater: 0, needsLeadingNewline: false };
     }
     throw err;
+  } finally {
+    await handle?.close().catch(() => undefined);
   }
 }
 
@@ -131,8 +247,19 @@ function enqueueAppend(runId: string, inputs: AppendEventInput[]): Promise<Spark
       const prefix = state.needsLeadingNewline ? "\n" : "";
       const journalText = `${prefix}${events.map((event) => JSON.stringify(event)).join("\n")}\n`;
 
-      await fs.mkdir(runDir(runId), { recursive: true });
-      await fs.appendFile(eventsPath(runId), journalText, "utf8");
+      if (!knownRunDirs.has(runId)) {
+        await fs.mkdir(runDir(runId), { recursive: true });
+        rememberRunDir(runId);
+      }
+      try {
+        await fs.appendFile(eventsPath(runId), journalText, "utf8");
+      } catch (err: unknown) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        knownRunDirs.delete(runId);
+        await fs.mkdir(runDir(runId), { recursive: true });
+        rememberRunDir(runId);
+        await fs.appendFile(eventsPath(runId), journalText, "utf8");
+      }
 
       // Advance the sequence cache only after persistence succeeds. Broadcast is
       // deliberately after the write and remains inside the same queue slot, so
@@ -140,6 +267,11 @@ function enqueueAppend(runId: string, inputs: AppendEventInput[]): Promise<Spark
       state.highWater += events.length;
       state.needsLeadingNewline = false;
       runJournalStates.set(runId, state);
+      const cached = runEventsCache.get(runId);
+      if (cached) {
+        cached.push(...events);
+        touchRunEventsCache(runId, cached);
+      }
       appended = events;
       broadcast(events);
     });
@@ -222,12 +354,27 @@ export function appendBufferedEvent(input: AppendEventInput): void {
 
   let buffer = pendingBuffers.get(runId);
   if (!buffer) {
-    buffer = { inputs: [], timer: null };
+    buffer = { inputs: [], bufferedCount: 0, timer: null };
     pendingBuffers.set(runId, buffer);
   }
-  buffer.inputs.push(input);
+  const previous = buffer.inputs.length > 0 ? buffer.inputs[buffer.inputs.length - 1] : undefined;
+  if (previous && canCoalesceAssistantBlock(previous, input)) {
+    const prevPayload = previous.payload!;
+    const nextPayload = input.payload!;
+    buffer.inputs[buffer.inputs.length - 1] = {
+      ...previous,
+      timestamp: input.timestamp ?? previous.timestamp,
+      payload: {
+        ...prevPayload,
+        text: `${prevPayload.text as string}${nextPayload.text as string}`,
+      },
+    };
+  } else {
+    buffer.inputs.push(input);
+  }
+  buffer.bufferedCount += 1;
 
-  if (buffer.inputs.length >= MAX_BUFFERED_EVENTS) {
+  if (buffer.inputs.length >= MAX_BUFFERED_EVENTS || buffer.bufferedCount >= MAX_BUFFERED_EVENTS) {
     void drainBuffer(runId).catch((err) => {
       console.warn(`[spark] flushing buffered events for run ${runId} failed:`, err);
     });
@@ -291,6 +438,8 @@ export function forgetRunEventState(runId: string): void {
   if (buffer?.timer) clearTimeout(buffer.timer);
   pendingBuffers.delete(runId);
   runJournalStates.delete(runId);
+  runEventsCache.delete(runId);
+  knownRunDirs.delete(runId);
 }
 
 // --- Fan-out event helpers --------------------------------------------------
@@ -403,23 +552,46 @@ export async function appendRegressionRevertEvent(input: {
 }
 
 export async function listEvents(runId: string): Promise<SparkEvent[]> {
+  const cached = runEventsCache.get(runId);
+  if (cached) {
+    touchRunEventsCache(runId, cached);
+    return cached.slice();
+  }
+  const beforeState = runJournalStates.get(runId);
+  const beforeHighWater = beforeState?.highWater ?? -1;
   try {
     const raw = await fs.readFile(eventsPath(runId), "utf8");
     const events: SparkEvent[] = [];
     let journalPosition = 0;
+    let highWater = 0;
     for (const line of raw.split(/\r?\n/)) {
       if (!line.trim()) continue;
       journalPosition += 1;
+      highWater = Math.max(highWater, journalPosition);
       try {
         const event = JSON.parse(line) as SparkEvent;
         // Legacy lines are normalized only in memory. Their deterministic
         // synthetic sequence is their non-empty JSONL position; the file is
         // never rewritten and no historical transition is rebroadcast.
         if (!validSequence(event.sequence)) event.sequence = journalPosition;
+        else highWater = Math.max(highWater, event.sequence);
         events.push(event);
       } catch (parseErr) {
         console.warn(`[spark] skipping unparsable event line for run ${runId}:`, parseErr);
       }
+    }
+    const unchanged =
+      runJournalStates.get(runId) === beforeState &&
+      (beforeState?.highWater ?? -1) === beforeHighWater;
+    if (unchanged) {
+      touchRunEventsCache(runId, events);
+      if (!beforeState) {
+        runJournalStates.set(runId, {
+          highWater,
+          needsLeadingNewline: raw.length > 0 && !/[\r\n]$/.test(raw),
+        });
+      }
+      return events.slice();
     }
     return events;
   } catch (err: unknown) {

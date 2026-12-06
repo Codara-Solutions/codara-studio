@@ -299,6 +299,38 @@ function isMissingIpcHandlerError(err: unknown, channel: string): boolean {
   return message.includes(`No handler registered for '${channel}'`);
 }
 
+function onChannel<T>(channel: string, handler: (payload: T) => void): () => void {
+  const listener = (_e: Electron.IpcRendererEvent, payload: T) => handler(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.off(channel, listener);
+}
+
+function onChannelVoid(channel: string, handler: () => void): () => void {
+  const listener = () => handler();
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.off(channel, listener);
+}
+
+function invokeOr<T>(channel: string, args: unknown, fallback: () => T): Promise<T> {
+  return (args === undefined ? ipcRenderer.invoke(channel) : ipcRenderer.invoke(channel, args)).catch((err: unknown) => {
+    if (isMissingIpcHandlerError(err, channel)) return fallback();
+    throw err;
+  });
+}
+
+// Single shared dispatcher for orchestration:event and orchestration:events-batch
+// so N renderer subscribers attach one pair of ipcRenderer listeners instead of 2N.
+const orchEventListeners = new Set<OrchestrationEventHandler>();
+let orchEventsBound = false;
+const onOrchEvent = (_e: Electron.IpcRendererEvent, event: SparkEvent): void => {
+  for (const h of orchEventListeners) h(event);
+};
+const onOrchEventsBatch = (_e: Electron.IpcRendererEvent, events: SparkEvent[]): void => {
+  for (const event of events) {
+    for (const h of orchEventListeners) h(event);
+  }
+};
+
 // One SessionStart hook record from the pane → session-identity registry
 // (src/main/agent-session-registry.ts). Mirrors that module's shape; kept
 // local so the preload stays free of main-process imports.
@@ -331,20 +363,13 @@ const api = {
     // Main-side clients such as the `cora` CLI can create a workspace while
     // the renderer is already open. Push the authoritative state immediately
     // so the new Cora session appears without requiring an app restart.
-    onChanged: (handler: (state: AppState) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, state: AppState) => handler(state);
-      ipcRenderer.on("state:changed", listener);
-      return () => ipcRenderer.off("state:changed", listener);
-    },
+    onChanged: (handler: (state: AppState) => void): (() => void) => onChannel("state:changed", handler),
   },
   workspace: {
     // An agent created or removed a worktree through the Codara Studio MCP.
     // The rail itself follows state:changed; this only carries the toast.
-    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: AgentWorktreeEvent) => handler(payload);
-      ipcRenderer.on("workspace:agentEvent", listener);
-      return () => ipcRenderer.off("workspace:agentEvent", listener);
-    },
+    onAgentEvent: (handler: (event: AgentWorktreeEvent) => void): (() => void) =>
+      onChannel("workspace:agentEvent", handler),
   },
   settings: {
     load: (): Promise<AppSettings> => ipcRenderer.invoke("settings:load"),
@@ -391,11 +416,7 @@ const api = {
       input: NativeCliAccountProfileInput,
     ): Promise<NativeCliAccountDeleteResult> =>
       ipcRenderer.invoke("native-cli-accounts:delete", input),
-    onChanged: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("native-cli-accounts:changed", listener);
-      return () => ipcRenderer.off("native-cli-accounts:changed", listener);
-    },
+    onChanged: (handler: () => void): (() => void) => onChannelVoid("native-cli-accounts:changed", handler),
   },
   piSubscriptions: {
     status: (): Promise<PiSubscriptionOverview> => ipcRenderer.invoke("pi-subscriptions:status"),
@@ -442,12 +463,8 @@ const api = {
     // Re-sends this window's open sign-in as events; resolves to its request.
     resumeLogin: (): Promise<PiSubscriptionProfileLoginRequest | null> =>
       ipcRenderer.invoke("pi-subscriptions:resume-login"),
-    onEvent: (handler: (event: PiSubscriptionAuthEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, authEvent: PiSubscriptionAuthEvent) =>
-        handler(authEvent);
-      ipcRenderer.on("pi-subscriptions:event", listener);
-      return () => ipcRenderer.off("pi-subscriptions:event", listener);
-    },
+    onEvent: (handler: (event: PiSubscriptionAuthEvent) => void): (() => void) =>
+      onChannel("pi-subscriptions:event", handler),
     installRuntime: (): Promise<PiSubscriptionOverview> =>
       ipcRenderer.invoke("pi-runtime:install"),
     usage: (force = false): Promise<PiUsageOverview> =>
@@ -460,12 +477,8 @@ const api = {
     // back to its curated rows instead of failing to render.
     catalog: (force = false): Promise<PiCatalogModel[]> =>
       ipcRenderer.invoke("pi-models:catalog", { force }).catch(() => []),
-    onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void): (() => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, installEvent: PiRuntimeInstallEvent) =>
-        handler(installEvent);
-      ipcRenderer.on("pi-runtime:install-event", listener);
-      return () => ipcRenderer.off("pi-runtime:install-event", listener);
-    },
+    onRuntimeInstallEvent: (handler: (event: PiRuntimeInstallEvent) => void): (() => void) =>
+      onChannel("pi-runtime:install-event", handler),
   },
   workerModels: {
     catalog: (force = false): Promise<WorkerModelCatalog> =>
@@ -484,118 +497,55 @@ const api = {
   },
   agents: {
     sync: (input?: { cwd?: string | null; dryRun?: boolean }): Promise<AgentSyncResult> =>
-      ipcRenderer.invoke("agents:sync", input ?? {}).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:sync")) throw err;
+      invokeOr("agents:sync", input ?? {}, () => {
         const now = new Date().toISOString();
-        return {
-          startedAt: now,
-          completedAt: now,
-          mcp: { toClaude: [], toCodex: [], skipped: [], errors: ["Restart Codara to enable agent sync."] },
-          skills: { toClaude: [], toCodex: [], skipped: [], errors: ["Restart Codara to enable agent sync."] },
-        };
+        const e = ["Restart Codara to enable agent sync."];
+        return { startedAt: now, completedAt: now, mcp: { toClaude: [], toCodex: [], skipped: [], errors: e }, skills: { toClaude: [], toCodex: [], skipped: [], errors: e } };
       }),
     assets: (input?: { cwd?: string | null }): Promise<AgentAssetInventory> =>
-      ipcRenderer.invoke("agents:assets", input ?? {}).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:assets")) return { mcp: [], skills: [] };
-        throw err;
-      }),
+      invokeOr("agents:assets", input ?? {}, () => ({ mcp: [], skills: [] })),
     deleteAsset: (id: string): Promise<AgentAssetDeleteResult> =>
-      ipcRenderer.invoke("agents:deleteAsset", { id }).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:deleteAsset")) {
-          return { ok: false, deleted: [], error: "Restart Codara to enable agent asset deletion." };
-        }
-        throw err;
-      }),
+      invokeOr("agents:deleteAsset", { id }, () => ({ ok: false, deleted: [], error: "Restart Codara to enable agent asset deletion." })),
     installAsset: (id: string, target: "claude" | "codex" | "grok"): Promise<AgentAssetInstallResult> =>
-      ipcRenderer.invoke("agents:installAsset", { id, target }).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:installAsset")) {
-          return { ok: false, installed: [], error: "Restart Codara to enable installing to another runtime." };
-        }
-        throw err;
-      }),
+      invokeOr("agents:installAsset", { id, target }, () => ({ ok: false, installed: [], error: "Restart Codara to enable installing to another runtime." })),
     mcpTargets: (input?: { cwd?: string | null }): Promise<AgentMcpTarget[]> =>
-      ipcRenderer.invoke("agents:mcpTargets", input ?? {}).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:mcpTargets")) return [];
-        throw err;
-      }),
+      invokeOr("agents:mcpTargets", input ?? {}, () => []),
     mcpDetail: (id: string): Promise<AgentMcpServerDetail | null> =>
-      ipcRenderer.invoke("agents:mcpDetail", { id }).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:mcpDetail")) return null;
-        throw err;
-      }),
+      invokeOr("agents:mcpDetail", { id }, () => null),
     saveMcpServer: (input: {
       cwd?: string | null;
       targetId: string;
       server: AgentMcpServerDraft;
       replaceId?: string | null;
     }): Promise<AgentMcpSaveResult> =>
-      ipcRenderer.invoke("agents:saveMcpServer", input).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:saveMcpServer")) {
-          return { ok: false, error: "Restart Codara to enable adding MCP servers." };
-        }
-        throw err;
-      }),
+      invokeOr("agents:saveMcpServer", input, () => ({ ok: false, error: "Restart Codara to enable adding MCP servers." })),
     piMcpPreview: (input?: { cwd?: string | null }): Promise<AgentPiMcpPreview> =>
-      ipcRenderer.invoke("agents:piMcpPreview", input ?? {}).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:piMcpPreview")) throw err;
-        return { cora: [], worker: [], maxServers: 0, errors: ["Restart Codara to see which servers reach Cora."] };
-      }),
+      invokeOr("agents:piMcpPreview", input ?? {}, () => ({ cora: [], worker: [], maxServers: 0, errors: ["Restart Codara to see which servers reach Cora."] })),
     probeMcp: (input: AgentMcpProbeRequest): Promise<AgentMcpProbeResult> =>
-      ipcRenderer.invoke("agents:probeMcp", input).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:probeMcp")) throw err;
-        return { ok: false, tools: [], durationMs: 0, error: "Restart Codara to enable testing MCP servers." };
-      }),
+      invokeOr("agents:probeMcp", input, () => ({ ok: false, tools: [], durationMs: 0, error: "Restart Codara to enable testing MCP servers." })),
     parseMcpSnippet: (text: string): Promise<AgentMcpSnippetParseResult> =>
-      ipcRenderer.invoke("agents:parseMcpSnippet", { text }).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:parseMcpSnippet")) throw err;
-        return { ok: false, error: "Restart Codara to paste server definitions." };
-      }),
+      invokeOr("agents:parseMcpSnippet", { text }, () => ({ ok: false, error: "Restart Codara to paste server definitions." })),
     mcpImportCandidates: (input?: { cwd?: string | null }): Promise<AgentMcpImportCandidate[]> =>
-      ipcRenderer.invoke("agents:mcpImportCandidates", input ?? {}).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:mcpImportCandidates")) return [];
-        throw err;
-      }),
+      invokeOr("agents:mcpImportCandidates", input ?? {}, () => []),
     importMcp: (input: { cwd?: string | null; ids: string[] }): Promise<AgentMcpImportResult> =>
-      ipcRenderer.invoke("agents:importMcp", input).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:importMcp")) throw err;
-        return { ok: false, imported: [], skipped: [], error: "Restart Codara to import MCP servers." };
-      }),
+      invokeOr("agents:importMcp", input, () => ({ ok: false, imported: [], skipped: [], error: "Restart Codara to import MCP servers." })),
     createSkill: (input: AgentSkillCreateInput): Promise<AgentSkillWriteResult> =>
-      ipcRenderer.invoke("agents:createSkill", input).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:createSkill")) throw err;
-        return { ok: false, error: "Restart Codara to add skills." };
-      }),
+      invokeOr("agents:createSkill", input, () => ({ ok: false, error: "Restart Codara to add skills." })),
     importSkill: (source: AgentSkillImportSource): Promise<AgentSkillWriteResult> =>
-      ipcRenderer.invoke("agents:importSkill", source).catch((err: unknown) => {
-        if (!isMissingIpcHandlerError(err, "agents:importSkill")) throw err;
-        return { ok: false, error: "Restart Codara to import skills." };
-      }),
+      invokeOr("agents:importSkill", source, () => ({ ok: false, error: "Restart Codara to import skills." })),
     pickSkillArchive: (): Promise<string | null> => ipcRenderer.invoke("dialog:openSkillArchive"),
     builtins: (): Promise<SparkBuiltinMcpStatus[]> =>
-      ipcRenderer.invoke("agents:builtins").catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:builtins")) return [];
-        throw err;
-      }),
+      invokeOr("agents:builtins", undefined, () => []),
     installBuiltin: (
       id: SparkBuiltinMcpId,
       runtime: SparkBuiltinRuntime,
     ): Promise<SparkBuiltinActionResult> =>
-      ipcRenderer.invoke("agents:installBuiltin", { id, runtime }).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:installBuiltin")) {
-          return { ok: false, error: "Restart Codara to enable installing built-in MCP servers." };
-        }
-        throw err;
-      }),
+      invokeOr("agents:installBuiltin", { id, runtime }, () => ({ ok: false, error: "Restart Codara to enable installing built-in MCP servers." })),
     uninstallBuiltin: (
       id: SparkBuiltinMcpId,
       runtime: SparkBuiltinRuntime,
     ): Promise<SparkBuiltinActionResult> =>
-      ipcRenderer.invoke("agents:uninstallBuiltin", { id, runtime }).catch((err: unknown) => {
-        if (isMissingIpcHandlerError(err, "agents:uninstallBuiltin")) {
-          return { ok: false, error: "Restart Codara to enable removing built-in MCP servers." };
-        }
-        throw err;
-      }),
+      invokeOr("agents:uninstallBuiltin", { id, runtime }, () => ({ ok: false, error: "Restart Codara to enable removing built-in MCP servers." })),
   },
   // Cora's writable memory files. Reads and mutations both resolve to the
   // fresh status pair for both tiers, so a toggle or a clear needs no follow-up
@@ -654,18 +604,11 @@ const api = {
       ipcRenderer.invoke("memory:runHistory:clear", { workspaceId, profileId }),
     runItems: (runId: string): Promise<{ profileId: string; items: CoraMemoryItem[] }> =>
       ipcRenderer.invoke("memory:runItems", { runId }),
-    onItemsChanged: (handler: (event: { profileId: string }) => void): (() => void) => {
-      const listener = (_event: unknown, payload: { profileId: string }) => handler(payload);
-      ipcRenderer.on("memory:items-changed", listener);
-      return () => ipcRenderer.off("memory:items-changed", listener);
-    },
+    onItemsChanged: (handler: (event: { profileId: string }) => void): (() => void) =>
+      onChannel("memory:items-changed", handler),
   },
   coraProfiles: {
-    onChanged: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("cora-profiles:changed", listener);
-      return () => ipcRenderer.off("cora-profiles:changed", listener);
-    },
+    onChanged: (handler: () => void): (() => void) => onChannelVoid("cora-profiles:changed", handler),
     list: (): Promise<CoraProfile[]> => ipcRenderer.invoke("cora-profiles:list"),
     create: (input: CoraProfileCreateInput): Promise<CoraProfile[]> =>
       ipcRenderer.invoke("cora-profiles:create", input),
@@ -688,34 +631,18 @@ const api = {
       key: K,
       value: AppPreferences[K],
     ): Promise<AppPreferences> => ipcRenderer.invoke("preferences:set", { key, value }),
-    onChanged: (handler: PreferencesChangeHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, change: PreferencesChange) =>
-        handler(change);
-      ipcRenderer.on("preferences:changed", listener);
-      return () => ipcRenderer.off("preferences:changed", listener);
-    },
+    onChanged: (handler: PreferencesChangeHandler): (() => void) =>
+      onChannel("preferences:changed", handler),
   },
   // Renderer surface of the unified notifications pipeline: the two
   // renderer-side delivery channels (in-app toast + embedded sound clip),
   // the click-routing target push ("notify:focus", fired by native
   // notification clicks for every kind), and the notification-center store.
   notifications: {
-    onInAppNotification: (handler: InAppNotificationHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: NotifyEvent,
-      ) => handler(payload);
-      ipcRenderer.on("notification:in-app", listener);
-      return () => ipcRenderer.off("notification:in-app", listener);
-    },
-    onNotificationSound: (handler: NotificationSoundHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        info: { kind: NotificationSoundKind },
-      ) => handler(info);
-      ipcRenderer.on("notification:sound", listener);
-      return () => ipcRenderer.off("notification:sound", listener);
-    },
+    onInAppNotification: (handler: InAppNotificationHandler): (() => void) =>
+      onChannel("notification:in-app", handler),
+    onNotificationSound: (handler: NotificationSoundHandler): (() => void) =>
+      onChannel("notification:sound", handler),
     // Where a clicked notification should navigate. Main sends this after
     // focusing the window (native-notification clicks); the renderer's
     // single routing listener dispatches on the target type. entryId is the
@@ -756,14 +683,7 @@ const api = {
     unmute: (key: string): Promise<void> => ipcRenderer.invoke("notify:unmute", key),
     onCenterUpdated: (
       handler: (summary: NotificationCenterSummary) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        summary: NotificationCenterSummary,
-      ) => handler(summary);
-      ipcRenderer.on("notify:center-updated", listener);
-      return () => ipcRenderer.off("notify:center-updated", listener);
-    },
+    ): (() => void) => onChannel("notify:center-updated", handler),
   },
   shells: {
     list: (): Promise<ShellInfo[]> => ipcRenderer.invoke("shells:list"),
@@ -821,6 +741,8 @@ const api = {
       isFile: boolean;
       resolved: string;
     }> => ipcRenderer.invoke("fs:pathExists", input),
+    pathsExist: (paths: string[]): Promise<Record<string, boolean>> =>
+      ipcRenderer.invoke("fs:pathsExist", paths),
     // True when the file is a secret by its name, a link on the way to it or
     // its real name: the editor then opens it as plain text only.
     isSecretFile: (path: string): Promise<boolean> => ipcRenderer.invoke("fs:isSecretFile", path),
@@ -900,11 +822,7 @@ const api = {
     unwatchPreviewFile: (path: string): Promise<void> =>
       ipcRenderer.invoke("fs:unwatchPreviewFile", path),
     revealInOS: (path: string): Promise<void> => ipcRenderer.invoke("fs:revealInOS", path),
-    onChanged: (handler: FsChangeHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: FsChangeEvent) => handler(event);
-      ipcRenderer.on("fs:changed", listener);
-      return () => ipcRenderer.off("fs:changed", listener);
-    },
+    onChanged: (handler: FsChangeHandler): (() => void) => onChannel("fs:changed", handler),
   },
   git: {
     status: (cwd: string): Promise<GitStatus> => ipcRenderer.invoke("git:status", cwd),
@@ -944,12 +862,7 @@ const api = {
     // the listed workspace roots (see git-auto-fetch.ts).
     onRemoteUpdated: (
       handler: (payload: GitRemoteUpdatedPayload) => void,
-    ): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, payload: GitRemoteUpdatedPayload) =>
-        handler(payload);
-      ipcRenderer.on("git:remote-updated", listener);
-      return () => ipcRenderer.off("git:remote-updated", listener);
-    },
+    ): (() => void) => onChannel("git:remote-updated", handler),
     undoLastCommit: (cwd: string): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:undoLastCommit", cwd),
     checkout: (cwd: string, ref: string): Promise<GitOpResult> =>
@@ -1123,6 +1036,8 @@ const api = {
       ipcRenderer.invoke("orchestration:retryWorkerTask", { runId, workerTaskId }),
     listRuns: (workspaceId?: string): Promise<RunState[]> =>
       ipcRenderer.invoke("orchestration:listRuns", workspaceId),
+    listRunSummaries: (workspaceId?: string): Promise<RunState[]> =>
+      ipcRenderer.invoke("orchestration:listRunSummaries", workspaceId),
     getLiveActivity: (workspaceId: string): Promise<LiveWorkerActivity[]> =>
       ipcRenderer.invoke("orchestration:getLiveActivity", workspaceId),
     listEvents: (runId: string): Promise<SparkEvent[]> =>
@@ -1171,15 +1086,19 @@ const api = {
     // one event at a time, in journal order, so subscribers keep the same
     // per-event contract regardless of how the events crossed the boundary.
     onEvent: (handler: OrchestrationEventHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => handler(event);
-      const batchListener = (_e: Electron.IpcRendererEvent, events: SparkEvent[]) => {
-        for (const event of events) handler(event);
-      };
-      ipcRenderer.on("orchestration:event", listener);
-      ipcRenderer.on("orchestration:events-batch", batchListener);
+      orchEventListeners.add(handler);
+      if (!orchEventsBound) {
+        orchEventsBound = true;
+        ipcRenderer.on("orchestration:event", onOrchEvent);
+        ipcRenderer.on("orchestration:events-batch", onOrchEventsBatch);
+      }
       return () => {
-        ipcRenderer.off("orchestration:event", listener);
-        ipcRenderer.off("orchestration:events-batch", batchListener);
+        orchEventListeners.delete(handler);
+        if (orchEventListeners.size === 0 && orchEventsBound) {
+          orchEventsBound = false;
+          ipcRenderer.off("orchestration:event", onOrchEvent);
+          ipcRenderer.off("orchestration:events-batch", onOrchEventsBatch);
+        }
       };
     },
   },
@@ -1195,12 +1114,8 @@ const api = {
     update: (
       input: RunBoardUpdateInput & { workspaceCwd?: string },
     ): Promise<RunBoardUpdateResult> => ipcRenderer.invoke("board:update", input),
-    onChanged: (handler: (payload: RunBoardChangedPayload) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, payload: RunBoardChangedPayload) =>
-        handler(payload);
-      ipcRenderer.on("board:changed", listener);
-      return () => ipcRenderer.off("board:changed", listener);
-    },
+    onChanged: (handler: (payload: RunBoardChangedPayload) => void): (() => void) =>
+      onChannel("board:changed", handler),
   },
   // Scheduler registry: cron-style jobs that enqueue autopilot runs on a
   // schedule. Channels registered in main (T4); backed by the scheduler
@@ -1338,11 +1253,8 @@ const api = {
     workCwds: (ids: string[]): Promise<Record<string, string | null>> => ipcRenderer.invoke("pty:workCwds", ids),
     /** Lets the Explorer show the folder the pane works in, when it is the one `named` (main checks). */
     showFolder: (paneId: string, named: string): Promise<PaneFolderAnswer> => ipcRenderer.invoke("fs:showPaneFolder", paneId, named),
-    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, change: { id: string; busy: boolean }) => handler(change);
-      ipcRenderer.on("pty:shell-busy", listener);
-      return () => ipcRenderer.off("pty:shell-busy", listener);
-    },
+    onShellBusy: (handler: (change: { id: string; busy: boolean }) => void): (() => void) =>
+      onChannel("pty:shell-busy", handler),
     pause: (id: string): Promise<void> => ipcRenderer.invoke("pty:pause", { id }),
     resume: (id: string, redraw = false): Promise<void> =>
       ipcRenderer.invoke("pty:resume", { id, redraw }),
@@ -1350,46 +1262,22 @@ const api = {
     ack: (id: string, bytes: number): void => {
       ipcRenderer.send("pty:ack", { id, bytes });
     },
-    onHostResume: (handler: HostResumeHandler): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        info: {
-          reason: "resume" | "unlock-screen" | "window-visible";
-          at: number;
-        },
-      ) => handler(info);
-      ipcRenderer.on("terminal:host-resumed", listener);
-      return () => ipcRenderer.off("terminal:host-resumed", listener);
-    },
+    onHostResume: (handler: HostResumeHandler): (() => void) =>
+      onChannel("terminal:host-resumed", handler),
     // Raw-tail-reattach variant of pause: drops main's renderer sink and
     // discards the pause/backlog state so the next spawn() replays the raw pty
     // tail into a fresh xterm (like a first attach). Used by ChatPanel's
     // backend terminal so a live Ink TUI reattaches cleanly instead of garbling.
     detach: (id: string): Promise<void> => ipcRenderer.invoke("pty:detach", { id }),
-    onData: (id: string, handler: PtyDataHandler): (() => void) => {
-      const channel = `pty:data:${id}`;
-      const listener = (_e: Electron.IpcRendererEvent, data: Uint8Array | string) => handler(data);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.off(channel, listener);
-    },
+    onData: (id: string, handler: PtyDataHandler): (() => void) => onChannel(`pty:data:${id}`, handler),
     // Replay marker: main fires this right before pushing N bytes of REPLAYED
     // history down the data channel (raw-tail reattach frame, post-sleep
     // backlog drain). Subscribe alongside onData and count the announced bytes
     // off the next chunks to tell history from live output — the URL sniffer
     // must not read a dev-server banner from last week as a server that just
     // started. See announceReplay in src/main/pty-manager.ts.
-    onReplay: (id: string, handler: PtyReplayHandler): (() => void) => {
-      const channel = `pty:replay:${id}`;
-      const listener = (_e: Electron.IpcRendererEvent, info: { bytes: number }) => handler(info);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.off(channel, listener);
-    },
-    onExit: (id: string, handler: PtyExitHandler): (() => void) => {
-      const channel = `pty:exit:${id}`;
-      const listener = (_e: Electron.IpcRendererEvent, info: PtyExitInfo) => handler(info);
-      ipcRenderer.on(channel, listener);
-      return () => ipcRenderer.off(channel, listener);
-    },
+    onReplay: (id: string, handler: PtyReplayHandler): (() => void) => onChannel(`pty:replay:${id}`, handler),
+    onExit: (id: string, handler: PtyExitHandler): (() => void) => onChannel(`pty:exit:${id}`, handler),
   },
   system: {
     resourceSnapshot: (options?: SystemResourceSnapshotOptions): Promise<SystemResourceSnapshot> =>
@@ -1460,12 +1348,8 @@ const api = {
       ipcRenderer.invoke("agentSession:latestStart", { paneId }),
     // Live SessionStart events, fired as Claude sessions start / resume /
     // clear inside Codara panes. Returns an unsubscribe.
-    onStarted: (handler: (rec: AgentSessionStartRecord) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, rec: AgentSessionStartRecord) =>
-        handler(rec);
-      ipcRenderer.on("agentSession:started", listener);
-      return () => ipcRenderer.off("agentSession:started", listener);
-    },
+    onStarted: (handler: (rec: AgentSessionStartRecord) => void): (() => void) =>
+      onChannel("agentSession:started", handler),
   },
   terminalState: {
     /**
@@ -1508,30 +1392,16 @@ const api = {
     // needing attention until the user visits the pane's tab.
     onAttention: (
       handler: (payload: TerminalAgentAttentionPayload) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: TerminalAgentAttentionPayload,
-      ) => handler(payload);
-      ipcRenderer.on("terminal-agent:attention", listener);
-      return () => ipcRenderer.off("terminal-agent:attention", listener);
-    },
+    ): (() => void) => onChannel("terminal-agent:attention", handler),
     // Focus-independent live chip state from the main-process notifier. Fires
     // on every turn-boundary transition the notifier detects on the raw pty
-    // stream — including while the pane is hidden, which is exactly when the
+    // stream (including while the pane is hidden, which is exactly when the
     // renderer's own visible-buffer poller is frozen and the chip would
-    // otherwise stay stuck on "working". The renderer routes `state` onto the
+    // otherwise stay stuck on "working"). The renderer routes `state` onto the
     // matching leaf.worker.runtimeState (never minting a worker).
     onState: (
       handler: (payload: TerminalAgentStatePayload) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        payload: TerminalAgentStatePayload,
-      ) => handler(payload);
-      ipcRenderer.on("terminal-agent:state", listener);
-      return () => ipcRenderer.off("terminal-agent:state", listener);
-    },
+    ): (() => void) => onChannel("terminal-agent:state", handler),
   },
   agentBoard: agentBoardApi,
   catchUp: catchUpApi,
@@ -1544,19 +1414,13 @@ const api = {
     // Hide the window to the system tray without quitting (close-to-tray).
     setTitleBarTheme: (theme: { color: string; symbolColor: string }): Promise<void> =>
       ipcRenderer.invoke("window:setTitleBarTheme", theme),
-    onStateChanged: (handler: WindowStateHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, state: { maximized: boolean }) => handler(state);
-      ipcRenderer.on("window:state-changed", listener);
-      return () => ipcRenderer.off("window:state-changed", listener);
-    },
+    onStateChanged: (handler: WindowStateHandler): (() => void) =>
+      onChannel("window:state-changed", handler),
     // Fired by the tray menu's "Open Automations" item and the global
     // CommandOrControl+Shift+A accelerator so the renderer can switch to the
     // Automations view. Returns an unsubscribe function.
-    onOpenAutomations: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("window:open-automations", listener);
-      return () => ipcRenderer.off("window:open-automations", listener);
-    },
+    onOpenAutomations: (handler: () => void): (() => void) =>
+      onChannelVoid("window:open-automations", handler),
     // Fired for the desktop command socket. The handler says whether the
     // command ran, which main relays to the caller outside Studio.
     onDesktopNewTerminal: (handler: () => boolean): (() => void) => {
@@ -1599,11 +1463,7 @@ const api = {
     // should synchronously flush any state it wouldn't want to lose if the
     // process is torn down during sleep (terminal tab tree + scrollback).
     // Returns an unsubscribe function.
-    onCheckpoint: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("app:checkpoint", listener);
-      return () => ipcRenderer.off("app:checkpoint", listener);
-    },
+    onCheckpoint: (handler: () => void): (() => void) => onChannelVoid("app:checkpoint", handler),
     // Fired by main at the START of a quit (before-quit / window-all-closed),
     // BEFORE it kills the PTYs, so the renderer can mark teardown and stop
     // deactivating running agents' restore pointers as their shells die. Returns
@@ -1686,34 +1546,20 @@ const api = {
     answerAuthPrompt: (answer: RemoteAuthPromptAnswer): void => {
       ipcRenderer.send("remote:authPromptAnswer", answer);
     },
-    onAuthPrompt: (handler: (request: RemoteAuthPromptRequest) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, request: RemoteAuthPromptRequest) =>
-        handler(request);
-      ipcRenderer.on("remote:authPrompt", listener);
-      return () => ipcRenderer.off("remote:authPrompt", listener);
-    },
-    onStatus: (handler: (status: RemoteConnectionStatus) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, status: RemoteConnectionStatus) =>
-        handler(status);
-      ipcRenderer.on("remote:status", listener);
-      return () => ipcRenderer.off("remote:status", listener);
-    },
-    // Which agent CLIs (claude/codex) are installed on the host — used to
+    onAuthPrompt: (handler: (request: RemoteAuthPromptRequest) => void): (() => void) =>
+      onChannel("remote:authPrompt", handler),
+    onStatus: (handler: (status: RemoteConnectionStatus) => void): (() => void) =>
+      onChannel("remote:status", handler),
+    // Which agent CLIs (claude/codex) are installed on the host, used to
     // hint before launching a remote agent terminal.
     answerHostKeyPrompt: (answer: HostKeyPromptAnswer): void => {
       ipcRenderer.send("remote:hostKeyPromptAnswer", answer);
     },
-    onHostKeyPrompt: (handler: (request: HostKeyPromptRequest) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, request: HostKeyPromptRequest) => handler(request);
-      ipcRenderer.on("remote:hostKeyPrompt", listener);
-      return () => ipcRenderer.off("remote:hostKeyPrompt", listener);
-    },
+    onHostKeyPrompt: (handler: (request: HostKeyPromptRequest) => void): (() => void) =>
+      onChannel("remote:hostKeyPrompt", handler),
     /** A prompt ended (answered here or in another window, cancelled, or timed out). */
-    onHostKeyPromptClosed: (handler: (requestId: string) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, requestId: string) => handler(requestId);
-      ipcRenderer.on("remote:hostKeyPromptClosed", listener);
-      return () => ipcRenderer.off("remote:hostKeyPromptClosed", listener);
-    },
+    onHostKeyPromptClosed: (handler: (requestId: string) => void): (() => void) =>
+      onChannel("remote:hostKeyPromptClosed", handler),
     /** Trusts the changed key only if it is still `fingerprint`, the one the user was shown. */
     trustChangedHostKey: (hostId: string, fingerprint: string): Promise<RemoteConnectionStatus> =>
       ipcRenderer.invoke("remote:trustChangedHostKey", hostId, fingerprint),
@@ -1754,18 +1600,10 @@ const api = {
     // decides. Nothing reaches the trust store without an approve.
     approvePairing: (): Promise<void> => ipcRenderer.invoke("remoteAccess:approvePairing"),
     denyPairing: (): Promise<void> => ipcRenderer.invoke("remoteAccess:denyPairing"),
-    onStatusChanged: (handler: (status: RemoteAccessStatus) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, status: RemoteAccessStatus) =>
-        handler(status);
-      ipcRenderer.on("remoteAccess:statusChanged", listener);
-      return () => ipcRenderer.off("remoteAccess:statusChanged", listener);
-    },
-    onPairingChanged: (handler: (state: RemotePairingState) => void): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, state: RemotePairingState) =>
-        handler(state);
-      ipcRenderer.on("remoteAccess:pairingChanged", listener);
-      return () => ipcRenderer.off("remoteAccess:pairingChanged", listener);
-    },
+    onStatusChanged: (handler: (status: RemoteAccessStatus) => void): (() => void) =>
+      onChannel("remoteAccess:statusChanged", handler),
+    onPairingChanged: (handler: (state: RemotePairingState) => void): (() => void) =>
+      onChannel("remoteAccess:pairingChanged", handler),
   },
   // cora-preview MCP bridge: main forwards preview-tool requests here, the
   // renderer dispatches against the picked preview tab and sends a response
@@ -1780,14 +1618,7 @@ const api = {
   previewBridge: {
     onRequest: (
       handler: (req: { reqId: string; op: string; params: Record<string, unknown> }) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        req: { reqId: string; op: string; params: Record<string, unknown> },
-      ) => handler(req);
-      ipcRenderer.on("preview-bridge:request", listener);
-      return () => ipcRenderer.off("preview-bridge:request", listener);
-    },
+    ): (() => void) => onChannel("preview-bridge:request", handler),
     sendResponse: (response: { reqId: string; ok: boolean; result?: unknown; error?: string }): void => {
       ipcRenderer.send("preview-bridge:response", response);
     },
@@ -1811,14 +1642,7 @@ const api = {
   terminalBridge: {
     onRequest: (
       handler: (req: { reqId: string; op: string; params: Record<string, unknown> }) => void,
-    ): (() => void) => {
-      const listener = (
-        _e: Electron.IpcRendererEvent,
-        req: { reqId: string; op: string; params: Record<string, unknown> },
-      ) => handler(req);
-      ipcRenderer.on("terminal-bridge:request", listener);
-      return () => ipcRenderer.off("terminal-bridge:request", listener);
-    },
+    ): (() => void) => onChannel("terminal-bridge:request", handler),
     sendResponse: (response: { reqId: string; ok: boolean; result?: unknown; error?: string }): void => {
       ipcRenderer.send("terminal-bridge:response", response);
     },
@@ -1834,11 +1658,7 @@ const api = {
     // Subscribe to electron-updater lifecycle events. The returned function
     // unsubscribes the listener; callers should invoke it in a useEffect
     // cleanup so the banner component doesn't leak listeners on remount.
-    onEvent: (handler: UpdaterEventHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: UpdaterEvent) => handler(event);
-      ipcRenderer.on("updater:event", listener);
-      return () => ipcRenderer.off("updater:event", listener);
-    },
+    onEvent: (handler: UpdaterEventHandler): (() => void) => onChannel("updater:event", handler),
     // Triggered by the "Restart and install" button after the
     // update-downloaded event. Main quits and runs the installer, or first
     // waits while an agent is in the middle of a turn.

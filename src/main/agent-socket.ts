@@ -91,28 +91,13 @@ import { loadSettings, loadState, saveState, updateState } from "./storage";
 import { assertAllowedReadPathResolved, setAllowedRoots } from "./fs-sandbox";
 import { shareServiceStatus } from "./share/availability";
 import { ShareOfferGate } from "./share/offer";
-import {
-  createAgentWorktree,
-  createTerminalWorktree,
-  rollBackTerminalWorktree,
-  terminalRollbackMessage,
-  createWorktreeAuditLog,
-  gateCaller,
-  getAgentWorktreeSetup,
-  listAgentWorktrees,
-  removeAgentWorktree,
-  scanProcessesUnderCwd,
-  type AgentWorktreeDeps,
-  type AgentWorktreeEvent,
-  type WorktreeCaller,
-  type WorktreeCallerRole,
-  type WorktreeRefusal,
+import type {
+  AgentWorktreeDeps,
+  AgentWorktreeEvent,
+  WorktreeCaller,
+  WorktreeCallerRole,
+  WorktreeRefusal,
 } from "./agent-worktrees";
-import { managedWorktreesRoot } from "./git-worktrees";
-import { pretrustClaudeFolder } from "./claude-pretrust";
-import { agentWorktreeSetupRunner } from "./worktree-setup";
-import { invalidateGitCache } from "./git-ops";
-import { createGitHubCliAdapter } from "./github-cli";
 import { publishState } from "./workspace-state-publish";
 import {
   detectWorkerAssignableRuntimes,
@@ -1018,7 +1003,22 @@ const paneIo: PaneIo = {
 };
 const paneCursors = new PaneOutputCursors(paneIo);
 // The latest line terminal.write submitted per pane, for terminal.run.
+const RECENT_SUBMIT_MAX_ENTRIES = 64;
+const RECENT_SUBMIT_TTL_MS = 60_000;
 const recentSubmits = new Map<string, { at: number; cursor: number }>();
+
+function recordRecentSubmit(paneId: string, now: number, cursor: number): void {
+  for (const [key, entry] of recentSubmits) {
+    if (now - entry.at > RECENT_SUBMIT_TTL_MS) recentSubmits.delete(key);
+  }
+  recentSubmits.delete(paneId);
+  recentSubmits.set(paneId, { at: now, cursor });
+  while (recentSubmits.size > RECENT_SUBMIT_MAX_ENTRIES) {
+    const oldest = recentSubmits.keys().next().value;
+    if (oldest === undefined) break;
+    recentSubmits.delete(oldest);
+  }
+}
 // Panes with a terminal.run in flight. Two parallel calls would both see an
 // idle prompt and type their commands into one shell, each reading the
 // other's output and exit marker as its own.
@@ -1165,11 +1165,13 @@ async function handleTerminalRun(
       const submitted = recentSubmits.get(paneId);
       if (submitted) {
         recentSubmits.delete(paneId);
-        const settleBy = submitted.at + TERMINAL_RUN_SUBMIT_SETTLE_MS;
-        while (Date.now() < settleBy && !abort.signal.aborted) {
-          const since = paneCursors.readSince(paneId, submitted.cursor, TERMINAL_SHELL_STATE_BYTES);
-          if (!since || shellActivity(since.bytes) === "idle") break;
-          await new Promise((resolve) => setTimeout(resolve, 50));
+        if (Date.now() - submitted.at <= RECENT_SUBMIT_TTL_MS) {
+          const settleBy = submitted.at + TERMINAL_RUN_SUBMIT_SETTLE_MS;
+          while (Date.now() < settleBy && !abort.signal.aborted) {
+            const since = paneCursors.readSince(paneId, submitted.cursor, TERMINAL_SHELL_STATE_BYTES);
+            if (!since || shellActivity(since.bytes) === "idle") break;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
         }
       }
       if (shellActivity(pty.readTail(paneId, TERMINAL_SHELL_STATE_BYTES)) === "running") {
@@ -1418,7 +1420,22 @@ async function handleTerminalList(
 
 const AGENT_NOTIFY_MIN_INTERVAL_MS = 5_000;
 const AGENT_NOTIFY_MAX_CHARS = 300;
+const AGENT_NOTIFY_MAX_ENTRIES = 256;
+const AGENT_NOTIFY_TTL_MS = 60_000;
 const agentNotifyLastAt = new Map<string, number>();
+
+function recordAgentNotify(rateKey: string, now: number): void {
+  for (const [key, at] of agentNotifyLastAt) {
+    if (now - at > AGENT_NOTIFY_TTL_MS) agentNotifyLastAt.delete(key);
+  }
+  agentNotifyLastAt.delete(rateKey);
+  agentNotifyLastAt.set(rateKey, now);
+  while (agentNotifyLastAt.size > AGENT_NOTIFY_MAX_ENTRIES) {
+    const oldest = agentNotifyLastAt.keys().next().value;
+    if (oldest === undefined) break;
+    agentNotifyLastAt.delete(oldest);
+  }
+}
 const AGENT_NOTIFY_LABELS: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
@@ -1461,8 +1478,7 @@ async function handleAgentNotify(
   if (last !== undefined && now - last < AGENT_NOTIFY_MIN_INTERVAL_MS) {
     return successResponse(id, { published: false, reason: "rate_limited" });
   }
-  if (agentNotifyLastAt.size > 256) agentNotifyLastAt.clear();
-  agentNotifyLastAt.set(rateKey, now);
+  recordAgentNotify(rateKey, now);
   const runtime = terminalAgentStateSnapshot().find((entry) => entry.paneId === placement.paneId)?.runtime;
   const label = (runtime && AGENT_NOTIFY_LABELS[runtime]) || "Agent";
   const done = kind === "done";
@@ -1777,11 +1793,12 @@ async function handleTerminalCreate(
   if (!response.error || !made.caller || !made.worktree) return response;
   // A worktree with no terminal would be an orphan that still counts toward
   // the repository's limit: remove it, or say where it stays.
-  const rollback = await rollBackTerminalWorktree(made.caller, made.worktree, worktreeDeps()).catch((err: unknown) => ({
+  const agentWorktrees = await import("./agent-worktrees");
+  const rollback = await agentWorktrees.rollBackTerminalWorktree(made.caller, made.worktree, await worktreeDeps()).catch((err: unknown) => ({
     removed: false,
     reason: err instanceof Error ? err.message : String(err),
   }));
-  const message = `${response.error.message}; ${terminalRollbackMessage(made.worktree, rollback)}`;
+  const message = `${response.error.message}; ${agentWorktrees.terminalRollbackMessage(made.worktree, rollback)}`;
   if (rollback.removed) return errorResponse(id, response.error.code, message);
   const kept = { workspaceId: made.worktree.workspaceId, path: made.worktree.path, branch: made.worktree.branch };
   return errorResponse(id, response.error.code, message, { worktree: kept });
@@ -1916,7 +1933,8 @@ async function createTerminal(
             }
           : {}),
       };
-      const created = await createTerminalWorktree(caller, worktreeRequest, worktreeDeps());
+      const { createTerminalWorktree } = await import("./agent-worktrees");
+      const created = await createTerminalWorktree(caller, worktreeRequest, await worktreeDeps());
       if (created.ok !== true) {
         const refusal = created as WorktreeRefusal;
         return errorResponse(id, ERR_INVALID_PARAMS, `${refusal.code}: ${refusal.error}${refusal.hint ? ` ${refusal.hint}` : ""}`);
@@ -2610,8 +2628,7 @@ async function handleTerminalWrite(
   if (!pty.exists(paneId)) return errorResponse(id, ERR_INVALID_PARAMS, `unknown pane: ${paneId}`);
   const submit = typeof params.submit === "boolean" ? params.submit : true;
   if (submit) {
-    if (recentSubmits.size > 64) recentSubmits.clear();
-    recentSubmits.set(paneId, { at: Date.now(), cursor: paneCursors.current(paneId) });
+    recordRecentSubmit(paneId, Date.now(), paneCursors.current(paneId));
   }
   try {
     pty.inject(paneId, text, { submit });
@@ -2983,7 +3000,22 @@ const WORKTREE_CALLER_ROLES = new Set<WorktreeCallerRole>([
 
 let worktreeAudit: ((entry: Parameters<AgentWorktreeDeps["audit"]>[0]) => Promise<void>) | null = null;
 
-function worktreeDeps(): AgentWorktreeDeps {
+async function worktreeDeps(): Promise<AgentWorktreeDeps> {
+  const [
+    { managedWorktreesRoot },
+    { invalidateGitCache },
+    { createGitHubCliAdapter },
+    { createWorktreeAuditLog, scanProcessesUnderCwd },
+    { pretrustClaudeFolder },
+    { agentWorktreeSetupRunner },
+  ] = await Promise.all([
+    import("./git-worktrees"),
+    import("./git-ops"),
+    import("./github-cli"),
+    import("./agent-worktrees"),
+    import("./claude-pretrust"),
+    import("./worktree-setup"),
+  ]);
   const github = createGitHubCliAdapter();
   worktreeAudit ??= createWorktreeAuditLog(join(codaraHome(), "logs", "worktree-audit.jsonl"));
   return {
@@ -3132,9 +3164,9 @@ async function handleWorktree(
   const str = (key: string): string | undefined => stringParam(params, key) ?? undefined;
   try {
     const caller = await worktreeCaller(params);
-    const deps = worktreeDeps();
+    const [deps, agentWorktrees] = await Promise.all([worktreeDeps(), import("./agent-worktrees")]);
     if (method === "worktree.list") {
-      return successResponse(id, await listAgentWorktrees(caller, { checkMerge: bool("checkMerge") }, deps));
+      return successResponse(id, await agentWorktrees.listAgentWorktrees(caller, { checkMerge: bool("checkMerge") }, deps));
     }
     if (method === "worktree.setup") {
       const num = (key: string): number | undefined =>
@@ -3151,7 +3183,7 @@ async function handleWorktree(
       if (setupPath && !isAbsolute(setupPath)) return errorResponse(id, ERR_INVALID_PARAMS, "path must be absolute");
       return successResponse(
         id,
-        await getAgentWorktreeSetup(
+        await agentWorktrees.getAgentWorktreeSetup(
           caller,
           {
             workspaceId: str("workspaceId"),
@@ -3172,7 +3204,7 @@ async function handleWorktree(
     ): Promise<{ ok: true; caller: WorktreeCaller } | { ok: false; response: JsonRpcResponse }> => {
       const requested = str("workspace");
       if (!requested) return { ok: true, caller };
-      const gate = await gateCaller(caller, deps, { mutation: true });
+      const gate = await agentWorktrees.gateCaller(caller, deps, { mutation: true });
       if ("ok" in gate && gate.ok === false) return { ok: false, response: successResponse(id, gate) };
       const run = caller.runId ? await (await getRunStore()).getRun(caller.runId) : null;
       const placed = await authorizeWorkspaceTarget({
@@ -3206,7 +3238,7 @@ async function handleWorktree(
       const creator = placed.caller;
       return successResponse(
         id,
-        await createAgentWorktree(
+        await agentWorktrees.createAgentWorktree(
           creator,
           {
             branch: str("branch"),
@@ -3233,7 +3265,7 @@ async function handleWorktree(
     if (!placed.ok) return placed.response;
     return successResponse(
       id,
-      await removeAgentWorktree(
+      await agentWorktrees.removeAgentWorktree(
         placed.caller,
         {
           ...(workspaceId ? { workspaceId } : {}),
@@ -3296,8 +3328,9 @@ async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRp
   }
   try {
     const caller = await worktreeCaller(params);
-    const deps = worktreeDeps();
+    const deps = await worktreeDeps();
     if (action === "remove") {
+      const { gateCaller } = await import("./agent-worktrees");
       const gate = await gateCaller(caller, deps, { mutation: true });
       if ("ok" in gate && gate.ok === false) return successResponse(id, gate);
     }

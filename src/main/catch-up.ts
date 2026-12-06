@@ -9,6 +9,7 @@
 // scripts/test-catch-up.cjs can run it in plain node.
 
 import * as fs from "node:fs";
+import { promises as fsp } from "node:fs";
 import * as path from "node:path";
 import {
   applyCatchUpEnded,
@@ -66,6 +67,18 @@ export interface CatchUpStoreDeps {
   recordDir?: (workspaceId: string) => string;
   /** Every workspace's Got it record folder on disk, to sweep records no pane owns. */
   recordDirs?: () => string[];
+  /** Async variant of recordDirs used by deferred background sweeps. */
+  recordDirsAsync?: () => Promise<string[]>;
+  /**
+   * Trailing debounce for async catch-up.json writes (ms). When > 0, saves
+   * run asynchronously via fs.promises and flushSync() drains on quit.
+   */
+  saveDebounceMs?: number;
+  /**
+   * Delay before running the one-shot startup record sweep asynchronously (ms).
+   * When > 0, uses fs.promises instead of blocking startup with sync I/O.
+   */
+  deferSweepMs?: number;
   /**
    * Types `line` into the pane's agent as a message the user typed, queued
    * behind a running turn and never interrupting it; resolves null once
@@ -88,6 +101,19 @@ function writeAtomic(file: string, text: string): void {
     } catch {
       /* nothing left to clean */
     }
+    throw err;
+  }
+}
+
+let asyncWriteSeq = 0;
+async function writeAtomicAsync(file: string, text: string): Promise<void> {
+  const temp = `${file}.${process.pid}.${++asyncWriteSeq}.tmp`;
+  try {
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    await fsp.writeFile(temp, text, "utf8");
+    await fsp.rename(temp, file);
+  } catch (err) {
+    await fsp.rm(temp, { force: true }).catch(() => undefined);
     throw err;
   }
 }
@@ -226,8 +252,47 @@ export class CatchUpStore {
   private explained = new Map<string, Array<{ line: string; at: number }>>();
   /** Notes whose Explain more is on its way, so a second press does not send it again. */
   private explaining = new Set<string>();
+  private dirty = false;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  private writeChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: CatchUpStoreDeps) {}
+
+  private isAsyncPersistence(): boolean {
+    return (this.deps.saveDebounceMs ?? 0) > 0;
+  }
+
+  /** Wait for any pending debounced async write to finish. */
+  async flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.loaded && this.dirty) {
+      this.enqueueAsyncSave();
+    }
+    await this.writeChain;
+  }
+
+  /** Synchronous drain for before-quit so a pending debounced save is never dropped. */
+  flushSync(): void {
+    if (this.sweepTimer) {
+      clearTimeout(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (!this.loaded || !this.dirty) return;
+    this.dirty = false;
+    try {
+      writeAtomic(this.deps.file, this.serializeAndFit());
+    } catch (err) {
+      this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
+    }
+  }
 
   private now(): number {
     return this.deps.now?.() ?? Date.now();
@@ -523,8 +588,16 @@ export class CatchUpStore {
     const name = catchUpRecordName(after.sessionId);
     const record = catchUpGotItRecord(before, after, at);
     if (!this.deps.recordDir || !name || !record) return;
+    const target = path.join(this.deps.recordDir(after.workspaceId), name);
+    const text = `${JSON.stringify(record, null, 2)}\n`;
+    if (this.isAsyncPersistence()) {
+      void writeAtomicAsync(target, text).catch((err) => {
+        this.deps.log?.(`could not write the Got it record: ${String(err)}`);
+      });
+      return;
+    }
     try {
-      writeAtomic(path.join(this.deps.recordDir(after.workspaceId), name), `${JSON.stringify(record, null, 2)}\n`);
+      writeAtomic(target, text);
     } catch (err) {
       this.deps.log?.(`could not write the Got it record: ${String(err)}`);
     }
@@ -533,8 +606,15 @@ export class CatchUpStore {
   private dropRecord(pane: CatchUpPane): void {
     const name = catchUpRecordName(pane.sessionId);
     if (!this.deps.recordDir || !name) return;
+    const target = path.join(this.deps.recordDir(pane.workspaceId), name);
+    if (this.isAsyncPersistence()) {
+      void fsp.rm(target, { force: true }).catch((err) => {
+        this.deps.log?.(`could not remove the Got it record: ${String(err)}`);
+      });
+      return;
+    }
     try {
-      fs.rmSync(path.join(this.deps.recordDir(pane.workspaceId), name), { force: true });
+      fs.rmSync(target, { force: true });
     } catch (err) {
       this.deps.log?.(`could not remove the Got it record: ${String(err)}`);
     }
@@ -564,16 +644,21 @@ export class CatchUpStore {
   private sweepRecords(): void {
     // Never before the file is read: with no pane known yet, every record
     // would look ownerless and be removed. load() calls again once it is.
-    if (this.swept || !this.loaded || !this.deps.recordDir || !this.deps.recordDirs) return;
+    if (this.swept || !this.loaded || !this.deps.recordDir || (!this.deps.recordDirs && !this.deps.recordDirsAsync)) return;
     this.swept = true;
-    const keep = new Set<string>();
-    for (const pane of this.panes.values()) {
-      const name = catchUpRecordName(pane.sessionId);
-      if (name) keep.add(path.join(path.resolve(this.deps.recordDir(pane.workspaceId)), name));
+    const deferMs = this.deps.deferSweepMs ?? 0;
+    if (deferMs > 0) {
+      this.sweepTimer = setTimeout(() => {
+        this.sweepTimer = null;
+        void this.sweepRecordsAsync();
+      }, deferMs);
+      this.sweepTimer.unref?.();
+      return;
     }
+    const keep = this.collectKeptRecordPaths();
     let dirs: string[];
     try {
-      dirs = this.deps.recordDirs();
+      dirs = this.deps.recordDirs ? this.deps.recordDirs() : [];
     } catch (err) {
       this.deps.log?.(`could not list the Got it records: ${String(err)}`);
       return;
@@ -592,6 +677,53 @@ export class CatchUpStore {
         if (owner === name && keep.has(file)) continue;
         try {
           fs.rmSync(file, { force: true });
+        } catch (err) {
+          this.deps.log?.(`could not remove the Got it record: ${String(err)}`);
+        }
+      }
+    }
+  }
+
+  private collectKeptRecordPaths(): Set<string> {
+    const keep = new Set<string>();
+    if (!this.deps.recordDir) return keep;
+    for (const pane of this.panes.values()) {
+      const name = catchUpRecordName(pane.sessionId);
+      if (name) keep.add(path.join(path.resolve(this.deps.recordDir(pane.workspaceId)), name));
+    }
+    return keep;
+  }
+
+  private async sweepRecordsAsync(): Promise<void> {
+    if (!this.loaded || !this.deps.recordDir) return;
+    let dirs: string[];
+    try {
+      dirs = this.deps.recordDirsAsync
+        ? await this.deps.recordDirsAsync()
+        : this.deps.recordDirs
+          ? this.deps.recordDirs()
+          : [];
+    } catch (err) {
+      this.deps.log?.(`could not list the Got it records: ${String(err)}`);
+      return;
+    }
+    // Recompute kept records right before deleting so panes reported during
+    // the defer window are preserved.
+    const keep = this.collectKeptRecordPaths();
+    for (const dir of dirs) {
+      let names: string[];
+      try {
+        names = await fsp.readdir(dir);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        const owner = name.replace(/\.\d+(?:\.\d+)?\.tmp$/, "");
+        if (!owner.endsWith(".json") || catchUpRecordName(owner.slice(0, -".json".length)) !== owner) continue;
+        const file = path.join(path.resolve(dir), name);
+        if (owner === name && keep.has(file)) continue;
+        try {
+          await fsp.rm(file, { force: true });
         } catch (err) {
           this.deps.log?.(`could not remove the Got it record: ${String(err)}`);
         }
@@ -656,15 +788,18 @@ export class CatchUpStore {
   }
 
   /**
-   * Keeps the file under what load() reads. First the oldest panes' kept
-   * Markdown goes (their rows stay, as one line each), then whole panes,
-   * oldest first, those with open asks last; the panel hears of it.
+   * Serializes the store once and trims only when the encoded payload exceeds
+   * SAVE_MAX_BYTES. First the oldest panes' kept Markdown goes (their rows stay
+   * as one line each), then whole panes, oldest first, those with open asks
+   * last; the panel hears of it.
    */
-  private fit(): void {
+  private serializeAndFit(): string {
+    const initial = JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] });
+    if (Buffer.byteLength(initial) <= SAVE_MAX_BYTES) return initial;
+
     const size = (pane: CatchUpPane) => Buffer.byteLength(JSON.stringify(pane)) + 1;
     let total = 64;
     for (const pane of this.panes.values()) total += size(pane);
-    if (total <= SAVE_MAX_BYTES) return;
     const oldest = [...this.panes.values()].sort((a, b) => lastActive(a) - lastActive(b));
     for (const pane of oldest) {
       if (total <= SAVE_MAX_BYTES) break;
@@ -684,14 +819,36 @@ export class CatchUpStore {
     }
     this.deps.log?.(`${CATCH_UP_FILE} was near its size limit; kept the oldest panes as plain lines${touched.size ? " and dropped some" : ""}`);
     for (const workspaceId of touched) this.deps.changed(workspaceId);
+    return JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] });
+  }
+
+  private enqueueAsyncSave(): void {
+    if (!this.loaded) return;
+    this.dirty = false;
+    const serialized = this.serializeAndFit();
+    this.writeChain = this.writeChain
+      .then(() => writeAtomicAsync(this.deps.file, serialized))
+      .catch((err) => {
+        this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
+      });
   }
 
   private save(): void {
     // Never over a file this run could not read yet.
     if (!this.loaded) return;
-    this.fit();
+    const debounceMs = this.deps.saveDebounceMs ?? 0;
+    if (debounceMs > 0) {
+      this.dirty = true;
+      if (this.saveTimer) clearTimeout(this.saveTimer);
+      this.saveTimer = setTimeout(() => {
+        this.saveTimer = null;
+        if (this.dirty) this.enqueueAsyncSave();
+      }, debounceMs);
+      this.saveTimer.unref?.();
+      return;
+    }
     try {
-      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }));
+      writeAtomic(this.deps.file, this.serializeAndFit());
     } catch (err) {
       this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
     }

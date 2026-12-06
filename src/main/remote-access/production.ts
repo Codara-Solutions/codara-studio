@@ -24,7 +24,7 @@ import { CORA_WORKER_MODEL_CHOICES } from "../../shared/worker-model-roster";
 import { buildVisibleGroups, effortsFor } from "../../shared/chat-models";
 import type { PiCatalogModel } from "../../shared/types";
 import { configuredOpenRouterCoraModels } from "../openrouter-config";
-import { listAgentAssets } from "../agent-sync";
+import { configureAgentSync, listAgentAssets } from "../agent-sync";
 import { readRemoteMcpEditor, remoteCapabilityId, remoteCapabilityPage, REMOTE_BUILTIN_MCP_NAMES, updateRemoteAgentAsset } from "../remote-capabilities";
 import { detectAgentRuntimes } from "../agent-runtimes";
 import { makeId } from "@shared/ids";
@@ -107,6 +107,7 @@ import { inspectCachedPiSubscriptionUsageProfiles } from "../orchestration/pi-su
 import { nativeCliAccounts } from "../orchestration/native-cli-accounts";
 import { BOARD_MAX_CARDS } from "../orchestration/board-store";
 import { resolveNewNativeClaudeProfile } from "../orchestration/native-claude-profile-runtime";
+import { leavesRunListUnchanged } from "@shared/live-events";
 import { runsRoot, subscribeToEvents } from "../orchestration/event-log";
 import {
   getJob,
@@ -263,8 +264,8 @@ import { projectRemoteNativeCliAccounts } from "./native-cli-account-projection"
 import { projectRemoteSubscriptionProfiles } from "./subscription-profile-projection";
 
 let singleton: RemoteAccessService | null = null;
-let stateSavedSubscriptionInstalled = false;
-let terminalInventorySubscriptionInstalled = false;
+let detachStateSaved: (() => void) | null = null;
+let detachTerminalInventory: (() => void) | null = null;
 let coraSendReceiptCleanupInstalled = false;
 let coraSendReceiptIndexPromise: Promise<CoraSendReceiptIndex> | null = null;
 let workspaceMutation: Promise<void> = Promise.resolve();
@@ -452,14 +453,45 @@ export function getRemoteAccessService(): RemoteAccessService {
       createTerminal: createRemoteTerminal,
       log: (line) => logMain("remote-access", line),
     });
+    singleton.onStatusChanged((status) => {
+      if (!singleton) return;
+      if (status.state === "disabled") {
+        stopRemoteAccessRuntimeHooks();
+      } else {
+        ensureRemoteAccessRuntimeHooks(singleton);
+      }
+    });
   }
-  if (!stateSavedSubscriptionInstalled) {
-    stateSavedSubscriptionInstalled = true;
-    onStateSaved(() => singleton?.notifyWorkspacesChanged());
+  if (isRemoteAccessActive(singleton)) {
+    ensureRemoteAccessRuntimeHooks(singleton);
   }
-  if (!terminalInventorySubscriptionInstalled) {
-    terminalInventorySubscriptionInstalled = true;
-    onStudioTerminalInventoryChanged(scheduleTerminalsChangedPush);
+  return singleton;
+}
+
+function isRemoteAccessActive(service: RemoteAccessService): boolean {
+  if (service.getStatus().state !== "disabled") return true;
+  if (getPreferenceCached("remoteAccessEnabled") === true) return true;
+  try {
+    return getPreferenceSync("remoteAccessEnabled") === true;
+  } catch {
+    return false;
+  }
+}
+
+let agentSyncConfigured = false;
+function ensureRemoteAccessRuntimeHooks(service: RemoteAccessService): void {
+  if (!agentSyncConfigured) {
+    agentSyncConfigured = true;
+    configureAgentSync({
+      trashItem: (path) => shell.trashItem(path),
+      piAgentDir: join(codaraHome(), "pi-agent"),
+    });
+  }
+  if (!detachStateSaved) {
+    detachStateSaved = onStateSaved(() => singleton?.notifyWorkspacesChanged());
+  }
+  if (!detachTerminalInventory) {
+    detachTerminalInventory = onStudioTerminalInventoryChanged(scheduleTerminalsChangedPush);
   }
   if (!coraSendReceiptCleanupInstalled) {
     coraSendReceiptCleanupInstalled = true;
@@ -467,8 +499,19 @@ export function getRemoteAccessService(): RemoteAccessService {
       await (await getCoraSendReceiptIndex()).removeRun(workspaceId, runId);
     });
   }
-  startPhoneNotificationBridge(singleton);
-  return singleton;
+  startPhoneNotificationBridge(service);
+}
+
+function stopRemoteAccessRuntimeHooks(): void {
+  detachStateSaved?.();
+  detachStateSaved = null;
+  detachTerminalInventory?.();
+  detachTerminalInventory = null;
+  if (terminalsChangedTimer) {
+    clearTimeout(terminalsChangedTimer);
+    terminalsChangedTimer = null;
+  }
+  stopPhoneNotificationBridge();
 }
 
 // Trailing window for terminal-list invalidations, mirroring the Cora changed
@@ -3446,7 +3489,7 @@ async function setAutomationEnabledForRemote(input: {
 // Trigger conditions and copy deliberately track the desktop's.
 
 let phoneNotifyStore: PhoneNotificationStore | null = null;
-let phoneNotifyStarted = false;
+let phoneNotifyTeardown: (() => void) | null = null;
 const expoReceipts = new ExpoReceiptTracker();
 const handledPhoneNotifyEventIds = new Set<string>();
 const MAX_HANDLED_PHONE_NOTIFY_EVENT_IDS = 4_096;
@@ -3712,14 +3755,18 @@ async function pollExpoReceipts(): Promise<void> {
   }
 }
 
+function stopPhoneNotificationBridge(): void {
+  phoneNotifyTeardown?.();
+  phoneNotifyTeardown = null;
+}
+
 function startPhoneNotificationBridge(service: RemoteAccessService): void {
-  if (phoneNotifyStarted) return;
-  phoneNotifyStarted = true;
-  subscribeDeliveredNotifications(async (event) => {
+  if (phoneNotifyTeardown) return;
+  const offDelivered = subscribeDeliveredNotifications(async (event) => {
     const notification = phoneNotificationFromTerminalEvent(event) ?? phoneNotificationFromGitEvent(event);
     if (notification) await deliverPhoneNotification(service, notification);
   });
-  startGitHubCheckNotifications({
+  const stopGitHubChecks = startGitHubCheckNotifications({
     enabled: async () => {
       if (service.getStatus().state !== "reachable") return false;
       const paired = new Set(service.pairedDeviceKeys());
@@ -3740,7 +3787,7 @@ function startPhoneNotificationBridge(service: RemoteAccessService): void {
   const changedCoalescer = createCoraChangedCoalescer<RemoteCoraChangedEvent>(
     (changed) => service.broadcastCoraChanged(changed),
   );
-  subscribeToEvents((event) => {
+  const offEvents = subscribeToEvents((event) => {
     const changed: RemoteCoraChangedEvent = {
       workspaceId: event.workspaceId,
       ...(event.runId ? { runId: event.runId } : {}),
@@ -3750,6 +3797,12 @@ function startPhoneNotificationBridge(service: RemoteAccessService): void {
         ? { sequence: event.sequence as number }
         : {}),
     };
+    // Skip building async phone notifications for token deltas and live-only
+    // progress frames so streaming turns allocate no promises per delta.
+    if (leavesRunListUnchanged(event)) {
+      changedCoalescer.push(changed);
+      return;
+    }
     // assistant_block can append many journal records per second. Keep the
     // invalidation live without mirroring that stream rate onto every phone;
     // notifications below remain immediate and use their own semantic gate.
@@ -3771,6 +3824,12 @@ function startPhoneNotificationBridge(service: RemoteAccessService): void {
     void pollExpoReceipts().catch(() => undefined);
   }, EXPO_RECEIPT_POLL_MS);
   receiptTimer.unref?.();
+  phoneNotifyTeardown = () => {
+    offDelivered();
+    stopGitHubChecks();
+    offEvents();
+    clearInterval(receiptTimer);
+  };
 }
 
 // A live automation terminal observes the exact worker PTY shown by Studio.

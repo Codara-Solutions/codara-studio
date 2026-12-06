@@ -5,7 +5,7 @@
 // Explain more sends one line to the agent (createAgentPaneDelivery), never a
 // key that interrupts; codara_catch_up_read reads the caller's own notes.
 
-import { readdirSync } from "node:fs";
+import { promises as fsp } from "node:fs";
 import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
@@ -61,6 +61,16 @@ export function forgetCatchUpPane(paneId: string): void {
   store?.forget(paneId);
 }
 
+/** Flush any pending debounced catch-up write synchronously during before-quit. */
+export function flushCatchUpStoreSync(): void {
+  store?.flushSync();
+}
+
+/** Await any pending debounced async catch-up write during graceful shutdown. */
+export function flushCatchUpStore(): Promise<void> {
+  return store?.flush() ?? Promise.resolve();
+}
+
 export function registerCatchUpIpc(handle: IpcHandle): void {
   store = new CatchUpStore({
     file: join(codaraHome(), CATCH_UP_FILE),
@@ -71,15 +81,18 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
       win.webContents.send("catch-up:changed", workspaceId);
     },
     recordDir: (workspaceId) => workspaceDataDir(workspaceId, "catch-up"),
-    recordDirs: () => {
+    recordDirsAsync: async () => {
       try {
-        return readdirSync(workspaceDataRoot(), { withFileTypes: true })
+        const entries = await fsp.readdir(workspaceDataRoot(), { withFileTypes: true });
+        return entries
           .filter((entry) => entry.isDirectory())
           .map((entry) => join(workspaceDataRoot(), entry.name, "catch-up"));
       } catch {
         return [];
       }
     },
+    saveDebounceMs: 500,
+    deferSweepMs: 5_000,
     explain: explainInPane,
     log: (line) => logMain("catch-up", line),
   });

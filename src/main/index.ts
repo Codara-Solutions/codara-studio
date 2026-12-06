@@ -1,6 +1,7 @@
 import "./appimage-launch-boot";
 import "./feedback/admin-env";
 import "./spawn-census";
+import * as nodeModule from "node:module";
 import {
   app,
   BrowserWindow,
@@ -121,6 +122,7 @@ import {
   writeHandoffAnswer,
 } from "./app-exit";
 import { flushTerminalScrollback, initTerminalScrollback } from "./terminal-scrollback";
+import { flushCatchUpStore, flushCatchUpStoreSync } from "./catch-up-ipc";
 import {
   isAllowedMainWindowUrl,
   isSameResolvedPath,
@@ -141,6 +143,28 @@ import {
 import { startClaudeFollow } from "./claude-follow/claude-follow-service";
 import { credentialMirror } from "./orchestration/credential-mirror";
 import { decideGpuDrawingAtStartup, gpuDrawingQuitGoingAhead, startGpuDrawingSafetyNet } from "./gpu-drawing";
+
+// Enable Node/Electron V8 bytecode compile cache for dynamically loaded chunks
+// and externalized dependencies. Skipped on AppImage (where mount paths vary
+// across launches) and when explicitly disabled.
+try {
+  const enableCompileCache = (
+    nodeModule as { enableCompileCache?: (cacheDir?: string) => unknown }
+  ).enableCompileCache;
+  if (
+    !process.env.APPIMAGE &&
+    process.env.CODARA_DISABLE_COMPILE_CACHE !== "1" &&
+    typeof enableCompileCache === "function"
+  ) {
+    const cacheHome =
+      process.env.CODARA_HOME_DIR?.trim() ||
+      process.env.SPARK_HOME_DIR?.trim() ||
+      join(homedir(), ".codarastudio");
+    enableCompileCache(join(cacheHome, "v8-compile-cache"));
+  }
+} catch {
+  // Compile cache is an optional startup optimization; never block boot.
+}
 
 // run-store is heavy (loads the manager protocol and agent-sync transitively).
 // ipc.ts dynamically imports it for the same reason — keep startup snappy by
@@ -1342,7 +1366,7 @@ app.whenReady().then(async () => {
     });
   }
   if (!gpuDrawing.hardware) {
-    logMain("boot", "graphics backend=wayland-software (automatic crash-safety fallback)");
+    logMain("boot", `graphics backend=wayland-software (source=${gpuDrawing.source})`);
   } else if (usesNativeWayland) {
     logMain("boot", "graphics backend=wayland-hardware (Vulkan disabled, ANGLE=OpenGL)");
   }
@@ -1797,10 +1821,16 @@ app.whenReady().then(async () => {
   }
 
   // Keep Claude Code, Codex and Grok up to date (agent-cli-updates/). Off for
-  // test launches, so a suite never updates the machine's own tools.
-  void import("./agent-cli-updates")
-    .then((m) => m.startAgentCliUpdates((line) => logMain("agent-cli-updates", line)))
-    .catch((err) => logMain("agent-cli-updates", `failed to start: ${String(err)}`));
+  // test launches, so a suite never updates the machine's own tools. Staggered
+  // by 15s (its internal 20s delay fires at t = 35s) so it does not collide
+  // with dev-update-hint at t = 20s.
+  const cliUpdatesTimer = setTimeout(() => {
+    if (isQuitting) return;
+    void import("./agent-cli-updates")
+      .then((m) => m.startAgentCliUpdates((line) => logMain("agent-cli-updates", line)))
+      .catch((err) => logMain("agent-cli-updates", `failed to start: ${String(err)}`));
+  }, 15_000);
+  cliUpdatesTimer.unref?.();
 
   // Agent session search: the local index of agent transcripts. Its first
   // pass waits out the launch and runs on its own low-priority thread.
@@ -1813,12 +1843,17 @@ app.whenReady().then(async () => {
   // "A teammate pushed" alerts, sourced from GitHub's Events API so the
   // pusher's identity is read rather than guessed from commit emails. Separate
   // from the fetcher above: that one keeps local git state fresh, this one
-  // decides what is worth telling the user about.
-  void import("./github-push-watch")
-    .then((m) => m.startGitHubPushWatch({ isOnline: () => net.isOnline() }))
-    .catch((err) => {
-      logMain("github-push-watch", `failed to start: ${String(err)}`);
-    });
+  // decides what is worth telling the user about. Staggered by 30s (its
+  // internal 20s delay fires at t = 50s) to avoid the t = 20s thundering herd.
+  const githubPushWatchTimer = setTimeout(() => {
+    if (isQuitting) return;
+    void import("./github-push-watch")
+      .then((m) => m.startGitHubPushWatch({ isOnline: () => net.isOnline() }))
+      .catch((err) => {
+        logMain("github-push-watch", `failed to start: ${String(err)}`);
+      });
+  }, 30_000);
+  githubPushWatchTimer.unref?.();
   // "CI failed on your pull request" alerts (Settings, Git).
   void import("./github-ci-watch")
     .then((m) => m.startGitHubCiWatch())
@@ -1836,92 +1871,94 @@ app.whenReady().then(async () => {
     });
 
   // Arm automations (cron / interval / folder-watch triggers) and resume any
-  // queue items left mid-flight by a previous session. This stays fire-and-
-  // forget after window creation: delaying scheduler registration until paint
-  // could miss startup-time cron/folder events. Dynamic imports still keep the
-  // heavy orchestration graph out of the eager main bundle.
+  // queue items left mid-flight by a previous session. Runs asynchronously
+  // after window creation with single-pass boot scanning; dynamic imports keep
+  // the heavy orchestration graph out of the eager main bundle.
   // NOTE: these fire only while the app is open.
   void (async () => {
-    try {
-      // Re-arm manager stages whose linked answer was persisted before the
-      // previous process exited. The durable record is claimed idempotently by
-      // run-store immediately before the intended stage starts.
-      // Through getRunStore, so the quit guard and the quit-time worker drain
-      // (which only consult an already loaded run-store) see this session's runs.
-      const runStore = await getRunStore();
-      await runStore.recoverPendingConversationRewinds();
-      await runStore.recoverAbandonedActiveRpcQuestions();
-      await runStore.recoverOrphanedManagerTurns();
-      await runStore.recoverManagerTurnRecoveries();
-      await runStore.recoverPendingManagerResumes();
-      await runStore.recoverQueuedManagerInputs();
-      // Managed runs' workers die with this process and nothing re-arms their
-      // exit detection, so an attempt left "running" by the previous session
-      // would otherwise stay "running" forever AND wedge the run shut (see
-      // startAutopilot's attemptInFlight guard). Must run before the scheduler
-      // and the queue below, so both see a coherent world.
-      await runStore.recoverOrphanedManagedWorkerAttempts();
-      // ...then close out runs whose work was already finished when the process
-      // died. Must sit between the attempt recovery (which settles the dead
-      // workers this pass reads) and the pause below (which would otherwise
-      // park a finished run as "press Resume"). Starts nothing.
-      await runStore.completeSettledManagedRunsAfterRestart();
-      // ...then park what the restart interrupted. Nothing above re-drives a
-      // run any more: relaunching the app never resumes Cora on its own, so
-      // every recovery step is repair-only and the user's Resume is the sole
-      // way work restarts.
-      await runStore.pauseManagedRunsAfterRestart();
-    } catch (err) {
-      console.warn("[main] pending manager-resume recovery failed:", err);
-    }
-    try {
-      // Looms v2: claim direct-run worker ptys in main (no renderer tab) and
-      // settle any direct runs orphaned by the previous session BEFORE the
-      // scheduler's resumeLoops re-attaches loop drivers to them.
-      const dw = await import("./orchestration/direct-worker");
-      dw.installAutomationWorkerSpawnHandler();
-      await dw.recoverDirectRuns();
-    } catch (err) {
-      console.warn("[main] direct-worker recovery failed:", err);
-    }
-    try {
-      // Workflow runs are direct runs that recoverDirectRuns skips: park the
-      // ones the previous session left running. Starts nothing.
-      const wf = await import("./orchestration/workflow-driver");
-      await wf.installWorkflowDriver();
-      await wf.recoverWorkflowRuns();
-    } catch (err) {
-      console.warn("[main] workflow recovery failed:", err);
-    }
-    // The cap messages the scheduler writes are in euros. Not awaited: a slow
-    // ECB must not hold the scheduler back (the built-in rate covers the gap).
-    void import("./fx-rate")
-      .then(({ refreshFxRate }) => refreshFxRate(codaraHome()))
-      .catch((err) => console.warn("[main] euro rate failed to load:", err));
-    try {
-      const { startScheduler } = await import("./orchestration/scheduler");
-      await startScheduler();
-    } catch (err) {
-      console.warn("[main] scheduler failed to start:", err);
-    }
-    try {
-      // Cora Board. Purely event-driven: when cards are queued on a chat's
-      // board and that chat's manager is idle, the nudge hands them to the
-      // manager. Deliberately does nothing at boot — like the queue above, a
-      // restart is not consent to start agents; still-queued cards are picked
-      // up on the next board change or user interaction.
-      //
-      // ORDERING IS LOAD-BEARING: this must start AFTER every recovery pass
-      // above (manager-turn recovery, settled-run completion, restart pause,
-      // direct-run recovery, scheduler, queue reconcile). The nudge treats a
-      // run's first event of the session as a board check; started earlier,
-      // recovery's own status events would count as that first event and turn
-      // a restart into consent to nudge idle runs with queued cards.
-      const { startBoardNudge } = await import("./orchestration/board-nudge");
-      await startBoardNudge();
-    } catch (err) {
-      console.warn("[main] board nudge failed to start:", err);
-    }
+    if (isQuitting) return;
+      try {
+        // Re-arm manager stages whose linked answer was persisted before the
+        // previous process exited. The durable record is claimed idempotently by
+        // run-store immediately before the intended stage starts.
+        // Through getRunStore, so the quit guard and the quit-time worker drain
+        // (which only consult an already loaded run-store) see this session's runs.
+        const runStore = await getRunStore();
+        await runStore.withBootRunScan(async () => {
+          await runStore.recoverPendingConversationRewinds();
+          await runStore.recoverAbandonedActiveRpcQuestions();
+          await runStore.recoverOrphanedManagerTurns();
+          await runStore.recoverManagerTurnRecoveries();
+          await runStore.recoverPendingManagerResumes();
+          await runStore.recoverQueuedManagerInputs();
+          // Managed runs' workers die with this process and nothing re-arms their
+          // exit detection, so an attempt left "running" by the previous session
+          // would otherwise stay "running" forever AND wedge the run shut (see
+          // startAutopilot's attemptInFlight guard). Must run before the scheduler
+          // and the queue below, so both see a coherent world.
+          await runStore.recoverOrphanedManagedWorkerAttempts();
+          // ...then close out runs whose work was already finished when the process
+          // died. Must sit between the attempt recovery (which settles the dead
+          // workers this pass reads) and the pause below (which would otherwise
+          // park a finished run as "press Resume"). Starts nothing.
+          await runStore.completeSettledManagedRunsAfterRestart();
+          // ...then park what the restart interrupted. Nothing above re-drives a
+          // run any more: relaunching the app never resumes Cora on its own, so
+          // every recovery step is repair-only and the user's Resume is the sole
+          // way work restarts.
+          await runStore.pauseManagedRunsAfterRestart();
+        });
+      } catch (err) {
+        console.warn("[main] pending manager-resume recovery failed:", err);
+      }
+      try {
+        // Looms v2: claim direct-run worker ptys in main (no renderer tab) and
+        // settle any direct runs orphaned by the previous session BEFORE the
+        // scheduler's resumeLoops re-attaches loop drivers to them.
+        const dw = await import("./orchestration/direct-worker");
+        dw.installAutomationWorkerSpawnHandler();
+        await dw.recoverDirectRuns();
+      } catch (err) {
+        console.warn("[main] direct-worker recovery failed:", err);
+      }
+      try {
+        // Workflow runs are direct runs that recoverDirectRuns skips: park the
+        // ones the previous session left running. Starts nothing.
+        const wf = await import("./orchestration/workflow-driver");
+        await wf.installWorkflowDriver();
+        await wf.recoverWorkflowRuns();
+      } catch (err) {
+        console.warn("[main] workflow recovery failed:", err);
+      }
+      // The cap messages the scheduler writes are in euros. Not awaited: a slow
+      // ECB must not hold the scheduler back (the built-in rate covers the gap).
+      void import("./fx-rate")
+        .then(({ refreshFxRate }) => refreshFxRate(codaraHome()))
+        .catch((err) => console.warn("[main] euro rate failed to load:", err));
+      try {
+        const { startScheduler } = await import("./orchestration/scheduler");
+        await startScheduler();
+      } catch (err) {
+        console.warn("[main] scheduler failed to start:", err);
+      }
+      try {
+        // Cora Board. Purely event-driven: when cards are queued on a chat's
+        // board and that chat's manager is idle, the nudge hands them to the
+        // manager. Deliberately does nothing at boot: like the queue above, a
+        // restart is not consent to start agents; still-queued cards are picked
+        // up on the next board change or user interaction.
+        //
+        // ORDERING IS LOAD-BEARING: this must start AFTER every recovery pass
+        // above (manager-turn recovery, settled-run completion, restart pause,
+        // direct-run recovery, scheduler, queue reconcile). The nudge treats a
+        // run's first event of the session as a board check; started earlier,
+        // recovery's own status events would count as that first event and turn
+        // a restart into consent to nudge idle runs with queued cards.
+        const { startBoardNudge } = await import("./orchestration/board-nudge");
+        await startBoardNudge();
+      } catch (err) {
+        console.warn("[main] board nudge failed to start:", err);
+      }
   })();
 
   // macOS dock-click / app re-activation. In background mode the window still
@@ -1954,6 +1991,7 @@ async function flushAllStores(): Promise<void> {
     // quitting must not pull the heavy module in just to flush nothing.
     runStoreMod?.flushRunCompletionTails().catch(() => undefined) ?? Promise.resolve(),
     flushTerminalScrollback().catch(() => undefined),
+    flushCatchUpStore().catch(() => undefined),
   ]);
 }
 
@@ -1988,6 +2026,7 @@ function handOverAfterSessionLoss(): void {
   snapshotAgentSessionsForQuit(null);
   flushAgentSessionRegistrySync();
   flushBreadcrumbsSync();
+  flushCatchUpStoreSync();
   const plan = relaunchPlan({ env: process.env, isPackaged: app.isPackaged, devRequestFile: devRelaunchRequestFile });
   if (!plan.startHelper) {
     logMainSync("lifecycle", `session lost: agent sessions and breadcrumbs saved in ${Date.now() - startedAt} ms; no helper started (${plan.why}) (pid ${process.pid})`);
@@ -2191,6 +2230,7 @@ app.on("before-quit", (event) => {
   // Past the prompt this quit ends the process: a GPU exit is no crash now.
   gpuDrawingQuitGoingAhead("before-quit");
   flushAgentTurns();
+  flushCatchUpStoreSync();
   // Flag the quit BEFORE anything else. Otherwise the async cleanup below
   // preventDefault()s this quit, then later re-calls app.quit() — and on that
   // second pass the window `close` handler would still see isQuitting === false

@@ -70,6 +70,9 @@ interface SchedulerFile {
 // chaining `writing` keeps concurrent mutations from racing the atomic write.
 let cache: ScheduledJob[] | null = null;
 let writing: Promise<void> = Promise.resolve();
+let automationLoopLoaded = false;
+let checkpointPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let checkpointPersistDirty = false;
 
 // jobId -> disarm fn. A job is "armed" when its trigger has a live timer/watcher.
 const armed = new Map<string, () => void>();
@@ -387,11 +390,35 @@ async function loadJobs(): Promise<ScheduledJob[]> {
 // always settles so a failed write never blocks the next one, but the caller
 // gets this write's error: reporting success for a change that never reached
 // disk is how an automation silently reverts on the next launch.
-async function persist(jobs: ScheduledJob[]): Promise<void> {
+function clearCheckpointPersistTimer(): void {
+  if (checkpointPersistTimer) {
+    clearTimeout(checkpointPersistTimer);
+    checkpointPersistTimer = null;
+  }
+  checkpointPersistDirty = false;
+}
+
+function scheduleCheckpointPersist(): void {
+  checkpointPersistDirty = true;
+  if (checkpointPersistTimer) return;
+  checkpointPersistTimer = setTimeout(() => {
+    checkpointPersistTimer = null;
+    if (!checkpointPersistDirty || !cache) return;
+    checkpointPersistDirty = false;
+    void persist(cache, { syncDir: false }).catch(() => undefined);
+  }, CHECKPOINT_PERSIST_EVERY_MS);
+  checkpointPersistTimer.unref?.();
+}
+
+async function persist(
+  jobs: ScheduledJob[],
+  options?: { syncDir?: boolean },
+): Promise<void> {
+  clearCheckpointPersistTimer();
   cache = jobs;
   const snapshot: SchedulerFile = { jobs };
   const write = writing.then(() =>
-    writeFileAtomic(schedulerPath(), JSON.stringify(snapshot, null, 2)),
+    writeFileAtomic(schedulerPath(), JSON.stringify(snapshot, null, 2), options),
   );
   writing = write.catch(() => undefined);
   try {
@@ -799,9 +826,15 @@ async function noteScheduleChecked(id: string, atMs: number, force = false): Pro
     return;
   }
   const iso = new Date(atMs).toISOString();
+  const nextJobs = jobs.map((job) => (job.id === id ? { ...job, scheduleCheckedAt: iso } : job));
   // No automation.updated broadcast: the checkpoint is invisible in the UI,
   // and a per-minute cron would otherwise refresh the hub every minute.
-  await persist(jobs.map((job) => (job.id === id ? { ...job, scheduleCheckedAt: iso } : job))).catch(() => undefined);
+  if (force || persisted === undefined) {
+    await persist(nextJobs, { syncDir: false }).catch(() => undefined);
+    return;
+  }
+  cache = nextJobs;
+  scheduleCheckpointPersist();
 }
 
 function onScheduledFire(id: string): void {
@@ -1068,9 +1101,11 @@ function disarmJob(id: string): void {
 
 export async function startScheduler(): Promise<void> {
   const jobs = await loadJobs();
+  if (jobs.length === 0) return;
   for (const job of jobs) armJob(job);
   // Re-attach to / re-decide any loops that were mid-flight when the app closed.
   try {
+    automationLoopLoaded = true;
     const { resumeLoops } = await import("./automation-loop");
     await resumeLoops();
   } catch (err) {
@@ -1082,6 +1117,13 @@ export async function startScheduler(): Promise<void> {
 }
 
 export function stopScheduler(): void {
+  if (checkpointPersistDirty && cache) {
+    const latest = cache;
+    clearCheckpointPersistTimer();
+    void persist(latest, { syncDir: false }).catch(() => undefined);
+  } else {
+    clearCheckpointPersistTimer();
+  }
   for (const disarm of armed.values()) {
     try {
       disarm();
@@ -1091,9 +1133,11 @@ export function stopScheduler(): void {
   }
   armed.clear();
   // Tear down loop watchers/timers too (best-effort; fire-and-forget on quit).
-  void import("./automation-loop")
-    .then((m) => m.teardownAllLoops())
-    .catch(() => {});
+  if (automationLoopLoaded || (cache && cache.length > 0)) {
+    void import("./automation-loop")
+      .then((m) => m.teardownAllLoops())
+      .catch(() => {});
+  }
 }
 
 // ── Git triggers ─────────────────────────────────────────────────────────────
