@@ -84,7 +84,7 @@ export function limitUntracked(paths: string[], max = MAX_LISTED_UNTRACKED): Lim
 
   // Count out the most specific folder that alone brings the list under the
   // limit; when none can, the largest top-level folder if it is too big to
-// list anyway, then look again.
+  // list anyway, then look again.
   const counted: GitUntrackedFolder[] = [];
   while (root.live > max && counted.length < MAX_FOLDERS_COUNTED) {
     const need = root.live - max;
