@@ -44,6 +44,7 @@ async function main() {
   const {
     inspectClaudeTranscriptTail,
     repairClaudeTranscriptTail,
+    REPAIR_SCAN_MAX_BYTES = 32 * 1024 * 1024,
     resolveSafeClaudeTranscriptPath,
     assertSafeClaudeStoragePath,
   } = require(outfile);
@@ -100,6 +101,100 @@ async function main() {
   // ── only a truncated line (no prior good record): nothing parseable → leave ──
   const allBad = write("allbad.jsonl", `{"type":"user","uuid":"u0","conte`);
   check("all-truncated repair leaves it for self-heal", (await repairClaudeTranscriptTail(allBad)) === false);
+
+  // ── same cut as the whole-file repair it replaced, on normal-sized files ──
+  // The reference is the former implementation: split the whole text, walk up
+  // to the last line that parses, keep everything up to it plus a newline.
+  const reference = (content) => {
+    if (!content) return null;
+    const lines = content.split("\n");
+    if (content.endsWith("\n")) lines.pop();
+    let lastGood = -1;
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const text = lines[i].trim();
+      if (!text) continue;
+      try { JSON.parse(text); lastGood = i; break; } catch { /* keep walking */ }
+    }
+    if (lastGood === -1 || lastGood === lines.length - 1) return null;
+    const repairedText = lines.slice(0, lastGood + 1).join("\n") + "\n";
+    return repairedText === content ? null : repairedText;
+  };
+  const longTorn = `{"type":"assistant","content":"${"x".repeat(5000)}`;
+  const shapes = {
+    torn: `${goodPart}{"type":"assistant","uuid":"u2","messa`,
+    "torn after blank lines": `${goodPart}\n\n{"partial":`,
+    "trailing blank lines": `${goodPart}\n\n`,
+    "crlf torn": `${line("user", 0)}\r\n${line("assistant", 1)}\r\n{"partial":`,
+    "two torn lines": `${goodPart}{"a":\n{"b":`,
+    "torn line longer than the first window": `${goodPart}${longTorn}`,
+    "torn line ending in a newline": `${goodPart}{"partial":\n`,
+    "healthy": goodPart,
+    "unterminated last record": `${line("user", 0)}\n${line("assistant", 1)}`,
+    "nothing parses": `{"a":\n{"b":`,
+    "only blank lines": "\n\n\n",
+    "unicode": `${JSON.stringify({ type: "user", text: "café \u{1F600}" })}\n{"text":"café`,
+  };
+  for (const [name, content] of Object.entries(shapes)) {
+    const p = write(`shape-${name.replace(/\W+/g, "-")}.jsonl`, content);
+    const expected = reference(content);
+    // A first window of 64 bytes makes every shape grow it at least once.
+    const result = await repairClaudeTranscriptTail(p, { firstWindowBytes: 64 });
+    const after = fs.readFileSync(p, "utf8");
+    check(`same cut as before: ${name}`, result === (expected !== null) && after === (expected ?? content));
+  }
+
+  // ── a transcript far above the scan cap is never read whole ──
+  // A sparse file: tens of megabytes of hole, then records and a torn write.
+  const fsp = fs.promises;
+  const handleProto = Object.getPrototypeOf(await fsp.open(path.join(dir, "healthy.jsonl"), "r").then(async (h) => { await h.close(); return h; }));
+  const realRead = handleProto.read;
+  const realReadFile = fsp.readFile;
+  const big = path.join(dir, "big-sparse.jsonl");
+  const hole = 3 * REPAIR_SCAN_MAX_BYTES;
+  fs.closeSync(fs.openSync(big, "w"));
+  fs.truncateSync(big, hole);
+  fs.appendFileSync(big, `\n${goodPart}{"type":"assistant","uuid":"u9","messa`);
+  const bigSize = fs.statSync(big).size;
+  let bytesRequested = 0;
+  let wholeReads = 0;
+  handleProto.read = function countingRead(buffer, offset, length, position) {
+    if (typeof length === "number") bytesRequested += length;
+    return realRead.call(this, buffer, offset, length, position);
+  };
+  fsp.readFile = function refusingReadFile(target, ...rest) {
+    if (String(target) === big) wholeReads += 1;
+    return realReadFile.call(this, target, ...rest);
+  };
+  let bigRepaired;
+  try {
+    bigRepaired = await repairClaudeTranscriptTail(big);
+  } finally {
+    handleProto.read = realRead;
+    fsp.readFile = realReadFile;
+  }
+  check("big transcript repaired", bigRepaired === true);
+  check("big transcript cut just after its last whole record", fs.statSync(big).size === hole + 1 + Buffer.byteLength(goodPart));
+  check("big transcript never read whole", wholeReads === 0);
+  check(`big transcript: only its end was read (${bytesRequested} of ${bigSize} bytes)`, bytesRequested > 0 && bytesRequested <= 1024 * 1024);
+  fs.rmSync(big, { force: true });
+  fs.rmSync(`${big}.bak`, { force: true });
+
+  // ── a torn line longer than the cap is left for self-heal, still bounded ──
+  const giantTorn = write("giant-torn.jsonl", `${goodPart}{"content":"${"y".repeat(256 * 1024)}`);
+  const giantBefore = fs.statSync(giantTorn).size;
+  bytesRequested = 0;
+  handleProto.read = function countingRead(buffer, offset, length, position) {
+    if (typeof length === "number") bytesRequested += length;
+    return realRead.call(this, buffer, offset, length, position);
+  };
+  let giantResult;
+  try {
+    giantResult = await repairClaudeTranscriptTail(giantTorn, { firstWindowBytes: 16 * 1024, maxScanBytes: 64 * 1024 });
+  } finally {
+    handleProto.read = realRead;
+  }
+  check("torn line past the cap: no repair", giantResult === false && fs.statSync(giantTorn).size === giantBefore);
+  check(`torn line past the cap: reads stop at the cap (${bytesRequested} bytes)`, bytesRequested <= 2 * 64 * 1024);
 
   // The IPC repair path resolves the transcript from the frozen Claude home
   // before invoking the low-level truncator. Prove selected-home isolation and
