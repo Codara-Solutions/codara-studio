@@ -492,53 +492,81 @@ export async function inspectClaudeTranscriptTail(
   }
 }
 
+// The repair runs on the resume path at start-up, and transcripts reach a
+// gigabyte: it reads only the end of the file, growing the window until it
+// holds a whole line that parses, and gives up past the cap (the resume then
+// self-heals as it does for any transcript it cannot repair).
+const REPAIR_FIRST_WINDOW_BYTES = 1024 * 1024;
+export const REPAIR_SCAN_MAX_BYTES = 32 * 1024 * 1024;
+
+/**
+ * Where a transcript's torn tail starts: the offset just past the newline
+ * that ends the last line parsing as JSON, given the last bytes of the file
+ * (`window` holds [size - window.length, size)). "keep" when the last line
+ * already parses or nothing parses, "more" when the window starts inside the
+ * line it would have to judge.
+ */
+export function transcriptRepairCut(window: Buffer, size: number): number | "keep" | "more" {
+  const base = size - window.length;
+  // A final newline ends the last line; it does not start an empty one.
+  let lineEnd = window.length > 0 && window[window.length - 1] === 0x0a ? window.length - 1 : window.length;
+  for (let index = 0; ; index += 1) {
+    const newline = lineEnd > 0 ? window.lastIndexOf(0x0a, lineEnd - 1) : -1;
+    if (newline === -1 && base > 0) return "more";
+    const line = window.subarray(newline + 1, lineEnd).toString("utf8").trim();
+    if (line) {
+      try {
+        JSON.parse(line);
+        // The last line parses: nothing was torn. A missing trailing newline
+        // is not corruption (`claude --resume` tolerates it).
+        return index === 0 ? "keep" : base + lineEnd + 1;
+      } catch {
+        /* keep walking up past truncated / partial lines */
+      }
+    }
+    if (newline === -1) return "keep";
+    lineEnd = newline;
+  }
+}
+
 /**
  * Truncate a transcript's trailing partial JSON line so `claude --resume`
- * accepts it. Keeps a `<path>.bak` copy first (best-effort), then rewrites the
- * file up to and including the last newline that precedes a fully-parseable
- * record. A no-op when the tail already parses. Claude only — Codex rollout
- * formats are not safely truncatable this way.
+ * accepts it. Keeps a `<path>.bak` copy first (best-effort), then cuts the
+ * file just past the newline that ends the last fully-parseable record. A
+ * no-op when the tail already parses. Claude only — Codex rollout formats are
+ * not safely truncatable this way.
  *
  * Returns true when a repair was written.
  */
-export async function repairClaudeTranscriptTail(path: string): Promise<boolean> {
-  let content: string;
+export async function repairClaudeTranscriptTail(
+  path: string,
+  limits: { firstWindowBytes?: number; maxScanBytes?: number } = {},
+): Promise<boolean> {
+  const maxScan = limits.maxScanBytes ?? REPAIR_SCAN_MAX_BYTES;
+  let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
   try {
-    content = await fs.readFile(path, "utf8");
-  } catch {
-    return false;
-  }
-  if (!content) return false;
-  // Split into lines, dropping a single trailing empty element from the final
-  // newline. Walk backwards to the last line that parses as JSON; everything
-  // after it (the truncated write) is discarded.
-  const hadTrailingNewline = content.endsWith("\n");
-  const lines = content.split("\n");
-  if (hadTrailingNewline) lines.pop(); // remove the empty element after the last \n
-  let lastGood = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    try {
-      JSON.parse(line);
-      lastGood = i;
-      break;
-    } catch {
-      /* keep walking up past truncated / partial lines */
+    handle = await fs.open(path, "r+");
+    const size = (await handle.stat()).size;
+    if (!size) return false;
+    let want = Math.min(size, limits.firstWindowBytes ?? REPAIR_FIRST_WINDOW_BYTES, maxScan);
+    for (;;) {
+      const window = Buffer.alloc(want);
+      const { bytesRead } = await handle.read(window, 0, want, size - want);
+      if (bytesRead !== want) return false;
+      const cut = transcriptRepairCut(window, size);
+      if (cut === "keep") return false;
+      if (cut === "more") {
+        if (want >= Math.min(size, maxScan)) return false;
+        want = Math.min(size, maxScan, want * 2);
+        continue;
+      }
+      await fs.copyFile(path, `${path}.bak`).catch(() => undefined);
+      await handle.truncate(cut);
+      return true;
     }
-  }
-  if (lastGood === -1) return false; // nothing parseable — leave it for self-heal
-  // The last non-empty line already parses → nothing was truncated. A missing
-  // trailing newline is not corruption (`claude --resume` tolerates it), so
-  // don't rewrite just to normalize it.
-  if (lastGood === lines.length - 1) return false;
-  const repaired = lines.slice(0, lastGood + 1).join("\n") + "\n";
-  if (repaired === content) return false;
-  try {
-    await fs.copyFile(path, `${path}.bak`).catch(() => undefined);
-    await fs.writeFile(path, repaired, "utf8");
-    return true;
   } catch {
     return false;
+  } finally {
+    await handle?.close().catch(() => undefined);
   }
 }
