@@ -27,18 +27,21 @@ export type RelaunchMode = "spawn" | "decide" | "off";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** devRequestFile: DEV_RELAUNCH_REQUEST_ENV at boot, where dev.cjs reads the helper's settings. why: why the helper does not relaunch. */
-export function relaunchPlan(input: { env: Env; isPackaged: boolean; devRequestFile: string | null }): { mode: RelaunchMode; why: string | null; devRequestFile: string | null } {
+/**
+ * devRequestFile: DEV_RELAUNCH_REQUEST_ENV at boot, where dev.cjs reads the helper's settings. why: why the helper does not relaunch.
+ * startHelper: false only for the user's off switch, which must start nothing (it is also the way out if the helper misbehaves).
+ */
+export function relaunchPlan(input: { env: Env; isPackaged: boolean; devRequestFile: string | null }): { mode: RelaunchMode; why: string | null; devRequestFile: string | null; startHelper: boolean } {
   const setting = input.env[SESSION_LOSS_RELAUNCH_ENV]?.trim();
   if (setting && /^(0|off|false)$/i.test(setting)) {
-    return { mode: "off", why: `turned off by ${SESSION_LOSS_RELAUNCH_ENV}=${setting}`, devRequestFile: null };
+    return { mode: "off", why: `turned off by ${SESSION_LOSS_RELAUNCH_ENV}=${setting}`, devRequestFile: null, startHelper: false };
   }
-  if (input.isPackaged) return { mode: "spawn", why: null, devRequestFile: null };
-  if (input.devRequestFile) return { mode: "off", why: "scripts/dev.cjs restarts electron-vite", devRequestFile: input.devRequestFile };
+  if (input.isPackaged) return { mode: "spawn", why: null, devRequestFile: null, startHelper: true };
+  if (input.devRequestFile) return { mode: "off", why: "scripts/dev.cjs restarts electron-vite", devRequestFile: input.devRequestFile, startHelper: true };
   // electron-vite's renderer server ends with this process: a new Electron
   // alone would have nothing to load.
-  if (input.env.ELECTRON_RENDERER_URL) return { mode: "off", why: "a dev run started without scripts/dev.cjs", devRequestFile: null };
-  return { mode: "spawn", why: null, devRequestFile: null };
+  if (input.env.ELECTRON_RENDERER_URL) return { mode: "off", why: "a dev run started without scripts/dev.cjs", devRequestFile: null, startHelper: true };
+  return { mode: "spawn", why: null, devRequestFile: null, startHelper: true };
 }
 
 /** An AppImage runs from a mount that goes away with it: start the image itself. */
@@ -91,6 +94,8 @@ export function processStartTime(pid: number, read: (path: string) => string = (
 export interface RelauncherConfig {
   mode: RelaunchMode;
   pid: number;
+  /** The pid's start time as Studio read it itself; the helper reads it only after its own startup, when the pid may name another process. */
+  startTime?: string | null;
   /** End the old process when it is still there this long after the helper started; null: never. */
   killAfterMs: number | null;
   logFile: string;
@@ -109,7 +114,8 @@ export async function runRelauncher(config: RelauncherConfig, deps: RelauncherDe
   const { now, sleep } = deps;
   const startedAt = now();
   // A different start time later means the pid now names another process.
-  const started = deps.startTime(config.pid);
+  const seen = deps.startTime(config.pid);
+  const started = config.startTime == null || seen === config.startTime ? seen : null;
   const waitGone = async (maxMs: number): Promise<boolean> => {
     const until = now() + maxMs;
     while (started !== null && deps.startTime(config.pid) === started) {
@@ -137,7 +143,8 @@ export async function runRelauncher(config: RelauncherConfig, deps: RelauncherDe
   if (!(await waitForSockets([config.displaySocket, config.busSocket], { connect: deps.connect, now, sleep, maxMs: config.socketWaitMs }))) {
     return no(`not relaunching: the display${config.busSocket ? " or the session bus" : ""} did not accept a connection within ${config.socketWaitMs} ms (session ended or display server gone)`);
   }
-  deps.writeHistory([...limit.recent, now()]);
+  // An uncounted relaunch would escape the hourly limit.
+  if (!deps.writeHistory([...limit.recent, now()])) return no("not relaunching: the relaunch history could not be written, so the hourly limit could not count it");
   const detail = `${limit.recent.length + 1} of ${config.maxPerHour} this hour, ${now() - waitStarted} ms after the old process ended`;
   if (config.mode === "decide" || !config.launch) return { relaunched: true, why: `relaunch ${detail}: the display accepts connections` };
   const newPid = deps.launch(config.launch.command, config.launch.args, config.launch.cwd);
@@ -176,13 +183,15 @@ export function relauncherDeps(config: RelauncherConfig, echo?: (line: string) =
         return [];
       }
     },
-    writeHistory: (relaunches: number[]): void => {
+    /** True when the file now holds the list. */
+    writeHistory: (relaunches: number[]): boolean => {
       try {
         const temp = `${config.historyFile}.${process.pid}.tmp`;
         writeFileSync(temp, JSON.stringify({ relaunches }));
         renameSync(temp, config.historyFile);
+        return true;
       } catch {
-        /* the limit then counts from the file as it was */
+        return false;
       }
     },
     launch: (command: string, args: string[], cwd: string): number | null => {

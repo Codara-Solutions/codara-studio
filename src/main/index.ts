@@ -78,7 +78,7 @@ import { startHookWatcher, stopHookWatcher } from "./hook-watcher";
 import { initAgentSessionRegistry, flushAgentSessionRegistry, flushAgentSessionRegistrySync, snapshotAgentSessionsForQuit } from "./agent-session-registry";
 import { flushBreadcrumbsSync } from "./diagnostics/breadcrumbs";
 import { DEV_RELAUNCH_REQUEST_ENV, MAX_RELAUNCHES_PER_HOUR, RELAUNCH_HISTORY_FILE, relaunchCommand, relaunchPlan } from "./session-loss-relaunch";
-import { SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDetached, unpackedPath, type RelauncherConfig } from "./session-loss-relaunch";
+import { processStartTime, SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDetached, unpackedPath, type RelauncherConfig } from "./session-loss-relaunch";
 import { sleepingAgentPanes } from "./agent-hibernation";
 import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-tracker";
 import { createPiSessionTracker } from "./pi-session-tracker";
@@ -1988,11 +1988,16 @@ function handOverAfterSessionLoss(): void {
   flushAgentSessionRegistrySync();
   flushBreadcrumbsSync();
   const plan = relaunchPlan({ env: process.env, isPackaged: app.isPackaged, devRequestFile: devRelaunchRequestFile });
+  if (!plan.startHelper) {
+    logMainSync("lifecycle", `session lost: agent sessions and breadcrumbs saved in ${Date.now() - startedAt} ms; no helper started (${plan.why}) (pid ${process.pid})`);
+    return;
+  }
   const sockets = { platform: process.platform, display: usesNativeWayland ? "wayland" : "x11", env: process.env } as const;
   const { command, args } = relaunchCommand({ execPath: process.execPath, argv: process.argv, env: process.env });
   const config: RelauncherConfig = {
     mode: plan.mode,
     pid: process.pid,
+    startTime: processStartTime(process.pid),
     killAfterMs: SESSION_LOSS_KILL_AFTER_MS,
     logFile: mainLogPath(),
     historyFile: join(app.getPath("userData"), RELAUNCH_HISTORY_FILE),
@@ -2009,7 +2014,8 @@ function handOverAfterSessionLoss(): void {
     /* scripts/dev.cjs then just ends, as before */
   }
   const helper = spawnDetached(process.execPath, [helperPath, JSON.stringify(config)], { ...process.env, ELECTRON_RUN_AS_NODE: "1" });
-  const then = plan.mode === "spawn" ? "then relaunches Studio" : `no relaunch from it (${plan.why})`;
+  const busUnchecked = process.env.DBUS_SESSION_BUS_ADDRESS && !config.busSocket ? ", session bus not checked (no socket file in its address)" : "";
+  const then = plan.mode === "spawn" ? `then relaunches Studio${busUnchecked}` : `no relaunch from it (${plan.why})`;
   logMainSync(
     "lifecycle",
     `session lost: agent sessions and breadcrumbs saved in ${Date.now() - startedAt} ms; ` +

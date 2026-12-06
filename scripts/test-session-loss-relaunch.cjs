@@ -21,7 +21,7 @@ function check(name, cond, detail) {
 
 // One helper run on a fake clock. The old process lives until `endAt` ms or
 // until killed (unless `stuck`); from `reuseAt` ms its pid names another one.
-async function fakeRun(mod, { endAt = 0, stuck = false, reuseAt = Infinity, connect = async () => true, history = [] } = {}, overrides = {}) {
+async function fakeRun(mod, { endAt = 0, stuck = false, reuseAt = Infinity, connect = async () => true, history = [], historyWrites = true } = {}, overrides = {}) {
   let t = 0;
   let killed = false;
   const calls = { killed: [], launched: [], history: null, logs: [] };
@@ -33,7 +33,7 @@ async function fakeRun(mod, { endAt = 0, stuck = false, reuseAt = Infinity, conn
     kill: (pid) => void (calls.killed.push({ pid, after: t }), (killed = true)),
     connect,
     readHistory: () => history.map((ago) => 1e9 + t - ago),
-    writeHistory: (list) => void (calls.history = list),
+    writeHistory: (list) => (historyWrites && (calls.history = list), historyWrites),
     launch: (command) => (calls.launched.push(command), 4321),
     log: (line) => calls.logs.push(line),
   });
@@ -52,12 +52,13 @@ async function main() {
   check("a packaged app, or a build without the dev server, relaunches itself by default", plan({}, true).mode === "spawn" && plan({}, false).mode === "spawn" && plan({ CODARA_SESSION_LOSS_RELAUNCH: "1" }, true).mode === "spawn");
   for (const value of ["0", "off", "FALSE"]) {
     const p = plan({ CODARA_SESSION_LOSS_RELAUNCH: value }, false, "/tmp/r.json");
-    check(`CODARA_SESSION_LOSS_RELAUNCH=${value} turns it off, the dev launcher's too, saying so`, p.mode === "off" && p.devRequestFile === null && p.why === `turned off by CODARA_SESSION_LOSS_RELAUNCH=${value}`, JSON.stringify(p));
+    check(`CODARA_SESSION_LOSS_RELAUNCH=${value} turns it off, the dev launcher's too, saying so, and starts no helper`, p.mode === "off" && p.devRequestFile === null && !p.startHelper && p.why === `turned off by CODARA_SESSION_LOSS_RELAUNCH=${value}`, JSON.stringify(p));
   }
   const dev = plan({ ELECTRON_RENDERER_URL: "http://localhost:5173" }, false, "/tmp/r.json");
-  check("under scripts/dev.cjs the dev launcher relaunches, not the helper", dev.mode === "off" && dev.devRequestFile === "/tmp/r.json", JSON.stringify(dev));
+  check("under scripts/dev.cjs the dev launcher relaunches, not the helper", dev.mode === "off" && dev.devRequestFile === "/tmp/r.json" && dev.startHelper, JSON.stringify(dev));
   const bare = plan({ ELECTRON_RENDERER_URL: "http://localhost:5173" }, false);
-  check("electron-vite without scripts/dev.cjs is not relaunched (its renderer server is gone)", bare.mode === "off" && bare.devRequestFile === null, JSON.stringify(bare));
+  check("electron-vite without scripts/dev.cjs is not relaunched (its renderer server is gone), but a hung shutdown is still ended", bare.mode === "off" && bare.devRequestFile === null && bare.startHelper, JSON.stringify(bare));
+  check("a packaged app starts the helper", plan({}, true).startHelper);
   check("a packaged app never answers a dev launcher", plan({}, true, "/tmp/r.json").mode === "spawn");
   const same = mod.relaunchCommand({ execPath: "/opt/s/studio", argv: ["/opt/s/studio", "--a"], env: {} });
   check("the relaunch runs the same binary with the same arguments", same.command === "/opt/s/studio" && same.args.join() === "--a");
@@ -78,6 +79,12 @@ async function main() {
   check("saying so, and Studio still comes back", r.logs.some((l) => /still running \d+ ms after the quit .*ending it/.test(l)) && r.relaunched, r.logs.join(" | "));
   r = await fakeRun(mod, { endAt: Infinity, reuseAt: 500 });
   check("a pid that now names another process is never killed", r.killed.length === 0);
+  r = await fakeRun(mod, { endAt: Infinity }, { startTime: "studio" });
+  check("a pid reused before the helper first looked (start time differs from Studio's own) is never killed", r.killed.length === 0 && r.logs.some((l) => /had ended before the helper looked/.test(l)), r.logs.join(" | "));
+  r = await fakeRun(mod, { endAt: Infinity }, { startTime: "boot" });
+  check("with Studio's own start time matching, a hung shutdown is still ended", r.killed.length === 1, JSON.stringify(r.killed));
+  r = await fakeRun(mod, { historyWrites: false });
+  check("a relaunch the history cannot record is not made (the hourly limit could not count it)", !r.relaunched && r.launched.length === 0 && /history could not be written/.test(r.why), r.why);
   r = await fakeRun(mod, { endAt: Infinity, stuck: true });
   check("no relaunch while the old process holds on (it holds the single-instance lock)", !r.relaunched && r.launched.length === 0 && /did not end/.test(r.why), r.why);
   r = await fakeRun(mod, { history: [1000, 2000, 3000] });
@@ -92,7 +99,7 @@ async function main() {
   r = await fakeRun(mod, { connect: async (p) => p !== "/bus" }, { busSocket: "/bus", socketWaitMs: 2000 });
   check("the session bus must accept too", !r.relaunched && /display or the session bus/.test(r.why), r.why);
   r = await fakeRun(mod, { endAt: Infinity }, { mode: "off", launch: null });
-  check("turned off: a hung process is still ended, nothing is started or counted", r.killed.length === 1 && r.launched.length === 0 && r.history === null && !r.relaunched);
+  check("no relaunch from the helper (a bare electron-vite run): a hung process is still ended, nothing is started or counted", r.killed.length === 1 && r.launched.length === 0 && r.history === null && !r.relaunched);
   r = await fakeRun(mod, {}, { displaySocket: null });
   check("no local display socket to wait for: no relaunch", !r.relaunched && r.launched.length === 0);
   r = await fakeRun(mod, {}, { mode: "decide", killAfterMs: null, launch: null });
@@ -107,6 +114,9 @@ async function main() {
   check("only a quit Studio did not start, on Linux, hands over, after saying so", /if \(unrequested && process\.platform === "linux"\) handOverAfterSessionLoss\(\);/.test(quit) && quit.indexOf("if (unrequested) logMainSync(") < quit.indexOf("handOverAfterSessionLoss();"));
   const hand = quit.slice(quit.indexOf("function handOverAfterSessionLoss("));
   check("agent sessions and breadcrumbs are written synchronously, before the helper starts, and nothing awaits", hand.indexOf("flushAgentSessionRegistrySync();") !== -1 && hand.indexOf("flushBreadcrumbsSync();") < hand.indexOf("spawnDetached(") && !/\bawait\b/.test(hand));
+  const offAt = hand.indexOf("if (!plan.startHelper) {");
+  check("the off switch returns before the dev request file and the helper, and after the sessions are saved", offAt !== -1 && offAt > hand.indexOf("flushBreadcrumbsSync();") && offAt < hand.indexOf("writeFileSync(plan.devRequestFile") && offAt < hand.indexOf("spawnDetached(") && /if \(!plan\.startHelper\) \{\n[^\n]*\n\s*return;\n\s*\}/.test(hand));
+  check("Studio passes its own start time to the helper", /startTime: processStartTime\(process\.pid\),/.test(hand));
   check("the dev launcher's variable leaves Studio's environment at boot", /delete process\.env\[DEV_RELAUNCH_REQUEST_ENV\];/.test(index));
   check("the helper is built on its own and unpacked from the asar", /session-loss-relauncher\.ts", outfile: "session-loss-relauncher\.js"/.test(read("electron.vite.config.ts")) && JSON.parse(read("package.json")).build.asarUnpack.includes("out/main/session-loss-relauncher.js"));
   const devScript = read("scripts", "dev.cjs");
