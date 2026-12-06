@@ -420,16 +420,27 @@ export function describeSessionSockets(input: SessionSocketsInput): string {
   return `${input.display} display socket ${socketState(displaySocketPath(input), exists)}, session bus socket ${socketState(busSocketPath(input), exists)}`;
 }
 
-/** The main.log line for a quit Studio neither asked for nor started, or null when it did. */
-export function describeUnrequestedQuit(input: { beforeQuit: boolean; studioExit: string | null; sockets: () => string; platform: NodeJS.Platform }): string | null {
+/**
+ * The main.log line for a quit Studio neither asked for nor started, or null
+ * when it did. `mainThread` says what the main thread did just before: on
+ * Wayland a main thread that stops reading the display connection for a
+ * moment can lose it (issue 331).
+ */
+export function describeUnrequestedQuit(input: { beforeQuit: boolean; studioExit: string | null; sockets: () => string; mainThread?: () => string; platform: NodeJS.Platform }): string | null {
   if (input.beforeQuit || input.studioExit) return null;
   const head = "quit not started by Studio (no before-quit, no will-quit, no exit call of its own)";
-  if (input.platform !== "linux") return `${head}: Electron or a dependency ended the app`;
+  let mainThread = "";
+  try {
+    mainThread = input.mainThread ? `; main thread before it: ${input.mainThread()}` : "";
+  } catch {
+    /* the line still says who quit */
+  }
+  if (input.platform !== "linux") return `${head}: Electron or a dependency ended the app${mainThread}`;
   let sockets = "sockets unknown";
   try {
     sockets = input.sockets();
   } catch {
     /* the line still says who quit */
   }
-  return `${head}: Electron ends the app this way when the display server or session bus connection is lost (${sockets})`;
+  return `${head}: Electron ends the app this way when the display server or session bus connection is lost (${sockets})${mainThread}`;
 }

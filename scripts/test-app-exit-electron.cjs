@@ -440,7 +440,7 @@ async function sessionBusLost() {
   check("and exits once the bus is gone, with exit code 0", exited !== null && exited.code === 0, () => (exited ? JSON.stringify(exited) : `still alive${stackOf(app.child)}`));
   const log = mainLog(home);
   const closed = log.indexOf(`main window closed while Studio was not quitting (pid ${pid},`);
-  const named = new RegExp(`quit not started by Studio \\(no before-quit, no will-quit, no exit call of its own\\): Electron ends the app this way when the display server or session bus connection is lost \\(x11 display socket present, session bus socket (gone|present|unknown)\\) \\(pid ${pid}\\)`).exec(log);
+  const named = new RegExp(`quit not started by Studio \\(no before-quit, no will-quit, no exit call of its own\\): Electron ends the app this way when the display server or session bus connection is lost \\(x11 display socket present, session bus socket (gone|present|unknown)\\); main thread before it: event loop over the last [^;]+, last sample [\\d.]+ m?s ago; last watchdog heartbeat [\\d.]+ m?s ago \\(pid ${pid}\\)`).exec(log);
   const quitLine = log.indexOf(`] quit (pid ${pid}, exit code 0)`);
   check("main.log says the window went while Studio was not quitting", closed !== -1, log.slice(-1200));
   check("and that the quit was not Studio's, before the quit line", named !== null && named.index > closed && named.index < quitLine, log.slice(-1200));

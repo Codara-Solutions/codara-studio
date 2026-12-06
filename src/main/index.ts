@@ -30,7 +30,7 @@ import { disposeAllConnections } from "./remote/connections";
 import { closeAllPaneOverlays, startAgentSocket, stopAgentSocket } from "./agent-socket";
 import { homedir } from "node:os";
 import { ensureCodaraHomeSync, codaraHome } from "./codara-home";
-import { startCrashReporterEarly, startDiagnostics } from "./diagnostics";
+import { describeMainThreadBeforeQuit, startCrashReporterEarly, startDiagnostics } from "./diagnostics";
 import { flush, loadSettings, loadState } from "./storage";
 import {
   flushPreferences,
@@ -1971,6 +1971,7 @@ app.on("quit", (_event, exitCode) => {
     studioExit: studioExitReason,
     platform: process.platform,
     sockets: () => describeSessionSockets({ platform: process.platform, display: usesNativeWayland ? "wayland" : "x11", env: process.env }),
+    mainThread: describeMainThreadBeforeQuit,
   });
   if (unrequested) logMainSync("lifecycle", `${unrequested} (pid ${process.pid})`);
   quitStep = "quit";

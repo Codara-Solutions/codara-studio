@@ -152,8 +152,10 @@ check("settings come from the environment with safe floors", () => {
   assert.deepEqual(defaults, {
     enabled: true,
     thresholdMs: 5_000,
-    heartbeatMs: 1_000,
-    checkIntervalMs: 500,
+    stallThresholdMs: 1_000,
+    stallsPerHour: 6,
+    heartbeatMs: 250,
+    checkIntervalMs: 125,
     captureStack: true,
     stackTimeoutMs: 2_000,
   });
@@ -168,7 +170,7 @@ check("settings come from the environment with safe floors", () => {
   assert.equal(fast.stackTimeoutMs, 750);
   const silly = main.hangWatchdogSettings({ CODARA_HANG_WATCHDOG_THRESHOLD_MS: "5", CODARA_HANG_WATCHDOG_HEARTBEAT_MS: "-1" }, false);
   assert.equal(silly.thresholdMs, 5_000, "a threshold below the floor falls back");
-  assert.equal(silly.heartbeatMs, 1_000);
+  assert.equal(silly.heartbeatMs, 250);
 });
 
 check("no stack capture while a debugger is attached, unless asked for", () => {

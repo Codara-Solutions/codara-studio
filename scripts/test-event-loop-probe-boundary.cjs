@@ -14,6 +14,11 @@
 // 'suspend' and, should that event be missed, drops a sample too long to be
 // anything but a sleep).
 //
+// And what issue 331 needed: a stall while no Codara window has focus is
+// measured and logged, a quiet unfocused hour writes no summary, and the
+// window in progress can be read (with a stall the sampler has not seen yet)
+// for the line of a quit Studio did not start.
+//
 // What this suite can and cannot prove: main's old probe used perf_hooks'
 // native histogram, which this fake clock cannot drive, so its failure there
 // says nothing about the boundary bug. The boundary fix itself was shown
@@ -86,13 +91,59 @@ async function main() {
       assert.ok(windows.some((window) => window.maxMs >= 900), JSON.stringify(windows));
     });
 
-    await check("time spent paused is not a stall", async () => {
+    // Issue 331: the compositor drops a client that stops reading, focused or
+    // not, and the minute before such a drop was never measured.
+    await check("a stall while no Codara window has focus still shows and is logged", async () => {
       const before = probe.recentEventLoopWindows().length;
-      assert.equal(probe.startEventLoopProbe(() => undefined, env), true);
+      const lines = [];
+      assert.equal(probe.startEventLoopProbe((line) => lines.push(line), env), true);
+      probe.setEventLoopProbeFocused(false);
+      await clock.advance(700);
+      clock.stall(1_200);
+      await clock.advance(700);
+      probe.stopEventLoopProbe();
+      const windows = probe.recentEventLoopWindows().slice(before);
+      assert.ok(windows.some((window) => window.maxMs >= 1_100), JSON.stringify(windows));
+      assert.ok(lines.some((line) => /^main event loop stalled for up to 1\.\d s/.test(line)), lines.join("\n"));
+    });
+
+    await check("quiet windows without focus write nothing, not even the hourly summary", () => {
+      const quiet = (i) => ({ t: i * 60_000, windowMs: 60_000, p50Ms: 0.2, p99Ms: 20, maxMs: 120 });
+      const state = probe.createEventLoopLogState();
+      let lines = [];
+      for (let i = 1; i <= 120; i += 1) lines = lines.concat(probe.eventLoopLogLines(quiet(i), state, 60, false));
+      assert.deepEqual(lines, []);
+      for (let i = 121; i <= 180; i += 1) lines = lines.concat(probe.eventLoopLogLines(quiet(i), state, 60, true));
+      assert.deepEqual(lines, ["main event loop over the last 60 min: worst p99 20 ms, worst max 120 ms"], "focused hours still get theirs");
+    });
+
+    await check("the window in progress is readable, with a stall the sampler has not seen yet", async () => {
+      assert.equal(probe.eventLoopProbeNow(), null, "nothing while the probe is off");
+      assert.equal(probe.startEventLoopProbe(() => undefined, { CODARA_EVENT_LOOP_WINDOW_MS: "60000" }), true);
+      await clock.advance(20_000);
+      clock.stall(400);
+      await clock.advance(5_600);
+      // The quit line runs right after the main thread comes back.
+      clock.stall(900);
+      const now = probe.eventLoopProbeNow();
+      probe.stopEventLoopProbe();
+      assert.equal(now.elapsedMs, 26_900);
+      assert.ok(now.maxMs >= 300 && now.maxMs < 450, JSON.stringify(now));
+      assert.ok(now.sinceSampleMs >= 900 && now.sinceSampleMs < 1_000, JSON.stringify(now));
+      assert.equal(now.sampling, true);
+      const line = probe.describeMainThreadNow(now, 1_300);
+      assert.match(line, /^event loop over the last 26\.9 s: p50 [\d.]+ ms, p99 [\d.]+ ms, max 3\d\d(\.\d)? ms, last sample 9\d\d ms ago; last watchdog heartbeat 1\.3 s ago$/);
+      assert.equal(probe.describeMainThreadNow(null, null), "event loop probe off; no watchdog heartbeat");
+    });
+
+    await check("time asleep between suspend and resume is not a stall", async () => {
+      const before = probe.recentEventLoopWindows().length;
+      const power = new EventEmitter();
+      assert.equal(probe.startEventLoopProbe(() => undefined, env, power), true);
       await clock.advance(100);
-      probe.setEventLoopProbeSampling(false);
+      power.emit("suspend");
       await clock.advance(2_000);
-      probe.setEventLoopProbeSampling(true);
+      power.emit("resume");
       await clock.advance(700);
       probe.stopEventLoopProbe();
       const windows = probe.recentEventLoopWindows().slice(before);
