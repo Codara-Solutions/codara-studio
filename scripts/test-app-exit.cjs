@@ -305,13 +305,21 @@ async function main() {
   check("a quit nobody in Studio started names Electron's session-loss exit and the sockets", /^quit not started by Studio \(no before-quit, no will-quit, no exit call of its own\): Electron ends the app this way when the display server or session bus connection is lost \(wayland display socket present, session bus socket present\)$/.test(unrequested ?? ""), unrequested);
   check("a failing socket probe still leaves the line", /\(sockets unknown\)$/.test(mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets: () => { throw new Error("probe"); }, platform: "linux" }) ?? ""));
   check("elsewhere it names no Linux cause", /: Electron or a dependency ended the app$/.test(mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets, platform: "darwin" }) ?? ""));
+  // Issue 331: the probe reported once a minute, so the seconds before a lost
+  // display connection were never written.
+  const mainThread = () => "event loop over the last 26.0 s: p50 0.2 ms, p99 120 ms, max 1.4 s, last sample 30 ms ago; last watchdog heartbeat 240 ms ago";
+  const withState = mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets, mainThread, platform: "linux" });
+  check("the line ends with what the main thread did just before", /\(wayland display socket present, session bus socket present\); main thread before it: event loop over the last 26\.0 s: .*; last watchdog heartbeat 240 ms ago$/.test(withState ?? ""), withState);
+  check("on every platform", /ended the app; main thread before it: event loop/.test(mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets, mainThread, platform: "darwin" }) ?? ""));
+  check("a failing main-thread read still leaves the line", /\(wayland display socket present, session bus socket present\)$/.test(mod.describeUnrequestedQuit({ beforeQuit: false, studioExit: null, sockets, mainThread: () => { throw new Error("probe"); }, platform: "linux" }) ?? ""));
 
   // ── wiring in index.ts ──────────────────────────────────────────────────
   const index = fs.readFileSync(INDEX_TS, "utf8");
   // An exit that writes nothing leaves main.log ending on a bare quit line.
   const exitCalls = index.match(/^\s*(?:app|process)\.exit\(/gm) ?? [];
   check("every exit Studio makes goes through exitWithReason", exitCalls.length === 1 &&/function exitWithReason\(reason: string\): void \{\s*studioExitReason = reason;\s*logMainSync\("lifecycle", `\$\{reason\}: exiting \(pid \$\{process\.pid\}\)`\);\s*app\.exit\(0\);/.test(index), `${exitCalls.length} exit calls`);
-  check("the quit handler reports a quit Studio did not start, before the quit line", /app\.on\("quit", \(_event, exitCode\) => \{[\s\S]{0,200}describeUnrequestedQuit\(\{\s*beforeQuit: cleanupRan,\s*studioExit: studioExitReason,[\s\S]{0,300}if \(unrequested\) logMainSync\("lifecycle", [\s\S]{0,80}quitStep = "quit";\s*logMainSync\(/.test(index));
+  check("the quit handler passes the main thread's state from diagnostics", /describeUnrequestedQuit\(\{[^}]*\}\),\s*mainThread: describeMainThreadBeforeQuit,\s*\}\);/.test(index) && /import \{[^}]*\bdescribeMainThreadBeforeQuit\b[^}]*\} from "\.\/diagnostics";/.test(index));
+  check("the quit handler reports a quit Studio did not start, before the quit line",/app\.on\("quit", \(_event, exitCode\) => \{[\s\S]{0,200}describeUnrequestedQuit\(\{\s*beforeQuit: cleanupRan,\s*studioExit: studioExitReason,[\s\S]{0,300}if \(unrequested\) logMainSync\("lifecycle", [\s\S]{0,80}quitStep = "quit";\s*logMainSync\(/.test(index));
   check("a main window destroyed while not quitting is written at once", /windowForEvents\.once\("closed", \(\) => \{[\s\S]{0,400}if \(!isQuitting && !studioExitReason\) \{[\s\S]{0,200}logMainSync\("lifecycle", `main window closed while Studio was not quitting/.test(index));
   const allClosed = index.slice(index.indexOf('app.on("window-all-closed"'), index.indexOf("const codexSessionTracker"));
   check("every window closed while not quitting says what follows", /logMain\("lifecycle", "every window closed while not quitting: running on in the background"\);\s*return;/.test(allClosed) && /logMain\("lifecycle", "every window closed while not quitting: quitting"\);\s*app\.quit\(\);/.test(allClosed));

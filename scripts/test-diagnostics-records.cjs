@@ -13,11 +13,12 @@
 //   and only a real mount point counts
 // - the event-loop probe: window maths, which windows reach main.log, and a
 //   real stall of the loop showing up in the next window, and the time away
-//   from an unfocused app not showing up as one
+//   asleep not showing up as one
 //
 //   node scripts/test-diagnostics-records.cjs
 
 const assert = require("node:assert/strict");
+const power = new (require("node:events").EventEmitter)();
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -309,35 +310,35 @@ async function main() {
   await check("a paused probe records no window and sees no stall", async () => {
     const lines = [];
     const before = probe.recentEventLoopWindows().length;
-    assert.equal(probe.startEventLoopProbe((line) => lines.push(line), { CODARA_EVENT_LOOP_WINDOW_MS: "200" }), true);
-    probe.setEventLoopProbeSampling(false);
+    assert.equal(probe.startEventLoopProbe((line) => lines.push(line), { CODARA_EVENT_LOOP_WINDOW_MS: "200" }, power), true);
+    power.emit("suspend");
     await sleep(250);
     const end = Date.now() + 400;
     while (Date.now() < end) {
-      // Unfocused: nobody feels this one.
+      // Asleep (suspend to resume): not the app's own stall.
     }
     await sleep(500);
     const paused = probe.recentEventLoopWindows().length;
     // The window that was open when sampling paused still counts once.
     assert.ok(paused - before <= 1, `windows while paused: ${paused - before}`);
     assert.deepEqual(lines, []);
-    probe.setEventLoopProbeSampling(true);
+    power.emit("resume");
     await sleep(450);
     probe.stopEventLoopProbe();
     assert.ok(probe.recentEventLoopWindows().length > paused, "sampling again records windows again");
-    probe.setEventLoopProbeSampling(false);
+    probe.setEventLoopProbeFocused(false);
     assert.equal(probe.eventLoopProbeRunning(), false, "a pause after stop is a no-op");
   });
 
   await check("time away from the app is not reported as a stall", async () => {
     const lines = [];
-    // Blur and focus both inside one window: the timer's own reset does not
+    // Suspend and resume inside one window: the timer's own reset does not
     // run in between, so the gap is the histogram's to get wrong.
-    assert.equal(probe.startEventLoopProbe((line) => lines.push(line), { CODARA_EVENT_LOOP_WINDOW_MS: "2500" }), true);
+    assert.equal(probe.startEventLoopProbe((line) => lines.push(line), { CODARA_EVENT_LOOP_WINDOW_MS: "2500" }, power), true);
     await sleep(100);
-    probe.setEventLoopProbeSampling(false);
+    power.emit("suspend");
     await sleep(1_500);
-    probe.setEventLoopProbeSampling(true);
+    power.emit("resume");
     await sleep(1_100);
     probe.stopEventLoopProbe();
     const window = probe.recentEventLoopWindows().at(-1);
