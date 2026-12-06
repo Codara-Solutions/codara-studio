@@ -16,8 +16,12 @@
 //      SIGTERM once its boot ladder gave up and showed its dialog), and
 //   4. still only focuses a healthy one.
 //   5. the session bus goes away: Electron ends the app itself, and main.log
-//      says the quit was not Studio's (Linux, with dbus-daemon), and
-//   6. a new launch takes the lock from a holder that does not answer
+//      says the quit was not Studio's (Linux, with dbus-daemon), and the
+//      helper does not relaunch it while the bus is gone,
+//   6. the display server drops the connection: the app is gone within
+//      about 2 s and a helper starts it again (Linux, with xdotool and xkill),
+//      and
+//   7. a new launch takes the lock from a holder that does not answer
 //      (Chromium kills it after 20 s), and main.log says so.
 //
 // Each quit is checked twice. Studio's own quit must finish within seconds:
@@ -442,6 +446,57 @@ async function sessionBusLost() {
   check("and that the quit was not Studio's, before the quit line", named !== null && named.index > closed && named.index < quitLine, log.slice(-1200));
   check("with no quit cleanup of its own", !log.includes(`quit cleanup done (pid ${pid},`));
   if (!exited) app.child.kill("SIGKILL");
+  // The session is gone, not only the window: the helper waits for the bus
+  // (SOCKET_WAIT_MS, 30 s) and then gives up instead of relaunching.
+  const helperPid = Number(new RegExp(`session lost: .*helper pid (\\d+) .*then relaunches Studio \\(pid ${pid}\\)`).exec(mainLog(home))?.[1]);
+  check("the relaunch helper starts", helperPid > 0, mainLog(home).slice(-800));
+  if (helperPid > 0) launched.add(helperPid);
+  const refused = await until(() => /session-loss relauncher .*not relaunching: the display or the session bus did not accept a connection/.test(mainLog(home)), 45_000, 500);
+  check("and does not relaunch while the session bus refuses connections", refused && !/relaunched as pid/.test(mainLog(home)), mainLog(home).slice(-800));
+}
+
+// The display server drops Studio's connection while it keeps running (a
+// compositor closing a client that stopped reading its socket, issue #331).
+// XKillClient does the same on X11: Electron ends the app itself, as on
+// Wayland. Studio must be gone within about 2 s (on Wayland Chromium's
+// shutdown can hang into Electron's 10 s watchdog) and come back by itself.
+async function displayConnectionLost() {
+  console.log("the display server drops the connection");
+  if (process.platform !== "linux" || !onPath("xdotool") || !onPath("xkill")) {
+    console.log("  SKIP no xdotool and xkill to drop the app's X connection");
+    return;
+  }
+  const { execFileSync, spawnSync } = require("node:child_process");
+  const home = freshHome("display");
+  const env = appEnv(home, { SPARK_ALLOW_MULTI: "1", SPARK_E2E_BACKGROUND: "1", GSETTINGS_BACKEND: "memory", GTK_USE_PORTAL: "0", NO_AT_BRIDGE: "1" });
+  const app = launchApp(env);
+  const pid = app.child.pid;
+  check("the app boots", await until(() => mainLog(home).includes("renderer ready"), 60_000), mainLog(home).slice(-600));
+  // Only the BrowserWindow is mapped, and it belongs to Chromium's own X
+  // connection (GTK's hidden windows sit on a second one).
+  const search = spawnSync("xdotool", ["search", "--onlyvisible", "--pid", String(pid)], { env, encoding: "utf8" });
+  const windows = String(search.stdout).trim().split("\n").filter(Boolean);
+  check("its window is on the private display", windows.length === 1, windows.join(","));
+  if (windows.length !== 1) return void app.child.kill("SIGKILL");
+  const droppedAt = Date.now();
+  execFileSync("xkill", ["-id", windows[0]], { env, stdio: "ignore" });
+  const exited = await Promise.race([app.exited, deadline(15_000).then(() => null)]);
+  const tookMs = Date.now() - droppedAt;
+  check("it is gone within about 2 s, not after Electron's 10 s watchdog", exited !== null && tookMs < 3_000, () => (exited ? `${tookMs} ms` : `still alive${stackOf(app.child)}`));
+  const log = mainLog(home);
+  const unrequested = log.indexOf(`quit not started by Studio (no before-quit, no will-quit, no exit call of its own): Electron ends the app this way when the display server or session bus connection is lost (x11 display socket present`);
+  const saved = new RegExp(`session lost: agent sessions and breadcrumbs saved in \\d+ ms; helper pid (\\d+) ends this process if it is still running in 2000 ms, then relaunches Studio(?:, session bus not checked \\(no socket file in its address\\))? \\(pid ${pid}\\)`).exec(log);
+  check("main.log says the quit was not Studio's, then that it saved and handed over", unrequested !== -1 && saved !== null && saved.index > unrequested, log.slice(-1200));
+  if (saved) launched.add(Number(saved[1]));
+  const relaunchLine = /session-loss relauncher \(pid \d+\): relaunched as pid (\d+) \(1 of 3 this hour/;
+  check("the helper relaunches it once the old process is gone and the display accepts connections", await until(() => relaunchLine.test(mainLog(home)), 15_000), mainLog(home).slice(-800));
+  const newPid = Number(relaunchLine.exec(mainLog(home))?.[1]);
+  if (!(newPid > 0)) return;
+  launched.add(newPid);
+  const booted = () => /renderer ready/.test(mainLog(home).split(`app start pid=${newPid} `)[1] ?? "");
+  check("the new instance boots on the same display", await until(booted, 60_000), mainLog(home).slice(-800));
+  process.kill(newPid, "SIGTERM");
+  check("and quits as usual", await until(() => !alive(newPid), CHROMIUM_SHUTDOWN_MS, 250) && mainLog(home).includes(`quit cleanup done (pid ${newPid},`), mainLog(home).slice(-800));
 }
 
 // A holder that does not answer (stopped here; stuck in Chromium's shutdown
@@ -508,6 +563,7 @@ async function main() {
     await newLaunchReplacesBrokenInstance();
     await newLaunchFocusesHealthyInstance();
     await sessionBusLost();
+    await displayConnectionLost();
     await newLaunchKillsSilentHolder();
   } finally {
     for (const pid of launched) {

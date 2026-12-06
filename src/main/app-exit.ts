@@ -387,7 +387,7 @@ export interface SessionSocketsInput {
 
 type SocketState = "present" | "gone" | "unknown";
 
-function displaySocketPath(input: SessionSocketsInput): string | null {
+export function displaySocketPath(input: SessionSocketsInput): string | null {
   if (input.display === "wayland") {
     const name = input.env.WAYLAND_DISPLAY || "wayland-0";
     if (isAbsolute(name)) return name;
@@ -398,7 +398,7 @@ function displaySocketPath(input: SessionSocketsInput): string | null {
   return local ? `/tmp/.X11-unix/X${local[1]}` : null;
 }
 
-function busSocketPath(input: SessionSocketsInput): string | null {
+export function busSocketPath(input: SessionSocketsInput): string | null {
   const address = input.env.DBUS_SESSION_BUS_ADDRESS;
   if (!address) return input.env.XDG_RUNTIME_DIR ? join(input.env.XDG_RUNTIME_DIR, "bus") : null;
   // Abstract sockets and other transports have no file to look at.
