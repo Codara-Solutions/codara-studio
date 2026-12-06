@@ -307,6 +307,159 @@ export async function compactScrollback(
   }
 }
 
+const RESUME_SUFFIX_RE = /(?:\x1b\[\d+;\d+r)?\x1b\[\d+;\d+H(?:\x1b\[\?7l)?(?:\x1b\[4h)?$/;
+const SGR_STRIP_RE = /\x1b\[0(?:;[0-9;]+)?m/g;
+const PURE_ASCII_LINE_RE = /^[\x20-\x7e]*$/;
+
+// Checks whether a single logical line already matches serializeLogicalLine's
+// canonical output: only printable characters and balanced \x1b[0;...m / \x1b[0m
+// SGR transitions, no other controls or escapes, and no unstyled trailing space.
+function isCanonicalSgrLine(line: string): boolean {
+  let sgrOpen = false;
+  let lastChar = -1;
+  let lastWasReset = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const code = line.charCodeAt(i);
+    if (code === 0x1b) {
+      if (i + 3 >= line.length || line.charCodeAt(i + 1) !== 0x5b || line.charCodeAt(i + 2) !== 0x30) {
+        return false;
+      }
+      if (line.charCodeAt(i + 3) === 0x6d) {
+        if (!sgrOpen) return false;
+        sgrOpen = false;
+        lastWasReset = true;
+        i += 3;
+        continue;
+      }
+      if (line.charCodeAt(i + 3) !== 0x3b) return false;
+      let j = i + 4;
+      let sawParam = false;
+      while (j < line.length) {
+        const c = line.charCodeAt(j);
+        if ((c >= 0x30 && c <= 0x39) || c === 0x3b) {
+          sawParam = true;
+          j += 1;
+        } else {
+          break;
+        }
+      }
+      if (!sawParam || j >= line.length || line.charCodeAt(j) !== 0x6d) return false;
+      sgrOpen = true;
+      lastWasReset = false;
+      i = j;
+      continue;
+    }
+    if (code < 0x20 || code === 0x7f) return false;
+    lastChar = code;
+    lastWasReset = false;
+  }
+  if (sgrOpen) return false;
+  if (!lastWasReset && lastChar === 0x20) return false;
+  return true;
+}
+
+function tryFastRenderCanonicalResume(
+  text: string,
+  cols: number,
+  limits: ScrollbackRenderLimits,
+): string | null {
+  if (text.includes("\x1b[?1049h")) return null;
+  const suffix = RESUME_SUFFIX_RE.exec(text);
+  if (!suffix) return null;
+  const body = text.slice(0, suffix.index);
+  if (body.length === 0) return "";
+  const lines = body.split("\r\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!isCanonicalSgrLine(lines[i])) return null;
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length === 0) return "";
+
+  const kept: string[] = [];
+  let rowsUsed = 0;
+  let chars = 0;
+  let truncated = false;
+  let sawNonAscii = false;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    const plain = line.includes("\x1b") ? line.replace(SGR_STRIP_RE, "") : line;
+    const ascii = PURE_ASCII_LINE_RE.test(plain);
+    if (!ascii) sawNonAscii = true;
+    // Non-ASCII rows can contain double-width CJK or emoji glyphs; double the
+    // length as a safe upper bound and bail to xterm if that hits maxLines.
+    const widthUpper = ascii ? plain.length : plain.length * 2;
+    const height = Math.max(1, Math.ceil(widthUpper / cols));
+    if (rowsUsed + height > limits.maxLines || chars + line.length + 2 > limits.maxChars) {
+      truncated = true;
+      break;
+    }
+    kept.push(line);
+    rowsUsed += height;
+    chars += line.length + 2;
+  }
+  if (truncated && sawNonAscii) return null;
+  if (kept.length === 0) return "";
+  kept.reverse();
+  return `${kept.join("\r\n")}\r\n`;
+}
+
+function tryFastRenderPlainAscii(
+  parts: readonly string[],
+  cols: number,
+  limits: ScrollbackRenderLimits,
+): string | null {
+  const text = parts.length === 1 ? parts[0] : parts.join("");
+  if (text.length === 0) return "";
+  // Only handle strict printable ASCII separated by CRLF; bare LF keeps
+  // column position in xterm and bare CR overwrites the line.
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x20 && code <= 0x7e) continue;
+    if (code === 0x0d) {
+      if (i + 1 >= text.length || text.charCodeAt(i + 1) !== 0x0a) return null;
+      i += 1;
+      continue;
+    }
+    return null;
+  }
+  const rawLines = text.split("\r\n");
+  const lines = rawLines.map((line) => line.replace(/ +$/, ""));
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  if (lines.length === 0) return "";
+  const kept: string[] = [];
+  let rowsUsed = 0;
+  let chars = 0;
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    const height = Math.max(1, Math.ceil(line.length / cols));
+    if (rowsUsed + height > limits.maxLines || chars + line.length + 2 > limits.maxChars) break;
+    kept.push(line);
+    rowsUsed += height;
+    chars += line.length + 2;
+  }
+  if (kept.length === 0) return "";
+  kept.reverse();
+  return `${kept.join("\r\n")}\r\n`;
+}
+
+function tryFastRenderForDisplay(
+  chunks: ReadonlyArray<string | Uint8Array>,
+  cols: number,
+  limits: ScrollbackRenderLimits,
+): string | null {
+  const nonEmpty: string[] = [];
+  for (const chunk of chunks) {
+    if (chunk.length === 0) continue;
+    nonEmpty.push(typeof chunk === "string" ? chunk : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength).toString("utf8"));
+  }
+  if (nonEmpty.length === 0) return "";
+  if (nonEmpty.length === 1) {
+    const fromResume = tryFastRenderCanonicalResume(nonEmpty[0], cols, limits);
+    if (fromResume !== null) return fromResume;
+  }
+  return tryFastRenderPlainAscii(nonEmpty, cols, limits);
+}
+
 /** What a restored pane shows of its saved output. */
 export async function renderScrollbackForDisplay(
   chunks: ReadonlyArray<string | Uint8Array>,
@@ -314,7 +467,10 @@ export async function renderScrollbackForDisplay(
   rows: number,
   limits: ScrollbackRenderLimits,
 ): Promise<string> {
-  const term = await parseTerminal(chunks, cols, rows, limits.maxLines);
+  const size = clampGeometry(cols, rows);
+  const fast = tryFastRenderForDisplay(chunks, size.cols, limits);
+  if (fast !== null) return fast;
+  const term = await parseTerminal(chunks, size.cols, size.rows, limits.maxLines);
   try {
     return serializeForDisplay(term, limits);
   } finally {

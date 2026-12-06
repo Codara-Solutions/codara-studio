@@ -147,6 +147,17 @@ const APPEND_SLACK_BYTES = 16 * 1024;
 const FOLD_WAIT_MAX_MS = 5_000;
 const FILE_EXT = ".bin";
 const MAX_HEADER_BYTES = 4096;
+const REPLAY_CACHE_MAX = 64;
+
+interface ReplayCacheEntry {
+  mtimeMs: number;
+  size: number;
+  maxLines: number;
+  savedAt: string;
+  cols: number;
+  rows: number;
+  body: string;
+}
 
 // Plain words, dim, on its own line. Written by main so the line is also part
 // of the record and survives the next restart in the right place.
@@ -235,6 +246,7 @@ export class TerminalScrollbackStore {
   private readonly timers: NonNullable<TerminalScrollbackStoreDeps["timers"]>;
   private readonly panes = new Map<string, PaneState>();
   private readonly index = new Map<string, IndexEntry>();
+  private readonly replayCache = new Map<string, ReplayCacheEntry>();
   // Every pane the renderer reported, also while the setting is off, so
   // turning it back on records them at once instead of at the next layout
   // change.
@@ -353,25 +365,70 @@ export class TerminalScrollbackStore {
     if (!options.force) {
       if (this.deps.hasSession(paneId) || this.panes.get(paneId)?.live) return null;
     }
-    const record = await this.read(paneId);
-    if (!record) return null;
     const maxLines = Math.max(
       1,
       Math.min(this.limits.historyMaxLines, Math.trunc(options.maxLines ?? this.limits.historyMaxLines)),
     );
-    let body: string;
+    const name = scrollbackFileName(paneId);
+    const file = join(this.deps.dir, name);
+    let stat: Awaited<ReturnType<typeof fs.stat>>;
     try {
-      body = await renderScrollbackForDisplay([record.history, record.raw], record.cols, record.rows, {
-        maxLines,
-        maxChars: this.limits.replayMaxChars,
-      });
-    } catch (err) {
-      this.log(`render failed for ${paneId}: ${err instanceof Error ? err.message : String(err)}`);
+      stat = await fs.stat(file);
+      if (!stat.isFile() || stat.size > this.limits.fileMaxBytes) return null;
+    } catch {
       return null;
+    }
+    let body: string;
+    let recordCols: number;
+    let recordRows: number;
+    let savedAt: string;
+    const cached = this.replayCache.get(name);
+    if (
+      cached &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.maxLines === maxLines
+    ) {
+      body = cached.body;
+      recordCols = cached.cols;
+      recordRows = cached.rows;
+      savedAt = cached.savedAt;
+    } else {
+      let record: TerminalScrollbackRecord | null = null;
+      try {
+        record = parseRecord(await fs.readFile(file), paneId);
+        const modified = new Date(stat.mtimeMs).toISOString();
+        if (record && modified > record.savedAt) record.savedAt = modified;
+      } catch {
+        return null;
+      }
+      if (!record) return null;
+      try {
+        body = await renderScrollbackForDisplay([record.history, record.raw], record.cols, record.rows, {
+          maxLines,
+          maxChars: this.limits.replayMaxChars,
+        });
+      } catch (err) {
+        this.log(`render failed for ${paneId}: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      }
+      recordCols = record.cols;
+      recordRows = record.rows;
+      savedAt = record.savedAt;
+      if (this.replayCache.size >= REPLAY_CACHE_MAX) this.replayCache.clear();
+      this.replayCache.set(name, {
+        mtimeMs: stat.mtimeMs,
+        size: stat.size,
+        maxLines,
+        savedAt,
+        cols: recordCols,
+        rows: recordRows,
+        body,
+      });
     }
     if (body.trim().length === 0) return null;
     const handOver = this.deps.newSessionOwnsScreen === true;
-    const rows = clampGeometry(record.cols, typeof options.rows === "number" ? options.rows : record.rows).rows;
+    const rows = clampGeometry(recordCols, typeof options.rows === "number" ? options.rows : recordRows).rows;
     const history = body + RESTORED_OUTPUT_MARKER;
     // The renderer writes exactly this before the new session's bytes, so it
     // becomes the start of the pane's next record: a second restart still
@@ -385,7 +442,7 @@ export class TerminalScrollbackStore {
       state.handOver = handOver;
       state.raw = [];
       state.rawBytes = 0;
-      state.cols = record.cols;
+      state.cols = recordCols;
       state.rows = rows;
       // The file has no marker line yet: the next save writes it whole.
       state.pending = [];
@@ -398,7 +455,7 @@ export class TerminalScrollbackStore {
       // too, after what the old one left on it.
       this.onChunk(state, Buffer.from(handOverScreen(state.rows), "utf8"));
     }
-    return { text: handOver ? history + handOverScreen(rows) : history, savedAt: record.savedAt };
+    return { text: handOver ? history + handOverScreen(rows) : history, savedAt };
   }
 
   /** The setting changed. Off stops recording and deletes every file. */
@@ -454,6 +511,7 @@ export class TerminalScrollbackStore {
     }
     await Promise.all(writes);
     this.index.clear();
+    this.replayCache.clear();
     let names: string[] = [];
     try {
       names = await fs.readdir(this.deps.dir);
@@ -876,6 +934,7 @@ export class TerminalScrollbackStore {
       throw err;
     }
     this.index.set(name, { size: data.length, mtimeMs: this.now() });
+    this.replayCache.delete(name);
   }
 
   // Opened without create: a file the total budget evicted meanwhile must
@@ -898,10 +957,12 @@ export class TerminalScrollbackStore {
     const entry = this.index.get(name);
     if (!entry) throw new Error("evicted while appending");
     this.index.set(name, { size: entry.size + data.length, mtimeMs: this.now() });
+    this.replayCache.delete(name);
   }
 
   private async removeFile(name: string): Promise<void> {
     this.index.delete(name);
+    this.replayCache.delete(name);
     await fs.rm(join(this.deps.dir, name), { force: true }).catch(() => undefined);
   }
 
@@ -934,6 +995,7 @@ export class TerminalScrollbackStore {
     if (this.wipedWhileDisabled) return;
     this.wipedWhileDisabled = true;
     this.index.clear();
+    this.replayCache.clear();
     let names: string[] = [];
     try {
       names = await fs.readdir(this.deps.dir);

@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { getNativeAccel } from "./native-accel";
 
 interface PtyWithOwnedSlave {
   pid: number;
@@ -36,10 +38,90 @@ const SAFE_POSIX_TTY_PATH = /^\/dev\/(?:pts\/[0-9]+|tty[A-Za-z0-9._-]+)$/;
 const MAX_PS_OUTPUT_BYTES = 256 * 1024;
 const PS_TIMEOUT_MS = 250;
 export const POSIX_PTY_FORCE_GRACE_MS = 350;
+const PROC_STAT_BUF = Buffer.allocUnsafe(4096);
+
+function readLinuxPidStat(
+  pid: number,
+): { parentPid: number; ttyNr: number; startTicks: string } | null {
+  let fd: number;
+  try {
+    fd = openSync(`/proc/${pid}/stat`, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const read = readSync(fd, PROC_STAT_BUF, 0, PROC_STAT_BUF.length, null);
+    if (read <= 0) return null;
+    const text = PROC_STAT_BUF.toString("latin1", 0, read);
+    const close = text.lastIndexOf(")");
+    if (close < 0) return null;
+    const fields = text.slice(close + 2).split(" ");
+    const parentPid = Number(fields[1]);
+    const ttyNr = Number(fields[4]);
+    const startTicks = fields[19];
+    if (!Number.isSafeInteger(parentPid) || parentPid < 0 || !Number.isFinite(ttyNr) || !startTicks) {
+      return null;
+    }
+    return { parentPid, ttyNr, startTicks };
+  } catch {
+    return null;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+function listLinuxTtyProcessesSync(
+  ttyPath: string,
+): readonly Omit<PosixPtyProcessIdentity, "depth">[] | null {
+  let targetRdev: number;
+  try {
+    targetRdev = statSync(ttyPath).rdev;
+  } catch {
+    return null;
+  }
+  const accel = getNativeAccel();
+  if (accel) {
+    const fast = accel.listTtyProcessesFast(ttyPath);
+    if (fast !== null) {
+      const out: Array<Omit<PosixPtyProcessIdentity, "depth">> = [];
+      for (const row of fast) {
+        if (!safeOwnedPid(row.pid)) continue;
+        const stat = readLinuxPidStat(row.pid);
+        if (!stat || stat.ttyNr !== targetRdev) continue;
+        out.push({ pid: row.pid, parentPid: stat.parentPid, startedAt: stat.startTicks });
+      }
+      return out;
+    }
+  }
+  let names: string[];
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return null;
+  }
+  const processes: Array<Omit<PosixPtyProcessIdentity, "depth">> = [];
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (!safeOwnedPid(pid)) continue;
+    const stat = readLinuxPidStat(pid);
+    if (!stat || stat.ttyNr !== targetRdev) continue;
+    processes.push({ pid, parentPid: stat.parentPid, startedAt: stat.startTicks });
+  }
+  return processes;
+}
 
 function defaultListExactTtyProcesses(
   ttyPath: string,
 ): readonly Omit<PosixPtyProcessIdentity, "depth">[] | null {
+  if (process.platform === "linux") {
+    const fromProc = listLinuxTtyProcessesSync(ttyPath);
+    if (fromProc !== null) return fromProc;
+  }
   // `-t` asks ps for this one controlling terminal. Do not use `-A`, pgrep,
   // command matching, cwd matching, or uid matching: those all inspect or can
   // select processes outside the PTY Codara owns.
@@ -112,33 +194,42 @@ export function capturePosixPtyTree(
 
   const listed = deps.listExactTtyProcesses(pty._pty);
   if (!listed) return null;
-  const byPid = new Map(listed.map((entry) => [entry.pid, entry]));
-  if (!byPid.has(pty.pid)) {
+  let root: Omit<PosixPtyProcessIdentity, "depth"> | undefined;
+  const childrenOf = new Map<number, Array<Omit<PosixPtyProcessIdentity, "depth">>>();
+  for (const entry of listed) {
+    if (entry.pid === pty.pid) root = entry;
+    let siblings = childrenOf.get(entry.parentPid);
+    if (!siblings) {
+      siblings = [];
+      childrenOf.set(entry.parentPid, siblings);
+    }
+    siblings.push(entry);
+  }
+  if (!root) {
     // The root has already exited, the slave path is stale, or the process
     // listing failed to describe the handle we own. In every case, fail
     // closed instead of signaling whatever currently occupies the tty.
     return null;
   }
 
-  const depths = new Map<number, number>([[pty.pid, 0]]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const entry of listed) {
-      if (depths.has(entry.pid)) continue;
-      const parentDepth = depths.get(entry.parentPid);
-      if (parentDepth === undefined) continue;
-      depths.set(entry.pid, parentDepth + 1);
-      changed = true;
+  const seen = new Set<number>([pty.pid]);
+  const members: PosixPtyProcessIdentity[] = [{ ...root, depth: 0 }];
+  let head = 0;
+  while (head < members.length) {
+    const current = members[head];
+    head += 1;
+    const children = childrenOf.get(current.pid);
+    if (!children) continue;
+    const nextDepth = current.depth + 1;
+    for (const child of children) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      members.push({ ...child, depth: nextDepth });
     }
   }
-
-  const members = listed
-    .filter((entry) => depths.has(entry.pid))
-    .map((entry) => ({ ...entry, depth: depths.get(entry.pid)! }))
-    // Children before parents prevents an exiting shell from reparenting a
-    // still-live child between signals.
-    .sort((left, right) => right.depth - left.depth || right.pid - left.pid);
+  // Children before parents prevents an exiting shell from reparenting a
+  // still-live child between signals.
+  members.sort((left, right) => right.depth - left.depth || right.pid - left.pid);
 
   return {
     rootPid: pty.pid,

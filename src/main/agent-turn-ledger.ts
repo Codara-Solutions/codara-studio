@@ -21,8 +21,10 @@ type Entry = { at: number; workspaceId: string; cwd: string | null };
 const entries = new Map<string, Entry>();
 let floor = 0;
 let file: string | null = null;
+let dirEnsured: string | null = null;
 let savedAt = 0;
 let unsaved = false;
+let oldestEntryAt = Infinity;
 
 /**
  * An agent of `workspaceId` worked at `at` in each of `cwds` (none known:
@@ -34,6 +36,7 @@ export function noteAgentTurn(workspaceId: string, cwds: readonly string[], at: 
     const before = entries.get(key);
     if (before && before.at >= at) continue;
     entries.set(key, { at, workspaceId, cwd });
+    if (at < oldestEntryAt) oldestEntryAt = at;
     unsaved = true;
   }
   if (!unsaved) return;
@@ -42,15 +45,32 @@ export function noteAgentTurn(workspaceId: string, cwds: readonly string[], at: 
 }
 
 function trim(now: number): void {
-  for (const [key, entry] of entries) if (now - entry.at > AGENT_TURNS_MAX_AGE_MS) entries.delete(key);
+  if (entries.size === 0) {
+    oldestEntryAt = Infinity;
+    return;
+  }
+  if (now - oldestEntryAt > AGENT_TURNS_MAX_AGE_MS) {
+    let nextOldest = Infinity;
+    for (const [key, entry] of entries) {
+      if (now - entry.at > AGENT_TURNS_MAX_AGE_MS) {
+        entries.delete(key);
+      } else if (entry.at < nextOldest) {
+        nextOldest = entry.at;
+      }
+    }
+    oldestEntryAt = nextOldest;
+  }
   if (entries.size <= AGENT_TURNS_MAX) return;
   // The oldest go first, and the newest of them becomes the floor: the
   // folder it named may have worked as late as that.
-  const oldest = [...entries].sort((a, b) => a[1].at - b[1].at).slice(0, entries.size - AGENT_TURNS_MAX);
-  for (const [key, entry] of oldest) {
+  const sorted = [...entries].sort((a, b) => a[1].at - b[1].at);
+  const dropCount = entries.size - AGENT_TURNS_MAX;
+  for (let i = 0; i < dropCount; i += 1) {
+    const [key, entry] = sorted[i];
     entries.delete(key);
     floor = Math.max(floor, entry.at);
   }
+  oldestEntryAt = sorted[dropCount]?.[1].at ?? Infinity;
 }
 
 function save(now: number): void {
@@ -59,12 +79,17 @@ function save(now: number): void {
   // A failed save is tried again at the next edge or a minute on, not at
   // every stamp.
   savedAt = now;
+  const dir = path.dirname(file);
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (dirEnsured !== dir) {
+      fs.mkdirSync(dir, { recursive: true });
+      dirEnsured = dir;
+    }
     fs.writeFileSync(temp, JSON.stringify({ version: 1, floor, entries: [...entries.values()] }), { mode: 0o600 });
     fs.renameSync(temp, file);
     unsaved = false;
   } catch (err) {
+    dirEnsured = null;
     console.warn("[agent-turn-ledger] could not save the agent turn times:", err);
     fs.rmSync(temp, { force: true });
   }
@@ -106,7 +131,11 @@ export function persistAgentTurns(target: string, now = Date.now()): void {
     const cwd = typeof entry.cwd === "string" && entry.cwd ? entry.cwd : null;
     const key = `${entry.workspaceId}\u0000${cwd ?? ""}`;
     const current = entries.get(key);
-    if (!current || current.at < at) entries.set(key, { at: Math.min(at, now), workspaceId: entry.workspaceId, cwd });
+    const clamped = Math.min(at, now);
+    if (!current || current.at < at) {
+      entries.set(key, { at: clamped, workspaceId: entry.workspaceId, cwd });
+      if (clamped < oldestEntryAt) oldestEntryAt = clamped;
+    }
   }
   trim(now);
 }
@@ -145,6 +174,8 @@ export function __resetAgentTurnsForTests(): void {
   entries.clear();
   floor = 0;
   file = null;
+  dirEnsured = null;
   savedAt = 0;
   unsaved = false;
+  oldestEntryAt = Infinity;
 }

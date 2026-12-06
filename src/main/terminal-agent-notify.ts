@@ -19,6 +19,7 @@ import {
   type PublicAgentRuntime,
 } from "@shared/agent-patterns";
 import * as pty from "./pty-manager";
+import { getNativeAccel } from "./native-accel";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
 import { AgentComposerScreen, CLAUDE_PROMPT_FOOTER_RE, type ComposerReading } from "./agent-composer-screen";
 import { CodexRolloutTail, type CodexRolloutEvent } from "./codex-rollout-tail";
@@ -97,6 +98,13 @@ const SNIFF_OVERLAP = 512;
 // Raw-text carry bridging escape sequences / footer phrases split across
 // chunk boundaries.
 const CARRY_MAX = 1_024;
+// High-rate burst coalescing: the first few chunks in a quiet pane scan
+// synchronously for instant prompt and dialog latency; once chunks pour in
+// faster than CLASSIFY_COALESCE_MS, non-urgent output batches up to
+// SCAN_COALESCE_MAX_BYTES or CLASSIFY_COALESCE_MS before decoding and scanning.
+const CLASSIFY_COALESCE_MS = 25;
+const SCAN_BURST_IMMEDIATE_LIMIT = 8;
+const SCAN_COALESCE_MAX_BYTES = 64 * 1024;
 // Heuristic turn end: how long the working-pattern repaints must stay silent.
 // Claude/Codex repaint their status footer at least once per second while a
 // turn runs.
@@ -230,8 +238,16 @@ interface PaneWatcher {
   untap: (() => void) | null;
   offExit: (() => void) | null;
   decoder: TextDecoder;
+  decoderHasPending: boolean;
+  pendingScanChunks: Buffer[];
+  pendingScanBytes: number;
+  pendingScanTimer: NodeJS.Timeout | null;
+  pendingHasIncompleteEsc: boolean;
+  carryHasIncompleteEsc: boolean;
+  scanBurstCount: number;
   ring: string;
   carry: string;
+  carryPlain: string | null;
   runtime: PublicAgentRuntime | null;
   runtimeHint: PublicAgentRuntime | null;
   state: "idle" | "working" | "blocked" | "failed";
@@ -453,6 +469,7 @@ export function syncTerminalNotifyPanes(input: {
       // screen comes back from the pty's recorded output, never from the
       // ring, which missed the gap; its flags stay.
       if (existing.excluded !== Boolean(entry.excluded)) {
+        clearPendingScan(existing);
         clearComposerScreen(existing);
         existing.codexScreen?.dispose();
         existing.codexScreen = null;
@@ -481,8 +498,16 @@ export function syncTerminalNotifyPanes(input: {
       untap: null,
       offExit: null,
       decoder: new TextDecoder("utf-8", { fatal: false }),
+      decoderHasPending: false,
+      pendingScanChunks: [],
+      pendingScanBytes: 0,
+      pendingScanTimer: null,
+      pendingHasIncompleteEsc: false,
+      carryHasIncompleteEsc: false,
+      scanBurstCount: 0,
       ring: "",
       carry: "",
+      carryPlain: "",
       runtime: knownRuntimeHint(entry.runtimeHint),
       runtimeHint: knownRuntimeHint(entry.runtimeHint),
       state: "idle",
@@ -590,6 +615,7 @@ function attach(w: PaneWatcher): void {
     }
   });
   w.offExit = pty.onExit(w.paneId, (info) => {
+    if (w.pendingScanBytes > 0) flushPendingScan(w);
     // Codara stopped this idle agent to save memory (agent hibernation). It
     // did not stop on its own and nothing finished: no alert, no chip state.
     // The watcher re-attaches below so the resumed agent is tracked again.
@@ -621,9 +647,14 @@ function attach(w: PaneWatcher): void {
     w.untap = null;
     w.offExit = null;
     w.attached = false;
+    clearPendingScan(w);
     w.decoder = new TextDecoder("utf-8", { fatal: false });
+    w.decoderHasPending = false;
+    w.carryHasIncompleteEsc = false;
+    w.scanBurstCount = 0;
     w.ring = "";
     w.carry = "";
+    w.carryPlain = "";
     w.runtime = w.runtimeHint;
     w.runtimeFromScreen = false;
     resetAgentSession(w);
@@ -643,10 +674,12 @@ function attach(w: PaneWatcher): void {
     w.replayingTail = true;
     try {
       for (const chunk of recent) onChunk(w, chunk);
+      flushPendingScan(w);
     } catch (err) {
       console.warn("[terminal-agent-notify] tail replay failed:", err);
     } finally {
       w.replayingTail = false;
+      w.scanBurstCount = 0;
       // Replayed submits and command markers belong to history.
       w.turn = null;
       cancelPendingDone(w, "tail replay");
@@ -674,6 +707,7 @@ function removeWatcher(paneId: string): void {
   // Closed mid-turn: the work ends now.
   if (w.clockBusy) stampWork(w, Date.now(), true);
   watchers.delete(paneId);
+  foregroundCwdCache.delete(paneId);
   for (const listener of paneRemovedListeners) {
     try {
       listener(paneId);
@@ -683,6 +717,7 @@ function removeWatcher(paneId: string): void {
   }
   // A closed agent pane leaves the Agents view (and its Needs you count) now.
   if (w.runtime && !w.excluded) signalAgentBoardChanged();
+  clearPendingScan(w);
   clearCodexScreen(w);
   clearComposerScreen(w);
   cancelPendingDone(w, "watcher removed");
@@ -752,6 +787,7 @@ function ensureSweep(): void {
       // exit or a transient attach failure.
       if (!w.attached) attach(w);
       if (w.excluded || w.disposing) continue;
+      if (w.pendingScanBytes > 0) flushPendingScan(w, now);
       if (checkAgentProcess(w, now)) {
         markAgentExited(w, now, "process tree");
         continue;
@@ -1350,7 +1386,9 @@ function composerOnScreen(w: PaneWatcher, now: number): ComposerReading | null {
  */
 export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
   const w = watchers.get(paneId);
-  if (!w || w.excluded || !draftBelieved(w)) return Promise.resolve();
+  if (!w || w.excluded) return Promise.resolve();
+  if (w.pendingScanBytes > 0) flushPendingScan(w);
+  if (!draftBelieved(w)) return Promise.resolve();
   if (w.runtime === "codex") return w.codexScreen?.settled() ?? Promise.resolve();
   if (w.runtime !== "claude") return Promise.resolve();
   if (!w.composerScreen) {
@@ -1374,6 +1412,8 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   const w = watchers.get(paneId);
   if (!w || w.excluded) return;
   const now = Date.now();
+  if (w.pendingScanBytes > 0) flushPendingScan(w, now);
+  w.scanBurstCount = 0;
   // Judged before this key counts as input: it may be the one that answers
   // a dialog, and a Ctrl+C there dismisses the dialog, not the draft.
   const clears = ctrlCEmptiesComposer(w, data);
@@ -1426,6 +1466,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
 export function noteHostResume(): void {
   const now = Date.now();
   for (const w of watchers.values()) {
+    if (w.pendingScanBytes > 0) flushPendingScan(w, now);
     if (w.state !== "working") continue;
     w.lastWorkingAt = now;
     w.lastOutputAt = now;
@@ -1511,6 +1552,8 @@ export function noteTerminalHookEvent(
   const w = watchers.get(paneId);
   if (!w || w.excluded) return;
   const now = Date.now();
+  if (w.pendingScanBytes > 0) flushPendingScan(w, now);
+  w.scanBurstCount = 0;
   if (hookName === "CodexNotify") {
     handleCodexNotify(w, now, payload);
     return;
@@ -1896,6 +1939,7 @@ export function noteTerminalWillDispose(paneId: string): void {
   const w = watchers.get(paneId);
   if (!w) return;
   w.disposing = true;
+  clearPendingScan(w);
   if (w.runtime && !w.excluded) signalAgentBoardChanged();
 }
 
@@ -1905,6 +1949,7 @@ export function noteTerminalWillDispose(paneId: string): void {
 export function terminalAgentHibernationEvidence(paneId: string): AgentHibernationEvidence | null {
   const w = watchers.get(paneId);
   if (!w) return null;
+  if (w.pendingScanBytes > 0) flushPendingScan(w);
   return {
     excluded: w.excluded,
     disposing: w.disposing,
@@ -1944,6 +1989,7 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
 
 // Snapshot foreground agent panes before app-level PTY teardown begins.
 export function activeTerminalAgentPaneIds(): string[] {
+  flushAllPendingScans();
   const active: string[] = [];
   for (const watcher of watchers.values()) {
     if (!watcher.disposing && watcher.runtime && pty.hasSession(watcher.paneId)) {
@@ -1971,6 +2017,7 @@ export interface TerminalAgentMidTurn {
 // because the quit guard decides inside before-quit. Cora worker panes are
 // excluded: run-store already counts their runs.
 export function terminalAgentsMidTurn(): TerminalAgentMidTurn[] {
+  flushAllPendingScans();
   const out: TerminalAgentMidTurn[] = [];
   for (const w of watchers.values()) {
     if (w.excluded || w.disposing || !w.runtime || !pty.hasSession(w.paneId)) continue;
@@ -2001,7 +2048,9 @@ export function terminalAgentsMidTurn(): TerminalAgentMidTurn[] {
 // before the real end, and the policy would then swallow the exact one.
 export function terminalAgentTurnsSignaled(paneId: string): boolean {
   const w = watchers.get(paneId);
-  if (!w || w.excluded || !w.runtime) return false;
+  if (!w || w.excluded) return false;
+  if (w.pendingScanBytes > 0) flushPendingScan(w);
+  if (!w.runtime) return false;
   const s = w.signals;
   return s.hooks || s.programStatus || s.codexNotify || s.codexRollout;
 }
@@ -2018,7 +2067,10 @@ function workedLongEnough(w: PaneWatcher): boolean {
 //   OSC 9:   `ESC ] 9 ; message BEL`   (iTerm2/growl style)
 //   OSC 777: `ESC ] 777 ; notify ; title ; body BEL` (rxvt extension)
 // `ESC ] 9 ; 4 ; …` is the ConEmu progress protocol, filtered below.
-const OSC9_G = /\x1b\]9;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+// ConEmu overloaded OSC 9 with numeric subcommands (`9;4` progress,
+// `9;9;<cwd>`); skip those directly so progress heartbeats do not allocate
+// matches here.
+const OSC9_G = /\x1b\]9;(?!\d{1,2}(?:;|\x07|\x1b\\))([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 const OSC777_G = /\x1b\]777;notify;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 const OSC633E_G = /\x1b\]633;E;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 // ConEmu/Windows-Terminal progress protocol (Claude Code with
@@ -2080,19 +2132,36 @@ export function classifyBannerLine(rawLine: string): "blocked" | "failed" | null
   return null;
 }
 
+// Necessary ASCII keyword prefilter covering every alternation in
+// CREDENTIAL_LINE_RE and HARD_FAILURE_LINE_RE so normal output skips
+// per-line slicing and decoration stripping in one pass.
+const PROBLEM_PREFILTER_RE =
+  /not\s+(?:logged|signed)|auth|invalid\s+api|limit|credit|quota|failed\s+after/i;
+
 // `plain` is the already-stripped carry+chunk text; `freshFrom` is an offset
 // into it. Segments break on CR as well as LF (TUIs rewrite a row with \r).
 function detectTerminalProblem(
   plain: string,
   freshFrom: number,
 ): { kind: "blocked" | "failed"; body: string } | null {
-  let segmentStart = 0;
-  for (let i = 0; i <= plain.length; i++) {
+  let start = 0;
+  if (freshFrom > 0) {
+    const prevNl = plain.lastIndexOf("\n", freshFrom - 1);
+    const prevCr = plain.lastIndexOf("\r", freshFrom - 1);
+    start = Math.max(prevNl, prevCr) + 1;
+  }
+  const tail = start === 0 ? plain : plain.slice(start);
+  if (!PROBLEM_PREFILTER_RE.test(tail)) return null;
+  let segmentStart = start;
+  for (let i = start; i <= plain.length; i++) {
     const ch = i < plain.length ? plain[i] : "\n";
     if (ch !== "\n" && ch !== "\r") continue;
     if (i > freshFrom) {
-      const kind = classifyBannerLine(plain.slice(segmentStart, i));
-      if (kind) return { kind, body: bannerLine(plain.slice(segmentStart, i)) as string };
+      const cleaned = bannerLine(plain.slice(segmentStart, i));
+      if (cleaned) {
+        if (CREDENTIAL_LINE_RE.test(cleaned)) return { kind: "blocked", body: cleaned };
+        if (HARD_FAILURE_LINE_RE.test(cleaned)) return { kind: "failed", body: cleaned };
+      }
     }
     segmentStart = i + 1;
   }
@@ -2295,8 +2364,222 @@ function identifyRuntime(w: PaneWatcher, runtime: PublicAgentRuntime, why: strin
   emitPaneState(w, "launching");
 }
 
+function fastStripAnsi(text: string): string {
+  if (!text.includes("\x1b") && !text.includes("\x9b")) return text;
+  const accel = getNativeAccel();
+  if (accel) return accel.stripAnsiFast(text);
+  return stripAnsi(text);
+}
+
+// True when `text` ends inside an unterminated CSI or OSC sequence that the
+// next chunk could close, so stripping carry and decoded separately would not
+// match stripping their concatenation.
+function hasTrailingIncompleteEscape(text: string): boolean {
+  const esc = text.lastIndexOf("\x1b");
+  if (esc === -1) return false;
+  if (esc === text.length - 1) return true;
+  const next = text.charCodeAt(esc + 1);
+  if (next === 0x5b) {
+    for (let i = esc + 2; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c >= 0x40 && c <= 0x7e) return false;
+    }
+    return true;
+  }
+  if (next === 0x5d) {
+    for (let i = esc + 2; i < text.length; i += 1) {
+      const c = text.charCodeAt(i);
+      if (c === 0x07) return false;
+      if (c === 0x1b && i + 1 < text.length && text.charCodeAt(i + 1) === 0x5c) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+const BUF_ALT_LEAVE = Buffer.from("\x1b[?1049l");
+
+function endsWithIncompleteUtf8(buf: Buffer): boolean {
+  const len = buf.length;
+  if (len === 0) return false;
+  if (buf[len - 1] < 0x80) return false;
+  let i = len - 1;
+  while (i > 0 && len - i < 4 && (buf[i] & 0xc0) === 0x80) i -= 1;
+  const lead = buf[i];
+  const have = len - i;
+  if (lead >= 0xc2 && lead <= 0xdf) return have < 2;
+  if (lead >= 0xe0 && lead <= 0xef) return have < 3;
+  if (lead >= 0xf0 && lead <= 0xf4) return have < 4;
+  return false;
+}
+
+function clearPendingScan(w: PaneWatcher): void {
+  if (w.pendingScanTimer) {
+    clearTimeout(w.pendingScanTimer);
+    w.pendingScanTimer = null;
+  }
+  w.pendingScanChunks = [];
+  w.pendingScanBytes = 0;
+  w.pendingHasIncompleteEsc = false;
+}
+
+function flushPendingScan(w: PaneWatcher, now = Date.now(), fromUrgent = false): void {
+  if (w.pendingScanTimer) {
+    clearTimeout(w.pendingScanTimer);
+    w.pendingScanTimer = null;
+  }
+  if (w.pendingScanBytes === 0 || w.pendingScanChunks.length === 0) {
+    w.pendingScanChunks = [];
+    w.pendingScanBytes = 0;
+    w.pendingHasIncompleteEsc = false;
+    return;
+  }
+  const chunks = w.pendingScanChunks;
+  const totalBytes = w.pendingScanBytes;
+  w.pendingScanChunks = [];
+  w.pendingScanBytes = 0;
+  w.pendingHasIncompleteEsc = false;
+  if (w.excluded || w.disposing) return;
+  const combined = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, totalBytes);
+  processChunkBatch(w, combined, now, fromUrgent);
+}
+
+function flushAllPendingScans(workspaceId?: string): void {
+  for (const w of watchers.values()) {
+    if (workspaceId && w.workspaceId !== workspaceId) continue;
+    if (w.pendingScanBytes > 0) flushPendingScan(w);
+  }
+}
+
+// Fast raw-buffer prefilter for control sequences that must be handled
+// immediately rather than waiting out the burst-coalescing window.
+function chunkHasUrgentEscape(w: PaneWatcher, chunk: Buffer, now: number): boolean {
+  if (w.pendingHasIncompleteEsc || w.carryHasIncompleteEsc) return true;
+  let pos = chunk.indexOf(0x1b);
+  if (pos === -1) return false;
+  const len = chunk.length;
+  const checkAltLeave = w.runtime !== null && !w.codexScreen && w.runtime !== "pi";
+
+  while (pos !== -1) {
+    if (pos + 1 >= len) {
+      w.pendingHasIncompleteEsc = true;
+      return false;
+    }
+    const next = chunk[pos + 1];
+    if (next === 0x5d) {
+      // OSC sequence: ESC ]
+      const p = pos + 2;
+      let termEnd = -1;
+      for (let i = p; i < len; i += 1) {
+        const b = chunk[i];
+        if (b === 0x07) {
+          termEnd = i + 1;
+          break;
+        }
+        if (b === 0x1b && i + 1 < len && chunk[i + 1] === 0x5c) {
+          termEnd = i + 2;
+          break;
+        }
+      }
+      if (termEnd === -1) {
+        w.pendingHasIncompleteEsc = true;
+        return true;
+      }
+      const b0 = p < len ? chunk[p] : 0;
+      const b1 = p + 1 < len ? chunk[p + 1] : 0;
+      const b2 = p + 2 < len ? chunk[p + 2] : 0;
+      const b3 = p + 3 < len ? chunk[p + 3] : 0;
+      const b4 = p + 4 < len ? chunk[p + 4] : 0;
+      // OSC 7501; (program status query / report)
+      if (b0 === 0x37 && b1 === 0x35 && b2 === 0x30 && b3 === 0x31 && b4 === 0x3b) return true;
+      // OSC 633; (shell command launch and prompt-return markers)
+      if (b0 === 0x36 && b1 === 0x33 && b2 === 0x33 && b3 === 0x3b) return true;
+      // OSC 777; (explicit notification)
+      if (b0 === 0x37 && b1 === 0x37 && b2 === 0x37 && b3 === 0x3b) return true;
+      // OSC 21337; (iTerm2 tab status)
+      if (
+        b0 === 0x32 &&
+        b1 === 0x31 &&
+        b2 === 0x33 &&
+        b3 === 0x33 &&
+        b4 === 0x37 &&
+        p + 5 < len &&
+        chunk[p + 5] === 0x3b
+      ) {
+        return true;
+      }
+      // OSC 0; or 2; (Codex Action Required title)
+      if ((b0 === 0x30 || b0 === 0x32) && b1 === 0x3b && w.runtime === "codex") return true;
+      // OSC 133; (prompt-return exit marker when an agent is active)
+      if (b0 === 0x31 && b1 === 0x33 && b2 === 0x33 && b3 === 0x3b && w.runtime !== null) return true;
+      // OSC 9; (explicit notification or ConEmu progress)
+      if (b0 === 0x39 && b1 === 0x3b) {
+        if (b2 === 0x39 && (b3 === 0x3b || b3 === 0x07 || b3 === 0x1b)) {
+          // ConEmu 9;9;<cwd> is never a notification.
+        } else if (b2 === 0x34 && (b3 === 0x3b || b3 === 0x07 || b3 === 0x1b)) {
+          if (w.runtime !== null && !w.signals.programStatus) {
+            const isBusyHeartbeat =
+              b3 === 0x3b &&
+              b4 >= 0x31 &&
+              b4 <= 0x39 &&
+              (p + 5 >= len || chunk[p + 5] === 0x3b || chunk[p + 5] === 0x07 || chunk[p + 5] === 0x1b);
+            if (
+              isBusyHeartbeat &&
+              w.state === "working" &&
+              w.pendingDone === null &&
+              !w.codexAwaitingIdle &&
+              w.lastEmittedState === "working"
+            ) {
+              w.lastWorkingAt = now;
+              w.lastChunkAssertedWorking = true;
+            } else {
+              return true;
+            }
+          }
+        } else {
+          return true;
+        }
+      }
+      pos = chunk.indexOf(0x1b, termEnd);
+      continue;
+    }
+
+    if (checkAltLeave && next === 0x5b) {
+      // Check for ESC [ ? 1 0 4 9 l (or a trailing prefix split across chunks).
+      const rem = len - pos;
+      if (rem >= 8) {
+        if (
+          chunk[pos + 2] === 0x3f &&
+          chunk[pos + 3] === 0x31 &&
+          chunk[pos + 4] === 0x30 &&
+          chunk[pos + 5] === 0x34 &&
+          chunk[pos + 6] === 0x39 &&
+          chunk[pos + 7] === 0x6c
+        ) {
+          return true;
+        }
+      } else {
+        let match = true;
+        for (let k = 2; k < rem; k += 1) {
+          if (chunk[pos + k] !== BUF_ALT_LEAVE[k]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) {
+          w.pendingHasIncompleteEsc = true;
+        }
+      }
+    }
+
+    pos = chunk.indexOf(0x1b, pos + 2);
+  }
+
+  return false;
+}
+
 function onChunk(w: PaneWatcher, chunk: Buffer): void {
-  if (w.excluded) return;
+  if (w.excluded || chunk.length === 0) return;
   // Raw bytes, before decoding: xterm keeps its own UTF-8 state. A replay
   // is output the screen was seeded with already.
   if (w.composerScreen && !w.replayingTail) {
@@ -2304,17 +2587,75 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     if (dimensions) w.composerScreen.resize(dimensions.cols, dimensions.rows);
     w.composerScreen.write(chunk);
   }
-  const decoded = w.decoder.decode(chunk, { stream: true });
+  const now = Date.now();
+  if (w.lastOutputAt > 0 && now - w.lastOutputAt < CLASSIFY_COALESCE_MS) {
+    if (w.scanBurstCount <= SCAN_BURST_IMMEDIATE_LIMIT) w.scanBurstCount += 1;
+  } else {
+    w.scanBurstCount = 1;
+  }
+  w.lastOutputAt = now;
+  if (w.background.size > 0 && !w.replayingTail) w.background.noteScreenSign(now);
+
+  const urgent =
+    w.scanBurstCount <= SCAN_BURST_IMMEDIATE_LIMIT ||
+    w.codexAwaitingIdle ||
+    chunkHasUrgentEscape(w, chunk, now);
+
+  if (urgent) {
+    if (w.pendingScanBytes === 0) {
+      processChunkBatch(w, chunk, now, true);
+    } else {
+      w.pendingScanChunks.push(chunk);
+      w.pendingScanBytes += chunk.length;
+      flushPendingScan(w, now, true);
+    }
+    return;
+  }
+
+  w.pendingScanChunks.push(chunk);
+  w.pendingScanBytes += chunk.length;
+  if (w.pendingScanBytes >= SCAN_COALESCE_MAX_BYTES) {
+    flushPendingScan(w, now, false);
+    return;
+  }
+  if (!w.pendingScanTimer) {
+    w.pendingScanTimer = setTimeout(() => {
+      w.pendingScanTimer = null;
+      if (watchers.get(w.paneId) !== w) return;
+      flushPendingScan(w, Date.now(), false);
+    }, CLASSIFY_COALESCE_MS);
+    w.pendingScanTimer.unref?.();
+  }
+}
+
+function processChunkBatch(w: PaneWatcher, rawChunk: Buffer, now: number, fromUrgent = true): void {
+  // For plain shells during a coalesced non-urgent storm (no OSC 7501/633/9/777),
+  // only the trailing RING_MAX bytes can remain in w.ring or w.carry.
+  let slice = rawChunk;
+  if (w.runtime === null && !fromUrgent && !w.decoderHasPending && rawChunk.length > RING_MAX) {
+    let start = rawChunk.length - RING_MAX;
+    while (start < rawChunk.length && (rawChunk[start] & 0xc0) === 0x80) start += 1;
+    slice = rawChunk.subarray(start);
+  }
+  let decoded: string;
+  let canStripRawBuffer = false;
+  if (!w.decoderHasPending && !endsWithIncompleteUtf8(slice)) {
+    decoded = slice.toString("utf8");
+    canStripRawBuffer = true;
+  } else {
+    decoded = w.decoder.decode(slice, { stream: true });
+    w.decoderHasPending = endsWithIncompleteUtf8(slice);
+  }
   if (decoded.length === 0) return;
-  w.lastOutputAt = Date.now();
-  if (w.background.size > 0 && !w.replayingTail) w.background.noteScreenSign(w.lastOutputAt);
+
   const carryLen = w.carry.length;
-  const text = w.carry + decoded;
+  const text = carryLen === 0 ? decoded : w.carry + decoded;
+  const hasOsc = text.includes("\x1b]");
 
   // 0) OSC 7501. The query is answered here rather than in the renderer: this
   // tap sees the stream when the pane's workspace is hidden, and the reply
   // must reach the program before its end-of-query marker is answered.
-  if (text.includes("\x1b]7501;")) {
+  if (hasOsc && text.includes("\x1b]7501;")) {
     for (const m of newMatches(OSC7501_G, text, carryLen)) {
       const body = m[1] ?? "";
       if (body.trim() === "?") {
@@ -2325,39 +2666,63 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
         continue;
       }
       const report = parseProgramStatus(body);
-      if (report) handleProgramStatus(w, report, Date.now());
+      if (report) handleProgramStatus(w, report, now);
     }
   }
 
   // 1) Explicit notification escapes, honored for ANY foreground program.
-  for (const m of newMatches(OSC9_G, text, carryLen)) {
-    const message = m[1] ?? "";
-    // ConEmu overloaded OSC 9 with numeric subcommands (`9;4` progress,
-    // `9;9;<cwd>`); none of them are toasts.
-    if (/^\d{1,2}(?:;|$)/.test(message)) continue;
-    handleExplicitNotify(w, message.trim());
-  }
-  for (const m of newMatches(OSC777_G, text, carryLen)) {
-    const parts = (m[1] ?? "").split(";");
-    const message = parts.filter((p) => p.trim().length > 0).join(": ");
-    handleExplicitNotify(w, message.trim());
+  if (hasOsc) {
+    if (text.includes("\x1b]9;")) {
+      for (const m of newMatches(OSC9_G, text, carryLen)) {
+        const message = m[1] ?? "";
+        // ConEmu overloaded OSC 9 with numeric subcommands (`9;4` progress,
+        // `9;9;<cwd>`); none of them are toasts.
+        if (/^\d{1,2}(?:;|$)/.test(message)) continue;
+        handleExplicitNotify(w, message.trim());
+      }
+    }
+    if (text.includes("\x1b]777;")) {
+      for (const m of newMatches(OSC777_G, text, carryLen)) {
+        const parts = (m[1] ?? "").split(";");
+        const message = parts.filter((p) => p.trim().length > 0).join(": ");
+        handleExplicitNotify(w, message.trim());
+      }
+    }
   }
 
   // 2) Agent lifecycle. Runtime identification first (shell-integration
   // command marker beats banner sniffing), then live-state classification.
-  w.ring = (w.ring + decoded).slice(-RING_MAX);
   let launchedRuntime: PublicAgentRuntime | null = null;
   let launchCommand = "";
-  for (const m of newMatches(OSC633E_G, text, carryLen)) {
-    w.startupCommandSpent = true;
-    const command = unescapeOsc633(m[1] ?? "");
-    const fromCmd = runtimeFromCommandLine(command);
-    const publicRuntime = fromCmd ? coercePublicRuntime(fromCmd) : null;
-    if (publicRuntime) {
-      launchedRuntime = publicRuntime;
-      launchCommand = command;
+  if (hasOsc && text.includes("\x1b]633;E;")) {
+    for (const m of newMatches(OSC633E_G, text, carryLen)) {
+      w.startupCommandSpent = true;
+      const command = unescapeOsc633(m[1] ?? "");
+      const fromCmd = runtimeFromCommandLine(command);
+      const publicRuntime = fromCmd ? coercePublicRuntime(fromCmd) : null;
+      if (publicRuntime) {
+        launchedRuntime = publicRuntime;
+        launchCommand = command;
+      }
     }
   }
+
+  const needRing =
+    !w.runtime ||
+    w.lastEmittedState === null ||
+    launchedRuntime === "codex" ||
+    (w.runtime === "codex" && !w.codexScreen);
+  if (needRing) {
+    if (decoded.length >= RING_MAX) {
+      w.ring = decoded.slice(-RING_MAX);
+    } else {
+      w.ring += decoded;
+      if (w.ring.length > RING_MAX * 2) w.ring = w.ring.slice(-RING_MAX);
+    }
+  } else if (w.ring.length > 0) {
+    w.ring = "";
+  }
+
   if (launchedRuntime) {
     // A shell command marker means the user launched an agent. Launching a
     // TUI is not an agent turn.
@@ -2365,34 +2730,64 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     if (launchedRuntime === "codex") w.codexLaunchPrompted = codexLaunchPrompted(launchCommand);
     rearm(paneSourceKey(w.paneId));
   } else if (!w.runtime || w.lastEmittedState === null) {
-    const window = w.ring.slice(-(decoded.length + SNIFF_OVERLAP));
-    const banner = sniffRuntime(window);
-    let sniffed = screenPublicRuntime(banner);
-    if (!sniffed) sniffed = sniffLiveRuntime(w.ring.slice(-2048));
+    const recentLen = decoded.length + SNIFF_OVERLAP;
+    const sniffLen = Math.min(w.ring.length, Math.max(2048, recentLen));
+    const rawWindow = w.ring.length <= sniffLen ? w.ring : w.ring.slice(-sniffLen);
+    const strippedWindow = fastStripAnsi(rawWindow);
+    let sniffed: PublicAgentRuntime | null = null;
+    if (strippedWindow.length > recentLen) {
+      sniffed = screenPublicRuntime(sniffRuntime(strippedWindow.slice(-recentLen)));
+    }
+    if (!sniffed) sniffed = sniffLiveRuntime(strippedWindow);
     if (sniffed) identifyRuntime(w, sniffed, "banner");
   }
 
+  let nextPlain: string | null = null;
   if (w.runtime) {
-    const now = Date.now();
     if (w.runtime === "codex" && !w.excluded) {
       const dimensions = pty.sessionDimensions(w.paneId);
       if (dimensions) {
         if (!w.codexScreen) {
-          w.codexScreen = new CodexTerminalScreen(dimensions.cols, dimensions.rows, () => {
-            w.codexAwaitingIdle = false;
-          });
-          w.codexScreen.write(w.ring);
+          w.codexScreen = new CodexTerminalScreen(
+            dimensions.cols,
+            dimensions.rows,
+            () => {
+              w.codexAwaitingIdle = false;
+            },
+            () => w.codexAwaitingIdle,
+          );
+          w.codexScreen.write(w.ring.slice(-RING_MAX));
         } else {
           w.codexScreen.resize(dimensions.cols, dimensions.rows);
-          w.codexScreen.write(chunk);
+          w.codexScreen.write(rawChunk);
         }
       }
-      if (text.includes("\x1b]")) scanCodexTitle(w, text, carryLen, now);
+      if (hasOsc && (text.includes("\x1b]0;") || text.includes("\x1b]2;"))) scanCodexTitle(w, text, carryLen, now);
     }
     let chunkAssertedWorking = false;
     // Offset into the STRIPPED text where the fresh bytes begin.
-    const fresh = carryLen === 0 ? 0 : stripAnsi(w.carry).length;
-    const plain = stripAnsi(text);
+    let carryPlain = w.carryPlain;
+    if (carryPlain === null) {
+      carryPlain = carryLen === 0 ? "" : fastStripAnsi(w.carry);
+      w.carryPlain = carryPlain;
+    }
+    const fresh = carryPlain.length;
+    let decodedPlain: string;
+    if (!decoded.includes("\x1b") && !decoded.includes("\x9b")) {
+      decodedPlain = decoded;
+    } else if (canStripRawBuffer) {
+      const accel = getNativeAccel();
+      decodedPlain = accel ? accel.stripAnsiFast(slice) : stripAnsi(decoded);
+    } else {
+      decodedPlain = fastStripAnsi(decoded);
+    }
+    const plain =
+      carryLen === 0
+        ? decodedPlain
+        : w.carryHasIncompleteEsc
+          ? fastStripAnsi(text)
+          : carryPlain + decodedPlain;
+    nextPlain = plain;
     const programOwned = w.signals.programStatus;
     const hookOwned = !programOwned && w.signals.hooks && w.runtime === "claude";
 
@@ -2401,7 +2796,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // composer also emits bytes).
     if (
       w.state === "working" &&
-      (w.runtime !== "codex" || /^(?:\s*[•●]?\s*Working\s*)+$/i.test(stripAnsi(decoded)))
+      (w.runtime !== "codex" || /^(?:\s*[•●]?\s*Working\s*)+$/i.test(decodedPlain))
     ) {
       w.lastWorkingAt = now;
     }
@@ -2411,7 +2806,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // main turn's progress-clear can land in the same chunk. The 16-char
     // slack biases boundary errors toward double counting (a delayed alert)
     // instead of a lost "started" (a false finish).
-    if (w.runtime === "claude" && !programOwned && !hookOwned) {
+    if (w.runtime === "claude" && !programOwned && !hookOwned && /teammate/i.test(plain)) {
       const tm = countTeammateEvents(plain, Math.max(0, fresh - 16), { preStripped: true });
       if (tm.started || tm.finished) {
         w.teammatesActive = Math.max(0, w.teammatesActive + tm.started - tm.finished);
@@ -2419,28 +2814,43 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
       }
     }
 
-    if (!programOwned) {
+    if (!programOwned && hasOsc) {
       // Structured busy/idle signals (opt-in Claude Code settings).
-      for (const m of newMatches(OSC9_PROGRESS_G, text, carryLen)) {
-        const state = m[1] ?? "";
-        if (state === "" || state === "0") {
-          heuristicIdle(w, now, "progress cleared", 0, STRUCTURED_IDLE_SETTLE_MS);
-        } else {
-          w.codexAwaitingIdle = false;
-          enterWorking(w, now);
-          chunkAssertedWorking = true;
+      if (text.includes("\x1b]9;4")) {
+        OSC9_PROGRESS_G.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = OSC9_PROGRESS_G.exec(text))) {
+          if (m.index + m[0].length <= carryLen) continue;
+          const state = m[1] ?? "";
+          if (state === "" || state === "0") {
+            heuristicIdle(w, now, "progress cleared", 0, STRUCTURED_IDLE_SETTLE_MS);
+          } else if (
+            w.state === "working" &&
+            w.pendingDone === null &&
+            !w.codexAwaitingIdle &&
+            w.lastEmittedState === "working"
+          ) {
+            w.lastWorkingAt = now;
+            chunkAssertedWorking = true;
+          } else {
+            w.codexAwaitingIdle = false;
+            enterWorking(w, now);
+            chunkAssertedWorking = true;
+          }
         }
       }
-      for (const m of newMatches(OSC21337_G, text, carryLen)) {
-        const status = /(?:^|;)status=([^;]*)/.exec(m[1] ?? "")?.[1] ?? "";
-        if (/working/i.test(status)) {
-          w.codexAwaitingIdle = false;
-          enterWorking(w, now);
-          chunkAssertedWorking = true;
-        } else if (/waiting/i.test(status) && w.runtime === "claude") {
-          if (!hookOwned || w.pendingToolCalls > 0) needsYou(w, now, w.lastToolDetail ? `Permission for ${w.lastToolDetail}` : null, "tab status waiting");
-        } else if (/idle/i.test(status)) {
-          heuristicIdle(w, now, "tab status idle", 0, STRUCTURED_IDLE_SETTLE_MS);
+      if (text.includes("\x1b]21337;")) {
+        for (const m of newMatches(OSC21337_G, text, carryLen)) {
+          const status = /(?:^|;)status=([^;]*)/.exec(m[1] ?? "")?.[1] ?? "";
+          if (/working/i.test(status)) {
+            w.codexAwaitingIdle = false;
+            enterWorking(w, now);
+            chunkAssertedWorking = true;
+          } else if (/waiting/i.test(status) && w.runtime === "claude") {
+            if (!hookOwned || w.pendingToolCalls > 0) needsYou(w, now, w.lastToolDetail ? `Permission for ${w.lastToolDetail}` : null, "tab status waiting");
+          } else if (/idle/i.test(status)) {
+            heuristicIdle(w, now, "tab status idle", 0, STRUCTURED_IDLE_SETTLE_MS);
+          }
         }
       }
     }
@@ -2521,6 +2931,8 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // Agent exit: the shell prompt is back, the TUI left the alt screen, or
     // Pi printed the resume line it writes on an interactive quit.
     const promptReturned =
+      hasOsc &&
+      (text.includes("\x1b]633;") || text.includes("\x1b]133;")) &&
       newMatches(w.runtime === "pi" ? PI_PROMPT_MARKER_G : PROMPT_MARKER_G, text, carryLen).length > 0;
     const leftAltScreen = text.indexOf(ALT_SCREEN_LEAVE, Math.max(0, carryLen - ALT_SCREEN_LEAVE.length + 1)) !== -1;
     const piQuit = w.runtime === "pi" && newMatches(PI_EXIT_LINE_G, plain, fresh).length > 0;
@@ -2535,7 +2947,14 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // its process exit or a shell prompt marker confirms when the agent left.
   }
 
-  w.carry = text.slice(-CARRY_MAX);
+  if (text.length > CARRY_MAX * 2) {
+    w.carry = text.slice(-CARRY_MAX);
+    w.carryPlain = null;
+  } else {
+    w.carry = text;
+    w.carryPlain = nextPlain;
+  }
+  w.carryHasIncompleteEsc = hasTrailingIncompleteEscape(w.carry);
 }
 
 function scanCodexTitle(w: PaneWatcher, text: string, carryLen: number, now: number): void {
@@ -2701,9 +3120,14 @@ function seedCodexScreenFromTail(w: PaneWatcher): boolean {
   const recent = pty.readTailChunks(w.paneId, BOOTSTRAP_TAIL_BYTES) ?? [];
   if (!dimensions || recent.length === 0) return false;
   w.codexScreen?.dispose();
-  w.codexScreen = new CodexTerminalScreen(dimensions.cols, dimensions.rows, () => {
-    w.codexAwaitingIdle = false;
-  });
+  w.codexScreen = new CodexTerminalScreen(
+    dimensions.cols,
+    dimensions.rows,
+    () => {
+      w.codexAwaitingIdle = false;
+    },
+    () => w.codexAwaitingIdle,
+  );
   for (const chunk of recent) w.codexScreen.write(chunk);
   return true;
 }
@@ -2903,6 +3327,7 @@ export function manualTerminalPaneIds(): Set<string> {
 }
 
 export function terminalAgentStateSnapshot(workspaceId?: string): TerminalAgentStatePayload[] {
+  flushAllPendingScans(workspaceId);
   const out: TerminalAgentStatePayload[] = [];
   for (const w of watchers.values()) {
     if (w.excluded || w.lastEmittedState === null) continue;
@@ -3114,6 +3539,7 @@ function noteQuestion(w: PaneWatcher, body: string | null): void {
 // panes are left out: their runs stand for them. Accounts are filled in by
 // agent-board.ts, which owns the pty lookups.
 export function terminalAgentActivitySnapshot(): TerminalAgentActivity[] {
+  flushAllPendingScans();
   const out: TerminalAgentActivity[] = [];
   for (const w of watchers.values()) {
     if (w.excluded || w.disposing || !w.runtime) continue;
@@ -3185,18 +3611,77 @@ function workCwds(w: PaneWatcher): string[] {
   return [...resolved];
 }
 
-// The folder of the terminal's foreground process (Linux), else null.
+const FOREGROUND_CWD_TTL_MS = 5_000;
+const REALPATH_CACHE_TTL_MS = 30_000;
+const REALPATH_CACHE_MAX = 256;
+
+interface ForegroundCwdCacheEntry {
+  pid: number;
+  cwd: string | null;
+  at: number;
+  inflight: boolean;
+}
+const foregroundCwdCache = new Map<string, ForegroundCwdCacheEntry>();
+const realpathCache = new Map<string, { resolved: string | null; at: number }>();
+
+function refreshForegroundCwdAsync(paneId: string, pid: number, entry: ForegroundCwdCacheEntry): void {
+  if (entry.inflight) return;
+  entry.inflight = true;
+  void fs.promises
+    .readFile(`/proc/${pid}/stat`, "utf8")
+    .then((stat) => {
+      const foreground = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
+      const targetPid = Number.isSafeInteger(foreground) && foreground > 0 ? foreground : pid;
+      return fs.promises.readlink(`/proc/${targetPid}/cwd`);
+    })
+    .then(
+      (cwd) => {
+        if (foregroundCwdCache.get(paneId) === entry && entry.pid === pid) {
+          entry.cwd = cwd;
+          entry.at = Date.now();
+        }
+      },
+      () => {
+        if (foregroundCwdCache.get(paneId) === entry && entry.pid === pid) {
+          entry.cwd = null;
+          entry.at = Date.now();
+        }
+      },
+    )
+    .finally(() => {
+      entry.inflight = false;
+    });
+}
+
+// The folder of the terminal's foreground process (Linux), else null. Cached
+// per pane for 5 s and refreshed asynchronously once warm so the 1 s sweep
+// timer does not block the main thread on /proc reads.
 function foregroundCwd(paneId: string): string | null {
-  try {
-    const pid = process.platform === "linux" ? pty.sessionPid(paneId) : null;
-    if (!pid) return null;
-    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-    const foreground = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
-    return fs.readlinkSync(`/proc/${Number.isSafeInteger(foreground) && foreground > 0 ? foreground : pid}/cwd`);
-  } catch {
-    // A process that exited.
+  if (process.platform !== "linux") return null;
+  const pid = pty.sessionPid(paneId);
+  if (!pid) {
+    foregroundCwdCache.delete(paneId);
     return null;
   }
+  const now = Date.now();
+  const cached = foregroundCwdCache.get(paneId);
+  if (cached && cached.pid === pid) {
+    if (now - cached.at >= FOREGROUND_CWD_TTL_MS) {
+      refreshForegroundCwdAsync(paneId, pid, cached);
+    }
+    return cached.cwd;
+  }
+  let cwd: string | null = null;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const foreground = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
+    cwd = fs.readlinkSync(`/proc/${Number.isSafeInteger(foreground) && foreground > 0 ? foreground : pid}/cwd`);
+  } catch {
+    // A process that exited.
+    cwd = null;
+  }
+  foregroundCwdCache.set(paneId, { pid, cwd, at: now, inflight: false });
+  return cwd;
 }
 
 /**
@@ -3214,11 +3699,21 @@ export function paneWorkCwd(paneId: string): string | null {
 // against resolved paths, the pane may know only a symlinked spelling.
 function addClockCwd(cwds: Set<string>, cwd: string): void {
   cwds.add(cwd);
+  const now = Date.now();
+  const cached = realpathCache.get(cwd);
+  if (cached && now - cached.at < REALPATH_CACHE_TTL_MS) {
+    if (cached.resolved) cwds.add(cached.resolved);
+    return;
+  }
+  let resolved: string | null = null;
   try {
-    cwds.add(fs.realpathSync(cwd));
+    resolved = fs.realpathSync(cwd);
+    cwds.add(resolved);
   } catch {
     // Gone or unreadable: the spelling alone.
   }
+  if (realpathCache.size >= REALPATH_CACHE_MAX) realpathCache.clear();
+  realpathCache.set(cwd, { resolved, at: now });
 }
 
 const CLOCK_STAMP_EVERY_MS = 10_000;
@@ -3241,6 +3736,7 @@ function stampWork(w: PaneWatcher, at: number, edge: boolean): void {
  * a turn before a restart; null when none did.
  */
 export function terminalAgentLastTurnAt(include: (workspaceId: string, cwd: string | null) => boolean, now = Date.now()): number | null {
+  flushAllPendingScans();
   for (const w of watchers.values()) {
     if (w.excluded || w.disposing || !w.runtime || !w.clockBusy) continue;
     const cwds = new Set([...w.clockCwds, ...workCwds(w)]);
@@ -3253,6 +3749,7 @@ export function terminalAgentLastTurnAt(include: (workspaceId: string, cwd: stri
 export function terminalAgentSessionLive(paneId: string): AgentSessionLive | null {
   const w = watchers.get(paneId);
   if (!w || w.excluded || w.disposing) return null;
+  if (w.pendingScanBytes > 0) flushPendingScan(w);
   const state = w.lastEmittedState ?? "launching";
   return {
     runtime: w.runtime,
@@ -3270,6 +3767,7 @@ export function terminalAgentSessionLive(paneId: string): AgentSessionLive | nul
 export function terminalAgentAnswerEvidence(paneId: string): RelayAnswerEvidence | null {
   const w = watchers.get(paneId);
   if (!w || w.excluded || w.disposing) return null;
+  if (w.pendingScanBytes > 0) flushPendingScan(w);
   return {
     runtime: w.runtime,
     running: w.attached && !w.agentProcGone && pty.hasSession(paneId),

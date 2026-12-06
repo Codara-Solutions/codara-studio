@@ -7,6 +7,7 @@ import { join } from "node:path";
 // of the read itself when scanning ~900 processes (5 ms sync, 50 ms async).
 
 const READ_CHUNK_BYTES = 64 * 1024;
+const SHRINK_THRESHOLD_BYTES = 256 * 1024;
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 let readBuffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
 
@@ -32,6 +33,9 @@ export function readProcLine(path: string): string | null {
       closeSync(fd);
     } catch {
       /* already closed */
+    }
+    if (readBuffer.length > SHRINK_THRESHOLD_BYTES) {
+      readBuffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
     }
   }
 }
@@ -65,6 +69,9 @@ export function readSmallFile(path: string): string | null {
       closeSync(fd);
     } catch {
       /* already closed */
+    }
+    if (readBuffer.length > SHRINK_THRESHOLD_BYTES) {
+      readBuffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
     }
   }
 }

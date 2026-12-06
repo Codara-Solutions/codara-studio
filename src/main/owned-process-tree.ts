@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, promises as fsp } from "node:fs";
+import { closeSync, existsSync, openSync, promises as fsp, readdirSync, readSync } from "node:fs";
+import { getNativeAccel } from "./native-accel";
 
 export interface OwnedProcessIdentity {
   pid: number;
@@ -98,14 +99,173 @@ function parsePsOutput(stdout: string, lineRe: RegExp): ListedProcess[] {
   return processes;
 }
 
+const SYNC_PROC_BUF_BYTES = 4096;
+const syncProcBuf = Buffer.allocUnsafe(SYNC_PROC_BUF_BYTES);
+const SUBTREE_CACHE_MAX = 32;
+
+interface SubtreeCacheEntry {
+  roots: ReadonlySet<number>;
+  at: number;
+  list: readonly ListedProcess[];
+}
+const subtreeCache = new Map<string, SubtreeCacheEntry>();
+const inflightSubtrees = new Map<string, Promise<readonly ListedProcess[] | null>>();
+
+function readProcLineSync(filePath: string): string | null {
+  let fd: number;
+  try {
+    fd = openSync(filePath, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const read = readSync(fd, syncProcBuf, 0, syncProcBuf.length, null);
+    return read > 0 ? syncProcBuf.toString("latin1", 0, read) : null;
+  } catch {
+    return null;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+function linuxBootSecondsSync(): number | null {
+  if (bootSeconds && Date.now() - bootSeconds.at < BOOT_TIME_MAX_AGE_MS) return bootSeconds.value;
+  let value: number | null = null;
+  try {
+    const fd = openSync("/proc/stat", "r");
+    try {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for (;;) {
+        const read = readSync(fd, syncProcBuf, 0, syncProcBuf.length, null);
+        if (read <= 0) break;
+        chunks.push(Buffer.from(syncProcBuf.subarray(0, read)));
+        total += read;
+        if (total >= 256 * 1024) break;
+      }
+      const match = /^btime\s+(\d+)$/m.exec(Buffer.concat(chunks, total).toString("latin1"));
+      value = match ? Number(match[1]) : null;
+    } finally {
+      try {
+        closeSync(fd);
+      } catch {
+        /* already closed */
+      }
+    }
+  } catch {
+    value = null;
+  }
+  bootSeconds = { value, at: Date.now() };
+  return value;
+}
+
+function linuxProcessTableSync(boot: number | null): readonly ListedProcess[] | null {
+  let names: string[];
+  try {
+    names = readdirSync("/proc");
+  } catch {
+    return null;
+  }
+  const listed: ListedProcess[] = [];
+  for (const name of names) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (!safePid(pid)) continue;
+    const stat = readProcLineSync(`/proc/${pid}/stat`);
+    if (!stat) continue;
+    const parsed = parseProcStat(stat);
+    if (!parsed) continue;
+    const startedAt =
+      boot === null ? "" : lstartStamp(boot + Math.floor(parsed.startTicks / CLOCK_TICKS_PER_SECOND));
+    listed.push({
+      pid,
+      parentPid: parsed.parentPid,
+      startedAt,
+      command: "",
+      ...(parsed.sessionId !== undefined ? { sessionId: parsed.sessionId } : {}),
+      ...(parsed.processGroupId !== undefined ? { processGroupId: parsed.processGroupId } : {}),
+      ...(parsed.zombie ? { zombie: true as const } : {}),
+    });
+  }
+  return listed.length === 0 ? null : listed;
+}
+
+function listProcessesNative(includeCmdline: boolean): readonly ListedProcess[] | null {
+  const accel = getNativeAccel();
+  if (!accel) return null;
+  const rows = accel.listProcessesFast(includeCmdline);
+  if (!rows || rows.length === 0) return null;
+  if (process.platform === "linux") {
+    const first = rows[0];
+    if (
+      typeof first.sessionId !== "number" ||
+      typeof first.processGroupId !== "number" ||
+      typeof first.zombie !== "boolean"
+    ) {
+      return null;
+    }
+    const boot = linuxBootSecondsSync();
+    if (boot === null) return null;
+    const stampCache = new Map<number, string>();
+    const out: ListedProcess[] = [];
+    for (const row of rows) {
+      if (!safePid(row.pid) || !Number.isSafeInteger(row.ppid) || row.ppid < 0) continue;
+      const epochSec = boot + Math.floor(row.startTicks / CLOCK_TICKS_PER_SECOND);
+      let startedAt = stampCache.get(epochSec);
+      if (startedAt === undefined) {
+        startedAt = lstartStamp(epochSec);
+        stampCache.set(epochSec, startedAt);
+      }
+      out.push({
+        pid: row.pid,
+        parentPid: row.ppid,
+        startedAt,
+        command: includeCmdline ? (row.args || `[${row.command}]`) : "",
+        ...(row.sessionId > 0 ? { sessionId: row.sessionId } : {}),
+        ...(row.processGroupId > 0 ? { processGroupId: row.processGroupId } : {}),
+        ...(row.zombie ? { zombie: true as const } : {}),
+      });
+    }
+    return out.length === 0 ? null : out;
+  }
+  // Non-Linux platforms must supply Unix epoch seconds in startTicks so
+  // startedAt matches `ps -o lstart`. Fall back to `ps` otherwise.
+  const out: ListedProcess[] = [];
+  for (const row of rows) {
+    if (!safePid(row.pid) || !Number.isSafeInteger(row.ppid) || row.ppid < 0) continue;
+    if (!Number.isFinite(row.startTicks) || row.startTicks < 1_000_000_000) return null;
+    out.push({
+      pid: row.pid,
+      parentPid: row.ppid,
+      startedAt: lstartStamp(Math.floor(row.startTicks)),
+      command: includeCmdline ? (row.args || row.command) : "",
+    });
+  }
+  return out.length === 0 ? null : out;
+}
+
 /** The fast narrow listing: pid, parent and start time. Synchronous. */
 function listProcesses(): readonly ListedProcess[] | null {
   if (process.platform === "win32") return null;
+  const native = listProcessesNative(false);
+  if (native) return native;
+  if (process.platform === "linux") {
+    const boot = linuxBootSecondsSync();
+    if (boot !== null) {
+      const fromProc = linuxProcessTableSync(boot);
+      if (fromProc) return fromProc;
+    }
+  }
   const result = spawnSync("ps", ["-axo", "pid=,ppid=,lstart="], {
     encoding: "utf8",
     timeout: PS_TIMEOUT_MS,
     maxBuffer: MAX_PS_OUTPUT_BYTES,
     windowsHide: true,
+    env: psTimeEnvironment(),
   });
   if (result.error || result.status !== 0 || typeof result.stdout !== "string")
     return null;
@@ -190,6 +350,8 @@ let procReader: ProcReader = systemProcReader;
 export function setProcReaderForTests(reader: Partial<ProcReader> | null): void {
   procReader = reader ? { ...systemProcReader, ...reader } : systemProcReader;
   bootSeconds = null;
+  cachedWithCommands = null;
+  subtreeCache.clear();
 }
 
 // A read that failed because the process (or one of its threads) exited
@@ -373,10 +535,55 @@ export function processesUnder(
   rootPids: readonly number[],
   maxAgeMs = 0,
 ): Promise<readonly ListedProcess[] | null> {
+  if (rootPids.length === 0) return Promise.resolve([]);
   if (!linuxChildrenFiles()) return listProcessesWithCommands(maxAgeMs);
+  const uniqueSorted = [...new Set(rootPids.filter(safePid))].sort((a, b) => a - b);
+  if (uniqueSorted.length === 0) return Promise.resolve([]);
+  const useCache = procReader === systemProcReader;
+  const now = Date.now();
+  if (useCache && maxAgeMs > 0) {
+    if (cachedWithCommands && now - cachedWithCommands.at <= maxAgeMs) {
+      return Promise.resolve(cachedWithCommands.list);
+    }
+    const key = uniqueSorted.join(",");
+    const exact = subtreeCache.get(key);
+    if (exact && now - exact.at <= maxAgeMs) return Promise.resolve(exact.list);
+    // Any fresh cached scan covering a superset of rootPids already holds
+    // every descendant of these roots (shared across trackers and notifier).
+    for (const entry of subtreeCache.values()) {
+      if (now - entry.at > maxAgeMs) continue;
+      if (entry.roots.size >= uniqueSorted.length && uniqueSorted.every((pid) => entry.roots.has(pid))) {
+        return Promise.resolve(entry.list);
+      }
+    }
+  }
+  const key = uniqueSorted.join(",");
+  if (useCache) {
+    const inflight = inflightSubtrees.get(key);
+    if (inflight) return inflight;
+  }
   // An incomplete subtree is never an answer: the whole listing instead
   // (from /proc when that reads in full, else `ps`).
-  return linuxSubtrees(rootPids).then((subtree) => subtree ?? listProcessesWithCommands(maxAgeMs));
+  const promise = linuxSubtrees(uniqueSorted)
+    .then((subtree) => subtree ?? listProcessesWithCommands(maxAgeMs))
+    .then((list) => {
+      if (useCache && list) {
+        if (subtreeCache.size >= SUBTREE_CACHE_MAX) {
+          const cutoff = Date.now() - 5_000;
+          for (const [k, entry] of subtreeCache) {
+            if (entry.at < cutoff) subtreeCache.delete(k);
+          }
+          if (subtreeCache.size >= SUBTREE_CACHE_MAX) subtreeCache.clear();
+        }
+        subtreeCache.set(key, { roots: new Set(uniqueSorted), at: Date.now(), list });
+      }
+      return list;
+    })
+    .finally(() => {
+      if (useCache && inflightSubtrees.get(key) === promise) inflightSubtrees.delete(key);
+    });
+  if (useCache) inflightSubtrees.set(key, promise);
+  return promise;
 }
 
 /**
@@ -397,10 +604,16 @@ export function listProcessesWithCommands(
     return Promise.resolve(cachedWithCommands.list);
   }
   if (inflightWithCommands) return inflightWithCommands;
+  // Prefer the native Rust OS scan (Linux /proc with sessionId/processGroupId/zombie,
+  // macOS sysctl) unless tests replaced procReader. Fall back to JS /proc and ps.
   const read =
     process.platform === "linux"
-      ? linuxProcessTable().then((list) => list ?? psListingWithCommands())
-      : psListingWithCommands();
+      ? procReader === systemProcReader
+        ? Promise.resolve(listProcessesNative(true)).then(
+            (list) => list ?? linuxProcessTable().then((procList) => procList ?? psListingWithCommands()),
+          )
+        : linuxProcessTable().then((list) => list ?? psListingWithCommands())
+      : Promise.resolve(listProcessesNative(true)).then((list) => list ?? psListingWithCommands());
   inflightWithCommands = read
     .then((list) => {
       if (list) cachedWithCommands = { at: Date.now(), list };
@@ -475,26 +688,49 @@ function buildTree(
   listed: readonly ListedProcess[],
   rootPid: number,
 ): OwnedProcessTree | null {
-  const byPid = new Map(listed.map((entry) => [entry.pid, entry]));
-  if (!byPid.has(rootPid)) return null;
+  let root: ListedProcess | undefined;
+  const childrenOf = new Map<number, ListedProcess[]>();
+  for (const entry of listed) {
+    if (entry.pid === rootPid) root = entry;
+    let siblings = childrenOf.get(entry.parentPid);
+    if (!siblings) {
+      siblings = [];
+      childrenOf.set(entry.parentPid, siblings);
+    }
+    siblings.push(entry);
+  }
+  if (!root) return null;
 
-  const depths = new Map<number, number>([[rootPid, 0]]);
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const entry of listed) {
-      if (depths.has(entry.pid)) continue;
-      const parentDepth = depths.get(entry.parentPid);
-      if (parentDepth === undefined) continue;
-      depths.set(entry.pid, parentDepth + 1);
-      changed = true;
+  const seen = new Set<number>([rootPid]);
+  const members: OwnedProcessIdentity[] = [
+    {
+      pid: root.pid,
+      parentPid: root.parentPid,
+      startedAt: root.startedAt,
+      command: root.command,
+      depth: 0,
+    },
+  ];
+  let head = 0;
+  while (head < members.length) {
+    const current = members[head];
+    head += 1;
+    const children = childrenOf.get(current.pid);
+    if (!children) continue;
+    const nextDepth = current.depth + 1;
+    for (const child of children) {
+      if (seen.has(child.pid)) continue;
+      seen.add(child.pid);
+      members.push({
+        pid: child.pid,
+        parentPid: child.parentPid,
+        startedAt: child.startedAt,
+        command: child.command,
+        depth: nextDepth,
+      });
     }
   }
-
-  const members = listed
-    .filter((entry) => depths.has(entry.pid))
-    .map(({ pid, parentPid, startedAt, command }) => ({ pid, parentPid, startedAt, command, depth: depths.get(pid)! }))
-    .sort((left, right) => right.depth - left.depth || right.pid - left.pid);
+  members.sort((left, right) => right.depth - left.depth || right.pid - left.pid);
   return { rootPid, members };
 }
 

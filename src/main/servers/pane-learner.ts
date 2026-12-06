@@ -137,36 +137,52 @@ export function createPaneLearner(deps: PaneLearnerDeps) {
   }
 
   function onChunk(paneId: string, pane: Watched, chunk: string): void {
-    let text = pane.carry + chunk;
-    // An OSC report split across chunks waits for its terminator.
-    const open = text.lastIndexOf("\x1b]");
-    if (open >= 0 && !/[\x07]|\x1b\\/.test(text.slice(open + 2))) {
-      pane.carry = text.slice(open).slice(-SCAN_KEEP);
-      text = text.slice(0, open);
+    const hasCarry = pane.carry.length > 0;
+    let text: string;
+    let hasOsc: boolean;
+    if (!hasCarry && !chunk.includes("\x1b]")) {
+      text = chunk;
+      hasOsc = false;
     } else {
-      pane.carry = "";
+      text = hasCarry ? pane.carry + chunk : chunk;
+      // An OSC report split across chunks waits for its terminator.
+      const open = text.lastIndexOf("\x1b]");
+      if (open >= 0 && !/[\x07]|\x1b\\/.test(text.slice(open + 2))) {
+        pane.carry = text.slice(open).slice(-SCAN_KEEP);
+        text = text.slice(0, open);
+      } else {
+        pane.carry = "";
+      }
+      hasOsc = text.includes("\x1b]");
     }
     if ((pane.scan.slice(-2) + text).includes("://")) pane.urlPending = true;
-    const reports = shellReports(text);
-    if (reports.cwds.length) pane.cwd = reports.cwds[reports.cwds.length - 1];
-    const started = text.lastIndexOf("\x1b]633;E;");
-    const done = lastMatchIndex(text, COMMAND_DONE_G);
-    if (done > started) {
-      pane.command = null;
-      pane.agentCommand = false;
-      pane.seen.clear();
-      pane.scan = text.slice(done).slice(-SCAN_KEEP);
-    } else if (reports.commands.length) {
-      const command = reports.commands[reports.commands.length - 1];
-      // An agent CLI typed in a shell prints URLs of servers it did not start.
-      pane.agentCommand = runtimeFromCommandLine(command) !== null;
-      pane.command = pane.agentCommand ? null : command;
-      pane.seen.clear();
-      pane.scan = text.slice(Math.max(started, 0)).slice(-SCAN_KEEP);
+    if (hasOsc) {
+      const reports = shellReports(text);
+      if (reports.cwds.length) pane.cwd = reports.cwds[reports.cwds.length - 1];
+      const started = text.lastIndexOf("\x1b]633;E;");
+      const done = lastMatchIndex(text, COMMAND_DONE_G);
+      if (done > started) {
+        pane.command = null;
+        pane.agentCommand = false;
+        pane.seen.clear();
+        pane.scan = text.slice(done).slice(-SCAN_KEEP);
+      } else if (reports.commands.length) {
+        const command = reports.commands[reports.commands.length - 1];
+        // An agent CLI typed in a shell prints URLs of servers it did not start.
+        pane.agentCommand = runtimeFromCommandLine(command) !== null;
+        pane.command = pane.agentCommand ? null : command;
+        pane.seen.clear();
+        pane.scan = text.slice(Math.max(started, 0)).slice(-SCAN_KEEP);
+      } else {
+        pane.scan += text;
+        if (pane.scan.length > SCAN_KEEP * 2) pane.scan = pane.scan.slice(-SCAN_KEEP);
+      }
     } else {
-      pane.scan = (pane.scan + text).slice(-SCAN_KEEP);
+      pane.scan += text;
+      if (pane.scan.length > SCAN_KEEP * 2) pane.scan = pane.scan.slice(-SCAN_KEEP);
     }
     if (pane.pending || !pane.urlPending) return;
+    if (pane.scan.length > SCAN_KEEP) pane.scan = pane.scan.slice(-SCAN_KEEP);
     const complete = completeLines(pane.scan);
     const unseen = findLocalUrls(complete).filter((found) => !pane.seen.has(found.port));
     // Scanned again with the next output while a URL waits behind the one

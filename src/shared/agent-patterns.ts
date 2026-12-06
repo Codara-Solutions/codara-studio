@@ -159,6 +159,7 @@ export const CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 export const OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 export function stripAnsi(text: string): string {
+  if (!text.includes("\x1b") && !text.includes("\x9b")) return text;
   return text.replace(CSI_RE, "").replace(OSC_RE, "");
 }
 
@@ -179,10 +180,10 @@ const DIRECT_CSI_RE = /\x1b\[[0-9;?]*[a-zA-Z]/g;
 const DIRECT_OSC_RE = /\x1b\][^\x07]*(\x07|\x1b\\)/g;
 const C0_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f]/g;
 export function stripAnsiAndControls(text: string): string {
-  return text
-    .replace(DIRECT_CSI_RE, "")
-    .replace(DIRECT_OSC_RE, "")
-    .replace(C0_CONTROL_RE, "");
+  const withoutEscapes = text.includes("\x1b")
+    ? text.replace(DIRECT_CSI_RE, "").replace(DIRECT_OSC_RE, "")
+    : text;
+  return withoutEscapes.replace(C0_CONTROL_RE, "");
 }
 
 // Worker pty-tap stripper (was run-store's local stripAnsi at the worker
@@ -193,6 +194,7 @@ export function stripAnsiAndControls(text: string): string {
 const WORKER_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const WORKER_OSC_RE = /\x1b\][^\x07]*\x07/g;
 export function stripAnsiWorkerTap(text: string): string {
+  if (!text.includes("\x1b")) return text;
   return text.replace(WORKER_CSI_RE, "").replace(WORKER_OSC_RE, "");
 }
 
@@ -267,11 +269,14 @@ export function sniffLiveRuntime(text: string): PublicAgentRuntime | null {
   return null;
 }
 
+const OSC633E_RUNTIME_RE = /\x1b\]633;E;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+
 export function sniffOsc633CommandRuntime(text: string): AgentRuntime | null {
-  const re = /\x1b\]633;E;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+  if (!text.includes("\x1b]633;E;")) return null;
+  OSC633E_RUNTIME_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   let runtime: AgentRuntime | null = null;
-  while ((match = re.exec(text))) {
+  while ((match = OSC633E_RUNTIME_RE.exec(text))) {
     runtime = runtimeFromCommandLine(unescapeOsc633(match[1]));
   }
   return runtime;
@@ -736,6 +741,9 @@ function matchEndsPast(re: RegExp, text: string, freshFrom: number): boolean {
 // skipping the internal strip. Per-chunk stream callers that fan the same
 // text out to several detectors (the main-process notifier) strip once and
 // pass this; everyone else omits it and behavior is unchanged.
+const CLAUDE_COMPLETION_RE =
+  /(?:^|[\r\n])[ \t]*[✻✽✶✢✳∗✺❋*][ \t]*[A-Z][a-z]+[ \t]+for[ \t]+(?:\d+[ \t]*h[ \t]*)?(?:\d+[ \t]*m[ \t]*)?\d+(?:\.\d+)?[ \t]*s[ \t]*[·•][ \t]*done[ \t]+\d{1,2}:\d{2}(?:[ \t]*[AP]M)?/gi;
+
 export function classifyTail(
   runtime: PublicAgentRuntime,
   tail: string,
@@ -749,9 +757,12 @@ export function classifyTail(
   if (runtime === "claude") {
     // The completed-turn footer supersedes earlier spinner frames in the
     // transcript. A later busy or permission footer still wins.
-    const completion = /(?:^|[\r\n])[ \t]*[✻✽✶✢✳∗✺❋*][ \t]*[A-Z][a-z]+[ \t]+for[ \t]+(?:\d+[ \t]*h[ \t]*)?(?:\d+[ \t]*m[ \t]*)?\d+(?:\.\d+)?[ \t]*s[ \t]*[·•][ \t]*done[ \t]+\d{1,2}:\d{2}(?:[ \t]*[AP]M)?/gi;
+    CLAUDE_COMPLETION_RE.lastIndex = 0;
     let end = 0;
-    for (const match of stripped.matchAll(completion)) end = match.index! + match[0].length;
+    let match: RegExpExecArray | null;
+    while ((match = CLAUDE_COMPLETION_RE.exec(stripped))) {
+      end = match.index + match[0].length;
+    }
     if (end > freshFrom) {
       stripped = stripped.slice(end);
       freshFrom = 0;

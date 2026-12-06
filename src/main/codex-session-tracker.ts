@@ -19,6 +19,17 @@ export interface CodexTrackedPane {
 export function agentProcessForPane(rootPid: number, processes: readonly ProcessEntry[]): {
   pid: number; runtime: PublicAgentRuntime;
 } | null {
+  const byPid = new Map<number, ProcessEntry>();
+  const childrenOf = new Map<number, ProcessEntry[]>();
+  for (const entry of processes) {
+    byPid.set(entry.pid, entry);
+    let siblings = childrenOf.get(entry.parentPid);
+    if (!siblings) {
+      siblings = [];
+      childrenOf.set(entry.parentPid, siblings);
+    }
+    siblings.push(entry);
+  }
   let level = [rootPid];
   const seen = new Set<number>();
   while (level.length > 0) {
@@ -26,20 +37,30 @@ export function agentProcessForPane(rootPid: number, processes: readonly Process
     for (const pid of level) {
       if (seen.has(pid)) continue;
       seen.add(pid);
-      const process = processes.find((entry) => entry.pid === pid);
-      const runtime = process ? runtimeFromProcessCommand(process.command) : null;
+      const proc = byPid.get(pid);
+      const runtime = proc ? runtimeFromProcessCommand(proc.command) : null;
       if (runtime === "codex") {
         // npm's launcher stays alive while the native child owns the rollout.
         // Only unwrap the official launcher, not an agent's arbitrary workers.
-        const executable = process?.command.trim().split(/\s+/)[0].split(/[\\/]/).pop();
-        const wrapped = process && /^(?:node|nodejs)(?:\.exe)?$/.test(executable ?? "") && /[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js(?:["']|\s|$)/.test(process.command)
-          ? processes.find((entry) => entry.parentPid === pid && runtimeFromProcessCommand(entry.command) === "codex")
-          : undefined;
-        if (wrapped) { next.push(wrapped.pid); continue; }
+        const executable = proc?.command.trim().split(/\s+/)[0].split(/[\\/]/).pop();
+        const children = childrenOf.get(pid);
+        const wrapped =
+          proc &&
+          /^(?:node|nodejs)(?:\.exe)?$/.test(executable ?? "") &&
+          /[\\/]@openai[\\/]codex[\\/]bin[\\/]codex\.js(?:["']|\s|$)/.test(proc.command)
+            ? children?.find((entry) => runtimeFromProcessCommand(entry.command) === "codex")
+            : undefined;
+        if (wrapped) {
+          next.push(wrapped.pid);
+          continue;
+        }
         return { pid, runtime };
       }
       if (runtime) return { pid, runtime };
-      next.push(...processes.filter((entry) => entry.parentPid === pid).map((entry) => entry.pid));
+      const children = childrenOf.get(pid);
+      if (children) {
+        for (const child of children) next.push(child.pid);
+      }
     }
     level = next;
   }
@@ -139,6 +160,8 @@ export async function sessionFromOpenRollouts(paths: readonly string[], explicit
 // another rollout: its open files are read again only this often, instead of
 // every refresh (an lsof each time on macOS).
 const FOUND_RECHECK_MS = 60_000;
+const ACTIVE_POLL_MS = 3_000;
+const IDLE_POLL_MS = 5_000;
 
 export function createCodexSessionTracker(deps: {
   panes: () => CodexTrackedPane[];
@@ -155,9 +178,21 @@ export function createCodexSessionTracker(deps: {
   const clock = deps.now ?? Date.now;
   let pending: Promise<void> | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let started = false;
+  let nextPollMs = IDLE_POLL_MS;
   let revision = 0;
   const latest = deps.latest ?? latestSessionStart;
   const record = deps.record ?? recordSessionStart;
+  const scheduleNext = (): void => {
+    if (!started || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void refresh().finally(() => {
+        if (started) scheduleNext();
+      });
+    }, nextPollMs);
+    timer.unref();
+  };
   // `force` reads every Codex's open files now, past the found back-off: the
   // shutdown snapshot must hold the session a /resume just switched to.
   const refresh = (force = false): Promise<void> => {
@@ -170,7 +205,10 @@ export function createCodexSessionTracker(deps: {
     const startedRevision = revision;
     pending = (async () => {
       const panes = deps.panes();
-      if (panes.length === 0 && observed.size === 0) return;
+      if (panes.length === 0 && observed.size === 0) {
+        nextPollMs = IDLE_POLL_MS;
+        return;
+      }
       const roots = panes.map((pane) => pane.pid);
       const processes = await (deps.processes ?? ((pids: number[]) => processesUnder(pids, 2000)))(roots);
       if (!processes) return;
@@ -179,6 +217,7 @@ export function createCodexSessionTracker(deps: {
       for (const pid of foundAt.keys()) if (!livePids.has(pid)) foundAt.delete(pid);
       const startedAt = clock();
       const probe = [...livePids].filter((pid) => force || startedAt - (foundAt.get(pid) ?? -Infinity) >= FOUND_RECHECK_MS);
+      nextPollMs = livePids.size > 0 && probe.length > 0 ? ACTIVE_POLL_MS : IDLE_POLL_MS;
       const files = await (deps.files ?? openRollouts)(probe);
       if (revision !== startedRevision) return;
       for (const { pane, pid } of live) {
@@ -209,10 +248,20 @@ export function createCodexSessionTracker(deps: {
   };
   return {
     refresh: () => refresh(),
-    start() { if (!timer) { timer = setInterval(() => { void refresh(); }, 3000); timer.unref(); } },
-    stop() { if (timer) clearInterval(timer); timer = null; revision += 1; },
+    start() {
+      if (started) return;
+      started = true;
+      scheduleNext();
+    },
+    stop() {
+      started = false;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      revision += 1;
+    },
     async flush() {
-      if (timer) clearInterval(timer);
+      started = false;
+      if (timer) clearTimeout(timer);
       timer = null;
       let deadline: NodeJS.Timeout | undefined;
       await Promise.race([refresh(true), new Promise<void>((resolve) => { deadline = setTimeout(resolve, 1000); })]);

@@ -44,6 +44,7 @@ export interface PiTrackedPane {
 }
 
 const REFRESH_MS = 3_000;
+const IDLE_REFRESH_MS = 5_000;
 // A process last seen at a refresh may have run until just before the next.
 const EXIT_SLACK_MS = REFRESH_MS + 1_000;
 const STARTUP_SESSION_WINDOW_MS = 10_000;
@@ -174,17 +175,32 @@ export function createPiSessionTracker(deps: {
   const known = new Map<string, KnownPi>();
   let pending: Promise<void> | null = null;
   let timer: NodeJS.Timeout | null = null;
+  let started = false;
+  let nextPollMs = IDLE_REFRESH_MS;
   let revision = 0;
   const latest = deps.latest ?? latestSessionStart;
   const record = deps.record ?? recordSessionStart;
   const appPid = deps.appPid ?? process.pid;
   const clock = deps.now ?? Date.now;
+  const scheduleNext = (): void => {
+    if (!started || timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      void refresh().finally(() => {
+        if (started) scheduleNext();
+      });
+    }, nextPollMs);
+    timer.unref();
+  };
   const refresh = (): Promise<void> => {
     if (pending) return pending;
     const startedRevision = revision;
     pending = (async () => {
       const panes = deps.panes();
-      if (panes.length === 0 && observed.size === 0 && known.size === 0) return;
+      if (panes.length === 0 && observed.size === 0 && known.size === 0) {
+        nextPollMs = IDLE_REFRESH_MS;
+        return;
+      }
       // The panes' own processes first; every Pi on the machine matters only
       // while a pane runs one.
       const under = await (deps.processes?.() ?? processesUnder(panes.map((pane) => pane.pid), 2000));
@@ -195,6 +211,7 @@ export function createPiSessionTracker(deps: {
         return { pane, pid: agent?.runtime === "pi" ? agent.pid : null };
       });
       const panePids = new Set(live.flatMap(({ pid }) => (pid ? [pid] : [])));
+      nextPollMs = panePids.size > 0 || observed.size > 0 ? REFRESH_MS : IDLE_REFRESH_MS;
       const processes = panePids.size === 0 || deps.processes ? under : await listProcessesWithCommands(2000);
       if (!processes) return;
       const identity = (proc: ProcessEntry): string => `${proc.pid}:${proc.startedAt}`;
@@ -299,10 +316,20 @@ export function createPiSessionTracker(deps: {
   };
   return {
     refresh,
-    start() { if (!timer) { timer = setInterval(() => { void refresh(); }, REFRESH_MS); timer.unref(); } },
-    stop() { if (timer) clearInterval(timer); timer = null; revision += 1; },
+    start() {
+      if (started) return;
+      started = true;
+      scheduleNext();
+    },
+    stop() {
+      started = false;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      revision += 1;
+    },
     async flush() {
-      if (timer) clearInterval(timer);
+      started = false;
+      if (timer) clearTimeout(timer);
       timer = null;
       let deadline: NodeJS.Timeout | undefined;
       await Promise.race([refresh(), new Promise<void>((done) => { deadline = setTimeout(done, 1000); })]);

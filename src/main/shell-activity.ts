@@ -29,6 +29,17 @@ export function chunkShellActivity(chunk: Buffer): ShellActivity {
 
 // Long enough for any A/B/C marker and a D with its exit code.
 const SHELL_CARRY_BYTES = 16;
+const OSC_PREFIX = Buffer.from([0x1b, 0x5d]);
+const NO_SHELL_EVENT: { activity: ShellActivity; carry: Buffer | null } = {
+  activity: null,
+  carry: null,
+};
+
+function tailMayHoldPartialMarker(buf: Buffer, start: number): boolean {
+  if (buf.length === 0) return false;
+  if (buf[buf.length - 1] === 0x1b) return true;
+  return buf.indexOf(OSC_PREFIX, start) !== -1;
+}
 
 /**
  * The activity a chunk reports, also catching a marker that started in the
@@ -36,11 +47,36 @@ const SHELL_CARRY_BYTES = 16;
  * A marker wholly inside the chunk is later than one across the join, so it
  * wins; the join is scanned only when the chunk itself holds none.
  */
-export function scanShellChunk(chunk: Buffer, carry: Buffer | null): { activity: ShellActivity; carry: Buffer } {
+export function scanShellChunk(
+  chunk: Buffer,
+  carry: Buffer | null,
+): { activity: ShellActivity; carry: Buffer | null } {
+  if (!carry || carry.length === 0) {
+    const len = chunk.length;
+    if (len === 0) return NO_SHELL_EVENT;
+    const osc = chunk.indexOf(OSC_PREFIX);
+    if (osc === -1) {
+      if (chunk[len - 1] !== 0x1b) return NO_SHELL_EVENT;
+      return { activity: null, carry: Buffer.from(chunk.subarray(len - 1)) };
+    }
+    const activity = chunkShellActivity(chunk);
+    const tailStart = Math.max(0, len - SHELL_CARRY_BYTES);
+    if (!tailMayHoldPartialMarker(chunk, tailStart)) {
+      return activity === null ? NO_SHELL_EVENT : { activity, carry: null };
+    }
+    return { activity, carry: Buffer.from(chunk.subarray(tailStart)) };
+  }
   let activity = chunkShellActivity(chunk);
-  if (activity === null && carry && carry.length > 0) {
+  if (activity === null) {
     activity = chunkShellActivity(Buffer.concat([carry, chunk.subarray(0, SHELL_CARRY_BYTES * 2)]));
   }
-  const tail = chunk.length >= SHELL_CARRY_BYTES ? chunk : Buffer.concat([carry ?? Buffer.alloc(0), chunk]);
-  return { activity, carry: Buffer.from(tail.subarray(Math.max(0, tail.length - SHELL_CARRY_BYTES))) };
+  const tail =
+    chunk.length >= SHELL_CARRY_BYTES
+      ? chunk.subarray(chunk.length - SHELL_CARRY_BYTES)
+      : Buffer.concat([carry, chunk]);
+  const tailStart = Math.max(0, tail.length - SHELL_CARRY_BYTES);
+  if (!tailMayHoldPartialMarker(tail, tailStart)) {
+    return activity === null ? NO_SHELL_EVENT : { activity, carry: null };
+  }
+  return { activity, carry: Buffer.from(tail.subarray(tailStart)) };
 }
