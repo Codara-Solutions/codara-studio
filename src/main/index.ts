@@ -18,7 +18,7 @@ import { flushMainLog, logMain, logMainSync, mainLogPath } from "./file-log";
 import { markFirstWindowCreated, markRendererNotReady, markRendererReady } from "./renderer-readiness";
 import { errorBoundaryLogEntry } from "@shared/error-boundary";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { broadcastGitRemoteUpdated, registerIpc, setTrayHook } from "./ipc";
@@ -75,7 +75,10 @@ import { startChromeLink } from "./browser/chrome";
 import { startKeepAwake } from "./keep-awake";
 import { startServers } from "./servers";
 import { startHookWatcher, stopHookWatcher } from "./hook-watcher";
-import { initAgentSessionRegistry, flushAgentSessionRegistry, snapshotAgentSessionsForQuit } from "./agent-session-registry";
+import { initAgentSessionRegistry, flushAgentSessionRegistry, flushAgentSessionRegistrySync, snapshotAgentSessionsForQuit } from "./agent-session-registry";
+import { flushBreadcrumbsSync } from "./diagnostics/breadcrumbs";
+import { DEV_RELAUNCH_REQUEST_ENV, MAX_RELAUNCHES_PER_HOUR, RELAUNCH_HISTORY_FILE, relaunchCommand, relaunchPlan } from "./session-loss-relaunch";
+import { SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDetached, unpackedPath, type RelauncherConfig } from "./session-loss-relaunch";
 import { sleepingAgentPanes } from "./agent-hibernation";
 import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-tracker";
 import { createPiSessionTracker } from "./pi-session-tracker";
@@ -98,9 +101,11 @@ import {
   acquireLockAfterHandoff,
   armQuitBackstop,
   armQuitStallReport,
+  busSocketPath,
   describeSessionSockets,
   describeSlowLock,
   describeUnrequestedQuit,
+  displaySocketPath,
   HANDOFF_HOLDER_EXIT_WAIT_MS,
   HANDOVER_QUIT_REASON,
   shouldArmQuitBackstop,
@@ -330,6 +335,10 @@ if (process.env.SPARK_ALLOW_MULTI !== "1") {
 if (ownsSingleInstanceLock) startCrashReporterEarly();
 // Recorded before anything can reparent this process.
 const bootParentPid = process.ppid;
+// Taken out of the environment, so a build started from one of Studio's
+// terminals never answers to the dev launcher of this one.
+const devRelaunchRequestFile = process.env[DEV_RELAUNCH_REQUEST_ENV]?.trim() || null;
+delete process.env[DEV_RELAUNCH_REQUEST_ENV];
 
 const isDev = !app.isPackaged;
 // On win32 use the .ico; on macOS/Linux use .png — icon.ico fails to load on
@@ -1966,7 +1975,48 @@ app.on("quit", (_event, exitCode) => {
   if (unrequested) logMainSync("lifecycle", `${unrequested} (pid ${process.pid})`);
   quitStep = "quit";
   logMainSync("lifecycle", `quit (pid ${process.pid}, exit code ${exitCode}): Chromium's shutdown follows`);
+  if (unrequested && process.platform === "linux") handOverAfterSessionLoss();
 });
+
+// Node stops at the next idle moment, so only synchronous writes land: the
+// agent sessions to resume and the breadcrumbs (the stores are written as they
+// change). An outside helper then ends a hung shutdown and relaunches Studio
+// (session-loss-relaunch.ts).
+function handOverAfterSessionLoss(): void {
+  const startedAt = Date.now();
+  snapshotAgentSessionsForQuit(null);
+  flushAgentSessionRegistrySync();
+  flushBreadcrumbsSync();
+  const plan = relaunchPlan({ env: process.env, isPackaged: app.isPackaged, devRequestFile: devRelaunchRequestFile });
+  const sockets = { platform: process.platform, display: usesNativeWayland ? "wayland" : "x11", env: process.env } as const;
+  const { command, args } = relaunchCommand({ execPath: process.execPath, argv: process.argv, env: process.env });
+  const config: RelauncherConfig = {
+    mode: plan.mode,
+    pid: process.pid,
+    killAfterMs: SESSION_LOSS_KILL_AFTER_MS,
+    logFile: mainLogPath(),
+    historyFile: join(app.getPath("userData"), RELAUNCH_HISTORY_FILE),
+    maxPerHour: MAX_RELAUNCHES_PER_HOUR,
+    displaySocket: displaySocketPath(sockets),
+    busSocket: process.env.DBUS_SESSION_BUS_ADDRESS ? busSocketPath(sockets) : null,
+    socketWaitMs: SOCKET_WAIT_MS,
+    launch: plan.mode === "spawn" ? { command, args, cwd: process.cwd() } : null,
+  };
+  const helperPath = unpackedPath(join(__dirname, "session-loss-relauncher.js"));
+  try {
+    if (plan.devRequestFile) writeFileSync(plan.devRequestFile, JSON.stringify({ helperPath, config: { ...config, mode: "decide", killAfterMs: null, launch: null } }));
+  } catch {
+    /* scripts/dev.cjs then just ends, as before */
+  }
+  const helper = spawnDetached(process.execPath, [helperPath, JSON.stringify(config)], { ...process.env, ELECTRON_RUN_AS_NODE: "1" });
+  const then = plan.mode === "spawn" ? "then relaunches Studio" : `no relaunch from it (${plan.why})`;
+  logMainSync(
+    "lifecycle",
+    `session lost: agent sessions and breadcrumbs saved in ${Date.now() - startedAt} ms; ` +
+      (helper ? `helper pid ${helper} ends this process if it is still running in ${SESSION_LOSS_KILL_AFTER_MS} ms, ${then}` : "the helper failed to start") +
+      ` (pid ${process.pid})`,
+  );
+}
 
 app.on("window-all-closed", () => {
   // A real quit already owns cleanup via before-quit — never start a second,

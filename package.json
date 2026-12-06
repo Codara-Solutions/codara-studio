@@ -288,6 +288,7 @@
     ],
     "asarUnpack": [
       "out/main/claude-follow-uninstall.js",
+      "out/main/session-loss-relauncher.js",
       "node_modules/@earendil-works/pi-tui/native/**/*.node",
       "node_modules/pi-web-search/**",
       "node_modules/@vscode/ripgrep/**",

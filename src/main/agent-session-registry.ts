@@ -18,7 +18,7 @@
 // scripts/test-session-registry.cjs can bundle and exercise it in plain node.
 // index.ts wires the real codaraHome dir, logMain, and the renderer broadcast.
 
-import { promises as fs } from "node:fs";
+import { promises as fs, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface SessionStartRecord {
@@ -267,6 +267,22 @@ function persistEntries(): Promise<void> {
     await fs.rename(tmp, path);
   }).catch(() => undefined);
   return writeChain;
+}
+
+/** For an exit Electron started itself: Node stops before an async write lands. */
+export function flushAgentSessionRegistrySync(): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = null;
+  const path = filePath();
+  if (!path) return;
+  try {
+    // Its own temp name: an async write may still be using `${path}.tmp`.
+    const tmp = `${path}.${process.pid}.sync.tmp`;
+    writeFileSync(tmp, JSON.stringify({ version: FILE_VERSION, entries: [...entries.values()] }), "utf8");
+    renameSync(tmp, path);
+  } catch {
+    /* best effort: the last debounced write stands */
+  }
 }
 
 export function flushAgentSessionRegistry(): Promise<void> {
