@@ -1,4 +1,5 @@
-import { resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { execFileSync } from "node:child_process";
 import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
@@ -6,6 +7,7 @@ import { build as esbuild } from "esbuild";
 import type { Plugin } from "vite";
 import packageJson from "./package.json";
 import { applyStudioCsp } from "./src/main/studio-csp";
+import { asciiRegexpPlugin, escapeScriptRegexpsToAscii } from "./scripts/build/ascii-regexp";
 
 function developmentVersion(): string {
   try {
@@ -49,20 +51,28 @@ function threadWorkersPlugin(): Plugin {
     },
     async writeBundle() {
       await Promise.all(
-        THREAD_WORKERS.map((worker) =>
-          esbuild({
+        THREAD_WORKERS.map(async (worker) => {
+          const outfile = resolve(outDir, worker.outfile);
+          const built = await esbuild({
             entryPoints: [resolve(__dirname, worker.entry)],
-            outfile: resolve(outDir, worker.outfile),
+            outfile,
+            write: false,
             bundle: true,
             platform: "node",
             format: "cjs",
             target: "node22",
             minify: true,
+            charset: "ascii",
             legalComments: "none",
             logLevel: "warning",
             alias: { "@shared": resolve(__dirname, "src/shared") },
-          }),
-        ),
+          });
+          // Pure ASCII like the rollup chunks (scripts/build/ascii-regexp.ts).
+          for (const file of built.outputFiles) {
+            await mkdir(dirname(file.path), { recursive: true });
+            await writeFile(file.path, escapeScriptRegexpsToAscii(file.text, worker.outfile));
+          }
+        }),
       );
     },
   };
@@ -79,7 +89,10 @@ function studioCspPlugin(): Plugin {
 
 export default defineConfig(({ command }) => ({
   main: {
-    plugins: [threadWorkersPlugin()],
+    plugins: [threadWorkersPlugin(), asciiRegexpPlugin("script")],
+    esbuild: {
+      charset: "ascii",
+    },
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
@@ -104,6 +117,10 @@ export default defineConfig(({ command }) => ({
     },
   },
   preload: {
+    plugins: [asciiRegexpPlugin("script")],
+    esbuild: {
+      charset: "ascii",
+    },
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
@@ -130,6 +147,9 @@ export default defineConfig(({ command }) => ({
   },
   renderer: {
     root: resolve(__dirname, "src/renderer"),
+    esbuild: {
+      charset: "ascii",
+    },
     // Vite's default is inside node_modules, which a worktree can share with
     // the main checkout. Its config hash includes the root, so a run in one
     // would delete the deps the other's live window is still importing.
@@ -140,7 +160,7 @@ export default defineConfig(({ command }) => ({
         command === "serve" ? developmentVersion() : packageJson.version,
       ),
     },
-    plugins: [react(), studioCspPlugin()],
+    plugins: [react(), studioCspPlugin(), asciiRegexpPlugin("module")],
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),

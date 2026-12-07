@@ -27,6 +27,7 @@ export interface RailTabSignals {
 // it: mid-turn, in the background, quiet or starting). Its shell is busy for
 // as long as the agent CLI is open, so the shell says nothing there.
 function paneRunning(leaf: TerminalLeaf, signals: RailTabSignals): boolean {
+  if (leaf.hibernation) return false;
   if (leaf.content?.type === "tab") {
     return leaf.content.tabKind === "chat" && signals.runningRunIds.has(leaf.content.tabId);
   }

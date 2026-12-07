@@ -133,7 +133,13 @@ macOS and Windows the window is transparent and inactive. The app plays no
 sounds and raises no OS notifications: it builds each one without showing
 it and lists it in main as `globalThis.__codaraNativeNotifications`, where a
 spec can fire its click. A throwaway script that launches
-Electron itself should call `useVirtualDisplay()` from that module first.
+Electron itself should call `keepTestAppOffDesktop()` from that module first.
+When no private display can be started on a Linux desktop, Playwright and
+anything else that opens app windows refuse to start instead of showing
+them; `npm test` still runs the suites that open no window. CI,
+`CODARA_TEST_ALLOW_VISIBLE=1` or `SPARK_E2E_BACKGROUND=0` lets the windows
+show. A display number whose Xvfb is gone (its lock file names a dead PID,
+nobody listens on its socket) is reused rather than counted as taken.
 
 `playwright.config.ts` runs one spec at a time, and each spec boots a real
 Electron app. The config also removes the Codara variables a Studio pane
@@ -149,7 +155,7 @@ Most suites need only `npm install`. These are the exceptions:
 | A build in `out/` | `test-agent-socket.cjs`, `test-app-exit-electron.cjs` | Launches `out/main/index.js` under Electron with a temporary home. Run `npm run build` (which runs `electron-vite build` with a 4 GB heap) first. Without a build the app never writes its handshake file and the suite fails. |
 | The Electron binary | `test-agent-socket.cjs`, `test-trusted-sender.cjs` | Both boot a headless Electron from `node_modules`. |
 | `dbus-daemon`, `libnotify4`, `python3-gi`, Xvfb (Linux) | `test-notify-linux-click.cjs` | Runs a private bus with a fake notification server. Prints SKIP without them, and fails on CI. |
-| Playwright's Chromium | `test-chat-surface-routing.cjs`, `test-csv-preview-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
+| Playwright's Chromium | `test-chat-surface-routing.cjs`, `test-csv-preview-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
 | Real `git` | `test-worktrees.cjs`, `test-agent-worktrees.cjs`, `test-agent-worktree-base.cjs`, `test-agent-worktree-differential.cjs`, `test-worktree-cleanup.cjs`, `test-worktree-cleanup-agent.cjs`, `test-worktree-setup.cjs`, `test-git-auto-fetch-git.cjs`, `test-dev-update-hint.cjs`, `test-git-split-commits.cjs`, `test-git-optional-locks.cjs`, `test-git-stash.cjs`, `test-github-pull-request-git.cjs`, `test-review-diff.cjs`, `test-result-manifest.cjs`, `test-worker-diff.cjs`, `test-browser-storage-boundary.cjs`, `test-git-checkout-remote.cjs`, `test-rail-discovery-reads.cjs` | Most create throwaway repositories in a temp dir. `test-browser-storage-boundary.cjs` runs `git ls-files` on this checkout, so it needs a git clone. |
 | POSIX tools | `test-owned-process-tree-descendants.cjs` (needs `ps`), `test-pty-inherited-env.cjs` (skips its zsh probes without `/bin/zsh`), `test-ssh-keys.cjs` (skips key generation without `ssh-keygen`) | On Windows they run a reduced set of checks. |
 | A `codara-mobile` checkout next to this repo | `test-cora-history-interop.cjs`, `test-cora-run-interop.cjs`, and some checks in `test-remote-access.cjs` | They print `SKIP` when the sibling repo is missing, as on CI. |
@@ -307,6 +313,7 @@ its first send (`run-store.ts`).
 | `test-automations`, `test-automation-loop` | `scheduler.ts` (triggers) and `automation-loop.ts` (runs one iteration after another). |
 | `test-automation-precheck`, `test-automation-catchup` | The precheck command (exit codes, output tail, timeout kills the process tree, the Windows and PowerShell invocations), and missed-run catch-up: which cron and interval times were missed, one catch-up pass or one skip at start and wake, the precheck gating trigger and cadence passes but never Run now, and concurrent job writes. |
 | `test-loom-graph`, `test-loom-predicates`, `test-loom-steps`, `test-step-live-stream`, `test-loom-model` | Loom graphs, guard nodes, fixed step nodes, and the flow editor's model. |
+| `test-flow-form-hooks-order` | The flow editor's worker and step forms call every hook before an early return (read from the syntax tree). |
 | `test-board-store`, `test-board-agent-writes`, `test-board-nudge` | The board of each chat (`board-store.ts`, `board-nudge.ts`). |
 | `test-workflow-sandbox`, `test-workflow-runtime`, `test-workflow-prelude`, `test-workflow-meta`, `test-workflow-schema` | The workflow script sandbox (no escape), the script API, journal replay and resume caching, and schema checks. |
 | `test-workflow-driver`, `test-workflow-admission`, `test-workflow-registry`, `test-workflow-worktree`, `test-pi-worker-workflow-result` | Workflow runs (`workflow-driver.ts`): caps, a failed agent as `null`, stop, resume and restart recovery, saved workflows, worktree isolation, and the result a worker reports. |
@@ -322,6 +329,7 @@ its first send (`run-store.ts`).
 | `test-agent-session-names` | Session names in the rail's Agents list (`src/shared/agent-session-name.ts`): the order of a name's sources, a default tab name that loses to any real one, a name that never falls back to a worse source, the line under it (Asks, Working, the last report, the branch when nothing is known) and its clipping; main's title cache (`agent-session-titles.ts`) and `readTranscriptTitles`: no read on an activity read, a read when a turn ends, only appended bytes after the first, title records only. |
 | `test-agent-board` | The rail's Agents view: which group every terminal agent and Cora chat lands in and in what order (`src/shared/agent-board.ts`), the layout panes it counts and the cards it keeps unchanged, the remembered switch, and the per-pane prompt, tool, question and last message main's notifier records for it, from hooks and OSC 7501. |
 | `test-terminal-redraw`, `test-terminal-scrollback`, `test-terminal-viewport`, `test-terminal-wake-recovery`, `test-terminal-workspace-memory` | Terminal rendering in the renderer: redraw, scrollback, viewport, recovery after sleep, memory limits. |
+| `test-terminal-dispose-leaks` | Closing a terminal: xterm 5's unregistered ScreenDprMonitor is disposed before the terminal (`terminalDispose.ts`), and `forgetTerminalSessionMemory` drops the pane's buffer snapshot so it no longer holds one of the 16 snapshot slots a hidden workspace needs. |
 | `test-terminal-replay-slices` | A hidden pane's backlog written to xterm in 128 KB slices (`writeSlices.ts`): main still delivers every byte in order through pause, resume, kill, hibernate, close and a window transfer, and holds at most a backlog for a window that stopped answering; on headless xterm the sliced pane draws the same screen as one write, and a remount while slices are still queued (an OSC string across a slice edge, more than the snapshot's 1 MB of pending bytes, a split line, random output) ends on the screen one write leaves, because the unmount drains xterm's queue first; the drain works on both xterm builds. `PTY_MANAGER_TS=<path>` runs the main schedules against another `pty-manager.ts`, `WRITE_SLICES_TS=<path>` the renderer part against another `writeSlices.ts`. |
 | `test-terminal-scrollback-default` | The scrollback default (`terminalScrollbackLineLimitDefault` in `src/shared/types.ts`, read by `storage.ts` with a stand-in for `os.totalmem()`): 3,000 lines, 2,000 at 8 GB of memory or less, a stored number kept exactly, and the machine's default never written to the settings file. |
 | `test-session-registry`, `test-session-restore`, `test-resume-matrix`, `test-resume-policy`, `test-codex-session-tracker`, `test-pi-session-tracker`, `test-grok-sessions`, `test-manual-agent-startup`, `test-pane-format` | Finding agent sessions and resuming them after a restart. |
@@ -477,8 +485,10 @@ that the packaged app and Settings ship the same files) and
 `test-chrome-link` (Codara's side in `src/main/browser/chrome/`: origin and
 host checks, pairing with the code and Allow, tokens bound to one extension,
 shared and blocked tabs, the relayed protocol, the activity log and
-`codara_preview_chrome`, unpairing). The real extension in Playwright's
-Chromium is `tests/e2e/chrome-extension.spec.ts`.
+`codara_preview_chrome`, unpairing), and `test-chrome-link-ipc-handlers`
+(every chromeLink channel the preload invokes has a handler in main). The
+real extension in Playwright's Chromium is
+`tests/e2e/chrome-extension.spec.ts`.
 
 The Firefox extension: `test-firefox-extension` (its tests in
 `extensions/firefox/test/`: the pages Firefox keeps extensions off, the
@@ -517,6 +527,8 @@ not leave half-saved workspaces in memory), `test-storage-openrouter-key`
 file watcher behind the explorer, `src/main/fs-watcher.ts`),
 `test-fs-watcher-events` (runs that watcher on a temporary workspace: changes
 in nested and symlinked folders reach the explorer),
+`test-fs-tree-sort-order` (the explorer and file list order from
+`src/main/fs-tree.ts` is exactly `localeCompare`'s, under five locales),
 `test-fs-watcher-budget` (Linux: counts the process's inotify watches while
 that watcher serves a tree full of nested `node_modules`: one per expanded
 folder within a budget, polling past it, and back to the baseline after
@@ -526,7 +538,13 @@ hundreds of open, expand, collapse and close cycles),
 the Linux sampler on a fake `/proc` and `/sys`, Intel, AMD and NVIDIA GPUs
 with fake `nvidia-smi` loops for totals and video memory per process, and
 processes grouped by the pane that owns them with CPU, memory, video memory
-and swap per pane and other apps folded by program),
+and swap per pane and other apps folded by program; a GPU's name is a copy,
+so cached cards do not keep the PCI ID database alive),
+`test-ascii-bundles` (built JavaScript stays pure ASCII so V8 stores it at one
+byte per character: escaping a regular expression literal keeps its meaning,
+flags `u` and `v`, astral characters, accented group names, `\c`, `\x` and
+`\u` included; the escape's source map; and, after a build, every `.js` under
+`out/`, the thread workers included),
 `test-system-activity-model` (the popover's model: how each pane's row is
 named, where a click on it goes, each resource's rows and top processes,
 formatting and the minute of chart history),
@@ -580,6 +598,16 @@ pull request watcher: REST parsing, the backoff, rows, alerts and the green
 note; `test-ci-agent-nudge` covers telling the agent, once per failing
 commit and never mid-turn, and the ETag reads; `tests/e2e/pr-watch-agent.spec.ts`
 runs it end to end with a scripted `gh`),
+`test-git-reader-cache` (the status, log and diff-stats cache: a read that
+started before a commit and settles after a newer one never puts the old
+state back, at most 64 entries, expired entries dropped on every write),
+`test-git-panel-repo-switch` (Source Control in headless Chromium: a commit,
+its failure or a generated message lands only in the repository it started
+in, a failed commit comes back with its message, Amend rewords a clean tree
+and unticks when HEAD moves),
+`test-git-untracked-stats` (line counts of untracked files read in 64 KiB
+chunks match a whole-file read: CRLF, chunk edges, a NUL in a later chunk,
+folders, links, unreadable files and seeded random files),
 `test-git-status-untracked-limit` (a status with 200,000 untracked files
 lists at most 1,000 of them, counts the rest by folder and stays within a
 time budget the old sort failed; an ordinary status keeps the old entries
@@ -679,6 +707,8 @@ forecast is on by default and only the user's own choice turns it off),
 Cancel; every search result is rendered; the face is opaque; a menu closes on
 a scroll only when its anchor moved), `test-settings-search` (every rendered
 Settings row has a search entry; ranking, typos, synonyms and highlights),
+`test-settings-draft` (an unsaved Terminal or API edit survives a save made on
+another Settings page, and everything not edited follows it),
 `test-account-card-keys` (an account
 card keeps its key while it gains or loses a half), `test-account-card-rejected`
 (a grant the provider refused shows Reconnect, not "Signed in"), `test-quick-commands`
