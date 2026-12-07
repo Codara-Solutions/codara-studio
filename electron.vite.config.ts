@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { defineConfig } from "electron-vite";
 import react from "@vitejs/plugin-react";
 import { build as esbuild } from "esbuild";
+import { tokenizer as acornTokenizer, tokTypes as acornTokTypes } from "acorn";
 import type { Plugin } from "vite";
 import packageJson from "./package.json";
 import { applyStudioCsp } from "./src/main/studio-csp";
@@ -58,12 +59,89 @@ function threadWorkersPlugin(): Plugin {
             format: "cjs",
             target: "node22",
             minify: true,
+            charset: "ascii",
             legalComments: "none",
             logLevel: "warning",
             alias: { "@shared": resolve(__dirname, "src/shared") },
           }),
         ),
       );
+    },
+  };
+}
+
+// esbuild's `charset: "ascii"` escapes non-ASCII characters inside strings and
+// template literals, but leaves regex literals verbatim. Even a single
+// non-ASCII byte forces V8 to allocate the entire bundle source as a 2-byte
+// SeqTwoByteString (~9 MB for main/index.js alone). Escape non-ASCII code units
+// inside regex tokens after minification so V8 keeps bundles 1-byte.
+function escapeRegexpLiteralToAscii(raw: string, flags: string): string {
+  const unicodeMode = flags.includes("u") || flags.includes("v");
+  let out = "";
+  let changed = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x7f) {
+      out += raw[i];
+      continue;
+    }
+    changed = true;
+    // If preceded by an unescaped backslash (legacy identity escape), drop the
+    // redundant backslash so `\uXXXX` still matches the same character.
+    let slashes = 0;
+    for (let j = i - 1; j >= 0 && raw.charCodeAt(j) === 0x5c; j -= 1) slashes += 1;
+    if (slashes % 2 === 1) out = out.slice(0, -1);
+    if (unicodeMode && code >= 0xd800 && code <= 0xdbff && i + 1 < raw.length) {
+      const next = raw.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        const cp = ((code - 0xd800) << 10) + (next - 0xdc00) + 0x10000;
+        out += `\\u{${cp.toString(16)}}`;
+        i += 1;
+        continue;
+      }
+    }
+    out += `\\u${code.toString(16).padStart(4, "0")}`;
+  }
+  return changed ? out : raw;
+}
+
+function escapeJsRegexpsToAscii(code: string, sourceType: "module" | "script"): string {
+  let hasNonAscii = false;
+  for (let i = 0; i < code.length; i += 1) {
+    if (code.charCodeAt(i) > 0x7f) {
+      hasNonAscii = true;
+      break;
+    }
+  }
+  if (!hasNonAscii) return code;
+  const replacements: Array<{ start: number; end: number; text: string }> = [];
+  for (const token of acornTokenizer(code, { ecmaVersion: "latest", sourceType })) {
+    if (token.type !== acornTokTypes.regexp) continue;
+    const raw = code.slice(token.start, token.end);
+    const flags = (token as { value?: { flags?: string } }).value?.flags ?? "";
+    const escaped = escapeRegexpLiteralToAscii(raw, flags);
+    if (escaped !== raw) replacements.push({ start: token.start, end: token.end, text: escaped });
+  }
+  if (replacements.length === 0) return code;
+  let result = "";
+  let cursor = 0;
+  for (const rep of replacements) {
+    result += code.slice(cursor, rep.start) + rep.text;
+    cursor = rep.end;
+  }
+  return result + code.slice(cursor);
+}
+
+function asciiRegexpPlugin(sourceType: "module" | "script"): Plugin {
+  return {
+    name: "codara-ascii-regexp",
+    apply: "build",
+    enforce: "post",
+    generateBundle(_options, bundle) {
+      for (const item of Object.values(bundle)) {
+        if (item.type !== "chunk") continue;
+        item.code = escapeJsRegexpsToAscii(item.code, sourceType);
+      }
     },
   };
 }
@@ -79,7 +157,10 @@ function studioCspPlugin(): Plugin {
 
 export default defineConfig(({ command }) => ({
   main: {
-    plugins: [threadWorkersPlugin()],
+    plugins: [threadWorkersPlugin(), asciiRegexpPlugin("script")],
+    esbuild: {
+      charset: "ascii",
+    },
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
@@ -104,6 +185,10 @@ export default defineConfig(({ command }) => ({
     },
   },
   preload: {
+    plugins: [asciiRegexpPlugin("script")],
+    esbuild: {
+      charset: "ascii",
+    },
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
@@ -130,6 +215,9 @@ export default defineConfig(({ command }) => ({
   },
   renderer: {
     root: resolve(__dirname, "src/renderer"),
+    esbuild: {
+      charset: "ascii",
+    },
     // Vite's default is inside node_modules, which a worktree can share with
     // the main checkout. Its config hash includes the root, so a run in one
     // would delete the deps the other's live window is still importing.
@@ -140,7 +228,7 @@ export default defineConfig(({ command }) => ({
         command === "serve" ? developmentVersion() : packageJson.version,
       ),
     },
-    plugins: [react(), studioCspPlugin()],
+    plugins: [react(), studioCspPlugin(), asciiRegexpPlugin("module")],
     resolve: {
       alias: {
         "@shared": resolve(__dirname, "src/shared"),
