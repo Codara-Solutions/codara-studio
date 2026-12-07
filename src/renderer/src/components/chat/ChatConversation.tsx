@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   Checkpoint,
   PlanValidation,
@@ -86,6 +86,36 @@ interface ConversationMinimapEntry {
 // orchestration events, reconstructed by useRunExecutionRecord.
 type LiveToolCall = ExecutionToolCall;
 
+interface VisibleRange {
+  startIndex: number;
+  endIndex: number;
+}
+
+interface VisibleRangeStore {
+  get: () => VisibleRange;
+  set: (next: VisibleRange) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createVisibleRangeStore(): VisibleRangeStore {
+  let current: VisibleRange = { startIndex: 0, endIndex: 0 };
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next) {
+      if (next.startIndex === current.startIndex && next.endIndex === current.endIndex) return;
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
 // Live worker composition for a `wait_for_workers` row, resolved against the
 // current run. A context rather than a prop: the row sits four components deep
 // inside the streamed execution trace, and a context read pierces the memo
@@ -102,6 +132,14 @@ export const WorkerOpenContext = React.createContext<((workerId: string) => void
 // The standalone worker rows folded into step cards (see foldStepWorkers),
 // keyed by logical worker id. A context for the same reason as above.
 export const StepWorkerRowsContext = React.createContext<Map<string, ToolItem>>(new Map());
+
+function ConversationFooter() {
+  return <div style={{ height: MESSAGE_META_GAP }} />;
+}
+
+const VIRTUOSO_COMPONENTS = { Footer: ConversationFooter };
+const VIRTUOSO_STYLE: React.CSSProperties = { height: "100%", width: "100%" };
+const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 600, bottom: 400 };
 
 export default function ChatConversation({
   run,
@@ -248,10 +286,25 @@ export default function ChatConversation({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const [readerAtBottom, setReaderAtBottom] = useState(true);
-  // Shows the conversation map while the reader scrolls; at rest it stays out
-  // of sight until hovered.
-  const [scrolling, setScrolling] = useState(false);
-  const [visibleRange, setVisibleRange] = useState({ startIndex: 0, endIndex: 0 });
+  // Toggle data-scrolling directly on the container DOM node and keep
+  // visibleRange in an external store so scrolling triggers zero
+  // ChatConversation re-renders; ConversationMinimap updates only itself.
+  const handleIsScrolling = useCallback((isScrolling: boolean) => {
+    const el = conversationRef.current;
+    if (!el) return;
+    if (isScrolling) el.dataset.scrolling = "true";
+    else delete el.dataset.scrolling;
+  }, []);
+  const visibleRangeStore = useMemo(() => createVisibleRangeStore(), []);
+  const handleRangeChanged = useCallback(
+    (range: VisibleRange) => {
+      visibleRangeStore.set(range);
+    },
+    [visibleRangeStore],
+  );
+  const handleMinimapSelect = useCallback((index: number) => {
+    virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
+  }, []);
 
   // One durable projection owns history hydration and live frames. It
   // subscribes before loading events, buffers during hydration, merges by id,
@@ -349,6 +402,101 @@ export default function ChatConversation({
     [run],
   );
 
+  const sendNowOffered = useMemo(() => offersSendNow(run), [run]);
+  const openQuestionId = openQuestion?.id ?? null;
+  const runBlocked = run.status === "blocked";
+  const failureCardShown = retryableCallId !== null;
+
+  const computeItemKey = useCallback(
+    (index: number) => (index < items.length ? timelineItemKey(items[index]) : "live"),
+    [items],
+  );
+
+  const renderConversationRow = useCallback(
+    (index: number, _data: unknown, context: ConversationRenderContext) => {
+      const item = items[index];
+      const rowKind = item?.kind === "activity-group" ? "work" : item?.kind ?? "empty";
+      return (
+        <div
+          className="cora-conversation-column"
+          data-cora-conversation-column
+          style={{
+            ...CONVERSATION_COLUMN_STYLE,
+            paddingTop: index === 0 ? 20 : 0,
+            // Padding, not margin: the virtualizer measures each row's
+            // box, and a child margin would collapse out of it.
+            paddingBottom: rowGapBelow(item, items[index + 1]),
+          }}
+        >
+          <div
+            className={`cora-timeline-row cora-timeline-row--${rowKind}${
+              context.findCurrentIndex === index ? " is-find-current" : ""
+            }`}
+            data-timeline-kind={rowKind}
+          >
+            {item?.kind === "message" ? (
+              <MessageTurn
+                item={item}
+                runId={run.id}
+                openQuestionId={openQuestionId}
+                checkpoint={
+                  latestUndoableCheckpoint?.messageId === item.id ? latestUndoableCheckpoint : null
+                }
+                showDoneMarker={doneMarkerSparkMessageId === item.id}
+                completionVerdict={completionVerdict}
+                runBlocked={runBlocked}
+                failureCardShown={failureCardShown}
+                sendNowOffered={sendNowOffered}
+                findCurrent={context.findCurrentIndex === index}
+              />
+            ) : item?.kind === "tool" ? (
+              <ToolActivityRow
+                item={item}
+                findQuery={context.findCurrentIndex === index ? context.findQuery : ""}
+                retryRunId={
+                  retryableCallId &&
+                  item.activity === "manager" &&
+                  timelineSparkCallId(item) === retryableCallId
+                    ? run.id
+                    : undefined
+                }
+                executionTurn={
+                  item.activity === "manager"
+                    ? context.executionByCallId.get(timelineSparkCallId(item))
+                    : undefined
+                }
+                // The durable final answer belongs to the turn's LAST
+                // slice: earlier slices of a question-split turn ended
+                // before the answer streamed.
+                finalAnswer={
+                  item.activity === "manager" && !item.traceWindow?.to
+                    ? context.finalAnswerByCallId.get(timelineSparkCallId(item))
+                    : undefined
+                }
+              />
+            ) : item?.kind === "activity-group" ? (
+              <ActivityGroup item={item} />
+            ) : item ? (
+              <StepCard item={item} />
+            ) : null}
+          </div>
+        </div>
+      );
+    },
+    [
+      items,
+      run.id,
+      openQuestionId,
+      latestUndoableCheckpoint,
+      doneMarkerSparkMessageId,
+      completionVerdict,
+      runBlocked,
+      failureCardShown,
+      sendNowOffered,
+      retryableCallId,
+    ],
+  );
+
   return (
     <WorkerWaitContext.Provider value={summarizeWait}>
       <WorkerOpenContext.Provider value={onOpenWorker ?? null}>
@@ -359,7 +507,6 @@ export default function ChatConversation({
         className="cora-conversation"
         style={SCROLL_STYLE}
         data-testid="cora-conversation"
-        data-scrolling={scrolling ? "true" : undefined}
         data-list-revealed={listRevealed ? "true" : undefined}
       >
         {rowCount === 0 ? (
@@ -375,7 +522,7 @@ export default function ChatConversation({
             key={listKey}
             ref={virtuosoRef}
             context={renderContext}
-            style={{ height: "100%", width: "100%" }}
+            style={VIRTUOSO_STYLE}
             totalCount={rowCount}
             // Paint a full short conversation even if Electron has not yet
             // delivered Virtuoso a measurement frame. Twelve rows could stop
@@ -391,74 +538,11 @@ export default function ChatConversation({
             // bottom edge and never falls behind.
             followOutput={readerAtBottom ? "auto" : false}
             atBottomStateChange={setReaderAtBottom}
-            isScrolling={setScrolling}
-            rangeChanged={setVisibleRange}
-            increaseViewportBy={{ top: 600, bottom: 400 }}
-            computeItemKey={(index) =>
-              index < items.length ? timelineItemKey(items[index]) : "live"
-            }
-            itemContent={(index, _data, context) => {
-              const item = items[index];
-              const rowKind = item?.kind === "activity-group" ? "work" : item?.kind ?? "empty";
-              return (
-                <div
-                  className="cora-conversation-column"
-                  data-cora-conversation-column
-                  style={{
-                    ...CONVERSATION_COLUMN_STYLE,
-                    paddingTop: index === 0 ? 20 : 0,
-                    // Padding, not margin: the virtualizer measures each row's
-                    // box, and a child margin would collapse out of it.
-                    paddingBottom: rowGapBelow(item, items[index + 1]),
-                  }}
-                >
-                  <div
-                    className={`cora-timeline-row cora-timeline-row--${rowKind}${
-                      context.findCurrentIndex === index ? " is-find-current" : ""
-                    }`}
-                    data-timeline-kind={rowKind}
-                  >
-                    {item?.kind === "message" ? (
-                      <MessageTurn
-                        item={item}
-                        runId={run.id}
-                        openQuestionId={openQuestion?.id ?? null}
-                        checkpoint={latestUndoableCheckpoint?.messageId === item.id ? latestUndoableCheckpoint : null}
-                        showDoneMarker={doneMarkerSparkMessageId === item.id}
-                        completionVerdict={completionVerdict}
-                        runBlocked={run.status === "blocked"}
-                        failureCardShown={retryableCallId !== null}
-                        sendNowOffered={offersSendNow(run)}
-                        findCurrent={context.findCurrentIndex === index}
-                      />
-                    ) : item?.kind === "tool" ? (
-                      <ToolActivityRow
-                        item={item}
-                        findQuery={context.findCurrentIndex === index ? context.findQuery : ""}
-                        retryRunId={
-                          retryableCallId && item.activity === "manager" && timelineSparkCallId(item) === retryableCallId
-                            ? run.id
-                            : undefined
-                        }
-                        executionTurn={item.activity === "manager" ? context.executionByCallId.get(timelineSparkCallId(item)) : undefined}
-                        // The durable final answer belongs to the turn's LAST
-                        // slice: earlier slices of a question-split turn ended
-                        // before the answer streamed.
-                        finalAnswer={
-                          item.activity === "manager" && !item.traceWindow?.to
-                            ? context.finalAnswerByCallId.get(timelineSparkCallId(item))
-                            : undefined
-                        }
-                      />
-                    ) : item?.kind === "activity-group" ? (
-                      <ActivityGroup item={item} />
-                    ) : (
-                      item ? <StepCard item={item} /> : null
-                    )}
-                  </div>
-                </div>
-              );
-            }}
+            isScrolling={handleIsScrolling}
+            rangeChanged={handleRangeChanged}
+            increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
+            computeItemKey={computeItemKey}
+            itemContent={renderConversationRow}
             // "At bottom" must mean "you can actually SEE the last row", not
             // "the scroller is within 4px of its end" (Virtuoso's default):
             // with the tight default a reader a few pixels short of the end
@@ -467,15 +551,13 @@ export default function ChatConversation({
             atBottomThreshold={72}
             // Holds the last message's hover line (MESSAGE_META_GAP) so it
             // never lands under the composer edge.
-            components={{ Footer: () => <div style={{ height: MESSAGE_META_GAP }} /> }}
+            components={VIRTUOSO_COMPONENTS}
           />
         )}
         <ConversationMinimap
           entries={minimapEntries}
-          visibleRange={visibleRange}
-          onSelect={(index) => {
-            virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
-          }}
+          visibleRangeStore={visibleRangeStore}
+          onSelect={handleMinimapSelect}
         />
         {findOpen && (
           <div className="cora-find-bar" role="search">
@@ -592,17 +674,39 @@ function minimapText(value: string): string {
     .slice(0, 220);
 }
 
-function ConversationMinimap({
+const ConversationMinimap = React.memo(function ConversationMinimap({
   entries,
-  visibleRange,
+  visibleRangeStore,
   onSelect,
 }: {
   entries: ConversationMinimapEntry[];
-  visibleRange: { startIndex: number; endIndex: number };
+  visibleRangeStore: VisibleRangeStore;
+  onSelect: (index: number) => void;
+}) {
+  if (entries.length < 7) return null;
+  return (
+    <ConversationMinimapNav
+      entries={entries}
+      visibleRangeStore={visibleRangeStore}
+      onSelect={onSelect}
+    />
+  );
+});
+
+function ConversationMinimapNav({
+  entries,
+  visibleRangeStore,
+  onSelect,
+}: {
+  entries: ConversationMinimapEntry[];
+  visibleRangeStore: VisibleRangeStore;
   onSelect: (index: number) => void;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
-  if (entries.length < 7) return null;
+  const visibleRange = useSyncExternalStore(
+    visibleRangeStore.subscribe,
+    visibleRangeStore.get,
+  );
   const active = entries.find((entry) => entry.id === activeId) ?? null;
   return (
     <nav

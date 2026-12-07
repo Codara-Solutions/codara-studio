@@ -16,6 +16,12 @@ interface ViewportPosition {
   atBottom: boolean;
 }
 
+const USER_INPUT_SETTLE_MS = 250;
+
+function nowMs(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
 /** Keep layout-generated scroll events from replacing the last visible position. */
 export function createTerminalViewportRecovery(
   terminal: TerminalViewportLike,
@@ -27,12 +33,24 @@ export function createTerminalViewportRecovery(
   let recovering = false;
   let restoring = false;
   let disposed = false;
-  let timer: number | null = null;
+  let pointerDragging = false;
+  let recoveryTimer: number | null = null;
+  let settleTimer: number | null = null;
+  let lastUserInputAt = 0;
+  let userInputSeq = 0;
   const viewport = terminal.element?.querySelector<HTMLElement>(".xterm-viewport");
   const screen = terminal.element?.querySelector<HTMLElement>(".xterm-screen");
-  const cancelTimer = () => {
-    if (timer !== null) window.clearTimeout(timer);
-    timer = null;
+  const cancelRecoveryTimer = () => {
+    if (recoveryTimer !== null) window.clearTimeout(recoveryTimer);
+    recoveryTimer = null;
+  };
+  const cancelSettleTimer = () => {
+    if (settleTimer !== null) window.clearTimeout(settleTimer);
+    settleTimer = null;
+  };
+  const cancelAllTimers = () => {
+    cancelRecoveryTimer();
+    cancelSettleTimer();
   };
   const remember = () => {
     if (disposed || suspended || recovering || !isVisible()) return;
@@ -40,7 +58,7 @@ export function createTerminalViewportRecovery(
     position = { line: buffer.viewportY, atBottom: buffer.viewportY >= buffer.baseY };
   };
   const restore = () => {
-    if (disposed || suspended || restoring || (!recovering && !following) || !isVisible()) return;
+    if (disposed || suspended || restoring || pointerDragging || (!recovering && !following) || !isVisible()) return;
     restoring = true;
     try {
       if (position.atBottom) terminal.scrollToBottom();
@@ -57,9 +75,28 @@ export function createTerminalViewportRecovery(
       restoring = false;
     }
   };
+  const scheduleSettleCheck = (delayMs: number) => {
+    const scheduledSeq = userInputSeq;
+    settleTimer = window.setTimeout(() => {
+      settleTimer = null;
+      if (disposed || suspended || recovering) return;
+      // More wheel/input events arrived while this settle timer was waiting:
+      // re-arm once for the remaining quiet window instead of churning
+      // clearTimeout/setTimeout on every 60-120 Hz wheel event.
+      if (userInputSeq !== scheduledSeq) {
+        const remaining = USER_INPUT_SETTLE_MS - (nowMs() - lastUserInputAt);
+        if (remaining > 16) {
+          scheduleSettleCheck(Math.ceil(remaining));
+          return;
+        }
+      }
+      remember();
+      following = !pointerDragging && position.atBottom;
+    }, delayMs);
+  };
   const recover = () => {
     if (disposed || !isVisible()) return;
-    cancelTimer();
+    cancelAllTimers();
     suspended = false;
     recovering = true;
     following = position.atBottom;
@@ -67,8 +104,8 @@ export function createTerminalViewportRecovery(
     // xterm parses writes asynchronously, and the PTY resize is debounced by
     // 256 ms. Three early animation frames cannot cover the resulting redraw.
     // Bottom-follow survives this window: startup replay may arrive much later.
-    timer = window.setTimeout(() => {
-      timer = null;
+    recoveryTimer = window.setTimeout(() => {
+      recoveryTimer = null;
       restore();
       recovering = false;
       remember();
@@ -78,7 +115,7 @@ export function createTerminalViewportRecovery(
     if (restoring) return;
     if (recovering) {
       restore();
-    } else if (following) {
+    } else if (following && !pointerDragging) {
       // Runs on every parsed write. Outside a recovery window xterm keeps its
       // own scrollbar in step while it follows the bottom, so the buffer
       // position is the only thing to check; restore() reads layout, and
@@ -89,36 +126,61 @@ export function createTerminalViewportRecovery(
       remember();
       // Back at the bottom outside a gesture (the user scrolled down, or
       // xterm scrolled there on a keystroke): follow again.
-      if (timer === null && !suspended && position.atBottom) following = true;
+      if (settleTimer === null && !pointerDragging && !suspended && position.atBottom) {
+        following = true;
+      }
     }
+  };
+  const onPointerUp = () => {
+    if (!pointerDragging) return;
+    pointerDragging = false;
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerUp);
+    if (disposed || suspended || recovering) return;
+    remember();
+    if (settleTimer === null) following = position.atBottom;
+  };
+  const onPointerDown = () => {
+    if (disposed) return;
+    cancelRecoveryTimer();
+    recovering = false;
+    following = false;
+    suspended = false;
+    if (!pointerDragging) {
+      pointerDragging = true;
+      window.addEventListener("pointerup", onPointerUp, { passive: true });
+      window.addEventListener("pointercancel", onPointerUp, { passive: true });
+    }
+    remember();
   };
   // Native scrolling suppresses xterm's public onScroll event. Register after
   // xterm's handler so wheel/scrollbar positions are captured from its buffer.
-  viewport?.addEventListener("scroll", observe);
+  viewport?.addEventListener("scroll", observe, { passive: true });
+  viewport?.addEventListener("pointerdown", onPointerDown, { passive: true });
   return {
     recover,
     restore,
     observe,
     suspend() {
-      cancelTimer();
+      cancelAllTimers();
       recovering = false;
       suspended = true;
     },
     userInput() {
       // Scrolling, selection and search take precedence over a pending repair.
-      cancelTimer();
+      cancelRecoveryTimer();
       recovering = false;
       following = false;
       suspended = false;
+      lastUserInputAt = nowMs();
+      userInputSeq += 1;
       remember();
       // A click or keystroke at the bottom must not stop the follow for the
       // rest of the turn. Once the native gesture has settled, follow again
       // only if it left the viewport at the bottom.
-      timer = window.setTimeout(() => {
-        timer = null;
-        remember();
-        following = position.atBottom;
-      }, 250);
+      if (settleTimer === null) {
+        scheduleSettleCheck(USER_INPUT_SETTLE_MS);
+      }
     },
     restoreSnapshot(viewportFromBottom: number) {
       if (disposed) return;
@@ -134,8 +196,14 @@ export function createTerminalViewportRecovery(
     },
     dispose() {
       disposed = true;
-      cancelTimer();
+      cancelAllTimers();
+      if (pointerDragging) {
+        pointerDragging = false;
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      }
       viewport?.removeEventListener("scroll", observe);
+      viewport?.removeEventListener("pointerdown", onPointerDown);
     },
   };
 }

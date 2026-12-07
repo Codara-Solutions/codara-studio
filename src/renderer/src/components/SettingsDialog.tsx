@@ -336,7 +336,33 @@ export default function SettingsDialog({
 
   // The title bar grows a hairline only once the page scrolls under it, so a
   // line cut at the pane's top edge reads as scrolled rather than clipped.
-  const [scrolled, setScrolled] = useState(false);
+  // Toggled directly on the surface DOM node via a passive, rAF-coalesced
+  // scroll listener so scrolling never re-renders the dialog tree.
+  const surfaceRef = useRef<HTMLElement>(null);
+  const scrolledRef = useRef(false);
+  const syncScrolled = useCallback((next: boolean) => {
+    if (next === scrolledRef.current) return;
+    scrolledRef.current = next;
+    surfaceRef.current?.classList.toggle("is-scrolled", next);
+  }, []);
+
+  useEffect(() => {
+    const pane = contentRef.current;
+    if (!pane) return;
+    let raf: number | null = null;
+    const onScroll = () => {
+      if (raf !== null) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = null;
+        syncScrolled(pane.scrollTop > 2);
+      });
+    };
+    pane.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      if (raf !== null) window.cancelAnimationFrame(raf);
+      pane.removeEventListener("scroll", onScroll);
+    };
+  }, [syncScrolled]);
 
   // Only a change of page or of search mode starts at the top. Clearing the
   // pending target once its row is in view must not scroll the row away.
@@ -345,8 +371,8 @@ export default function SettingsDialog({
   useEffect(() => {
     if (pendingTargetRef.current) return;
     contentRef.current?.scrollTo({ top: 0 });
-    setScrolled(false);
-  }, [renderedTab, searching]);
+    syncScrolled(false);
+  }, [renderedTab, searching, syncScrolled]);
 
   // Rows behind async data (preferences, accounts) mount a beat after the
   // page, so the lookup retries for a short while before giving up. A row
@@ -441,10 +467,11 @@ export default function SettingsDialog({
     <div className="st-overlay">
       <div className="spark-scrim settings-dialog-scrim" style={{ zIndex: 0 }} />
       <section
+        ref={surfaceRef}
         role="dialog"
         aria-modal="true"
         aria-label="Settings"
-        className={`settings-dialog-surface${scrolled ? " is-scrolled" : ""}`}
+        className="settings-dialog-surface"
         data-settings-surface
       >
         <SettingsNav
@@ -468,10 +495,6 @@ export default function SettingsDialog({
         <div
           ref={contentRef}
           className="st-content"
-          onScroll={(event) => {
-            const next = event.currentTarget.scrollTop > 2;
-            if (next !== scrolled) setScrolled(next);
-          }}
         >
           {searching ? (
             <SearchResults

@@ -54,6 +54,102 @@ export interface ViewerZoom {
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
+/**
+ * Keep normal wheel/trackpad scrolling passive on Chromium's compositor thread.
+ * Attach a non-passive interceptor only while Ctrl (or Cmd on macOS) is held,
+ * or briefly during a trackpad pinch gesture (which sends ctrlKey wheel events
+ * without a preceding keydown).
+ */
+export function attachZoomWheelListener(
+  target: HTMLElement,
+  onZoomWheel: (event: WheelEvent) => boolean,
+): () => void {
+  let blockingAttached = false;
+  let modifierHeld = false;
+  let pinchTimer: number | null = null;
+
+  const isZoomModifier = (event: WheelEvent) =>
+    event.ctrlKey || (IS_MAC && event.metaKey);
+
+  const schedulePinchRelease = () => {
+    if (pinchTimer !== null) window.clearTimeout(pinchTimer);
+    pinchTimer = window.setTimeout(() => {
+      pinchTimer = null;
+      if (!modifierHeld) detachBlocking();
+    }, 300);
+  };
+
+  const onWheelBlocking = (event: WheelEvent) => {
+    if (!isZoomModifier(event)) return;
+    if (onZoomWheel(event)) {
+      event.preventDefault();
+    }
+    if (!modifierHeld) schedulePinchRelease();
+  };
+
+  const onWheelPassive = (event: WheelEvent) => {
+    if (!isZoomModifier(event)) return;
+    if (onZoomWheel(event)) {
+      attachBlocking();
+      schedulePinchRelease();
+    }
+  };
+
+  const attachBlocking = () => {
+    if (blockingAttached) return;
+    blockingAttached = true;
+    target.removeEventListener("wheel", onWheelPassive);
+    target.addEventListener("wheel", onWheelBlocking, { passive: false });
+  };
+
+  const detachBlocking = () => {
+    if (!blockingAttached) return;
+    blockingAttached = false;
+    target.removeEventListener("wheel", onWheelBlocking);
+    target.addEventListener("wheel", onWheelPassive, { passive: true });
+  };
+
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (
+      event.key === "Control" ||
+      (IS_MAC && event.key === "Meta") ||
+      event.ctrlKey ||
+      (IS_MAC && event.metaKey)
+    ) {
+      modifierHeld = true;
+      attachBlocking();
+    }
+  };
+  const onKeyUp = (event: KeyboardEvent) => {
+    if (!event.ctrlKey && !(IS_MAC && event.metaKey)) {
+      modifierHeld = false;
+      if (pinchTimer === null) detachBlocking();
+    }
+  };
+  const onBlur = () => {
+    modifierHeld = false;
+    if (pinchTimer !== null) {
+      window.clearTimeout(pinchTimer);
+      pinchTimer = null;
+    }
+    detachBlocking();
+  };
+
+  target.addEventListener("wheel", onWheelPassive, { passive: true });
+  window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("keyup", onKeyUp, true);
+  window.addEventListener("blur", onBlur);
+
+  return () => {
+    if (pinchTimer !== null) window.clearTimeout(pinchTimer);
+    target.removeEventListener("wheel", onWheelPassive);
+    target.removeEventListener("wheel", onWheelBlocking);
+    window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("keyup", onKeyUp, true);
+    window.removeEventListener("blur", onBlur);
+  };
+}
+
 export function useViewerZoom({
   rootRef,
   scrollerRef,
@@ -193,27 +289,22 @@ export function useViewerZoom({
   useEffect(() => {
     const root = rootRef.current;
     if (!enabled || !root) return;
-    const onWheel = (event: WheelEvent) => {
+    return attachZoomWheelListener(root, (event) => {
       const scroller = scrollerRef.current;
-      // Ctrl+wheel everywhere (a pinch arrives as one), Cmd+wheel on macOS.
-      if (!(event.ctrlKey || (IS_MAC && event.metaKey)) || !scroller || !scroller.contains(event.target as Node)) return;
-      // Chromium would otherwise scroll, and a pinch must never reach the
-      // page zoom; preventDefault needs the listener to be non-passive.
-      event.preventDefault();
+      if (!scroller || !scroller.contains(event.target as Node)) return false;
       const box = scroller.getBoundingClientRect();
       const point = { x: event.clientX - box.left, y: event.clientY - box.top };
       const pixels = wheelPixels(event.deltaY, event.deltaMode);
       if (latest.current.wheel === "smooth") {
         zoomTo(requested.current * wheelZoomFactor(pixels), point, true);
-        return;
+        return true;
       }
       const { min, max } = latest.current;
       const step = wheelStep(wheelCarry.current, pixels, requested.current, min, max);
       wheelCarry.current = step.carry;
       if (step.next !== null) zoomTo(step.next, point);
-    };
-    root.addEventListener("wheel", onWheel, { passive: false });
-    return () => root.removeEventListener("wheel", onWheel);
+      return true;
+    });
   }, [enabled, rootRef, scrollerRef, zoomTo]);
 
   return { zoom, fitted: state.fitted, zoomTo, fit, apply, controls: { zoom, ...controls } };
