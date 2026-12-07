@@ -559,10 +559,7 @@ function WorkerForm({
   onPatchNodeData,
 }: NodeContextPanelProps & { node: FlowNode }): React.ReactElement {
   const d = node.data;
-  if (d.kind !== "worker") return <></>;
-  const w = d.worker;
-  const setWorker = (patch: Partial<LoomWorkerConfig>): void =>
-    onPatchNodeData(node.id, { worker: { ...w, ...patch } });
+  const workerPrompt = d.kind === "worker" ? d.prompt : "";
 
   // {{node:<id>}} chips come from UPSTREAM nodes only.
   const upstream = useMemo(() => upstreamNodeIds(node.id, edges), [node.id, edges]);
@@ -571,7 +568,7 @@ function WorkerForm({
   const insertVariable = useCallback(
     (v: string) => {
       const el = promptRef.current;
-      const cur = d.prompt;
+      const cur = workerPrompt;
       if (!el) {
         onPatchNodeData(node.id, { prompt: cur + v });
         return;
@@ -585,8 +582,13 @@ function WorkerForm({
         el.setSelectionRange(pos, pos);
       });
     },
-    [d.prompt, node.id, onPatchNodeData],
+    [workerPrompt, node.id, onPatchNodeData],
   );
+
+  if (d.kind !== "worker") return <></>;
+  const w = d.worker;
+  const setWorker = (patch: Partial<LoomWorkerConfig>): void =>
+    onPatchNodeData(node.id, { worker: { ...w, ...patch } });
 
   return (
     <>
@@ -959,39 +961,17 @@ function StepForm({
   automationName,
 }: NodeContextPanelProps & { node: FlowNode }): React.ReactElement {
   const d = node.data;
-  if (d.kind !== "step") return <></>;
-  const action = d.action;
-  const setAction = (next: LoomStepAction): void => onPatchNodeData(node.id, { action: next });
-  const patchAction = (patch: Partial<LoomStepAction>): void =>
-    setAction({ ...action, ...patch } as LoomStepAction);
+  const stepActionType = d.kind === "step" ? d.action.type : null;
   const upstream = useMemo(() => upstreamNodeIds(node.id, edges), [node.id, edges]);
 
   // Variable insertion targets the field that was last focused.
   const focusedRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
-  const insertVariable = (v: string): void => {
-    const el = focusedRef.current;
-    if (!el) return;
-    const start = el.selectionStart ?? el.value.length;
-    const end = el.selectionEnd ?? el.value.length;
-    const next = el.value.slice(0, start) + v + el.value.slice(end);
-    const field = el.dataset.field as keyof LoomStepAction | undefined;
-    if (!field) return;
-    patchAction({ [field]: next } as Partial<LoomStepAction>);
-    requestAnimationFrame(() => {
-      el.focus();
-      const pos = start + v.length;
-      el.setSelectionRange(pos, pos);
-    });
-  };
-  const track = (e: React.FocusEvent<HTMLTextAreaElement | HTMLInputElement>): void => {
-    focusedRef.current = e.currentTarget;
-  };
 
-  // ── Run step console ──
+  // Run step console
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<LoomStepResult | null>(null);
   const runNow = useCallback(async () => {
-    if (running) return;
+    if (running || d.kind !== "step") return;
     setRunning(true);
     setResult(null);
     try {
@@ -1021,7 +1001,32 @@ function StepForm({
   // A new node (or a changed action kind) starts with a clean console.
   useEffect(() => {
     setResult(null);
-  }, [node.id, action.type]);
+  }, [node.id, stepActionType]);
+
+  if (d.kind !== "step") return <></>;
+  const action = d.action;
+  const setAction = (next: LoomStepAction): void => onPatchNodeData(node.id, { action: next });
+  const patchAction = (patch: Partial<LoomStepAction>): void =>
+    setAction({ ...action, ...patch } as LoomStepAction);
+
+  const insertVariable = (v: string): void => {
+    const el = focusedRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? el.value.length;
+    const next = el.value.slice(0, start) + v + el.value.slice(end);
+    const field = el.dataset.field as keyof LoomStepAction | undefined;
+    if (!field) return;
+    patchAction({ [field]: next } as Partial<LoomStepAction>);
+    requestAnimationFrame(() => {
+      el.focus();
+      const pos = start + v.length;
+      el.setSelectionRange(pos, pos);
+    });
+  };
+  const track = (e: React.FocusEvent<HTMLTextAreaElement | HTMLInputElement>): void => {
+    focusedRef.current = e.currentTarget;
+  };
 
   const problem = validateStepAction(action);
   const lastOutput = lastOutputs?.[node.id];

@@ -30,7 +30,8 @@ const BUDGETS = path.join(__dirname, "bundle-budgets.json");
 
 // One isolation list and one definition of a cold start for this script and
 // the benchmark harness (scripts/bench/run.cjs, its cold-start suite).
-const { ROOT, bootToWorkspace, ensureHeadlessDisplay, prepareWorkspaceHome } = require("./bench/lib.cjs");
+const { ROOT, bootToWorkspace, prepareWorkspaceHome } = require("./bench/lib.cjs");
+const { keepTestAppOffDesktop } = require("./virtual-display.cjs");
 
 function parseArgs(argv) {
   const options = { runs: 3, idleMs: 5_000, json: null };
@@ -83,7 +84,8 @@ async function main() {
   // Never on the desktop: background mode is forced, and on Linux (where
   // the transparent window that hides it elsewhere is a no-op) a private
   // Xvfb display is required.
-  const display = ensureHeadlessDisplay();
+  process.env.SPARK_E2E_BACKGROUND = "1";
+  const display = keepTestAppOffDesktop();
   const { _electron: electron } = require("playwright");
   const budgets = JSON.parse(fs.readFileSync(BUDGETS, "utf8")).startup ?? {};
 
@@ -109,7 +111,7 @@ async function main() {
   const result = {
     platform: `${process.platform}-${process.arch}`,
     cpus: os.cpus().length,
-    display,
+    display: display ?? "desktop",
     runs,
     median: {
       launchMs: median(runs.map((run) => run.launch)),

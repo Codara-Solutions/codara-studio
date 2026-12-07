@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
-const { useVirtualDisplay } = require("../virtual-display.cjs");
+const { keepTestAppOffDesktop } = require("../virtual-display.cjs");
 
 const ROOT = process.env.CODARA_BENCH_ROOT ? path.resolve(process.env.CODARA_BENCH_ROOT) : path.resolve(__dirname, "..", "..");
 // The one isolation list for every script that boots the app outside the
@@ -75,11 +75,11 @@ function ensureFreshBuild(root = ROOT, { allowStale = false } = {}) {
   return fp;
 }
 
+// The one desktop guard (scripts/virtual-display.cjs): a private display, or
+// a refusal when the windows would open in front of the person at the machine.
 function ensureHeadlessDisplay() {
   process.env.SPARK_E2E_BACKGROUND = "1";
-  const display = useVirtualDisplay();
-  if (process.platform === "linux" && !display) throw new Error("no private Xvfb display available; refusing to open windows on the desktop");
-  return display ?? "background";
+  return keepTestAppOffDesktop(process.env, { throwInstead: true }) ?? "background";
 }
 
 function createIsolatedEnv(osHome, home, cliHomes) {

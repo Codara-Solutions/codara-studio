@@ -52,6 +52,7 @@ import {
 } from "../../lib/useRunExecutionRecord";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useEarlyListReveal } from "./list-reveal";
+import { ConversationMinimap, createVisibleRangeStore, type ConversationMinimapEntry } from "./ConversationMinimap";
 const DirectTurnWork = React.lazy(() => import("./DirectTurn"));
 
 // The conversation stream for one chat. Renders human messages, Cora's own
@@ -67,20 +68,25 @@ type ActivityGroupItem = {
   items: ToolItem[];
 };
 type ConversationItem = ChatTimelineItem | ActivityGroupItem;
+// Everything a row reads. The row renderer below is a module function, so
+// a value can only reach a row through here; Virtuoso re-renders the mounted
+// rows when this object changes, and nothing else does.
 type ConversationRenderContext = {
+  items: ConversationItem[];
+  runId: string;
+  openQuestionId: string | null;
+  latestUndoableCheckpoint: Checkpoint | null;
+  doneMarkerSparkMessageId: string | null;
+  completionVerdict: StepVerdictKind;
+  runBlocked: boolean;
+  retryableCallId: string | null;
+  sendNowOffered: boolean;
   executionByCallId: Map<string, ExecutionTurn>;
   finalAnswerByCallId: Map<string, string>;
   /** Row of the current find match, or -1. */
   findCurrentIndex: number;
   findQuery: string;
 };
-
-interface ConversationMinimapEntry {
-  id: string;
-  index: number;
-  userText: string;
-  assistantText: string | null;
-}
 
 // Tool call streamed from a Claude/Codex/Pi backend via `chat.*`
 // orchestration events, reconstructed by useRunExecutionRecord.
@@ -248,10 +254,21 @@ export default function ChatConversation({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const [readerAtBottom, setReaderAtBottom] = useState(true);
-  // Shows the conversation map while the reader scrolls; at rest it stays out
-  // of sight until hovered.
-  const [scrolling, setScrolling] = useState(false);
-  const [visibleRange, setVisibleRange] = useState({ startIndex: 0, endIndex: 0 });
+  // Scrolling must not re-render the conversation: both values change on
+  // every scroll frame, and as state each change re-rendered this component,
+  // the list and every mounted row. data-scrolling (which shows the
+  // conversation map while the reader scrolls) is set on the node itself, and
+  // the visible range lives in a store only the map reads.
+  const handleIsScrolling = useCallback((isScrolling: boolean) => {
+    const el = conversationRef.current;
+    if (!el) return;
+    if (isScrolling) el.dataset.scrolling = "true";
+    else delete el.dataset.scrolling;
+  }, []);
+  const [visibleRangeStore] = useState(createVisibleRangeStore);
+  const handleMinimapSelect = useCallback((index: number) => {
+    virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
+  }, []);
 
   // One durable projection owns history hydration and live frames. It
   // subscribes before loading events, buffers during hydration, merges by id,
@@ -307,15 +324,6 @@ export default function ChatConversation({
     setFindCurrent(-1);
   };
   const findCurrentIndex = findOpen && findCurrent >= 0 ? findMatches[findCurrent] ?? -1 : -1;
-  const renderContext = useMemo<ConversationRenderContext>(
-    () => ({
-      executionByCallId,
-      finalAnswerByCallId,
-      findCurrentIndex,
-      findQuery,
-    }),
-    [executionByCallId, finalAnswerByCallId, findCurrentIndex, findQuery],
-  );
   // The result manifest is the worker's final-report envelope, written for
   // Cora to review, not for the reader. It no longer gets a row here: the
   // conversation keeps its one-line acknowledgement of a finished worker and
@@ -349,6 +357,42 @@ export default function ChatConversation({
     [run],
   );
 
+  const sendNowOffered = useMemo(() => offersSendNow(run), [run]);
+  const openQuestionId = openQuestion?.id ?? null;
+  const runBlocked = run.status === "blocked";
+  const renderContext = useMemo<ConversationRenderContext>(
+    () => ({
+      items,
+      runId: run.id,
+      openQuestionId,
+      latestUndoableCheckpoint,
+      doneMarkerSparkMessageId,
+      completionVerdict,
+      runBlocked,
+      retryableCallId,
+      sendNowOffered,
+      executionByCallId,
+      finalAnswerByCallId,
+      findCurrentIndex,
+      findQuery,
+    }),
+    [
+      items,
+      run.id,
+      openQuestionId,
+      latestUndoableCheckpoint,
+      doneMarkerSparkMessageId,
+      completionVerdict,
+      runBlocked,
+      retryableCallId,
+      sendNowOffered,
+      executionByCallId,
+      finalAnswerByCallId,
+      findCurrentIndex,
+      findQuery,
+    ],
+  );
+
   return (
     <WorkerWaitContext.Provider value={summarizeWait}>
       <WorkerOpenContext.Provider value={onOpenWorker ?? null}>
@@ -359,7 +403,6 @@ export default function ChatConversation({
         className="cora-conversation"
         style={SCROLL_STYLE}
         data-testid="cora-conversation"
-        data-scrolling={scrolling ? "true" : undefined}
         data-list-revealed={listRevealed ? "true" : undefined}
       >
         {rowCount === 0 ? (
@@ -375,7 +418,7 @@ export default function ChatConversation({
             key={listKey}
             ref={virtuosoRef}
             context={renderContext}
-            style={{ height: "100%", width: "100%" }}
+            style={VIRTUOSO_STYLE}
             totalCount={rowCount}
             // Paint a full short conversation even if Electron has not yet
             // delivered Virtuoso a measurement frame. Twelve rows could stop
@@ -391,74 +434,11 @@ export default function ChatConversation({
             // bottom edge and never falls behind.
             followOutput={readerAtBottom ? "auto" : false}
             atBottomStateChange={setReaderAtBottom}
-            isScrolling={setScrolling}
-            rangeChanged={setVisibleRange}
-            increaseViewportBy={{ top: 600, bottom: 400 }}
-            computeItemKey={(index) =>
-              index < items.length ? timelineItemKey(items[index]) : "live"
-            }
-            itemContent={(index, _data, context) => {
-              const item = items[index];
-              const rowKind = item?.kind === "activity-group" ? "work" : item?.kind ?? "empty";
-              return (
-                <div
-                  className="cora-conversation-column"
-                  data-cora-conversation-column
-                  style={{
-                    ...CONVERSATION_COLUMN_STYLE,
-                    paddingTop: index === 0 ? 20 : 0,
-                    // Padding, not margin: the virtualizer measures each row's
-                    // box, and a child margin would collapse out of it.
-                    paddingBottom: rowGapBelow(item, items[index + 1]),
-                  }}
-                >
-                  <div
-                    className={`cora-timeline-row cora-timeline-row--${rowKind}${
-                      context.findCurrentIndex === index ? " is-find-current" : ""
-                    }`}
-                    data-timeline-kind={rowKind}
-                  >
-                    {item?.kind === "message" ? (
-                      <MessageTurn
-                        item={item}
-                        runId={run.id}
-                        openQuestionId={openQuestion?.id ?? null}
-                        checkpoint={latestUndoableCheckpoint?.messageId === item.id ? latestUndoableCheckpoint : null}
-                        showDoneMarker={doneMarkerSparkMessageId === item.id}
-                        completionVerdict={completionVerdict}
-                        runBlocked={run.status === "blocked"}
-                        failureCardShown={retryableCallId !== null}
-                        sendNowOffered={offersSendNow(run)}
-                        findCurrent={context.findCurrentIndex === index}
-                      />
-                    ) : item?.kind === "tool" ? (
-                      <ToolActivityRow
-                        item={item}
-                        findQuery={context.findCurrentIndex === index ? context.findQuery : ""}
-                        retryRunId={
-                          retryableCallId && item.activity === "manager" && timelineSparkCallId(item) === retryableCallId
-                            ? run.id
-                            : undefined
-                        }
-                        executionTurn={item.activity === "manager" ? context.executionByCallId.get(timelineSparkCallId(item)) : undefined}
-                        // The durable final answer belongs to the turn's LAST
-                        // slice: earlier slices of a question-split turn ended
-                        // before the answer streamed.
-                        finalAnswer={
-                          item.activity === "manager" && !item.traceWindow?.to
-                            ? context.finalAnswerByCallId.get(timelineSparkCallId(item))
-                            : undefined
-                        }
-                      />
-                    ) : item?.kind === "activity-group" ? (
-                      <ActivityGroup item={item} />
-                    ) : (
-                      item ? <StepCard item={item} /> : null
-                    )}
-                  </div>
-                </div>
-              );
-            }}
+            isScrolling={handleIsScrolling}
+            rangeChanged={visibleRangeStore.set}
+            increaseViewportBy={VIRTUOSO_OVERSCAN}
+            computeItemKey={conversationRowKey}
+            itemContent={renderConversationRow}
             // "At bottom" must mean "you can actually SEE the last row", not
             // "the scroller is within 4px of its end" (Virtuoso's default):
             // with the tight default a reader a few pixels short of the end
@@ -467,15 +447,13 @@ export default function ChatConversation({
             atBottomThreshold={72}
             // Holds the last message's hover line (MESSAGE_META_GAP) so it
             // never lands under the composer edge.
-            components={{ Footer: () => <div style={{ height: MESSAGE_META_GAP }} /> }}
+            components={VIRTUOSO_COMPONENTS}
           />
         )}
         <ConversationMinimap
           entries={minimapEntries}
-          visibleRange={visibleRange}
-          onSelect={(index) => {
-            virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
-          }}
+          visibleRangeStore={visibleRangeStore}
+          onSelect={handleMinimapSelect}
         />
         {findOpen && (
           <div className="cora-find-bar" role="search">
@@ -592,54 +570,78 @@ function minimapText(value: string): string {
     .slice(0, 220);
 }
 
-function ConversationMinimap({
-  entries,
-  visibleRange,
-  onSelect,
-}: {
-  entries: ConversationMinimapEntry[];
-  visibleRange: { startIndex: number; endIndex: number };
-  onSelect: (index: number) => void;
-}) {
-  const [activeId, setActiveId] = useState<string | null>(null);
-  if (entries.length < 7) return null;
-  const active = entries.find((entry) => entry.id === activeId) ?? null;
+function conversationRowKey(index: number, _data: unknown, context: ConversationRenderContext): string {
+  const item = context.items[index];
+  return item ? timelineItemKey(item) : "live";
+}
+
+// A module function, not a closure: a row can read only its context, so no
+// value the component computes can be left out of what refreshes it.
+function renderConversationRow(index: number, _data: unknown, context: ConversationRenderContext) {
+  const { items, retryableCallId } = context;
+  const item = items[index];
+  const rowKind = item?.kind === "activity-group" ? "work" : item?.kind ?? "empty";
   return (
-    <nav
-      className="cora-timeline-minimap"
-      aria-label="Conversation map"
-      onMouseLeave={() => setActiveId(null)}
+    <div
+      className="cora-conversation-column"
+      data-cora-conversation-column
+      style={{
+        ...CONVERSATION_COLUMN_STYLE,
+        paddingTop: index === 0 ? 20 : 0,
+        // Padding, not margin: the virtualizer measures each row's
+        // box, and a child margin would collapse out of it.
+        paddingBottom: rowGapBelow(item, items[index + 1]),
+      }}
     >
-      <div className="cora-timeline-minimap__rail" aria-hidden />
-      {entries.map((entry, entryIndex) => {
-        const inView = entry.index >= visibleRange.startIndex && entry.index <= visibleRange.endIndex;
-        const selected = activeId === entry.id;
-        return (
-          <button
-            key={entry.id}
-            type="button"
-            className={`cora-timeline-minimap__mark${inView ? " is-visible" : ""}${selected ? " is-active" : ""}`}
-            style={{ top: `${entries.length === 1 ? 0 : (entryIndex / (entries.length - 1)) * 100}%` }}
-            aria-label={`Jump to: ${entry.userText}`}
-            onMouseEnter={() => setActiveId(entry.id)}
-            onFocus={() => setActiveId(entry.id)}
-            onBlur={() => setActiveId(null)}
-            onClick={() => onSelect(entry.index)}
+      <div
+        className={`cora-timeline-row cora-timeline-row--${rowKind}${
+          context.findCurrentIndex === index ? " is-find-current" : ""
+        }`}
+        data-timeline-kind={rowKind}
+      >
+        {item?.kind === "message" ? (
+          <MessageTurn
+            item={item}
+            runId={context.runId}
+            openQuestionId={context.openQuestionId}
+            checkpoint={
+              context.latestUndoableCheckpoint?.messageId === item.id ? context.latestUndoableCheckpoint : null
+            }
+            showDoneMarker={context.doneMarkerSparkMessageId === item.id}
+            completionVerdict={context.completionVerdict}
+            runBlocked={context.runBlocked}
+            failureCardShown={retryableCallId !== null}
+            sendNowOffered={context.sendNowOffered}
+            findCurrent={context.findCurrentIndex === index}
           />
-        );
-      })}
-      {active ? (
-        <div
-          className="cora-timeline-minimap__preview spark-glass--strong spark-overlay-surface"
-          style={{
-            top: `${entries.length === 1 ? 0 : (entries.findIndex((entry) => entry.id === active.id) / (entries.length - 1)) * 100}%`,
-          }}
-        >
-          <strong>{active.userText}</strong>
-          {active.assistantText ? <span>{active.assistantText}</span> : null}
-        </div>
-      ) : null}
-    </nav>
+        ) : item?.kind === "tool" ? (
+          <ToolActivityRow
+            item={item}
+            findQuery={context.findCurrentIndex === index ? context.findQuery : ""}
+            retryRunId={
+              retryableCallId && item.activity === "manager" && timelineSparkCallId(item) === retryableCallId
+                ? context.runId
+                : undefined
+            }
+            executionTurn={
+              item.activity === "manager" ? context.executionByCallId.get(timelineSparkCallId(item)) : undefined
+            }
+            // The durable final answer belongs to the turn's LAST
+            // slice: earlier slices of a question-split turn ended
+            // before the answer streamed.
+            finalAnswer={
+              item.activity === "manager" && !item.traceWindow?.to
+                ? context.finalAnswerByCallId.get(timelineSparkCallId(item))
+                : undefined
+            }
+          />
+        ) : item?.kind === "activity-group" ? (
+          <ActivityGroup item={item} />
+        ) : item ? (
+          <StepCard item={item} />
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -853,6 +855,15 @@ const ACTIVITY_GAP = 0;
 // reserving height at rest, so that gap must hold it: a 2px offset, the 18px
 // line, and 8px clear of whatever row comes next.
 const MESSAGE_META_GAP = 28;
+const VIRTUOSO_STYLE: React.CSSProperties = { height: "100%", width: "100%" };
+const VIRTUOSO_OVERSCAN = { top: 600, bottom: 400 };
+const VIRTUOSO_FOOTER_STYLE: React.CSSProperties = { height: MESSAGE_META_GAP };
+
+function ConversationFooter() {
+  return <div style={VIRTUOSO_FOOTER_STYLE} />;
+}
+
+const VIRTUOSO_COMPONENTS = { Footer: ConversationFooter };
 
 function isActivityRow(item: ConversationItem | undefined): boolean {
   return (
@@ -995,7 +1006,7 @@ const MessageTurn = React.memo(function MessageTurn({
           {/* Time and copy are reference, shown on hover; only the delivery
               state and its controls stay visible at rest. */}
           <span className="cora-user-turn__hover-meta">
-            <time dateTime={item.at} title={new Date(item.at).toLocaleString()} style={USER_TIME_STYLE}>
+            <time dateTime={item.at} title={formatMessageTitle(item.at)} style={USER_TIME_STYLE}>
               {formatMessageTime(item.at)}
             </time>
             <CopyMessageControl text={item.text} />
@@ -1123,10 +1134,43 @@ const MessageTurn = React.memo(function MessageTurn({
   );
 });
 
+// Built once per time zone: every message on screen formats its time on each
+// render, and building an Intl.DateTimeFormat costs far more than using one.
+// A formatter keeps the zone it was built in, so when the system's zone
+// changes while the app is open (the offset check is the cheap sign of that)
+// they are built again.
+let messageFormats: { offset: number; time: Intl.DateTimeFormat; title: Intl.DateTimeFormat } | null = null;
+
+function currentMessageFormats(): { time: Intl.DateTimeFormat; title: Intl.DateTimeFormat } {
+  const offset = new Date().getTimezoneOffset();
+  if (messageFormats?.offset !== offset) {
+    messageFormats = {
+      offset,
+      time: new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }),
+      // The fields Date.prototype.toLocaleString() shows when given no options.
+      title: new Intl.DateTimeFormat(undefined, {
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+      }),
+    };
+  }
+  return messageFormats;
+}
+
 export function formatMessageTime(iso: string): string {
   const time = new Date(iso);
   if (!Number.isFinite(time.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(time);
+  return currentMessageFormats().time.format(time);
+}
+
+export function formatMessageTitle(iso: string): string {
+  const time = new Date(iso);
+  if (!Number.isFinite(time.getTime())) return "";
+  return currentMessageFormats().title.format(time);
 }
 
 function CopyMessageControl({ text }: { text: string }) {
@@ -1157,7 +1201,7 @@ function CopyMessageControl({ text }: { text: string }) {
 function AssistantMessageMeta({ text, at }: { text: string; at: string }) {
   return (
     <div className="cora-assistant-turn__meta">
-      <time dateTime={at} title={new Date(at).toLocaleString()} style={USER_TIME_STYLE}>
+      <time dateTime={at} title={formatMessageTitle(at)} style={USER_TIME_STYLE}>
         {formatMessageTime(at)}
       </time>
       <CopyMessageControl text={text} />
