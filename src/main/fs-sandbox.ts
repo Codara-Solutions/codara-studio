@@ -53,35 +53,113 @@ import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-p
 let seededRoots: string[] = [];
 let workspaceRoots: string[] = [];
 
-function resolveAll(roots: string[]): string[] {
+// Cache resolved root realpaths for 5 s so repeated ui:setAllowedRoots state
+// syncs do not block the main loop with redundant realpathSync calls.
+const REALPATH_CACHE_TTL_MS = 5_000;
+const MAX_REALPATH_CACHE = 256;
+const realSpellingCache = new Map<string, { at: number; paths: string[] }>();
+const nativeSpellingCache = new Map<string, { at: number; paths: string[] }>();
+let lastSeededInput: string[] | null = null;
+let lastAllowedInput: string[] | null = null;
+
+function rememberSpelling(
+  cache: Map<string, { at: number; paths: string[] }>,
+  key: string,
+  paths: string[],
+  now: number,
+): void {
+  cache.delete(key);
+  cache.set(key, { at: now, paths });
+  while (cache.size > MAX_REALPATH_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+function sameStringList(a: readonly string[] | null, b: readonly string[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function normalizeInputRoots(roots: string[]): string[] {
   return roots
     .filter((r): r is string => typeof r === "string" && r.length > 0)
-    // ssh:// remote roots are not local filesystem paths — path.resolve would
+    // ssh:// remote roots are not local filesystem paths: path.resolve would
     // turn them into garbage relative to cwd. Remote fs access is authorized
     // by its own remote-root check (see isAllowedReadPath), not this list.
     .filter((r) => !isRemotePath(r))
-    .flatMap((r) => withRealSpelling(path.resolve(r)));
+    .map((r) => path.resolve(r));
+}
+
+function resolveAll(resolvedInputs: string[], previousInputs: string[] | null): string[] {
+  const now = Date.now();
+  const prevSet = previousInputs ? new Set(previousInputs) : null;
+  if (prevSet) {
+    const nextSet = new Set(resolvedInputs);
+    for (const oldRoot of prevSet) {
+      if (!nextSet.has(oldRoot)) realSpellingCache.delete(oldRoot);
+    }
+  }
+  return resolvedInputs.flatMap((r) => {
+    const fresh = !prevSet || !prevSet.has(r);
+    return withRealSpelling(r, now, fresh);
+  });
 }
 
 // A root and its canonical spelling are the same folder, and callers that
 // resolve symlinks first (the share offer, the verify gate) ask with the
 // canonical one: on macOS /tmp and /var/folders live under /private. Adding the
 // real path widens nothing; links inside a root are still not followed.
-function withRealSpelling(root: string): string[] {
+function withRealSpelling(root: string, now = Date.now(), bypassCache = false): string[] {
+  if (!bypassCache) {
+    const cached = realSpellingCache.get(root);
+    if (cached && now - cached.at < REALPATH_CACHE_TTL_MS) return cached.paths;
+  }
+  let paths: string[];
   try {
     const real = realpathSync(root);
-    return real === root ? [root] : [root, real];
+    paths = real === root ? [root] : [root, real];
   } catch {
-    return [root];
+    paths = [root];
   }
+  rememberSpelling(realSpellingCache, root, paths, now);
+  return paths;
 }
 
 export function setSeededRoots(roots: string[]): void {
-  seededRoots = resolveAll(roots);
+  const normalized = normalizeInputRoots(roots);
+  const now = Date.now();
+  if (
+    sameStringList(lastSeededInput, normalized) &&
+    normalized.every((r) => {
+      const cached = realSpellingCache.get(r);
+      return cached !== undefined && now - cached.at < REALPATH_CACHE_TTL_MS;
+    })
+  ) {
+    return;
+  }
+  seededRoots = resolveAll(normalized, lastSeededInput);
+  lastSeededInput = normalized;
 }
 
 export function setAllowedRoots(roots: string[]): void {
-  workspaceRoots = resolveAll(roots);
+  const normalized = normalizeInputRoots(roots);
+  const now = Date.now();
+  if (
+    sameStringList(lastAllowedInput, normalized) &&
+    normalized.every((r) => {
+      const cached = realSpellingCache.get(r);
+      return cached !== undefined && now - cached.at < REALPATH_CACHE_TTL_MS;
+    })
+  ) {
+    return;
+  }
+  workspaceRoots = resolveAll(normalized, lastAllowedInput);
+  lastAllowedInput = normalized;
 }
 
 // Single files outside every root that an agent opened in the editor for the
@@ -137,13 +215,21 @@ const holds = (outer: string, inner: string, fold = false): boolean => {
 };
 
 // The native realpath gives the case on disk (macOS) and long names (Windows 8.3).
-function withNativeSpelling(root: string): string[] {
+function withNativeSpelling(root: string, allowCache = false): string[] {
+  const now = Date.now();
+  if (allowCache) {
+    const cached = nativeSpellingCache.get(root);
+    if (cached && now - cached.at < REALPATH_CACHE_TTL_MS) return cached.paths;
+  }
+  let paths: string[];
   try {
     const real = realpathSync.native(root);
-    return real === root ? [root] : [root, real];
+    paths = real === root ? [root] : [root, real];
   } catch {
-    return [root];
+    paths = [root];
   }
+  if (allowCache) rememberSpelling(nativeSpellingCache, root, paths, now);
+  return paths;
 }
 
 /** The spellings to grant for `folder`, or null when it is refused. */
@@ -151,8 +237,8 @@ function paneFolderSpellings(folder: string): string[] | null {
   if (typeof folder !== "string" || !path.isAbsolute(folder) || isRemotePath(folder)) return null;
   const fold = foldsCase();
   const spellings = withNativeSpelling(path.resolve(folder));
-  const codara = withNativeSpelling(path.resolve(codaraHome()));
-  const guarded = [...withNativeSpelling(path.resolve(os.homedir())), ...codara];
+  const codara = withNativeSpelling(path.resolve(codaraHome()), true);
+  const guarded = [...withNativeSpelling(path.resolve(os.homedir()), true), ...codara];
   const worktrees = codara.map((dir) => path.join(dir, "worktrees"));
   for (const spelling of spellings) {
     if (path.parse(spelling).root.toLowerCase() === spelling.toLowerCase()) return null;
