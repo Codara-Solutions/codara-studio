@@ -9,7 +9,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { useVirtualDisplay } = require("../virtual-display.cjs");
 
-const ROOT = path.resolve(__dirname, "..", "..");
+const ROOT = process.env.CODARA_BENCH_ROOT ? path.resolve(process.env.CODARA_BENCH_ROOT) : path.resolve(__dirname, "..", "..");
 const INHERITED_KEYS = [
   "CODARA_HOME_DIR", "SPARK_HOME_DIR", "SPARK_USER_DATA_DIR", "SPARK_AGENT_SOCKET",
   "SPARK_AGENT_TOKEN", "SPARK_AGENT_PANE_ID", "SPARK_HOOK_URL", "SPARK_HOOK_TOKEN",
