@@ -1,8 +1,13 @@
-import React, { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
-import { rehypeHighlightShared } from "../../lib/rehype-highlight-shared";
+import {
+  getHighlightLanguageVersion,
+  rehypeHighlightShared,
+  subscribeHighlightLanguageLoaded,
+} from "../../lib/rehype-highlight-shared";
+import { SizeBoundedLru } from "../../lib/size-bounded-lru";
 import {
   classifyChatHref,
   codeSpanFileReference,
@@ -24,6 +29,42 @@ const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkTabLinks];
 // react-markdown still rebuilds its processor per render; the shared plugin
 // keeps the highlighter it attaches from being rebuilt with it.
 const REHYPE_PLUGINS = [rehypeHighlightShared];
+
+const MarkdownStreamingContext = React.createContext(false);
+
+// Bounded by total source characters rather than entry count so many short
+// turns stay hot during Virtuoso scroll-back while huge pastes cannot balloon
+// renderer memory.
+const MAX_RENDERED_MARKDOWN_CACHE_CHARS = 512 * 1024;
+const MAX_SINGLE_MARKDOWN_CHARS = 128 * 1024;
+const renderedMarkdownCache = new SizeBoundedLru<string, React.ReactElement>(
+  MAX_RENDERED_MARKDOWN_CACHE_CHARS,
+  MAX_SINGLE_MARKDOWN_CHARS,
+);
+let renderedCacheGrammarVersion = -1;
+
+function renderCachedMarkdown(text: string, grammarVersion: number): React.ReactElement {
+  if (grammarVersion !== renderedCacheGrammarVersion) {
+    renderedMarkdownCache.clear();
+    renderedCacheGrammarVersion = grammarVersion;
+  }
+  const cacheable = text.length <= MAX_SINGLE_MARKDOWN_CHARS;
+  if (cacheable) {
+    const cached = renderedMarkdownCache.get(text);
+    if (cached) return cached;
+  }
+  const rendered = ReactMarkdown({
+    remarkPlugins: REMARK_PLUGINS,
+    rehypePlugins: REHYPE_PLUGINS,
+    components: COMPONENTS,
+    urlTransform: chatUrlTransform,
+    children: text,
+  });
+  if (cacheable) {
+    renderedMarkdownCache.set(text, rendered, text.length);
+  }
+  return rendered;
+}
 
 // The workspace that relative paths in an answer belong to. Null (the
 // default) keeps links external-only, for markdown rendered outside a run.
@@ -202,14 +243,16 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
   // The newline between pieces is the text node the whole document's hast
   // puts between top-level blocks, so the DOM matches an unsplit render.
   return (
-    <div className="cora-md">
-      {blocks.map((block, index) => (
-        <React.Fragment key={index}>
-          {index > 0 && "\n"}
-          <MarkdownBlock text={block} />
-        </React.Fragment>
-      ))}
-    </div>
+    <MarkdownStreamingContext.Provider value={streaming}>
+      <div className="cora-md">
+        {blocks.map((block, index) => (
+          <React.Fragment key={index}>
+            {index > 0 && "\n"}
+            <MarkdownBlock text={block} />
+          </React.Fragment>
+        ))}
+      </div>
+    </MarkdownStreamingContext.Provider>
   );
 }
 
@@ -217,7 +260,17 @@ export default React.memo(Markdown);
 
 // Memoized per piece: while a reply streams, only the piece still growing
 // gets new text, so the finished ones above it are never parsed again.
+// Settled (non-streaming) blocks reuse the size-bounded rendered element LRU
+// so Virtuoso remounts during scroll-back skip remark/rehype parsing.
 const MarkdownBlock = React.memo(function MarkdownBlock({ text }: { text: string }) {
+  const streaming = useContext(MarkdownStreamingContext);
+  const grammarVersion = useSyncExternalStore(
+    subscribeHighlightLanguageLoaded,
+    getHighlightLanguageVersion,
+  );
+  if (!streaming) {
+    return renderCachedMarkdown(text, grammarVersion);
+  }
   return (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
