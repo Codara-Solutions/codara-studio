@@ -142,25 +142,13 @@ function parseNumstatZ(stdout: string, into: Map<string, GitFileDiffStat>): void
 
 // Untracked files never appear in `git diff`, but a review list without their
 // line counts reads as "empty change". Count the lines ourselves; NUL bytes
-// mark a binary. Bounded concurrency + reusable 64 KiB chunk reads avoid
-// allocating 1,000 full file buffers at once and stop on the first binary
-// chunk, while single-byte Buffer.indexOf hits libc SIMD memchr.
+// mark a binary. Capped size keeps a stray huge asset from stalling the poll.
+// A status can list 1,000 untracked files: 16 readers with one reused 64 KiB
+// buffer each avoid holding every file in memory at once, a binary stops at
+// its first chunk with a NUL, and Buffer.indexOf counts newlines in native code.
 const UNTRACKED_STAT_MAX_BYTES = 4 * 1024 * 1024;
 const UNTRACKED_STAT_CHUNK_BYTES = 64 * 1024;
 const UNTRACKED_STAT_CONCURRENCY = 16;
-
-export function countUntrackedBufferStat(buffer: Buffer): GitFileDiffStat {
-  if (buffer.indexOf(0) !== -1) return { additions: 0, deletions: 0, binary: true };
-  if (buffer.length === 0) return { additions: 0, deletions: 0, binary: false };
-  let lines = 0;
-  let pos = buffer.indexOf(10, 0);
-  while (pos !== -1) {
-    lines += 1;
-    pos = buffer.indexOf(10, pos + 1);
-  }
-  if (buffer[buffer.length - 1] !== 10) lines += 1;
-  return { additions: lines, deletions: 0, binary: false };
-}
 
 async function statUntrackedWithScratch(
   cwd: string,
