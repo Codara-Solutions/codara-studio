@@ -98,6 +98,8 @@ import {
   type TerminalScreenModes,
 } from "./terminalScreenModes";
 import { createTerminalRightClickHandler, isRightButtonReport } from "./terminalRightClick";
+import { isSoftwareGpuActive } from "../../theme/ThemeProvider";
+import { createWebglHardwareProbe, terminalWebglPool, type WebglPoolEntry } from "./webglPool";
 
 export type { SparkOpenInput };
 
@@ -108,24 +110,10 @@ const FIT_DEBOUNCE_MS = 8;
 // renderer, so a machine that can't hold a context (GPU eviction storms, driver
 // flake) doesn't thrash a new addon on every tab switch.
 const WEBGL_MAX_RELOADS = 3;
-// Whether this renderer process can create a WebGL2 context at all. With
-// hardware acceleration off (the Wayland software fallback) it cannot, and
-// the addon then fails inside term.open where the error is swallowed, leaving
-// a handle to an addon that never started. Probed once: the answer cannot
-// change without a restart.
-let webgl2Supported: boolean | null = null;
-function canUseWebgl2(): boolean {
-  if (webgl2Supported !== null) return webgl2Supported;
-  try {
-    const gl = document.createElement("canvas").getContext("webgl2");
-    webgl2Supported = gl !== null;
-    // Chromium caps live contexts per window; give the probe's back now.
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-  } catch {
-    webgl2Supported = false;
-  }
-  return webgl2Supported;
-}
+const canUseWebgl2 = createWebglHardwareProbe({
+  isSoftwareGpu: isSoftwareGpuActive,
+  createContext: () => document.createElement("canvas").getContext("webgl2"),
+});
 // How long to wait after an alt-screen leave before deciding it was an exit.
 // Long enough for the agent's restored frame to reach the rows, short enough
 // that a real exit clears the chip promptly.
@@ -813,6 +801,8 @@ export function useTerminalSession({
   hibernationRef.current = hibernation;
   const sleepingRef = useRef(false);
   const wakeRef = useRef<(() => void) | null>(null);
+  const releaseWebglRef = useRef<(() => void) | null>(null);
+  const ensureVisibleWebglRef = useRef<(() => void) | null>(null);
   const onWokeRef = useRef(onWoke);
   onWokeRef.current = onWoke;
   const onAsleepRef = useRef(onAsleep);
@@ -1245,6 +1235,7 @@ export function useTerminalSession({
           if (webgl === addon) {
             webgl = null;
             webglLost = true;
+            terminalWebglPool.delete(sessionId);
           }
           // Disposing the WebGL addon makes xterm fall back to the DOM renderer.
           // The DOM renderer derives a WIDER css cell width than WebGL (it does
@@ -1260,20 +1251,64 @@ export function useTerminalSession({
           refitAfterRendererSwapRef.current?.();
         });
       };
+      const releaseWebgl = () => {
+        terminalWebglPool.delete(sessionId);
+        if (!webgl) return;
+        try {
+          webgl.dispose();
+        } catch {
+          /* ignore */
+        }
+        webgl = null;
+        webglLost = false;
+      };
+      const webglPoolEntry: WebglPoolEntry = {
+        isVisible: () => visibleRef.current,
+        release: releaseWebgl,
+      };
       const loadWebgl = (): boolean => {
         if (!canUseWebgl2()) return false;
+        if (!visibleRef.current || hibernatedRef.current || sleepingRef.current) return false;
+        terminalWebglPool.evictHiddenForSlot(sessionId);
         try {
           const addon = new WebglAddon();
           attachWebglLossHandler(addon);
           term.loadAddon(addon);
           webgl = addon;
           webglLost = false;
+          terminalWebglPool.touch(sessionId, webglPoolEntry);
           return true;
         } catch {
           webgl = null;
+          terminalWebglPool.delete(sessionId);
           return false;
         }
       };
+
+      releaseWebglRef.current = releaseWebgl;
+      cleanups.push(() => {
+        releaseWebgl();
+        if (releaseWebglRef.current === releaseWebgl) {
+          releaseWebglRef.current = null;
+        }
+      });
+
+      const ensureVisibleWebgl = () => {
+        if (hibernatedRef.current || sleepingRef.current || !visibleRef.current) return;
+        if (webgl) {
+          terminalWebglPool.touch(sessionId, webglPoolEntry);
+          return;
+        }
+        if (!webglLost && loadWebgl()) {
+          refitAfterRendererSwapRef.current?.();
+        }
+      };
+      ensureVisibleWebglRef.current = ensureVisibleWebgl;
+      cleanups.push(() => {
+        if (ensureVisibleWebglRef.current === ensureVisibleWebgl) {
+          ensureVisibleWebglRef.current = null;
+        }
+      });
 
       // Renderer recovery on pane re-activation. Two failure modes are healed
       // here, both invisible until the pane is shown again — this is the fix for
@@ -1298,6 +1333,8 @@ export function useTerminalSession({
         if (!webgl && webglLost && webglReloads < WEBGL_MAX_RELOADS) {
           webglReloads += 1;
           if (loadWebgl()) refitAfterRendererSwapRef.current?.();
+        } else if (!webgl && !webglLost) {
+          ensureVisibleWebgl();
         } else if (webgl) {
           // Find the WebGL renderer's OWN canvas. .xterm-screen also holds the
           // renderer's link layer — a 2D canvas (class xterm-link-layer) that is
@@ -1327,15 +1364,17 @@ export function useTerminalSession({
               /* ignore */
             }
             webgl = null;
+            terminalWebglPool.delete(sessionId);
             if (webglReloads < WEBGL_MAX_RELOADS && loadWebgl()) {
               webglReloads += 1;
             }
             // DOM fallback also changes cell metrics and needs a PTY resize.
             refitAfterRendererSwapRef.current?.();
           } else {
-            // Live context — clear any prior reload debt so a single future loss
-            // still gets the full reload budget.
+            // Live context: clear any prior reload debt so a single future loss
+            // still gets the full reload budget, and mark this pane warm in LRU.
             webglReloads = 0;
+            terminalWebglPool.touch(sessionId, webglPoolEntry);
           }
         }
         try {
@@ -3530,6 +3569,7 @@ export function useTerminalSession({
           // Codara stopped the idle agent (agent hibernation). Not an exit the
           // user should read as one: keep the output, say how it comes back.
           sleepingRef.current = true;
+          releaseWebgl();
           term.options.disableStdin = true;
           term.write(`\r\n\x1b[2m[asleep to save memory: press Resume or Enter to continue]\x1b[0m\r\n`);
           onExitRef.current?.(info);
@@ -4468,6 +4508,23 @@ export function useTerminalSession({
       hiddenReplayPendingRef.current = true;
     }
   }, [visible]);
+
+  // Keep up to MAX_WEBGL_PANES recently visible panes warm in the shared LRU
+  // pool; release immediately on hibernation, and attach on the next rAF when
+  // an evicted or newly revealed pane becomes visible.
+  useEffect(() => {
+    if (hibernated) {
+      releaseWebglRef.current?.();
+      return;
+    }
+    if (!visible) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (visibleRef.current && !hibernatedRef.current && !sleepingRef.current) {
+        ensureVisibleWebglRef.current?.();
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [visible, hibernated]);
 
   // Agent hibernation: a sleeping pane resumes only once the user asked for
   // it (Resume, Enter) and it is on screen. Showing it alone never does:

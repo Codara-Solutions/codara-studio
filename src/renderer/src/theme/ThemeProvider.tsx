@@ -12,6 +12,7 @@ import {
   type ThemePref,
 } from "@shared/types";
 import { readAppTokens } from "../lib/theme-tokens";
+import { terminalWebglPool } from "../components/Terminal/webglPool";
 import { ThemeContext, type ThemeContextValue } from "./theme-context";
 
 // Codara uses named workbench themes. The selected theme
@@ -132,6 +133,10 @@ function applyGlassTuning(): void {
     .forEach((node, i) => node.setAttribute("scale", String(scales[i] ?? center)));
 }
 
+export function isSoftwareGpuActive(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.gpu === "software";
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => readFastShadow());
 
@@ -150,6 +155,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       }
       applyGlassTuning();
     });
+    void window.spark.gpuDrawing
+      ?.status?.()
+      .then((gpuStatus) => {
+        if (!alive) return;
+        if (gpuStatus && gpuStatus.activeNow === false) {
+          document.documentElement.dataset.gpu = "software";
+          terminalWebglPool.releaseAll();
+        } else {
+          delete document.documentElement.dataset.gpu;
+        }
+      })
+      .catch(() => undefined);
     const off = window.spark.preferences.onChanged((change) => {
       if (change.key === "glassEffects") {
         applyGlassAttr(change.value !== false);
