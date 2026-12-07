@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { performance } = require("node:perf_hooks");
-const { ROOT, median, prepareWorkspaceHome, round2 } = require("./lib.cjs");
+const { launchApp, prepareWorkspaceHome, round2, spreadAll } = require("./lib.cjs");
 
 const GENERATOR_SOURCE = `"use strict";
 const fs = require("node:fs");
@@ -29,6 +29,13 @@ const wait = setInterval(() => {
   })();
 }, 5);
 `;
+
+// The end markers only say each generator finished; output dropped on the
+// way would make the burst drain sooner and read as a gain.
+function assertBurstComplete(receivedBytes, panes, bytesPerPane, round) {
+  const expectedBytes = panes * bytesPerPane;
+  if (!(receivedBytes >= expectedBytes)) throw new Error(`pty burst round ${round}: received ${receivedBytes} bytes, expected at least ${expectedBytes}`);
+}
 
 async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPerPane, round }) {
   const roundDir = path.join(workDir, `round-${round}`);
@@ -64,12 +71,14 @@ async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPer
   );
 
   const deadline = Date.now() + 30_000;
+  let ready = 0;
   while (Date.now() < deadline) {
-    let ready = 0;
+    ready = 0;
     for (let i = 0; i < panes; i += 1) if (fs.existsSync(path.join(roundDir, `ready-${i}`))) ready += 1;
     if (ready === panes) break;
     await new Promise((r) => setTimeout(r, 20));
   }
+  if (ready !== panes) throw new Error(`pty burst round ${round}: only ${ready} of ${panes} generators started`);
 
   await app.evaluate(() => {
     const perfHooks = typeof process.getBuiltinModule === "function"
@@ -103,17 +112,18 @@ async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPer
     await Promise.all(st.ids.map((id) => window.spark.pty.dispose(id).catch(() => {})));
   });
 
+  assertBurstComplete(receivedBytes, panes, bytesPerPane, round);
   return { ...eld, burstDrainMs: round2(burstDrainMs), receivedBytes };
 }
 
 async function runPtyBurst(electron, { runs = 3, panes = 20, bytesPerPane = 2 * 1024 * 1024 } = {}) {
   const osHome = fs.mkdtempSync(path.join(os.tmpdir(), "codara-bench-pty-os-"));
   const { root, ws, env } = prepareWorkspaceHome("codara-bench-pty-", osHome, "ws-pty", "pty-bench");
-  const generatorPath = path.join(root, "burst-gen.cjs");
-  fs.writeFileSync(generatorPath, GENERATOR_SOURCE, "utf8");
-
-  const app = await electron.launch({ args: [ROOT], env, timeout: 60_000 });
+  let app = null;
   try {
+    const generatorPath = path.join(root, "burst-gen.cjs");
+    fs.writeFileSync(generatorPath, GENERATOR_SOURCE, "utf8");
+    app = await launchApp(electron, env);
     const page = await app.firstWindow({ timeout: 60_000 });
     await page.locator('[data-workspace-id="ws-pty"]').first().waitFor({ state: "visible", timeout: 60_000 });
     await page.waitForTimeout(800);
@@ -124,13 +134,13 @@ async function runPtyBurst(electron, { runs = 3, panes = 20, bytesPerPane = 2 * 
       samples.push(await runBurstOnce(app, page, { workDir: ws, generatorPath, panes, bytesPerPane, round: r }));
       await page.waitForTimeout(500);
     }
-    const keys = ["eventLoopP50Ms", "eventLoopP95Ms", "eventLoopP99Ms", "eventLoopMaxMs", "burstDrainMs"];
-    return { panes, bytesPerPane, totalBytes: panes * bytesPerPane, runs: samples, median: Object.fromEntries(keys.map((k) => [k, median(samples.map((s) => s[k]))])) };
+    const keys = ["eventLoopP50Ms", "eventLoopP95Ms", "eventLoopP99Ms", "eventLoopMaxMs", "burstDrainMs", "receivedBytes"];
+    return { panes, bytesPerPane, totalBytes: panes * bytesPerPane, runs: samples, summary: spreadAll(samples, keys) };
   } finally {
-    await app.close().catch(() => {});
+    await app?.close().catch(() => {});
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(osHome, { recursive: true, force: true });
   }
 }
 
-module.exports = { runPtyBurst };
+module.exports = { assertBurstComplete, runPtyBurst };
