@@ -10,8 +10,10 @@
 //   - a composer shortcut pressed before the chat chunk loaded reaches the
 //     composer once it mounts (sendToComposer); the old next-frame broadcast
 //     reached no one
-//   - a chunk that fails to load shows a retry in its own place, and Retry
-//     loads it; an ordinary render error still reaches the app's boundary
+//   - the shortcut still reaches listeners outside the chat chunk on the next
+//     frame, so a chat that remembers a worker grid comes back at once
+//   - a chunk that fails to load shows a retry in its own place (none for a
+//     workspace that is not shown), and Retry loads it; an ordinary render error still reaches the app's boundary
 //   - the idle preload loads the chunks one at a time, in order, and stops
 //     when cancelled
 // Then the wiring in App.tsx, the chip cache that keeps ChatComposer out of
@@ -81,8 +83,9 @@ async function latch(Host) {
 }
 
 const got = [];
-function FakeComposer() {
+function FakeComposer({ visible = true }) {
   useEffect(() => {
+    if (!visible) return;
     const onFocus = () => got.push("focus");
     window.addEventListener("spark:focus-composer", onFocus);
     const release = composerListenerMounted();
@@ -90,8 +93,8 @@ function FakeComposer() {
       release();
       window.removeEventListener("spark:focus-composer", onFocus);
     };
-  }, []);
-  return <div data-composer />;
+  }, [visible]);
+  return <div data-composer hidden={!visible} />;
 }
 
 async function shortcut(waitForChunk) {
@@ -105,6 +108,37 @@ async function shortcut(waitForChunk) {
   else window.requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("spark:focus-composer")));
   await tick(400);
   const result = { got: [...got], mounted: Boolean(el.querySelector("[data-composer]")) };
+  root.unmount();
+  el.remove();
+  return result;
+}
+
+// The chat tab remembers a worker grid: the chat stays hidden (its composer
+// does not listen) until the always-mounted surface memory hears
+// spark:focus-composer and brings the conversation back.
+function RememberedSurface({ chat }) {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const leave = () => setVisible(true);
+    window.addEventListener("spark:focus-composer", leave);
+    return () => window.removeEventListener("spark:focus-composer", leave);
+  }, []);
+  return <Suspense fallback={null}><chat.Component visible={visible} /></Suspense>;
+}
+
+async function rememberedSurface() {
+  got.length = 0;
+  const chat = lazyPart("Chat", () => Promise.resolve({ default: FakeComposer }));
+  await chat.preload();
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  root.render(<RememberedSurface chat={chat} />);
+  await tick();
+  const started = performance.now();
+  void sendToComposer("spark:focus-composer", chat.preload);
+  await tick(400);
+  const result = { got: [...got], visible: el.querySelector("[data-composer]")?.hidden === false, fast: performance.now() - started < 2_000 };
   root.unmount();
   el.remove();
   return result;
@@ -134,6 +168,23 @@ async function chunkFailure() {
   root.unmount();
   el.remove();
   return { failed, retried };
+}
+
+async function hiddenFailure() {
+  const part = lazyPart("Preview", () => Promise.reject(new Error("chunk missing")));
+  const el = document.createElement("div");
+  document.body.append(el);
+  const root = createRoot(el);
+  const tree = (hidden) => <LazyPartBoundary hidden={hidden}><Suspense fallback={null}><part.Component /></Suspense></LazyPartBoundary>;
+  root.render(tree(true));
+  await tick(100);
+  const hidden = Boolean(el.querySelector("[data-lazy-part-error]"));
+  root.render(tree(false));
+  await tick(30);
+  const shown = Boolean(el.querySelector("[data-lazy-part-error]"));
+  root.unmount();
+  el.remove();
+  return { hidden, shown };
 }
 
 async function renderError() {
@@ -172,7 +223,9 @@ window.__run = async () => ({
   unlatched: await latch(UnlatchedHost),
   waited: await shortcut(true),
   nextFrame: await shortcut(false),
+  rememberedSurface: await rememberedSurface(),
   chunkFailure: await chunkFailure(),
+  hiddenFailure: await hiddenFailure(),
   renderError: await renderError(),
   idlePreload: await idlePreload(),
 });
@@ -212,16 +265,18 @@ async function behaviour() {
 
     assert.deepEqual(r.waited, { got: ["focus"], mounted: true }, "a shortcut pressed before the chat chunk loaded reaches the composer");
     assert.deepEqual(r.nextFrame.got, [], "control: the next-frame broadcast fires before the chunk loads and reaches no one");
+    assert.deepEqual(r.rememberedSurface, { got: ["focus"], visible: true, fast: true }, "a shortcut on a chat that remembers a worker grid brings the conversation back and focuses its composer at once");
 
     assert.deepEqual(r.chunkFailure.failed, { retry: true, sibling: true, outer: false }, "a failed chunk shows a retry in place and the rest stays");
     assert.deepEqual(r.chunkFailure.retried, { loaded: true, calls: 2 }, "Retry loads the chunk again");
+    assert.deepEqual(r.hiddenFailure, { hidden: false, shown: true }, "a failed part of a workspace not shown draws no retry until it is shown");
     assert.deepEqual(r.renderError, { outer: "render bug", retry: false }, "a render error still reaches the app's boundary");
 
     assert.deepEqual(r.idlePreload.before, [], "nothing loads before the window is idle");
     assert.deepEqual(r.idlePreload.log, ["chat", "search", "cancelled"], "one chunk per idle period, in order, until cancelled");
     assert.equal(r.idlePreload.pending, 1);
     // React's development build also reports errors its boundaries caught.
-    assert.deepEqual(errors.filter((m) => m !== "Diff did not load: chunk missing" && m !== "render bug"), []);
+    assert.deepEqual(errors.filter((m) => m !== "Diff did not load: chunk missing" && m !== "Preview did not load: chunk missing" && m !== "render bug"), []);
   } finally {
     await browser?.close();
     fs.rmSync(directory, { recursive: true, force: true });

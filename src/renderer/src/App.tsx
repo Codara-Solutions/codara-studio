@@ -9091,7 +9091,7 @@ const Workspace = React.memo(function Workspace({
         {browserWorkspaceLayers
           .filter((layer) => layer.tabs.some((tab) => tab.kind === "preview"))
           .map((layer) => (
-            <LazyPartBoundary key={layer.workspaceId}>
+            <LazyPartBoundary key={layer.workspaceId} hidden={!layer.active}>
               <Suspense fallback={null}>
                 <PreviewStack
                   workspaceId={layer.workspaceId}

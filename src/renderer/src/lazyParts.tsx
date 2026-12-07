@@ -101,9 +101,10 @@ interface BoundaryState {
 /**
  * Catches a lazy part whose chunk failed to load and offers a retry, so the
  * rest of the window stays usable. Any other error goes on to the app's
- * ErrorBoundary as before.
+ * ErrorBoundary as before. A `hidden` boundary (a part of a workspace that
+ * is not shown) draws nothing in place of the retry.
  */
-export class LazyPartBoundary extends React.Component<{ children: React.ReactNode }, BoundaryState> {
+export class LazyPartBoundary extends React.Component<{ children: React.ReactNode; hidden?: boolean }, BoundaryState> {
   state: BoundaryState = { error: null };
 
   static getDerivedStateFromError(error: Error): BoundaryState {
@@ -123,6 +124,7 @@ export class LazyPartBoundary extends React.Component<{ children: React.ReactNod
     const { error } = this.state;
     if (!error) return this.props.children;
     if (!(error instanceof LazyChunkError)) throw error;
+    if (this.props.hidden) return null;
     return (
       <div
         role="alert"
