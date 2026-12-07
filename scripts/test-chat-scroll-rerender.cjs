@@ -351,6 +351,29 @@ async function main() {
     assert.equal(Conversation.formatMessageTime("not a date"), "");
   });
 
+  await test("the formatters follow a time zone change made while the app is open", async () => {
+    const Conversation = await loadModule(CONVERSATION);
+    const iso = "2026-01-02T03:04:05Z";
+    const before = process.env.TZ;
+    const texts = new Set();
+    try {
+      for (const zone of ["Asia/Tokyo", "America/New_York", "Asia/Tokyo"]) {
+        process.env.TZ = zone;
+        assert.equal(Conversation.formatMessageTitle(iso), new Date(iso).toLocaleString(), zone);
+        assert.equal(
+          Conversation.formatMessageTime(iso),
+          new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(iso)),
+          zone,
+        );
+        texts.add(Conversation.formatMessageTime(iso));
+      }
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+    assert.equal(texts.size, 2, "the two zones give two different times");
+  });
+
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "chat-scroll-rerender-"));
   let browser;
   try {

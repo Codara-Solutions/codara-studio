@@ -1134,29 +1134,43 @@ const MessageTurn = React.memo(function MessageTurn({
   );
 });
 
-// Built once: every message on screen formats its time on each render, and
-// building an Intl.DateTimeFormat costs far more than using one.
-const MESSAGE_TIME_FORMAT = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
-// The fields Date.prototype.toLocaleString() shows when given no options.
-const MESSAGE_TITLE_FORMAT = new Intl.DateTimeFormat(undefined, {
-  year: "numeric",
-  month: "numeric",
-  day: "numeric",
-  hour: "numeric",
-  minute: "numeric",
-  second: "numeric",
-});
+// Built once per time zone: every message on screen formats its time on each
+// render, and building an Intl.DateTimeFormat costs far more than using one.
+// A formatter keeps the zone it was built in, so when the system's zone
+// changes while the app is open (the offset check is the cheap sign of that)
+// they are built again.
+let messageFormats: { offset: number; time: Intl.DateTimeFormat; title: Intl.DateTimeFormat } | null = null;
+
+function currentMessageFormats(): { time: Intl.DateTimeFormat; title: Intl.DateTimeFormat } {
+  const offset = new Date().getTimezoneOffset();
+  if (messageFormats?.offset !== offset) {
+    messageFormats = {
+      offset,
+      time: new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }),
+      // The fields Date.prototype.toLocaleString() shows when given no options.
+      title: new Intl.DateTimeFormat(undefined, {
+        year: "numeric",
+        month: "numeric",
+        day: "numeric",
+        hour: "numeric",
+        minute: "numeric",
+        second: "numeric",
+      }),
+    };
+  }
+  return messageFormats;
+}
 
 export function formatMessageTime(iso: string): string {
   const time = new Date(iso);
   if (!Number.isFinite(time.getTime())) return "";
-  return MESSAGE_TIME_FORMAT.format(time);
+  return currentMessageFormats().time.format(time);
 }
 
 export function formatMessageTitle(iso: string): string {
   const time = new Date(iso);
   if (!Number.isFinite(time.getTime())) return "";
-  return MESSAGE_TITLE_FORMAT.format(time);
+  return currentMessageFormats().title.format(time);
 }
 
 function CopyMessageControl({ text }: { text: string }) {
