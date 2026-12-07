@@ -83,6 +83,7 @@ import { peekChatComposerChipConfig } from "./components/chat/ChatComposer";
 import InnerTabStrip from "./tabs/InnerTabStrip";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
+import { shouldMountLazyStack } from "./tabs/lazyTabMount";
 import SplitDropOverlay from "./tabs/SplitDropOverlay";
 import PreviewStack from "./tabs/PreviewStack";
 import {
@@ -8243,6 +8244,19 @@ const Workspace = React.memo(function Workspace({
   // trees (the only source of truth), so a docked tab can never drift out of
   // sync with the grid it lives in.
   const dockIndex = useMemo(() => buildDockIndex(visibleTabs), [visibleTabs]);
+  const visitedLazyStacksRef = useRef(new Set<string>());
+  const lazyStackMounted = (kind: "editor" | "runs" | "automations" | "usage" | "whiteboard"): boolean => {
+    const key = `${tabs.tabsWorkspaceId ?? ""}:${kind}`;
+    const mounted = shouldMountLazyStack(
+      kind,
+      visibleTabs,
+      effectiveActiveId,
+      dockIndex,
+      visitedLazyStacksRef.current.has(key),
+    );
+    if (mounted) visitedLazyStacksRef.current.add(key);
+    return mounted;
+  };
 
   // A docked tab has no pill: it is visible inside its host's grid, and a
   // second entry point would let the user "select" it into a full-window view
@@ -8936,7 +8950,7 @@ const Workspace = React.memo(function Workspace({
           onSelectRun={onSelectRun}
           onRunSnapshot={onRunSnapshot}
         />
-        {visibleTabs.some((tab) => tab.kind === "editor") && (
+        {lazyStackMounted("editor") && (
           <Suspense fallback={null}>
             <EditorStack
               tabs={visibleTabs}
@@ -9037,7 +9051,7 @@ const Workspace = React.memo(function Workspace({
           />
         ))}
         <SplitDropOverlay tabs={visibleTabs} activeId={effectiveActiveId} onDrop={tabs.splitDrop} />
-        {visibleTabs.some((tab) => tab.kind === "runs") && (
+        {lazyStackMounted("runs") && (
           <Suspense fallback={null}>
             <RunsStack
               tabs={visibleTabs}
@@ -9051,7 +9065,7 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
-        {visibleTabs.some((tab) => tab.kind === "automations") && (
+        {lazyStackMounted("automations") && (
           <Suspense fallback={null}>
             <AutomationsStack
               tabs={visibleTabs}
@@ -9063,7 +9077,7 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
-        {visibleTabs.some((tab) => tab.kind === "usage") && (
+        {lazyStackMounted("usage") && (
           <Suspense fallback={null}>
             <UsageStack
               tabs={visibleTabs}
@@ -9072,7 +9086,7 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
-        {visibleTabs.some((tab) => tab.kind === "whiteboard") && (
+        {lazyStackMounted("whiteboard") && (
           <Suspense fallback={null}>
             <WhiteboardStack
               tabs={visibleTabs}

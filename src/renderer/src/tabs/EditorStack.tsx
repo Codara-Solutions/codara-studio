@@ -4,6 +4,7 @@ import EditorPane from "../components/EditorPane";
 import type { EditorTab, Tab, TabId } from "./types";
 import type { DockRef } from "./dock";
 import { DockSlotTabIdContext, useDockChromeSlot } from "./dockChromeSlot";
+import { shouldMountEditorTab } from "./lazyTabMount";
 import {
   DOCK_CONTENT_Z,
   getDockVersion,
@@ -88,6 +89,7 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
   // Stable per-tab callback refs: an inline arrow would re-register (and
   // re-apply geometry) on every render.
   const dockRefs = useRef(new Map<TabId, (el: HTMLDivElement | null) => void>());
+  const visitedIdsRef = useRef(new Set<TabId>());
   const getDockRef = (id: TabId) => {
     let ref = dockRefs.current.get(id);
     if (!ref) {
@@ -105,6 +107,9 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
     }
     for (const id of dockRefs.current.keys()) {
       if (!live.has(id)) dockRefs.current.delete(id);
+    }
+    for (const id of visitedIdsRef.current) {
+      if (!live.has(id)) visitedIdsRef.current.delete(id);
     }
   }, [editors]);
 
@@ -127,6 +132,10 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
         const visible = docked
           ? (peekDockPlacementSnapshot(t.id)?.shown ?? false)
           : t.id === activeId;
+        if (!shouldMountEditorTab(t, visible, location?.hostTabId ?? null, activeId, visitedIdsRef.current)) {
+          return null;
+        }
+        visitedIdsRef.current.add(t.id);
         const bundle = getBundle(t.id);
         return (
           <div

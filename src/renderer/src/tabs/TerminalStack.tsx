@@ -21,6 +21,7 @@ import { copyTerminalContext } from "../components/Terminal/terminalActions";
 import { TerminalContextGlyph } from "../components/Terminal/TerminalGlyphs";
 import DockedPaneChrome from "./DockedPaneChrome";
 import { dockLeaf, isDockLeaf } from "./dock";
+import { canDeferHiddenTerminalTab } from "./lazyTabMount";
 import {
   DOCK_CHROME_H,
   DOCK_CHROME_Z,
@@ -343,6 +344,9 @@ function TerminalStack({
   const sessionAdoptRef = useRef(onPaneSessionAdopt);
   sessionAdoptRef.current = onPaneSessionAdopt;
   const lastTouchReportRef = useRef(new Map<string, number>());
+  // Plain shell tabs restored hidden at boot defer xterm/PTY creation until
+  // first shown, then stay mounted so live shells survive later tab switches.
+  const mountedTabIdsRef = useRef(new Set<TabId>());
   useEffect(() => {
     detectedRef.current = onDetectedUrl;
     sparkOpenRef.current = onSparkOpen;
@@ -509,11 +513,16 @@ function TerminalStack({
   // Garbage-collect bundles for panes that no longer exist anywhere.
   useEffect(() => {
     const live = new Set<string>();
+    const liveTabs = new Set<TabId>();
     for (const t of terminals) {
+      liveTabs.add(t.id);
       forEachLeaf(t.root, (l) => live.add(`${t.id}:${l.paneId}`));
     }
     for (const key of bundles.current.keys()) {
       if (!live.has(key)) bundles.current.delete(key);
+    }
+    for (const tabId of mountedTabIdsRef.current) {
+      if (!liveTabs.has(tabId)) mountedTabIdsRef.current.delete(tabId);
     }
   }, [terminals]);
 
@@ -672,30 +681,37 @@ function TerminalStack({
     // absorb clicks meant for whichever stack is paint-order below it. The
     // active inner wrapper re-enables pointer-events:auto for its own panes.
     <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
-      {terminals.map((t) => (
-        // Each tab is its own memoized child: when one tab's pane tree
-        // mutates (split / close / ratio drag) only that TerminalTabPane
-        // re-renders, leaving sibling tabs — and crucially their layoutPanes
-        // tree-walks — untouched. All callback/ref props handed in here are
-        // referentially stable, which is what makes the React.memo bite.
-        <TerminalTabPane
-          key={t.id}
-          tab={t}
-          visible={t.id === activeId}
-          shell={shell}
-          scrollbackLineLimit={scrollbackLineLimit}
-          getBundle={getBundle}
-          setTabRoot={setTabRoot}
-          setHandle={setHandle}
-          getTabRoot={getTabRoot}
-          onRatioChange={onPaneRatioChange}
-          onPaneDrop={onPaneDrop}
-          onDockTabDrop={handleDockTabDrop}
-          onUndockTab={handleUndockTab}
-          onCloseDockedTab={handleCloseDockedTab}
-          onBackToRuns={onBackToRuns}
-        />
-      ))}
+      {terminals.map((t) => {
+        const isVisible = t.id === activeId;
+        if (!isVisible && !mountedTabIdsRef.current.has(t.id) && canDeferHiddenTerminalTab(t)) {
+          return null;
+        }
+        mountedTabIdsRef.current.add(t.id);
+        return (
+          // Each tab is its own memoized child: when one tab's pane tree
+          // mutates (split / close / ratio drag) only that TerminalTabPane
+          // re-renders, leaving sibling tabs — and crucially their layoutPanes
+          // tree-walks — untouched. All callback/ref props handed in here are
+          // referentially stable, which is what makes the React.memo bite.
+          <TerminalTabPane
+            key={t.id}
+            tab={t}
+            visible={isVisible}
+            shell={shell}
+            scrollbackLineLimit={scrollbackLineLimit}
+            getBundle={getBundle}
+            setTabRoot={setTabRoot}
+            setHandle={setHandle}
+            getTabRoot={getTabRoot}
+            onRatioChange={onPaneRatioChange}
+            onPaneDrop={onPaneDrop}
+            onDockTabDrop={handleDockTabDrop}
+            onUndockTab={handleUndockTab}
+            onCloseDockedTab={handleCloseDockedTab}
+            onBackToRuns={onBackToRuns}
+          />
+        );
+      })}
     </div>
   );
 }
