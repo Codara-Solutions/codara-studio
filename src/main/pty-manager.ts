@@ -131,7 +131,6 @@ interface Session {
   exitChannel: string;
   pendingChunks: Buffer[];
   pendingBytes: number;
-  flushTimer: NodeJS.Timeout | null;
   // OS-level read flow control is shared by two independent consumers: the
   // remote-access socket (reason "remote") and the local renderer's xterm
   // (reason "render"). The pty is paused while ANY hold is present and
@@ -238,6 +237,34 @@ interface Session {
 const AGENT_WRAPPING_FAMILIES: ReadonlySet<ShellInfo["family"]> = new Set(["bash", "zsh", "pwsh", "powershell"]);
 
 const sessions = new Map<string, Session>();
+// Single shared 16 ms flush timer across all dirty PTY sessions so N active
+// panes coalesce into one timer wakeup instead of N separate timers.
+const dirtyFlushSessions = new Set<Session>();
+let sharedFlushTimer: NodeJS.Timeout | null = null;
+
+function scheduleSharedFlush(s: Session): void {
+  dirtyFlushSessions.add(s);
+  if (sharedFlushTimer) return;
+  sharedFlushTimer = setTimeout(runSharedFlush, FLUSH_MS);
+}
+
+function unscheduleSharedFlush(s: Session): void {
+  dirtyFlushSessions.delete(s);
+  if (dirtyFlushSessions.size === 0 && sharedFlushTimer) {
+    clearTimeout(sharedFlushTimer);
+    sharedFlushTimer = null;
+  }
+}
+
+function runSharedFlush(): void {
+  sharedFlushTimer = null;
+  if (dirtyFlushSessions.size === 0) return;
+  const batch = [...dirtyFlushSessions];
+  dirtyFlushSessions.clear();
+  for (const s of batch) {
+    flushDataNow(s);
+  }
+}
 /** Session ids between native account resolution and `sessions.set`. */
 const pendingSpawns = new Set<string>();
 const pendingCodexSpawns = new Set<string>();
@@ -733,10 +760,7 @@ async function spawnWithSessionLock(
       // duplicated fragment applied on top of the freshly replayed frame desyncs
       // the cursor — the exact garble raw-tail reattach exists to prevent. Drop
       // the pending queue + timer here so the tail snapshot is the sole delivery.
-      if (existing.flushTimer) {
-        clearTimeout(existing.flushTimer);
-        existing.flushTimer = null;
-      }
+      unscheduleSharedFlush(existing);
       existing.pendingChunks = [];
       existing.pendingBytes = 0;
       // A renderer can disappear while the session is host-sleep-paused. The
@@ -1134,7 +1158,6 @@ async function doSpawnRemote(
     exitChannel: `pty:exit:${opts.id}`,
     pendingChunks: [],
     pendingBytes: 0,
-    flushTimer: null,
     flowHolds: new Set<FlowHoldReason>(),
     renderUnackedBytes: 0,
     renderAckSeen: false,
@@ -1185,7 +1208,7 @@ async function doSpawnRemote(
       if (!strandedBindings.has(opts.id)) {
         stashWebContents(opts.id, s);
       }
-      if (s.flushTimer) clearTimeout(s.flushTimer);
+      unscheduleSharedFlush(s);
     }
     if (current === session) sessions.delete(opts.id);
     const t = pendingKills.get(opts.id);
@@ -1604,7 +1627,6 @@ function doSpawn(
     exitChannel: `pty:exit:${opts.id}`,
     pendingChunks: [],
     pendingBytes: 0,
-    flushTimer: null,
     flowHolds: new Set<FlowHoldReason>(),
     renderUnackedBytes: 0,
     renderAckSeen: false,
@@ -1708,7 +1730,7 @@ function doSpawn(
       if (!strandedBindings.has(opts.id)) {
         stashWebContents(opts.id, s);
       }
-      if (s.flushTimer) clearTimeout(s.flushTimer);
+      unscheduleSharedFlush(s);
     }
     if (current === session) sessions.delete(opts.id);
     releaseNativeProfileSessionLeases(s);
@@ -1913,11 +1935,7 @@ function enqueueData(id: string, data: string | Buffer): void {
     return;
   }
 
-  if (s.flushTimer) return;
-  s.flushTimer = setTimeout(() => {
-    s.flushTimer = null;
-    flushDataNow(s);
-  }, FLUSH_MS);
+  scheduleSharedFlush(s);
 }
 
 // Called by the renderer when a TerminalPane unmounts (workspace switch). Any
@@ -1946,10 +1964,7 @@ export function pause(id: string): void {
       if (dropped) s.detachedBacklogBytes -= dropped.length;
     }
   }
-  if (s.flushTimer) {
-    clearTimeout(s.flushTimer);
-    s.flushTimer = null;
-  }
+  unscheduleSharedFlush(s);
 }
 
 // Power events are main-process-owned, while xterm is renderer-owned. Before
@@ -2146,17 +2161,11 @@ export function detach(id: string): void {
   s.detachedBacklogBytes = 0;
   s.pendingChunks = [];
   s.pendingBytes = 0;
-  if (s.flushTimer) {
-    clearTimeout(s.flushTimer);
-    s.flushTimer = null;
-  }
+  unscheduleSharedFlush(s);
 }
 
 function flushDataNow(s: Session): void {
-  if (s.flushTimer) {
-    clearTimeout(s.flushTimer);
-    s.flushTimer = null;
-  }
+  unscheduleSharedFlush(s);
   if (s.pendingChunks.length === 0) return;
   // Headless eval: no renderer sink, so we just drop the buffered bytes —
   // taps already saw them and that's all main needs.
@@ -2698,10 +2707,7 @@ export function detachForWebContents(wc: WebContents): void {
     s.detachedBacklogBytes = 0;
     s.pendingChunks = [];
     s.pendingBytes = 0;
-    if (s.flushTimer) {
-      clearTimeout(s.flushTimer);
-      s.flushTimer = null;
-    }
+    unscheduleSharedFlush(s);
   }
 }
 
@@ -2746,7 +2752,7 @@ export function sweepDeadSessions(): string[] {
       }
     }
     if (!strandedBindings.has(id)) stashWebContents(id, s);
-    if (s.flushTimer) clearTimeout(s.flushTimer);
+    unscheduleSharedFlush(s);
     releaseNativeProfileSessionLeases(s);
     revokePaneAccess(s);
     sessions.delete(id);
@@ -2857,7 +2863,7 @@ async function disposeSessionsGraceful(
     } catch {
       /* ignore */
     }
-    if (s.flushTimer) clearTimeout(s.flushTimer);
+    unscheduleSharedFlush(s);
     s.tail = [];
     s.tailBytes = 0;
     s.tailHead = 0;
@@ -3128,7 +3134,7 @@ function killNow(id: string): void {
   } else {
     beginPosixPtyTreeTeardown(posixTree);
   }
-  if (s.flushTimer) clearTimeout(s.flushTimer);
+  unscheduleSharedFlush(s);
   s.tail = [];
   s.tailBytes = 0;
   s.tailHead = 0;
