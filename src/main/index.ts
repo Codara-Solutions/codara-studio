@@ -31,6 +31,7 @@ import { closeAllPaneOverlays, startAgentSocket, stopAgentSocket } from "./agent
 import { homedir } from "node:os";
 import { ensureCodaraHomeSync, codaraHome } from "./codara-home";
 import { describeMainThreadBeforeQuit, startCrashReporterEarly, startDiagnostics } from "./diagnostics";
+import { setEventLoopProbeHidden } from "./diagnostics/event-loop-probe";
 import { flush, loadSettings, loadState } from "./storage";
 import {
   flushPreferences,
@@ -1003,15 +1004,23 @@ function createWindow(): void {
   // as from the renderer's visibility listener, closing the small race before
   // that listener runs (or when a wedged renderer cannot run it at all).
   windowForEvents.on("minimize", () => {
+    setEventLoopProbeHidden(true);
     pauseTerminalDelivery("window-hidden");
     void flushTerminalScrollback().catch(() => undefined);
   });
   windowForEvents.on("hide", () => {
+    setEventLoopProbeHidden(true);
     pauseTerminalDelivery("window-hidden");
     void flushTerminalScrollback().catch(() => undefined);
   });
-  windowForEvents.on("restore", () => notifyRenderersOfHostResume("window-visible"));
-  windowForEvents.on("show", () => notifyRenderersOfHostResume("window-visible"));
+  windowForEvents.on("restore", () => {
+    setEventLoopProbeHidden(false);
+    notifyRenderersOfHostResume("window-visible");
+  });
+  windowForEvents.on("show", () => {
+    setEventLoopProbeHidden(false);
+    notifyRenderersOfHostResume("window-visible");
+  });
 
   // Notifications module reads focus state on demand via isFocused(); the
   // registration just hands it the window handle. focus/blur events are not

@@ -35,6 +35,10 @@ export interface HangWatchdogWorkerData {
   stallThresholdMs: number;
   stallsPerHour: number;
   checkIntervalMs: number;
+  /** Worker poll cadence (defaults to checkIntervalMs when omitted). */
+  workerPollMs?: number;
+  /** Zero-allocation heartbeat slot written via Atomics.store when available. */
+  heartbeatBuffer?: SharedArrayBuffer;
   /** diagnostics/hangs.jsonl */
   logPath: string;
   /** diagnostics/hang-pending.json: the freeze in progress. */
@@ -209,12 +213,18 @@ export function runHangWatchdogWorker(deps: WatchdogDeps): void {
       return undefined;
     }
   };
+  const pollMs = typeof config.workerPollMs === "number" && config.workerPollMs > 0 ? config.workerPollMs : config.checkIntervalMs;
   const detector = deps.createHangDetector({
     thresholdMs: config.thresholdMs,
-    checkIntervalMs: config.checkIntervalMs,
+    checkIntervalMs: pollMs,
     stallThresholdMs: config.captureStack && deps.inspector ? config.stallThresholdMs : 0,
     now: deps.now,
   });
+  const heartbeatView =
+    typeof SharedArrayBuffer === "function" && config.heartbeatBuffer instanceof SharedArrayBuffer
+      ? new Int32Array(config.heartbeatBuffer)
+      : null;
+  let lastHeartbeatSeq = heartbeatView ? Atomics.load(heartbeatView, 0) : 0;
   const crumbs: Breadcrumb[] = [];
   let cpuMark = deps.cpuUsage();
   let cpuMarkAt = deps.now();
@@ -318,6 +328,16 @@ export function runHangWatchdogWorker(deps: WatchdogDeps): void {
   };
 
   const timer = setInterval(() => {
+    if (heartbeatView) {
+      const seq = Atomics.load(heartbeatView, 0);
+      if (seq !== lastHeartbeatSeq) {
+        lastHeartbeatSeq = seq;
+        const beatEvent = detector.heartbeat();
+        cpuMark = attempt(() => deps.cpuUsage()) ?? cpuMark;
+        cpuMarkAt = deps.now();
+        if (beatEvent?.kind === "recovered") onRecovered(beatEvent.durationMs);
+      }
+    }
     // Skipped ticks leave a gap the detector reads as a suspended process,
     // so counting starts afresh once the last hold is released.
     if (holds > 0) return;
@@ -331,7 +351,7 @@ export function runHangWatchdogWorker(deps: WatchdogDeps): void {
       // roughly how long the freeze lasted.
       if (deps.now() - markerWrittenAt >= 5_000) writeMarker(current.record);
     }
-  }, config.checkIntervalMs);
+  }, pollMs);
 
   port.on("message", (message) => {
     if (!message || typeof message !== "object") return;

@@ -152,6 +152,7 @@ const windows: EventLoopWindow[] = [];
 let timer: NodeJS.Timeout | null = null;
 let stopSampling: (() => void) | null = null;
 let setFocused: ((focused: boolean) => void) | null = null;
+let setHidden: ((hidden: boolean) => void) | null = null;
 let readNow: (() => EventLoopNow) | null = null;
 
 export function recentEventLoopWindows(): EventLoopWindow[] {
@@ -198,13 +199,16 @@ export function startEventLoopProbe(
   startSampler();
   let sampling = true;
   let focused = true;
+  let hidden = false;
   let suspended = false;
   // Whether the histogram sampled at all in the current window.
   let sampledInWindow = true;
   let focusedInWindow = true;
   let windowStartedAt = performance.now();
   const update = (): void => {
-    const active = !suspended;
+    // Pause the 50 ms sampler while the window is hidden or minimized so an
+    // idle backgrounded app stops waking 20 times a second.
+    const active = !suspended && !hidden;
     if (active === sampling) return;
     sampling = active;
     if (active) {
@@ -218,6 +222,10 @@ export function startEventLoopProbe(
   setFocused = (value) => {
     focused = value;
     focusedInWindow ||= value;
+  };
+  setHidden = (value) => {
+    hidden = value;
+    update();
   };
   readNow = () => {
     const elapsedMs = Math.round(performance.now() - windowStartedAt);
@@ -258,9 +266,14 @@ export function startEventLoopProbe(
   return true;
 }
 
-/** diagnostics index.ts reports whether a Codara window has focus; sampling goes on either way. */
+/** diagnostics index.ts reports whether a Codara window has focus; sampling goes on while visible. */
 export function setEventLoopProbeFocused(focused: boolean): void {
   setFocused?.(focused);
+}
+
+/** Pauses the 50 ms sampler while the window is hidden or minimized. */
+export function setEventLoopProbeHidden(hidden: boolean): void {
+  setHidden?.(hidden);
 }
 
 /** The window in progress, or null when the probe is not running. */
@@ -278,5 +291,6 @@ export function stopEventLoopProbe(): void {
   stopSampling?.();
   stopSampling = null;
   setFocused = null;
+  setHidden = null;
   readNow = null;
 }
