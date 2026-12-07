@@ -62,8 +62,6 @@ import {
 import { runShownInTab } from "./components/session-search/cora-runs";
 import { isSafeSessionId, normalizeSessionSearchPreferences, type SessionSearchHit } from "@shared/session-search";
 import StatusBar from "./components/StatusBar";
-import SearchPanel from "./components/Search/SearchPanel";
-import FileSearchPanel from "./components/Search/FileSearchPanel";
 import ToastHost from "./components/Toast";
 import WorkspaceSwitchHud from "./components/WorkspaceSwitchHud";
 import WorktreeCleanupHost from "./components/worktree-cleanup/WorktreeCleanupHost";
@@ -77,19 +75,18 @@ import {
 } from "./components/rail/railFamilyMoves";
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
-import ChatStack from "./tabs/ChatStack";
 import { boardBackend } from "./components/board/board-backend";
-import { peekChatComposerChipConfig } from "./components/chat/ChatComposer";
+import { peekChatComposerChipConfig } from "./components/chat/composerChipCache";
 import InnerTabStrip from "./tabs/InnerTabStrip";
 import TerminalStack from "./tabs/TerminalStack";
 import { buildDockIndex, isDockLeaf } from "./tabs/dock";
 import SplitDropOverlay from "./tabs/SplitDropOverlay";
-import PreviewStack from "./tabs/PreviewStack";
 import {
   clearPreviewControl,
   findPreviewTabByWebContentsId,
   inheritPreviewTabOwner,
   isAgentOwnedPreviewTab,
+  setActivePreviewTab,
   setClosePreviewTabFn,
   setLocatePaneWorkspaceFn,
   setOpenPreviewTabFn,
@@ -116,7 +113,6 @@ import {
 } from "./components/Terminal/terminalScreenModes";
 import { mergeSessionStart } from "./components/Terminal/resume-policy";
 import { copyTerminalContext } from "./components/Terminal/terminalActions";
-import DiffStack from "./tabs/DiffStack";
 import { useSharedGitStatus } from "./git/useSharedGitStatus";
 import { useSourceRepo } from "./git/useSourceRepo";
 import { useWorkspaceBranches } from "./git/useWorkspaceBranches";
@@ -126,7 +122,6 @@ import ChromePairingPrompt from "./components/chrome/ChromePairingPrompt";
 import FirefoxReloadNotice from "./components/chrome/FirefoxReload";
 import CrossWorkspacePrompt from "./components/cross-workspace/CrossWorkspacePrompt";
 import TabActionPrompt from "./components/tab-actions/TabActionPrompt";
-import SshManagerDialog from "./components/remote/SshManagerDialog";
 import HostKeyPrompt from "./components/remote/HostKeyPrompt";
 import { isRemotePath, makeRemotePath, type RemoteHostConfig } from "@shared/remote";
 import {
@@ -307,6 +302,12 @@ const CopyBranchDeleteDialog = lazy(() =>
   })),
 );
 const ShortcutsDialog = lazy(() => import("./shortcuts/ShortcutsDialog"));
+const SearchPanel = lazy(() => import("./components/Search/SearchPanel"));
+const FileSearchPanel = lazy(() => import("./components/Search/FileSearchPanel"));
+const SshManagerDialog = lazy(() => import("./components/remote/SshManagerDialog"));
+const ChatStack = lazy(() => import("./tabs/ChatStack"));
+const DiffStack = lazy(() => import("./tabs/DiffStack"));
+const PreviewStack = lazy(() => import("./tabs/PreviewStack"));
 const EditorStack = lazy(() => import("./tabs/EditorStack"));
 const RunsStack = lazy(() => import("./tabs/RunsStack"));
 const AutomationsStack = lazy(() => import("./tabs/AutomationsStack"));
@@ -7501,13 +7502,15 @@ export default function App() {
         )}
 
         {remoteConnectOpen && (
-          <SshManagerDialog
-            onClose={() => {
-              pendingRemoteGroupIdRef.current = null;
-              setRemoteConnectOpen(false);
-            }}
-            onPick={(host, remotePath) => void createRemoteWs(host, remotePath)}
-          />
+          <Suspense fallback={null}>
+            <SshManagerDialog
+              onClose={() => {
+                pendingRemoteGroupIdRef.current = null;
+                setRemoteConnectOpen(false);
+              }}
+              onPick={(host, remotePath) => void createRemoteWs(host, remotePath)}
+            />
+          </Suspense>
         )}
         <RemoteAuthPrompt />
         <HostKeyPrompt />
@@ -7638,20 +7641,28 @@ export default function App() {
           </Suspense>
         ) : null}
 
-        <SearchPanel
-          open={searchOpen}
-          cwd={activeWorkspace?.cwd ?? null}
-          onClose={closeSearch}
-          onOpenFile={handleSearchOpenFile}
-        />
+        {searchOpen && (
+          <Suspense fallback={null}>
+            <SearchPanel
+              open={searchOpen}
+              cwd={activeWorkspace?.cwd ?? null}
+              onClose={closeSearch}
+              onOpenFile={handleSearchOpenFile}
+            />
+          </Suspense>
+        )}
 
-        <FileSearchPanel
-          open={fileSearchOpen}
-          cwd={activeWorkspace?.cwd ?? null}
-          onClose={closeFileSearch}
-          onOpenFile={handleSearchOpenFile}
-          onOpenFolder={openFolderAsWorkspace}
-        />
+        {fileSearchOpen && (
+          <Suspense fallback={null}>
+            <FileSearchPanel
+              open={fileSearchOpen}
+              cwd={activeWorkspace?.cwd ?? null}
+              onClose={closeFileSearch}
+              onOpenFile={handleSearchOpenFile}
+              onOpenFolder={openFolderAsWorkspace}
+            />
+          </Suspense>
+        )}
 
         <WorkspaceSwitchHud
           workspace={activeWorkspace}
@@ -8838,6 +8849,25 @@ const Workspace = React.memo(function Workspace({
     [tabs.saveWhiteboardTabAs],
   );
 
+  // Load ChatStack on first visible or docked chat tab, then keep it mounted
+  // so every visited workspace retains its chat surface and scroll position.
+  const [chatStackMounted, setChatStackMounted] = useState(false);
+  const chatTabShown = visibleTabs.some(
+    (tab) => tab.kind === "chat" && (tab.id === effectiveActiveId || dockIndex.has(tab.id)),
+  );
+  useEffect(() => {
+    if (chatTabShown && !chatStackMounted) setChatStackMounted(true);
+  }, [chatTabShown, chatStackMounted]);
+
+  // Keep Preview registry synced with the active workspace even before any
+  // preview tab loads PreviewStack.
+  const activeLayerHasPreview = visibleTabs.some((tab) => tab.kind === "preview");
+  useEffect(() => {
+    if (!activeLayerHasPreview) {
+      setActivePreviewTab(effectiveActiveId ?? null, workspace?.id ?? null);
+    }
+  }, [activeLayerHasPreview, effectiveActiveId, workspace?.id]);
+
   return (
     <div
       style={{
@@ -8901,41 +8931,45 @@ const Workspace = React.memo(function Workspace({
             hints={pickerHints}
           />
         )}
-        <ChatStack
-          tabs={visibleTabs}
-          activeId={effectiveActiveId}
-          dockIndex={dockIndex}
-          dockedStrip={
-            dockedChatTabId ? (
-              <InnerTabStrip
-                activeId={dockedChatTabId}
-                activeChatTabId={dockedChatTabId}
-                chatView={chatView}
-                whiteboardAvailable={whiteboardAvailable}
-                whiteboardCreatable={Boolean(activeRunForStrip)}
-                whiteboardAttention={whiteboardAttention}
-                runsTab={runOwnedTabs.runs}
-                onChatClick={handleDockedChatClick}
-                onWhiteboardClick={handleDockedWhiteboardClick}
-                onBoardClick={handleDockedBoardClick}
-                onSelectTab={handleInnerSelectTab}
-              />
-            ) : null
-          }
-          workspace={workspace}
-          tabsWorkspaceId={tabs.tabsWorkspaceId}
-          validWorkspaceIds={validWorkspaceIds}
-          runs={runs}
-          runsWorkspaceId={runsWorkspaceId}
-          activeRunId={activeRunId}
-          chatView={chatView}
-          onChatViewChange={changeChatView}
-          onOpenBoardCardRun={handleOpenBoardCardRunInChat}
-          onOpenBoardWorkerTerminal={handleOpenWorkerTerminal}
-          onCreateBoardRun={handleCreateBoardRun}
-          onSelectRun={onSelectRun}
-          onRunSnapshot={onRunSnapshot}
-        />
+        {(chatStackMounted || chatTabShown) && (
+          <Suspense fallback={null}>
+            <ChatStack
+              tabs={visibleTabs}
+              activeId={effectiveActiveId}
+              dockIndex={dockIndex}
+              dockedStrip={
+                dockedChatTabId ? (
+                  <InnerTabStrip
+                    activeId={dockedChatTabId}
+                    activeChatTabId={dockedChatTabId}
+                    chatView={chatView}
+                    whiteboardAvailable={whiteboardAvailable}
+                    whiteboardCreatable={Boolean(activeRunForStrip)}
+                    whiteboardAttention={whiteboardAttention}
+                    runsTab={runOwnedTabs.runs}
+                    onChatClick={handleDockedChatClick}
+                    onWhiteboardClick={handleDockedWhiteboardClick}
+                    onBoardClick={handleDockedBoardClick}
+                    onSelectTab={handleInnerSelectTab}
+                  />
+                ) : null
+              }
+              workspace={workspace}
+              tabsWorkspaceId={tabs.tabsWorkspaceId}
+              validWorkspaceIds={validWorkspaceIds}
+              runs={runs}
+              runsWorkspaceId={runsWorkspaceId}
+              activeRunId={activeRunId}
+              chatView={chatView}
+              onChatViewChange={changeChatView}
+              onOpenBoardCardRun={handleOpenBoardCardRunInChat}
+              onOpenBoardWorkerTerminal={handleOpenWorkerTerminal}
+              onCreateBoardRun={handleCreateBoardRun}
+              onSelectRun={onSelectRun}
+              onRunSnapshot={onRunSnapshot}
+            />
+          </Suspense>
+        )}
         {visibleTabs.some((tab) => tab.kind === "editor") && (
           <Suspense fallback={null}>
             <EditorStack
@@ -8949,19 +8983,23 @@ const Workspace = React.memo(function Workspace({
             />
           </Suspense>
         )}
-        <DiffStack
-          tabs={visibleTabs}
-          activeId={effectiveActiveId}
-          dockIndex={dockIndex}
-          cwd={gitCwd ?? workspace?.cwd ?? null}
-          status={gitStatus}
-          gitVersion={gitVersion}
-          onOpenFile={onSparkOpenFile}
-          onChanged={onGitChanged}
-          onCloseTab={handleTabClose}
-          onOpenFileDiff={openReviewFileDiff}
-          onLaunchAgent={launchReviewAgent}
-        />
+        {visibleTabs.some((tab) => tab.kind === "diff") && (
+          <Suspense fallback={null}>
+            <DiffStack
+              tabs={visibleTabs}
+              activeId={effectiveActiveId}
+              dockIndex={dockIndex}
+              cwd={gitCwd ?? workspace?.cwd ?? null}
+              status={gitStatus}
+              gitVersion={gitVersion}
+              onOpenFile={onSparkOpenFile}
+              onChanged={onGitChanged}
+              onCloseTab={handleTabClose}
+              onOpenFileDiff={openReviewFileDiff}
+              onLaunchAgent={launchReviewAgent}
+            />
+          </Suspense>
+        )}
         {/* A bounded set of mounted TerminalStacks. The active workspace is
             visible; one recent workspace stays warm for instant switching and
             bridge-owned background terminals stay mounted while in use. */}
@@ -9025,17 +9063,20 @@ const Workspace = React.memo(function Workspace({
             </div>
           );
         })}
-        {browserWorkspaceLayers.map((layer) => (
-          <PreviewStack
-            key={layer.workspaceId}
-            workspaceId={layer.workspaceId}
-            workspaceActive={layer.active}
-            tabs={layer.tabs}
-            activeId={layer.active ? effectiveActiveId : null}
-            dockIndex={dockIndex}
-            onUrlChange={onPreviewUrlChange}
-          />
-        ))}
+        {browserWorkspaceLayers
+          .filter((layer) => layer.tabs.some((tab) => tab.kind === "preview"))
+          .map((layer) => (
+            <Suspense key={layer.workspaceId} fallback={null}>
+              <PreviewStack
+                workspaceId={layer.workspaceId}
+                workspaceActive={layer.active}
+                tabs={layer.tabs}
+                activeId={layer.active ? effectiveActiveId : null}
+                dockIndex={dockIndex}
+                onUrlChange={onPreviewUrlChange}
+              />
+            </Suspense>
+          ))}
         <SplitDropOverlay tabs={visibleTabs} activeId={effectiveActiveId} onDrop={tabs.splitDrop} />
         {visibleTabs.some((tab) => tab.kind === "runs") && (
           <Suspense fallback={null}>
