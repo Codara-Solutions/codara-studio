@@ -37,6 +37,7 @@ import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { detectMonoFontFamily } from "../../lib/fonts";
 import { subscribeAppTokens } from "../../lib/theme-tokens";
 import { createFileLinkProvider } from "./file-link-provider";
+import { disposeTerminalInstance } from "./terminalDispose";
 import { createReplayTracker } from "./replayTracker";
 import {
   bytesAcceptedBefore,
@@ -226,6 +227,7 @@ export function forgetTerminalSessionMemory(sessionId: string): void {
   autorunFiredSessions.delete(sessionId);
   autoResumeAttempts.delete(sessionId);
   resumeHintShown.delete(sessionId);
+  forgetXtermBufferSnapshot(sessionId);
 }
 
 // Persistent diagnostic trail for restore decisions (<codaraHome>/logs/main.log
@@ -4430,11 +4432,7 @@ export function useTerminalSession({
       // process. Terminal panes unmount during workspace switches and hidden
       // tab restoration; those are view lifecycle events, not user intent to
       // close the shell. Explicit close actions dispose the PTY in useTabs.
-      try {
-        termRef.current?.dispose();
-      } catch {
-        /* ignore */
-      }
+      disposeTerminalInstance(termRef.current);
       termRef.current = null;
       sliceWriterRef.current = null;
       fitRef.current = null;
