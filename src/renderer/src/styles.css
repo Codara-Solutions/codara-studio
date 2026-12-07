@@ -3265,6 +3265,11 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   outline: none;
   box-shadow: var(--focus-ring);
 }
+.cora-timeline-row {
+  /* Isolate layout and style invalidation per virtualized chat row without
+     clipping hover toolbars or popovers (no paint or content-visibility). */
+  contain: layout style;
+}
 .cora-timeline-row.is-find-current {
   border-radius: var(--radius-surface, 10px);
   box-shadow: 0 0 0 2px var(--accent-edge);

@@ -37,17 +37,24 @@ const MarkdownStreamingContext = React.createContext(false);
 // renderer memory.
 const MAX_RENDERED_MARKDOWN_CACHE_CHARS = 512 * 1024;
 const MAX_SINGLE_MARKDOWN_CHARS = 128 * 1024;
+// Reserve 25% headroom so background idle pre-warming never evicts blocks the
+// user is actively viewing or just scrolled past.
+const MAX_PREWARM_MARKDOWN_CACHE_CHARS = Math.floor(MAX_RENDERED_MARKDOWN_CACHE_CHARS * 0.75);
 const renderedMarkdownCache = new SizeBoundedLru<string, React.ReactElement>(
   MAX_RENDERED_MARKDOWN_CACHE_CHARS,
   MAX_SINGLE_MARKDOWN_CHARS,
 );
 let renderedCacheGrammarVersion = -1;
 
-function renderCachedMarkdown(text: string, grammarVersion: number): React.ReactElement {
+function syncRenderedCacheVersion(grammarVersion: number): void {
   if (grammarVersion !== renderedCacheGrammarVersion) {
     renderedMarkdownCache.clear();
     renderedCacheGrammarVersion = grammarVersion;
   }
+}
+
+function renderCachedMarkdown(text: string, grammarVersion: number): React.ReactElement {
+  syncRenderedCacheVersion(grammarVersion);
   const cacheable = text.length <= MAX_SINGLE_MARKDOWN_CHARS;
   if (cacheable) {
     const cached = renderedMarkdownCache.get(text);
@@ -64,6 +71,23 @@ function renderCachedMarkdown(text: string, grammarVersion: number): React.React
     renderedMarkdownCache.set(text, rendered, text.length);
   }
   return rendered;
+}
+
+export function isRenderedMarkdownCached(text: string): boolean {
+  if (renderedCacheGrammarVersion !== getHighlightLanguageVersion()) return false;
+  return renderedMarkdownCache.has(text);
+}
+
+export function prewarmRenderedMarkdown(text: string): "parsed" | "cached" | "skipped" {
+  const grammarVersion = getHighlightLanguageVersion();
+  syncRenderedCacheVersion(grammarVersion);
+  if (!text || text.length > MAX_SINGLE_MARKDOWN_CHARS) return "skipped";
+  if (renderedMarkdownCache.has(text)) return "cached";
+  if (renderedMarkdownCache.weight + text.length > MAX_PREWARM_MARKDOWN_CACHE_CHARS) {
+    return "skipped";
+  }
+  renderCachedMarkdown(text, grammarVersion);
+  return "parsed";
 }
 
 // The workspace that relative paths in an answer belong to. Null (the

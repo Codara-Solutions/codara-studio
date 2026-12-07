@@ -27,7 +27,7 @@ import {
 } from "./timeline";
 import { buildRunMaps, useNowTick, useRunReports, workerModelLabel } from "../runs/run-format";
 import { runVerdict, VerdictPill, type StepVerdictKind } from "../runs/GraphNodes";
-import Markdown, { MarkdownWorkspaceContext } from "./Markdown";
+import Markdown, { MarkdownWorkspaceContext, prewarmRenderedMarkdown } from "./Markdown";
 import { unwrapIpcError } from "../../lib/ipc-error";
 import { chordToHint, mod } from "../../shortcuts/chord";
 import { findMatchingRows, stepMatch } from "./conversation-search";
@@ -344,6 +344,106 @@ export default function ChatConversation({
     if (leftBottomMarkRef.current === null) leftBottomMarkRef.current = activityMark;
     else if (leftBottomMarkRef.current !== activityMark) setNewActivity(true);
   }, [readerAtBottom, activityMark]);
+  const scrollingRef = useRef(false);
+  const resumePrewarmRef = useRef<(() => void) | null>(null);
+  const handleScrolling = useCallback((next: boolean) => {
+    scrollingRef.current = next;
+    setScrolling(next);
+    if (!next) resumePrewarmRef.current?.();
+  }, []);
+
+  // Pre-warm settled assistant Markdown blocks during browser idle slices,
+  // walking backwards from the bottom so the user's first scroll-up hits the
+  // rendered element cache instead of parsing remark/rehype synchronously
+  // mid-frame. Pauses immediately while scrolling and resumes once scrolling
+  // stops, bounded by the cache's pre-warm headroom limit.
+  useEffect(() => {
+    if (items.length === 0) return;
+    let cursor = items.length - 1;
+    let cancelled = false;
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
+    let paused = false;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: (deadline: { timeRemaining: () => number }) => void) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+
+    const schedule = () => {
+      if (cancelled || cursor < 0 || idleId !== null || timeoutId !== null) return;
+      if (typeof win.requestIdleCallback === "function") {
+        idleId = win.requestIdleCallback((deadline) => {
+          idleId = null;
+          work(deadline);
+        });
+      } else {
+        timeoutId = window.setTimeout(() => {
+          timeoutId = null;
+          work(null);
+        }, 16);
+      }
+    };
+
+    const work = (deadline: { timeRemaining: () => number } | null) => {
+      if (cancelled || cursor < 0) return;
+      if (scrollingRef.current) {
+        paused = true;
+        return;
+      }
+      paused = false;
+      const sliceStart = performance.now();
+      let parsedInSlice = 0;
+      while (cursor >= 0) {
+        if (scrollingRef.current) {
+          paused = true;
+          return;
+        }
+        const item = items[cursor];
+        cursor -= 1;
+        if (
+          item.kind !== "message" ||
+          item.author === "user" ||
+          item.author === "system" ||
+          item.messageKind === "decision" ||
+          item.backendFailure
+        ) {
+          continue;
+        }
+        const displayText = cleanLegacySparkOutput(item.text);
+        if (!displayText || backendFailureDetails(displayText)) continue;
+        const outcome = prewarmRenderedMarkdown(displayText);
+        if (outcome === "skipped") {
+          return;
+        }
+        if (outcome === "parsed") {
+          parsedInSlice += 1;
+          const elapsed = performance.now() - sliceStart;
+          const remaining = deadline ? deadline.timeRemaining() : 0;
+          if (elapsed >= 4 || (deadline && remaining <= 4) || (!deadline && parsedInSlice >= 1)) {
+            break;
+          }
+        }
+      }
+      if (cursor >= 0) schedule();
+    };
+
+    resumePrewarmRef.current = () => {
+      if (paused && !cancelled && cursor >= 0) {
+        paused = false;
+        schedule();
+      }
+    };
+    schedule();
+    return () => {
+      cancelled = true;
+      resumePrewarmRef.current = null;
+      if (idleId !== null && typeof win.cancelIdleCallback === "function") {
+        win.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    };
+  }, [run.id, items]);
+
   const summarizeWait = useMemo(
     () => (taskIds: string[]) => summarizeWorkerWait(run, taskIds)?.label || null,
     [run],
@@ -375,14 +475,14 @@ export default function ChatConversation({
             key={listKey}
             ref={virtuosoRef}
             context={renderContext}
-            style={{ height: "100%", width: "100%" }}
+            style={VIRTUOSO_STYLE}
             totalCount={rowCount}
             // Paint a full short conversation even if Electron has not yet
             // delivered Virtuoso a measurement frame. Twelve rows could stop
             // at an older turn (the chat-polish fixture landed on question 6)
             // and leave the actual final answer absent until a later resize.
             initialItemCount={Math.min(rowCount, 24)}
-            defaultItemHeight={96}
+            defaultItemHeight={200}
             initialTopMostItemIndex={Math.max(0, rowCount - 1)}
             // "auto" (instant) rather than "smooth": while a turn streams, a new
             // frame lands several times a second, and queueing an animated
@@ -391,9 +491,9 @@ export default function ChatConversation({
             // bottom edge and never falls behind.
             followOutput={readerAtBottom ? "auto" : false}
             atBottomStateChange={setReaderAtBottom}
-            isScrolling={setScrolling}
+            isScrolling={handleScrolling}
             rangeChanged={setVisibleRange}
-            increaseViewportBy={{ top: 600, bottom: 400 }}
+            increaseViewportBy={VIRTUOSO_OVERSCAN}
             computeItemKey={(index) =>
               index < items.length ? timelineItemKey(items[index]) : "live"
             }
@@ -467,7 +567,7 @@ export default function ChatConversation({
             atBottomThreshold={72}
             // Holds the last message's hover line (MESSAGE_META_GAP) so it
             // never lands under the composer edge.
-            components={{ Footer: () => <div style={{ height: MESSAGE_META_GAP }} /> }}
+            components={VIRTUOSO_COMPONENTS}
           />
         )}
         <ConversationMinimap
@@ -853,6 +953,15 @@ const ACTIVITY_GAP = 0;
 // reserving height at rest, so that gap must hold it: a 2px offset, the 18px
 // line, and 8px clear of whatever row comes next.
 const MESSAGE_META_GAP = 28;
+const VIRTUOSO_STYLE: React.CSSProperties = { height: "100%", width: "100%" };
+const VIRTUOSO_OVERSCAN = { top: 600, bottom: 400 };
+const VIRTUOSO_FOOTER_STYLE: React.CSSProperties = { height: MESSAGE_META_GAP };
+
+function ConversationFooter() {
+  return <div style={VIRTUOSO_FOOTER_STYLE} />;
+}
+
+const VIRTUOSO_COMPONENTS = { Footer: ConversationFooter };
 
 function isActivityRow(item: ConversationItem | undefined): boolean {
   return (
@@ -995,7 +1104,7 @@ const MessageTurn = React.memo(function MessageTurn({
           {/* Time and copy are reference, shown on hover; only the delivery
               state and its controls stay visible at rest. */}
           <span className="cora-user-turn__hover-meta">
-            <time dateTime={item.at} title={new Date(item.at).toLocaleString()} style={USER_TIME_STYLE}>
+            <time dateTime={item.at} title={formatMessageTitle(item.at)} style={USER_TIME_STYLE}>
               {formatMessageTime(item.at)}
             </time>
             <CopyMessageControl text={item.text} />
@@ -1123,10 +1232,29 @@ const MessageTurn = React.memo(function MessageTurn({
   );
 });
 
+const MESSAGE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const MESSAGE_TITLE_CACHE = new Map<string, string>();
+const MAX_MESSAGE_TITLE_CACHE = 512;
+
+function formatMessageTitle(iso: string): string {
+  const cached = MESSAGE_TITLE_CACHE.get(iso);
+  if (cached !== undefined) return cached;
+  const formatted = new Date(iso).toLocaleString();
+  if (MESSAGE_TITLE_CACHE.size >= MAX_MESSAGE_TITLE_CACHE) {
+    const oldest = MESSAGE_TITLE_CACHE.keys().next().value;
+    if (oldest !== undefined) MESSAGE_TITLE_CACHE.delete(oldest);
+  }
+  MESSAGE_TITLE_CACHE.set(iso, formatted);
+  return formatted;
+}
+
 export function formatMessageTime(iso: string): string {
   const time = new Date(iso);
   if (!Number.isFinite(time.getTime())) return "";
-  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" }).format(time);
+  return MESSAGE_TIME_FORMATTER.format(time);
 }
 
 function CopyMessageControl({ text }: { text: string }) {
@@ -1157,7 +1285,7 @@ function CopyMessageControl({ text }: { text: string }) {
 function AssistantMessageMeta({ text, at }: { text: string; at: string }) {
   return (
     <div className="cora-assistant-turn__meta">
-      <time dateTime={at} title={new Date(at).toLocaleString()} style={USER_TIME_STYLE}>
+      <time dateTime={at} title={formatMessageTitle(at)} style={USER_TIME_STYLE}>
         {formatMessageTime(at)}
       </time>
       <CopyMessageControl text={text} />
