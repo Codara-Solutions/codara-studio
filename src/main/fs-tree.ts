@@ -1,6 +1,6 @@
 import { app, shell } from "electron";
 import { promises as fs } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult } from "@shared/types";
 import { FS_READ_BYTES_LIMIT_BYTES, FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
 import { writeFileAtomic } from "./fs-atomic";
@@ -25,6 +25,43 @@ const SKIPPED_FILE_LIST_DIRS = new Set([
   "coverage",
 ]);
 
+const WALK_CONCURRENCY = 16;
+const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
+
+function fastExt(name: string): string | undefined {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return undefined;
+  return name.slice(dot + 1).toLowerCase();
+}
+
+// Fast path for ASCII filenames/paths that preserves exact Intl.Collator
+// ordering: when two characters differ and both are ASCII digits or both are
+// ASCII letters (after folding case), code-point order matches UCA base order;
+// punctuation, mixed digit/letter, and non-ASCII defer to the hoisted collator.
+function compareNames(a: string, b: string): number {
+  const lenA = a.length;
+  const lenB = b.length;
+  const minLen = lenA < lenB ? lenA : lenB;
+  for (let i = 0; i < minLen; i += 1) {
+    let ca = a.charCodeAt(i);
+    let cb = b.charCodeAt(i);
+    if (ca === cb) continue;
+    if (ca >= 128 || cb >= 128) return NAME_COLLATOR.compare(a, b);
+    if (ca >= 65 && ca <= 90) ca += 32;
+    if (cb >= 65 && cb <= 90) cb += 32;
+    if (ca === cb) continue;
+    const aLetter = ca >= 97 && ca <= 122;
+    const bLetter = cb >= 97 && cb <= 122;
+    if (aLetter && bLetter) return ca - cb;
+    const aDigit = ca >= 48 && ca <= 57;
+    const bDigit = cb >= 48 && cb <= 57;
+    if (aDigit && bDigit) return ca - cb;
+    if ((aDigit && bLetter) || (aLetter && bDigit)) return ca - cb;
+    return NAME_COLLATOR.compare(a, b);
+  }
+  return lenA - lenB;
+}
+
 export async function listDir(dir: string): Promise<FsEntry[]> {
   if (isRemotePath(dir)) return remoteFs.remoteListDir(dir);
   let entries: import("node:fs").Dirent[];
@@ -36,20 +73,22 @@ export async function listDir(dir: string): Promise<FsEntry[]> {
     throw err;
   }
 
+  const dirPrefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
   const out: FsEntry[] = [];
   for (const e of entries) {
-    const isDir = e.isDirectory() || (e.isSymbolicLink() && await isDirSafe(join(dir, e.name)));
+    const entryPath = `${dirPrefix}${e.name}`;
+    const isDir = e.isDirectory() || (e.isSymbolicLink() && await isDirSafe(entryPath));
     out.push({
       name: e.name,
-      path: join(dir, e.name),
+      path: entryPath,
       isDir,
-      ext: isDir ? undefined : extname(e.name).replace(/^\./, "").toLowerCase() || undefined,
+      ext: isDir ? undefined : fastExt(e.name),
     });
   }
 
   out.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    return compareNames(a.name, b.name);
   });
   return out;
 }
@@ -57,10 +96,8 @@ export async function listDir(dir: string): Promise<FsEntry[]> {
 export async function listFiles(root: string): Promise<FileListResult> {
   if (isRemotePath(root)) return remoteFs.remoteListFiles(root);
   const files: FsEntry[] = [];
-  await collectFiles(root, files, root);
-  files.sort((a, b) =>
-    a.path.localeCompare(b.path, undefined, { sensitivity: "base" }),
-  );
+  await collectFiles(root, files);
+  files.sort((a, b) => compareNames(a.path, b.path));
   return {
     files,
     truncated: files.length >= MAX_FILE_LIST_FILES,
@@ -561,36 +598,69 @@ async function makeEntry(path: string, isDir: boolean): Promise<FsEntry> {
   };
 }
 
-async function collectFiles(
-  dir: string,
-  files: FsEntry[],
-  root: string,
-): Promise<void> {
-  if (files.length >= MAX_FILE_LIST_FILES) return;
+async function collectFiles(root: string, files: FsEntry[]): Promise<void> {
+  const queue: string[] = [root];
+  let qHead = 0;
 
-  let entries: import("node:fs").Dirent[];
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch (err: unknown) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") return;
-    throw err;
-  }
-
-  for (const entry of entries) {
+  async function processDir(dir: string): Promise<void> {
     if (files.length >= MAX_FILE_LIST_FILES) return;
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (path !== root && SKIPPED_FILE_LIST_DIRS.has(entry.name)) continue;
-      await collectFiles(path, files, root);
-      continue;
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch (err: unknown) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR" || code === "EACCES") return;
+      throw err;
     }
-    if (!entry.isFile()) continue;
-    files.push({
-      name: entry.name,
-      path,
-      isDir: false,
-      ext: extname(entry.name).replace(/^\./, "").toLowerCase() || undefined,
-    });
+    const dirPrefix = dir.endsWith(sep) ? dir : `${dir}${sep}`;
+    for (let i = 0; i < entries.length; i += 1) {
+      if (files.length >= MAX_FILE_LIST_FILES) return;
+      const entry = entries[i];
+      const name = entry.name;
+      const fullPath = `${dirPrefix}${name}`;
+      if (entry.isDirectory()) {
+        if (fullPath !== root && SKIPPED_FILE_LIST_DIRS.has(name)) continue;
+        queue.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      files.push({
+        name,
+        path: fullPath,
+        isDir: false,
+        ext: fastExt(name),
+      });
+    }
   }
+
+  // Seed the queue from the root dir, then drain subdirs with bounded concurrency.
+  await processDir(queue[qHead++]);
+  if (qHead >= queue.length || files.length >= MAX_FILE_LIST_FILES) return;
+  let active = 0;
+  await new Promise<void>((resolve, reject) => {
+    let failed = false;
+    const pump = () => {
+      if (failed) return;
+      while (active < WALK_CONCURRENCY && qHead < queue.length && files.length < MAX_FILE_LIST_FILES) {
+        const dir = queue[qHead++];
+        active += 1;
+        processDir(dir).then(
+          () => {
+            active -= 1;
+            if (active === 0 && (qHead >= queue.length || files.length >= MAX_FILE_LIST_FILES)) {
+              resolve();
+            } else {
+              pump();
+            }
+          },
+          (err) => {
+            failed = true;
+            reject(err);
+          },
+        );
+      }
+      if (active === 0) resolve();
+    };
+    pump();
+  });
 }
