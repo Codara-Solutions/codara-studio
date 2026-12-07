@@ -186,6 +186,46 @@ checkAsync(
 );
 
 checkAsync(
+  "a leftover socket goes only when its connection is refused: a check that cannot run keeps it",
+  withFakes(async ({ options, started, env, leftovers, socketPath }) => {
+    leftovers(5, DEAD_PID);
+    fs.rmSync(socketPath(5));
+    // A real socket nobody listens on any more: its server is killed hard.
+    const child = require("node:child_process").spawn(
+      process.execPath,
+      ["-e", "require('node:net').createServer().listen(process.argv[1],()=>console.log('up'))", socketPath(5)],
+      { stdio: ["ignore", "pipe", "ignore"] },
+    );
+    await new Promise((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("error", reject);
+    });
+    child.kill("SIGKILL");
+    await new Promise((resolve) => child.once("exit", resolve));
+    assert.ok(fs.lstatSync(socketPath(5)).isSocket(), "the killed server left its socket");
+
+    const { useVirtualDisplay } = require("./virtual-display.cjs");
+    const hidden = { ...options, listSockets: () => new Set() };
+    const first = env();
+    const second = env();
+    const node = process.execPath;
+    // The check is a small Node process: here it cannot start at all.
+    process.execPath = path.join(options.lockDir, "no-such-node");
+    try {
+      assert.equal(useVirtualDisplay(first, hidden), ":6");
+      assert.ok(fs.existsSync(socketPath(5)), "an unanswered check never removes a socket");
+    } finally {
+      process.execPath = node;
+    }
+    assert.equal(useVirtualDisplay(second, hidden), ":5", "a refused connection frees the number");
+    assert.deepEqual(
+      started.map((s) => s.n),
+      [6, 5],
+    );
+  }),
+);
+
+checkAsync(
   "with every display held by a live server, nothing that opens windows gets the desktop",
   withFakes(({ options, started, env, leftovers }) => {
     for (let n = 5; n <= 7; n += 1) leftovers(n, process.pid);

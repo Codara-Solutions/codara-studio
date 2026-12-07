@@ -133,18 +133,21 @@ function displayState(n, o, listening) {
 // A run in its own PID and network namespaces that still shares /tmp (a
 // bubblewrap sandbox) sees neither another run's Xvfb process nor its
 // listening socket, so its display looks stale. A connection through the
-// socket file still reaches that server across namespaces.
-function socketAnswers(socket) {
+// socket file still reaches that server across namespaces. Only a refused
+// connection (exit 1) proves nobody is there: a check that timed out or never
+// started (a loaded machine) keeps the socket, at the cost of one number.
+function socketMayBeLive(socket) {
   const probe =
     "const s=require('node:net').connect(process.argv[1]);" +
-    "s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1));" +
-    "setTimeout(()=>process.exit(1),1000);";
+    "s.on('connect',()=>process.exit(0));" +
+    "s.on('error',(e)=>process.exit(e&&(e.code==='ECONNREFUSED'||e.code==='ENOENT')?1:2));" +
+    "setTimeout(()=>process.exit(2),1000);";
   const result = spawnSync(process.execPath, ["-e", probe, socket], {
     stdio: "ignore",
     timeout: 2_000,
     env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
   });
-  return result.status === 0;
+  return result.status !== 1;
 }
 
 // Removes the dead socket, which startXvfb waits to see appear. The lock
@@ -154,7 +157,7 @@ function clearLeftovers(n, o) {
   const uid = process.getuid();
   const socket = socketPath(o, n);
   if ([socket, lockPath(o, n)].some((file) => (lstat(file)?.uid ?? uid) !== uid)) return false;
-  if (lstat(socket)?.isSocket() && socketAnswers(socket)) return false;
+  if (lstat(socket)?.isSocket() && socketMayBeLive(socket)) return false;
   try {
     fs.rmSync(socket, { force: true });
     return true;
