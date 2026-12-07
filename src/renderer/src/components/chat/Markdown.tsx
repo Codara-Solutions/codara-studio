@@ -1,10 +1,12 @@
 import React, { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type Options as MarkdownOptions } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import {
   getHighlightLanguageVersion,
+  isHighlightLanguageLoaded,
   rehypeHighlightShared,
+  renderWithPendingLanguages,
   subscribeHighlightLanguageLoaded,
 } from "../../lib/rehype-highlight-shared";
 import { SizeBoundedLru } from "../../lib/size-bounded-lru";
@@ -28,42 +30,71 @@ import { openTabLink } from "../../tabs/tabLinkBridge";
 const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkTabLinks];
 // react-markdown still rebuilds its processor per render; the shared plugin
 // keeps the highlighter it attaches from being rebuilt with it.
-const REHYPE_PLUGINS = [rehypeHighlightShared];
+type PluggableList = NonNullable<MarkdownOptions["rehypePlugins"]>;
+const REHYPE_PLUGINS: PluggableList = [rehypeHighlightShared];
+
+// Each flush of a streaming code block is new text, so a streaming render
+// reads the highlight cache but never stores in it.
+const STREAMING_REHYPE_PLUGINS: PluggableList = [[rehypeHighlightShared, { cache: false }]];
 
 const MarkdownStreamingContext = React.createContext(false);
 
-// Bounded by total source characters rather than entry count so many short
-// turns stay hot during Virtuoso scroll-back while huge pastes cannot balloon
-// renderer memory.
-const MAX_RENDERED_MARKDOWN_CACHE_CHARS = 512 * 1024;
-const MAX_SINGLE_MARKDOWN_CHARS = 128 * 1024;
-const renderedMarkdownCache = new SizeBoundedLru<string, React.ReactElement>(
-  MAX_RENDERED_MARKDOWN_CACHE_CHARS,
-  MAX_SINGLE_MARKDOWN_CHARS,
+// Settled blocks, rendered, so a row Virtuoso remounts on scroll-back skips
+// remark and rehype. Weighed in estimated heap bytes: a rendered reply keeps
+// its React elements and the hast node react-markdown hands each component.
+// Chat-shaped replies retain 26 to 48 bytes per source character in
+// Electron's V8; the factor rounds the worst case up. With the highlight
+// cache both stay under about 14 MB for the life of the window.
+export const RENDERED_BYTES_PER_CHAR = 56;
+export const MAX_RENDERED_MARKDOWN_BYTES = 10 * 1024 * 1024;
+const MAX_SINGLE_MARKDOWN_CHARS = 32 * 1024;
+type RenderedEntry = { element: React.ReactElement; pending: string[] };
+const renderedMarkdownCache = new SizeBoundedLru<string, RenderedEntry>(
+  MAX_RENDERED_MARKDOWN_BYTES,
+  MAX_SINGLE_MARKDOWN_CHARS * RENDERED_BYTES_PER_CHAR,
 );
-let renderedCacheGrammarVersion = -1;
 
-function renderCachedMarkdown(text: string, grammarVersion: number): React.ReactElement {
-  if (grammarVersion !== renderedCacheGrammarVersion) {
-    renderedMarkdownCache.clear();
-    renderedCacheGrammarVersion = grammarVersion;
-  }
-  const cacheable = text.length <= MAX_SINGLE_MARKDOWN_CHARS;
-  if (cacheable) {
-    const cached = renderedMarkdownCache.get(text);
-    if (cached) return cached;
-  }
-  const rendered = ReactMarkdown({
+export function getRenderedMarkdownCacheStats(): { entries: number; bytes: number; maxBytes: number } {
+  return {
+    entries: renderedMarkdownCache.size,
+    bytes: renderedMarkdownCache.weight,
+    maxBytes: renderedMarkdownCache.maxWeight,
+  };
+}
+
+export function clearRenderedMarkdownCache(): void {
+  renderedMarkdownCache.clear();
+}
+
+// Called as a function rather than mounted as <ReactMarkdown>, in both the
+// streaming and the settled path: the element it returns is the root either
+// way, so when a reply finishes React keeps the DOM it already has (a text
+// selection, a code block's scroll position, its Copy state).
+function renderMarkdownElement(text: string, rehypePlugins: PluggableList): React.ReactElement {
+  return ReactMarkdown({
     remarkPlugins: REMARK_PLUGINS,
-    rehypePlugins: REHYPE_PLUGINS,
+    rehypePlugins,
     components: COMPONENTS,
     urlTransform: chatUrlTransform,
     children: text,
   });
+}
+
+export function renderSettledMarkdown(text: string): React.ReactElement {
+  const cacheable = text.length <= MAX_SINGLE_MARKDOWN_CHARS;
   if (cacheable) {
-    renderedMarkdownCache.set(text, rendered, text.length);
+    const cached = renderedMarkdownCache.get(text);
+    // Rendered while a grammar it needed was still loading: only this entry
+    // is stale once it lands.
+    if (cached && !cached.pending.some(isHighlightLanguageLoaded)) return cached.element;
   }
-  return rendered;
+  const { value: element, pending } = renderWithPendingLanguages(() =>
+    renderMarkdownElement(text, REHYPE_PLUGINS),
+  );
+  if (cacheable) {
+    renderedMarkdownCache.set(text, { element, pending }, text.length * RENDERED_BYTES_PER_CHAR);
+  }
+  return element;
 }
 
 // The workspace that relative paths in an answer belong to. Null (the
@@ -264,23 +295,9 @@ export default React.memo(Markdown);
 // so Virtuoso remounts during scroll-back skip remark/rehype parsing.
 const MarkdownBlock = React.memo(function MarkdownBlock({ text }: { text: string }) {
   const streaming = useContext(MarkdownStreamingContext);
-  const grammarVersion = useSyncExternalStore(
-    subscribeHighlightLanguageLoaded,
-    getHighlightLanguageVersion,
-  );
-  if (!streaming) {
-    return renderCachedMarkdown(text, grammarVersion);
-  }
-  return (
-    <ReactMarkdown
-      remarkPlugins={REMARK_PLUGINS}
-      rehypePlugins={REHYPE_PLUGINS}
-      components={COMPONENTS}
-      urlTransform={chatUrlTransform}
-    >
-      {text}
-    </ReactMarkdown>
-  );
+  // Renders again when a lazy grammar arrives, so its code gets coloured.
+  useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion, getHighlightLanguageVersion);
+  return streaming ? renderMarkdownElement(text, STREAMING_REHYPE_PLUGINS) : renderSettledMarkdown(text);
 });
 
 function MermaidDiagram({ source }: { source: string }) {

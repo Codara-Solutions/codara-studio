@@ -24,8 +24,8 @@ import { SizeBoundedLru } from "./size-bounded-lru";
 // into the startup chunk and re-highlights every code block on every render):
 //   1. Registers 15 core grammars synchronously; lazily loads the other 22 on
 //      first encounter and notifies mounted Markdown blocks once loaded.
-//   2. Caches highlighted HAST children in a size-bounded LRU (total source
-//      chars, not entry count) so scroll-back remounts skip highlight.js.
+//   2. Caches highlighted HAST children in a size-bounded LRU (estimated
+//      heap bytes, not entry count) so scroll-back remounts skip highlight.js.
 
 const CORE_GRAMMARS: Readonly<Record<string, LanguageFn>> = {
   bash,
@@ -113,22 +113,28 @@ const LAZY_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   vb: "vbnet",
 };
 
-export const MAX_HIGHLIGHT_CACHE_CHARS = 512 * 1024;
-export const MAX_CACHED_CODE_CHARS = 64 * 1024;
+// Weighed in estimated heap bytes, not characters: a highlighted block holds
+// a span object and a text node per token. In Electron's V8 that retains 12
+// to 35 bytes per source character (retained heap of typical code blocks);
+// the factor rounds the worst case up. With the rendered cache in Markdown.tsx
+// both stay under about 14 MB for the life of the window.
+export const HIGHLIGHT_BYTES_PER_CHAR = 40;
+export const MAX_HIGHLIGHT_CACHE_BYTES = 4 * 1024 * 1024;
+export const MAX_CACHED_CODE_CHARS = 16 * 1024;
 
 // Highlighted token spans are produced by lowlight as read-only text/span
 // nodes and rehypeHighlightShared runs last in the pipeline, so returning the
 // cached children array directly avoids cloning every token on cache hits.
 const highlightCache = new SizeBoundedLru<string, ElementContent[]>(
-  MAX_HIGHLIGHT_CACHE_CHARS,
-  MAX_CACHED_CODE_CHARS,
+  MAX_HIGHLIGHT_CACHE_BYTES,
+  MAX_CACHED_CODE_CHARS * HIGHLIGHT_BYTES_PER_CHAR,
 );
 
-export function getHighlightCacheStats(): { entries: number; chars: number; maxChars: number } {
+export function getHighlightCacheStats(): { entries: number; bytes: number; maxBytes: number } {
   return {
     entries: highlightCache.size,
-    chars: highlightCache.weight,
-    maxChars: highlightCache.maxWeight,
+    bytes: highlightCache.weight,
+    maxBytes: highlightCache.maxWeight,
   };
 }
 
@@ -138,9 +144,15 @@ export function clearHighlightCache(): void {
 
 type LowlightInstance = ReturnType<typeof createLowlight>;
 let lowlightInstance: LowlightInstance | null = null;
-const loadingGrammars = new Set<string>();
+const grammarLoads = new Map<string, Promise<void>>();
+// A grammar whose import failed stays plain for the session: retrying on
+// every cache miss would re-import and re-log it per render.
+const failedGrammars = new Set<string>();
 const grammarListeners = new Set<() => void>();
 let grammarVersion = 0;
+// Set while renderWithPendingLanguages runs: the lazy grammars a render
+// needed but did not have yet.
+let pendingCollector: Set<string> | null = null;
 
 function getLowlight(): LowlightInstance {
   if (!lowlightInstance) {
@@ -160,26 +172,76 @@ export function getHighlightLanguageVersion(): number {
   return grammarVersion;
 }
 
-function requestLazyLanguage(rawLang: string): void {
+function lazyGrammarName(rawLang: string): string | null {
   const normalized = rawLang.toLowerCase();
   const canonical = LAZY_LANGUAGE_ALIASES[normalized] ?? normalized;
-  const loader = LAZY_GRAMMAR_LOADERS[canonical];
-  if (!loader || loadingGrammars.has(canonical)) return;
+  return LAZY_GRAMMAR_LOADERS[canonical] ? canonical : null;
+}
+
+/** Whether a lazy grammar (by its canonical name) is registered now. */
+export function isHighlightLanguageLoaded(canonical: string): boolean {
+  return getLowlight().registered(canonical);
+}
+
+function loadLazyLanguage(canonical: string): Promise<void> {
   const ll = getLowlight();
-  if (ll.registered(canonical)) return;
-  loadingGrammars.add(canonical);
-  void loader()
+  if (failedGrammars.has(canonical) || ll.registered(canonical)) return Promise.resolve();
+  const existing = grammarLoads.get(canonical);
+  if (existing) return existing;
+  const load = LAZY_GRAMMAR_LOADERS[canonical]()
     .then((mod) => {
       ll.register(canonical, mod.default);
       grammarVersion += 1;
       for (const listener of grammarListeners) listener();
     })
-    .catch(() => {
-      /* keep plain monospace if dynamic import fails */
+    .catch((error: unknown) => {
+      failedGrammars.add(canonical);
+      console.warn(`[highlight] could not load the ${canonical} grammar; its code stays plain`, error);
     })
     .finally(() => {
-      loadingGrammars.delete(canonical);
+      grammarLoads.delete(canonical);
     });
+  grammarLoads.set(canonical, load);
+  return load;
+}
+
+// The language of each code block a Markdown text can produce: fenced blocks
+// by their info string, raw HTML (the file preview allows some) by class.
+// Loose on purpose (a fence in a list or a quote is indented or prefixed): a
+// false match only loads a grammar early.
+const FENCE_LANGUAGE = /(?:`{3,}|~{3,})[ \t]*([^\s`{]+)/g;
+const CLASS_LANGUAGE = /\b(?:language|lang)-([\w+#.-]+)/g;
+
+/**
+ * Loads every lazy grammar the text's code blocks need. A one-pass render
+ * (Share's renderToStaticMarkup) must await this first: it cannot re-render
+ * when a grammar arrives, so its blocks would stay uncoloured for good.
+ */
+export async function ensureHighlightLanguages(text: string): Promise<void> {
+  const names = new Set<string>();
+  for (const pattern of [FENCE_LANGUAGE, CLASS_LANGUAGE]) {
+    for (const match of text.matchAll(pattern)) {
+      const canonical = lazyGrammarName(match[1]);
+      if (canonical) names.add(canonical);
+    }
+  }
+  await Promise.all([...names].map(loadLazyLanguage));
+}
+
+/**
+ * Runs a synchronous render and returns the lazy grammars it needed but did
+ * not have, so a cache of its output can drop just that entry once one of
+ * them loads.
+ */
+export function renderWithPendingLanguages<T>(render: () => T): { value: T; pending: string[] } {
+  const previous = pendingCollector;
+  const collector = new Set<string>();
+  pendingCollector = collector;
+  try {
+    return { value: render(), pending: [...collector] };
+  } finally {
+    pendingCollector = previous;
+  }
 }
 
 function codeLanguage(node: Element): false | string | undefined {
@@ -232,14 +294,11 @@ function visitPreCode(
 
 type HighlightTransformer = (tree: Root, file?: VFileLike) => undefined;
 
-let sharedTransformer: HighlightTransformer | null = null;
-
-export function rehypeHighlightShared(): HighlightTransformer {
-  if (sharedTransformer) return sharedTransformer;
+function createTransformer(storeInCache: boolean): HighlightTransformer {
   const ll = getLowlight();
   const prefix = "hljs-";
   const name = "hljs";
-  sharedTransformer = (tree: Root, file?: VFileLike) => {
+  return (tree: Root, file?: VFileLike) => {
     visitPreCode(tree, (node, parent) => {
       const lang = codeLanguage(node);
       if (lang === false || !lang) return;
@@ -264,7 +323,11 @@ export function rehypeHighlightShared(): HighlightTransformer {
       } catch (error) {
         const cause = error as Error;
         if (/Unknown language/.test(cause.message)) {
-          requestLazyLanguage(lang);
+          const lazy = lazyGrammarName(lang);
+          if (lazy && !failedGrammars.has(lazy)) {
+            pendingCollector?.add(lazy);
+            void loadLazyLanguage(lazy);
+          }
           file?.message?.(`Cannot highlight as \`${lang}\`, it's not registered`, {
             ancestors: [parent, node],
             cause,
@@ -278,11 +341,25 @@ export function rehypeHighlightShared(): HighlightTransformer {
       }
       if (result.children.length > 0) {
         const children = result.children as ElementContent[];
-        if (cacheKey !== null) highlightCache.set(cacheKey, children, text.length);
+        if (cacheKey !== null && storeInCache) {
+          highlightCache.set(cacheKey, children, text.length * HIGHLIGHT_BYTES_PER_CHAR);
+        }
         node.children = children;
       }
     });
     return undefined;
   };
-  return sharedTransformer;
+}
+
+let cachingTransformer: HighlightTransformer | null = null;
+let readOnlyTransformer: HighlightTransformer | null = null;
+
+/**
+ * The rehype highlighter. `{ cache: false }` is for text that is still
+ * streaming: it reads the cache but never stores, because each flush of a
+ * growing code block is a new key that would push every warm entry out.
+ */
+export function rehypeHighlightShared(options?: { cache?: boolean }): HighlightTransformer {
+  if (options?.cache === false) return (readOnlyTransformer ??= createTransformer(false));
+  return (cachingTransformer ??= createTransformer(true));
 }

@@ -364,7 +364,8 @@ async function main() {
   });
 
   test("chat and preview markdown attach the shared highlighter", () => {
-    assert.match(markdown, /const REHYPE_PLUGINS = \[rehypeHighlightShared\];/);
+    assert.match(markdown, /const REHYPE_PLUGINS: PluggableList = \[rehypeHighlightShared\];/);
+    assert.match(markdown, /const STREAMING_REHYPE_PLUGINS: PluggableList = \[\[rehypeHighlightShared, \{ cache: false \}\]\];/);
     assert.doesNotMatch(markdown, /from "rehype-highlight"/);
     const pipeline = read("src/renderer/src/components/markdown-preview/pipeline-rehype.ts");
     assert.match(pipeline, /\.\.\.afterSanitize, rehypeHighlightShared\]/);
