@@ -21,6 +21,7 @@ import {
   setChatComposerChipConfig,
   type ChatComposerChipConfig,
 } from "./composerChipCache";
+import { composerListenerMounted } from "./composerReady";
 import { DEFAULT_PI_COMPACT_AT_TOKENS } from "@shared/context-compaction";
 import { fastModeAvailableFor } from "@shared/fast-mode";
 import { useOpenAiFastMode } from "../../lib/useOpenAiFastMode";
@@ -1381,7 +1382,10 @@ export default function ChatComposer({
     window.addEventListener("spark:cycle-effort", onCycleEffort);
     window.addEventListener("spark:open-model-picker", onOpenModel);
     window.addEventListener("spark:open-thinking-picker", onOpenThinking);
+    // After the focus listener above too: effects run in order in one commit.
+    const releaseListening = composerListenerMounted();
     return () => {
+      releaseListening();
       window.removeEventListener("spark:cycle-model", onCycleModel);
       window.removeEventListener("spark:cycle-effort", onCycleEffort);
       window.removeEventListener("spark:open-model-picker", onOpenModel);
