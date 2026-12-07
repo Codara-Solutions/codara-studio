@@ -1,4 +1,4 @@
-import { readFile, rmdir, stat } from "node:fs/promises";
+import { open, readFile, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import type {
@@ -142,23 +142,90 @@ function parseNumstatZ(stdout: string, into: Map<string, GitFileDiffStat>): void
 
 // Untracked files never appear in `git diff`, but a review list without their
 // line counts reads as "empty change". Count the lines ourselves; NUL bytes
-// mark a binary. Capped read keeps a stray huge asset from stalling the poll.
+// mark a binary. Bounded concurrency + reusable 64 KiB chunk reads avoid
+// allocating 1,000 full file buffers at once and stop on the first binary
+// chunk, while single-byte Buffer.indexOf hits libc SIMD memchr.
 const UNTRACKED_STAT_MAX_BYTES = 4 * 1024 * 1024;
-async function statUntracked(cwd: string, relPath: string): Promise<GitFileDiffStat> {
+const UNTRACKED_STAT_CHUNK_BYTES = 64 * 1024;
+const UNTRACKED_STAT_CONCURRENCY = 16;
+
+export function countUntrackedBufferStat(buffer: Buffer): GitFileDiffStat {
+  if (buffer.indexOf(0) !== -1) return { additions: 0, deletions: 0, binary: true };
+  if (buffer.length === 0) return { additions: 0, deletions: 0, binary: false };
+  let lines = 0;
+  let pos = buffer.indexOf(10, 0);
+  while (pos !== -1) {
+    lines += 1;
+    pos = buffer.indexOf(10, pos + 1);
+  }
+  if (buffer[buffer.length - 1] !== 10) lines += 1;
+  return { additions: lines, deletions: 0, binary: false };
+}
+
+async function statUntrackedWithScratch(
+  cwd: string,
+  relPath: string,
+  scratch: Buffer,
+): Promise<GitFileDiffStat> {
+  let fh: Awaited<ReturnType<typeof open>> | null = null;
   try {
     const abs = join(cwd, relPath);
-    const size = (await stat(abs)).size;
+    fh = await open(abs, "r");
+    const size = (await fh.stat()).size;
     if (size > UNTRACKED_STAT_MAX_BYTES) return { additions: 0, deletions: 0, binary: true };
-    const buffer = await readFile(abs);
-    if (buffer.includes(0)) return { additions: 0, deletions: 0, binary: true };
-    if (buffer.length === 0) return { additions: 0, deletions: 0, binary: false };
+    if (size === 0) return { additions: 0, deletions: 0, binary: false };
     let lines = 0;
-    for (const byte of buffer) if (byte === 10) lines++;
-    if (buffer[buffer.length - 1] !== 10) lines++;
+    let totalRead = 0;
+    let lastByte = 10;
+    while (totalRead < size) {
+      const toRead = Math.min(scratch.length, size - totalRead);
+      const { bytesRead } = await fh.read(scratch, 0, toRead, totalRead);
+      if (bytesRead === 0) break;
+      const view = bytesRead === scratch.length ? scratch : scratch.subarray(0, bytesRead);
+      if (view.indexOf(0) !== -1) return { additions: 0, deletions: 0, binary: true };
+      let pos = view.indexOf(10, 0);
+      while (pos !== -1) {
+        lines += 1;
+        pos = view.indexOf(10, pos + 1);
+      }
+      lastByte = view[bytesRead - 1];
+      totalRead += bytesRead;
+    }
+    if (totalRead === 0) return { additions: 0, deletions: 0, binary: false };
+    if (lastByte !== 10) lines += 1;
     return { additions: lines, deletions: 0, binary: false };
   } catch {
     return { additions: 0, deletions: 0, binary: true };
+  } finally {
+    if (fh) {
+      try {
+        await fh.close();
+      } catch {
+        /* ignore close errors */
+      }
+    }
   }
+}
+
+export async function statUntrackedPaths(
+  cwd: string,
+  relPaths: readonly string[],
+): Promise<GitFileDiffStat[]> {
+  if (relPaths.length === 0) return [];
+  const results = new Array<GitFileDiffStat>(relPaths.length);
+  const workerCount = Math.min(UNTRACKED_STAT_CONCURRENCY, relPaths.length);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      const scratch = Buffer.allocUnsafe(UNTRACKED_STAT_CHUNK_BYTES);
+      while (nextIndex < relPaths.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await statUntrackedWithScratch(cwd, relPaths[index], scratch);
+      }
+    }),
+  );
+  return results;
 }
 
 async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
@@ -178,9 +245,7 @@ async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
     // Status paths are from the repository root, which is above a workspace
     // opened in a subfolder.
     const root = join(cwd, ...(status?.prefix ?? "").split("/").filter(Boolean).map(() => ".."));
-    const untrackedStats = await Promise.all(
-      untrackedPaths.map((path) => statUntracked(root, path)),
-    );
+    const untrackedStats = await statUntrackedPaths(root, untrackedPaths);
     untrackedPaths.forEach((path, index) => unstaged.set(path, untrackedStats[index]));
   } catch {
     // Stats are decoration — a failure must never break the change lists.
