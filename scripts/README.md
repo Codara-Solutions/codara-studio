@@ -523,6 +523,8 @@ not leave half-saved workspaces in memory), `test-storage-openrouter-key`
 file watcher behind the explorer, `src/main/fs-watcher.ts`),
 `test-fs-watcher-events` (runs that watcher on a temporary workspace: changes
 in nested and symlinked folders reach the explorer),
+`test-fs-tree-sort-order` (the explorer and file list order from
+`src/main/fs-tree.ts` is exactly `localeCompare`'s, under five locales),
 `test-fs-watcher-budget` (Linux: counts the process's inotify watches while
 that watcher serves a tree full of nested `node_modules`: one per expanded
 folder within a budget, polling past it, and back to the baseline after
@@ -586,6 +588,9 @@ pull request watcher: REST parsing, the backoff, rows, alerts and the green
 note; `test-ci-agent-nudge` covers telling the agent, once per failing
 commit and never mid-turn, and the ETag reads; `tests/e2e/pr-watch-agent.spec.ts`
 runs it end to end with a scripted `gh`),
+`test-git-untracked-stats` (line counts of untracked files read in 64 KiB
+chunks match a whole-file read: CRLF, chunk edges, a NUL in a later chunk,
+folders, links, unreadable files and seeded random files),
 `test-git-status-untracked-limit` (a status with 200,000 untracked files
 lists at most 1,000 of them, counts the rest by folder and stays within a
 time budget the old sort failed; an ordinary status keeps the old entries
