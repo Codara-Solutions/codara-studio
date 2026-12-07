@@ -101,11 +101,14 @@ function measure(outDir) {
   const cache = new Map();
   const { entry, startup } = startupFiles(rendererDir);
   const mainIndex = path.join(mainDir, "index.js");
+  const mainBoot = path.join(mainDir, "boot.js");
+  const mainStartupFiles = fs.existsSync(mainBoot) ? [mainIndex, mainBoot] : [mainIndex];
+  const mainStartupSet = new Set(mainStartupFiles);
   const metrics = {
     "renderer.entry": sum(entry, cache),
     "renderer.startup": sum(startup, cache),
     "renderer.total": sum(walk(rendererDir), cache),
-    "main.index": sum([mainIndex], cache),
+    "main.index": sum(mainStartupFiles, cache),
     "main.total": sum(walk(mainDir), cache),
     "preload.total": sum(walk(preloadDir), cache),
   };
@@ -119,7 +122,7 @@ function measure(outDir) {
       const count = (seen.get(name) ?? 0) + 1;
       seen.set(name, count);
       if (count > 1) name = `${name} #${count}`;
-      chunks.push({ name, ...sizeOf(file, cache), startup: startupSet.has(file) || file === mainIndex });
+      chunks.push({ name, ...sizeOf(file, cache), startup: startupSet.has(file) || mainStartupSet.has(file) });
     }
   }
   chunks.sort((a, b) => b.raw - a.raw);

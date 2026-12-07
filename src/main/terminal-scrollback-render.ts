@@ -1,4 +1,5 @@
-import { Terminal } from "@xterm/headless";
+import type { Terminal } from "@xterm/headless";
+import { getHeadlessTerminalCtor } from "./lazy-xterm-headless";
 
 // Turns a pane's recorded output into text a terminal can replay.
 //
@@ -51,7 +52,8 @@ export async function parseTerminal(
   scrollback: number,
 ): Promise<Terminal> {
   const size = clampGeometry(cols, rows);
-  const term = new Terminal({
+  const HeadlessTerminal = getHeadlessTerminalCtor();
+  const term = new HeadlessTerminal({
     cols: size.cols,
     rows: size.rows,
     scrollback: Math.max(0, Math.trunc(scrollback)),

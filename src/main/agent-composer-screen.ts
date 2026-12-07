@@ -1,6 +1,6 @@
-import { Terminal } from "@xterm/headless";
+import type { Terminal } from "@xterm/headless";
 import { CODEX_LIVE_IDENTITY } from "@shared/agent-patterns";
-import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { applyHeadlessUnicode11Widths, getHeadlessTerminalCtor } from "./lazy-xterm-headless";
 
 // What an agent's input box shows on its screen, read from terminal cells for
 // agent hibernation's unsent-text rule. Keys alone cannot tell an empty box
@@ -191,8 +191,9 @@ export class AgentComposerScreen {
   private disposed = false;
 
   constructor(cols: number, rows: number) {
-    this.terminal = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
-    applyUnicode11Widths(this.terminal);
+    const HeadlessTerminal = getHeadlessTerminalCtor();
+    this.terminal = new HeadlessTerminal({ cols, rows, scrollback: 0, allowProposedApi: true });
+    applyHeadlessUnicode11Widths(this.terminal);
   }
 
   write(data: string | Uint8Array): void {

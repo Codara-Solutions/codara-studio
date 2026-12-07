@@ -99,7 +99,12 @@ export default defineConfig(({ command }) => ({
       // For scripts/measure-spawns.cjs: the spawn census names source lines.
       sourcemap: process.env.CODARA_MAIN_SOURCEMAP === "1",
       rollupOptions: {
-        input: { index: resolve(__dirname, "src/main/index.ts") },
+        input: {
+          // Thin entry enables Node's V8 compile cache in the OS cache dir
+          // before requiring ./boot.js so the main bundle itself hits cache.
+          index: resolve(__dirname, "src/main/compile-cache-entry.ts"),
+          boot: resolve(__dirname, "src/main/index.ts"),
+        },
       },
     },
   },

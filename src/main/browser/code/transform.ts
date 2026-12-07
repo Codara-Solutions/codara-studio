@@ -4,7 +4,15 @@
 // session's global object, and the last expression statement is returned.
 // A redeclaration in a later call replaces the value instead of failing.
 
-import { parse, type Node, type Pattern, type Program, type Statement } from "acorn";
+import type { Node, Pattern, Program, Statement } from "acorn";
+
+let acornParse: (typeof import("acorn"))["parse"] | null = null;
+function getAcornParse(): (typeof import("acorn"))["parse"] {
+  if (!acornParse) {
+    acornParse = (require("acorn") as typeof import("acorn")).parse;
+  }
+  return acornParse;
+}
 
 export class SnippetSyntaxError extends Error {}
 
@@ -46,7 +54,7 @@ function source(code: string, node: Node): string {
 export function transformSnippet(code: string): string {
   let program: Program;
   try {
-    program = parse(code, {
+    program = getAcornParse()(code, {
       ecmaVersion: "latest",
       sourceType: "script",
       allowAwaitOutsideFunction: true,

@@ -10,7 +10,7 @@ import { createECDH, randomBytes } from "node:crypto";
 import { createServer, STATUS_CODES, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 
-import { WebSocketServer, type WebSocket } from "ws";
+import type { WebSocket, WebSocketServer } from "ws";
 
 import { ChromeLink } from "./link";
 import { hashToken, type ChromeLinkStore } from "./link-store";
@@ -91,7 +91,14 @@ export class ChromeLinkServer {
   port: number | null = null;
   error: string | null = null;
   private http: Server | null = null;
-  private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 * 1024 });
+  private wss: WebSocketServer | null = null;
+  private ensureWss(): WebSocketServer {
+    if (!this.wss) {
+      const { WebSocketServer: WssCtor } = require("ws") as typeof import("ws");
+      this.wss = new WssCtor({ noServer: true, maxPayload: 128 * 1024 * 1024 });
+    }
+    return this.wss;
+  }
   private readonly live = new Map<string, ChromeLink>();
   private readonly pairings = new Map<string, PairingEntry>();
   private readonly refused = new Map<string, RefusedExtension>();
@@ -143,7 +150,9 @@ export class ChromeLinkServer {
     for (const entry of this.pairings.values()) clearTimeout(entry.timer);
     this.pairings.clear();
     for (const link of [...this.live.values()]) this.drop(link);
-    for (const client of this.wss.clients) client.terminate();
+    if (this.wss) {
+      for (const client of this.wss.clients) client.terminate();
+    }
     const server = this.http;
     this.http = null;
     this.port = null;
@@ -247,7 +256,7 @@ export class ChromeLinkServer {
     if (!LOOPBACK_HOST.test(String(req.headers.host ?? ""))) return refuse(403);
     const origin = extensionOrigin(req.headers.origin);
     if (!origin) return refuse(403);
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, origin.id, origin.kind));
+    this.ensureWss().handleUpgrade(req, socket, head, (ws) => this.accept(ws, origin.id, origin.kind));
   }
 
   private accept(ws: WebSocket, extensionId: string, kind: ExtensionKind): void {
@@ -504,6 +513,7 @@ export class ChromeLinkServer {
     // A browser that went away without closing (a sleeping laptop, a killed
     // process) stops answering pings; its link is dropped.
     this.heartbeat = setInterval(() => {
+      if (!this.wss) return;
       for (const client of this.wss.clients) {
         if (this.alive.get(client) === false) {
           client.terminate();

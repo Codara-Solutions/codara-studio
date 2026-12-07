@@ -3,11 +3,20 @@
 // result inside the worker's own turn; main validates again here because the
 // report file on disk is untrusted.
 
-import Ajv, { type ErrorObject, type ValidateFunction } from "ajv";
+import type Ajv from "ajv";
+import type { ErrorObject, ValidateFunction } from "ajv";
 
 import { WORKFLOW_HARD_LIMITS } from "@shared/workflow";
 
-const ajv = new Ajv({ allErrors: true, strict: false, validateFormats: false });
+let ajvInstance: Ajv | null = null;
+function getAjv(): Ajv {
+  if (!ajvInstance) {
+    const mod = require("ajv") as { default?: typeof Ajv } & typeof Ajv;
+    const AjvCtor = mod.default ?? mod;
+    ajvInstance = new AjvCtor({ allErrors: true, strict: false, validateFormats: false });
+  }
+  return ajvInstance;
+}
 const compiled = new Map<string, ValidateFunction>();
 const COMPILED_CACHE_LIMIT = 256;
 
@@ -55,7 +64,7 @@ export function checkResultSchema(schema: unknown): SchemaCheck {
 function compile(canonical: string, schema: Record<string, unknown>): ValidateFunction {
   const hit = compiled.get(canonical);
   if (hit) return hit;
-  const validate = ajv.compile(schema);
+  const validate = getAjv().compile(schema);
   if (compiled.size >= COMPILED_CACHE_LIMIT) {
     const oldest = compiled.keys().next().value;
     if (oldest !== undefined) compiled.delete(oldest);
