@@ -3,24 +3,90 @@
 
 // Pure parts of the benchmark harness (scripts/bench/): the statistics, the
 // process-tree walk behind the memory totals, the build fingerprint and the
-// compare table's refusal and noise rules. The suites themselves boot the app
+// compare table's refusal and noise rules, and the isolated environment that
+// measure-startup.cjs and measure-spawns.cjs share with it. The suites themselves boot the app
 // and are run by hand (scripts/bench/run.cjs).
 
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const {
-  assertComparable, buildFingerprint, descendantPids, fmtDelta, formatMarkdownTable, median, parseProcStatPpid,
+  INHERITED_KEYS, assertComparable, buildFingerprint, createIsolatedEnv, descendantPids, fmtDelta, formatMarkdownTable, median, parseProcStatPpid,
   parseSmapsRollupKb, percentile, spread, summarizeFrames,
 } = require("./bench/lib.cjs");
 const { ALL_SUITES, parseArgs } = require("./bench/run.cjs");
-const { assertBurstComplete } = require("./bench/pty-burst.cjs");
+const { GENERATOR_SOURCE, assertBurstComplete, expectedPaneBytes } = require("./bench/pty-burst.cjs");
 
-// A burst that lost output fails instead of draining "faster".
-assertBurstComplete(20 * 1024, 20, 1024, 1);
-assert.throws(() => assertBurstComplete(20 * 1024 - 1, 20, 1024, 1), /received 20479 bytes, expected at least 20480/);
-assert.throws(() => assertBurstComplete(undefined, 20, 1024, 1), /expected at least/);
+// A burst that lost output fails instead of draining "faster". The pty adds
+// one CR per line feed, so a pane is complete at exactly sent + line feeds,
+// and each pane is checked on its own: a loss in one pane cannot hide behind
+// the CRs of the others.
+const sent = [{ bytes: 1000, lineFeeds: 20 }, { bytes: 1000, lineFeeds: 20 }];
+assert.equal(expectedPaneBytes(sent[0]), 1020);
+assertBurstComplete([1020, 1020], sent, 1);
+assert.throws(() => assertBurstComplete([1000, 1000], sent, 1), /pane 0 received 1000 bytes, expected exactly 1020/);
+assert.throws(() => assertBurstComplete([1040, 1000], sent, 1), /pane 0 received 1040 bytes/);
+assert.throws(() => assertBurstComplete([1019, 1020], sent, 1), /pane 0 received 1019/);
+assert.throws(() => assertBurstComplete([1020], sent, 1), /counts for 1 panes, expected 2/);
+assert.throws(() => assertBurstComplete(undefined, sent, 1), /counts for 0 panes/);
+
+// What the generator reports as sent is what it wrote, marker line included.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-burst-gen-test-"));
+  try {
+    const gen = path.join(dir, "gen.cjs");
+    fs.writeFileSync(gen, GENERATOR_SOURCE);
+    fs.writeFileSync(path.join(dir, "go"), "go");
+    const sentFile = path.join(dir, "sent-3");
+    const out = execFileSync(process.execPath, ["-e", `
+      const { spawn } = require("node:child_process");
+      const child = spawn(process.execPath, ${JSON.stringify([gen, "3", path.join(dir, "ready-3"), path.join(dir, "go"), "10000", sentFile])});
+      const chunks = [];
+      child.stdout.on("data", (c) => {
+        chunks.push(c);
+        if (Buffer.concat(chunks).toString("latin1").endsWith("CODARA_BURST_END_3\\r\\n")) { child.kill(); process.stdout.write(Buffer.concat(chunks)); }
+      });
+    `], { timeout: 10_000 });
+    const report = JSON.parse(fs.readFileSync(sentFile, "utf8"));
+    assert.ok(report.bytes >= 10_000);
+    assert.equal(report.bytes, out.length);
+    assert.equal(report.lineFeeds, out.toString("latin1").split("\n").length - 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// One isolation list: nothing a Codara pane exports reaches the booted app,
+// and the other scripts that boot it use this list instead of a copy that
+// drifts (SPARK_USER_DATA_DIR was once missing from theirs).
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bench-env-test-"));
+  const leaked = { CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDECODE: "1" };
+  for (const key of INHERITED_KEYS) leaked[key] = `/live/${key}`;
+  const saved = {};
+  for (const key of Object.keys(leaked)) { saved[key] = process.env[key]; process.env[key] = leaked[key]; }
+  try {
+    assert.ok(INHERITED_KEYS.includes("SPARK_USER_DATA_DIR"));
+    fs.mkdirSync(path.join(dir, "os"));
+    const env = createIsolatedEnv(path.join(dir, "os"), path.join(dir, "home"), path.join(dir, "cli"));
+    for (const [key, value] of Object.entries(leaked)) assert.notEqual(env[key], value, key);
+    for (const key of ["HOME", "CODARA_HOME_DIR", "SPARK_HOME_DIR", "SPARK_USER_DATA_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "ZDOTDIR"]) {
+      assert.ok(env[key].startsWith(dir), `${key} stays inside the temp dir`);
+    }
+  } finally {
+    for (const [key, value] of Object.entries(saved)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  for (const script of ["measure-startup.cjs", "measure-spawns.cjs"]) {
+    const source = fs.readFileSync(path.join(__dirname, script), "utf8");
+    assert.doesNotMatch(source, /INHERITED_KEYS|CLAUDE_CODE_/, `${script} keeps its own isolation list`);
+    assert.match(source, /require\("\.\/bench\/lib\.cjs"\)/, `${script} uses the shared isolation`);
+  }
+  assert.match(fs.readFileSync(path.join(__dirname, "measure-startup.cjs"), "utf8"), /bootToWorkspace\(/);
+  assert.match(fs.readFileSync(path.join(__dirname, "bench", "cold-start.cjs"), "utf8"), /bootToWorkspace\(/);
+}
 
 const sampleSmaps = "55f2a0000000-7fff90000000 ---p 0 00:00 0 [rollup]\nRss: 245760 kB\nPss: 131072 kB\n";
 assert.deepEqual(parseSmapsRollupKb(sampleSmaps), { pssKb: 131072, rssKb: 245760 });

@@ -25,33 +25,12 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { performance } = require("node:perf_hooks");
 
-const ROOT = path.resolve(__dirname, "..");
 const BUDGETS = path.join(__dirname, "bundle-budgets.json");
 
-const { useVirtualDisplay } = require("./virtual-display.cjs");
-
-// Variables a Codara pane exports that would point the test app at the live
-// app or the user's real home (the same list playwright.config.ts clears).
-const INHERITED_KEYS = [
-  "CODARA_HOME_DIR",
-  "SPARK_HOME_DIR",
-  "SPARK_AGENT_SOCKET",
-  "SPARK_AGENT_TOKEN",
-  "SPARK_AGENT_PANE_ID",
-  "SPARK_HOOK_URL",
-  "SPARK_HOOK_TOKEN",
-  "SPARK_PANE_ID",
-  "SPARK_PANE_SOCKET",
-  "SPARK_PANE_TOKEN",
-  "ELECTRON_RENDERER_URL",
-  "ELECTRON_EXEC_PATH",
-  "ELECTRON_ENTRY",
-  "ELECTRON_CLI_ARGS",
-  "ELECTRON_MAJOR_VER",
-  "ZDOTDIR",
-];
+// One isolation list and one definition of a cold start for this script and
+// the benchmark harness (scripts/bench/run.cjs, its cold-start suite).
+const { ROOT, bootToWorkspace, ensureHeadlessDisplay, prepareWorkspaceHome } = require("./bench/lib.cjs");
 
 function parseArgs(argv) {
   const options = { runs: 3, idleMs: 5_000, json: null };
@@ -71,58 +50,13 @@ function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-function freshHome(osHome) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "codara-startup-"));
-  const home = path.join(root, "home");
-  const workspace = path.join(root, "workspace");
-  const cliHomes = path.join(root, "cli");
-  for (const dir of [home, workspace, cliHomes]) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(
-    path.join(home, "spark-state.json"),
-    JSON.stringify({
-      activeWorkspaceId: "ws-startup",
-      workspaces: [{ id: "ws-startup", name: "startup", cwd: workspace, color: "#42D6C7", workers: [] }],
-    }),
-  );
-  fs.writeFileSync(path.join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
-  const env = { ...process.env };
-  for (const key of INHERITED_KEYS) delete env[key];
-  for (const key of Object.keys(env)) if (key.startsWith("CLAUDE_CODE_") || key === "CLAUDECODE") delete env[key];
-  Object.assign(env, {
-    HOME: osHome,
-    USERPROFILE: osHome,
-    XDG_CONFIG_HOME: path.join(osHome, ".config"),
-    XDG_CACHE_HOME: path.join(osHome, ".cache"),
-    XDG_DATA_HOME: path.join(osHome, ".local", "share"),
-    XDG_STATE_HOME: path.join(osHome, ".local", "state"),
-    CODARA_HOME_DIR: home,
-    SPARK_HOME_DIR: home,
-    SPARK_USER_DATA_DIR: home,
-    SPARK_SKIP_LEGACY_MIGRATION: "1",
-    SPARK_NO_SHELL_INTEGRATION: "1",
-    SPARK_ALLOW_MULTI: "1",
-    SPARK_E2E_BACKGROUND: "1",
-    CODARA_CHROME_LINK: "0",
-    CODARA_DISABLE_KEYCHAIN: "1",
-    CODARA_E2E_SEED_TERMINAL: "0",
-    CLAUDE_CONFIG_DIR: path.join(cliHomes, "claude"),
-    CODEX_HOME: path.join(cliHomes, "codex"),
-    GROK_HOME: path.join(cliHomes, "grok"),
-  });
-  for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"]) fs.mkdirSync(env[key], { recursive: true });
-  return { root, env };
-}
-
 async function measureOnce(electron, idleMs, osHome) {
-  const { root, env } = freshHome(osHome);
-  const started = performance.now();
-  const app = await electron.launch({ args: [ROOT], env, timeout: 60_000 });
+  const { root, env } = prepareWorkspaceHome("codara-startup-", osHome, "ws-startup", "startup");
+  let app = null;
   try {
-    const launch = performance.now() - started;
-    const page = await app.firstWindow({ timeout: 60_000 });
-    const firstWindow = performance.now() - started;
-    await page.locator('[data-workspace-id="ws-startup"]').first().waitFor({ state: "visible", timeout: 60_000 });
-    const shell = performance.now() - started;
+    const boot = await bootToWorkspace(electron, env, "ws-startup");
+    app = boot.app;
+    const { launchMs: launch, firstWindowMs: firstWindow, shellMs: shell } = boot;
     await new Promise((resolve) => setTimeout(resolve, idleMs));
     const processes = await app.evaluate(({ app: electronApp }) =>
       electronApp.getAppMetrics().map((metric) => ({
@@ -136,7 +70,7 @@ async function measureOnce(electron, idleMs, osHome) {
     for (const metric of processes) byType[metric.type] = (byType[metric.type] ?? 0) + metric.kb;
     return { launch, firstWindow, shell, rssMb: rssKb / 1024, byTypeMb: Object.fromEntries(Object.entries(byType).map(([type, kb]) => [type, kb / 1024])) };
   } finally {
-    await app.close().catch(() => {});
+    await app?.close().catch(() => {});
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
@@ -149,11 +83,7 @@ async function main() {
   // Never on the desktop: background mode is forced, and on Linux (where
   // the transparent window that hides it elsewhere is a no-op) a private
   // Xvfb display is required.
-  process.env.SPARK_E2E_BACKGROUND = "1";
-  const display = useVirtualDisplay();
-  if (process.platform === "linux" && !display) {
-    throw new Error("no private Xvfb display could be started (install xvfb); refusing to open windows on the desktop");
-  }
+  const display = ensureHeadlessDisplay();
   const { _electron: electron } = require("playwright");
   const budgets = JSON.parse(fs.readFileSync(BUDGETS, "utf8")).startup ?? {};
 
@@ -179,7 +109,7 @@ async function main() {
   const result = {
     platform: `${process.platform}-${process.arch}`,
     cpus: os.cpus().length,
-    display: display ?? "desktop",
+    display,
     runs,
     median: {
       launchMs: median(runs.map((run) => run.launch)),

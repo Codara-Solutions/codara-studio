@@ -10,7 +10,7 @@ const { launchApp, prepareWorkspaceHome, round2, spreadAll } = require("./lib.cj
 
 const GENERATOR_SOURCE = `"use strict";
 const fs = require("node:fs");
-const [idxStr, readyFile, barrierFile, bytesStr] = process.argv.slice(2);
+const [idxStr, readyFile, barrierFile, bytesStr, sentFile] = process.argv.slice(2);
 const idx = Number(idxStr), targetBytes = Number(bytesStr);
 const block = ("\\x1b[3" + ((idx % 6) + 1) + "m[pane-" + String(idx).padStart(2, "0") + "]\\x1b[0m build step ok src/module-" + idx + ".ts (14ms) 0123456789abcdef\\r\\n").repeat(8);
 fs.writeFileSync(readyFile, "1");
@@ -24,17 +24,32 @@ const wait = setInterval(() => {
       sent += Buffer.byteLength(block);
       if (!ok) { process.stdout.once("drain", pump); return; }
     }
-    process.stdout.write("CODARA_BURST_END_" + idx + "\\r\\n");
+    const end = "CODARA_BURST_END_" + idx + "\\r\\n";
+    const lineFeeds = (sent / Buffer.byteLength(block)) * 8 + 1;
+    fs.writeFileSync(sentFile, JSON.stringify({ bytes: sent + Buffer.byteLength(end), lineFeeds }));
+    process.stdout.write(end);
     setTimeout(() => process.exit(0), 15000);
   })();
 }, 5);
 `;
 
+// node-pty opens unix ptys with OPOST|ONLCR (node-pty src/unix/pty.cc), so
+// every "\n" a generator writes arrives as "\r\n": one byte more per line.
+function expectedPaneBytes(sent) {
+  return sent.bytes + sent.lineFeeds;
+}
+
 // The end markers only say each generator finished; output dropped on the
-// way would make the burst drain sooner and read as a gain.
-function assertBurstComplete(receivedBytes, panes, bytesPerPane, round) {
-  const expectedBytes = panes * bytesPerPane;
-  if (!(receivedBytes >= expectedBytes)) throw new Error(`pty burst round ${round}: received ${receivedBytes} bytes, expected at least ${expectedBytes}`);
+// way would make the burst drain sooner and read as a gain. Each pane is
+// checked on its own and exactly, so one pane's loss cannot hide in a total.
+function assertBurstComplete(receivedPerPane, sentPerPane, round) {
+  if (!Array.isArray(receivedPerPane) || receivedPerPane.length !== sentPerPane.length) {
+    throw new Error(`pty burst round ${round}: received counts for ${receivedPerPane?.length ?? 0} panes, expected ${sentPerPane.length}`);
+  }
+  sentPerPane.forEach((sent, i) => {
+    const expected = expectedPaneBytes(sent);
+    if (receivedPerPane[i] !== expected) throw new Error(`pty burst round ${round}: pane ${i} received ${receivedPerPane[i]} bytes, expected exactly ${expected}`);
+  });
 }
 
 async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPerPane, round }) {
@@ -46,25 +61,28 @@ async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPer
   await page.evaluate(
     async ({ ids, exe, scriptPath, cwd, dir, barrier, totalBytes }) => {
       const api = window.spark.pty, decoder = new TextDecoder(), tails = new Map(), done = new Set();
-      let totalReceived = 0, resolveDone;
+      const received = ids.map(() => 0);
+      let resolveDone;
       const allDone = new Promise((r) => { resolveDone = r; });
       const unsubs = ids.map((id, i) => {
-        const marker = `CODARA_BURST_END_${i}`;
+        const marker = `CODARA_BURST_END_${i}\r`;
         tails.set(id, "");
         return api.onData(id, (chunk) => {
           const bytes = typeof chunk === "string" ? chunk.length : chunk.byteLength;
-          totalReceived += bytes;
+          received[i] += bytes;
           api.ack(id, bytes);
           if (done.has(id)) return;
           const combined = (tails.get(id) + (typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true }))).slice(-128);
           tails.set(id, combined);
-          if (combined.includes(marker)) { done.add(id); if (done.size === ids.length) resolveDone(totalReceived); }
+          // The pane is complete once the marker line's final "\n" is in.
+          const at = combined.lastIndexOf(marker);
+          if (at >= 0 && combined.indexOf("\n", at) >= 0) { done.add(id); if (done.size === ids.length) resolveDone(received); }
         });
       });
       window.__codaraBurstState = { allDone, unsubs, ids };
       await Promise.all(ids.map((id, i) => api.spawn({
         id, cwd, cols: 160, rows: 45,
-        shell: { id: "bench-node", label: "bench", exe, args: [scriptPath, String(i), `${dir}/ready-${i}`, barrier, String(totalBytes)], family: "other" },
+        shell: { id: "bench-node", label: "bench", exe, args: [scriptPath, String(i), `${dir}/ready-${i}`, barrier, String(totalBytes), `${dir}/sent-${i}`], family: "other" },
       })));
     },
     { ids: paneIds, exe: process.execPath, scriptPath: generatorPath, cwd: workDir, dir: roundDir, barrier: barrierFile, totalBytes: bytesPerPane },
@@ -91,7 +109,7 @@ async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPer
 
   const started = performance.now();
   fs.writeFileSync(barrierFile, "go");
-  const receivedBytes = await page.evaluate(() =>
+  const receivedPerPane = await page.evaluate(() =>
     Promise.race([window.__codaraBurstState.allDone, new Promise((_, rej) => setTimeout(() => rej(new Error("pty burst drain timed out")), 60_000))]),
   );
   const burstDrainMs = performance.now() - started;
@@ -112,11 +130,14 @@ async function runBurstOnce(app, page, { workDir, generatorPath, panes, bytesPer
     await Promise.all(st.ids.map((id) => window.spark.pty.dispose(id).catch(() => {})));
   });
 
-  assertBurstComplete(receivedBytes, panes, bytesPerPane, round);
+  const sentPerPane = paneIds.map((_, i) => JSON.parse(fs.readFileSync(path.join(roundDir, `sent-${i}`), "utf8")));
+  assertBurstComplete(receivedPerPane, sentPerPane, round);
+  const receivedBytes = receivedPerPane.reduce((total, n) => total + n, 0);
   return { ...eld, burstDrainMs: round2(burstDrainMs), receivedBytes };
 }
 
 async function runPtyBurst(electron, { runs = 3, panes = 20, bytesPerPane = 2 * 1024 * 1024 } = {}) {
+  if (process.platform === "win32") throw new Error("pty-burst checks bytes through a unix pty; ConPTY rewrites the stream");
   const osHome = fs.mkdtempSync(path.join(os.tmpdir(), "codara-bench-pty-os-"));
   const { root, ws, env } = prepareWorkspaceHome("codara-bench-pty-", osHome, "ws-pty", "pty-bench");
   let app = null;
@@ -143,4 +164,4 @@ async function runPtyBurst(electron, { runs = 3, panes = 20, bytesPerPane = 2 * 
   }
 }
 
-module.exports = { assertBurstComplete, runPtyBurst };
+module.exports = { GENERATOR_SOURCE, assertBurstComplete, expectedPaneBytes, runPtyBurst };

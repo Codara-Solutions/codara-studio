@@ -7,9 +7,14 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { performance } = require("node:perf_hooks");
 const { useVirtualDisplay } = require("../virtual-display.cjs");
 
 const ROOT = process.env.CODARA_BENCH_ROOT ? path.resolve(process.env.CODARA_BENCH_ROOT) : path.resolve(__dirname, "..", "..");
+// The one isolation list for every script that boots the app outside the
+// e2e runner (scripts/bench/, measure-startup.cjs, measure-spawns.cjs):
+// variables a Codara pane exports that would point the booted app at the
+// live app, the user's real home or their CLI logins.
 const INHERITED_KEYS = [
   "CODARA_HOME_DIR", "SPARK_HOME_DIR", "SPARK_USER_DATA_DIR", "SPARK_AGENT_SOCKET",
   "SPARK_AGENT_TOKEN", "SPARK_AGENT_PANE_ID", "SPARK_HOOK_URL", "SPARK_HOOK_TOKEN",
@@ -109,6 +114,24 @@ function prepareWorkspaceHome(prefix, osHome, wsId, wsName, prefs = { theme: "da
 
 async function launchApp(electron, env) {
   return electron.launch({ args: [ROOT], env, timeout: 60_000 });
+}
+
+// The one definition of a cold start, shared with measure-startup.cjs: from
+// spawn to the driver attached, to the first window, to the workspace visible.
+async function bootToWorkspace(electron, env, wsId) {
+  const spawnEpochMs = Date.now();
+  const started = performance.now();
+  const app = await launchApp(electron, env);
+  try {
+    const launchMs = performance.now() - started;
+    const page = await app.firstWindow({ timeout: 60_000 });
+    const firstWindowMs = performance.now() - started;
+    await page.locator(`[data-workspace-id="${wsId}"]`).first().waitFor({ state: "visible", timeout: 60_000 });
+    return { app, page, started, spawnEpochMs, launchMs, firstWindowMs, shellMs: performance.now() - started };
+  } catch (error) {
+    await app.close().catch(() => {});
+    throw error;
+  }
 }
 
 function parseSmapsRollupKb(text) {
@@ -276,6 +299,7 @@ function writeRichRunFixture(home, workspaceId, workspaceName, cwd, runId, turns
 
 // [label, path to a spread() result, unit]
 const SUMMARY_ROWS = [
+  ["Cold start to workspace visible", ["coldStart", "summary", "shellMs"], "ms"],
   ["Cold start to first paint", ["coldStart", "summary", "firstPaintMs"], "ms"],
   ["Cold start FCP (PaintTiming)", ["coldStart", "summary", "fcpMs"], "ms"],
   ["Boot memory, heavy session (total PSS, all child processes)", ["bootMemory", "summary", "totalPssMb"], "MB"],
@@ -339,7 +363,7 @@ function formatMarkdownTable(report, baseline = null) {
 }
 
 module.exports = {
-  ROOT, gitInfo, buildFingerprint, ensureFreshBuild, ensureHeadlessDisplay, createIsolatedEnv, prepareWorkspaceHome, launchApp,
+  ROOT, gitInfo, buildFingerprint, ensureFreshBuild, ensureHeadlessDisplay, INHERITED_KEYS, createIsolatedEnv, prepareWorkspaceHome, launchApp, bootToWorkspace,
   parseSmapsRollupKb, parseProcStatPpid, descendantPids, readLinuxPssKb, sampleAppMemory, round2, median, percentile, spread, spreadAll,
   summarizeFrames, scrollbackFileName, writeScrollbackFile, writeRichRunFixture, formatMarkdownTable, assertComparable, fmtDelta,
 };
