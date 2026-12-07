@@ -66,13 +66,137 @@ check("isolateE2eFromDesktop mutes audio", () => {
   assert.doesNotMatch(body, /"headless"/);
 });
 
-check("the Playwright and unit runners both use the private display", () => {
+check("the Playwright config, the unit runner and the measure scripts refuse without a private display", () => {
   const config = fs.readFileSync(path.join(ROOT, "playwright.config.ts"), "utf8");
   assert.match(config, /require\("\.\/scripts\/virtual-display\.cjs"\)/);
-  assert.match(config, /\nuseVirtualDisplay\(\);/);
+  assert.match(config, /\nkeepTestAppOffDesktop\(\);/);
   const runner = fs.readFileSync(path.join(ROOT, "scripts", "run-all-tests.cjs"), "utf8");
-  assert.match(runner, /require\("\.\/virtual-display\.cjs"\)\.useVirtualDisplay\(\);/);
+  assert.match(runner, /require\("\.\/virtual-display\.cjs"\)\.keepTestRunOffDesktop\(\);/);
+  for (const name of ["measure-startup.cjs", "measure-spawns.cjs"]) {
+    const text = fs.readFileSync(path.join(__dirname, name), "utf8");
+    assert.match(text, /keepTestAppOffDesktop\(\);/, name);
+    assert.doesNotMatch(text, /useVirtualDisplay/, `${name} must not go on without a display`);
+  }
 });
+
+// A private socket and lock folder stands in for /tmp/.X11-unix and /tmp,
+// and a fake starter for Xvfb, so nothing here touches a real display.
+const DEAD_PID = 99_999_999; // above any pid_max
+function fakeDisplays(t) {
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "codara-vdisplay-"));
+  const started = [];
+  const options = {
+    socketDir: path.join(dir, "sockets"),
+    lockDir: dir,
+    first: 5,
+    last: 7,
+    startServer: (_xvfb, n) => {
+      started.push({ n, socketLeft: fs.existsSync(path.join(dir, "sockets", `X${n}`)) });
+      return { kill() {} };
+    },
+  };
+  fs.mkdirSync(options.socketDir);
+  t.after.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return {
+    options,
+    started,
+    env: (extra = {}) => ({ PATH: "", CODARA_XVFB: process.execPath, ...extra }),
+    leftovers: (n, pid) => {
+      fs.writeFileSync(path.join(options.socketDir, `X${n}`), "");
+      fs.writeFileSync(path.join(dir, `.X${n}-lock`), `${String(pid).padStart(10)}\n`);
+    },
+    socketPath: (n) => path.join(options.socketDir, `X${n}`),
+  };
+}
+
+function withFakes(fn) {
+  return async () => {
+    if (process.platform !== "linux") return;
+    const t = { after: [] };
+    const warn = console.warn;
+    const error = console.error;
+    console.warn = () => {};
+    console.error = () => {};
+    try {
+      await fn(fakeDisplays(t));
+    } finally {
+      console.warn = warn;
+      console.error = error;
+      for (const undo of t.after.reverse()) await undo();
+    }
+  };
+}
+
+const asyncChecks = [];
+function checkAsync(name, fn) {
+  asyncChecks.push([name, fn]);
+}
+
+checkAsync(
+  "a display whose Xvfb was killed hard (socket and lock file with a dead PID) is reused",
+  withFakes(({ options, started, env, leftovers }) => {
+    for (let n = 5; n <= 7; n += 1) leftovers(n, DEAD_PID);
+    const e = env({ DISPLAY: ":0" });
+    const { useVirtualDisplay } = require("./virtual-display.cjs");
+    assert.equal(useVirtualDisplay(e, options), ":5");
+    assert.equal(e.DISPLAY, ":5");
+    assert.deepEqual(started, [{ n: 5, socketLeft: false }], "the dead socket goes before Xvfb starts");
+  }),
+);
+
+checkAsync(
+  "a display with a live server is skipped, by its lock file's PID or by its listening socket",
+  withFakes(async ({ options, started, env, leftovers, socketPath }) => {
+    leftovers(5, process.pid);
+    const server = require("node:net").createServer();
+    await new Promise((resolve, reject) => server.once("error", reject).listen(socketPath(6), resolve));
+    try {
+      const e = env();
+      assert.equal(require("./virtual-display.cjs").useVirtualDisplay(e, options), ":7");
+      assert.deepEqual(
+        started.map((s) => s.n),
+        [7],
+      );
+      assert.ok(fs.existsSync(socketPath(5)), "a live server's socket is never removed");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }),
+);
+
+checkAsync(
+  "with every display held by a live server, nothing that opens windows gets the desktop",
+  withFakes(({ options, started, env, leftovers }) => {
+    for (let n = 5; n <= 7; n += 1) leftovers(n, process.pid);
+    const { keepTestAppOffDesktop, keepTestRunOffDesktop, useVirtualDisplay } = require("./virtual-display.cjs");
+    const throwing = { ...options, throwInstead: true };
+    assert.throws(() => keepTestAppOffDesktop(env({ DISPLAY: ":0" }), throwing), /Refusing to boot the app.*DISPLAY/);
+    assert.throws(
+      () => keepTestAppOffDesktop(env({ WAYLAND_DISPLAY: "wayland-1" }), throwing),
+      /Refusing to boot the app.*WAYLAND_DISPLAY/,
+    );
+
+    // The unit runner goes on with no display at all, and its suites refuse
+    // at once instead of looking for one again.
+    const run = env({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-1" });
+    assert.equal(keepTestRunOffDesktop(run, options), null);
+    assert.equal(run.DISPLAY, undefined);
+    assert.equal(run.WAYLAND_DISPLAY, undefined);
+    const suite = { ...run };
+    assert.throws(() => keepTestAppOffDesktop(suite, throwing), /Refusing to boot the app.*WAYLAND_DISPLAY/);
+    assert.equal(useVirtualDisplay({ ...run }, options), null);
+    assert.equal(suite.DISPLAY, undefined);
+    assert.deepEqual(started, [], "no Xvfb is started on a live server's display");
+
+    // The opt-outs still show the windows.
+    for (const extra of [{ CI: "true" }, { CODARA_TEST_ALLOW_VISIBLE: "1" }, { SPARK_E2E_BACKGROUND: "0" }]) {
+      const visible = env({ DISPLAY: ":0", ...extra });
+      assert.equal(keepTestRunOffDesktop(visible, options), null);
+      assert.equal(visible.DISPLAY, ":0", JSON.stringify(extra));
+      assert.equal(keepTestAppOffDesktop(env({ DISPLAY: ":0", ...extra }), throwing), null);
+    }
+  }),
+);
 
 check("useVirtualDisplay points a child environment at the display and leaves opt-outs alone", () => {
   const { useVirtualDisplay } = require("./virtual-display.cjs");
@@ -149,8 +273,19 @@ check("playwright.config.ts defaults the suite to background mode", () => {
   assert.match(config, /process\.env\.SPARK_E2E_BACKGROUND \?\?= "1"/);
 });
 
-if (failures > 0) {
-  console.log(`\n${failures} check(s) failed`);
-  process.exit(1);
-}
-console.log("\nall e2e desktop isolation checks passed");
+(async () => {
+  for (const [name, fn] of asyncChecks) {
+    try {
+      await fn();
+      console.log(`ok   ${name}`);
+    } catch (error) {
+      failures += 1;
+      console.log(`FAIL ${name}\n     ${error.message}`);
+    }
+  }
+  if (failures > 0) {
+    console.log(`\n${failures} check(s) failed`);
+    process.exit(1);
+  }
+  console.log("\nall e2e desktop isolation checks passed");
+})();

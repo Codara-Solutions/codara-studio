@@ -30,7 +30,7 @@ const { performance } = require("node:perf_hooks");
 const ROOT = path.resolve(__dirname, "..");
 const BUDGETS = path.join(__dirname, "bundle-budgets.json");
 
-const { useVirtualDisplay } = require("./virtual-display.cjs");
+const { keepTestAppOffDesktop } = require("./virtual-display.cjs");
 
 // Variables a Codara pane exports that would point the test app at the live
 // app or the user's real home (the same list playwright.config.ts clears).
@@ -150,10 +150,7 @@ async function main() {
   // the transparent window that hides it elsewhere is a no-op) a private
   // Xvfb display is required.
   process.env.SPARK_E2E_BACKGROUND = "1";
-  const display = useVirtualDisplay();
-  if (process.platform === "linux" && !display) {
-    throw new Error("no private Xvfb display could be started (install xvfb); refusing to open windows on the desktop");
-  }
+  const display = keepTestAppOffDesktop();
   const { _electron: electron } = require("playwright");
   const budgets = JSON.parse(fs.readFileSync(BUDGETS, "utf8")).startup ?? {};
 
