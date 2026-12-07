@@ -179,6 +179,11 @@ export default function GitPanel({
   // The Changes scroller's position while another tab is showing: a hidden
   // element drops its scrollTop, so it is read before the switch.
   const changesScrollRef = useRef<number | null>(null);
+  // A commit that failed after the panel moved to another repository waits
+  // here, by the repository it ran in, and is shown with its message on return.
+  const parkedCommitFailuresRef = useRef(
+    new Map<string, { error: string; hookOutput: string | null; message: string }>(),
+  );
 
   // Reset panel-local state whenever the workspace changes.
   useEffect(() => {
@@ -193,7 +198,28 @@ export default function GitPanel({
     setSections({ staged: false, changes: false, history: false });
     changesScrollRef.current = null;
     setSplitFor(null);
+    const parked = cwd ? parkedCommitFailuresRef.current.get(cwd) : undefined;
+    if (cwd && parked) {
+      parkedCommitFailuresRef.current.delete(cwd);
+      setOpError(parked.error);
+      if (parked.hookOutput !== null) setCommitFailure({ output: parked.hookOutput, message: parked.message });
+      setMessage(parked.message);
+    }
   }, [cwd]);
+
+  // Amend rewrites whatever HEAD is when Commit is clicked. An agent can
+  // commit in the meantime, so the tick is cleared when HEAD moves: the user
+  // never rewords a commit they did not see.
+  const headHash = log?.rows.find((row) => row.isHead)?.hash ?? null;
+  const amendHeadRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!amend) {
+      amendHeadRef.current = null;
+      return;
+    }
+    if (amendHeadRef.current === null) amendHeadRef.current = headHash;
+    else if (headHash !== amendHeadRef.current) setAmend(false);
+  }, [amend, headHash]);
 
   const changeTab = useCallback(
     (next: SourceControlTab) => {
@@ -412,8 +438,18 @@ export default function GitPanel({
       if (!cwd || busyRef.current) return;
       const text = message.trim();
       if (!text) return;
-      const startedIn = cwdRef.current;
+      const startedIn = cwd;
       const nothingStaged = (statusRef.current?.staged.length ?? 0) === 0;
+      const fail = (error: string, hookOutput: string | null): void => {
+        if (cwdRef.current !== startedIn) {
+          parkedCommitFailuresRef.current.set(startedIn, { error, hookOutput, message: text });
+          return;
+        }
+        setOpError(error);
+        if (hookOutput !== null) setCommitFailure({ output: hookOutput, message: text });
+        // Leaving and coming back while the commit ran cleared the box.
+        setMessage((current) => current || text);
+      };
       setBusy("commit");
       setOpError(null);
       setCommitFailure(null);
@@ -421,19 +457,15 @@ export default function GitPanel({
         if (!amend && nothingStaged) {
           const staged = await window.spark.git.stageAll(cwd);
           if (!staged.ok) {
-            if (cwdRef.current === startedIn) setOpError(staged.error);
+            fail(staged.error, null);
             return;
           }
         }
         const result = await window.spark.git.commit(cwd, text, amend);
-        if (cwdRef.current !== startedIn) return;
-        if (result.ok) setMessage("");
-        else {
-          setOpError(result.error);
-          setCommitFailure({ output: result.error, message: text });
-        }
+        if (!result.ok) fail(result.error, result.error);
+        else if (cwdRef.current === startedIn) setMessage("");
       } catch (err) {
-        if (cwdRef.current === startedIn) setOpError((err as Error).message);
+        fail((err as Error).message, null);
       } finally {
         setBusy(null);
         notifyChanged();
