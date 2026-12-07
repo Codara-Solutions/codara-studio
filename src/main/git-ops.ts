@@ -1,4 +1,4 @@
-import { readFile, rmdir, stat } from "node:fs/promises";
+import { open, readFile, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isRemotePath } from "@shared/remote";
 import type {
@@ -52,26 +52,61 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
-// A TTL cache that also coalesces concurrent callers onto one computation —
-// the panel polls on a timer and several effects can ask at once.
-function makeCachedReader<T>(ttlMs: number, compute: (cwd: string) => Promise<T>) {
+export const MAX_CACHED_READER_ENTRIES = 64;
+
+// A bounded LRU + TTL cache that also coalesces concurrent callers onto one
+// computation: the panel polls on a timer and several effects can ask at once.
+export function makeCachedReader<T>(
+  ttlMs: number,
+  compute: (cwd: string) => Promise<T>,
+  maxEntries = MAX_CACHED_READER_ENTRIES,
+) {
+  const limit = Math.max(1, Math.trunc(maxEntries));
   const cache = new Map<string, CacheEntry<T>>();
   const inFlight = new Map<string, Promise<T>>();
 
+  function evictExpiredAndBound(now: number): void {
+    for (const [key, entry] of cache) {
+      if (entry.expiresAt <= now) cache.delete(key);
+    }
+    while (cache.size >= limit) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+
   function read(cwd: string): Promise<T> {
+    const now = Date.now();
     const hit = cache.get(cwd);
-    if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value);
+    if (hit) {
+      if (hit.expiresAt > now) {
+        // Map order is the LRU order: re-inserting marks it most recent.
+        cache.delete(cwd);
+        cache.set(cwd, hit);
+        return Promise.resolve(hit.value);
+      }
+      cache.delete(cwd);
+    }
 
     const pending = inFlight.get(cwd);
     if (pending) return pending;
 
     const promise = compute(cwd)
       .then((value) => {
-        cache.set(cwd, { value, expiresAt: Date.now() + ttlMs });
+        // invalidate() after a mutation drops this flight from inFlight. A
+        // read that started before the mutation and settles after a newer
+        // one must not put the pre-mutation state back in the cache.
+        if (inFlight.get(cwd) === promise) {
+          const storedAt = Date.now();
+          cache.delete(cwd);
+          evictExpiredAndBound(storedAt);
+          cache.set(cwd, { value, expiresAt: storedAt + ttlMs });
+        }
         return value;
       })
       .finally(() => {
-        inFlight.delete(cwd);
+        if (inFlight.get(cwd) === promise) inFlight.delete(cwd);
       });
     inFlight.set(cwd, promise);
     return promise;
@@ -82,7 +117,11 @@ function makeCachedReader<T>(ttlMs: number, compute: (cwd: string) => Promise<T>
     inFlight.delete(cwd);
   }
 
-  return { read, invalidate };
+  function size(): number {
+    return cache.size;
+  }
+
+  return { read, invalidate, size };
 }
 
 const statusReader = makeCachedReader<GitStatus>(2000, computeGitStatus);
@@ -142,23 +181,83 @@ function parseNumstatZ(stdout: string, into: Map<string, GitFileDiffStat>): void
 
 // Untracked files never appear in `git diff`, but a review list without their
 // line counts reads as "empty change". Count the lines ourselves; NUL bytes
-// mark a binary. Capped read keeps a stray huge asset from stalling the poll.
+// mark a binary. Capped size keeps a stray huge asset from stalling the poll.
+// A status can list 1,000 untracked files: 16 readers with one reused 64 KiB
+// buffer each avoid holding every file in memory at once, a binary stops at
+// its first chunk with a NUL, and Buffer.indexOf counts newlines in native code.
 const UNTRACKED_STAT_MAX_BYTES = 4 * 1024 * 1024;
-async function statUntracked(cwd: string, relPath: string): Promise<GitFileDiffStat> {
+const UNTRACKED_STAT_CHUNK_BYTES = 64 * 1024;
+const UNTRACKED_STAT_CONCURRENCY = 16;
+
+async function statUntrackedWithScratch(
+  cwd: string,
+  relPath: string,
+  scratch: Buffer,
+): Promise<GitFileDiffStat> {
+  let fh: Awaited<ReturnType<typeof open>> | null = null;
   try {
     const abs = join(cwd, relPath);
-    const size = (await stat(abs)).size;
+    fh = await open(abs, "r");
+    const info = await fh.stat();
+    // Git lists an untracked nested repository as one `dir/` entry. A folder
+    // opens for reading, and on Windows its size is 0: without this it would
+    // count as an empty text file instead of what reading it gave before.
+    if (!info.isFile()) return { additions: 0, deletions: 0, binary: true };
+    const size = info.size;
     if (size > UNTRACKED_STAT_MAX_BYTES) return { additions: 0, deletions: 0, binary: true };
-    const buffer = await readFile(abs);
-    if (buffer.includes(0)) return { additions: 0, deletions: 0, binary: true };
-    if (buffer.length === 0) return { additions: 0, deletions: 0, binary: false };
+    if (size === 0) return { additions: 0, deletions: 0, binary: false };
     let lines = 0;
-    for (const byte of buffer) if (byte === 10) lines++;
-    if (buffer[buffer.length - 1] !== 10) lines++;
+    let totalRead = 0;
+    let lastByte = 10;
+    while (totalRead < size) {
+      const toRead = Math.min(scratch.length, size - totalRead);
+      const { bytesRead } = await fh.read(scratch, 0, toRead, totalRead);
+      if (bytesRead === 0) break;
+      const view = bytesRead === scratch.length ? scratch : scratch.subarray(0, bytesRead);
+      if (view.indexOf(0) !== -1) return { additions: 0, deletions: 0, binary: true };
+      let pos = view.indexOf(10, 0);
+      while (pos !== -1) {
+        lines += 1;
+        pos = view.indexOf(10, pos + 1);
+      }
+      lastByte = view[bytesRead - 1];
+      totalRead += bytesRead;
+    }
+    if (totalRead === 0) return { additions: 0, deletions: 0, binary: false };
+    if (lastByte !== 10) lines += 1;
     return { additions: lines, deletions: 0, binary: false };
   } catch {
     return { additions: 0, deletions: 0, binary: true };
+  } finally {
+    if (fh) {
+      try {
+        await fh.close();
+      } catch {
+        /* ignore close errors */
+      }
+    }
   }
+}
+
+export async function statUntrackedPaths(
+  cwd: string,
+  relPaths: readonly string[],
+): Promise<GitFileDiffStat[]> {
+  if (relPaths.length === 0) return [];
+  const results = new Array<GitFileDiffStat>(relPaths.length);
+  const workerCount = Math.min(UNTRACKED_STAT_CONCURRENCY, relPaths.length);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      const scratch = Buffer.allocUnsafe(UNTRACKED_STAT_CHUNK_BYTES);
+      while (nextIndex < relPaths.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        results[index] = await statUntrackedWithScratch(cwd, relPaths[index], scratch);
+      }
+    }),
+  );
+  return results;
 }
 
 async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
@@ -178,9 +277,7 @@ async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
     // Status paths are from the repository root, which is above a workspace
     // opened in a subfolder.
     const root = join(cwd, ...(status?.prefix ?? "").split("/").filter(Boolean).map(() => ".."));
-    const untrackedStats = await Promise.all(
-      untrackedPaths.map((path) => statUntracked(root, path)),
-    );
+    const untrackedStats = await statUntrackedPaths(root, untrackedPaths);
     untrackedPaths.forEach((path, index) => unstaged.set(path, untrackedStats[index]));
   } catch {
     // Stats are decoration — a failure must never break the change lists.
