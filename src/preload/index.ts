@@ -1190,8 +1190,6 @@ const api = {
   agentDelivery: {
     deliver: (request: AgentDeliveryRequest): Promise<AgentDeliveryResult> =>
       ipcRenderer.invoke("agent:deliver", request),
-    inboxPending: (workspaceId: string, paneId?: string | null): Promise<number> =>
-      ipcRenderer.invoke("agent:inboxPending", { workspaceId, paneId: paneId ?? null }),
   },
   pty: {
     spawn: (args: {

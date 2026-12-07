@@ -7,11 +7,28 @@ import type { ReviewDiff, ReviewDiffRequest, ReviewNote } from "@shared/review-n
 import type { IpcHandle } from "../ipc";
 import { AGENT_REVIEW_CHANGED_CHANNEL, type AgentReviewState } from "@shared/agent-review";
 import { isRemotePath } from "@shared/remote";
-import { AgentReviews, type AgentReviewStartRequest } from "./agent-review";
-import { createReviewNotesStore } from "./notes-store";
-import { getReviewDiff, isSafeRefName, type ReviewDiffDeps } from "./review-diff";
+import type { AgentReviews, AgentReviewStartRequest } from "./agent-review";
+import type { ReviewDiffDeps } from "./review-diff";
 
-const store = createReviewNotesStore();
+type AgentReviewMod = typeof import("./agent-review");
+type NotesStoreMod = typeof import("./notes-store");
+type ReviewDiffMod = typeof import("./review-diff");
+
+let agentReviewModPromise: Promise<AgentReviewMod> | null = null;
+let notesStoreModPromise: Promise<NotesStoreMod> | null = null;
+let reviewDiffModPromise: Promise<ReviewDiffMod> | null = null;
+
+const loadAgentReview = (): Promise<AgentReviewMod> => (agentReviewModPromise ??= import("./agent-review"));
+const loadNotesStore = (): Promise<NotesStoreMod> => (notesStoreModPromise ??= import("./notes-store"));
+const loadReviewDiff = (): Promise<ReviewDiffMod> => (reviewDiffModPromise ??= import("./review-diff"));
+
+let store: ReturnType<NotesStoreMod["createReviewNotesStore"]> | null = null;
+async function reviewNotesStore(): Promise<ReturnType<NotesStoreMod["createReviewNotesStore"]>> {
+  if (store) return store;
+  const { createReviewNotesStore } = await loadNotesStore();
+  store ??= createReviewNotesStore();
+  return store;
+}
 
 function samePath(a: string, b: string): boolean {
   const norm = (value: string) => value.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -50,22 +67,30 @@ function diffRequest(raw: unknown): ReviewDiffRequest {
 
 let reviews: AgentReviews | null = null;
 
-export function agentReviews(): AgentReviews {
-  if (!reviews) {
-    reviews = new AgentReviews({
-      startSession: async (input) => (await import("../agent-socket")).startAgentSessionForUser(input),
-      viewSession: async (id) => (await import("../agent-socket")).agentSessionViewForUser(id),
-      emit: (state) => {
-        for (const window of BrowserWindow.getAllWindows()) {
-          if (!window.isDestroyed()) window.webContents.send(AGENT_REVIEW_CHANGED_CHANNEL, state);
-        }
-      },
-    });
-  }
+async function ensureAgentReviews(): Promise<AgentReviews> {
+  if (reviews) return reviews;
+  const { AgentReviews: AgentReviewsClass } = await loadAgentReview();
+  reviews ??= new AgentReviewsClass({
+    startSession: async (input) => (await import("../agent-socket")).startAgentSessionForUser(input),
+    viewSession: async (id) => (await import("../agent-socket")).agentSessionViewForUser(id),
+    emit: (state) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) window.webContents.send(AGENT_REVIEW_CHANGED_CHANNEL, state);
+      }
+    },
+  });
   return reviews;
 }
 
-function reviewRequest(raw: unknown): AgentReviewStartRequest {
+export function agentReviews(): {
+  submit: (id: string, rawFindings: unknown) => Promise<{ accepted: boolean; count: number }>;
+} {
+  return {
+    submit: async (id, rawFindings) => (await ensureAgentReviews()).submit(id, rawFindings),
+  };
+}
+
+async function reviewRequest(raw: unknown): Promise<AgentReviewStartRequest> {
   const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const text = (key: string, max: number) => {
     const field = value[key];
@@ -77,6 +102,7 @@ function reviewRequest(raw: unknown): AgentReviewStartRequest {
   if (!workspaceId || !cwd || !reviewer) throw new Error("A review needs a workspace, a folder and a reviewer.");
   if (isRemotePath(cwd)) throw new Error("A review with an agent runs on local checkouts only.");
   const base = text("base", 250);
+  const { isSafeRefName } = await loadReviewDiff();
   return {
     workspaceId,
     cwd,
@@ -89,19 +115,19 @@ function reviewRequest(raw: unknown): AgentReviewStartRequest {
 }
 
 export function registerReviewIpc(handle: IpcHandle): void {
-  handle("agentReview:list", async (): Promise<AgentReviewState[]> => agentReviews().list());
-  handle("agentReview:prepare", async (_event, raw: unknown) => agentReviews().prepare(reviewRequest(raw)));
+  handle("agentReview:list", async (): Promise<AgentReviewState[]> => (await ensureAgentReviews()).list());
+  handle("agentReview:prepare", async (_event, raw: unknown) => (await ensureAgentReviews()).prepare(await reviewRequest(raw)));
   handle("agentReview:start", async (_event, raw: unknown): Promise<AgentReviewState> => {
-    const request = reviewRequest(raw);
+    const request = await reviewRequest(raw);
     if (!request.runtime) throw new Error("A new reviewer needs an agent: Claude Code or Codex.");
-    return agentReviews().start({ ...request, runtime: request.runtime });
+    return (await ensureAgentReviews()).start({ ...request, runtime: request.runtime });
   });
   handle("agentReview:acknowledge", async (_event, id: unknown, saved: unknown) => {
     if (typeof id !== "string" || !Array.isArray(saved)) return;
-    agentReviews().acknowledge(id, saved.filter((value): value is string => typeof value === "string"));
+    (await ensureAgentReviews()).acknowledge(id, saved.filter((value): value is string => typeof value === "string"));
   });
   handle("agentReview:dismiss", async (_event, id: unknown) => {
-    if (typeof id === "string") agentReviews().dismiss(id);
+    if (typeof id === "string") (await ensureAgentReviews()).dismiss(id);
   });
   handle("sourceAgents:start", async (_event, raw: unknown) => {
     const value = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
@@ -115,12 +141,16 @@ export function registerReviewIpc(handle: IpcHandle): void {
     });
   });
 
-  handle("review:diff", async (_event, raw: unknown): Promise<ReviewDiff> => getReviewDiff(diffRequest(raw), reviewBaseDeps));
-  handle("review:notes:list", async (_event, workspaceId: unknown): Promise<ReviewNote[]> => store.list(String(workspaceId ?? "")));
+  handle("review:diff", async (_event, raw: unknown): Promise<ReviewDiff> =>
+    (await loadReviewDiff()).getReviewDiff(diffRequest(raw), reviewBaseDeps),
+  );
+  handle("review:notes:list", async (_event, workspaceId: unknown): Promise<ReviewNote[]> =>
+    (await reviewNotesStore()).list(String(workspaceId ?? "")),
+  );
   handle("review:notes:save", async (_event, raw: { workspaceId?: unknown; notes?: unknown }): Promise<ReviewNote[]> =>
-    store.save(String(raw?.workspaceId ?? ""), raw?.notes),
+    (await reviewNotesStore()).save(String(raw?.workspaceId ?? ""), raw?.notes),
   );
   handle("review:handoff", async (_event, raw: { workspaceId?: unknown; text?: unknown }): Promise<string> =>
-    store.handoff(String(raw?.workspaceId ?? ""), typeof raw?.text === "string" ? raw.text : ""),
+    (await reviewNotesStore()).handoff(String(raw?.workspaceId ?? ""), typeof raw?.text === "string" ? raw.text : ""),
   );
 }

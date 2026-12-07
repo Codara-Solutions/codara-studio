@@ -15,12 +15,16 @@ import { codaraHome } from "../codara-home";
 import { logMain } from "../file-log";
 import { assertAllowedReadPathResolved } from "../fs-sandbox";
 import type { IpcHandle } from "../ipc";
-import { readShareAsset } from "./assets";
-import { shareServiceStatus } from "./availability";
-import { fetchShareRemote } from "./remote";
 import type { ShareService } from "./service";
 
 let service: ShareService | null = null;
+let availabilityModPromise: Promise<typeof import("./availability")> | null = null;
+let assetsModPromise: Promise<typeof import("./assets")> | null = null;
+let remoteModPromise: Promise<typeof import("./remote")> | null = null;
+
+const loadAvailability = () => (availabilityModPromise ??= import("./availability"));
+const loadAssets = () => (assetsModPromise ??= import("./assets"));
+const loadRemote = () => (remoteModPromise ??= import("./remote"));
 
 export function shareDir(): string {
   return join(codaraHome(), "share");
@@ -51,7 +55,7 @@ function idOf(value: unknown): string {
 
 /** Register this area's channels with the trusted-sender `handle`. */
 export function registerShareIpc(handle: IpcHandle): void {
-  handle("share:status", () => shareServiceStatus());
+  handle("share:status", async () => (await loadAvailability()).shareServiceStatus());
   handle("share:create", async (_event, input: unknown) => {
     const raw = (input ?? {}) as Partial<ShareCreateInput>;
     return (await shareService()).create({
@@ -61,15 +65,15 @@ export function registerShareIpc(handle: IpcHandle): void {
     });
   });
   handle("share:list", async () => (await shareService()).list());
-  handle("share:readAsset", (_event, request: unknown) =>
-    readShareAsset(request, { assertReadable: assertAllowedReadPathResolved }),
+  handle("share:readAsset", async (_event, request: unknown) =>
+    (await loadAssets()).readShareAsset(request, { assertReadable: assertAllowedReadPathResolved }),
   );
   // Downloads happen only to build a page for the share service, so a build
   // without one makes none.
-  handle("share:fetchRemote", (_event, request: unknown) => {
-    const status = shareServiceStatus();
+  handle("share:fetchRemote", async (_event, request: unknown) => {
+    const status = (await loadAvailability()).shareServiceStatus();
     if (!status.available) throw new Error(status.message ?? "Share as link is not available.");
-    return fetchShareRemote(request);
+    return (await loadRemote()).fetchShareRemote(request);
   });
   handle("share:delete", async (_event, id: unknown) => (await shareService()).delete(idOf(id)));
   handle("share:setExpiry", async (_event, input: unknown) => {

@@ -3,13 +3,15 @@
 // user hands in. No I/O, so scripts/test-servers.cjs covers them directly.
 
 import { basename } from "node:path";
+import { stripAnsi } from "@shared/agent-patterns";
 
-// CSI, OSC (BEL or ST terminated), and the two-byte escapes.
-const ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+// Two-byte escapes left after CSI/OSC stripping.
+const TWO_BYTE_ESC_RE = /\x1b[@-Z\\-_]/g;
 
 /** Terminal output as plain text: escape sequences dropped, carriage-return overwrites resolved per line. */
 export function plainTerminalText(raw: string): string {
-  const text = raw.replace(ANSI_RE, "").replace(/\r\n/g, "\n");
+  const withoutCsiOsc = stripAnsi(raw);
+  const text = (withoutCsiOsc.includes("\x1b") ? withoutCsiOsc.replace(TWO_BYTE_ESC_RE, "") : withoutCsiOsc).replace(/\r\n/g, "\n");
   return text
     .split("\n")
     .map((line) => {

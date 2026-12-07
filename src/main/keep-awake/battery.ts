@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { promises as fsp } from "node:fs";
 import { join } from "node:path";
 import type { KeepAwakeBattery } from "@shared/keep-awake";
 
@@ -16,6 +16,13 @@ export interface PowerSupplyProbe {
   readDir(path: string): string[];
   /** A file's text, or "" when it cannot be read. */
   readFile(path: string): string;
+}
+
+export interface AsyncPowerSupplyProbe {
+  /** Entries of a directory, or [] when it cannot be read. */
+  readDir(path: string): Promise<string[]>;
+  /** A file's text, or "" when it cannot be read. */
+  readFile(path: string): Promise<string>;
 }
 
 export interface LinuxPowerReading {
@@ -101,21 +108,59 @@ export function batteryFrom(reading: LinuxPowerReading, electronOnBattery: boole
   return { onBattery, level: reading.level };
 }
 
-export function systemPowerSupplyProbe(): PowerSupplyProbe {
+export function systemPowerSupplyProbe(): AsyncPowerSupplyProbe {
   return {
-    readDir: (path) => {
+    readDir: async (path) => {
       try {
-        return readdirSync(path);
+        return await fsp.readdir(path);
       } catch {
         return [];
       }
     },
-    readFile: (path) => {
+    readFile: async (path) => {
       try {
-        return readFileSync(path, "utf8");
+        return await fsp.readFile(path, "utf8");
       } catch {
         return "";
       }
     },
   };
+}
+
+const POWER_SUPPLY_FIELDS = [
+  "type",
+  "online",
+  "scope",
+  "present",
+  "status",
+  "capacity",
+  "energy_now",
+  "charge_now",
+  "energy_full",
+  "charge_full",
+] as const;
+
+/** Async Linux power supply reader using fs.promises so /sys reads never block the main loop. */
+export async function readLinuxPowerAsync(
+  probe: AsyncPowerSupplyProbe = systemPowerSupplyProbe(),
+  dir = POWER_SUPPLY_DIR,
+): Promise<LinuxPowerReading> {
+  const entries = await probe.readDir(dir);
+  const files = new Map<string, string>();
+  await Promise.all(
+    entries.map(async (name) => {
+      const base = join(dir, name);
+      const values = await Promise.all(POWER_SUPPLY_FIELDS.map((field) => probe.readFile(join(base, field))));
+      POWER_SUPPLY_FIELDS.forEach((field, index) => {
+        files.set(join(base, field), values[index]);
+      });
+    }),
+  );
+  return readLinuxPower(
+    {
+      readDir: (path) => (path === dir ? entries : []),
+      readFile: (path) => files.get(path) ?? "",
+    },
+    dir,
+  );
 }

@@ -6,6 +6,7 @@ import type {
   AutomationPrecheckResult,
   AutomationPrecheckShell,
 } from "@shared/types";
+import { stripAnsi } from "@shared/agent-patterns";
 import {
   PRECHECK_OUTPUT_TAIL_CHARS,
   normalizePrecheckTimeoutSeconds,
@@ -167,10 +168,6 @@ export function killPrecheckTree(
   }, 2000);
 }
 
-// CSI and OSC escape sequences: a colored precheck should read as plain text
-// in the history row.
-const ANSI_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
-
 function appendTail(tail: string, chunk: string): string {
   const next = tail + chunk;
   return next.length > PRECHECK_OUTPUT_TAIL_CHARS * 2 ? next.slice(-PRECHECK_OUTPUT_TAIL_CHARS * 2) : next;
@@ -194,8 +191,7 @@ export function decodeClixml(text: string): string {
 }
 
 function finalTail(raw: string): string {
-  return decodeClixml(raw)
-    .replace(ANSI_RE, "")
+  return stripAnsi(decodeClixml(raw))
     .replace(/\r\n?/g, "\n")
     .slice(-PRECHECK_OUTPUT_TAIL_CHARS)
     .trimEnd();

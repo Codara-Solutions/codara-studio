@@ -16361,6 +16361,9 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
   }
   activeAutopilotPlans.delete(run.id);
   activeAutopilotReviews.delete(run.id);
+  sendNowStoppedCalls.delete(run.id);
+  conversationCutoverGuards.delete(run.id);
+  forcePauseStarts.delete(run.id);
   // The chat's outcome record and its quotes in learned memory go with it;
   // what the user taught (an active preference) stays. Both never throw.
   await forgetRunMemory(run);

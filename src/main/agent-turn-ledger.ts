@@ -1,5 +1,7 @@
 import * as fs from "node:fs";
+import { promises as fsp } from "node:fs";
 import * as path from "node:path";
+import { writeFileAtomic } from "./fs-atomic";
 
 /**
  * When an agent last worked in a folder, for the worktree idle clock: one
@@ -25,6 +27,9 @@ let dirEnsured: string | null = null;
 let savedAt = 0;
 let unsaved = false;
 let oldestEntryAt = Infinity;
+let asyncWrites = false;
+let writeGeneration = 0;
+let writeChain: Promise<void> = Promise.resolve();
 
 /**
  * An agent of `workspaceId` worked at `at` in each of `cwds` (none known:
@@ -38,10 +43,11 @@ export function noteAgentTurn(workspaceId: string, cwds: readonly string[], at: 
     entries.set(key, { at, workspaceId, cwd });
     if (at < oldestEntryAt) oldestEntryAt = at;
     unsaved = true;
+    writeGeneration += 1;
   }
   if (!unsaved) return;
   trim(at);
-  if (edge || at - savedAt >= AGENT_TURNS_SAVE_EVERY_MS) save(at);
+  if (edge || at - savedAt >= AGENT_TURNS_SAVE_EVERY_MS) scheduleSave(at);
 }
 
 function trim(now: number): void {
@@ -73,19 +79,25 @@ function trim(now: number): void {
   oldestEntryAt = sorted[dropCount]?.[1].at ?? Infinity;
 }
 
-function save(now: number): void {
+function serializePayload(): string {
+  return JSON.stringify({ version: 1, floor, entries: [...entries.values()] });
+}
+
+function saveSync(now: number): void {
   if (!file) return;
   const temp = `${file}.${process.pid}.tmp`;
   // A failed save is tried again at the next edge or a minute on, not at
   // every stamp.
   savedAt = now;
+  // Advance generation so any queued async write does not overwrite a newer sync flush.
+  writeGeneration += 1;
   const dir = path.dirname(file);
   try {
     if (dirEnsured !== dir) {
       fs.mkdirSync(dir, { recursive: true });
       dirEnsured = dir;
     }
-    fs.writeFileSync(temp, JSON.stringify({ version: 1, floor, entries: [...entries.values()] }), { mode: 0o600 });
+    fs.writeFileSync(temp, serializePayload(), { mode: 0o600 });
     fs.renameSync(temp, file);
     unsaved = false;
   } catch (err) {
@@ -95,25 +107,39 @@ function save(now: number): void {
   }
 }
 
-/**
- * Keeps the times in `target` across restarts: reads what is there now
- * (newer times win) and writes each turn's start and end as they happen. A
- * file that is there but cannot be read raises the floor to when it was
- * last written. No file yet (the first run of a build that keeps them): what
- * agents did before is not known, so the floor is now, saved at once so a
- * later start reads it back instead of starting over.
- */
-export function persistAgentTurns(target: string, now = Date.now()): void {
-  file = target;
-  let raw: string;
-  try {
-    raw = fs.readFileSync(target, "utf8");
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return lost(target, now);
-    floor = Math.max(floor, now);
-    save(now);
-    return;
-  }
+function saveAsync(now: number): void {
+  const target = file;
+  if (!target) return;
+  savedAt = now;
+  const gen = writeGeneration;
+  const payload = serializePayload();
+  const dir = path.dirname(target);
+  const next = writeChain.then(async () => {
+    if (file !== target || gen < writeGeneration) return;
+    try {
+      if (dirEnsured !== dir) {
+        await fsp.mkdir(dir, { recursive: true });
+        dirEnsured = dir;
+      }
+      if (file !== target || gen < writeGeneration) return;
+      await writeFileAtomic(target, payload, { mode: 0o600 });
+      if (file === target && gen === writeGeneration) {
+        unsaved = false;
+      }
+    } catch (err) {
+      dirEnsured = null;
+      console.warn("[agent-turn-ledger] could not save the agent turn times:", err);
+    }
+  });
+  writeChain = next.catch(() => undefined);
+}
+
+function scheduleSave(now: number): void {
+  if (asyncWrites) saveAsync(now);
+  else saveSync(now);
+}
+
+function mergeLoadedRaw(raw: string, now: number): boolean {
   let parsed: unknown = null;
   try {
     parsed = JSON.parse(raw);
@@ -121,7 +147,7 @@ export function persistAgentTurns(target: string, now = Date.now()): void {
     parsed = null;
   }
   const saved = parsed && typeof parsed === "object" ? (parsed as { floor?: unknown; entries?: unknown }) : null;
-  if (!saved || !Array.isArray(saved.entries)) return lost(target, now);
+  if (!saved || !Array.isArray(saved.entries)) return false;
   const savedFloor = Number(saved.floor);
   if (Number.isFinite(savedFloor) && savedFloor > 0) floor = Math.max(floor, Math.min(savedFloor, now));
   for (const item of saved.entries) {
@@ -138,6 +164,56 @@ export function persistAgentTurns(target: string, now = Date.now()): void {
     }
   }
   trim(now);
+  return true;
+}
+
+/**
+ * Keeps the times in `target` across restarts: reads what is there now
+ * (newer times win) and writes each turn's start and end as they happen. A
+ * file that is there but cannot be read raises the floor to when it was
+ * last written. No file yet (the first run of a build that keeps them): what
+ * agents did before is not known, so the floor is now, saved at once so a
+ * later start reads it back instead of starting over.
+ */
+export function persistAgentTurns(target: string, now = Date.now(), options?: { asyncWrites?: boolean }): void {
+  file = target;
+  asyncWrites = options?.asyncWrites === true;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(target, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return lost(target, now);
+    floor = Math.max(floor, now);
+    unsaved = true;
+    writeGeneration += 1;
+    scheduleSave(now);
+    return;
+  }
+  if (!mergeLoadedRaw(raw, now)) return lost(target, now);
+}
+
+/**
+ * Async startup variant used on the main process so loading agent-turns.json
+ * and subsequent runtime saves never block the event loop.
+ */
+export async function persistAgentTurnsAsync(target: string, now = Date.now()): Promise<void> {
+  file = target;
+  asyncWrites = true;
+  let raw: string;
+  try {
+    raw = await fsp.readFile(target, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      await lostAsync(target, now);
+      return;
+    }
+    floor = Math.max(floor, now);
+    unsaved = true;
+    writeGeneration += 1;
+    saveAsync(now);
+    return;
+  }
+  if (!mergeLoadedRaw(raw, now)) await lostAsync(target, now);
 }
 
 function lost(target: string, now: number): void {
@@ -151,9 +227,20 @@ function lost(target: string, now: number): void {
   console.warn("[agent-turn-ledger] the saved agent turn times could not be read; nothing reads idle before", new Date(at).toISOString());
 }
 
+async function lostAsync(target: string, now: number): Promise<void> {
+  let at = now;
+  try {
+    at = Math.min(now, (await fsp.stat(target)).mtimeMs);
+  } catch {
+    // Unreadable to stat too: as late as now.
+  }
+  floor = Math.max(floor, at);
+  console.warn("[agent-turn-ledger] the saved agent turn times could not be read; nothing reads idle before", new Date(at).toISOString());
+}
+
 /** Writes what a turn in progress stamped since the last write (at quit). */
 export function flushAgentTurns(): void {
-  if (unsaved) save(Date.now());
+  if (unsaved) saveSync(Date.now());
 }
 
 /**
@@ -178,4 +265,7 @@ export function __resetAgentTurnsForTests(): void {
   savedAt = 0;
   unsaved = false;
   oldestEntryAt = Infinity;
+  asyncWrites = false;
+  writeGeneration += 1;
+  writeChain = Promise.resolve();
 }

@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { promises as fsp } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -162,6 +163,9 @@ const OSC_NOTIFY_MUTE_MS = 10_000;
 // Self-heal window for the stream-counted teammate counter (heuristic panes).
 const TEAMMATE_SILENCE_MS = 15_000;
 const AGENT_PROC_RECHECK_MS = 2_000;
+// Plain shells with zero input/output since the previous process check back off
+// from 2s to 12s, snapping back to 2s immediately on the first keystroke/output.
+const AGENT_PROC_IDLE_RECHECK_MS = 12_000;
 // Once the pane's agent process has been seen, the process tree only backs
 // up the stream's own exit cues (the prompt marker, leaving the alt screen),
 // so it is read far less often.
@@ -370,6 +374,10 @@ interface PaneWatcher {
   // Screen text is a guess: one agent can print another's banner or footer.
   runtimeFromScreen: boolean;
   lastAgentProcCheckAt: number;
+  // Max of lastOutputAt / lastUserInputAt at the previous plain-shell process scan.
+  lastAgentProcActivityAt: number;
+  // Shell PID seen at the previous process scan, so a newly spawned PTY scans immediately.
+  lastAgentProcPid: number | null;
   agentProcGone: boolean;
   agentProcCheckInflight: boolean;
   lastOutputAt: number;
@@ -390,26 +398,60 @@ let codexNotifyInstalled = false;
 
 // Diagnostic trail (state transitions only, never raw bytes). The notifier
 // works while nobody is looking at the pane, so this file is the flight
-// recorder. Best-effort: truncated when oversized, errors swallowed.
+// recorder. Best-effort: async buffered, rotated at 2 MB, errors swallowed.
 const LOG_PATH = path.join(os.tmpdir(), "spark-terminal-notify.log");
-let logChecked = false;
+const TAN_LOG_MAX_BYTES = 2_000_000;
+const TAN_LOG_FLUSH_MS = 250;
+const TAN_LOG_MAX_PENDING = 256;
+const TAN_LOG_IMMEDIATE_BATCH = 64;
+const TAN_LOG_STAT_EVERY_BYTES = 64 * 1024;
+const tanLogQueue: string[] = [];
+let tanLogTimer: NodeJS.Timeout | null = null;
+let tanLogChain: Promise<void> = Promise.resolve();
+let tanLogChecked = false;
+let tanLogBytesSinceStat = 0;
+
+function flushTanLog(): void {
+  if (tanLogTimer) {
+    clearTimeout(tanLogTimer);
+    tanLogTimer = null;
+  }
+  if (tanLogQueue.length === 0) return;
+  const batch = tanLogQueue.splice(0, tanLogQueue.length).join("");
+  tanLogChain = tanLogChain
+    .then(async () => {
+      if (!tanLogChecked || tanLogBytesSinceStat >= TAN_LOG_STAT_EVERY_BYTES) {
+        tanLogChecked = true;
+        tanLogBytesSinceStat = 0;
+        try {
+          const st = await fsp.stat(LOG_PATH);
+          if (st.size > TAN_LOG_MAX_BYTES) {
+            await fsp.rename(LOG_PATH, `${LOG_PATH}.1`).catch(() => fsp.truncate(LOG_PATH, 0).catch(() => undefined));
+          }
+        } catch {
+          /* file missing or unreadable */
+        }
+      }
+      await fsp.appendFile(LOG_PATH, batch);
+      tanLogBytesSinceStat += Buffer.byteLength(batch);
+    })
+    .catch(() => {
+      /* best-effort diagnostic log */
+    });
+}
+
 function tanLog(msg: string): void {
   // SPARK_TERMINAL_NOTIFY_LOG=0 switches it off.
   if (process.env.SPARK_TERMINAL_NOTIFY_LOG === "0") return;
-  try {
-    if (!logChecked) {
-      logChecked = true;
-      try {
-        if (fs.existsSync(LOG_PATH) && fs.statSync(LOG_PATH).size > 2_000_000) {
-          fs.truncateSync(LOG_PATH, 0);
-        }
-      } catch {
-        /* ignore */
-      }
-    }
-    fs.appendFile(LOG_PATH, `${new Date().toISOString()} ${msg}\n`, () => {});
-  } catch {
-    /* ignore */
+  if (tanLogQueue.length >= TAN_LOG_MAX_PENDING) tanLogQueue.shift();
+  tanLogQueue.push(`${new Date().toISOString()} ${msg}\n`);
+  if (tanLogQueue.length >= TAN_LOG_IMMEDIATE_BATCH) {
+    flushTanLog();
+    return;
+  }
+  if (!tanLogTimer) {
+    tanLogTimer = setTimeout(flushTanLog, TAN_LOG_FLUSH_MS);
+    tanLogTimer.unref?.();
   }
 }
 
@@ -567,6 +609,8 @@ export function syncTerminalNotifyPanes(input: {
       agentProcSeen: false,
       runtimeFromScreen: false,
       lastAgentProcCheckAt: 0,
+      lastAgentProcActivityAt: -1,
+      lastAgentProcPid: null,
       agentProcGone: false,
       agentProcCheckInflight: false,
       lastOutputAt: 0,
@@ -1426,6 +1470,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
   if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
+  if (!w.runtime) w.lastAgentProcActivityAt = -1;
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) {
     w.lastComposerClearAt = now;
@@ -2353,6 +2398,7 @@ function identifyRuntime(w: PaneWatcher, runtime: PublicAgentRuntime, why: strin
   w.agentProcSeen = false;
   w.agentProcGone = false;
   w.lastAgentProcCheckAt = 0;
+  w.lastAgentProcActivityAt = -1;
   if (!sameSession) resetAgentSession(w);
   // Launching an agent is not a turn. The Enter that started the CLI must not
   // arm a "finished" for whatever the CLI does at startup (Codex can run a
@@ -2594,6 +2640,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     w.scanBurstCount = 1;
   }
   w.lastOutputAt = now;
+  if (!w.runtime) w.lastAgentProcActivityAt = -1;
   if (w.background.size > 0 && !w.replayingTail) w.background.noteScreenSign(now);
 
   const urgent =
@@ -3051,6 +3098,7 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   w.agentProcSeen = false;
   w.agentProcGone = false;
   w.lastAgentProcCheckAt = 0;
+  w.lastAgentProcActivityAt = -1;
   w.ring = "";
 }
 
@@ -3141,11 +3189,25 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
     return true;
   }
   if (w.agentProcCheckInflight) return false;
-  const recheckMs = w.runtime && w.agentProcSeen ? agentProcKnownRecheckMs : AGENT_PROC_RECHECK_MS;
-  if (now - w.lastAgentProcCheckAt < recheckMs) return false;
-  w.lastAgentProcCheckAt = now;
   const rootPid = pty.sessionPid(w.paneId);
   if (rootPid === null) return false;
+  const pidChanged = rootPid !== w.lastAgentProcPid;
+  const activityAt = Math.max(w.lastOutputAt, w.lastUserInputAt);
+  const plainShellIdle =
+    !w.runtime &&
+    !pidChanged &&
+    w.lastAgentProcCheckAt > 0 &&
+    activityAt <= w.lastAgentProcActivityAt;
+  const recheckMs =
+    w.runtime && w.agentProcSeen
+      ? agentProcKnownRecheckMs
+      : plainShellIdle
+        ? AGENT_PROC_IDLE_RECHECK_MS
+        : AGENT_PROC_RECHECK_MS;
+  if (!pidChanged && now - w.lastAgentProcCheckAt < recheckMs) return false;
+  w.lastAgentProcCheckAt = now;
+  w.lastAgentProcPid = rootPid;
+  if (!w.runtime) w.lastAgentProcActivityAt = activityAt;
   const runtime = w.runtime;
   w.agentProcCheckInflight = true;
   void descendantProcessesWithCommands(rootPid, PROCESS_LIST_MAX_AGE_MS)
@@ -3792,4 +3854,5 @@ export function terminalAgentAnswerEvidence(paneId: string): RelayAnswerEvidence
 // Test/maintenance escape hatch: drop every watcher. Safe to call repeatedly.
 export function disposeAllTerminalAgentWatchers(): void {
   for (const paneId of [...watchers.keys()]) removeWatcher(paneId);
+  flushTanLog();
 }

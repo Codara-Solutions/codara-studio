@@ -1,20 +1,17 @@
 import { promises as fs } from "node:fs";
 import { dirname, join } from "node:path";
 import { BrowserWindow } from "electron";
-import {
-  featureTipsMode,
-  normalizeFeatureTipsState,
-  withFeaturesUsed,
-  withTipOutcome,
-  withTipShown,
-  withTipsEnabled,
-  withTipsReset,
-  type FeatureTipsBoot,
-  type FeatureTipsState,
-} from "@shared/feature-tips";
+import type { FeatureTipsBoot, FeatureTipsState } from "@shared/feature-tips";
 import { codaraHome } from "./codara-home";
 import { writeFileAtomic } from "./fs-atomic";
 import type { IpcHandle } from "./ipc";
+
+type FeatureTipsSharedMod = typeof import("@shared/feature-tips");
+let sharedModPromise: Promise<FeatureTipsSharedMod> | null = null;
+function loadFeatureTipsShared(): Promise<FeatureTipsSharedMod> {
+  sharedModPromise ??= import("@shared/feature-tips");
+  return sharedModPromise;
+}
 
 // feature-tips.json in the Codara home: which features this person used and
 // which tips they saw. It never leaves this computer.
@@ -37,6 +34,7 @@ export function createFeatureTipsStore(file: () => string): FeatureTipsStore {
 
   async function read(): Promise<FeatureTipsState> {
     if (cached) return cached;
+    const { normalizeFeatureTipsState } = await loadFeatureTipsShared();
     try {
       cached = normalizeFeatureTipsState(JSON.parse(await fs.readFile(file(), "utf8")));
     } catch (error) {
@@ -87,17 +85,31 @@ async function change(update: (state: FeatureTipsState) => FeatureTipsState): Pr
 }
 
 export function registerFeatureTipsIpc(handle: IpcHandle): void {
-  handle("feature-tips:load", async (): Promise<FeatureTipsBoot> => ({
-    state: await store.load(),
-    ...featureTipsMode(process.env),
-  }));
-  handle("feature-tips:record-use", (_event, ids: unknown) =>
-    change((state) => withFeaturesUsed(state, Array.isArray(ids) ? ids.slice(0, 64) : [], Date.now())),
-  );
-  handle("feature-tips:tip-shown", (_event, id: unknown) => change((state) => withTipShown(state, id, Date.now())));
-  handle("feature-tips:tip-outcome", (_event, id: unknown, outcome: unknown) =>
-    change((state) => withTipOutcome(state, id, outcome, Date.now())),
-  );
-  handle("feature-tips:set-enabled", (_event, enabled: unknown) => change((state) => withTipsEnabled(state, enabled)));
-  handle("feature-tips:reset", () => change(withTipsReset));
+  handle("feature-tips:load", async (): Promise<FeatureTipsBoot> => {
+    const [state, { featureTipsMode }] = await Promise.all([store.load(), loadFeatureTipsShared()]);
+    return {
+      state,
+      ...featureTipsMode(process.env),
+    };
+  });
+  handle("feature-tips:record-use", async (_event, ids: unknown) => {
+    const { withFeaturesUsed } = await loadFeatureTipsShared();
+    return change((state) => withFeaturesUsed(state, Array.isArray(ids) ? ids.slice(0, 64) : [], Date.now()));
+  });
+  handle("feature-tips:tip-shown", async (_event, id: unknown) => {
+    const { withTipShown } = await loadFeatureTipsShared();
+    return change((state) => withTipShown(state, id, Date.now()));
+  });
+  handle("feature-tips:tip-outcome", async (_event, id: unknown, outcome: unknown) => {
+    const { withTipOutcome } = await loadFeatureTipsShared();
+    return change((state) => withTipOutcome(state, id, outcome, Date.now()));
+  });
+  handle("feature-tips:set-enabled", async (_event, enabled: unknown) => {
+    const { withTipsEnabled } = await loadFeatureTipsShared();
+    return change((state) => withTipsEnabled(state, enabled));
+  });
+  handle("feature-tips:reset", async () => {
+    const { withTipsReset } = await loadFeatureTipsShared();
+    return change(withTipsReset);
+  });
 }

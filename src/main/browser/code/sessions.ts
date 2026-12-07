@@ -6,7 +6,13 @@
 // identity.
 
 import { startBrowserKernel, type BrowserKernel } from "./kernel";
-import { SnippetSyntaxError, transformSnippet } from "./transform";
+
+type TransformModule = typeof import("./transform");
+let transformModPromise: Promise<TransformModule> | null = null;
+function loadTransform(): Promise<TransformModule> {
+  transformModPromise ??= import("./transform");
+  return transformModPromise;
+}
 
 /** Runs one preview.* method with the caller's identity, exactly like a single tool call. */
 export type BrowserCodeDispatch = (method: string, args: Record<string, unknown>) => Promise<unknown>;
@@ -161,6 +167,7 @@ async function execute(session: Session, code: string, request: BrowserCodeReque
 }
 
 export async function runBrowserCode(request: BrowserCodeRequest): Promise<BrowserCodeResult> {
+  const { SnippetSyntaxError, transformSnippet } = await loadTransform();
   let code: string;
   try {
     code = transformSnippet(request.code);

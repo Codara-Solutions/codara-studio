@@ -17,23 +17,22 @@ import type {
   CaptureRecordRequest,
   CaptureRecordResponse,
 } from "../../../shared/capture";
-import { writeClipboardFilePaths } from "../../clipboard-files";
 import { workspaceDataRoot } from "../../workspace-data";
 import type { IpcHandle } from "../../ipc";
 import { getTrustedMainWindow, isTrustedPreviewGuest } from "../../main-window-trust";
-import { previewCdpSession } from "../preview-cdp";
-import {
-  appRecordDeps,
-  normalizeRecordOptions,
-  onRecordingChange,
-  recordingStatus,
-  startRecording,
-  stopRecording,
-  type RecordTarget,
-} from "../record/recorder";
-import { nativeBitmapCodec } from "./codec";
+import type { RecordTarget } from "../record/recorder";
 
 export const RECORDING_CHANGED_CHANNEL = "capture:recording-changed";
+
+let recorderModPromise: Promise<typeof import("../record/recorder")> | null = null;
+let previewCdpModPromise: Promise<typeof import("../preview-cdp")> | null = null;
+let codecModPromise: Promise<typeof import("./codec")> | null = null;
+let clipboardFilesModPromise: Promise<typeof import("../../clipboard-files")> | null = null;
+
+const loadRecorder = () => (recorderModPromise ??= import("../record/recorder"));
+const loadPreviewCdp = () => (previewCdpModPromise ??= import("../preview-cdp"));
+const loadCodec = () => (codecModPromise ??= import("./codec"));
+const loadClipboardFiles = () => (clipboardFilesModPromise ??= import("../../clipboard-files"));
 
 function guest(webContentsId: unknown): WebContents {
   const wc = typeof webContentsId === "number" ? webContents.fromId(webContentsId) : undefined;
@@ -41,7 +40,8 @@ function guest(webContentsId: unknown): WebContents {
   return wc;
 }
 
-function guestTarget(wc: WebContents, tabId: unknown, workspaceId: unknown): RecordTarget {
+async function guestTarget(wc: WebContents, tabId: unknown, workspaceId: unknown): Promise<RecordTarget> {
+  const { previewCdpSession } = await loadPreviewCdp();
   return {
     ref: typeof tabId === "string" && tabId ? tabId : `guest-${wc.id}`,
     session: previewCdpSession(wc),
@@ -68,16 +68,33 @@ async function recordingFile(path: unknown): Promise<string> {
 
 let forwarding = false;
 
+async function ensureRecordingForwarding(): Promise<typeof import("../record/recorder")> {
+  const recorder = await loadRecorder();
+  if (!forwarding) {
+    forwarding = true;
+    recorder.onRecordingChange((change) => {
+      const window = getTrustedMainWindow();
+      if (!window || window.isDestroyed()) return;
+      window.webContents.send(RECORDING_CHANGED_CHANNEL, change);
+    });
+  }
+  return recorder;
+}
+
 export function registerCaptureIpc(handle: IpcHandle): void {
   handle("capture:record", async (_event, request: CaptureRecordRequest): Promise<CaptureRecordResponse> => {
     const wc = guest(request?.webContentsId);
-    const target = guestTarget(wc, request.tabId, request.workspaceId);
+    const [target, recorder] = await Promise.all([
+      guestTarget(wc, request.tabId, request.workspaceId),
+      ensureRecordingForwarding(),
+    ]);
     const key = target.session.key;
-    if (request.action === "status") return { key, status: recordingStatus(target) };
-    if (request.action === "stop") return { key, result: await stopRecording(target) };
+    if (request.action === "status") return { key, status: recorder.recordingStatus(target) };
+    if (request.action === "stop") return { key, result: await recorder.stopRecording(target) };
     const format = request.format === "gif" || request.format === "webm" ? request.format : "mp4";
-    const options = normalizeRecordOptions({ format });
-    return { key, status: await startRecording(target, options, appRecordDeps(nativeBitmapCodec())) };
+    const options = recorder.normalizeRecordOptions({ format });
+    const { nativeBitmapCodec } = await loadCodec();
+    return { key, status: await recorder.startRecording(target, options, recorder.appRecordDeps(nativeBitmapCodec())) };
   });
 
   handle("capture:recordingFile", async (event, request: CaptureRecordingFileRequest): Promise<CaptureRecordingFileResponse> => {
@@ -85,6 +102,7 @@ export function registerCaptureIpc(handle: IpcHandle): void {
     if (request.action === "copy") {
       // The file itself where the system clipboard holds files (macOS,
       // Windows), so it pastes into a chat or an issue; its path elsewhere.
+      const { writeClipboardFilePaths } = await loadClipboardFiles();
       if (await writeClipboardFilePaths([path])) return { copied: "file" };
       clipboard.writeText(path);
       return { copied: "path" };
@@ -108,6 +126,7 @@ export function registerCaptureIpc(handle: IpcHandle): void {
   // makes the page treat it as that device (mobile layout rules, the color
   // scheme switch) without touching any other tab.
   handle("capture:frameEmulation", async (_event, request: CaptureFrameEmulationRequest) => {
+    const { previewCdpSession } = await loadPreviewCdp();
     const session = previewCdpSession(guest(request?.webContentsId));
     const width = Math.round(Number(request.width));
     const height = Math.round(Number(request.height));
@@ -127,13 +146,4 @@ export function registerCaptureIpc(handle: IpcHandle): void {
     await session.send("Emulation.setEmulatedMedia", { media: "", features: [{ name: "prefers-color-scheme", value: scheme }] });
     return { ok: true };
   });
-
-  if (!forwarding) {
-    forwarding = true;
-    onRecordingChange((change) => {
-      const window = getTrustedMainWindow();
-      if (!window || window.isDestroyed()) return;
-      window.webContents.send(RECORDING_CHANGED_CHANNEL, change);
-    });
-  }
 }

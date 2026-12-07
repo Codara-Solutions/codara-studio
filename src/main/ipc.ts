@@ -4,10 +4,8 @@ import { promises as fs } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { homedir, tmpdir } from "node:os";
-import { isSecretFileOnDisk } from "./secret-file-check";
 import { kernelPath } from "./open-file";
 import { listShells, defaultShell } from "./shells";
-import { buildIntegratedShellLaunch } from "./shell-init";
 import { createFile, createFolder, deleteFile, deleteToStash, importEntries, listDir, listFiles, moveEntries, purgeDeleteStash, readFileBytes, readFileEx, readTextFile, readTextFileTail, renameFile, statFile, undoDeleteFromStash, writeTextFile } from "./fs-tree";
 import {
   assertAllowedReadPathResolved,
@@ -18,10 +16,6 @@ import {
   showPaneFolder,
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
-import { createHomeSearchService } from "./quick-open-anywhere";
-import { createPathQueryService } from "./quick-open-path";
-import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
-import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import {
   answerAuthPrompt,
@@ -30,6 +24,7 @@ import {
   forgetChangedHostKey,
   getConnection,
   getConnectionStatus,
+  onConnectionLifecycle,
   setAuthPromptSender,
   setHostKeyConfirmation,
   setHostKeyPromptClosedSender,
@@ -37,7 +32,6 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import { createMachinesService, readLocalStats } from "./remote/machines";
 import type { MachinesSnapshot } from "@shared/machines";
 import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
@@ -80,17 +74,13 @@ import { detectAgentRuntimes } from "./agent-runtimes";
 import { getPreferenceCached, loadPreferences, onPreferenceChange, setPreference } from "./preferences-store";
 import { openInSystemBrowser, openLinkFromApp } from "./open-link";
 import * as pty from "./pty-manager";
-import { readSystemCpuTimes, systemResourceSnapshot, type PaneRoot } from "./system-metrics";
+import type { PaneRoot } from "./system-metrics";
 import { serversService } from "./servers/service";
 import { registerKeepAwakeIpc } from "./keep-awake";
 import { registerGpuDrawingIpc } from "./gpu-drawing";
-import {
-  configuredOpenRouterCoraModels,
-  validateOpenRouterConfiguration,
-} from "./openrouter-config";
 import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
-import { streamGrep, type StreamGrepHandle } from "./search/grep";
+import type { StreamGrepHandle } from "./search/grep";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
 import type {
   SavedWorkflow,
@@ -100,25 +90,6 @@ import type {
   WorkflowCheckResult,
   WorkflowRunStatus,
 } from "@shared/workflow";
-import {
-  claudeSessionTranscriptPath,
-  discoverClaudeSessionForCwd,
-  inspectClaudeTranscriptTail,
-  locateClaudeTranscript,
-  repairClaudeTranscriptTail,
-  resolveSafeClaudeTranscriptPath,
-} from "./orchestration/claude-paths";
-import {
-  CODEX_RESUMABLE_MIN_BYTES,
-  discoverRolloutForCwd,
-  extractSessionUuid,
-  locateCodexRollout,
-} from "./orchestration/codex-sessions";
-import {
-  discoverGrokSessionForCwd,
-  grokSessionTranscriptPath,
-  resolveSafeGrokTranscriptPath,
-} from "./orchestration/grok-sessions";
 import {
   resolveFrozenNativeGrokProfile,
   resolveNewNativeGrokProfile,
@@ -135,7 +106,6 @@ import {
   resolveFrozenNativeClaudeProfile,
   resolveNewNativeClaudeProfile,
 } from "./orchestration/native-claude-profile-runtime";
-import { nativeCliAccounts } from "./orchestration/native-cli-accounts";
 import {
   codexAccounts,
   grokAccounts,
@@ -151,10 +121,6 @@ import { anthropicAccounts } from "./orchestration/unified-account-registry";
 import { detectNativeCliShellProfileLeftover } from "./orchestration/native-cli-terminal-cleanup";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
-import * as mcpInstaller from "./mcp-installer";
-import { setSparkBuiltinInstalled } from "./builtin-mcp-actions";
-import * as coraMemory from "./orchestration/cora-memory";
-import * as memoryItems from "./orchestration/memory-items";
 import type {
   CoraMemoryItem,
   MemoryItemKind,
@@ -325,6 +291,97 @@ async function getScheduler(): Promise<typeof import("./orchestration/scheduler"
   schedulerMod ??= await import("./orchestration/scheduler");
   return schedulerMod;
 }
+
+export function getLoadedScheduler(): typeof import("./orchestration/scheduler") | undefined {
+  return schedulerMod;
+}
+
+let secretFileCheckMod: Promise<typeof import("./secret-file-check")> | null = null;
+const getSecretFileCheck = () => (secretFileCheckMod ??= import("./secret-file-check"));
+
+let shellInitMod: Promise<typeof import("./shell-init")> | null = null;
+const getShellInit = () => (shellInitMod ??= import("./shell-init"));
+
+let clipboardFilesMod: Promise<typeof import("./clipboard-files")> | null = null;
+const getClipboardFiles = () => (clipboardFilesMod ??= import("./clipboard-files"));
+
+let sshHostsMod: Promise<typeof import("./remote/ssh-hosts")> | null = null;
+const getSshHosts = () => (sshHostsMod ??= import("./remote/ssh-hosts"));
+
+let systemMetricsMod: Promise<typeof import("./system-metrics")> | null = null;
+const getSystemMetrics = () => (systemMetricsMod ??= import("./system-metrics"));
+
+let openRouterMod: Promise<typeof import("./openrouter-config")> | null = null;
+const getOpenRouter = () => (openRouterMod ??= import("./openrouter-config"));
+
+let grepMod: Promise<typeof import("./search/grep")> | null = null;
+const getGrep = () => (grepMod ??= import("./search/grep"));
+
+let claudePathsMod: Promise<typeof import("./orchestration/claude-paths")> | null = null;
+const getClaudePaths = () => (claudePathsMod ??= import("./orchestration/claude-paths"));
+
+let codexSessionsMod: Promise<typeof import("./orchestration/codex-sessions")> | null = null;
+const getCodexSessions = () => (codexSessionsMod ??= import("./orchestration/codex-sessions"));
+
+let grokSessionsMod: Promise<typeof import("./orchestration/grok-sessions")> | null = null;
+const getGrokSessions = () => (grokSessionsMod ??= import("./orchestration/grok-sessions"));
+
+let nativeCliAccountsMod: Promise<typeof import("./orchestration/native-cli-accounts")> | null = null;
+const getNativeCliAccounts = () => (nativeCliAccountsMod ??= import("./orchestration/native-cli-accounts"));
+
+let mcpInstallerMod: Promise<typeof import("./mcp-installer")> | null = null;
+const getMcpInstaller = () => (mcpInstallerMod ??= import("./mcp-installer"));
+
+let builtinMcpActionsMod: Promise<typeof import("./builtin-mcp-actions")> | null = null;
+const getBuiltinMcpActions = () => (builtinMcpActionsMod ??= import("./builtin-mcp-actions"));
+
+let coraMemoryMod: Promise<typeof import("./orchestration/cora-memory")> | null = null;
+const getCoraMemory = () => (coraMemoryMod ??= import("./orchestration/cora-memory"));
+
+let memoryItemsMod: typeof import("./orchestration/memory-items") | undefined;
+let memoryItemsModPromise: Promise<typeof import("./orchestration/memory-items")> | null = null;
+let memoryItemsBroadcastWired = false;
+export function isMemoryItemsLoaded(): boolean {
+  return memoryItemsMod !== undefined;
+}
+export async function getMemoryItems(): Promise<typeof import("./orchestration/memory-items")> {
+  memoryItemsModPromise ??= import("./orchestration/memory-items").then((mod) => {
+    memoryItemsMod = mod;
+    return mod;
+  });
+  const mod = await memoryItemsModPromise;
+  if (!memoryItemsBroadcastWired) {
+    memoryItemsBroadcastWired = true;
+    mod.onMemoryItemsChanged((profileId) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        const contents = window.webContents;
+        if (contents.isDestroyed()) continue;
+        try {
+          contents.send("memory:items-changed", { profileId });
+        } catch {
+          // A closing window must not fail the write that already landed.
+        }
+      }
+    });
+  }
+  return mod;
+}
+
+let sessionSearchMod: typeof import("./session-search/service") | undefined;
+let sessionSearchModPromise: Promise<typeof import("./session-search/service")> | null = null;
+export function getLoadedSessionSearch(): typeof import("./session-search/service") | undefined {
+  return sessionSearchMod;
+}
+function getSessionSearch(): Promise<typeof import("./session-search/service")> {
+  sessionSearchModPromise ??= import("./session-search/service").then((mod) => {
+    sessionSearchMod = mod;
+    return mod;
+  });
+  return sessionSearchModPromise;
+}
+
+let agentDeliveryMod: Promise<typeof import("./agent-delivery")> | null = null;
+const getAgentDelivery = () => (agentDeliveryMod ??= import("./agent-delivery"));
 
 
 // Remote Access (phone pairing + listener). Deferred like the git modules:
@@ -514,16 +571,13 @@ import type {
 import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
-import { agentDelivery } from "./agent-delivery";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
-import { registerChromeLinkIpc } from "./browser/chrome";
 import { registerPointIpc } from "./browser/point";
 import { registerReviewIpc, reviewBaseDeps } from "./review";
 import { registerGitFixIpc } from "./git-fix-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics";
 import { registerFeatureTipsIpc } from "./feature-tips";
-import { registerSessionSearchIpc, withSessionNames } from "./session-search/service";
 import { registerServersIpc } from "./servers";
 import { registerWorkspaceStatusIpc } from "./workspace-status";
 import { registerPullRequestWatchIpc } from "./pull-request-watch-ipc";
@@ -536,14 +590,9 @@ import {
   trackTerminalScrollbackPanes,
 } from "./terminal-scrollback";
 import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc } from "./agent-hibernation";
-import { registerAntigravityIpc } from "./antigravity-cli";
-import { isAntigravityConversationId } from "./antigravity-presence";
-import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
 import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
 import { registerCrossWorkspaceIpc } from "./cross-workspace-ipc";
 import { registerTabActionIpc } from "./tab-action-ipc";
-import { registerWorktreeSetupIpc } from "./worktree-setup";
-import { registerPortForwardIpc } from "./remote/port-forward-runtime";
 import { registerShareIpc } from "./share/ipc";
 import { registerFeedbackIpc } from "./feedback/ipc";
 
@@ -805,6 +854,35 @@ function handle(channel: string, listener: InvokeListener): void {
   });
 }
 
+// Register an area's channels synchronously through `handle()` while deferring
+// the heavy module import until the first call on any of its channels.
+function registerLazyArea(
+  channels: readonly string[],
+  load: () => Promise<(register: IpcHandle) => void>,
+): void {
+  let handlersPromise: Promise<Map<string, InvokeListener>> | null = null;
+  const resolveHandlers = (): Promise<Map<string, InvokeListener>> => {
+    if (!handlersPromise) {
+      handlersPromise = load().then((register) => {
+        const map = new Map<string, InvokeListener>();
+        register((ch, listener) => {
+          map.set(ch, listener);
+        });
+        return map;
+      });
+    }
+    return handlersPromise;
+  };
+  for (const channel of channels) {
+    handle(channel, async (event, ...args) => {
+      const map = await resolveHandlers();
+      const listener = map.get(channel);
+      if (!listener) throw new Error(`IPC channel not registered: ${channel}`);
+      return listener(event, ...args);
+    });
+  }
+}
+
 // Explicit, commented opt-out: NOT gated, for the (currently empty) set of
 // channels that must accept a non-main-window sender. Kept as a distinct,
 // greppable entry point so every ungated channel is auditable at a glance and
@@ -901,12 +979,12 @@ export function registerIpc(): void {
             .map((id) => id.slice(0, 240))
             .slice(0, 12)
         : [];
-      return validateOpenRouterConfiguration({ apiKey, coraModelIds });
+      return (await getOpenRouter()).validateOpenRouterConfiguration({ apiKey, coraModelIds });
     },
   );
 
   handle("openrouter:cora-models", async (): Promise<string[]> => {
-    return configuredOpenRouterCoraModels(await loadSettings());
+    return (await getOpenRouter()).configuredOpenRouterCoraModels(await loadSettings());
   });
 
   // Every account handler waits for the unified-account startup pass so no
@@ -915,7 +993,7 @@ export function registerIpc(): void {
     "native-cli-accounts:inspect",
     async (): Promise<NativeCliAccountsInspection> => {
       await unifiedAccountsReady();
-      return nativeCliAccounts.inspect();
+      return (await getNativeCliAccounts()).nativeCliAccounts.inspect();
     },
   );
   handle(
@@ -930,7 +1008,7 @@ export function registerIpc(): void {
         ...profile,
         label: nativeCliAccountLabelFromIpc(rawInput?.label),
       };
-      const result = await nativeCliAccounts.rename(input);
+      const result = await (await getNativeCliAccounts()).nativeCliAccounts.rename(input);
       broadcastNativeCliAccountsChanged();
       return result;
     },
@@ -1225,7 +1303,7 @@ export function registerIpc(): void {
       const settings = await loadSettings();
       if (settings.studioToolsInOtherApps === true) {
         try {
-          const { repairSparkBuiltinEntries, SPARK_BUILTIN_SERVER_NAME } = mcpInstaller;
+          const { repairSparkBuiltinEntries, SPARK_BUILTIN_SERVER_NAME } = await getMcpInstaller();
           const repaired = await repairSparkBuiltinEntries();
           if (repaired.claude) result.mcp.toClaude.push(SPARK_BUILTIN_SERVER_NAME);
           if (repaired.codex) result.mcp.toCodex.push(SPARK_BUILTIN_SERVER_NAME);
@@ -1405,7 +1483,7 @@ export function registerIpc(): void {
   });
   handle("agents:builtins", async () => {
     const [{ getSparkBuiltinStatus }, runtimes] = await Promise.all([
-      mcpInstaller,
+      getMcpInstaller(),
       detectAgentRuntimes(false),
     ]);
     const isAvailable = (kind: "claude" | "codex" | "grok") =>
@@ -1419,12 +1497,12 @@ export function registerIpc(): void {
   handle(
     "agents:installBuiltin",
     async (_e, input: { id: SparkBuiltinMcpId; runtime: SparkBuiltinRuntime }) =>
-      setSparkBuiltinInstalled(input.id, input.runtime, true),
+      (await getBuiltinMcpActions()).setSparkBuiltinInstalled(input.id, input.runtime, true),
   );
   handle(
     "agents:uninstallBuiltin",
     async (_e, input: { id: SparkBuiltinMcpId; runtime: SparkBuiltinRuntime }) =>
-      setSparkBuiltinInstalled(input.id, input.runtime, false),
+      (await getBuiltinMcpActions()).setSparkBuiltinInstalled(input.id, input.runtime, false),
   );
 
   handle("preferences:load", async (): Promise<AppPreferences> => {
@@ -1488,8 +1566,10 @@ export function registerIpc(): void {
     "memory:setEnabled",
     async (_e, input: MemorySetEnabledInput): Promise<CoraMemoryStatus> => {
       const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { setMemoryEnabled } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
+      const [{ setMemoryEnabled }, { resolveCoraProfile }] = await Promise.all([
+        getCoraMemory(),
+        import("./orchestration/cora-profiles"),
+      ]);
       await setMemoryEnabled(input.scope, workspaceId, input.enabled, resolveCoraProfile(input.profileId).id);
       return readMemoryStatus(input.workspaceId ?? null, input.profileId);
     },
@@ -1499,8 +1579,10 @@ export function registerIpc(): void {
     "memory:ensureFile",
     async (_e, input: MemoryEnsureFileInput): Promise<string> => {
       const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { ensureMemoryFile } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
+      const [{ ensureMemoryFile }, { resolveCoraProfile }] = await Promise.all([
+        getCoraMemory(),
+        import("./orchestration/cora-profiles"),
+      ]);
       return ensureMemoryFile(input.scope, workspaceId, resolveCoraProfile(input.profileId).id);
     },
   );
@@ -1509,8 +1591,10 @@ export function registerIpc(): void {
     "memory:clear",
     async (_e, input: MemoryClearInput): Promise<CoraMemoryStatus> => {
       const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { clearMemory } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
+      const [{ clearMemory }, { resolveCoraProfile }] = await Promise.all([
+        getCoraMemory(),
+        import("./orchestration/cora-profiles"),
+      ]);
       // The user's own lines survive unless the caller opted in explicitly:
       // a missing flag must never be read as permission to delete them.
       await clearMemory(
@@ -1525,20 +1609,8 @@ export function registerIpc(): void {
 
   // Learned memory (memory v3): the items Cora learned by itself, under the
   // two files. Every channel resolves to the fresh view so the Memory page
-  // never re-reads after a change, and every store write is announced on
-  // "memory:items-changed" so an open chat can update its chips.
-  memoryItems.onMemoryItemsChanged((profileId) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      const contents = window.webContents;
-      if (contents.isDestroyed()) continue;
-      try {
-        contents.send("memory:items-changed", { profileId });
-      } catch {
-        // A closing window must not fail the write that already landed.
-      }
-    }
-  });
-
+  // never re-reads after a change; getMemoryItems() wires "memory:items-changed"
+  // once the store module loads so an open chat updates its chips.
   handle(
     "memory:items",
     async (_e, input?: { workspaceId?: string | null; profileId?: string }): Promise<MemoryItemsView> =>
@@ -1551,7 +1623,10 @@ export function registerIpc(): void {
       _e,
       input: { workspaceId?: string | null; profileId?: string; id: string; patch: MemoryItemPatch },
     ): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
+      const [profileId, memoryItems] = await Promise.all([
+        resolveMemoryProfileId(input.profileId),
+        getMemoryItems(),
+      ]);
       await memoryItems.updateMemoryItem(profileId, String(input.id), sanitizeMemoryPatch(input.patch), input.workspaceId ?? null);
       return readMemoryItemsView(input.workspaceId ?? null, profileId);
     },
@@ -1560,7 +1635,10 @@ export function registerIpc(): void {
   handle(
     "memory:items:delete",
     async (_e, input: { workspaceId?: string | null; profileId?: string; id: string }): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
+      const [profileId, memoryItems] = await Promise.all([
+        resolveMemoryProfileId(input.profileId),
+        getMemoryItems(),
+      ]);
       await memoryItems.deleteMemoryItem(profileId, String(input.id));
       return readMemoryItemsView(input.workspaceId ?? null, profileId);
     },
@@ -1572,7 +1650,10 @@ export function registerIpc(): void {
       _e,
       input: { workspaceId?: string | null; profileId?: string; scope: MemoryItemScope; kind?: MemoryItemKind; text: string },
     ): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
+      const [profileId, memoryItems] = await Promise.all([
+        resolveMemoryProfileId(input.profileId),
+        getMemoryItems(),
+      ]);
       const scope: MemoryItemScope = input.scope === "workspace" ? "workspace" : "global";
       if (scope === "workspace" && !input.workspaceId) throw new Error("Open a workspace to add a workspace memory.");
       await memoryItems.addManualMemoryItem(profileId, {
@@ -1622,7 +1703,10 @@ export function registerIpc(): void {
       const { getRun } = await import("./orchestration/run-store");
       const run = await getRun(String(input.runId));
       if (!run) return { profileId: "default", items: [] };
-      const profileId = await resolveMemoryProfileId(run.coraProfileId);
+      const [profileId, memoryItems] = await Promise.all([
+        resolveMemoryProfileId(run.coraProfileId),
+        getMemoryItems(),
+      ]);
       return {
         profileId,
         items: memoryItems
@@ -1696,7 +1780,7 @@ export function registerIpc(): void {
     async (_e, req: InlineAiCompletionRequest): Promise<InlineAiCompletionResponse> => {
       // The editor turns completion off for a .env or key file by its name;
       // a link named notes.txt that points at a .env is caught here.
-      if (await isSecretFileOnDisk(req?.filename)) return { text: "", error: "Inline completion is off for files with secrets." };
+      if (await (await getSecretFileCheck()).isSecretFileOnDisk(req?.filename)) return { text: "", error: "Inline completion is off for files with secrets." };
       const { runInlineAiCompletion } = await getInlineAi();
       return runInlineAiCompletion(req);
     },
@@ -1720,7 +1804,7 @@ export function registerIpc(): void {
     // args/env wire the shell to dot-source them on startup. Used by the
     // bottom-strip terminal so a fresh interactive pane gets cwd/prompt/
     // open-file markers without modifying the orchestration shell list.
-    const launch = await buildIntegratedShellLaunch();
+    const launch = await (await getShellInit()).buildIntegratedShellLaunch();
     return {
       id: launch.exe,
       label: launch.label,
@@ -1985,29 +2069,51 @@ export function registerIpc(): void {
   // The editor asks whether an open file is a secret on disk (a link named
   // notes.html that points at a .env): such a file opens as plain text, with
   // no preview, share or inline completion. Answers yes or no, never content.
-  handle("fs:isSecretFile", async (_e, file: unknown): Promise<boolean> => isSecretFileOnDisk(file));
+  handle("fs:isSecretFile", async (_e, file: unknown): Promise<boolean> =>
+    (await getSecretFileCheck()).isSecretFileOnDisk(file),
+  );
 
   // Quick Open's "Elsewhere on this computer": file names under the home
   // folder. One search per window at a time; the pick grants the read sandbox
   // that one file, and only when the window's last search returned it.
-  const homeSearch = createHomeSearchService({
-    home: homedir,
-    enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
-    grantReadFile,
-    // A Codara home set outside ~/.codarastudio (CODARA_HOME) holds the same
-    // keys and runs, so it stays out too.
-    extraSkipped: () => {
-      const rel = relative(homedir(), codaraHome()).split(sep).join("/");
-      return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
-    },
-  });
+  type HomeSearchService = ReturnType<typeof import("./quick-open-anywhere").createHomeSearchService>;
+  type PathQueryService = ReturnType<typeof import("./quick-open-path").createPathQueryService>;
+  let homeSearchInst: HomeSearchService | null = null;
+  let homeSearchPromise: Promise<HomeSearchService> | null = null;
+  const getHomeSearch = (): Promise<HomeSearchService> => {
+    if (homeSearchInst) return Promise.resolve(homeSearchInst);
+    homeSearchPromise ??= import("./quick-open-anywhere").then(({ createHomeSearchService }) => {
+      homeSearchInst = createHomeSearchService({
+        home: homedir,
+        enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
+        grantReadFile,
+        // A Codara home set outside ~/.codarastudio (CODARA_HOME) holds the same
+        // keys and runs, so it stays out too.
+        extraSkipped: () => {
+          const rel = relative(homedir(), codaraHome()).split(sep).join("/");
+          return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
+        },
+      });
+      return homeSearchInst;
+    });
+    return homeSearchPromise;
+  };
   // Quick Open's path mode: the names in the one folder a typed path names.
-  const pathQuery = createPathQueryService({
-    home: homedir,
-    codaraHome,
-    enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
-    grantResolvedFile,
-  });
+  let pathQueryInst: PathQueryService | null = null;
+  let pathQueryPromise: Promise<PathQueryService> | null = null;
+  const getPathQuery = (): Promise<PathQueryService> => {
+    if (pathQueryInst) return Promise.resolve(pathQueryInst);
+    pathQueryPromise ??= import("./quick-open-path").then(({ createPathQueryService }) => {
+      pathQueryInst = createPathQueryService({
+        home: homedir,
+        codaraHome,
+        enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
+        grantResolvedFile,
+      });
+      return pathQueryInst;
+    });
+    return pathQueryPromise;
+  };
   const homeSearchSenders = new Set<number>();
   const trackHomeSearchSender = (sender: WebContents): number => {
     const id = sender.id;
@@ -2015,22 +2121,30 @@ export function registerIpc(): void {
       homeSearchSenders.add(id);
       sender.once("destroyed", () => {
         homeSearchSenders.delete(id);
-        homeSearch.forget(id);
-        pathQuery.forget(id);
+        homeSearchInst?.forget(id);
+        pathQueryInst?.forget(id);
       });
     }
     return id;
   };
   handle("fs:searchHome", async (e, query: unknown, excludeRoot: unknown): Promise<HomeFileSearchResult> =>
-    homeSearch.search(trackHomeSearchSender(e.sender), query, excludeRoot),
+    (await getHomeSearch()).search(trackHomeSearchSender(e.sender), query, excludeRoot),
   );
-  handle("fs:cancelHomeSearch", async (e): Promise<void> => homeSearch.cancel(e.sender.id));
-  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> => homeSearch.pick(e.sender.id, file));
+  handle("fs:cancelHomeSearch", async (e): Promise<void> => {
+    homeSearchInst?.cancel(e.sender.id);
+  });
+  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> =>
+    (await getHomeSearch()).pick(e.sender.id, file),
+  );
   handle("fs:searchPath", async (e, query: unknown, cwd: unknown): Promise<PathQueryResult> =>
-    pathQuery.search(trackHomeSearchSender(e.sender), query, cwd),
+    (await getPathQuery()).search(trackHomeSearchSender(e.sender), query, cwd),
   );
-  handle("fs:cancelPathSearch", async (e): Promise<void> => pathQuery.cancel(e.sender.id));
-  handle("fs:openPathPick", async (e, target: unknown): Promise<PathPickResult> => pathQuery.pick(e.sender.id, target));
+  handle("fs:cancelPathSearch", async (e): Promise<void> => {
+    pathQueryInst?.cancel(e.sender.id);
+  });
+  handle("fs:openPathPick", async (e, target: unknown): Promise<PathPickResult> =>
+    (await getPathQuery()).pick(e.sender.id, target),
+  );
 
 
   handle(
@@ -3452,11 +3566,8 @@ export function registerIpc(): void {
     if (request?.target?.kind === "pane" && !agentPaneAsleep(request.target.paneId)) {
       await awaitPendingSpawn(request.target.paneId);
     }
-    return agentDelivery().deliver(request);
+    return (await getAgentDelivery()).agentDelivery().deliver(request);
   });
-  handle("agent:inboxPending", async (_e, args: { workspaceId: string; paneId?: string | null }): Promise<number> =>
-    agentDelivery().pending(args.workspaceId, args.paneId ?? null),
-  );
 
   handle(
     "pty:inject",
@@ -3522,6 +3633,7 @@ export function registerIpc(): void {
   handle("system:resourceSnapshot", async (_e, args: unknown) => {
     const options = typeof args === "object" && args !== null ? (args as { detail?: unknown; focus?: unknown }) : {};
     const focus = SYSTEM_RESOURCES.find((resource) => resource === options.focus);
+    const { systemResourceSnapshot } = await getSystemMetrics();
     return systemResourceSnapshot({ detail: options.detail === true, focus }, systemPaneRoots);
   });
   // Keep awake, the control beside the system meters.
@@ -3590,6 +3702,7 @@ export function registerIpc(): void {
           claudeExecution.env.CLAUDE_CONFIG_DIR ?? null,
         grokHome: grokExecution.env.GROK_HOME,
       });
+      const { withSessionNames } = await getSessionSearch();
       return (await withSessionNames(items)).map((item) =>
         item.runtime === "codex"
           ? { ...item, nativeCodexProfileId: execution.profileId }
@@ -3710,6 +3823,7 @@ export function registerIpc(): void {
           nativeGrokProfileId?: string;
         } | null = null;
         if (args.runtime === "claude") {
+          const { discoverClaudeSessionForCwd } = await getClaudePaths();
           const discovered = await discoverClaudeSessionForCwd(
             args.cwd,
             since,
@@ -3725,6 +3839,7 @@ export function registerIpc(): void {
               }
             : null;
         } else if (args.runtime === "grok") {
+          const { discoverGrokSessionForCwd } = await getGrokSessions();
           const discovered = await discoverGrokSessionForCwd(
             args.cwd,
             since,
@@ -3749,6 +3864,7 @@ export function registerIpc(): void {
           // strict: an unmatched-cwd fallback here would bind the pane to some
           // OTHER session's rollout. This poll loop retries for 15s, so a
           // not-yet-flushed session_meta line just means "try again next tick".
+          const { discoverRolloutForCwd, extractSessionUuid } = await getCodexSessions();
           const path = await discoverRolloutForCwd(since, spawnDate, args.cwd, {
             strict: true,
             excludeSessionIds: exclude,
@@ -3836,6 +3952,10 @@ export function registerIpc(): void {
         // agy keeps no transcript Codara reads: a conversation in its own
         // list reopens with `agy --conversation <id>`. An unreadable list is
         // an error, never "gone".
+        const [{ isAntigravityConversationId }, { currentAntigravityConversations }] = await Promise.all([
+          import("./antigravity-presence"),
+          import("./session-search/antigravity-summaries"),
+        ]);
         if (!isAntigravityConversationId(args.sessionId)) return { exists: false };
         const conversations = currentAntigravityConversations();
         if (!conversations) throw new Error("agy's conversation list could not be read");
@@ -3848,9 +3968,10 @@ export function registerIpc(): void {
         return path ? { exists: true, resumable: true, transcriptPath: path } : { exists: false };
       }
       if (args.runtime === "grok") {
-        const execution = await resolveFrozenNativeGrokProfile(
-          args.nativeGrokProfileId,
-        );
+        const [execution, { grokSessionTranscriptPath, resolveSafeGrokTranscriptPath }] = await Promise.all([
+          resolveFrozenNativeGrokProfile(args.nativeGrokProfileId),
+          getGrokSessions(),
+        ]);
         const expectedPath = grokSessionTranscriptPath(
           args.cwd,
           args.sessionId,
@@ -3873,9 +3994,18 @@ export function registerIpc(): void {
         };
       }
       if (args.runtime === "claude") {
-        const execution = await resolveFrozenNativeClaudeProfile(
-          args.nativeClaudeProfileId,
-        );
+        const [
+          execution,
+          {
+            claudeSessionTranscriptPath,
+            inspectClaudeTranscriptTail,
+            locateClaudeTranscript,
+            resolveSafeClaudeTranscriptPath,
+          },
+        ] = await Promise.all([
+          resolveFrozenNativeClaudeProfile(args.nativeClaudeProfileId),
+          getClaudePaths(),
+        ]);
         const expectedPath = claudeSessionTranscriptPath(
           args.cwd,
           args.sessionId,
@@ -3909,7 +4039,7 @@ export function registerIpc(): void {
         if (!exists) return { exists: false, transcriptPath: path };
         const where = relocatedCwd ? { cwd: relocatedCwd } : {};
         // Resumability: the transcript must contain at least one real user
-        // message line. Scan only the head — a genuine conversation has its
+        // message line. Scan only the head: a genuine conversation has its
         // first user message within the first few KB.
         const resumable = await fs
           .open(path, "r")
@@ -3922,7 +4052,7 @@ export function registerIpc(): void {
               await handle.close().catch(() => undefined);
             }
           })
-          .catch(() => true); // unreadable head → don't block the resume attempt
+          .catch(() => true); // unreadable head -> don't block the resume attempt
         if (!resumable) return { exists: true, resumable: false, transcriptPath: path, ...where };
         // The head scan passes even when a sleep/crash cut the writer mid-line,
         // leaving a truncated LAST record that `claude --resume` may refuse.
@@ -3939,9 +4069,10 @@ export function registerIpc(): void {
       // Size floor stands in for the message scan (rollout formats vary): a
       // stillborn rollout is a few hundred bytes. It is judged on the largest
       // of the session's files, since a new segment starts small.
-      const execution = await resolveFrozenNativeCodexProfile(
-        args.nativeCodexProfileId,
-      );
+      const [execution, { CODEX_RESUMABLE_MIN_BYTES, locateCodexRollout }] = await Promise.all([
+        resolveFrozenNativeCodexProfile(args.nativeCodexProfileId),
+        getCodexSessions(),
+      ]);
       const capturedAt = args.capturedAt ? Date.parse(args.capturedAt) : NaN;
       const found = await locateCodexRollout({
         sessionId: args.sessionId,
@@ -3961,7 +4092,7 @@ export function registerIpc(): void {
 
   // Repair a Claude transcript whose tail was truncated by an abrupt kill
   // (sleep/crash mid-write) so `claude --resume` accepts it. Truncates the
-  // trailing partial JSON line, keeping a `<path>.bak`. Claude only — Codex
+  // trailing partial JSON line, keeping a `<path>.bak`. Claude only: Codex
   // rollout formats are not safely truncatable, so this is a no-op for them.
   // Returns whether a repair was actually written.
   handle(
@@ -3976,9 +4107,10 @@ export function registerIpc(): void {
       },
     ): Promise<{ repaired: boolean }> => {
       if (args.runtime !== "claude" || !args.sessionId) return { repaired: false };
-      const execution = await resolveFrozenNativeClaudeProfile(
-        args.nativeClaudeProfileId,
-      );
+      const [execution, { repairClaudeTranscriptTail, resolveSafeClaudeTranscriptPath }] = await Promise.all([
+        resolveFrozenNativeClaudeProfile(args.nativeClaudeProfileId),
+        getClaudePaths(),
+      ]);
       const path = await resolveSafeClaudeTranscriptPath(
         args.cwd,
         args.sessionId,
@@ -4199,7 +4331,7 @@ export function registerIpc(): void {
       const doneChannel = `search:done:${searchId}`;
       const runGrep = remote
         ? (await import("./remote/remote-search")).remoteStreamGrep
-        : streamGrep;
+        : (await getGrep()).streamGrep;
       const handle = runGrep(
         opts,
         // streamGrep batches hits, so each message carries an array — keeps
@@ -4273,26 +4405,37 @@ export function registerIpc(): void {
   setHostKeyPromptClosedSender((requestId) => broadcast("remote:hostKeyPromptClosed", requestId));
   setHostKeyConfirmation(async () => (await loadPreferences()).machinesEnabled === true);
   setStatusSender((status) => broadcast("remote:status", status));
-  const machines = createMachinesService({
-    listHosts,
-    connectionStatus: getConnectionStatus,
-    exec: async (hostId, command, timeoutMs) => {
-      // Never opens a connection: only hosts the snapshot saw connected get
-      // here, and one that drops in between is not reconnected (quiet).
-      const conn = await getConnection(hostId);
-      if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
-      return conn.exec(command, { timeoutMs, quiet: true });
-    },
-    agentActivity: terminalAgentActivitySnapshot,
-    sessions: pty.sessionCwds,
-    localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
-    now: Date.now,
-  });
-  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => machines.snapshot());
+  type MachinesService = ReturnType<typeof import("./remote/machines").createMachinesService>;
+  let machinesPromise: Promise<MachinesService> | null = null;
+  const getMachines = (): Promise<MachinesService> => {
+    machinesPromise ??= Promise.all([
+      import("./remote/machines"),
+      getSshHosts(),
+      getSystemMetrics(),
+    ]).then(([{ createMachinesService, readLocalStats }, { listHosts }, { readSystemCpuTimes }]) =>
+      createMachinesService({
+        listHosts,
+        connectionStatus: getConnectionStatus,
+        exec: async (hostId, command, timeoutMs) => {
+          // Never opens a connection: only hosts the snapshot saw connected get
+          // here, and one that drops in between is not reconnected (quiet).
+          const conn = await getConnection(hostId);
+          if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
+          return conn.exec(command, { timeoutMs, quiet: true });
+        },
+        agentActivity: terminalAgentActivitySnapshot,
+        sessions: pty.sessionCwds,
+        localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
+        now: Date.now,
+      }),
+    );
+    return machinesPromise;
+  };
+  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
   handle(
     "machines:stopSession",
     async (_e, args: { hostId: string; sessionName: string }): Promise<boolean> =>
-      machines.stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
+      (await getMachines()).stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
   );
   handle(
     "remote:trustChangedHostKey",
@@ -4313,20 +4456,20 @@ export function registerIpc(): void {
     answerHostKeyPrompt(answer);
   });
 
-  handle("remote:listHosts", async (): Promise<RemoteHostConfig[]> => listHosts());
+  handle("remote:listHosts", async (): Promise<RemoteHostConfig[]> => (await getSshHosts()).listHosts());
   handle(
     "remote:saveHost",
     async (_e, host: RemoteHostConfig): Promise<RemoteHostConfig[]> => {
       // An edited host may point somewhere else: a key offered before is not its key.
       forgetChangedHostKey(String(host?.id ?? ""));
-      return saveManualHost(host);
+      return (await getSshHosts()).saveManualHost(host);
     },
   );
   handle(
     "remote:deleteHost",
     async (_e, hostId: string): Promise<RemoteHostConfig[]> => {
       forgetChangedHostKey(String(hostId));
-      return deleteManualHost(hostId);
+      return (await getSshHosts()).deleteManualHost(hostId);
     },
   );
   // Codara Cloud boxes, read through the codaracloud CLI. connect-info saves
@@ -4343,7 +4486,7 @@ export function registerIpc(): void {
       const info = await codaraBoxConnectInfo(boxId);
       if (!info.ok) return info;
       try {
-        return { ok: true, host: await saveCodaraHost(info.host) };
+        return { ok: true, host: await (await getSshHosts()).saveCodaraHost(info.host) };
       } catch {
         return { ok: false, code: "failed", message: "The box host could not be saved." };
       }
@@ -4461,7 +4604,7 @@ export function registerIpc(): void {
   // CF_HDROP, macOS NSPasteboard file URLs); both directions fail soft so the
   // renderer's in-app clipboard keeps working regardless.
   handle("clipboard:readFilePaths", async (): Promise<string[] | null> => {
-    return readClipboardFilePaths();
+    return (await getClipboardFiles()).readClipboardFilePaths();
   });
   handle(
     "clipboard:writeFilePaths",
@@ -4469,7 +4612,7 @@ export function registerIpc(): void {
       const paths = Array.isArray(args?.paths)
         ? args.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
         : [];
-      return writeClipboardFilePaths(paths);
+      return (await getClipboardFiles()).writeClipboardFilePaths(paths);
     },
   );
   // Image paste bridge for terminal panes. Agent CLIs (Claude Code) accept an
@@ -4557,8 +4700,41 @@ export function registerIpc(): void {
   registerServersIpc(handle);
   registerSkillUpdatesIpc(handle);
   registerGitFixIpc(handle);
-  registerWorktreeSetupIpc(handle);
-  registerChromeLinkIpc(handle);
+  registerLazyArea(
+    [
+      "worktreeSetup:preview",
+      "worktreeSetup:suggest",
+      "worktreeSetup:writeFiles",
+      "worktreeSetup:start",
+      "worktreeSetup:approve",
+      "worktreeSetup:get",
+      "worktreeSetup:list",
+      "worktreeSetup:stop",
+      "worktreeSetup:rerun",
+      "worktreeSetup:readLog",
+      "worktreeSetup:dismiss",
+    ],
+    async () => (await import("./worktree-setup")).registerWorktreeSetupIpc,
+  );
+  registerLazyArea(
+    [
+      "chromeLink:state",
+      "chromeLink:approve",
+      "chromeLink:deny",
+      "chromeLink:disconnect",
+      "chromeLink:giveBack",
+      "chromeLink:separateBrowserTools",
+      "chromeLink:setPresence",
+      "chromeLink:prepareExtension",
+      "chromeLink:revealExtension",
+      "chromeLink:prepareFirefoxManifest",
+      "chromeLink:canOpenFirefoxDebugging",
+      "chromeLink:openFirefoxDebugging",
+      "chromeLink:revealFirefoxExtension",
+      "chromeLink:updateExtension",
+    ],
+    async () => (await import("./browser/chrome")).registerChromeLinkIpc,
+  );
   registerCaptureIpc(handle);
   registerPreviewTabsIpc(handle);
   registerPointIpc(handle);
@@ -4568,14 +4744,57 @@ export function registerIpc(): void {
   registerReviewIpc(handle);
   registerTerminalScrollbackIpc(handle);
   registerAgentHibernationIpc(handle);
-  registerAntigravityIpc(handle);
+  registerLazyArea(
+    [
+      "antigravity:live-conversations",
+      "antigravity:claim-continue",
+      "antigravity:release-continue",
+      "antigravity:status",
+      "antigravity:runs-in-pane",
+      "antigravity:pane-conversation",
+      "antigravity:conversation-held",
+    ],
+    async () => (await import("./antigravity-cli")).registerAntigravityIpc,
+  );
   registerWorktreeCleanupIpc(handle);
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);
   registerFeatureTipsIpc(handle);
-  registerPortForwardIpc(handle);
+  let portForwardModPromise: Promise<typeof import("./remote/port-forward-runtime")> | null = null;
+  const loadPortForward = () => (portForwardModPromise ??= import("./remote/port-forward-runtime"));
+  const unsubPortForwardBootstrap = onConnectionLifecycle((hostId, event) => {
+    if (event !== "connected") return;
+    unsubPortForwardBootstrap();
+    void loadPortForward()
+      .then((mod) => {
+        const pf = mod.portForwarding();
+        pf.connectionEvent(hostId, event);
+      })
+      .catch(() => undefined);
+  });
+  registerLazyArea(["ports:snapshot", "ports:forward", "ports:stop"], async () => {
+    unsubPortForwardBootstrap();
+    return (await loadPortForward()).registerPortForwardIpc;
+  });
   registerShareIpc(handle);
-  registerSessionSearchIpc(handle);
+  registerLazyArea(
+    [
+      "sessionSearch:status",
+      "sessionSearch:search",
+      "sessionSearch:refresh",
+      "sessionSearch:transcript",
+      "sessionSearch:preview",
+      "sessionSearch:set-label",
+      "sessionSearch:reveal",
+      "sessionSearch:handoff",
+      "sessionSearch:rebuild",
+      "sessionSearch:forget",
+      "sessionSearch:forget-kept",
+      "sessionSearch:delete",
+      "sessionSearch:dismiss-intro",
+    ],
+    async () => (await getSessionSearch()).registerSessionSearchIpc,
+  );
   registerFeedbackIpc(handle);
 }
 
@@ -4599,8 +4818,9 @@ function sanitizeMemoryPatch(raw: MemoryItemPatch | undefined): MemoryItemPatch 
 }
 
 async function readMemoryItemsView(workspaceId: string | null, profileReference?: string): Promise<MemoryItemsView> {
-  const profileId = await resolveMemoryProfileId(profileReference);
-  const [{ readMemoryLearningSettings }, { countRunHistory }] = await Promise.all([
+  const [profileId, memoryItems, { readMemoryLearningSettings }, { countRunHistory }] = await Promise.all([
+    resolveMemoryProfileId(profileReference),
+    getMemoryItems(),
     import("./orchestration/memory-learning"),
     import("./orchestration/run-memory"),
   ]);
@@ -4621,8 +4841,10 @@ async function readMemoryItemsView(workspaceId: string | null, profileReference?
 // throws (resolveCoraProfile), so a deleted profile is an error the dialog can
 // show rather than a silent switch to someone else's memory.
 async function readMemoryStatus(workspaceId: string | null, profileId?: string): Promise<CoraMemoryStatus> {
-  const { getMemoryStatus, MEMORY_FILE_MAX_BYTES } = coraMemory;
-  const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
+  const [{ getMemoryStatus, MEMORY_FILE_MAX_BYTES }, { resolveCoraProfile }] = await Promise.all([
+    getCoraMemory(),
+    import("./orchestration/cora-profiles"),
+  ]);
   const status = await getMemoryStatus(workspaceId ?? "", resolveCoraProfile(profileId).id);
   if (workspaceId) return status;
   return {

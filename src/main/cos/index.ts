@@ -18,23 +18,39 @@ import { logMain } from "../file-log";
 import type { IpcHandle } from "../ipc";
 import { loadState, onStateSaved } from "../storage";
 import { provideCosService } from "./service";
-import { createTaskStore, isTaskWorkspaceId, type TaskStore } from "./task-store";
-import {
-  createCommandRunner,
-  createGateScheduler,
-  createOriginRecords,
-  recordAddedWorkspaces,
-  resolveGateTarget,
-  runVerifyGate,
-  stopRunningChecks,
-  type CommandRunner,
-  type GateScheduler,
-  type OriginRecords,
-} from "./verify-gate";
+import type { TaskListPaths, TaskListState, TaskStore } from "./task-store";
+import type { CommandRunner, GateScheduler, OriginRecords } from "./verify-gate";
 
 export const COS_TASKS_CHANGED_CHANNEL = "cosTasks:changed";
 
-let store: TaskStore | null = null;
+const WORKSPACE_DIR_SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+function isTaskWorkspaceId(value: unknown): value is string {
+  return typeof value === "string" && WORKSPACE_DIR_SAFE.test(value) && !value.includes("..");
+}
+
+type TaskStoreMod = typeof import("./task-store");
+type VerifyGateMod = typeof import("./verify-gate");
+
+let taskStoreModPromise: Promise<TaskStoreMod> | null = null;
+let verifyGateModPromise: Promise<VerifyGateMod> | null = null;
+let verifyGateModCached: VerifyGateMod | null = null;
+
+function loadTaskStoreMod(): Promise<TaskStoreMod> {
+  taskStoreModPromise ??= import("./task-store");
+  return taskStoreModPromise;
+}
+
+function loadVerifyGateMod(): Promise<VerifyGateMod> {
+  verifyGateModPromise ??= import("./verify-gate").then((mod) => {
+    verifyGateModCached = mod;
+    return mod;
+  });
+  return verifyGateModPromise;
+}
+
+let realStorePromise: Promise<TaskStore> | null = null;
+const pendingListeners = new Set<(workspaceId: string, state: TaskListState) => void>();
+let proxyStore: TaskStore | null = null;
 let commandRunner: CommandRunner | null = null;
 
 function broadcast(change: TaskSummaryChange): void {
@@ -57,23 +73,67 @@ async function workspaceById(workspaceId: string) {
   return state?.workspaces.find((workspace) => workspace.id === workspaceId) ?? null;
 }
 
+function ensureRealTaskStore(): Promise<TaskStore> {
+  if (realStorePromise) return realStorePromise;
+  realStorePromise = loadTaskStoreMod().then(({ createTaskStore }) => {
+    const created = createTaskStore({
+      root: cosRoot(),
+      workspaceName: async (workspaceId) => (await workspaceById(workspaceId))?.name ?? null,
+    });
+    created.onChange((workspaceId) => {
+      void summaryOf(workspaceId)
+        .then((summary) => broadcast({ workspaceId, summary }))
+        .catch(() => undefined);
+    });
+    for (const listener of pendingListeners) {
+      created.onChange(listener);
+    }
+    return created;
+  });
+  return realStorePromise;
+}
+
 function taskStore(): TaskStore {
-  if (store) return store;
-  store = createTaskStore({
-    root: cosRoot(),
-    workspaceName: async (workspaceId) => (await workspaceById(workspaceId))?.name ?? null,
-  });
-  store.onChange((workspaceId) => {
-    void summaryOf(workspaceId)
-      .then((summary) => broadcast({ workspaceId, summary }))
-      .catch(() => undefined);
-  });
-  return store;
+  if (proxyStore) return proxyStore;
+  proxyStore = {
+    paths(workspaceId: string): TaskListPaths {
+      const dir = join(cosRoot(), workspaceId);
+      return { dir, log: join(dir, "tasks.jsonl"), markdown: join(dir, "TASKS.md") };
+    },
+    read: async (workspaceId) => (await ensureRealTaskStore()).read(workspaceId),
+    summary: async (workspaceId) => (await ensureRealTaskStore()).summary(workspaceId),
+    addTask: async (workspaceId, input, by) => (await ensureRealTaskStore()).addTask(workspaceId, input, by),
+    updateTask: async (workspaceId, taskId, input, by) => (await ensureRealTaskStore()).updateTask(workspaceId, taskId, input, by),
+    addInboxItem: async (workspaceId, input, by) => (await ensureRealTaskStore()).addInboxItem(workspaceId, input, by),
+    triageInboxItem: async (workspaceId, itemId, to, taskId, by) =>
+      (await ensureRealTaskStore()).triageInboxItem(workspaceId, itemId, to, taskId, by),
+    finishVerify: async (workspaceId, taskId, result) =>
+      (await ensureRealTaskStore()).finishVerify(workspaceId, taskId, result),
+    onChange(listener) {
+      pendingListeners.add(listener);
+      let unsub: (() => void) | null = null;
+      let removed = false;
+      if (realStorePromise) {
+        void realStorePromise.then((store) => {
+          if (removed) return;
+          unsub = store.onChange(listener);
+        });
+      }
+      return () => {
+        removed = true;
+        pendingListeners.delete(listener);
+        unsub?.();
+      };
+    },
+  };
+  return proxyStore;
 }
 
 let origins: OriginRecords | null = null;
 
-function originRecords(): OriginRecords {
+async function originRecords(): Promise<OriginRecords> {
+  if (origins) return origins;
+  const { createOriginRecords } = await loadVerifyGateMod();
   origins ??= createOriginRecords(join(cosRoot(), "workspace-origins.json"));
   return origins;
 }
@@ -83,7 +143,7 @@ function originRecords(): OriginRecords {
 async function summaryOf(workspaceId: string): Promise<TaskSummary | null> {
   const summary = await taskStore().summary(workspaceId);
   if (!summary) return null;
-  const url = await originRecords()
+  const url = await (await originRecords())
     .pending(workspaceId)
     .catch(() => null);
   return url ? { ...summary, originToConfirm: url } : summary;
@@ -91,10 +151,11 @@ async function summaryOf(workspaceId: string): Promise<TaskSummary | null> {
 
 // The same wrapper and machine-wide slots workflow agents use, so a gate run
 // cannot starve the desktop or run beside another heavy build.
-function gateCommandRunner(): CommandRunner {
+async function gateCommandRunner(): Promise<CommandRunner> {
   if (commandRunner) return commandRunner;
+  const { createCommandRunner } = await loadVerifyGateMod();
   const bin = process.platform === "win32" ? null : join(resolveBundledResourcePath("orchestration", "bin"), "codara-heavy");
-  commandRunner = createCommandRunner(
+  commandRunner ??= createCommandRunner(
     bin && existsSync(bin)
       ? {
           bin,
@@ -113,9 +174,10 @@ function gateCommandRunner(): CommandRunner {
 // createGateScheduler).
 let scheduler: GateScheduler | null = null;
 
-function gateScheduler(): GateScheduler {
+async function gateScheduler(): Promise<GateScheduler> {
   if (scheduler) return scheduler;
-  scheduler = createGateScheduler({
+  const { createGateScheduler, resolveGateTarget, runVerifyGate } = await loadVerifyGateMod();
+  scheduler ??= createGateScheduler({
     store: taskStore(),
     log: (line) => logMain("cos", line),
     run: async ({ workspaceId, taskId, runId, signal }) => {
@@ -132,8 +194,8 @@ function gateScheduler(): GateScheduler {
               taskId,
               runId,
               ...target,
-              origins: originRecords(),
-              runCommand: gateCommandRunner(),
+              origins: await originRecords(),
+              runCommand: await gateCommandRunner(),
               signal,
             });
       logMain("cos", `verify ${workspaceId} ${taskId} ${runId}: ${result?.state ?? "cancelled"}`);
@@ -143,7 +205,9 @@ function gateScheduler(): GateScheduler {
 }
 
 function startVerify(workspaceId: string, taskId: string, runId: string): void {
-  gateScheduler().start(workspaceId, taskId, runId);
+  void gateScheduler()
+    .then((sched) => sched.start(workspaceId, taskId, runId))
+    .catch((error) => logMain("cos", `verify start failed: ${String(error)}`));
 }
 
 provideCosService({
@@ -188,7 +252,7 @@ export function registerCosTasksIpc(handle: IpcHandle): void {
   // is still the one waiting, is recorded.
   handle("cosTasks:confirmOrigin", async (_event, workspaceId: unknown, url: unknown): Promise<boolean> => {
     if (typeof workspaceId !== "string" || !isTaskWorkspaceId(workspaceId) || typeof url !== "string") return false;
-    const confirmed = await originRecords().confirm(workspaceId, url);
+    const confirmed = await (await originRecords()).confirm(workspaceId, url);
     if (confirmed) {
       logMain("cos", `origin of ${workspaceId} confirmed by the user: ${url}`);
       broadcast({ workspaceId, summary: await summaryOf(workspaceId) });
@@ -197,13 +261,17 @@ export function registerCosTasksIpc(handle: IpcHandle): void {
   });
   // A check left running after quit would hold the heavy slot the gate
   // resumed at the next boot then waits for.
-  app.on("will-quit", stopRunningChecks);
+  app.on("will-quit", () => verifyGateModCached?.stopRunningChecks());
   const seen = loadState().then((state) => new Set(state.workspaces.map((workspace) => workspace.id)));
   let recording: Promise<void> = Promise.resolve();
   onStateSaved((state) => {
     recording = recording
       .then(() => seen)
-      .then((ids) => recordAddedWorkspaces(state.workspaces, ids, originRecords()))
+      .then(async (ids) => {
+        if (!state.workspaces.some((workspace) => !ids.has(workspace.id))) return;
+        const [{ recordAddedWorkspaces }, records] = await Promise.all([loadVerifyGateMod(), originRecords()]);
+        await recordAddedWorkspaces(state.workspaces, ids, records);
+      })
       .catch((error) => logMain("cos", `recording origin failed: ${String(error)}`));
   });
   void resumeInterruptedVerifies().catch(() => undefined);

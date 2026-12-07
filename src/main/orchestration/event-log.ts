@@ -1,5 +1,6 @@
 import { BrowserWindow } from "electron";
 import { promises as fs } from "node:fs";
+import { totalmem } from "node:os";
 import { join } from "node:path";
 import type { SparkEvent } from "@shared/types";
 import { FANOUT_EVENT } from "@shared/types";
@@ -50,7 +51,8 @@ const runJournalStates = new Map<string, RunJournalState>();
 
 // Bounded LRU cache of parsed event journals per run so warm chat switches
 // and cursor pagination avoid re-reading and re-parsing events.jsonl on main.
-const MAX_CACHED_RUN_EVENTS = 16;
+// Low-memory hosts (<= 8 GiB) keep fewer parsed journals resident.
+const MAX_CACHED_RUN_EVENTS = totalmem() <= 8 * 1024 ** 3 ? 6 : 16;
 const runEventsCache = new Map<string, SparkEvent[]>();
 
 // Runs whose directory has already been ensured on disk; avoids a redundant

@@ -27,7 +27,6 @@ import { codaraHome } from "../codara-home";
 import type { IpcHandle } from "../ipc";
 import { loadState, onStateSaved } from "../storage";
 import { onTerminalPaneRemoved, terminalAgentStateSnapshot, terminalPanePlacement } from "../terminal-agent-notify";
-import { listWorktrees } from "../worktree-cleanup/inspect";
 import { createAgentNoteBook, type AgentNoteBook } from "./agent-notes";
 import { provideWorkspaceStatusService } from "./service";
 import { createWorkspaceStatusStore, type WorkspaceStatusStore } from "./store";
@@ -137,6 +136,7 @@ provideWorkspaceStatusService({
       workspaces: state.workspaces,
       realpath: (value) => fsp.realpath(value),
       worktreesOf: async (cwd) => {
+        const { listWorktrees } = await import("../worktree-cleanup/inspect");
         const listing = await listWorktrees(cwd);
         const main = listing.mainBare ? null : listing.mainPath;
         return { main, linked: listing.registrations.map((entry) => entry.path).filter((entry) => entry !== main) };

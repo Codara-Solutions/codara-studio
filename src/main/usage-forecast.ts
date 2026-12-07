@@ -112,7 +112,18 @@ export interface RecordedReading {
   resetsAt: number;
 }
 
+const MAX_LAST_RECORDED = 256;
 const lastRecorded = new Map<string, RecordedReading>();
+
+function setBoundedMap<V>(map: Map<string, V>, key: string, value: V, max: number): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 
 function historyPath(): string {
   return join(codaraHome(), HISTORY_FILE);
@@ -163,7 +174,7 @@ async function appendReadings(overview: PiUsageOverview, nowMs: number): Promise
         used: window.usedPercent,
         resetsAt,
       };
-      lastRecorded.set(key, reading);
+      setBoundedMap(lastRecorded, key, reading, MAX_LAST_RECORDED);
       lines.push(JSON.stringify(reading));
     }
   }
@@ -227,6 +238,7 @@ export interface LoggedForecast {
   growth: number[];
 }
 
+const MAX_LAST_LOGGED = 256;
 const lastLogged = new Map<string, { t: number; resetsAt: number }>();
 
 function forecastLogPath(): string {
@@ -249,7 +261,7 @@ export function logForecasts(views: readonly WindowForecastView[], nowMs = Date.
     ) {
       continue;
     }
-    lastLogged.set(key, { t: nowMs, resetsAt: view.result.resetsAtMs });
+    setBoundedMap(lastLogged, key, { t: nowMs, resetsAt: view.result.resetsAtMs }, MAX_LAST_LOGGED);
     const entry: LoggedForecast = {
       t: nowMs,
       profileId: view.profileId,

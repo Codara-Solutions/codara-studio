@@ -19,10 +19,9 @@ import type {
   WorktreeCleanupApprovalAnswer,
   WorktreeCleanupApprovalRequest,
 } from "@shared/worktree-cleanup-agent";
-import { createWorktreeAuditLog, scanProcessesUnderCwds, type RendererTerminal, type WorktreeCaller } from "../agent-worktrees";
+import type { RendererTerminal, WorktreeCaller } from "../agent-worktrees";
 import { paneIdleMs } from "../agent-hibernation";
 import { terminalAgentLastTurnAt } from "../terminal-agent-notify";
-import { agentTurnIn } from "./agent-turns";
 import { codaraHome } from "../codara-home";
 import { E2E_BACKGROUND } from "../e2e-background";
 import type { IpcHandle } from "../ipc";
@@ -36,10 +35,7 @@ import { requestTerminalOp } from "../terminal-bridge";
 import { windowHoldsFolder } from "../window-held";
 import { publishState } from "../workspace-state-publish";
 import type { AgentCleanupDeps, ApprovalAsker } from "./agent-tool";
-import { pruneWorktreeArchive, worktreeArchiveRoot } from "./archive";
 import type { RepoPullRequests, WorktreeCleanupDeps } from "./inspect";
-import { systemLeftovers } from "./leftovers";
-import { pullRequestReader, readRepoPullRequests } from "./pull-request-reads";
 import type { AutoRemoveMergedOptions } from "./rail";
 import type { ScannedWorktree } from "./scan";
 import type { SizeMeasurer, SizeStore } from "./space";
@@ -47,9 +43,35 @@ import type { SizeMeasurer, SizeStore } from "./space";
 const PULL_REQUEST_TTL_MS = 5 * 60 * 1000;
 const PULL_REQUEST_TIMEOUT_MS = 10_000;
 
-let audit: ReturnType<typeof createWorktreeAuditLog> | null = null;
+type AgentWorktreesMod = typeof import("../agent-worktrees");
+let agentWorktreesModPromise: Promise<AgentWorktreesMod> | null = null;
+function loadAgentWorktrees(): Promise<AgentWorktreesMod> {
+  agentWorktreesModPromise ??= import("../agent-worktrees");
+  return agentWorktreesModPromise;
+}
+
+type PullRequestReadsMod = typeof import("./pull-request-reads");
+type PullRequestReader = ReturnType<PullRequestReadsMod["pullRequestReader"]>;
+let pullRequestReadsModPromise: Promise<PullRequestReadsMod> | null = null;
+function loadPullRequestReads(): Promise<PullRequestReadsMod> {
+  pullRequestReadsModPromise ??= import("./pull-request-reads");
+  return pullRequestReadsModPromise;
+}
+
+let audit: ReturnType<AgentWorktreesMod["createWorktreeAuditLog"]> | null = null;
 let githubAdapter: import("../github-cli").GitHubCliAdapter | null = null;
-const pullRequestLists = pullRequestReader({ fetch: fetchPullRequests, ttlMs: PULL_REQUEST_TTL_MS, timeoutMs: PULL_REQUEST_TIMEOUT_MS });
+let pullRequestLists: PullRequestReader | null = null;
+
+async function getPullRequestLists(): Promise<PullRequestReader> {
+  if (pullRequestLists) return pullRequestLists;
+  const { pullRequestReader } = await loadPullRequestReads();
+  pullRequestLists ??= pullRequestReader({
+    fetch: fetchPullRequests,
+    ttlMs: PULL_REQUEST_TTL_MS,
+    timeoutMs: PULL_REQUEST_TIMEOUT_MS,
+  });
+  return pullRequestLists;
+}
 
 let space: typeof import("./space") | null = null;
 let store: SizeStore | null = null;
@@ -69,15 +91,25 @@ function broadcast(channel: string, payload: unknown): void {
 }
 
 async function fetchPullRequests(root: string): Promise<RepoPullRequests> {
-  const { createGitHubCliAdapter } = await import("../github-cli");
+  const [{ createGitHubCliAdapter }, { readRepoPullRequests }] = await Promise.all([
+    import("../github-cli"),
+    loadPullRequestReads(),
+  ]);
   return readRepoPullRequests((githubAdapter ??= createGitHubCliAdapter()), root);
 }
 
-function pullRequests(root: string): Promise<RepoPullRequests> {
-  return pullRequestLists.get(root);
+async function pullRequests(root: string): Promise<RepoPullRequests> {
+  return (await getPullRequestLists()).get(root);
 }
 
-function deps(invalidateGitCache: (cwd: string) => void): WorktreeCleanupDeps {
+async function deps(invalidateGitCache: (cwd: string) => void): Promise<WorktreeCleanupDeps> {
+  const [{ createWorktreeAuditLog, scanProcessesUnderCwds }, { agentTurnIn }, { worktreeArchiveRoot }, { systemLeftovers }] =
+    await Promise.all([
+      loadAgentWorktrees(),
+      import("./agent-turns"),
+      import("./archive"),
+      import("./leftovers"),
+    ]);
   audit ??= createWorktreeAuditLog(join(codaraHome(), "logs", "worktree-audit.jsonl"));
   return {
     loadState,
@@ -181,12 +213,16 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   // Archives of removed worktrees' ignored files older than 30 days go once
   // the app has settled.
   setTimeout(() => {
-    void pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()).catch(() => undefined);
+    void import("./archive")
+      .then(({ pruneWorktreeArchive, worktreeArchiveRoot }) =>
+        pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()),
+      )
+      .catch(() => undefined);
   }, 60_000).unref();
   handle("worktreeCleanup:scan", async (): Promise<WorktreeCleanupScan> => {
     const { store: cache } = await sizes();
     const { scanWorktreeCleanup } = await import("./scan");
-    const result = await scanWorktreeCleanup(deps(await gitCacheInvalidator()), { sizeOf: (id) => cache.get(id) });
+    const result = await scanWorktreeCleanup(await deps(await gitCacheInvalidator()), { sizeOf: (id) => cache.get(id) });
     known = new Map(result.worktrees.map((worktree) => [worktree.id, worktree]));
     return result.scan;
   });
@@ -212,7 +248,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
 
   handle("worktreeCleanup:check", async (_event, targets: unknown) => {
     const { checkCleanupTargets } = await import("./remove");
-    return checkCleanupTargets(deps(await gitCacheInvalidator()), Array.isArray(targets) ? targets : []);
+    return checkCleanupTargets(await deps(await gitCacheInvalidator()), Array.isArray(targets) ? targets : []);
   });
 
   handle("worktreeCleanup:remove", async (_event, request: WorktreeCleanupRemoveRequest) => {
@@ -224,7 +260,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
     queue.cancel();
     await queue.settled(5_000);
     const { removeCleanupWorktrees } = await import("./remove");
-    const result = await removeCleanupWorktrees(deps(await gitCacheInvalidator()), request, {
+    const result = await removeCleanupWorktrees(await deps(await gitCacheInvalidator()), request, {
       sizeOf: (id) => cache.get(id),
       forgetSize: (id) => cache.delete(id),
     });
@@ -242,7 +278,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
   handle("worktreeCleanup:railStates", async (_event, projects?: unknown) => {
     const { railWorktreeOverview } = await import("./rail");
     const only = Array.isArray(projects) ? projects.filter((cwd): cwd is string => typeof cwd === "string").slice(0, 1_000) : undefined;
-    return railWorktreeOverview(deps(await gitCacheInvalidator()), {
+    return railWorktreeOverview(await deps(await gitCacheInvalidator()), {
       autoRemoveMerged: await autoRemoveMergedOptions(),
       ...(only ? { projects: only } : {}),
     });
@@ -257,7 +293,7 @@ export function registerWorktreeCleanupIpc(handle: IpcHandle): void {
       await queue.settled(5_000);
     }
     const { cleanUpRailWorkspace } = await import("./rail");
-    const result = await cleanUpRailWorkspace(deps(await gitCacheInvalidator()), request, {
+    const result = await cleanUpRailWorkspace(await deps(await gitCacheInvalidator()), request, {
       sizeOf: (id) => cache.get(id),
       forgetSize: (id) => cache.delete(id),
       autoRemoveMerged: await autoRemoveMergedOptions(),
@@ -295,10 +331,13 @@ interface PendingApproval {
 const approvals = new Map<string, PendingApproval>();
 
 async function agentDeps(): Promise<AgentCleanupDeps> {
-  const { store: cache, measurer: queue } = await sizes();
-  const { gitRemoteOps } = await import("./agent-tool");
+  const [{ store: cache, measurer: queue }, { gitRemoteOps }, cleanup] = await Promise.all([
+    sizes(),
+    import("./agent-tool"),
+    gitCacheInvalidator().then((inv) => deps(inv)),
+  ]);
   return {
-    cleanup: deps(await gitCacheInvalidator()),
+    cleanup,
     sizeOf: (id) => cache.get(id),
     forgetSize: (id) => cache.delete(id),
     async measureSizes(items, budgetMs) {
@@ -310,7 +349,7 @@ async function agentDeps(): Promise<AgentCleanupDeps> {
       }
     },
     freshPullRequests: async (root) => {
-      return pullRequestLists.get(root, true);
+      return (await getPullRequestLists()).get(root, true);
     },
     closedPullRequests: async (root) => {
       const { createGitHubCliAdapter } = await import("../github-cli");

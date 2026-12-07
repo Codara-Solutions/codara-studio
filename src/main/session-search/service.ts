@@ -182,12 +182,17 @@ function isUnder(path: string, root: string): boolean {
 
 // ── Scope ─────────────────────────────────────────────────────────────────
 
+const MAX_PROJECT_FOLDERS_CACHE = 128;
 const projectFolders = new Map<string, { at: number; folders: string[] }>();
 
 /** The folders of every worktree of `cwd`'s repository, Codara's removed ones included. */
 async function projectFoldersFor(cwd: string): Promise<string[]> {
   const cached = projectFolders.get(cwd);
-  if (cached && Date.now() - cached.at < PROJECT_SCOPE_TTL_MS) return cached.folders;
+  if (cached && Date.now() - cached.at < PROJECT_SCOPE_TTL_MS) {
+    projectFolders.delete(cwd);
+    projectFolders.set(cwd, cached);
+    return cached.folders;
+  }
   const folders = new Set<string>();
   try {
     const { listWorktreeRegistrations, managedWorktreesRoot } = await import("../git-worktrees");
@@ -200,7 +205,13 @@ async function projectFoldersFor(cwd: string): Promise<string[]> {
     // Not a repository: the project is the folder itself.
   }
   const list = [...folders];
+  projectFolders.delete(cwd);
   projectFolders.set(cwd, { at: Date.now(), folders: list });
+  while (projectFolders.size > MAX_PROJECT_FOLDERS_CACHE) {
+    const oldest = projectFolders.keys().next().value;
+    if (oldest === undefined) break;
+    projectFolders.delete(oldest);
+  }
   return list;
 }
 

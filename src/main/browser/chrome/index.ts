@@ -10,7 +10,7 @@
 // changes only when the user asks (extension-update.ts).
 
 import { app, BrowserWindow, shell } from "electron";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, promises as fsp, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -33,9 +33,11 @@ import { ChromeTargetBackend } from "./chrome-target";
 import {
   ensureExtensionFolder,
   extensionManifestVersion,
+  extensionManifestVersionAsync,
   extensionUpdateState,
   syncExtensionFolder,
   unpackedExtensionIds,
+  unpackedExtensionIdsAsync,
   type ExtensionUpdateAsk,
 } from "./extension-update";
 import type { ChromeLink } from "./link";
@@ -56,6 +58,8 @@ let stopped = false;
 let initPromise: Promise<void> | null = null;
 // The updates the user asked for in this run, by link: the version and when.
 // A reload is sent only from here, never because a browser connected.
+const MAX_RELOAD_ASKS = 64;
+const MAX_COPIED_FOR = 64;
 const reloadAsks = new Map<string, ExtensionUpdateAsk>();
 // Protocol-refused extensions whose folder the user already updated.
 const copiedFor = new Set<string>();
@@ -63,6 +67,30 @@ const copiedFor = new Set<string>();
 const RELOAD_GRACE_MS = 15_000;
 // How long Settings lists an extension refused for its protocol; it retries every 30 s.
 const REFUSED_SHOWN_MS = 5 * 60_000;
+
+function recordReloadAsk(linkId: string, ask: ExtensionUpdateAsk): void {
+  const cutoff = ask.at - RELOAD_GRACE_MS * 4;
+  for (const [id, entry] of reloadAsks) {
+    if (entry.at < cutoff) reloadAsks.delete(id);
+  }
+  reloadAsks.delete(linkId);
+  reloadAsks.set(linkId, ask);
+  while (reloadAsks.size > MAX_RELOAD_ASKS) {
+    const oldest = reloadAsks.keys().next().value;
+    if (oldest === undefined) break;
+    reloadAsks.delete(oldest);
+  }
+}
+
+function recordCopiedFor(extensionId: string): void {
+  copiedFor.delete(extensionId);
+  copiedFor.add(extensionId);
+  while (copiedFor.size > MAX_COPIED_FOR) {
+    const oldest = copiedFor.keys().next().value;
+    if (oldest === undefined) break;
+    copiedFor.delete(oldest);
+  }
+}
 
 /** "Codex in pane 3f2a" for the activity log and the extension's popup. */
 function agentLabel(params: Record<string, unknown>): string {
@@ -163,6 +191,57 @@ function fromCodaraFolder(extensionId: string): boolean {
 
 let shippedVersion: string | null | undefined;
 
+async function bundledExtensionDirAsync(): Promise<string | null> {
+  if (app.isPackaged) return join(process.resourcesPath, "chrome-extension");
+  let current = app.getAppPath();
+  for (let depth = 0; depth <= 4; depth += 1) {
+    const candidate = join(current, "extensions", "chrome");
+    try {
+      await fsp.access(join(candidate, "manifest.json"));
+      return candidate;
+    } catch {
+      // Keep walking upward.
+    }
+    const parent = dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  return null;
+}
+
+/** Pre-warm extension metadata caches off the event loop during startChromeLink(). */
+async function warmExtensionCachesAsync(): Promise<void> {
+  const folder = extensionFolder();
+  const [source, folderVer] = await Promise.all([
+    shippedVersion === undefined ? bundledExtensionDirAsync() : Promise.resolve(null),
+    folderVersionCache === undefined ? extensionManifestVersionAsync(folder) : Promise.resolve(folderVersionCache),
+  ]);
+  if (shippedVersion === undefined) {
+    shippedVersion = source ? await extensionManifestVersionAsync(source) : null;
+  }
+  if (folderVersionCache === undefined) {
+    folderVersionCache = folderVer;
+  }
+  if (folderIds?.folder !== folder) {
+    try {
+      const real = await fsp.realpath(folder);
+      const candidates = LEGACY_DIR_NAMES.map((name) => join(homedir(), name, "chrome-extension"));
+      const linked: string[] = [];
+      for (const candidate of candidates) {
+        if (candidate === folder) continue;
+        try {
+          if ((await fsp.realpath(candidate)) === real) linked.push(candidate);
+        } catch {
+          // Legacy dir absent or inaccessible.
+        }
+      }
+      folderIds = { folder, ids: await unpackedExtensionIdsAsync([folder, ...linked]) };
+    } catch {
+      // Extension folder not copied yet; resolved lazily once prepared.
+    }
+  }
+}
+
 /** The version of the extension this Codara ships, read once. */
 function shippedExtensionVersion(): string | null {
   if (shippedVersion === undefined) {
@@ -217,7 +296,7 @@ function updateExtension(which: { linkId?: unknown; extensionId?: unknown }): vo
     if (state === "elsewhere") throw new Error("This extension was not loaded from Codara's folder, so Codara does not update it.");
     // "reload": another browser's Update already put the new version in the shared folder.
     if (state !== "reload") refreshExtensionFolder();
-    reloadAsks.set(link.linkId, { version: shipped, at: Date.now() });
+    recordReloadAsk(link.linkId, { version: shipped, at: Date.now() });
     if (link.extensionFeatures.includes("reload")) link.send({ type: "reload", version: shipped });
     // Settings says "updating" until the extension is back or the grace ends.
     setTimeout(broadcast, RELOAD_GRACE_MS + 100).unref?.();
@@ -228,7 +307,7 @@ function updateExtension(which: { linkId?: unknown; extensionId?: unknown }): vo
   if (!refused) throw new Error("That extension is no longer trying to connect.");
   if (refused.update !== "extension" || !refused.fromCodaraFolder) throw new Error("Codara cannot update this extension from here.");
   refreshExtensionFolder();
-  copiedFor.add(refused.extensionId);
+  recordCopiedFor(refused.extensionId);
   broadcast();
 }
 
@@ -350,9 +429,11 @@ export function startChromeLink(): void {
     backend?.dispose();
     if (server) void server.stop();
   });
-  // Yield off the synchronous app.whenReady() tick so loading links.json,
-  // presence.json, and presence-stops.json does not block first window paint.
-  initPromise = new Promise<void>((resolve) => setImmediate(resolve)).then(() => {
+  // Yield off the synchronous app.whenReady() tick so loading extension metadata,
+  // links.json, presence.json, and presence-stops.json does not block first window paint.
+  initPromise = new Promise<void>((resolve) => setImmediate(resolve)).then(async () => {
+    if (stopped || server) return;
+    await warmExtensionCachesAsync().catch(() => undefined);
     if (stopped || server) return;
     const dir = join(codaraHome(), "chrome-link");
     store = new ChromeLinkStore(join(dir, "links.json"));
@@ -436,6 +517,7 @@ export function registerChromeLinkIpc(handle: IpcHandle): void {
   handle("chromeLink:disconnect", async (_event, linkId: unknown): Promise<boolean> => {
     await waitForChromeLinkInit();
     if (typeof linkId !== "string") return false;
+    reloadAsks.delete(linkId);
     forgetChromeStops(linkId);
     return server?.unpair(linkId) ?? false;
   });
@@ -472,7 +554,6 @@ export function registerChromeLinkIpc(handle: IpcHandle): void {
     if (failure) shell.showItemInFolder(join(folder, "manifest.json"));
     return folder;
   });
-  handle("chromeLink:prepareFirefoxExtension", async (): Promise<string> => prepareFirefoxExtensionFolder());
   handle("chromeLink:prepareFirefoxManifest", async (): Promise<string> => join(await prepareFirefoxExtensionFolder(), "manifest.json"));
   handle("chromeLink:canOpenFirefoxDebugging", async (): Promise<boolean> => findUserFirefox() !== null);
   // Only the fixed about:debugging address, in the user's own Firefox, on their click.

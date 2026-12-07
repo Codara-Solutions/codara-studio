@@ -202,12 +202,29 @@ export function startHangWatchdog(dir: string, settings: HangWatchdogSettings): 
   if (leftover) logMain("hang", formatHangLine(leftover, true));
   if (!settings.enabled) return false;
 
+  let heartbeatBuffer: SharedArrayBuffer | undefined;
+  let heartbeatView: Int32Array | null = null;
+  try {
+    if (typeof SharedArrayBuffer === "function") {
+      heartbeatBuffer = new SharedArrayBuffer(4);
+      heartbeatView = new Int32Array(heartbeatBuffer);
+    }
+  } catch {
+    heartbeatBuffer = undefined;
+    heartbeatView = null;
+  }
+  const thresholdCap = Math.max(50, Math.floor(settings.thresholdMs / 4));
+  const stallCap = settings.stallThresholdMs > 0 ? Math.max(50, Math.floor(settings.stallThresholdMs / 4)) : thresholdCap;
+  const workerPollMs = Math.min(Math.max(settings.checkIntervalMs, 250), thresholdCap, stallCap);
+
   const workerData: HangWatchdogWorkerData = {
     pid: process.pid,
     thresholdMs: settings.thresholdMs,
     stallThresholdMs: settings.stallThresholdMs,
     stallsPerHour: settings.stallsPerHour,
     checkIntervalMs: settings.checkIntervalMs,
+    workerPollMs,
+    ...(heartbeatBuffer ? { heartbeatBuffer } : {}),
     logPath: hangLogFile(dir),
     markerPath: hangMarkerFile(dir),
     maxLogBytes: MAX_LOG_BYTES,
@@ -236,9 +253,15 @@ export function startHangWatchdog(dir: string, settings: HangWatchdogSettings): 
     }
   };
   lastHeartbeatAt = performance.now();
+  let heartbeatSeq = 0;
   const heartbeat = setInterval(() => {
     lastHeartbeatAt = performance.now();
-    post({ type: "heartbeat" });
+    if (heartbeatView) {
+      heartbeatSeq = (heartbeatSeq + 1) | 0;
+      Atomics.store(heartbeatView, 0, heartbeatSeq);
+    } else {
+      post({ type: "heartbeat" });
+    }
   }, settings.heartbeatMs);
   heartbeat.unref();
   const unsubscribe = onBreadcrumb((crumb) => post({ type: "breadcrumb", crumb }));

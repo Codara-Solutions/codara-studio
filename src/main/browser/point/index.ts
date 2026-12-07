@@ -7,9 +7,15 @@ import { isRemotePath } from "../../../shared/remote";
 import type { PointInspection } from "../../../shared/point-format";
 import type { PointRegionInput } from "../../../shared/preview-point";
 import type { IpcHandle } from "../../ipc";
-import { writeBrowserArtifact } from "../artifacts";
-import { resolveBrowserTarget } from "../targets";
-import { inspectPage, MAX_INSPECTED_ELEMENTS, MAX_REGIONS, type PointInspectRequest } from "./inspect";
+import type { PointInspectRequest } from "./inspect";
+
+let artifactsModPromise: Promise<typeof import("../artifacts")> | null = null;
+let targetsModPromise: Promise<typeof import("../targets")> | null = null;
+let inspectModPromise: Promise<typeof import("./inspect")> | null = null;
+
+const loadArtifacts = () => (artifactsModPromise ??= import("../artifacts"));
+const loadTargets = () => (targetsModPromise ??= import("../targets"));
+const loadInspect = () => (inspectModPromise ??= import("./inspect"));
 
 /** The local folder of a workspace, or null for an SSH workspace or an unknown id. */
 export async function workspaceRootFor(workspaceId: string | null | undefined): Promise<string | null> {
@@ -42,6 +48,10 @@ export async function inspectFromRenderer(request: PointInspectIpcRequest): Prom
   const workspaceId = typeof request?.workspaceId === "string" ? request.workspaceId : "";
   const tabId = typeof request?.tabId === "string" ? request.tabId : "";
   if (!workspaceId || !tabId || /^chrome:/i.test(tabId)) throw new Error("Pick from a Codara browser tab in an open workspace.");
+  const [{ inspectPage, MAX_INSPECTED_ELEMENTS, MAX_REGIONS }, { resolveBrowserTarget }] = await Promise.all([
+    loadInspect(),
+    loadTargets(),
+  ]);
   const selectors = Array.isArray(request.selectors) ? request.selectors.filter((s): s is string => typeof s === "string").slice(0, MAX_INSPECTED_ELEMENTS) : [];
   const regions = Array.isArray(request.regions)
     ? request.regions.map(finiteRegion).filter((r): r is PointRegionInput => r !== null).slice(0, MAX_REGIONS)
@@ -75,6 +85,7 @@ export async function saveImageFromRenderer(request: PointSaveImageRequest): Pro
   const data = Buffer.from(request.data, "base64");
   if (!data.length || data.length > MAX_SAVED_IMAGE_BYTES) throw new Error("The image is empty or too large to save.");
   const label = typeof request.label === "string" ? request.label.slice(0, 60) : "image";
+  const { writeBrowserArtifact } = await loadArtifacts();
   return writeBrowserArtifact(workspaceId, "screenshots", { label, ext, data });
 }
 
@@ -97,6 +108,7 @@ export async function saveDetailsFromRenderer(request: PointSaveDetailsRequest):
   const data = Buffer.from(JSON.stringify(request.details, null, 1), "utf8");
   if (data.length > MAX_DETAILS_BYTES) throw new Error("The details are too large to save.");
   const label = typeof request.label === "string" ? request.label.slice(0, 60) : "details";
+  const { writeBrowserArtifact } = await loadArtifacts();
   return writeBrowserArtifact(workspaceId, "snapshots", { label, ext: "json", data });
 }
 

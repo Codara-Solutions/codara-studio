@@ -44,19 +44,57 @@ export interface EmulationReleaseSources {
 }
 
 let started = false;
+let sweepTimer: ReturnType<typeof setInterval> | null = null;
+
+function stopSweep(): void {
+  if (!sweepTimer) return;
+  clearInterval(sweepTimer);
+  sweepTimer = null;
+}
+
+function runSweep(): void {
+  const owners = emulationOwners();
+  if (owners.length === 0) {
+    stopSweep();
+    return;
+  }
+  const gone = goneProcessOwners(owners);
+  if (gone.length === 0) return;
+  void Promise.all(gone.map((owner) => releaseEmulation(owner).catch(() => {}))).finally(() => {
+    if (emulationOwners().length === 0) stopSweep();
+  });
+}
+
+/** Start the 15s pid sweep only while emulation owners exist, and clear it when empty. */
+export function syncEmulationPidSweep(): void {
+  if (!started) return;
+  if (emulationOwners().length > 0) {
+    if (!sweepTimer) {
+      sweepTimer = setInterval(runSweep, PID_SWEEP_MS);
+      sweepTimer.unref?.();
+    }
+  } else {
+    stopSweep();
+  }
+}
 
 export function startEmulationRelease(sources: EmulationReleaseSources): void {
   if (started) return;
   started = true;
   const release = (owner: string | null) => {
-    if (owner) void releaseEmulation(owner).catch(() => {});
+    if (owner) {
+      void releaseEmulation(owner)
+        .catch(() => {})
+        .finally(() => syncEmulationPidSweep());
+    } else {
+      syncEmulationPidSweep();
+    }
   };
   sources.subscribeToEvents((event) => release(endedRunOwner(event)));
   sources.onTerminalAgentReport((event) => {
     if (event.kind === "ended") release(`pane:${event.paneId}`);
+    else syncEmulationPidSweep();
   });
   sources.onTerminalPaneRemoved((paneId) => release(`pane:${paneId}`));
-  setInterval(() => {
-    for (const owner of goneProcessOwners(emulationOwners())) release(owner);
-  }, PID_SWEEP_MS).unref?.();
+  syncEmulationPidSweep();
 }

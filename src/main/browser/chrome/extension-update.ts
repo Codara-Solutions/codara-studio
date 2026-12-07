@@ -11,7 +11,7 @@
 // Nothing here touches a file outside the two folders it is given.
 
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
+import { cpSync, existsSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 /** What the store zip leaves out (extensions/chrome/build/pack.mjs DEV_FILES); the copy leaves out the same. */
@@ -51,6 +51,44 @@ export function extensionContentHash(dir: string): string | null {
 export function extensionManifestVersion(dir: string): string | null {
   try {
     const version = (JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as { version?: unknown }).version;
+    return typeof version === "string" ? version : null;
+  } catch {
+    return null;
+  }
+}
+
+async function listFilesAsync(dir: string, base = dir): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name);
+    const rel = relative(base, path).split(sep).join("/");
+    if (isDevFile(rel)) continue;
+    if (entry.isDirectory()) files.push(...(await listFilesAsync(path, base)));
+    else if (entry.isFile()) files.push(rel);
+  }
+  return files;
+}
+
+/** Async equivalent of extensionContentHash using fs.promises. */
+export async function extensionContentHashAsync(dir: string): Promise<string | null> {
+  try {
+    const hash = createHash("sha256");
+    for (const rel of (await listFilesAsync(dir)).sort()) {
+      hash.update(`${rel}\0`);
+      hash.update(await fsp.readFile(join(dir, rel)));
+      hash.update("\0");
+    }
+    return hash.digest("hex");
+  } catch {
+    return null;
+  }
+}
+
+/** Async equivalent of extensionManifestVersion using fs.promises. */
+export async function extensionManifestVersionAsync(dir: string): Promise<string | null> {
+  try {
+    const raw = await fsp.readFile(join(dir, "manifest.json"), "utf8");
+    const version = (JSON.parse(raw) as { version?: unknown }).version;
     return typeof version === "string" ? version : null;
   } catch {
     return null;
@@ -146,6 +184,20 @@ export function unpackedExtensionIds(folders: readonly string[], platform: NodeJ
     ids.add(unpackedExtensionId(folder, platform));
     try {
       ids.add(unpackedExtensionId(realpathSync.native(folder), platform));
+    } catch {
+      // A folder that does not exist yet has only the path given.
+    }
+  }
+  return ids;
+}
+
+/** Async equivalent of unpackedExtensionIds using fs.promises.realpath. */
+export async function unpackedExtensionIdsAsync(folders: readonly string[], platform: NodeJS.Platform = process.platform): Promise<Set<string>> {
+  const ids = new Set<string>();
+  for (const folder of folders) {
+    ids.add(unpackedExtensionId(folder, platform));
+    try {
+      ids.add(unpackedExtensionId(await fsp.realpath(folder), platform));
     } catch {
       // A folder that does not exist yet has only the path given.
     }

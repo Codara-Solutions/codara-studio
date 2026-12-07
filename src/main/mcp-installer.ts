@@ -238,19 +238,53 @@ function buildServerEnv(): Record<string, string> {
 const OPT_OUT_FILE = "builtin-mcp.json";
 const BUILTIN_RUNTIMES: readonly SparkBuiltinRuntime[] = ["claude", "codex", "grok"];
 let optOutWrite: Promise<void> = Promise.resolve();
+let optOutCache: {
+  path: string;
+  exists: boolean;
+  ino: number;
+  mtimeMs: number;
+  size: number;
+  values: SparkBuiltinRuntime[];
+} | null = null;
 
 function optOutPath(): string {
   return join(codaraHome(), OPT_OUT_FILE);
 }
 
-export function readSparkBuiltinOptOuts(): Set<SparkBuiltinRuntime> {
+function statOptOutFile(filePath: string): { exists: boolean; ino: number; mtimeMs: number; size: number } {
   try {
-    const parsed = JSON.parse(readFileSync(optOutPath(), "utf8")) as { removedFrom?: unknown };
-    const listed = Array.isArray(parsed.removedFrom) ? parsed.removedFrom : [];
-    return new Set(BUILTIN_RUNTIMES.filter((runtime) => listed.includes(runtime)));
+    const st = statSync(filePath);
+    return { exists: true, ino: st.ino, mtimeMs: st.mtimeMs, size: st.size };
   } catch {
-    return new Set();
+    return { exists: false, ino: 0, mtimeMs: 0, size: 0 };
   }
+}
+
+export function readSparkBuiltinOptOuts(): Set<SparkBuiltinRuntime> {
+  const filePath = optOutPath();
+  const meta = statOptOutFile(filePath);
+  if (
+    optOutCache &&
+    optOutCache.path === filePath &&
+    optOutCache.exists === meta.exists &&
+    optOutCache.ino === meta.ino &&
+    optOutCache.mtimeMs === meta.mtimeMs &&
+    optOutCache.size === meta.size
+  ) {
+    return new Set(optOutCache.values);
+  }
+  let values: SparkBuiltinRuntime[] = [];
+  if (meta.exists) {
+    try {
+      const parsed = JSON.parse(readFileSync(filePath, "utf8")) as { removedFrom?: unknown };
+      const listed = Array.isArray(parsed.removedFrom) ? parsed.removedFrom : [];
+      values = BUILTIN_RUNTIMES.filter((runtime) => listed.includes(runtime));
+    } catch {
+      values = [];
+    }
+  }
+  optOutCache = { path: filePath, ...meta, values };
+  return new Set(values);
 }
 
 // Serialized: two switches flipped in quick succession would otherwise both
@@ -263,7 +297,11 @@ function setSparkBuiltinOptOut(runtime: SparkBuiltinRuntime, optedOut: boolean):
     else current.delete(runtime);
     await fs.mkdir(codaraHome(), { recursive: true });
     const removedFrom = BUILTIN_RUNTIMES.filter((entry) => current.has(entry));
-    await writeFileAtomic(optOutPath(), JSON.stringify({ version: 1, removedFrom }, null, 2) + "\n");
+    const filePath = optOutPath();
+    optOutCache = null;
+    await writeFileAtomic(filePath, JSON.stringify({ version: 1, removedFrom }, null, 2) + "\n");
+    const meta = statOptOutFile(filePath);
+    optOutCache = { path: filePath, ...meta, values: removedFrom };
   });
   optOutWrite = next.catch(() => undefined);
   return next;
