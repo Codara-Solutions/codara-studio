@@ -322,6 +322,7 @@ its first send (`run-store.ts`).
 | `test-agent-session-names` | Session names in the rail's Agents list (`src/shared/agent-session-name.ts`): the order of a name's sources, a default tab name that loses to any real one, a name that never falls back to a worse source, the line under it (Asks, Working, the last report, the branch when nothing is known) and its clipping; main's title cache (`agent-session-titles.ts`) and `readTranscriptTitles`: no read on an activity read, a read when a turn ends, only appended bytes after the first, title records only. |
 | `test-agent-board` | The rail's Agents view: which group every terminal agent and Cora chat lands in and in what order (`src/shared/agent-board.ts`), the layout panes it counts and the cards it keeps unchanged, the remembered switch, and the per-pane prompt, tool, question and last message main's notifier records for it, from hooks and OSC 7501. |
 | `test-terminal-redraw`, `test-terminal-scrollback`, `test-terminal-viewport`, `test-terminal-wake-recovery`, `test-terminal-workspace-memory` | Terminal rendering in the renderer: redraw, scrollback, viewport, recovery after sleep, memory limits. |
+| `test-terminal-dispose-leaks` | Closing a terminal: xterm 5's unregistered ScreenDprMonitor is disposed before the terminal (`terminalDispose.ts`), and `forgetTerminalSessionMemory` drops the pane's buffer snapshot so it no longer holds one of the 16 snapshot slots a hidden workspace needs. |
 | `test-terminal-replay-slices` | A hidden pane's backlog written to xterm in 128 KB slices (`writeSlices.ts`): main still delivers every byte in order through pause, resume, kill, hibernate, close and a window transfer, and holds at most a backlog for a window that stopped answering; on headless xterm the sliced pane draws the same screen as one write, and a remount while slices are still queued (an OSC string across a slice edge, more than the snapshot's 1 MB of pending bytes, a split line, random output) ends on the screen one write leaves, because the unmount drains xterm's queue first; the drain works on both xterm builds. `PTY_MANAGER_TS=<path>` runs the main schedules against another `pty-manager.ts`, `WRITE_SLICES_TS=<path>` the renderer part against another `writeSlices.ts`. |
 | `test-terminal-scrollback-default` | The scrollback default (`terminalScrollbackLineLimitDefault` in `src/shared/types.ts`, read by `storage.ts` with a stand-in for `os.totalmem()`): 3,000 lines, 2,000 at 8 GB of memory or less, a stored number kept exactly, and the machine's default never written to the settings file. |
 | `test-session-registry`, `test-session-restore`, `test-resume-matrix`, `test-resume-policy`, `test-codex-session-tracker`, `test-pi-session-tracker`, `test-grok-sessions`, `test-manual-agent-startup`, `test-pane-format` | Finding agent sessions and resuming them after a restart. |
@@ -477,8 +478,10 @@ that the packaged app and Settings ship the same files) and
 `test-chrome-link` (Codara's side in `src/main/browser/chrome/`: origin and
 host checks, pairing with the code and Allow, tokens bound to one extension,
 shared and blocked tabs, the relayed protocol, the activity log and
-`codara_preview_chrome`, unpairing). The real extension in Playwright's
-Chromium is `tests/e2e/chrome-extension.spec.ts`.
+`codara_preview_chrome`, unpairing), and `test-chrome-link-ipc-handlers`
+(every chromeLink channel the preload invokes has a handler in main). The
+real extension in Playwright's Chromium is
+`tests/e2e/chrome-extension.spec.ts`.
 
 The Firefox extension: `test-firefox-extension` (its tests in
 `extensions/firefox/test/`: the pages Firefox keeps extensions off, the
@@ -580,6 +583,9 @@ pull request watcher: REST parsing, the backoff, rows, alerts and the green
 note; `test-ci-agent-nudge` covers telling the agent, once per failing
 commit and never mid-turn, and the ETag reads; `tests/e2e/pr-watch-agent.spec.ts`
 runs it end to end with a scripted `gh`),
+`test-git-reader-cache` (the status, log and diff-stats cache: a read that
+started before a commit and settles after a newer one never puts the old
+state back, at most 64 entries, expired entries dropped on every write),
 `test-git-status-untracked-limit` (a status with 200,000 untracked files
 lists at most 1,000 of them, counts the rest by folder and stays within a
 time budget the old sort failed; an ordinary status keeps the old entries
