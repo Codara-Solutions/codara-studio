@@ -132,6 +132,21 @@ try {
   // RELEASE_SKIP_BUILD=1 is a test seam: it exercises the worktree, bump,
   // commit and cherry-pick mechanics without a 15 minute build or an upload.
   if (process.env.RELEASE_SKIP_BUILD !== "1") {
+    // Build the host platform's native accelerator in the pristine worktree,
+    // and carry over any prebuilt cross-platform binaries from the source tree.
+    run("npm", ["run", "build:native", "--", "--optional"], worktree);
+    const srcNativeDir = path.join(ROOT, "resources", "native");
+    const dstNativeDir = path.join(worktree, "resources", "native");
+    if (fs.existsSync(srcNativeDir)) {
+      fs.mkdirSync(dstNativeDir, { recursive: true });
+      for (const name of fs.readdirSync(srcNativeDir)) {
+        if (!name.endsWith(".node")) continue;
+        const dst = path.join(dstNativeDir, name);
+        if (!fs.existsSync(dst)) {
+          fs.copyFileSync(path.join(srcNativeDir, name), dst);
+        }
+      }
+    }
     for (const platform of platforms) {
       run("npm", ["run", `package:${platform}`], worktree);
       run("node", [path.join(worktree, "scripts", "publish-release.cjs"), platform], worktree);

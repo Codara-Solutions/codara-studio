@@ -1,8 +1,9 @@
-import { Terminal } from "@xterm/headless";
+import type { Terminal } from "@xterm/headless";
 import { classifyCodexScreen, classifyCodexTurnScreen } from "@shared/agent-patterns";
-import { applyUnicode11Widths, TERMINAL_UNICODE_VERSION } from "@shared/terminal-unicode";
 import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 import { getNativeAccel, type NativeAccel, type NativeVtHandle } from "./native-accel";
+
+const NATIVE_UNICODE_VERSION = "11";
 
 const COALESCE_MS = 50;
 const COALESCE_MAX_BYTES = 64 * 1024;
@@ -49,10 +50,14 @@ export class CodexTerminalScreen {
       this.accel = accel;
       this.nativeVt = accel.vtCreate(cols, rows, 0, 0);
       // Native VT uses Unicode wide-char tables matching Unicode 11.
-      this.terminal = { unicode: { activeVersion: TERMINAL_UNICODE_VERSION } };
+      this.terminal = { unicode: { activeVersion: NATIVE_UNICODE_VERSION } };
     } else {
       this.accel = null;
       this.nativeVt = null;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { Terminal } = require("@xterm/headless") as typeof import("@xterm/headless");
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { applyUnicode11Widths } = require("@shared/terminal-unicode") as typeof import("@shared/terminal-unicode");
       const term = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
       applyUnicode11Widths(term);
       this.terminal = term;

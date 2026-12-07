@@ -51,6 +51,7 @@ jobs:
           # and Electron's sandbox cannot start without them.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm ci
+      - run: npm run build:native
       # Some suites drive the BUILT app surface (agent-socket handshake) or a
       # real Chromium (chat-surface-routing).
       - run: npm run build

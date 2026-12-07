@@ -53,7 +53,7 @@ import { AntigravityRelayEvidence, relayTargetRefusal } from "./target";
 
 export const RELAY_LOG_FILE = "relay-log.jsonl";
 const LOG_ROTATE_BYTES = 1024 * 1024;
-const SWEEP_MS = 60_000;
+const MAX_TIMEOUT_MS = 2_147_483_647;
 
 let workspaces: { id: string; name: string }[] = [];
 
@@ -172,6 +172,46 @@ function announceAnswer(relay: PendingRelay): void {
 function changed(): void {
   const win = getTrustedMainWindow();
   if (win && !win.webContents.isDestroyed()) win.webContents.send("relay:changed");
+  scheduleExpirySweep();
+}
+
+let sweepTimer: NodeJS.Timeout | null = null;
+let sweeping = false;
+
+// Lazy one-shot timer armed for the earliest pending relay expiry and cleared
+// whenever no relays are pending, avoiding perpetual idle wakeups.
+function scheduleExpirySweep(): void {
+  if (sweeping) return;
+  if (sweepTimer) {
+    clearTimeout(sweepTimer);
+    sweepTimer = null;
+  }
+  sweeping = true;
+  let pending: PendingRelay[];
+  try {
+    pending = relays.pending();
+  } finally {
+    sweeping = false;
+  }
+  if (pending.length === 0) return;
+  let earliest = Infinity;
+  for (const relay of pending) {
+    if (relay.expiresAt < earliest) earliest = relay.expiresAt;
+  }
+  if (!Number.isFinite(earliest)) return;
+  const delay = Math.max(10, Math.min(MAX_TIMEOUT_MS, earliest - Date.now() + 25));
+  sweepTimer = setTimeout(() => {
+    sweepTimer = null;
+    if (sweeping) return;
+    sweeping = true;
+    try {
+      relays.sweep();
+    } finally {
+      sweeping = false;
+    }
+    scheduleExpirySweep();
+  }, delay);
+  sweepTimer.unref?.();
 }
 
 // A caller flooding refusals must not grow an unbounded write queue: past
@@ -280,11 +320,17 @@ function saveAnswerTimes(times: readonly number[]): void {
     closeSync(fd);
   }
   renameSync(temp, file);
-  const dir = openSync(dirname(file), "r");
-  try {
-    fsyncSync(dir);
-  } finally {
-    closeSync(dir);
+  if (process.platform !== "win32") {
+    let dir: number | null = null;
+    try {
+      dir = openSync(dirname(file), "r");
+      fsyncSync(dir);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== "EINVAL" && code !== "EPERM" && code !== "EROFS") throw err;
+    } finally {
+      if (dir !== null) closeSync(dir);
+    }
   }
 }
 
@@ -311,6 +357,7 @@ export async function handleSessionRelay(input: {
   await prepareTarget(input.request.target);
   const created = relays.create(input.request);
   if (!created.ok) return { error: created.error };
+  scheduleExpirySweep();
   const { relay } = created;
   if (created.answered) {
     return {
@@ -371,6 +418,5 @@ export function registerSessionRelayIpc(handle: IpcHandle): void {
     if (waiting) await prepareTarget(waiting.target.id);
     return relays.decide(relayId, decision as RelayDecision);
   });
-  // Ends expired relays on time, so their rows settle while nobody calls.
-  setInterval(() => relays.sweep(), SWEEP_MS).unref();
+  scheduleExpirySweep();
 }

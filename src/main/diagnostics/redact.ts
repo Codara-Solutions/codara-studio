@@ -37,21 +37,34 @@ function homeSpellings(home: string): string[] {
 }
 
 // Compiled once per context: redactJson calls redactText for every string.
-const compiledHomePatterns = new WeakMap<RedactionContext, RegExp[]>();
+interface CompiledHomeMatchers {
+  prefilter: RegExp | null;
+  patterns: RegExp[];
+}
 
-function homePatterns(ctx: RedactionContext): RegExp[] {
-  const cached = compiledHomePatterns.get(ctx);
+const compiledHomeMatchers = new WeakMap<RedactionContext, CompiledHomeMatchers>();
+
+function homeMatchers(ctx: RedactionContext): CompiledHomeMatchers {
+  const cached = compiledHomeMatchers.get(ctx);
   if (cached) return cached;
   const spellings = new Set<string>();
   for (const home of ctx.homeDirs) for (const spelling of homeSpellings(home)) spellings.add(spelling);
-  const patterns = [...spellings]
-    .sort((a, b) => b.length - a.length)
+  const sorted = [...spellings].sort((a, b) => b.length - a.length);
+  const escaped = sorted.map(escapeRegExp);
+  const patterns = escaped
     // A home path ends anywhere but mid-name: /home/ann must not eat the
     // start of /home/anne, and /home/ann. or /home/ann&x=1 still lose it.
-    .map((spelling) => new RegExp(`${escapeRegExp(spelling)}(?![A-Za-z0-9_-])`, "gi"));
-  compiledHomePatterns.set(ctx, patterns);
-  return patterns;
+    .map((spelling) => new RegExp(`${spelling}(?![A-Za-z0-9_-])`, "gi"));
+  const prefilter = escaped.length > 0 ? new RegExp(escaped.join("|"), "i") : null;
+  const compiled = { prefilter, patterns };
+  compiledHomeMatchers.set(ctx, compiled);
+  return compiled;
 }
+
+// Fast zero-false-negative prefilters so clean strings skip sequential regex passes.
+const TOKEN_PREFILTER = /PRIVATE KEY|sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|xai-|AKIA|AIza|npm_|eyJ/;
+const RULES_PREFILTER = /:\/\/|bearer|basic|token|secret|pass|pwd|key|auth|cookie|session|credential|sig|code=/i;
+const WINDOWS_HOME_PREFILTER = /users|documents and settings/i;
 
 // Shapes of credentials that are recognizable on their own.
 const TOKEN_SHAPES: RegExp[] = [
@@ -117,17 +130,35 @@ const COMMIT_HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
  */
 export function redactCredentials(text: string): string {
   let out = String(text);
-  for (const shape of TOKEN_SHAPES) out = out.replace(shape, REDACTED);
-  for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
+  if (out.length === 0) return out;
+  if (TOKEN_PREFILTER.test(out)) {
+    for (const shape of TOKEN_SHAPES) out = out.replace(shape, REDACTED);
+  }
+  if (RULES_PREFILTER.test(out)) {
+    for (const [pattern, replacement] of RULES) out = out.replace(pattern, replacement);
+  }
   return out;
 }
 
 export function redactText(text: string, ctx: RedactionContext): string {
   let out = redactCredentials(text);
-  out = out.replace(EMAIL, REDACTED_EMAIL);
-  for (const pattern of homePatterns(ctx)) out = out.replace(pattern, "~");
-  for (const [pattern, replacement] of OTHER_HOMES) out = out.replace(pattern, replacement);
-  out = out.replace(OPAQUE, (match) => (COMMIT_HASH.test(match) ? match : REDACTED));
+  if (out.length === 0) return out;
+  if (out.includes("@")) {
+    out = out.replace(EMAIL, REDACTED_EMAIL);
+  }
+  const homes = homeMatchers(ctx);
+  if (homes.prefilter && homes.prefilter.test(out)) {
+    for (const pattern of homes.patterns) out = out.replace(pattern, "~");
+  }
+  if (out.includes("/Users/") || out.includes("/home/")) {
+    out = out.replace(OTHER_HOMES[0][0], OTHER_HOMES[0][1]);
+  }
+  if (out.includes(":") && WINDOWS_HOME_PREFILTER.test(out)) {
+    out = out.replace(OTHER_HOMES[1][0], OTHER_HOMES[1][1]);
+  }
+  if (out.length >= 32) {
+    out = out.replace(OPAQUE, (match) => (COMMIT_HASH.test(match) ? match : REDACTED));
+  }
   return out;
 }
 

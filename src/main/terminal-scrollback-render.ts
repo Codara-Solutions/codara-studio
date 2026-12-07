@@ -1,4 +1,14 @@
-import { Terminal } from "@xterm/headless";
+import type { Terminal } from "@xterm/headless";
+import { getNativeAccel } from "./native-accel";
+
+let cachedHeadlessTerminalCtor: (typeof import("@xterm/headless"))["Terminal"] | null = null;
+function loadHeadlessTerminal(): (typeof import("@xterm/headless"))["Terminal"] {
+  if (!cachedHeadlessTerminalCtor) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    cachedHeadlessTerminalCtor = (require("@xterm/headless") as typeof import("@xterm/headless")).Terminal;
+  }
+  return cachedHeadlessTerminalCtor;
+}
 
 // Turns a pane's recorded output into text a terminal can replay.
 //
@@ -51,6 +61,7 @@ export async function parseTerminal(
   scrollback: number,
 ): Promise<Terminal> {
   const size = clampGeometry(cols, rows);
+  const Terminal = loadHeadlessTerminal();
   const term = new Terminal({
     cols: size.cols,
     rows: size.rows,
@@ -299,7 +310,23 @@ export async function compactScrollback(
   rows: number,
   limits: ScrollbackRenderLimits,
 ): Promise<string> {
-  const term = await parseTerminal([prefix, ...raw], cols, rows, limits.maxLines);
+  const size = clampGeometry(cols, rows);
+  const accel = getNativeAccel();
+  if (accel?.vtCompactScrollback) {
+    try {
+      return accel.vtCompactScrollback(
+        prefix,
+        raw,
+        size.cols,
+        size.rows,
+        Math.max(0, Math.trunc(limits.maxLines)),
+        Math.max(0, Math.trunc(limits.maxChars)),
+      );
+    } catch {
+      // Fall back to @xterm/headless below.
+    }
+  }
+  const term = await parseTerminal([prefix, ...raw], size.cols, size.rows, limits.maxLines);
   try {
     return serializeForResume(term, limits);
   } finally {
@@ -470,6 +497,20 @@ export async function renderScrollbackForDisplay(
   const size = clampGeometry(cols, rows);
   const fast = tryFastRenderForDisplay(chunks, size.cols, limits);
   if (fast !== null) return fast;
+  const accel = getNativeAccel();
+  if (accel?.vtRenderForDisplay) {
+    try {
+      return accel.vtRenderForDisplay(
+        chunks,
+        size.cols,
+        size.rows,
+        Math.max(0, Math.trunc(limits.maxLines)),
+        Math.max(0, Math.trunc(limits.maxChars)),
+      );
+    } catch {
+      // Fall back to @xterm/headless below.
+    }
+  }
   const term = await parseTerminal(chunks, size.cols, size.rows, limits.maxLines);
   try {
     return serializeForDisplay(term, limits);

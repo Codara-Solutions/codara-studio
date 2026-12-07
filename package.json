@@ -357,14 +357,6 @@
           "!README.md",
           "!STORE.md"
         ]
-      },
-      {
-        "from": "resources/native",
-        "to": "native",
-        "filter": [
-          "codara-accel.${os}-${arch}.node",
-          "codara-accel.${platform}-${arch}.node"
-        ]
       }
     ],
     "directories": {
@@ -377,6 +369,15 @@
       "icon": "build/icon.ico",
       "target": [
         "nsis"
+      ],
+      "extraResources": [
+        {
+          "from": "resources/native",
+          "to": "native",
+          "filter": [
+            "codara-accel.win32-${arch}.node"
+          ]
+        }
       ]
     },
     "mac": {
@@ -390,14 +391,32 @@
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
       "entitlementsInherit": "build/entitlements.mac.plist",
-      "notarize": true
+      "notarize": true,
+      "extraResources": [
+        {
+          "from": "resources/native",
+          "to": "native",
+          "filter": [
+            "codara-accel.darwin-${arch}.node"
+          ]
+        }
+      ]
     },
     "linux": {
       "icon": "build/icon.png",
       "target": [
         "AppImage"
       ],
-      "category": "Development"
+      "category": "Development",
+      "extraResources": [
+        {
+          "from": "resources/native",
+          "to": "native",
+          "filter": [
+            "codara-accel.linux-${arch}.node"
+          ]
+        }
+      ]
     },
     "publish": {
       "provider": "generic",

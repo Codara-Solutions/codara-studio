@@ -19,8 +19,7 @@
 // (size, mtime) and the memo is persisted — a warm scan only re-reads the files
 // that actually changed.
 
-import { createReadStream, promises as fs, statSync } from "node:fs";
-import { createInterface } from "node:readline";
+import { promises as fs, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { sweepAtomicTemps, writeFileAtomic } from "./fs-atomic";
 import { lookupUsagePrice } from "./model-prices";
@@ -29,7 +28,6 @@ import {
   initialCodexScanState,
   priceUsageRecord,
   initialPiScanState,
-  mightCarryUsage,
   parseClaudeLine,
   parseCodexLine,
   parsePiLine,
@@ -191,6 +189,34 @@ export async function listTranscriptFiles(root: string, sinceMs: number): Promis
  * stable fact worth memoising, while a transient read failure stored under the
  * same (size, mtime) would silently drop that file's usage until it changes.
  */
+const USAGE_READ_CHUNK_BYTES = 256 * 1024;
+const NEEDLE_USAGE = Buffer.from('"usage"');
+const NEEDLE_TOKEN_COUNT = Buffer.from('"token_count"');
+const NEEDLE_TURN_CONTEXT = Buffer.from('"turn_context"');
+const NEEDLE_SESSION_META = Buffer.from('"session_meta"');
+const NEEDLE_TYPE_SESSION = Buffer.from('"type":"session"');
+
+function sliceMatchesProviderNeedles(
+  buf: Buffer,
+  from: number,
+  end: number,
+  provider: UsageProviderKind,
+): boolean {
+  if (end <= from) return false;
+  const view = from === 0 && end === buf.length ? buf : buf.subarray(from, end);
+  if (provider === "codex") {
+    return (
+      view.indexOf(NEEDLE_TOKEN_COUNT) !== -1 ||
+      view.indexOf(NEEDLE_TURN_CONTEXT) !== -1 ||
+      view.indexOf(NEEDLE_SESSION_META) !== -1
+    );
+  }
+  if (provider === "cora") {
+    return view.indexOf(NEEDLE_USAGE) !== -1 || view.indexOf(NEEDLE_TYPE_SESSION) !== -1;
+  }
+  return view.indexOf(NEEDLE_USAGE) !== -1;
+}
+
 export async function readTranscriptRecords(
   filePath: string,
   provider: UsageProviderKind,
@@ -199,43 +225,77 @@ export async function readTranscriptRecords(
   const codexState = initialCodexScanState();
   const piState = initialPiScanState(basenameSessionId(filePath));
 
-  try {
-    const lines = createInterface({
-      input: createReadStream(filePath, { encoding: "utf8" }),
-      crlfDelay: Infinity,
-    });
-
-    for await (const line of lines) {
-      if (provider === "codex") {
-        // turn_context/session_meta lines carry no usage of their own but set
-        // the model and session the following token_counts are attributed to,
-        // so they still have to reach the reducer.
-        if (
-          !mightCarryUsage(line, provider) &&
-          !line.includes('"turn_context"') &&
-          !line.includes('"session_meta"')
-        ) {
-          continue;
-        }
-        const record = parseCodexLine(line, codexState);
-        if (record !== null) records.push(record);
-        continue;
-      }
-
-      if (provider === "cora") {
-        // Same reasoning: the header line names the session.
-        if (!mightCarryUsage(line, provider) && !line.includes('"type":"session"')) continue;
-        const record = parsePiLine(line, piState);
-        if (record !== null) records.push(record);
-        continue;
-      }
-
-      if (!mightCarryUsage(line, provider)) continue;
-      const record = parseClaudeLine(line);
+  const handleLine = (line: string): void => {
+    if (provider === "codex") {
+      const record = parseCodexLine(line, codexState);
       if (record !== null) records.push(record);
+      return;
+    }
+    if (provider === "cora") {
+      const record = parsePiLine(line, piState);
+      if (record !== null) records.push(record);
+      return;
+    }
+    const record = parseClaudeLine(line);
+    if (record !== null) records.push(record);
+  };
+
+  let handle: Awaited<ReturnType<typeof fs.open>> | null = null;
+  try {
+    handle = await fs.open(filePath, "r");
+    const chunk = Buffer.allocUnsafe(USAGE_READ_CHUNK_BYTES);
+    let pieces: Buffer[] = [];
+    let pieceBytes = 0;
+
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead <= 0) break;
+      let from = 0;
+      while (from < bytesRead) {
+        const nl = chunk.indexOf(0x0a, from);
+        if (nl !== -1 && nl < bytesRead) {
+          if (pieces.length === 0) {
+            const end = nl > from && chunk[nl - 1] === 0x0d ? nl - 1 : nl;
+            // Prefilter raw UTF-8 bytes before decoding so non-usage lines never
+            // allocate JS strings.
+            if (sliceMatchesProviderNeedles(chunk, from, end, provider)) {
+              handleLine(chunk.toString("utf8", from, end));
+            }
+          } else {
+            if (nl > from) {
+              pieces.push(Buffer.from(chunk.subarray(from, nl)));
+              pieceBytes += nl - from;
+            }
+            const merged = pieces.length === 1 ? pieces[0] : Buffer.concat(pieces, pieceBytes);
+            pieces = [];
+            pieceBytes = 0;
+            const end = merged.length > 0 && merged[merged.length - 1] === 0x0d ? merged.length - 1 : merged.length;
+            if (sliceMatchesProviderNeedles(merged, 0, end, provider)) {
+              handleLine(merged.toString("utf8", 0, end));
+            }
+          }
+          from = nl + 1;
+        } else {
+          if (bytesRead > from) {
+            pieces.push(Buffer.from(chunk.subarray(from, bytesRead)));
+            pieceBytes += bytesRead - from;
+          }
+          break;
+        }
+      }
+    }
+
+    if (pieceBytes > 0) {
+      const merged = pieces.length === 1 ? pieces[0] : Buffer.concat(pieces, pieceBytes);
+      const end = merged.length > 0 && merged[merged.length - 1] === 0x0d ? merged.length - 1 : merged.length;
+      if (sliceMatchesProviderNeedles(merged, 0, end, provider)) {
+        handleLine(merged.toString("utf8", 0, end));
+      }
     }
   } catch {
     return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
   }
 
   return records;

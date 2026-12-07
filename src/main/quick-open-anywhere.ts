@@ -8,6 +8,7 @@ import { spawn } from "node:child_process";
 import { promises as fsp, accessSync, constants as fsConstants } from "node:fs";
 import path from "node:path";
 import { checkOpenFile } from "./open-file";
+import { getNativeAccel, type NativeSearchFilesResult } from "./native-accel";
 import { CREDENTIAL_HOME_PATHS } from "@shared/secret-files";
 import type { HomeFileHit, HomeFileSearchResult, HomePickResult } from "@shared/types";
 
@@ -23,6 +24,7 @@ const WALK_MAX_DEPTH = 24;
 // Folder names skipped at any depth: dependency trees and build caches that
 // hold thousands of files nobody opens by name.
 const SKIPPED_NAMES = new Set(["node_modules", ".git", "__pycache__", "site-packages", ".venv", "venv"]);
+const SKIPPED_NAMES_LIST = [...SKIPPED_NAMES];
 
 // Paths under the home skipped whatever the query: caches, the trash, browser
 // profiles, Codara's own data (auth, keys, runs), and the stores of private
@@ -253,6 +255,63 @@ function searchWithFd(fd: string, c: Collector, signal: AbortSignal): Promise<{ 
 }
 
 async function searchByWalking(c: Collector, signal: AbortSignal): Promise<{ truncated: boolean }> {
+  if (signal.aborted) return { truncated: true };
+  const accel = getNativeAccel();
+  if (accel?.searchFilesFuzzyAsync) {
+    try {
+      const skippedPrefixes = c.opts.extraSkipped?.length
+        ? [...SKIPPED_HOME_PREFIXES, ...c.opts.extraSkipped]
+        : SKIPPED_HOME_PREFIXES;
+      const nativePromise = accel.searchFilesFuzzyAsync({
+        root: c.opts.home,
+        tokens: c.plan.tokens,
+        namePart: c.plan.namePart,
+        fuzzy: false,
+        includeHidden: c.plan.hidden,
+        skippedNames: SKIPPED_NAMES_LIST,
+        skippedPrefixes,
+        excludeRel: c.excludeRel,
+        maxCandidates: c.max,
+        maxEntries: WALK_MAX_ENTRIES,
+        maxDepth: WALK_MAX_DEPTH,
+        timeoutMs: c.opts.timeoutMs ?? SEARCH_TIMEOUT_MS,
+        sameFilesystem: true,
+      });
+      const res = await new Promise<NativeSearchFilesResult | null>((resolve, reject) => {
+        if (signal.aborted) {
+          void nativePromise.catch(() => undefined);
+          resolve(null);
+          return;
+        }
+        const onAbort = (): void => {
+          void nativePromise.catch(() => undefined);
+          resolve(null);
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+        nativePromise.then(
+          (value) => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(value);
+          },
+          (err) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(err);
+          },
+        );
+      });
+      if (!res || signal.aborted) return { truncated: true };
+      let capped = false;
+      for (const rel of res.matches) {
+        if (!c.offer(rel)) {
+          capped = true;
+          break;
+        }
+      }
+      return { truncated: res.truncated || capped };
+    } catch {
+      // Fall back to pure-JS walk below.
+    }
+  }
   const home = c.opts.home;
   let homeDev: number;
   try {

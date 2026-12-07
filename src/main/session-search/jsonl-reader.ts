@@ -59,6 +59,25 @@ export async function readJsonlLines(
       while (from < bytesRead) {
         const newline = chunk.indexOf(0x0a, from);
         const stop = newline === -1 || newline >= bytesRead ? bytesRead : newline;
+        // Fast zero-copy path: a complete line inside the current chunk avoids
+        // intermediate Buffer.from allocations and decodes directly from `chunk`.
+        if (!skipping && pieces.length === 0 && stop < bytesRead) {
+          const size = stop - from;
+          const lineEnd = position + stop + 1;
+          if (size > maxLine) {
+            skippedLines += 1;
+          } else if (size > 0) {
+            const end = chunk[stop - 1] === 0x0d ? stop - 1 : stop;
+            const text = end > from ? chunk.toString("utf8", from, end) : "";
+            lines += 1;
+            committed = lineEnd;
+            const verdict = await options.onLine(text, lineEnd);
+            if (verdict === false) break outer;
+          }
+          committed = lineEnd;
+          from = stop + 1;
+          continue;
+        }
         if (!skipping) {
           const size = stop - from;
           if (pieceBytes + size > maxLine) {

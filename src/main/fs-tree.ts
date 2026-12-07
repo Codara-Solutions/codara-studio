@@ -1,12 +1,13 @@
 import { app, shell } from "electron";
 import { promises as fs } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import type { FileListResult, FsEntry, FsFileContent, FsReadResult, FsWriteResult } from "@shared/types";
 import { FS_READ_BYTES_LIMIT_BYTES, FS_READ_TEXT_LIMIT_BYTES } from "@shared/types";
 import { writeFileAtomic } from "./fs-atomic";
 import { isRemotePath } from "@shared/remote";
 import * as remoteFs from "./remote/remote-fs";
 import { outsideWriteCapability } from "./outside-write-guard";
+import { getNativeAccel } from "./native-accel";
 
 /** Explicit exception to the outside-write guard: the user saved a file they opened in the editor. */
 const USER_FILE_SAVE = outsideWriteCapability("the user saved a file they opened in the editor");
@@ -24,6 +25,7 @@ const SKIPPED_FILE_LIST_DIRS = new Set([
   ".turbo",
   "coverage",
 ]);
+const SKIPPED_FILE_LIST_DIRS_LIST = [...SKIPPED_FILE_LIST_DIRS];
 
 const NAME_COLLATOR = new Intl.Collator(undefined, { sensitivity: "base" });
 
@@ -80,6 +82,38 @@ export async function listDir(dir: string): Promise<FsEntry[]> {
 
 export async function listFiles(root: string): Promise<FileListResult> {
   if (isRemotePath(root)) return remoteFs.remoteListFiles(root);
+  const accel = getNativeAccel();
+  if (accel?.walkWorkspaceFilesAsync) {
+    try {
+      const walked = await accel.walkWorkspaceFilesAsync(
+        root,
+        SKIPPED_FILE_LIST_DIRS_LIST,
+        MAX_FILE_LIST_FILES,
+      );
+      const rootPrefix = root.endsWith(sep) ? root : `${root}${sep}`;
+      const isWin = sep === "\\";
+      const files: FsEntry[] = new Array(walked.files.length);
+      for (let i = 0; i < walked.files.length; i += 1) {
+        const rel = walked.files[i];
+        const slash = rel.lastIndexOf("/");
+        const name = slash >= 0 ? rel.slice(slash + 1) : rel;
+        const dot = name.lastIndexOf(".");
+        const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toLowerCase() : undefined;
+        files[i] = {
+          name,
+          path: isWin ? `${rootPrefix}${rel.replaceAll("/", "\\")}` : `${rootPrefix}${rel}`,
+          isDir: false,
+          ext,
+        };
+      }
+      return {
+        files,
+        truncated: walked.truncated || files.length >= MAX_FILE_LIST_FILES,
+      };
+    } catch {
+      // Fall back to pure-JS walk below.
+    }
+  }
   const files: FsEntry[] = [];
   await collectFiles(root, files, root);
   files.sort((a, b) => compareNamesFast(a.path, b.path));

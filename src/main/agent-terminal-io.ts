@@ -1,6 +1,5 @@
-import { Terminal } from "@xterm/headless";
 import { stripVTControlCharacters } from "node:util";
-import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { getNativeAccel } from "./native-accel";
 import { SHELL_MARKER } from "./shell-activity";
 
 // Terminal reads and runs for the codara-studio MCP tools (terminal.read,
@@ -112,10 +111,25 @@ export async function renderTerminalScreen(
   rows: number,
   lines: number,
 ): Promise<{ lines: string[]; altScreen: boolean }> {
+  const safeCols = Math.max(20, Math.min(cols, 500));
+  const safeRows = Math.max(5, Math.min(rows, 300));
+  const safeLines = Math.max(0, Math.trunc(lines));
+  const accel = getNativeAccel();
+  if (accel?.vtRenderScreenLines) {
+    try {
+      return accel.vtRenderScreenLines(bytes, safeCols, safeRows, safeLines);
+    } catch {
+      // Fall through to @xterm/headless fallback.
+    }
+  }
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Terminal } = require("@xterm/headless") as typeof import("@xterm/headless");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { applyUnicode11Widths } = require("@shared/terminal-unicode") as typeof import("@shared/terminal-unicode");
   const terminal = new Terminal({
-    cols: Math.max(20, Math.min(cols, 500)),
-    rows: Math.max(5, Math.min(rows, 300)),
-    scrollback: Math.max(0, lines),
+    cols: safeCols,
+    rows: safeRows,
+    scrollback: safeLines,
     allowProposedApi: true,
   });
   applyUnicode11Widths(terminal);

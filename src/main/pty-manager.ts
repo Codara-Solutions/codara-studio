@@ -3,7 +3,7 @@ import { spawn as spawnChild } from "node:child_process";
 import { promises as fsp, chmodSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { homedir, totalmem } from "node:os";
 import type { WebContents } from "electron";
 import type {
   PtyExitInfo,
@@ -81,6 +81,7 @@ import { paneHelperBinDir, withPaneHelperOnPath } from "./pane-helper";
 import { continueForegroundJob } from "./terminal-foreground";
 import { scanShellChunk } from "./shell-activity";
 import { getNativeAccel, type NativeVtHandle } from "./native-accel";
+import { PACKED_BLOCK_BYTES, PackedByteQueue } from "./packed-byte-queue";
 import {
   beginPosixPtyTreeTeardown,
   capturePosixPtyTree,
@@ -132,7 +133,6 @@ interface Session {
   exitChannel: string;
   pendingChunks: Buffer[];
   pendingBytes: number;
-  flushTimer: NodeJS.Timeout | null;
   // OS-level read flow control is shared by two independent consumers: the
   // remote-access socket (reason "remote") and the local renderer's xterm
   // (reason "render"). The pty is paused while ANY hold is present and
@@ -171,6 +171,7 @@ interface Session {
   // through `detachedVt` instead so massive background bursts replay fast.
   detachedBacklog: PackedByteQueue;
   detachedVt: NativeVtHandle | null;
+  detachedVtSeeded: boolean;
   // Set true synchronously by killNow before the underlying pty.kill() runs.
   // Gates the pty.onData closure: on Windows ConPTY drains stdout for up to
   // ~1 second after kill (FLUSH_DATA_INTERVAL in node-pty's windowsConoutConnection),
@@ -223,6 +224,69 @@ interface Session {
 const AGENT_WRAPPING_FAMILIES: ReadonlySet<ShellInfo["family"]> = new Set(["bash", "zsh", "pwsh", "powershell"]);
 
 const sessions = new Map<string, Session>();
+export type SessionLifecycleEvent = { type: "spawn" | "dispose"; id: string };
+const sessionLifecycleListeners = new Set<(event: SessionLifecycleEvent) => void>();
+
+export function sessionCount(): number {
+  return sessions.size;
+}
+
+export function onSessionLifecycle(
+  listener: (event: SessionLifecycleEvent) => void,
+): () => void {
+  sessionLifecycleListeners.add(listener);
+  return () => {
+    sessionLifecycleListeners.delete(listener);
+  };
+}
+
+function emitSessionLifecycle(type: "spawn" | "dispose", id: string): void {
+  for (const listener of sessionLifecycleListeners) {
+    try {
+      listener({ type, id });
+    } catch {
+      /* best-effort lifecycle hooks */
+    }
+  }
+}
+
+function registerSession(id: string, session: Session): void {
+  sessions.set(id, session);
+  emitSessionLifecycle("spawn", id);
+}
+
+function unregisterSession(id: string): void {
+  if (sessions.delete(id)) {
+    emitSessionLifecycle("dispose", id);
+  }
+}
+
+const dirtyFlushSessions = new Set<Session>();
+let sharedFlushTimer: NodeJS.Timeout | null = null;
+
+function scheduleSharedFlush(s: Session): void {
+  dirtyFlushSessions.add(s);
+  if (sharedFlushTimer) return;
+  sharedFlushTimer = setTimeout(runSharedFlush, FLUSH_MS);
+}
+
+function unscheduleSharedFlush(s: Session): void {
+  dirtyFlushSessions.delete(s);
+  if (dirtyFlushSessions.size === 0 && sharedFlushTimer) {
+    clearTimeout(sharedFlushTimer);
+    sharedFlushTimer = null;
+  }
+}
+
+function runSharedFlush(): void {
+  sharedFlushTimer = null;
+  if (dirtyFlushSessions.size === 0) return;
+  const batch = [...dirtyFlushSessions];
+  dirtyFlushSessions.clear();
+  for (const s of batch) {
+    flushDataNow(s);
+  }
+}
 /** Session ids between native account resolution and `sessions.set`. */
 const pendingSpawns = new Set<string>();
 const pendingCodexSpawns = new Set<string>();
@@ -343,224 +407,17 @@ const RENDER_LOW_WATER_BYTES = 64_000;
 const RENDER_HOLD_WATCHDOG_MS = 2_000;
 
 type FlowHoldReason = "remote" | "render";
-// Per-session tail buffer cap. Keep enough raw terminal history to reconstruct
-// a full-screen Claude/Codex TUI after a renderer/GPU restart on wake. This is
-// intentionally generous: a raw tail is the only lossless recovery source for
-// cursor-relative TUI frames, and the user explicitly prefers durability over
-// the few extra megabytes of RAM per busy terminal.
-const TAIL_BUFFER_BYTES = 4 * 1024 * 1024;
-const PACKED_BLOCK_BYTES = 64 * 1024;
-const PACKED_QUEUE_COMPACT_HEAD = 64;
-const PACKED_LENS_INITIAL = 256;
-
-interface PackedBlock {
-  buf: Buffer;
-  used: number;
-  lens: Uint16Array | null;
-  lensCount: number;
-}
-
-function copyUnpooled(chunk: Buffer): Buffer {
-  const copy = Buffer.allocUnsafeSlow(chunk.length);
-  copy.set(chunk, 0);
-  return copy;
-}
-
-class PackedByteQueue {
-  private blocks: Array<PackedBlock | null> = [];
-  private head = 0;
-  private totalBytes = 0;
-
-  constructor(
-    private readonly capBytes: number,
-    private readonly trackChunks: boolean,
-  ) {}
-
-  get bytes(): number {
-    return this.totalBytes;
-  }
-
-  get isEmpty(): boolean {
-    return this.totalBytes === 0;
-  }
-
-  clear(): void {
-    this.blocks = [];
-    this.head = 0;
-    this.totalBytes = 0;
-  }
-
-  append(chunk: Buffer): void {
-    const len = chunk.length;
-    if (len === 0) return;
-    if (len >= PACKED_BLOCK_BYTES) {
-      const owned =
-        chunk.buffer.byteLength === chunk.byteLength
-          ? chunk
-          : copyUnpooled(chunk);
-      this.blocks.push({ buf: owned, used: len, lens: null, lensCount: 0 });
-      this.totalBytes += len;
-      this.trim();
-      return;
-    }
-
-    let tail = this.blocks.length > this.head ? this.blocks[this.blocks.length - 1] : null;
-    if (
-      !tail ||
-      tail.used + len > PACKED_BLOCK_BYTES ||
-      (this.trackChunks && tail.lens === null) ||
-      tail.buf.length !== PACKED_BLOCK_BYTES
-    ) {
-      tail = {
-        buf: Buffer.allocUnsafeSlow(PACKED_BLOCK_BYTES),
-        used: 0,
-        lens: this.trackChunks ? new Uint16Array(PACKED_LENS_INITIAL) : null,
-        lensCount: 0,
-      };
-      this.blocks.push(tail);
-    }
-    tail.buf.set(chunk, tail.used);
-    tail.used += len;
-    if (tail.lens !== null) {
-      if (tail.lensCount === tail.lens.length) {
-        const grown = new Uint16Array(tail.lens.length * 2);
-        grown.set(tail.lens);
-        tail.lens = grown;
-      }
-      tail.lens[tail.lensCount] = len;
-      tail.lensCount += 1;
-    }
-    this.totalBytes += len;
-    this.trim();
-  }
-
-  private trim(): void {
-    while (this.blocks.length - this.head > 1 && this.totalBytes > this.capBytes) {
-      const oldest = this.blocks[this.head];
-      this.blocks[this.head] = null;
-      this.head += 1;
-      if (oldest) this.totalBytes -= oldest.used;
-    }
-    if (this.head > PACKED_QUEUE_COMPACT_HEAD) {
-      this.blocks = this.blocks.slice(this.head);
-      this.head = 0;
-    }
-  }
-
-  forEachBlock(fn: (slice: Buffer) => void): void {
-    for (let i = this.head; i < this.blocks.length; i += 1) {
-      const block = this.blocks[i];
-      if (block && block.used > 0) fn(block.buf.subarray(0, block.used));
-    }
-  }
-
-  snapshot(): Buffer | null {
-    if (this.totalBytes === 0) return null;
-    const live = this.blocks.length - this.head;
-    if (live === 1) {
-      const only = this.blocks[this.head];
-      if (!only || only.used === 0) return null;
-      if (only.buf.byteLength === only.used) return only.buf;
-      return Buffer.from(only.buf.subarray(0, only.used));
-    }
-    const parts: Buffer[] = [];
-    for (let i = this.head; i < this.blocks.length; i += 1) {
-      const block = this.blocks[i];
-      if (block && block.used > 0) parts.push(block.buf.subarray(0, block.used));
-    }
-    return Buffer.concat(parts, this.totalBytes);
-  }
-
-  readTail(maxBytes: number): Buffer {
-    const cap = Math.max(0, Math.min(maxBytes | 0, this.capBytes));
-    if (cap === 0 || this.totalBytes === 0) return Buffer.alloc(0);
-    const parts: Buffer[] = [];
-    let total = 0;
-    for (let i = this.blocks.length - 1; i >= this.head && total < cap; i -= 1) {
-      const block = this.blocks[i];
-      if (!block || block.used === 0) continue;
-      if (total + block.used <= cap) {
-        parts.push(block.buf.subarray(0, block.used));
-        total += block.used;
-      } else {
-        const need = cap - total;
-        parts.push(block.buf.subarray(block.used - need, block.used));
-        total = cap;
-      }
-    }
-    if (parts.length === 1) return Buffer.from(parts[0]);
-    parts.reverse();
-    return Buffer.concat(parts, total);
-  }
-
-  readTailChunks(maxBytes: number): Buffer[] {
-    const cap = Math.max(0, Math.min(maxBytes | 0, this.capBytes));
-    if (cap === 0 || this.totalBytes === 0) return [];
-    const out: Buffer[] = [];
-    let remaining = cap;
-    for (let i = this.blocks.length - 1; i >= this.head && remaining > 0; i -= 1) {
-      const block = this.blocks[i];
-      if (!block || block.used === 0) continue;
-      if (block.lens !== null) {
-        let end = block.used;
-        for (let c = block.lensCount - 1; c >= 0 && remaining > 0; c -= 1) {
-          const chunkLen = block.lens[c];
-          const start = end - chunkLen;
-          if (chunkLen <= remaining) {
-            out.push(Buffer.from(block.buf.subarray(start, end)));
-            remaining -= chunkLen;
-          } else {
-            out.push(Buffer.from(block.buf.subarray(end - remaining, end)));
-            remaining = 0;
-          }
-          end = start;
-        }
-      } else if (block.used <= remaining) {
-        out.push(Buffer.from(block.buf.subarray(0, block.used)));
-        remaining -= block.used;
-      } else {
-        out.push(Buffer.from(block.buf.subarray(block.used - remaining, block.used)));
-        remaining = 0;
-      }
-    }
-    out.reverse();
-    return out;
-  }
-
-  readNewestWholeChunks(maxBytes: number): Buffer | null {
-    if (this.totalBytes === 0 || maxBytes <= 0) return null;
-    const kept: Buffer[] = [];
-    let bytes = 0;
-    outer: for (let i = this.blocks.length - 1; i >= this.head; i -= 1) {
-      const block = this.blocks[i];
-      if (!block || block.used === 0) continue;
-      if (block.lens !== null) {
-        let end = block.used;
-        for (let c = block.lensCount - 1; c >= 0; c -= 1) {
-          const chunkLen = block.lens[c];
-          const start = end - chunkLen;
-          if (kept.length > 0 && bytes + chunkLen > maxBytes) break outer;
-          kept.push(block.buf.subarray(start, end));
-          bytes += chunkLen;
-          end = start;
-        }
-      } else {
-        if (kept.length > 0 && bytes + block.used > maxBytes) break;
-        if (kept.length === 0 && !this.trackChunks && block.used > maxBytes) {
-          kept.push(block.buf.subarray(block.used - maxBytes, block.used));
-          bytes += maxBytes;
-          break;
-        }
-        kept.push(block.buf.subarray(0, block.used));
-        bytes += block.used;
-      }
-    }
-    if (bytes === 0) return null;
-    if (kept.length === 1) return Buffer.from(kept[0]);
-    kept.reverse();
-    return Buffer.concat(kept, bytes);
-  }
-}
+// Per-session tail buffer cap, scaled to host RAM so 8-16 GiB machines stay
+// comfortable with many open panes while high-RAM machines keep 4 MB of raw
+// TUI recovery history per busy terminal.
+const GIB = 1024 * 1024 * 1024;
+const TOTAL_RAM_BYTES = totalmem();
+const TAIL_BUFFER_BYTES =
+  TOTAL_RAM_BYTES <= 8 * GIB
+    ? 1 * 1024 * 1024
+    : TOTAL_RAM_BYTES <= 16 * GIB
+      ? 2 * 1024 * 1024
+      : 4 * 1024 * 1024;
 
 // Full snapshot of the live tail bytes as one Buffer, or null when empty.
 // Only for the rare reattach paths.
@@ -599,10 +456,14 @@ const DETACHED_BACKLOG_BYTES = 16 * 1024 * 1024;
 // Detached backlogs below this size replay raw bytes verbatim; larger bursts
 // compact through the native VT reducer when loaded so massive background
 // redraw storms stay tiny and resume fast.
-const DETACHED_VT_COMPACT_THRESHOLD_BYTES = 2 * 1024 * 1024;
+const DETACHED_VT_COMPACT_THRESHOLD_BYTES = Math.min(
+  2 * 1024 * 1024,
+  Math.floor(TAIL_BUFFER_BYTES / 2),
+);
 const DETACHED_VT_SCROLLBACK_LINES = 3_000;
 
 function disposeDetachedVt(s: Session): void {
+  s.detachedVtSeeded = false;
   if (!s.detachedVt) return;
   const vt = s.detachedVt;
   s.detachedVt = null;
@@ -667,7 +528,20 @@ function appendDetached(s: Session, chunk: Buffer): void {
         const vt = accel.vtCreate(s.cols, s.rows, DETACHED_VT_SCROLLBACK_LINES, 0);
         accel.vtSetDetached(vt, true);
         s.detachedVt = vt;
-        flushDetachedToVt(s);
+        // s.tail holds pre-pause output followed by s.detachedBacklog as its suffix.
+        // Seeding from s.tail preserves pre-pause scrollback before CSI 3J; if no
+        // pre-pause history sits in s.tail, omit CSI 3J on replay so the renderer's
+        // existing pre-pause scrollback is never wiped.
+        if (s.tail.bytes > s.detachedBacklog.bytes) {
+          s.tail.forEachBlock((slice) => {
+            accel.vtIngest(vt, slice, true);
+          });
+          s.detachedBacklog.clear();
+          s.detachedVtSeeded = true;
+        } else {
+          s.detachedVtSeeded = false;
+          flushDetachedToVt(s);
+        }
       } catch {
         disposeDetachedVt(s);
       }
@@ -986,10 +860,7 @@ async function spawnWithSessionLock(
       // duplicated fragment applied on top of the freshly replayed frame desyncs
       // the cursor — the exact garble raw-tail reattach exists to prevent. Drop
       // the pending queue + timer here so the tail snapshot is the sole delivery.
-      if (existing.flushTimer) {
-        clearTimeout(existing.flushTimer);
-        existing.flushTimer = null;
-      }
+      unscheduleSharedFlush(existing);
       existing.pendingChunks = [];
       existing.pendingBytes = 0;
       // A renderer can disappear while the session is host-sleep-paused. The
@@ -1386,7 +1257,6 @@ async function doSpawnRemote(
     exitChannel: `pty:exit:${opts.id}`,
     pendingChunks: [],
     pendingBytes: 0,
-    flushTimer: null,
     flowHolds: new Set<FlowHoldReason>(),
     renderUnackedBytes: 0,
     renderAckSeen: false,
@@ -1400,6 +1270,7 @@ async function doSpawnRemote(
     attached: true,
     detachedBacklog: new PackedByteQueue(DETACHED_BACKLOG_BYTES, false),
     detachedVt: null,
+    detachedVtSeeded: false,
     disposed: false,
     exitEmitted: false,
     sanctioned: false,
@@ -1415,7 +1286,7 @@ async function doSpawnRemote(
     if (current && current !== session) return;
     const s = current ?? session;
     if (s.exitEmitted) {
-      if (current === session) sessions.delete(opts.id);
+      if (current === session) unregisterSession(opts.id);
       const t0 = pendingKills.get(opts.id);
       if (t0) {
         clearTimeout(t0);
@@ -1435,10 +1306,10 @@ async function doSpawnRemote(
       if (!strandedBindings.has(opts.id)) {
         stashWebContents(opts.id, s);
       }
-      if (s.flushTimer) clearTimeout(s.flushTimer);
+      unscheduleSharedFlush(s);
       clearDetachedBacklog(s);
     }
-    if (current === session) sessions.delete(opts.id);
+    if (current === session) unregisterSession(opts.id);
     const t = pendingKills.get(opts.id);
     if (t) {
       clearTimeout(t);
@@ -1455,7 +1326,7 @@ async function doSpawnRemote(
     }
   });
 
-  sessions.set(opts.id, session);
+  registerSession(opts.id, session);
   const waiters = spawnWaiters.get(opts.id) ?? [];
   spawnWaiters.delete(opts.id);
   for (const w of waiters) {
@@ -1855,7 +1726,6 @@ function doSpawn(
     exitChannel: `pty:exit:${opts.id}`,
     pendingChunks: [],
     pendingBytes: 0,
-    flushTimer: null,
     flowHolds: new Set<FlowHoldReason>(),
     renderUnackedBytes: 0,
     renderAckSeen: false,
@@ -1869,6 +1739,7 @@ function doSpawn(
     attached: true,
     detachedBacklog: new PackedByteQueue(DETACHED_BACKLOG_BYTES, false),
     detachedVt: null,
+    detachedVtSeeded: false,
     disposed: false,
     exitEmitted: false,
     sanctioned: false,
@@ -1931,7 +1802,7 @@ function doSpawn(
       // OS severed the ConPTY during sleep and node-pty fired onExit only now).
       // Don't emit a second exit — the renderer already reacted — just finish
       // the map/waiter teardown idempotently.
-      if (current === session) sessions.delete(opts.id);
+      if (current === session) unregisterSession(opts.id);
       const t0 = pendingKills.get(opts.id);
       if (t0) {
         clearTimeout(t0);
@@ -1957,10 +1828,10 @@ function doSpawn(
       if (!strandedBindings.has(opts.id)) {
         stashWebContents(opts.id, s);
       }
-      if (s.flushTimer) clearTimeout(s.flushTimer);
+      unscheduleSharedFlush(s);
       clearDetachedBacklog(s);
     }
-    if (current === session) sessions.delete(opts.id);
+    if (current === session) unregisterSession(opts.id);
     releaseNativeProfileSessionLeases(s);
     revokePaneAccess(s);
     const t = pendingKills.get(opts.id);
@@ -1979,7 +1850,7 @@ function doSpawn(
     }
   });
 
-  sessions.set(opts.id, session);
+  registerSession(opts.id, session);
   const waiters = spawnWaiters.get(opts.id) ?? [];
   spawnWaiters.delete(opts.id);
   for (const w of waiters) {
@@ -2142,11 +2013,7 @@ function enqueueData(id: string, data: string | Buffer): void {
     return;
   }
 
-  if (s.flushTimer) return;
-  s.flushTimer = setTimeout(() => {
-    s.flushTimer = null;
-    flushDataNow(s);
-  }, FLUSH_MS);
+  scheduleSharedFlush(s);
 }
 
 // Called by the renderer when a TerminalPane unmounts (workspace switch). Any
@@ -2167,10 +2034,7 @@ export function pause(id: string): void {
     s.pendingChunks = [];
     s.pendingBytes = 0;
   }
-  if (s.flushTimer) {
-    clearTimeout(s.flushTimer);
-    s.flushTimer = null;
-  }
+  unscheduleSharedFlush(s);
 }
 
 // Power events are main-process-owned, while xterm is renderer-owned. Before
@@ -2204,7 +2068,7 @@ export function resume(id: string, redraw = false): void {
       try {
         const accel = getNativeAccel();
         if (accel) {
-          const replay = accel.vtTakeDetachedReplay(s.detachedVt);
+          const replay = accel.vtTakeDetachedReplay(s.detachedVt, s.detachedVtSeeded);
           if (replay && replay.byteLength > 0) merged = replay;
         }
       } catch {
@@ -2377,17 +2241,11 @@ export function detach(id: string): void {
   clearDetachedBacklog(s);
   s.pendingChunks = [];
   s.pendingBytes = 0;
-  if (s.flushTimer) {
-    clearTimeout(s.flushTimer);
-    s.flushTimer = null;
-  }
+  unscheduleSharedFlush(s);
 }
 
 function flushDataNow(s: Session): void {
-  if (s.flushTimer) {
-    clearTimeout(s.flushTimer);
-    s.flushTimer = null;
-  }
+  unscheduleSharedFlush(s);
   if (s.pendingChunks.length === 0) return;
   // Headless eval: no renderer sink, so we just drop the buffered bytes —
   // taps already saw them and that's all main needs.
@@ -2900,10 +2758,7 @@ export function detachForWebContents(wc: WebContents): void {
     clearDetachedBacklog(s);
     s.pendingChunks = [];
     s.pendingBytes = 0;
-    if (s.flushTimer) {
-      clearTimeout(s.flushTimer);
-      s.flushTimer = null;
-    }
+    unscheduleSharedFlush(s);
   }
 }
 
@@ -2948,11 +2803,11 @@ export function sweepDeadSessions(): string[] {
       }
     }
     if (!strandedBindings.has(id)) stashWebContents(id, s);
-    if (s.flushTimer) clearTimeout(s.flushTimer);
+    unscheduleSharedFlush(s);
     clearDetachedBacklog(s);
     releaseNativeProfileSessionLeases(s);
     revokePaneAccess(s);
-    sessions.delete(id);
+    unregisterSession(id);
     const waiters = exitWaiters.get(id) ?? [];
     exitWaiters.delete(id);
     for (const w of waiters) {
@@ -3060,12 +2915,12 @@ async function disposeSessionsGraceful(
     } catch {
       /* ignore */
     }
-    if (s.flushTimer) clearTimeout(s.flushTimer);
+    unscheduleSharedFlush(s);
     s.tail.clear();
     clearDetachedBacklog(s);
     releaseNativeProfileSessionLeases(s);
     revokePaneAccess(s);
-    sessions.delete(id);
+    unregisterSession(id);
   }
   if (process.platform !== "win32") {
     // Match an actual terminal hangup for every process that belonged to the
@@ -3222,7 +3077,7 @@ export function sleepOutput(
     if (s.detachedVt) {
       try {
         const accel = getNativeAccel();
-        const compacted = accel?.vtTakeDetachedReplay(s.detachedVt);
+        const compacted = accel?.vtTakeDetachedReplay(s.detachedVt, s.detachedVtSeeded);
         if (compacted && compacted.byteLength > 0) {
           s.detachedBacklog.append(compacted);
         }
@@ -3332,12 +3187,12 @@ function killNow(id: string): void {
   } else {
     beginPosixPtyTreeTeardown(posixTree);
   }
-  if (s.flushTimer) clearTimeout(s.flushTimer);
+  unscheduleSharedFlush(s);
   s.tail.clear();
   clearDetachedBacklog(s);
   releaseNativeProfileSessionLeases(s);
   revokePaneAccess(s);
   // A same-id respawn starts a fresh shell; the rail must not keep the old one busy.
   setShellBusy(s, false);
-  sessions.delete(id);
+  unregisterSession(id);
 }

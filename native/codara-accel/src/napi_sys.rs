@@ -2,7 +2,7 @@
 //!
 //! - Linux: dynamic ELF symbols resolve against Node/Electron automatically.
 //! - macOS: linked with `-undefined dynamic_lookup` via `build.rs`.
-//! - Windows: resolved dynamically at module init via `GetModuleHandleW(NULL)` + `GetProcAddress`.
+//! - Windows: resolved dynamically once via `GetModuleHandleW(NULL)` / `node.dll` + `GetProcAddress`.
 
 #![allow(non_camel_case_types, dead_code)]
 
@@ -11,6 +11,8 @@ use std::ffi::{c_char, c_void};
 pub type napi_env = *mut c_void;
 pub type napi_value = *mut c_void;
 pub type napi_ref = *mut c_void;
+pub type napi_deferred = *mut c_void;
+pub type napi_async_work = *mut c_void;
 pub type napi_callback_info = *mut c_void;
 pub type napi_handle_scope = *mut c_void;
 pub type napi_status = i32;
@@ -20,6 +22,16 @@ pub type napi_property_attributes = u32;
 
 pub type napi_callback = Option<unsafe extern "C" fn(napi_env, napi_callback_info) -> napi_value>;
 pub type napi_finalize = Option<unsafe extern "C" fn(napi_env, *mut c_void, *mut c_void)>;
+pub type napi_async_execute_callback = Option<unsafe extern "C" fn(napi_env, *mut c_void)>;
+pub type napi_async_complete_callback =
+    Option<unsafe extern "C" fn(napi_env, napi_status, *mut c_void)>;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct napi_type_tag {
+    pub lower: u64,
+    pub upper: u64,
+}
 
 pub const NAPI_OK: napi_status = 0;
 
@@ -78,7 +90,8 @@ macro_rules! define_napi_symbols {
         #[cfg(windows)]
         mod imp {
             use super::*;
-            use std::sync::atomic::{AtomicBool, Ordering};
+            use std::cell::UnsafeCell;
+            use std::sync::Once;
 
             #[link(name = "kernel32")]
             extern "system" {
@@ -86,45 +99,83 @@ macro_rules! define_napi_symbols {
                 fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const c_char) -> *mut c_void;
             }
 
+            const NODE_DLL_W: &[u16] = &[
+                b'n' as u16,
+                b'o' as u16,
+                b'd' as u16,
+                b'e' as u16,
+                b'.' as u16,
+                b'd' as u16,
+                b'l' as u16,
+                b'l' as u16,
+                0,
+            ];
+
             struct NapiTable {
                 $(
-                    $name: Option<unsafe extern "C" fn( $($arg_ty),* ) -> $ret>,
+                    $name: unsafe extern "C" fn( $($arg_ty),* ) -> $ret,
                 )*
             }
 
-            static mut TABLE: NapiTable = NapiTable {
-                $(
-                    $name: None,
-                )*
-            };
-            static INIT_OK: AtomicBool = AtomicBool::new(false);
+            struct NapiTableCell(UnsafeCell<Option<NapiTable>>);
+            // Access is synchronized by `INIT: Once`; writes only happen inside `call_once`.
+            unsafe impl Sync for NapiTableCell {}
+
+            static INIT: Once = Once::new();
+            static TABLE: NapiTableCell = NapiTableCell(UnsafeCell::new(None));
+
+            unsafe fn resolve_symbol(
+                host: *mut c_void,
+                node_dll: *mut c_void,
+                sym_name: *const c_char,
+            ) -> *mut c_void {
+                if !host.is_null() {
+                    let proc_ptr = GetProcAddress(host, sym_name);
+                    if !proc_ptr.is_null() {
+                        return proc_ptr;
+                    }
+                }
+                if !node_dll.is_null() {
+                    return GetProcAddress(node_dll, sym_name);
+                }
+                std::ptr::null_mut()
+            }
 
             pub unsafe fn init_platform_napi() -> bool {
-                if INIT_OK.load(Ordering::Acquire) {
-                    return true;
-                }
-                let host = GetModuleHandleW(std::ptr::null());
-                if host.is_null() {
-                    return false;
-                }
-                $(
-                    {
-                        let sym_name = concat!(stringify!($name), "\0");
-                        let proc_ptr = GetProcAddress(host, sym_name.as_ptr() as *const c_char);
-                        if proc_ptr.is_null() {
-                            return false;
-                        }
-                        TABLE.$name = Some(std::mem::transmute(proc_ptr));
+                INIT.call_once(|| {
+                    let host = GetModuleHandleW(std::ptr::null());
+                    let node_dll = GetModuleHandleW(NODE_DLL_W.as_ptr());
+                    if host.is_null() && node_dll.is_null() {
+                        return;
                     }
-                )*
-                INIT_OK.store(true, Ordering::Release);
-                true
+                    let resolved = (|| -> Option<NapiTable> {
+                        Some(NapiTable {
+                            $(
+                                $name: {
+                                    let sym_name = concat!(stringify!($name), "\0");
+                                    let proc_ptr = resolve_symbol(
+                                        host,
+                                        node_dll,
+                                        sym_name.as_ptr() as *const c_char,
+                                    );
+                                    if proc_ptr.is_null() {
+                                        return None;
+                                    }
+                                    std::mem::transmute(proc_ptr)
+                                },
+                            )*
+                        })
+                    })();
+                    *TABLE.0.get() = resolved;
+                });
+                (*TABLE.0.get()).is_some()
             }
 
             $(
                 #[inline]
                 pub unsafe fn $name( $($arg : $arg_ty),* ) -> $ret {
-                    (TABLE.$name.unwrap_unchecked())( $($arg),* )
+                    let table = (*TABLE.0.get()).as_ref().unwrap_unchecked();
+                    (table.$name)( $($arg),* )
                 }
             )*
         }
@@ -310,4 +361,60 @@ define_napi_symbols! {
         finalize_hint: *mut c_void,
     ) -> napi_status;
     fn napi_get_instance_data(env: napi_env, data: *mut *mut c_void) -> napi_status;
+    fn napi_type_tag_object(
+        env: napi_env,
+        value: napi_value,
+        type_tag: *const napi_type_tag,
+    ) -> napi_status;
+    fn napi_check_object_type_tag(
+        env: napi_env,
+        value: napi_value,
+        type_tag: *const napi_type_tag,
+        result: *mut bool,
+    ) -> napi_status;
+    fn napi_is_array(env: napi_env, value: napi_value, result: *mut bool) -> napi_status;
+    fn napi_get_named_property(
+        env: napi_env,
+        object: napi_value,
+        utf8name: *const c_char,
+        result: *mut napi_value,
+    ) -> napi_status;
+    fn napi_has_named_property(
+        env: napi_env,
+        object: napi_value,
+        utf8name: *const c_char,
+        result: *mut bool,
+    ) -> napi_status;
+    fn napi_create_error(
+        env: napi_env,
+        code: napi_value,
+        msg: napi_value,
+        result: *mut napi_value,
+    ) -> napi_status;
+    fn napi_create_promise(
+        env: napi_env,
+        deferred: *mut napi_deferred,
+        promise: *mut napi_value,
+    ) -> napi_status;
+    fn napi_resolve_deferred(
+        env: napi_env,
+        deferred: napi_deferred,
+        resolution: napi_value,
+    ) -> napi_status;
+    fn napi_reject_deferred(
+        env: napi_env,
+        deferred: napi_deferred,
+        rejection: napi_value,
+    ) -> napi_status;
+    fn napi_create_async_work(
+        env: napi_env,
+        async_resource: napi_value,
+        async_resource_name: napi_value,
+        execute: napi_async_execute_callback,
+        complete: napi_async_complete_callback,
+        data: *mut c_void,
+        result: *mut napi_async_work,
+    ) -> napi_status;
+    fn napi_delete_async_work(env: napi_env, work: napi_async_work) -> napi_status;
+    fn napi_queue_async_work(env: napi_env, work: napi_async_work) -> napi_status;
 }

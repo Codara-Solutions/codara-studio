@@ -538,28 +538,45 @@ async function main() {
         `${procsFull ? procsFull.length : 0} procs in ${elapsedFull.toFixed(2)} ms`,
       );
 
-      if (process.platform === "linux") {
-        const missingTty = accel.listTtyProcessesFast("pts/999999");
+      if (process.platform === "linux" || process.platform === "darwin") {
+        const missingTty = accel.listTtyProcessesFast(
+          process.platform === "linux" ? "pts/999999" : "ttys999999",
+        );
         check("listTtyProcessesFast missing tty returns empty array", Array.isArray(missingTty) && missingTty.length === 0);
         check("listTtyProcessesFast rejects path traversal", accel.listTtyProcessesFast("../etc/passwd") === null);
 
-        // Find any active pts device on the system to verify real /proc tty_nr matching.
-        let activePts = null;
-        try {
-          const ptsEntries = fs.readdirSync("/dev/pts").filter((n) => /^\d+$/.test(n));
-          for (const n of ptsEntries) {
-            const list = accel.listTtyProcessesFast(`pts/${n}`);
-            if (Array.isArray(list) && list.length > 0) {
-              activePts = { tty: `pts/${n}`, list };
-              break;
+        // Find any active TTY device on the system to verify real device matching + startTicks.
+        let activeTty = null;
+        if (process.platform === "linux") {
+          try {
+            const ptsEntries = fs.readdirSync("/dev/pts").filter((n) => /^\d+$/.test(n));
+            for (const n of ptsEntries) {
+              const list = accel.listTtyProcessesFast(`pts/${n}`);
+              if (Array.isArray(list) && list.length > 0) {
+                activeTty = { tty: `pts/${n}`, list };
+                break;
+              }
             }
+          } catch {
+            // /dev/pts may be inaccessible in minimal sandboxes.
           }
-        } catch {
-          // /dev/pts may be inaccessible in minimal sandboxes.
+        } else {
+          try {
+            const ttyEntries = fs.readdirSync("/dev").filter((n) => /^ttys\d+$/.test(n));
+            for (const n of ttyEntries) {
+              const list = accel.listTtyProcessesFast(n);
+              if (Array.isArray(list) && list.length > 0) {
+                activeTty = { tty: n, list };
+                break;
+              }
+            }
+          } catch {
+            // /dev may be restricted.
+          }
         }
-        if (activePts) {
+        if (activeTty) {
           const tTty = performance.now();
-          const byFullPath = accel.listTtyProcessesFast(`/dev/${activePts.tty}`);
+          const byFullPath = accel.listTtyProcessesFast(`/dev/${activeTty.tty}`);
           const ttyMs = performance.now() - tTty;
           const validShape =
             Array.isArray(byFullPath) &&
@@ -571,19 +588,36 @@ async function main() {
                 Number.isInteger(p.ppid) &&
                 Number.isInteger(p.pgid) &&
                 typeof p.stat === "string" &&
-                p.stat.length >= 1,
+                p.stat.length >= 1 &&
+                Number.isSafeInteger(p.startTicks) &&
+                p.startTicks >= 0,
             );
           check(
-            "listTtyProcessesFast matches real Linux /dev/pts device",
+            "listTtyProcessesFast matches real POSIX TTY with startTicks",
             validShape,
-            `${activePts.tty}: ${byFullPath ? byFullPath.length : 0} procs in ${ttyMs.toFixed(2)} ms`,
+            `${activeTty.tty}: ${byFullPath ? byFullPath.length : 0} procs in ${ttyMs.toFixed(2)} ms`,
           );
         } else {
-          console.log("SKIP no active /dev/pts processes visible in sandbox");
+          console.log("SKIP no active TTY processes visible in sandbox");
+        }
+        if (process.platform === "darwin") {
+          const procs = accel.listProcessesFast(false);
+          const self = procs && procs.find((p) => p.pid === process.pid);
+          check(
+            "macOS listProcessesFast reports Unix epoch seconds and pgid/sid",
+            Boolean(
+              self &&
+                self.startTicks >= 1_000_000_000 &&
+                self.startTicks < 5_000_000_000 &&
+                self.processGroupId > 0 &&
+                self.sessionId > 0,
+            ),
+            self ? JSON.stringify(self) : "missing self",
+          );
         }
       } else {
         check(
-          "listTtyProcessesFast returns null on non-Linux OS",
+          "listTtyProcessesFast returns null on unsupported OS",
           accel.listTtyProcessesFast("ttys000") === null,
         );
       }
@@ -1046,6 +1080,199 @@ async function main() {
           `RSS delta ${leakDeltaMb.toFixed(2)} MB`,
         );
       }
+
+      // 9h. Type-tag handle safety, borrow_bytes typedarray checks, and clearScrollback flag
+      {
+        const badHandles = [{}, Buffer.alloc(8), 42, null, "vt"];
+        let allRejected = true;
+        for (const bad of badHandles) {
+          try {
+            accel.vtRenderPlainScreen(bad);
+            allRejected = false;
+          } catch {
+            // Expected TypeError
+          }
+        }
+        check("VT handle type-tag rejects non-VT objects and buffers", allRejected);
+
+        let rejectedNonByteTa = true;
+        for (const badTa of [new Uint16Array(4), new Int32Array(4), new Float64Array(2)]) {
+          try {
+            accel.stripAnsiFast(badTa);
+            rejectedNonByteTa = false;
+          } catch {
+            // Expected TypeError
+          }
+        }
+        const okByteTa =
+          accel.stripAnsiFast(new Uint8Array(Buffer.from("\x1b[31mhi\x1b[0m"))) === "hi" &&
+          accel.stripAnsiFast(new Uint8ClampedArray(Buffer.from("ok"))) === "ok" &&
+          accel.stripAnsiFast(new Int8Array(Buffer.from("ab"))) === "ab";
+        check(
+          "borrow_bytes accepts byte TypedArrays and rejects wider TypedArrays",
+          rejectedNonByteTa && okByteTa,
+        );
+
+        const hZero = accel.vtCreate(80, 24, 0, 0);
+        accel.vtIngest(hZero, Buffer.from("no tail stored\r\n"), true);
+        const replayPreserve = accel.vtTakeDetachedReplay(hZero, false).toString("utf8");
+        accel.vtIngest(hZero, Buffer.from("second\r\n"), true);
+        const replayClear = accel.vtTakeDetachedReplay(hZero, true).toString("utf8");
+        check(
+          "vtCreate honors 0 tail cap and vtTakeDetachedReplay clearScrollback flag",
+          accel.vtTailBytes(hZero) === 0 &&
+            !replayPreserve.includes("\x1b[3J") &&
+            replayClear.includes("\x1b[3J"),
+        );
+        accel.vtDispose(hZero);
+      }
+
+      // 9i. vtCompactScrollback, vtRenderForDisplay, and vtRenderScreenLines
+      {
+        const compact = accel.vtCompactScrollback(
+          "",
+          [Buffer.from("\x1b[1;31mbold red\x1b[0m\r\nplain\r\n")],
+          80,
+          10,
+          200,
+          64 * 1024,
+        );
+        const display = accel.vtRenderForDisplay(
+          [
+            "$ codex\r\n",
+            Buffer.from("\x1b[?1049h\x1b[H\x1b[2J\x1b[2;1HALT FRAME"),
+          ],
+          60,
+          10,
+          200,
+          64 * 1024,
+        );
+        const screenLines = accel.vtRenderScreenLines(
+          Buffer.from(`${"\u{1F600}".repeat(12)}NEXT\r\n`),
+          24,
+          6,
+          20,
+        );
+        check(
+          "vtCompactScrollback emits canonical SGR resume form",
+          compact.includes("\x1b[0;1;31mbold red\x1b[0m") && compact.includes("\x1b[3;1H"),
+          JSON.stringify(compact),
+        );
+        check(
+          "vtRenderForDisplay renders history + alt frame without switching screens",
+          display.includes("$ codex") &&
+            display.includes("ALT FRAME") &&
+            !display.includes("?1049") &&
+            display.endsWith("\r\n"),
+          JSON.stringify(display),
+        );
+        check(
+          "vtRenderScreenLines joins Unicode-11 wrapped emoji rows cleanly",
+          screenLines.altScreen === false &&
+            screenLines.lines.length === 1 &&
+            screenLines.lines[0] === `${"\u{1F600}".repeat(12)}NEXT`,
+          JSON.stringify(screenLines),
+        );
+      }
+    }
+
+    // ── 10. Async untracked line counter + parallel FS walker & fuzzy search ─
+    {
+      const asyncDir = path.join(tmpDir, "async-fs");
+      fs.mkdirSync(path.join(asyncDir, "src", "deep"), { recursive: true });
+      fs.mkdirSync(path.join(asyncDir, "node_modules", "pkg"), { recursive: true });
+      fs.mkdirSync(path.join(asyncDir, ".git", "objects"), { recursive: true });
+      fs.writeFileSync(path.join(asyncDir, "src", "index.ts"), "a\nb\nc\n");
+      fs.writeFileSync(path.join(asyncDir, "src", "deep", "café.ts"), "x\ny");
+      fs.writeFileSync(path.join(asyncDir, "src", "bin.dat"), Buffer.from([1, 2, 0, 4]));
+      fs.writeFileSync(path.join(asyncDir, ".env"), "SECRET=1\n");
+      fs.writeFileSync(path.join(asyncDir, "node_modules", "pkg", "ignored.js"), "ignored\n");
+      fs.writeFileSync(path.join(asyncDir, ".git", "objects", "pack"), "git\n");
+      if (process.platform !== "win32") {
+        // Symlink loop back to parent must never hang or duplicate files.
+        fs.symlinkSync(asyncDir, path.join(asyncDir, "src", "loop-link"));
+        fs.symlinkSync(path.join(asyncDir, "src", "index.ts"), path.join(asyncDir, "src", "file-link.ts"));
+      }
+
+      const rels = ["src/index.ts", "src/deep/café.ts", "src/bin.dat"];
+      const syncStats = accel.countUntrackedLinesFast(asyncDir, rels, 512 * 1024, 100, 10 * 1024 * 1024);
+      const asyncStats = await accel.countUntrackedLinesAsync(asyncDir, rels, 512 * 1024, 100, 10 * 1024 * 1024);
+      check(
+        "countUntrackedLinesAsync matches countUntrackedLinesFast",
+        JSON.stringify(asyncStats) === JSON.stringify(syncStats),
+        JSON.stringify(asyncStats),
+      );
+
+      const walked = await accel.walkWorkspaceFilesAsync(asyncDir, ["node_modules", ".git"], 100);
+      const sortedWalked = walked.files.slice().sort();
+      check(
+        "walkWorkspaceFilesAsync skips ignored dirs & symlinks, preserves UTF-8",
+        walked.truncated === false &&
+          sortedWalked.includes(".env") &&
+          sortedWalked.includes("src/index.ts") &&
+          sortedWalked.includes("src/deep/café.ts") &&
+          sortedWalked.includes("src/bin.dat") &&
+          !sortedWalked.some((p) => p.includes("node_modules") || p.includes(".git") || p.includes("loop-link") || p.includes("file-link")),
+        JSON.stringify(sortedWalked),
+      );
+
+      const walkedCap = await accel.walkWorkspaceFilesAsync(asyncDir, ["node_modules", ".git"], 2);
+      check(
+        "walkWorkspaceFilesAsync honors maxFiles and sets truncated",
+        walkedCap.files.length === 2 && walkedCap.truncated === true,
+        JSON.stringify(walkedCap),
+      );
+
+      const subRes = await accel.searchFilesFuzzyAsync({
+        root: asyncDir,
+        tokens: ["src", "caf"],
+        namePart: "caf",
+        fuzzy: false,
+        includeHidden: false,
+        skippedNames: ["node_modules", ".git"],
+        skippedPrefixes: [],
+        maxCandidates: 50,
+        maxEntries: 10000,
+        maxDepth: 10,
+        timeoutMs: 2000,
+      });
+      check(
+        "searchFilesFuzzyAsync substring mode matches UTF-8 and skips hidden/ignored",
+        subRes.truncated === false &&
+          subRes.matches.length === 1 &&
+          subRes.matches[0] === "src/deep/café.ts",
+        JSON.stringify(subRes),
+      );
+
+      const hiddenRes = await accel.searchFilesFuzzyAsync({
+        root: asyncDir,
+        tokens: [".env"],
+        namePart: ".env",
+        fuzzy: false,
+        includeHidden: true,
+        skippedNames: ["node_modules", ".git"],
+        skippedPrefixes: [],
+      });
+      check(
+        "searchFilesFuzzyAsync finds hidden files when includeHidden=true",
+        hiddenRes.matches.includes(".env"),
+        JSON.stringify(hiddenRes),
+      );
+
+      const fuzzyRes = await accel.searchFilesFuzzyAsync({
+        root: asyncDir,
+        tokens: ["sdct"],
+        namePart: "ct",
+        fuzzy: true,
+        includeHidden: false,
+        skippedNames: ["node_modules", ".git"],
+        skippedPrefixes: [],
+      });
+      check(
+        "searchFilesFuzzyAsync fuzzy subsequence mode matches across segments",
+        fuzzyRes.matches.includes("src/deep/café.ts"),
+        JSON.stringify(fuzzyRes),
+      );
     }
   } finally {
     if (prevEnvAccel === undefined) delete process.env.CODARA_ACCEL;

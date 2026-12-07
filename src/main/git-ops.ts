@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { open, readFile, rmdir, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { isRemotePath } from "@shared/remote";
 import type {
   GitDiff,
@@ -13,6 +15,7 @@ import type {
   GitOpResult,
   GitStatus,
 } from "@shared/types";
+import { gitChildEnv } from "./git-env";
 import {
   NETWORK_TIMEOUT_MS,
   errorText,
@@ -21,6 +24,45 @@ import {
 } from "./git-exec";
 import { limitUntracked, MAX_LISTED_UNTRACKED } from "./git-untracked-limit";
 import { getNativeAccel } from "./native-accel";
+
+const execFileAsync = promisify(execFile);
+const STATUS_TIMEOUT_MS = 20_000;
+const STATUS_MAX_BUFFER = 16 * 1024 * 1024;
+
+async function runGitBuffer(
+  cwd: string,
+  args: string[],
+  opts: { timeout?: number; env?: NodeJS.ProcessEnv } = {},
+): Promise<{ stdout: Buffer; stderr: Buffer }> {
+  if (isRemotePath(cwd)) {
+    const res = await runGit(cwd, args, opts);
+    return {
+      stdout: Buffer.from(res.stdout, "utf8"),
+      stderr: Buffer.from(res.stderr, "utf8"),
+    };
+  }
+  try {
+    const { stdout, stderr } = await execFileAsync(
+      "git",
+      ["-C", cwd, "-c", "credential.interactive=false", ...args],
+      {
+        encoding: "buffer",
+        windowsHide: true,
+        maxBuffer: STATUS_MAX_BUFFER,
+        timeout: opts.timeout ?? STATUS_TIMEOUT_MS,
+        env: gitChildEnv(opts.env ?? process.env),
+      },
+    );
+    return {
+      stdout: Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout, "utf8"),
+      stderr: Buffer.isBuffer(stderr) ? stderr : Buffer.from(stderr, "utf8"),
+    };
+  } catch (err) {
+    const e = err as { stderr?: unknown };
+    if (Buffer.isBuffer(e?.stderr)) e.stderr = e.stderr.toString("utf8");
+    throw err;
+  }
+}
 
 // The git backend for the Source Control panel: cached status / log reads
 // plus the mutating operations (stage, commit, push, …). Every git call goes
@@ -53,22 +95,49 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
-// A TTL cache that also coalesces concurrent callers onto one computation —
-// the panel polls on a timer and several effects can ask at once.
+const MAX_CACHED_READER_ENTRIES = 64;
+
+// A bounded LRU + TTL cache that also coalesces concurrent callers onto one
+// computation: the panel polls on a timer and several effects can ask at once.
 function makeCachedReader<T>(ttlMs: number, compute: (cwd: string) => Promise<T>) {
   const cache = new Map<string, CacheEntry<T>>();
   const inFlight = new Map<string, Promise<T>>();
 
+  function evictExpiredAndBound(now: number): void {
+    for (const [key, entry] of cache) {
+      if (entry.expiresAt <= now) cache.delete(key);
+    }
+    while (cache.size >= MAX_CACHED_READER_ENTRIES) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+
   function read(cwd: string): Promise<T> {
+    const now = Date.now();
     const hit = cache.get(cwd);
-    if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value);
+    if (hit) {
+      if (hit.expiresAt > now) {
+        // Refresh LRU recency.
+        cache.delete(cwd);
+        cache.set(cwd, hit);
+        return Promise.resolve(hit.value);
+      }
+      cache.delete(cwd);
+    }
 
     const pending = inFlight.get(cwd);
     if (pending) return pending;
 
     const promise = compute(cwd)
       .then((value) => {
-        cache.set(cwd, { value, expiresAt: Date.now() + ttlMs });
+        const storedAt = Date.now();
+        cache.delete(cwd);
+        if (cache.size >= MAX_CACHED_READER_ENTRIES) {
+          evictExpiredAndBound(storedAt);
+        }
+        cache.set(cwd, { value, expiresAt: storedAt + ttlMs });
         return value;
       })
       .finally(() => {
@@ -196,13 +265,21 @@ async function computeDiffStats(cwd: string): Promise<GitDiffStats> {
       const accel = getNativeAccel();
       if (accel) {
         try {
-          const stats = accel.countUntrackedLinesFast(
-            root,
-            untrackedPaths,
-            MAX_UNTRACKED_STAT_BYTES,
-            MAX_UNTRACKED_STAT_FILES,
-            MAX_UNTRACKED_TOTAL_BYTES,
-          );
+          const stats = accel.countUntrackedLinesAsync
+            ? await accel.countUntrackedLinesAsync(
+                root,
+                untrackedPaths,
+                MAX_UNTRACKED_STAT_BYTES,
+                MAX_UNTRACKED_STAT_FILES,
+                MAX_UNTRACKED_TOTAL_BYTES,
+              )
+            : accel.countUntrackedLinesFast(
+                root,
+                untrackedPaths,
+                MAX_UNTRACKED_STAT_BYTES,
+                MAX_UNTRACKED_STAT_FILES,
+                MAX_UNTRACKED_TOTAL_BYTES,
+              );
           for (const entry of stats) {
             if (entry.skipped) continue;
             unstaged.set(entry.path, {
@@ -276,7 +353,7 @@ export async function computeGitStatus(cwd: string): Promise<GitStatus> {
     // into one "dir/" entry, which the Changes panel would render as a
     // nameless row. Listing every file matches what the user expects to
     // commit and what the diff view can actually open.
-    const { stdout } = await runGit(cwd, [
+    const { stdout } = await runGitBuffer(cwd, [
       "status",
       "--porcelain=v2",
       "--branch",
@@ -341,13 +418,14 @@ function sortChanges(list: GitFileChange[]): void {
 }
 
 // Exported for the tests, which time it on synthetic git output.
-export function parseStatus(stdout: string): GitStatus {
-  if (stdout.length > NATIVE_PORCELAIN_MIN_BYTES) {
+export function parseStatus(stdout: string | Buffer): GitStatus {
+  const isBuf = Buffer.isBuffer(stdout);
+  if (isBuf || stdout.length > NATIVE_PORCELAIN_MIN_BYTES) {
     const accel = getNativeAccel();
     if (accel?.parsePorcelainV2LimitedFast) {
       try {
         const parsed = accel.parsePorcelainV2LimitedFast(
-          Buffer.from(stdout, "utf8"),
+          isBuf ? stdout : Buffer.from(stdout, "utf8"),
           MAX_LISTED_UNTRACKED,
         );
         const staged = parsed.staged as GitFileChange[];
@@ -371,9 +449,10 @@ export function parseStatus(stdout: string): GitStatus {
       }
     }
   }
+  const text = isBuf ? stdout.toString("utf8") : stdout;
   // `-z` makes every record (headers included) NUL-terminated and leaves
   // paths literal/unquoted.
-  const records = stdout.split("\0");
+  const records = text.split("\0");
   const staged: GitFileChange[] = [];
   const unstaged: GitFileChange[] = [];
   // Git prints untracked entries after every tracked one, so appending them

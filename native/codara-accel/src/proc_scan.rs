@@ -1,7 +1,7 @@
 //! Direct OS process table and TTY process readers (zero subprocess spawns).
 //!
 //! - Linux: direct `/proc` scan using `openat` + reusable stack buffer.
-//! - macOS: `sysctl([CTL_KERN, KERN_PROC, KERN_PROC_ALL])` + `KERN_PROCARGS2`.
+//! - macOS: `proc_listallpids` + `proc_pidinfo(PROC_PIDTBSDINFO)` + `KERN_PROCARGS2`.
 //! - Windows: `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)`.
 
 pub struct ProcessInfo {
@@ -20,6 +20,7 @@ pub struct TtyProcessInfo {
     pub ppid: u32,
     pub pgid: u32,
     pub stat: String,
+    pub start_ticks: u64,
 }
 
 #[cfg(target_os = "linux")]
@@ -43,12 +44,18 @@ mod platform {
     enum ProcRead<T> {
         Ok(T),
         Exited,
+        Denied,
         Failed,
     }
 
     #[inline]
     fn is_exited_errno(err: i32) -> bool {
         err == libc::ENOENT || err == libc::ESRCH
+    }
+
+    #[inline]
+    fn is_denied_errno(err: i32) -> bool {
+        err == libc::EACCES || err == libc::EPERM
     }
 
     #[inline]
@@ -183,7 +190,7 @@ mod platform {
         None
     }
 
-    fn parse_proc_stat_tty(buf: &[u8]) -> Option<(u8, u32, u32, u32, i64, i64)> {
+    fn parse_proc_stat_tty(buf: &[u8], target_rdev: u32) -> Option<(u8, u32, u32, u32, i64, u64)> {
         let close = memchr::memrchr(b')', buf)?;
         if close + 2 >= buf.len() {
             return None;
@@ -195,13 +202,19 @@ mod platform {
         let mut ppid: u32 = 0;
         let mut pgid: u32 = 0;
         let mut session: u32 = 0;
-        let mut tty_nr: i64 = 0;
+        let mut tpgid: i64 = 0;
 
         let len = rest.len();
         while start < len {
             let end = match memchr::memchr(b' ', &rest[start..]) {
                 Some(rel) => start + rel,
-                None => len,
+                None => {
+                    let mut e = len;
+                    while e > start && (rest[e - 1] == b'\n' || rest[e - 1] == b'\r') {
+                        e -= 1;
+                    }
+                    e
+                }
             };
             let token = &rest[start..end];
             match field_idx {
@@ -209,12 +222,18 @@ mod platform {
                 1 => ppid = parse_u32_ascii(token).unwrap_or(0),
                 2 => pgid = parse_u32_ascii(token).unwrap_or(0),
                 3 => session = parse_u32_ascii(token).unwrap_or(0),
-                4 => tty_nr = parse_i64_ascii(token).unwrap_or(0),
-                5 => {
-                    let tpgid = parse_i64_ascii(token).unwrap_or(0);
-                    return Some((state, ppid, pgid, session, tty_nr, tpgid));
+                4 => {
+                    let tty_nr = parse_i64_ascii(token).unwrap_or(0);
+                    if tty_nr == 0 || (tty_nr as u32) != target_rdev {
+                        return None;
+                    }
                 }
-                _ => break,
+                5 => tpgid = parse_i64_ascii(token).unwrap_or(0),
+                19 => {
+                    let start_ticks = parse_u64_ascii(token)?;
+                    return Some((state, ppid, pgid, session, tpgid, start_ticks));
+                }
+                _ => {}
             }
             field_idx += 1;
             if end >= len {
@@ -283,7 +302,7 @@ mod platform {
     unsafe fn read_fd_small(dirfd: c_int, rel_path: *const c_char, stack_buf: &mut [u8; 4096]) -> Option<usize> {
         match read_fd_small_status(dirfd, rel_path, stack_buf) {
             ProcRead::Ok(n) => Some(n),
-            ProcRead::Exited | ProcRead::Failed => None,
+            ProcRead::Exited | ProcRead::Denied | ProcRead::Failed => None,
         }
     }
 
@@ -296,7 +315,13 @@ mod platform {
         let fd = libc::openat(dirfd, rel_path, libc::O_RDONLY | libc::O_CLOEXEC);
         if fd < 0 {
             let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-            return if is_exited_errno(err) { ProcRead::Exited } else { ProcRead::Failed };
+            if is_exited_errno(err) {
+                return ProcRead::Exited;
+            }
+            if is_denied_errno(err) {
+                return ProcRead::Denied;
+            }
+            return ProcRead::Failed;
         }
         let mut total = 0usize;
         let mut spilled = false;
@@ -315,7 +340,13 @@ mod platform {
                         continue;
                     }
                     libc::close(fd);
-                    return if is_exited_errno(err) { ProcRead::Exited } else { ProcRead::Failed };
+                    if is_exited_errno(err) {
+                        return ProcRead::Exited;
+                    }
+                    if is_denied_errno(err) {
+                        return ProcRead::Denied;
+                    }
+                    return ProcRead::Failed;
                 }
                 if n == 0 {
                     break;
@@ -348,7 +379,13 @@ mod platform {
                         continue;
                     }
                     libc::close(fd);
-                    return if is_exited_errno(err) { ProcRead::Exited } else { ProcRead::Failed };
+                    if is_exited_errno(err) {
+                        return ProcRead::Exited;
+                    }
+                    if is_denied_errno(err) {
+                        return ProcRead::Denied;
+                    }
+                    return ProcRead::Failed;
                 }
                 if n == 0 {
                     spill_buf.truncate(prev_len);
@@ -407,7 +444,7 @@ mod platform {
             let stat_len = match unsafe { read_fd_small_status(dirfd, stat_path, &mut stat_buf) } {
                 ProcRead::Ok(n) if n > 0 => n,
                 ProcRead::Ok(_) | ProcRead::Exited => continue,
-                ProcRead::Failed => {
+                ProcRead::Denied | ProcRead::Failed => {
                     failed.store(true, std::sync::atomic::Ordering::Relaxed);
                     break;
                 }
@@ -428,6 +465,10 @@ mod platform {
                     } {
                         ProcRead::Ok(s) => s,
                         ProcRead::Exited => continue,
+                        // Mirror `ps` when /proc/<pid>/cmdline is unreadable (e.g. another
+                        // user's suid/protected process or restricted container) rather than
+                        // aborting the entire native table scan.
+                        ProcRead::Denied => format!("[{}]", command),
                         ProcRead::Failed => {
                             failed.store(true, std::sync::atomic::Ordering::Relaxed);
                             break;
@@ -580,14 +621,11 @@ mod platform {
                 Some(n) if n > 0 => n,
                 _ => continue,
             };
-            let (state, ppid, pgid, session, tty_nr, tpgid) =
-                match parse_proc_stat_tty(&stat_buf[..stat_len]) {
+            let (state, ppid, pgid, session, tpgid, start_ticks) =
+                match parse_proc_stat_tty(&stat_buf[..stat_len], target_rdev) {
                     Some(p) => p,
                     None => continue,
                 };
-            if tty_nr == 0 || (tty_nr as u32) != target_rdev {
-                continue;
-            }
 
             let mut stat_str = String::with_capacity(4);
             stat_str.push(state as char);
@@ -603,6 +641,7 @@ mod platform {
                 ppid,
                 pgid,
                 stat: stat_str,
+                start_ticks,
             });
         }
 
@@ -614,7 +653,53 @@ mod platform {
 #[cfg(target_os = "macos")]
 mod platform {
     use super::{ProcessInfo, TtyProcessInfo};
-    use std::ffi::CStr;
+    use std::os::unix::fs::MetadataExt;
+
+    fn c_char_slice_to_string(arr: &[libc::c_char]) -> String {
+        let bytes = unsafe {
+            std::slice::from_raw_parts(arr.as_ptr() as *const u8, arr.len())
+        };
+        let end = memchr::memchr(0, bytes).unwrap_or(bytes.len());
+        String::from_utf8_lossy(&bytes[..end]).into_owned()
+    }
+
+    fn list_all_pids() -> Option<Vec<libc::c_int>> {
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if count <= 0 {
+            return None;
+        }
+        let cap = (count as usize).saturating_add(64);
+        let mut pids = vec![0 as libc::c_int; cap];
+        let byte_cap = (cap * std::mem::size_of::<libc::c_int>())
+            .min(libc::c_int::MAX as usize) as libc::c_int;
+        let actual = unsafe {
+            libc::proc_listallpids(pids.as_mut_ptr() as *mut libc::c_void, byte_cap)
+        };
+        if actual <= 0 {
+            return None;
+        }
+        pids.truncate((actual as usize).min(cap));
+        Some(pids)
+    }
+
+    fn read_bsd_info(pid: libc::c_int) -> Option<libc::proc_bsdinfo> {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let rc = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                &mut info as *mut libc::proc_bsdinfo as *mut libc::c_void,
+                size,
+            )
+        };
+        if rc == size {
+            Some(info)
+        } else {
+            None
+        }
+    }
 
     fn read_procargs2(pid: libc::c_int, buf: &mut Vec<u8>) -> String {
         let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
@@ -679,79 +764,111 @@ mod platform {
     }
 
     pub fn list_processes(include_cmdline: bool) -> Option<Vec<ProcessInfo>> {
-        let mut mib = [libc::CTL_KERN, libc::KERN_PROC, libc::KERN_PROC_ALL, 0];
-        let mut size: libc::size_t = 0;
-        let rc = unsafe {
-            libc::sysctl(
-                mib.as_mut_ptr(),
-                3,
-                std::ptr::null_mut(),
-                &mut size,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        if rc != 0 || size == 0 {
-            return None;
-        }
-        let elem_size = std::mem::size_of::<libc::kinfo_proc>();
-        let alloc_count = (size / elem_size) + 64;
-        let mut procs: Vec<libc::kinfo_proc> = Vec::with_capacity(alloc_count);
-        let mut actual_size = alloc_count * elem_size;
-        let rc = unsafe {
-            libc::sysctl(
-                mib.as_mut_ptr(),
-                3,
-                procs.as_mut_ptr() as *mut libc::c_void,
-                &mut actual_size,
-                std::ptr::null_mut(),
-                0,
-            )
-        };
-        if rc != 0 {
-            return None;
-        }
-        let count = actual_size / elem_size;
-        unsafe { procs.set_len(count) };
-
-        let mut out = Vec::with_capacity(count);
+        let pids = list_all_pids()?;
+        let mut out = Vec::with_capacity(pids.len());
         let mut arg_buf = Vec::new();
-        for kp in &procs {
-            let pid = kp.kp_proc.p_pid;
+        for pid in pids {
             if pid <= 0 {
                 continue;
             }
-            let ppid = kp.kp_eproc.e_ppid.max(0) as u32;
-            let command = unsafe {
-                CStr::from_ptr(kp.kp_proc.p_comm.as_ptr())
-                    .to_string_lossy()
-                    .into_owned()
+            let bsd = match read_bsd_info(pid) {
+                Some(b) => b,
+                None => continue,
             };
-            let tv = kp.kp_proc.p_starttime;
-            let start_ticks = (tv.tv_sec.max(0) as u64)
-                .saturating_mul(100)
-                .saturating_add((tv.tv_usec.max(0) as u64) / 10_000);
+            let proc_pid = bsd.pbi_pid;
+            if proc_pid == 0 {
+                continue;
+            }
+            let comm = c_char_slice_to_string(&bsd.pbi_comm);
+            let command = if comm.is_empty() {
+                c_char_slice_to_string(&bsd.pbi_name)
+            } else {
+                comm
+            };
+            let sid_raw = unsafe { libc::getsid(pid as libc::pid_t) };
+            let session_id = if sid_raw > 0 { sid_raw as u32 } else { 0 };
             let args = if include_cmdline {
                 read_procargs2(pid, &mut arg_buf)
             } else {
                 String::new()
             };
             out.push(ProcessInfo {
-                pid: pid as u32,
-                ppid,
-                session_id: 0,
-                process_group_id: 0,
-                zombie: false,
+                pid: proc_pid,
+                ppid: bsd.pbi_ppid,
+                session_id,
+                process_group_id: bsd.pbi_pgid,
+                zombie: bsd.pbi_status == libc::SZOMB,
                 command,
                 args,
-                start_ticks,
+                // Unix epoch seconds, matching owned-process-tree.ts lstartStamp().
+                start_ticks: bsd.pbi_start_tvsec,
             });
         }
         Some(out)
     }
 
-    pub fn list_tty_processes(_tty: &str) -> Option<Vec<TtyProcessInfo>> {
-        None
+    pub fn list_tty_processes(tty: &str) -> Option<Vec<TtyProcessInfo>> {
+        if tty.is_empty() || tty.as_bytes().contains(&0) || tty.contains("..") {
+            return None;
+        }
+        let dev_path = if tty.starts_with("/dev/") {
+            tty.to_string()
+        } else {
+            format!("/dev/{}", tty)
+        };
+        let meta = match std::fs::metadata(&dev_path) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+            Err(_) => return None,
+        };
+        let target_rdev = meta.rdev() as u32;
+        if target_rdev == 0 {
+            return Some(Vec::new());
+        }
+
+        let pids = list_all_pids()?;
+        let mut out = Vec::with_capacity(16);
+        for pid in pids {
+            if pid <= 0 {
+                continue;
+            }
+            let bsd = match read_bsd_info(pid) {
+                Some(b) => b,
+                None => continue,
+            };
+            if bsd.pbi_pid == 0
+                || bsd.e_tdev == 0
+                || bsd.e_tdev == u32::MAX
+                || bsd.e_tdev != target_rdev
+            {
+                continue;
+            }
+            let state_ch = match bsd.pbi_status {
+                libc::SRUN => 'R',
+                libc::SSLEEP => 'S',
+                libc::SSTOP => 'T',
+                libc::SZOMB => 'Z',
+                libc::SIDL => 'I',
+                _ => '?',
+            };
+            let mut stat_str = String::with_capacity(4);
+            stat_str.push(state_ch);
+            let sid_raw = unsafe { libc::getsid(pid as libc::pid_t) };
+            if sid_raw > 0 && sid_raw as u32 == bsd.pbi_pid {
+                stat_str.push('s');
+            }
+            if bsd.pbi_pgid > 0 && bsd.pbi_pgid == bsd.e_tpgid {
+                stat_str.push('+');
+            }
+            out.push(TtyProcessInfo {
+                pid: bsd.pbi_pid,
+                ppid: bsd.pbi_ppid,
+                pgid: bsd.pbi_pgid,
+                stat: stat_str,
+                start_ticks: bsd.pbi_start_tvsec,
+            });
+        }
+        Some(out)
     }
 }
 

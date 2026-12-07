@@ -74,6 +74,38 @@ function readLinuxPidStat(
   }
 }
 
+function listNativeTtyProcessesSync(
+  ttyPath: string,
+): readonly Omit<PosixPtyProcessIdentity, "depth">[] | null {
+  const accel = getNativeAccel();
+  if (!accel) return null;
+  let fast: ReturnType<typeof accel.listTtyProcessesFast>;
+  try {
+    fast = accel.listTtyProcessesFast(ttyPath);
+  } catch {
+    return null;
+  }
+  if (fast === null) return null;
+  const out: Array<Omit<PosixPtyProcessIdentity, "depth">> = [];
+  for (const row of fast) {
+    if (!safeOwnedPid(row.pid)) continue;
+    if (
+      typeof row.startTicks !== "number" ||
+      !Number.isSafeInteger(row.startTicks) ||
+      row.startTicks < 0
+    ) {
+      // Older native addon without startTicks: fall back to platform reader.
+      return null;
+    }
+    out.push({
+      pid: row.pid,
+      parentPid: Number.isSafeInteger(row.ppid) && row.ppid >= 0 ? row.ppid : 0,
+      startedAt: String(row.startTicks),
+    });
+  }
+  return out;
+}
+
 function listLinuxTtyProcessesSync(
   ttyPath: string,
 ): readonly Omit<PosixPtyProcessIdentity, "depth">[] | null {
@@ -82,20 +114,6 @@ function listLinuxTtyProcessesSync(
     targetRdev = statSync(ttyPath).rdev;
   } catch {
     return null;
-  }
-  const accel = getNativeAccel();
-  if (accel) {
-    const fast = accel.listTtyProcessesFast(ttyPath);
-    if (fast !== null) {
-      const out: Array<Omit<PosixPtyProcessIdentity, "depth">> = [];
-      for (const row of fast) {
-        if (!safeOwnedPid(row.pid)) continue;
-        const stat = readLinuxPidStat(row.pid);
-        if (!stat || stat.ttyNr !== targetRdev) continue;
-        out.push({ pid: row.pid, parentPid: stat.parentPid, startedAt: stat.startTicks });
-      }
-      return out;
-    }
   }
   let names: string[];
   try {
@@ -118,6 +136,8 @@ function listLinuxTtyProcessesSync(
 function defaultListExactTtyProcesses(
   ttyPath: string,
 ): readonly Omit<PosixPtyProcessIdentity, "depth">[] | null {
+  const fromNative = listNativeTtyProcessesSync(ttyPath);
+  if (fromNative !== null) return fromNative;
   if (process.platform === "linux") {
     const fromProc = listLinuxTtyProcessesSync(ttyPath);
     if (fromProc !== null) return fromProc;

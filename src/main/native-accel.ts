@@ -55,6 +55,39 @@ export interface NativeTtyProcessInfo {
   ppid: number;
   pgid: number;
   stat: string;
+  startTicks?: number;
+}
+
+export interface NativeWalkFilesResult {
+  files: string[];
+  truncated: boolean;
+}
+
+export interface NativeSearchFilesOptions {
+  root: string;
+  tokens?: string[];
+  namePart?: string;
+  query?: string;
+  fuzzy?: boolean;
+  includeHidden?: boolean;
+  skippedNames?: string[];
+  skippedPrefixes?: string[];
+  excludeRel?: string | null;
+  maxCandidates?: number;
+  maxEntries?: number;
+  maxDepth?: number;
+  timeoutMs?: number;
+  sameFilesystem?: boolean;
+}
+
+export interface NativeSearchFilesResult {
+  matches: string[];
+  truncated: boolean;
+}
+
+export interface NativeVtScreenLines {
+  lines: string[];
+  altScreen: boolean;
 }
 
 export interface NativeVtHandle {
@@ -99,12 +132,28 @@ export interface NativeAccel {
     maxFiles: number,
     maxTotalBytes: number,
   ): NativeUntrackedStat[];
+  /** Async libuv-threadpool variant of countUntrackedLinesFast. */
+  countUntrackedLinesAsync?(
+    cwd: string,
+    relPaths: string[],
+    maxFileBytes: number,
+    maxFiles: number,
+    maxTotalBytes: number,
+  ): Promise<NativeUntrackedStat[]>;
   /** Case-insensitive path sort (ASCII fast path, UTF-8 aware). */
   sortPathsCaseInsensitiveFast(paths: string[]): string[];
-  /** Direct OS process table reader (Linux /proc, macOS sysctl, Windows Toolhelp32). */
+  /** Direct OS process table reader (Linux /proc, macOS libproc/sysctl, Windows Toolhelp32). */
   listProcessesFast(includeCmdline: boolean): NativeProcessInfo[] | null;
-  /** Direct OS TTY process list (Linux /proc; returns null on unsupported OS). */
+  /** Direct OS TTY process list (Linux /proc and macOS libproc; returns null on unsupported OS). */
   listTtyProcessesFast(tty: string): NativeTtyProcessInfo[] | null;
+  /** Async bounded-parallel workspace file walker (skips symlinks and ignored dirs). */
+  walkWorkspaceFilesAsync?(
+    root: string,
+    ignoredDirs?: string[],
+    maxFiles?: number,
+  ): Promise<NativeWalkFilesResult>;
+  /** Async bounded-parallel breadth-first file search (substring or fuzzy subsequence). */
+  searchFilesFuzzyAsync?(options: NativeSearchFilesOptions): Promise<NativeSearchFilesResult>;
   /** Fast positioned tail repair for arbitrarily large JSONL transcripts. */
   repairJsonlTailFast(filePath: string, maxTailBytes: number): NativeTranscriptRepairResult;
   /** Zero-alloc positioned JSONL repair cut finder matching transcriptRepairCut. */
@@ -116,10 +165,31 @@ export interface NativeAccel {
   vtIngest(handle: NativeVtHandle, chunk: Buffer, detached: boolean): number;
   vtResize(handle: NativeVtHandle, cols: number, rows: number): void;
   vtSetDetached(handle: NativeVtHandle, detached: boolean): void;
-  vtTakeDetachedReplay(handle: NativeVtHandle): Buffer;
+  vtTakeDetachedReplay(handle: NativeVtHandle, clearScrollback?: boolean): Buffer;
   vtRenderPlainScreen(handle: NativeVtHandle): string;
   vtReadViewportLines?(handle: NativeVtHandle): NativeVtViewportLine[];
   vtReadViewportCells?(handle: NativeVtHandle): NativeVtViewportCell[][];
+  vtCompactScrollback?(
+    prefix: string,
+    rawChunks: ReadonlyArray<Uint8Array | string>,
+    cols: number,
+    rows: number,
+    maxLines: number,
+    maxChars: number,
+  ): string;
+  vtRenderForDisplay?(
+    chunks: ReadonlyArray<Uint8Array | string>,
+    cols: number,
+    rows: number,
+    maxLines: number,
+    maxChars: number,
+  ): string;
+  vtRenderScreenLines?(
+    bytes: Uint8Array,
+    cols: number,
+    rows: number,
+    maxLines: number,
+  ): NativeVtScreenLines;
   vtReadTail(handle: NativeVtHandle, maxBytes: number): Buffer;
   vtClearTail(handle: NativeVtHandle): void;
   vtDetachedBytes(handle: NativeVtHandle): number;

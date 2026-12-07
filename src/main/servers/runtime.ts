@@ -26,7 +26,8 @@ import { createServerStore } from "./store";
 
 const SERVER_COLS = 160;
 const SERVER_ROWS = 40;
-const LEARN_SYNC_MS = 4_000;
+const LEARN_RECONCILE_MS = 15_000;
+const LEARN_EVENT_DEBOUNCE_MS = 250;
 // A pane the learner first sees may already have printed its server's URL.
 const RECENT_OUTPUT_BYTES = 16_384;
 
@@ -34,6 +35,8 @@ let keeper: ServerKeeper | null = null;
 let status: StatusRegistry | null = null;
 let learner: ReturnType<typeof createPaneLearner> | null = null;
 let learnTimer: NodeJS.Timeout | null = null;
+let learnDebounceTimer: NodeJS.Timeout | null = null;
+let offPtyLifecycle: (() => void) | null = null;
 
 function decoderTap(paneId: string, listener: (chunk: string) => void): () => void {
   const decoder = new TextDecoder();
@@ -173,7 +176,7 @@ export function startPaneLearner(): void {
       const listed = await requestTerminalOp<LearnerPane[]>("list", {}, { timeoutMs: 5_000 }).catch(() => []);
       return Array.isArray(listed) ? listed : [];
     },
-    tap: decoderTap,
+    tap: (paneId, listener) => pty.tap(paneId, (chunk) => listener(chunk)),
     sessionCwd: (paneId) => pty.sessionCwd(paneId),
     recentOutput: (paneId) => pty.readTail(paneId, RECENT_OUTPUT_BYTES)?.toString("utf8") ?? "",
     isKeeperSession: (paneId) => keeperInstance.serverOfPane(paneId)?.owned === true,
@@ -188,18 +191,61 @@ export function startPaneLearner(): void {
     adoptAgentPane: (paneId) => agentTerminals.transferToWorkspace(paneId),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
-  const tick = (): void => {
-    void learner?.sync().catch(() => undefined);
+
+  const updateReconcileTimer = (): void => {
+    const active = pty.sessionCount() > 0 || (learner?.watchedCount() ?? 0) > 0;
+    if (!active) {
+      if (learnTimer) {
+        clearInterval(learnTimer);
+        learnTimer = null;
+      }
+      return;
+    }
+    if (!learnTimer) {
+      learnTimer = setInterval(runSync, LEARN_RECONCILE_MS);
+      learnTimer.unref?.();
+    }
   };
-  tick();
-  learnTimer = setInterval(tick, LEARN_SYNC_MS);
-  learnTimer.unref?.();
+
+  const runSync = (): void => {
+    if (!learner) return;
+    if (pty.sessionCount() === 0 && learner.watchedCount() === 0) {
+      updateReconcileTimer();
+      return;
+    }
+    void learner
+      .sync()
+      .catch(() => undefined)
+      .finally(updateReconcileTimer);
+  };
+
+  const scheduleSync = (): void => {
+    updateReconcileTimer();
+    if (learnDebounceTimer) return;
+    learnDebounceTimer = setTimeout(() => {
+      learnDebounceTimer = null;
+      runSync();
+    }, LEARN_EVENT_DEBOUNCE_MS);
+    learnDebounceTimer.unref?.();
+  };
+
+  offPtyLifecycle = pty.onSessionLifecycle(() => {
+    scheduleSync();
+  });
+
+  if (pty.sessionCount() > 0) {
+    runSync();
+  }
 }
 
 /** App quit: the servers Codara runs end with it. */
 export function stopServerRuntime(): void {
   if (learnTimer) clearInterval(learnTimer);
   learnTimer = null;
+  if (learnDebounceTimer) clearTimeout(learnDebounceTimer);
+  learnDebounceTimer = null;
+  offPtyLifecycle?.();
+  offPtyLifecycle = null;
   learner?.dispose();
   learner = null;
   keeper?.stopAll();

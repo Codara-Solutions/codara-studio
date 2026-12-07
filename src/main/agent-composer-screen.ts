@@ -1,6 +1,16 @@
-import { Terminal } from "@xterm/headless";
+import type { Terminal } from "@xterm/headless";
 import { CODEX_LIVE_IDENTITY } from "@shared/agent-patterns";
-import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { getNativeAccel, type NativeAccel, type NativeVtHandle } from "./native-accel";
+
+function createFallbackComposerTerminal(cols: number, rows: number): Terminal {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { Terminal } = require("@xterm/headless") as typeof import("@xterm/headless");
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { applyUnicode11Widths } = require("@shared/terminal-unicode") as typeof import("@shared/terminal-unicode");
+  const terminal = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
+  applyUnicode11Widths(terminal);
+  return terminal;
+}
 
 // What an agent's input box shows on its screen, read from terminal cells for
 // agent hibernation's unsent-text rule. Keys alone cannot tell an empty box
@@ -186,17 +196,39 @@ export function viewportRows(terminal: Terminal): ScreenRow[] {
  * recorded output (the bytes a reloaded view replays), then fed every chunk.
  */
 export class AgentComposerScreen {
-  private readonly terminal: Terminal;
+  private readonly terminal: Terminal | null;
+  private readonly accel: NativeAccel | null;
+  private nativeVt: NativeVtHandle | null;
+  private cols: number;
+  private rows: number;
   private pending = 0;
   private disposed = false;
 
   constructor(cols: number, rows: number) {
-    this.terminal = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
-    applyUnicode11Widths(this.terminal);
+    this.cols = cols;
+    this.rows = rows;
+    const accel = getNativeAccel();
+    if (accel && typeof accel.vtReadViewportCells === "function") {
+      this.accel = accel;
+      this.nativeVt = accel.vtCreate(cols, rows, 0, 0);
+      this.terminal = null;
+    } else {
+      this.accel = null;
+      this.nativeVt = null;
+      this.terminal = createFallbackComposerTerminal(cols, rows);
+    }
   }
 
   write(data: string | Uint8Array): void {
     if (this.disposed) return;
+    if (this.nativeVt && this.accel) {
+      const buf = typeof data === "string" ? Buffer.from(data, "utf8") : data;
+      if (buf.byteLength > 0) {
+        this.accel.vtIngest(this.nativeVt, buf as Buffer, false);
+      }
+      return;
+    }
+    if (!this.terminal) return;
     this.pending += 1;
     this.terminal.write(data, () => {
       this.pending -= 1;
@@ -205,25 +237,47 @@ export class AgentComposerScreen {
 
   resize(cols: number, rows: number): void {
     if (this.disposed) return;
-    if (cols !== this.terminal.cols || rows !== this.terminal.rows) this.terminal.resize(cols, rows);
+    if (cols === this.cols && rows === this.rows) return;
+    this.cols = cols;
+    this.rows = rows;
+    if (this.nativeVt && this.accel) {
+      this.accel.vtResize(this.nativeVt, cols, rows);
+    } else if (this.terminal) {
+      this.terminal.resize(cols, rows);
+    }
   }
 
   /** Resolves once every byte written so far is on the screen. */
   settled(): Promise<void> {
-    if (this.disposed) return Promise.resolve();
-    return new Promise((resolve) => this.terminal.write("", resolve));
+    if (this.disposed || this.nativeVt || !this.terminal) return Promise.resolve();
+    const terminal = this.terminal;
+    return new Promise((resolve) => terminal.write("", resolve));
   }
 
   /** Null while bytes are still being parsed or the pane's size moved since the last chunk. */
   read(runtime: ComposerRuntime, cols: number, rows: number): ComposerReading | null {
     if (this.disposed || this.pending > 0) return null;
-    if (cols !== this.terminal.cols || rows !== this.terminal.rows) return null;
+    if (cols !== this.cols || rows !== this.rows) return null;
+    if (this.nativeVt && this.accel?.vtReadViewportCells) {
+      return readComposer(this.accel.vtReadViewportCells(this.nativeVt), runtime, cols);
+    }
+    if (!this.terminal) return null;
     return readComposer(viewportRows(this.terminal), runtime, cols);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.terminal.dispose();
+    if (this.nativeVt && this.accel) {
+      const vt = this.nativeVt;
+      this.nativeVt = null;
+      try {
+        this.accel.vtDispose(vt);
+      } catch {
+        /* best-effort native cleanup */
+      }
+    } else if (this.terminal) {
+      this.terminal.dispose();
+    }
   }
 }

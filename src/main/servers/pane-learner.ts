@@ -30,7 +30,7 @@ export interface PortHolder {
 
 export interface PaneLearnerDeps {
   listPanes(): Promise<LearnerPane[]>;
-  tap(paneId: string, listener: (chunk: string) => void): () => void;
+  tap(paneId: string, listener: (chunk: string | Buffer) => void): () => void;
   sessionCwd(paneId: string): string | null;
   /** The pane's latest output, for a pane the learner starts watching late. */
   recentOutput(paneId: string): string;
@@ -61,6 +61,43 @@ const READY_PROBE_MS = 250;
 const MAX_SEEN_PORTS = 32;
 // A command finished (OSC 133;D or 633;D): what it printed no longer runs.
 const COMMAND_DONE_G = /\x1b\](?:133|633);D(?:;|\x07|\x1b\\)/g;
+const OSC_OPEN_BYTES = Buffer.from([0x1b, 0x5d]);
+
+function hasAsciiWordIgnoreCase(buf: Buffer, lower: string): boolean {
+  const n = lower.length;
+  const end = buf.length - n;
+  if (end < 0) return false;
+  const firstLo = lower.charCodeAt(0);
+  const firstHi = firstLo - 32;
+  for (let i = 0; i <= end; i += 1) {
+    const b = buf[i];
+    if (b !== firstLo && b !== firstHi) continue;
+    let matched = true;
+    for (let j = 1; j < n; j += 1) {
+      const c = buf[i + j] | 0x20;
+      if (c !== lower.charCodeAt(j)) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+// Fast raw-Buffer prefilter so binary/spinner floods with no URL or OSC marker
+// bytes skip TextDecoder UTF-8 decoding and string allocations altogether.
+function rawChunkMayCarrySignal(buf: Buffer): boolean {
+  const len = buf.length;
+  if (len === 0) return false;
+  if (buf.indexOf(0x3a) !== -1) return true; // ':'
+  if (buf.indexOf(0x2f) !== -1) return true; // '/'
+  if (buf.indexOf(OSC_OPEN_BYTES) !== -1) return true; // ESC ]
+  if (buf[len - 1] === 0x1b) return true; // possible split ESC ]
+  if (hasAsciiWordIgnoreCase(buf, "http")) return true;
+  if (hasAsciiWordIgnoreCase(buf, "localhost")) return true;
+  return false;
+}
 
 function lastMatchIndex(text: string, pattern: RegExp): number {
   let index = -1;
@@ -87,6 +124,8 @@ interface Watched {
   urlPending: boolean;
   carry: string;
   scan: string;
+  decoder: TextDecoder | null;
+  utf8Carry: boolean;
   off: () => void;
 }
 
@@ -136,20 +175,41 @@ export function createPaneLearner(deps: PaneLearnerDeps) {
     pane.urlPending = true;
   }
 
-  function onChunk(paneId: string, pane: Watched, chunk: string): void {
+  function onChunk(paneId: string, pane: Watched, rawChunk: string | Buffer): void {
+    let chunk: string;
+    if (typeof rawChunk === "string") {
+      chunk = rawChunk;
+    } else {
+      if (rawChunk.length === 0) return;
+      const mustDecode =
+        pane.utf8Carry ||
+        pane.carry.length > 0 ||
+        pane.urlPending ||
+        pane.scan.endsWith(":") ||
+        pane.scan.endsWith(":/") ||
+        rawChunkMayCarrySignal(rawChunk);
+      if (!mustDecode) return;
+      pane.decoder ??= new TextDecoder();
+      chunk = pane.decoder.decode(rawChunk, { stream: true });
+      pane.utf8Carry = rawChunk[rawChunk.length - 1] >= 0x80;
+    }
+    if (chunk.length === 0) return;
     const hasCarry = pane.carry.length > 0;
     let text: string;
     let hasOsc: boolean;
-    if (!hasCarry && !chunk.includes("\x1b]")) {
+    if (!hasCarry && !chunk.includes("\x1b]") && !chunk.endsWith("\x1b")) {
       text = chunk;
       hasOsc = false;
     } else {
       text = hasCarry ? pane.carry + chunk : chunk;
-      // An OSC report split across chunks waits for its terminator.
+      // An OSC report (or its opening ESC) split across chunks waits for its terminator.
       const open = text.lastIndexOf("\x1b]");
       if (open >= 0 && !/[\x07]|\x1b\\/.test(text.slice(open + 2))) {
         pane.carry = text.slice(open).slice(-SCAN_KEEP);
         text = text.slice(0, open);
+      } else if (text.endsWith("\x1b")) {
+        pane.carry = "\x1b";
+        text = text.slice(0, -1);
       } else {
         pane.carry = "";
       }
@@ -219,6 +279,8 @@ export function createPaneLearner(deps: PaneLearnerDeps) {
         urlPending: false,
         carry: "",
         scan: "",
+        decoder: null,
+        utf8Carry: false,
         off: () => undefined,
       };
       watched.set(pane.paneId, entry);

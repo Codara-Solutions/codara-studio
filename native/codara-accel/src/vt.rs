@@ -240,11 +240,12 @@ impl Screen {
         }
         let region_len = bottom - top + 1;
         let shift = count.min(region_len);
+        let full_screen = top == 0 && bottom + 1 == self.viewport.len();
 
         for _ in 0..shift {
             let mut evicted = self.viewport.remove(top);
             let mut recycled = Row::default();
-            if record_scrollback && top == 0 && self.scrollback_cap > 0 {
+            if record_scrollback && full_screen && self.scrollback_cap > 0 {
                 evicted.trim_trailing_default(cols);
                 if evicted.cells.capacity() > evicted.cells.len() + 32 {
                     evicted.cells.shrink_to_fit();
@@ -2070,18 +2071,26 @@ impl VtState {
 
     /// Serialize the compact current screen + retained scrollback lines into an ANSI replay buffer
     /// and reset the detached dirty flag. Returns an empty `Vec` if nothing changed while detached.
-    pub fn take_detached_replay(&mut self) -> Vec<u8> {
+    /// When `clear_scrollback` is false, CSI 3J is omitted so the renderer preserves pre-pause scrollback.
+    pub fn take_detached_replay(&mut self, clear_scrollback: bool) -> Vec<u8> {
         if !self.detached_dirty {
             return Vec::new();
         }
+        // Compute estimated capacity before clearing detached_dirty, since
+        // detached_bytes() returns 0 once detached_dirty is false.
+        let cap = self.detached_bytes().max(256);
         self.detached_dirty = false;
 
         let cols = self.cols;
         let rows = self.rows;
-        let mut out = String::with_capacity(self.detached_bytes().max(256));
+        let mut out = String::with_capacity(cap);
 
-        // Reset target terminal into a clean normal screen with cleared scrollback and home cursor.
-        out.push_str("\x1b[?1049l\x1b[0m\x1b[r\x1b[2J\x1b[3J\x1b[H");
+        // Reset target terminal into a clean normal screen and home cursor.
+        if clear_scrollback {
+            out.push_str("\x1b[?1049l\x1b[0m\x1b[r\x1b[2J\x1b[3J\x1b[H");
+        } else {
+            out.push_str("\x1b[?1049l\x1b[0m\x1b[r\x1b[2J\x1b[H");
+        }
 
         let sb_len = self.primary.scrollback.len();
         let mut pen = SgrPen::default();
@@ -2197,6 +2206,348 @@ impl VtState {
 
         out.into_bytes()
     }
+
+    /// Serialize the screen in canonical resume form matching
+    /// `serializeForResume` in `src/main/terminal-scrollback-render.ts`.
+    pub fn serialize_for_resume(&self, max_lines: usize, max_chars: usize) -> String {
+        let cols = self.cols;
+        let rows = self.rows;
+        let total = self.primary.scrollback.len() + self.primary.viewport.len();
+        let viewport_end = total.saturating_sub(1);
+        let (lines, _) = if total > 0 {
+            collect_canonical_lines(&self.primary, cols, viewport_end, max_lines, max_chars, rows)
+        } else {
+            (Vec::new(), 0)
+        };
+
+        let est: usize = lines.iter().map(|l| l.len() + 2).sum::<usize>() + 64;
+        let mut out = String::with_capacity(est);
+        for (i, line) in lines.iter().enumerate() {
+            if i > 0 {
+                out.push_str("\r\n");
+            }
+            out.push_str(line);
+        }
+        if self.primary.scroll_top > 0 || self.primary.scroll_bottom < rows.saturating_sub(1) {
+            let _ = write!(
+                out,
+                "\x1b[{};{}r",
+                self.primary.scroll_top + 1,
+                self.primary.scroll_bottom + 1
+            );
+        }
+        let _ = write!(out, "\x1b[{};{}H", self.primary.cy + 1, self.primary.cx + 1);
+        if !self.autowrap_mode {
+            out.push_str("\x1b[?7l");
+        }
+        if self.insert_mode {
+            out.push_str("\x1b[4h");
+        }
+        if self.in_alt {
+            out.push_str("\x1b[?1049h\x1b[H");
+            for r in 0..rows {
+                let row = &self.alt.viewport[r];
+                let end = row_render_content_end(row, cols);
+                if end == 0 {
+                    continue;
+                }
+                let _ = write!(out, "\x1b[{};1H", r + 1);
+                let mut pen = CanonicalSgrPen::default();
+                serialize_canonical_cells(&mut out, row, end, &mut pen);
+                pen.reset_if_needed(&mut out);
+            }
+            if self.alt.scroll_top > 0 || self.alt.scroll_bottom < rows.saturating_sub(1) {
+                let _ = write!(
+                    out,
+                    "\x1b[{};{}r",
+                    self.alt.scroll_top + 1,
+                    self.alt.scroll_bottom + 1
+                );
+            }
+            let _ = write!(out, "\x1b[{};{}H", self.alt.cy + 1, self.alt.cx + 1);
+        }
+        out
+    }
+
+    /// Serialize logical lines in inert display form matching
+    /// `serializeForDisplay` in `src/main/terminal-scrollback-render.ts`.
+    pub fn serialize_for_display(&self, max_lines: usize, max_chars: usize) -> String {
+        let cols = self.cols;
+        let mut alt_parts: Vec<String> = Vec::new();
+        let mut budget_lines = max_lines;
+        let mut budget_chars = max_chars;
+
+        if self.in_alt {
+            if let Some(last_alt) = last_render_content_row(&self.alt, cols) {
+                let (frame_lines, first_row) =
+                    collect_canonical_lines(&self.alt, cols, last_alt, max_lines, max_chars, 0);
+                let used_chars: usize = frame_lines.iter().map(|l| utf16_len(l) + 2).sum();
+                let used_rows = last_alt.saturating_sub(first_row) + 1;
+                budget_lines = max_lines.saturating_sub(used_rows);
+                budget_chars = max_chars.saturating_sub(used_chars);
+                alt_parts = frame_lines;
+            }
+        }
+
+        let history = match last_render_content_row(&self.primary, cols) {
+            Some(last_normal) => {
+                collect_canonical_lines(&self.primary, cols, last_normal, budget_lines, budget_chars, 0).0
+            }
+            None => Vec::new(),
+        };
+
+        let total_lines = history.len() + alt_parts.len();
+        if total_lines == 0 {
+            return String::new();
+        }
+        let est: usize = history
+            .iter()
+            .chain(alt_parts.iter())
+            .map(|l| l.len() + 2)
+            .sum();
+        let mut out = String::with_capacity(est);
+        for line in history.iter().chain(alt_parts.iter()) {
+            out.push_str(line);
+            out.push_str("\r\n");
+        }
+        out
+    }
+
+    /// Render the active buffer into wrapped logical plain-text lines matching
+    /// `renderTerminalScreen` in `src/main/agent-terminal-io.ts`.
+    pub fn read_active_screen_lines(&self, max_lines: usize) -> (Vec<String>, bool) {
+        let scr = self.active();
+        let cols = self.cols;
+        let mut out: Vec<String> = Vec::with_capacity(scr.scrollback.len() + scr.viewport.len());
+        for row in scr.scrollback.iter().chain(scr.viewport.iter()) {
+            let end = row_plain_end(row, cols);
+            let mut text = String::with_capacity(end);
+            for cell in &row.cells[..end] {
+                if cell.is_wide_cont() {
+                    continue;
+                }
+                if cell.ch == 0 {
+                    text.push(' ');
+                } else if let Some(ch) = char::from_u32(cell.ch) {
+                    text.push(ch);
+                }
+            }
+            if row.wrapped && !out.is_empty() {
+                if let Some(last) = out.last_mut() {
+                    last.push_str(&text);
+                }
+            } else {
+                out.push(text);
+            }
+        }
+        while let Some(last) = out.last() {
+            if last.trim().is_empty() {
+                out.pop();
+            } else {
+                break;
+            }
+        }
+        if max_lines > 0 && out.len() > max_lines {
+            let drop_n = out.len() - max_lines;
+            out.drain(..drop_n);
+        }
+        (out, self.in_alt)
+    }
+}
+
+#[inline]
+fn utf16_len(s: &str) -> usize {
+    if s.is_ascii() {
+        s.len()
+    } else {
+        s.encode_utf16().count()
+    }
+}
+
+/// One past the last cell that shows a glyph, a colored background, or inverse.
+/// Matches `contentEnd` in `src/main/terminal-scrollback-render.ts`.
+#[inline]
+fn row_render_content_end(row: &Row, cols: usize) -> usize {
+    let mut end = row.cells.len().min(cols);
+    while end > 0 {
+        let cell = &row.cells[end - 1];
+        let is_blank_char = cell.ch == 0 || cell.ch == b' ' as u32;
+        if !is_blank_char || cell.bg != 0 || (cell.attrs & ATTR_INVERSE) != 0 {
+            return end;
+        }
+        end -= 1;
+    }
+    0
+}
+
+#[inline]
+fn screen_row(scr: &Screen, idx: usize) -> &Row {
+    let sb_len = scr.scrollback.len();
+    if idx < sb_len {
+        &scr.scrollback[idx]
+    } else {
+        &scr.viewport[idx - sb_len]
+    }
+}
+
+fn last_render_content_row(scr: &Screen, cols: usize) -> Option<usize> {
+    let total = scr.scrollback.len() + scr.viewport.len();
+    for idx in (0..total).rev() {
+        if row_render_content_end(screen_row(scr, idx), cols) > 0 {
+            return Some(idx);
+        }
+    }
+    None
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct CanonicalSgrPen {
+    fg: u32,
+    bg: u32,
+    attrs: u16,
+}
+
+impl CanonicalSgrPen {
+    #[inline]
+    fn is_default(&self) -> bool {
+        self.fg == 0 && self.bg == 0 && self.attrs == 0
+    }
+
+    #[inline]
+    fn reset_if_needed(&mut self, out: &mut String) {
+        if !self.is_default() {
+            out.push_str("\x1b[0m");
+            self.fg = 0;
+            self.bg = 0;
+            self.attrs = 0;
+        }
+    }
+
+    fn transition(&mut self, out: &mut String, fg: u32, bg: u32, attrs: u16) {
+        if self.fg == fg && self.bg == bg && self.attrs == attrs {
+            return;
+        }
+        self.fg = fg;
+        self.bg = bg;
+        self.attrs = attrs;
+        if fg == 0 && bg == 0 && attrs == 0 {
+            out.push_str("\x1b[0m");
+            return;
+        }
+        out.push_str("\x1b[0");
+        const ATTR_CODES: [(u16, &str); 9] = [
+            (ATTR_BOLD, ";1"),
+            (ATTR_DIM, ";2"),
+            (ATTR_ITALIC, ";3"),
+            (ATTR_UNDERLINE, ";4"),
+            (ATTR_BLINK, ";5"),
+            (ATTR_INVERSE, ";7"),
+            (ATTR_INVISIBLE, ";8"),
+            (ATTR_STRIKE, ";9"),
+            (ATTR_OVERLINE, ";53"),
+        ];
+        for (bit, code) in ATTR_CODES {
+            if (attrs & bit) != 0 {
+                out.push_str(code);
+            }
+        }
+        if fg != 0 {
+            out.push(';');
+            write_color_param(out, fg, true);
+        }
+        if bg != 0 {
+            out.push(';');
+            write_color_param(out, bg, false);
+        }
+        out.push('m');
+    }
+}
+
+fn serialize_canonical_cells(
+    out: &mut String,
+    row: &Row,
+    end: usize,
+    pen: &mut CanonicalSgrPen,
+) {
+    let actual = row.cells.len().min(end);
+    for cell in &row.cells[..actual] {
+        if cell.is_wide_cont() {
+            continue;
+        }
+        pen.transition(out, cell.fg, cell.bg, cell.attrs & ATTR_STYLE_MASK);
+        if cell.ch == 0 {
+            out.push(' ');
+        } else if let Some(ch) = char::from_u32(cell.ch) {
+            out.push(ch);
+        } else {
+            out.push(' ');
+        }
+    }
+    if end > actual {
+        pen.transition(out, 0, 0, 0);
+        for _ in actual..end {
+            out.push(' ');
+        }
+    }
+}
+
+fn serialize_canonical_logical_line(
+    scr: &Screen,
+    cols: usize,
+    start: usize,
+    end: usize,
+) -> String {
+    let mut pen = CanonicalSgrPen::default();
+    let mut out = String::with_capacity((end - start + 1) * cols.min(80));
+    for r in start..=end {
+        let row = screen_row(scr, r);
+        let width = if r < end {
+            cols
+        } else {
+            row_render_content_end(row, cols)
+        };
+        serialize_canonical_cells(&mut out, row, width, &mut pen);
+    }
+    pen.reset_if_needed(&mut out);
+    out
+}
+
+fn collect_canonical_lines(
+    scr: &Screen,
+    cols: usize,
+    last_row: usize,
+    max_lines: usize,
+    max_chars: usize,
+    keep_rows: usize,
+) -> (Vec<String>, usize) {
+    let mut lines: Vec<String> = Vec::new();
+    let mut rows_used = 0usize;
+    let mut chars = 0usize;
+    let mut row = last_row as isize;
+    let mut first_row = last_row + 1;
+
+    while row >= 0 {
+        let cur = row as usize;
+        let mut start = cur;
+        while start > 0 && screen_row(scr, start).wrapped {
+            start -= 1;
+        }
+        let height = cur - start + 1;
+        let text = serialize_canonical_logical_line(scr, cols, start, cur);
+        let text_len = utf16_len(&text);
+        let mandatory = (last_row - cur) < keep_rows;
+        if !mandatory && (rows_used + height > max_lines || chars + text_len + 2 > max_chars) {
+            break;
+        }
+        lines.push(text);
+        rows_used += height;
+        chars += text_len + 2;
+        first_row = start;
+        row = start as isize - 1;
+    }
+
+    lines.reverse();
+    (lines, first_row)
 }
 
 fn row_plain_end(row: &Row, cols: usize) -> usize {
