@@ -25,6 +25,15 @@ const SKIPPED_FILE_LIST_DIRS = new Set([
   "coverage",
 ]);
 
+// localeCompare with options builds a collator on every call, which was most
+// of the cost of sorting a 10,000-file list. One collator with the same
+// default locale and options gives exactly the same order.
+let nameCollator: Intl.Collator | null = null;
+export function compareNames(a: string, b: string): number {
+  nameCollator ??= new Intl.Collator(undefined, { sensitivity: "base" });
+  return nameCollator.compare(a, b);
+}
+
 export async function listDir(dir: string): Promise<FsEntry[]> {
   if (isRemotePath(dir)) return remoteFs.remoteListDir(dir);
   let entries: import("node:fs").Dirent[];
@@ -49,7 +58,7 @@ export async function listDir(dir: string): Promise<FsEntry[]> {
 
   out.sort((a, b) => {
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-    return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    return compareNames(a.name, b.name);
   });
   return out;
 }
@@ -58,9 +67,7 @@ export async function listFiles(root: string): Promise<FileListResult> {
   if (isRemotePath(root)) return remoteFs.remoteListFiles(root);
   const files: FsEntry[] = [];
   await collectFiles(root, files, root);
-  files.sort((a, b) =>
-    a.path.localeCompare(b.path, undefined, { sensitivity: "base" }),
-  );
+  files.sort((a, b) => compareNames(a.path, b.path));
   return {
     files,
     truncated: files.length >= MAX_FILE_LIST_FILES,
