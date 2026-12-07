@@ -9,6 +9,7 @@ import {
   renderScrollbackForDisplay,
   type ScrollbackRenderLimits,
 } from "./terminal-scrollback-render";
+import { PackedByteQueue } from "./packed-byte-queue";
 
 // Each terminal pane's output, kept on disk in Codara's own folder so a pane
 // restored after a quit, an update or a crash shows what happened before.
@@ -159,8 +160,7 @@ interface PaneState {
   // `history` is a replay a new ConPTY session starts below: it is parsed
   // followed by handOverScreen at the rows of that parse (Windows only).
   handOver: boolean;
-  raw: Buffer[];
-  rawBytes: number;
+  raw: PackedByteQueue;
   folding: FoldJob | null;
   foldQueued: boolean;
   cols: number;
@@ -171,8 +171,7 @@ interface PaneState {
   timer: SaveTimer | null;
   offExit: (() => void) | null;
   // Every byte since the last save was built: what an append writes.
-  pending: Buffer[];
-  pendingBytes: number;
+  pending: PackedByteQueue;
   // What the file holds since this state last wrote it whole; null means the
   // next save rewrites it.
   onDisk: OnDisk | null;
@@ -383,13 +382,11 @@ export class TerminalScrollbackStore {
     if (!state.live) {
       state.history = history;
       state.handOver = handOver;
-      state.raw = [];
-      state.rawBytes = 0;
+      state.raw.clear();
       state.cols = record.cols;
       state.rows = rows;
       // The file has no marker line yet: the next save writes it whole.
-      state.pending = [];
-      state.pendingBytes = 0;
+      state.pending.clear();
       state.onDisk = null;
     } else if (handOver && !this.deps.hasSession(paneId)) {
       // Forced, for a pane whose process was stopped on purpose and is about
@@ -441,10 +438,8 @@ export class TerminalScrollbackStore {
       this.stopTimer(state);
       state.history = "";
       state.handOver = false;
-      state.raw = [];
-      state.rawBytes = 0;
-      state.pending = [];
-      state.pendingBytes = 0;
+      state.raw.clear();
+      state.pending.clear();
       state.onDisk = null;
       state.saveAfterFold = false;
       state.folding = null;
@@ -550,8 +545,7 @@ export class TerminalScrollbackStore {
         untap: null,
         history: "",
         handOver: false,
-        raw: [],
-        rawBytes: 0,
+        raw: new PackedByteQueue(Number.MAX_SAFE_INTEGER, false, 32 * 1024),
         folding: null,
         foldQueued: false,
         cols: 80,
@@ -561,8 +555,7 @@ export class TerminalScrollbackStore {
         lastChunkAt: 0,
         timer: null,
         offExit: null,
-        pending: [],
-        pendingBytes: 0,
+        pending: new PackedByteQueue(Number.MAX_SAFE_INTEGER, false, 32 * 1024),
         onDisk: null,
         saveAfterFold: false,
         live: false,
@@ -577,16 +570,13 @@ export class TerminalScrollbackStore {
   private onChunk(state: PaneState, chunk: Buffer): void {
     if (chunk.length === 0) return;
     state.live = true;
-    state.raw.push(chunk);
-    state.rawBytes += chunk.length;
+    state.raw.append(chunk);
     if (state.onDisk) {
-      state.pending.push(chunk);
-      state.pendingBytes += chunk.length;
+      state.pending.append(chunk);
       // Too much for an append anyway: the next save rewrites the file.
-      if (state.onDisk.rawBytes + state.pendingBytes > this.limits.rawHardCapBytes) {
+      if (state.onDisk.rawBytes + state.pending.bytes > this.limits.rawHardCapBytes) {
         state.onDisk = null;
-        state.pending = [];
-        state.pendingBytes = 0;
+        state.pending.clear();
       }
     }
     const size = this.deps.dimensions(state.paneId);
@@ -594,17 +584,16 @@ export class TerminalScrollbackStore {
       state.cols = size.cols;
       state.rows = size.rows;
     }
-    if (state.rawBytes > this.limits.rawHardCapBytes) {
+    if (state.raw.bytes > this.limits.rawHardCapBytes) {
       // A fold is still running or waiting its turn and this much arrived
       // meanwhile: keep the newest bytes in one buffer. What is lost is output
       // that came after the fold took its bytes, never the history before it.
       // Cut to three quarters of the cap, so a flood copies once per quarter
       // cap of output instead of on every chunk.
-      const kept = trimRawFront(concat(state.raw), Math.floor((this.limits.rawHardCapBytes * 3) / 4));
-      state.raw = [kept];
-      state.rawBytes = kept.length;
+      const kept = trimRawFront(concat(state.raw.toSlices()), Math.floor((this.limits.rawHardCapBytes * 3) / 4));
+      state.raw.resetTo(kept);
     }
-    if (state.rawBytes >= this.limits.rawCompactBytes) this.queueFold(state);
+    if (state.raw.bytes >= this.limits.rawCompactBytes) this.queueFold(state);
     this.markDirty(state);
   }
 
@@ -670,14 +659,12 @@ export class TerminalScrollbackStore {
   }
 
   private queueFold(state: PaneState): void {
-    if (state.folding || state.raw.length === 0 || this.panes.get(state.paneId) !== state) return;
+    if (state.folding || state.raw.isEmpty || this.panes.get(state.paneId) !== state) return;
     // Take the bytes now, not when the fold runs: a burst arriving before it
     // runs would otherwise push them past the hard cap before they are
     // folded, and the history they hold would be lost.
-    const job: FoldJob = { history: state.history, handOver: state.handOver, raw: state.raw };
+    const job: FoldJob = { history: state.history, handOver: state.handOver, raw: state.raw.takeBlocks() };
     state.folding = job;
-    state.raw = [];
-    state.rawBytes = 0;
     state.foldQueued = true;
     this.foldQueue.push({ state, job, generation: state.generation });
     this.pumpFolds();
@@ -728,15 +715,14 @@ export class TerminalScrollbackStore {
     } catch (err) {
       this.log(`fold failed for ${state.paneId}: ${err instanceof Error ? err.message : String(err)}`);
       if (state.generation === generation) {
-        const merged = Buffer.from(trimRawFront(concat([...job.raw, ...state.raw]), this.limits.rawHardCapBytes));
-        state.raw = [merged];
-        state.rawBytes = merged.length;
+        const merged = Buffer.from(trimRawFront(concat([...job.raw, ...state.raw.toSlices()]), this.limits.rawHardCapBytes));
+        state.raw.resetTo(merged);
       }
     } finally {
       if (state.folding === job) state.folding = null;
     }
     this.saveIfWaiting(state);
-    if (state.rawBytes >= this.limits.rawCompactBytes) this.queueFold(state);
+    if (state.raw.bytes >= this.limits.rawCompactBytes) this.queueFold(state);
     return true;
   }
 
@@ -763,7 +749,7 @@ export class TerminalScrollbackStore {
   }
 
   private wantsFold(state: PaneState): boolean {
-    return !this.canAppend(state, scrollbackFileName(state.paneId)) && state.rawBytes >= FOLD_BEFORE_SAVE_BYTES;
+    return !this.canAppend(state, scrollbackFileName(state.paneId)) && state.raw.bytes >= FOLD_BEFORE_SAVE_BYTES;
   }
 
   private foldAhead(state: PaneState): void {
@@ -786,7 +772,7 @@ export class TerminalScrollbackStore {
       disk.cols === state.cols &&
       disk.rows === state.rows &&
       this.index.has(name) &&
-      state.pendingBytes <= state.history.length + APPEND_SLACK_BYTES
+      state.pending.bytes <= state.history.length + APPEND_SLACK_BYTES
     );
   }
 
@@ -808,16 +794,13 @@ export class TerminalScrollbackStore {
         // before this one decides whether the file can take an append.
         const disk = state.onDisk;
         if (disk && this.canAppend(state, name)) {
-          if (state.pendingBytes === 0) return;
-          const tail = concat(state.pending);
-          state.pending = [];
-          state.pendingBytes = 0;
+          if (state.pending.isEmpty) return;
+          const tail = concat(state.pending.takeBlocks());
           disk.rawBytes += tail.length;
           await this.appendFile(name, tail);
         } else {
           const { body, rawBytes } = this.record(state);
-          state.pending = [];
-          state.pendingBytes = 0;
+          state.pending.clear();
           state.onDisk = { generation, cols: state.cols, rows: state.rows, rawBytes };
           await this.writeFile(name, body);
         }
@@ -829,8 +812,7 @@ export class TerminalScrollbackStore {
         // instead of losing what this one held, with the file rewritten whole.
         if (state.generation === generation && this.panes.get(state.paneId) === state) {
           state.onDisk = null;
-          state.pending = [];
-          state.pendingBytes = 0;
+          state.pending.clear();
           state.dirty = true;
         }
       });
@@ -843,7 +825,7 @@ export class TerminalScrollbackStore {
     // The rows in the header are the ones this hand-over is made for, and the
     // ones the next restart parses the record at.
     const history = base.handOver ? base.history + handOverScreen(state.rows) : base.history;
-    const rawParts = state.folding ? [...state.folding.raw, ...state.raw] : state.raw;
+    const rawParts = state.folding ? [...state.folding.raw, ...state.raw.toSlices()] : state.raw.toSlices();
     // A fold waiting its turn holds up to a cap of bytes and the pane up to
     // another: keep both, so a save (the one at quit included) never drops
     // the bytes the fold took.
