@@ -538,7 +538,13 @@ hundreds of open, expand, collapse and close cycles),
 the Linux sampler on a fake `/proc` and `/sys`, Intel, AMD and NVIDIA GPUs
 with fake `nvidia-smi` loops for totals and video memory per process, and
 processes grouped by the pane that owns them with CPU, memory, video memory
-and swap per pane and other apps folded by program),
+and swap per pane and other apps folded by program; a GPU's name is a copy,
+so cached cards do not keep the PCI ID database alive),
+`test-ascii-bundles` (built JavaScript stays pure ASCII so V8 stores it at one
+byte per character: escaping a regular expression literal keeps its meaning,
+flags `u` and `v`, astral characters, accented group names, `\c`, `\x` and
+`\u` included; the escape's source map; and, after a build, every `.js` under
+`out/`, the thread workers included),
 `test-system-activity-model` (the popover's model: how each pane's row is
 named, where a click on it goes, each resource's rows and top processes,
 formatting and the minute of chart history),
