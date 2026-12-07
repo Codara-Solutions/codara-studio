@@ -159,7 +159,12 @@ async function statUntrackedWithScratch(
   try {
     const abs = join(cwd, relPath);
     fh = await open(abs, "r");
-    const size = (await fh.stat()).size;
+    const info = await fh.stat();
+    // Git lists an untracked nested repository as one `dir/` entry. A folder
+    // opens for reading, and on Windows its size is 0: without this it would
+    // count as an empty text file instead of what reading it gave before.
+    if (!info.isFile()) return { additions: 0, deletions: 0, binary: true };
+    const size = info.size;
     if (size > UNTRACKED_STAT_MAX_BYTES) return { additions: 0, deletions: 0, binary: true };
     if (size === 0) return { additions: 0, deletions: 0, binary: false };
     let lines = 0;
