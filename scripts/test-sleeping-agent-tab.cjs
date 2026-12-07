@@ -41,7 +41,7 @@ async function load() {
     stdin: {
       contents: [
         'export { cleanupTransientTerminalState } from "./src/renderer/src/tabs/useTabs";',
-        'export { terminalTabAgents } from "./src/renderer/src/tabs/terminalAgentState";',
+        'export { terminalAgentCensus, terminalTabAgents } from "./src/renderer/src/tabs/terminalAgentState";',
         'export { buildJumpEntries } from "./src/renderer/src/components/jump/jump-model";',
       ].join("\n"),
       resolveDir: ROOT,
@@ -86,7 +86,7 @@ const chip = (runtime) => ({
 });
 
 async function main() {
-  const { cleanupTransientTerminalState, terminalTabAgents, buildJumpEntries } = await load();
+  const { cleanupTransientTerminalState, terminalAgentCensus, terminalTabAgents, buildJumpEntries } = await load();
 
   // What a relaunch hands the renderer for a pane asleep at quit.
   const restoredAsleep = (runtime, paneId = `p-${runtime}`) => {
@@ -182,6 +182,24 @@ async function main() {
   assert.equal(alerted.find((entry) => entry.id === "pane:p-codex").status, "asleep");
   assert.equal(alerted.find((entry) => entry.id === "ws:w").status, null);
   console.log("PASS asleep wins over an alert");
+
+  // terminalAgentCensus unions sleeping panes into agents (both restored-asleep
+  // without a worker chip and slept-while-running) and excludes them from working.
+  const censusTabs = [
+    tab("t-restored", restoredAsleep("codex", "p-restored")),
+    tab("t-slept", sleptWhileRunning("pi", "p-slept")),
+    tab("t-awake-work", leaf("p-awake-work", { worker: { ...chip("claude"), runtimeState: "working" } })),
+    tab("t-awake-idle", leaf("p-awake-idle", { worker: chip("grok") })),
+    tab("t-shell", leaf("p-shell")),
+  ];
+  const census = terminalAgentCensus(
+    censusTabs,
+    { "p-slept": true, "p-awake-work": true },
+    { "p-restored": true, "p-slept": true, "p-awake-work": true },
+  );
+  assert.equal(census.total, 4, "restored-asleep + slept + 2 awake = 4 agents without double counting");
+  assert.equal(census.working, 1, "sleeping panes are excluded from working even if workingPaneIds is stale");
+  console.log("PASS terminalAgentCensus counts sleeping panes as agents and never as working");
 }
 
 main().catch((error) => {

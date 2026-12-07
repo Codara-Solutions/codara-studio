@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   ChatBackendKind,
@@ -281,14 +281,23 @@ interface RailProps {
  * a folder the user just moved in Finder would have changed underneath us. The
  * result is presentation-only — nothing here removes or rewrites a workspace.
  */
-function useMissingWorkspaces(workspaces: Workspace[]): Set<string> {
-  const [missing, setMissing] = useState<Set<string>>(() => new Set());
-  const localKey = workspaces
-    .filter((workspace) => !workspace.remote)
-    .map((workspace) => `${workspace.id}\u0000${workspace.cwd}`)
-    .join("\u0001");
+const EMPTY_MISSING_WORKSPACES = new Set<string>();
+const EMPTY_RAIL_TREE = buildRailTree([], [], RAIL_TREE_OPTIONS);
+
+function useMissingWorkspaces(workspaces: Workspace[], enabled: boolean): Set<string> {
+  const [missing, setMissing] = useState<Set<string>>(() => EMPTY_MISSING_WORKSPACES);
+  const localKey = enabled
+    ? workspaces
+        .filter((workspace) => !workspace.remote)
+        .map((workspace) => `${workspace.id}\u0000${workspace.cwd}`)
+        .join("\u0001")
+    : "";
 
   useEffect(() => {
+    if (!enabled) {
+      setMissing((current) => (current.size === 0 ? current : EMPTY_MISSING_WORKSPACES));
+      return;
+    }
     let alive = true;
     const check = async () => {
       const local = workspaces.filter((workspace) => !workspace.remote);
@@ -341,11 +350,11 @@ function useMissingWorkspaces(workspaces: Workspace[]): Set<string> {
       window.removeEventListener("focus", onFocus);
     };
     // localKey collapses the id+cwd pairs so this re-runs when a workspace is
-    // added, removed, or repointed — but not on every unrelated rail render.
+    // added, removed, or repointed, but not on every unrelated rail render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [localKey]);
+  }, [enabled, localKey]);
 
-  return missing;
+  return enabled ? missing : EMPTY_MISSING_WORKSPACES;
 }
 
 function WorkspaceRail(props: RailProps) {
@@ -376,13 +385,18 @@ function WorkspaceRail(props: RailProps) {
     index < sections.length ? layoutSections.indexOf(sections[index]) : layoutSections.length;
   // Nothing to catch up on folds the section to its header line.
   const [catchUpEmpty, setCatchUpEmpty] = useState(true);
-  const missingWorkspaceIds = useMissingWorkspaces(workspaces);
+  const hasWorkspacesSection = sections.includes("workspaces");
+  const hasExplorerSection = sections.includes("explorer");
+  const missingWorkspaceIds = useMissingWorkspaces(workspaces, hasWorkspacesSection);
   // Worktrees whose project is in the rail hang under it rather than in the
   // top-level list or a folder (see WorkspaceFamily), also when the project
   // is a folder that holds their repository. App orders with the same tree.
   const railTree = useMemo(
-    () => buildRailTree(workspaces, props.workspaceRailOrder, RAIL_TREE_OPTIONS),
-    [workspaces, props.workspaceRailOrder],
+    () =>
+      hasWorkspacesSection
+        ? buildRailTree(workspaces, props.workspaceRailOrder, RAIL_TREE_OPTIONS)
+        : EMPTY_RAIL_TREE,
+    [hasWorkspacesSection, workspaces, props.workspaceRailOrder],
   );
   const workspaceById = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace])), [workspaces]);
   const externalByProject = useMemo(() => {
@@ -414,10 +428,28 @@ function WorkspaceRail(props: RailProps) {
   const wsScrollRef = useRef<HTMLDivElement | null>(null);
   const [railView, setRailView] = useRailView();
   const explorerRoot = useExplorerRoot(
-    props.activeWorkspace ?? null,
-    props.sourceRepo.activePaneId,
-    props.sourceRepo.activeFolder,
-    props.sourceRepo.activeRepo,
+    hasExplorerSection ? (props.activeWorkspace ?? null) : null,
+    hasExplorerSection ? props.sourceRepo.activePaneId : null,
+    hasExplorerSection ? props.sourceRepo.activeFolder : null,
+    hasExplorerSection ? props.sourceRepo.activeRepo : null,
+  );
+  const explorerTopRow = useMemo(
+    () =>
+      hasExplorerSection && props.activeWorkspace ? (
+        <ExplorerFollowRow
+          follow={explorerRoot.follow}
+          workspaceName={props.activeWorkspace.name}
+          onShow={explorerRoot.show}
+          onBack={explorerRoot.back}
+        />
+      ) : null,
+    [
+      hasExplorerSection,
+      explorerRoot.follow,
+      explorerRoot.show,
+      explorerRoot.back,
+      props.activeWorkspace?.name,
+    ],
   );
   // A workspace being named (a new one, a rename) is named in the list.
   useEffect(() => {
@@ -555,9 +587,27 @@ function WorkspaceRail(props: RailProps) {
     onSectionDragEnd();
   };
 
-  const headerDrag = (section: PanelSectionKey) => ({
+  // Stable per-section collapse callbacks and headerDrag props so memoized
+  // sections (GitPanel, FileTree, CatchUpPanel) do not re-render on unrelated
+  // WorkspaceRail updates.
+  const toggleCollapseBySection = useMemo(
+    (): Record<PanelSectionKey, () => void> => ({
+      workspaces: () => onToggleSection("workspaces"),
+      graph: () => onToggleSection("graph"),
+      explorer: () => onToggleSection("explorer"),
+      catchUp: () => onToggleSection("catchUp"),
+    }),
+    [onToggleSection],
+  );
+
+  const workspacesDragging = draggingSection === "workspaces";
+  const graphDragging = draggingSection === "graph";
+  const explorerDragging = draggingSection === "explorer";
+  const catchUpDragging = draggingSection === "catchUp";
+
+  const makeHeaderDrag = (section: PanelSectionKey, dragging: boolean) => ({
     draggable: true,
-    dragging: draggingSection === section,
+    dragging,
     onDragStart: (event: React.DragEvent<HTMLButtonElement>) => {
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData(PANEL_SECTION_MIME, section);
@@ -569,6 +619,34 @@ function WorkspaceRail(props: RailProps) {
       onSectionDragEnd();
     },
   });
+
+  const workspacesHeaderDrag = useMemo(
+    () => makeHeaderDrag("workspaces", workspacesDragging),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workspacesDragging, onSectionDragStart, onSectionDragEnd],
+  );
+  const graphHeaderDrag = useMemo(
+    () => makeHeaderDrag("graph", graphDragging),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [graphDragging, onSectionDragStart, onSectionDragEnd],
+  );
+  const explorerHeaderDrag = useMemo(
+    () => makeHeaderDrag("explorer", explorerDragging),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [explorerDragging, onSectionDragStart, onSectionDragEnd],
+  );
+  const catchUpHeaderDrag = useMemo(
+    () => makeHeaderDrag("catchUp", catchUpDragging),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [catchUpDragging, onSectionDragStart, onSectionDragEnd],
+  );
+
+  const headerDragBySection: Record<PanelSectionKey, ReturnType<typeof makeHeaderDrag>> = {
+    workspaces: workspacesHeaderDrag,
+    graph: graphHeaderDrag,
+    explorer: explorerHeaderDrag,
+    catchUp: catchUpHeaderDrag,
+  };
 
   const isWorkspaceDrag = (event: React.DragEvent): boolean => {
     if (draggingSection) return false;
@@ -994,8 +1072,8 @@ function WorkspaceRail(props: RailProps) {
               displayLabel={compactWorkspaceHeader ? "WS" : undefined}
               count={workspaces.length}
               collapsed={collapsed.workspaces}
-              onToggleCollapse={() => onToggleSection("workspaces")}
-              {...headerDrag("workspaces")}
+              onToggleCollapse={toggleCollapseBySection.workspaces}
+              {...headerDragBySection.workspaces}
               actions={
                 <>
                   <RailIconButton
@@ -1061,6 +1139,8 @@ function WorkspaceRail(props: RailProps) {
                   // Positioning context for the reorder ghost, which is placed
                   // in content coordinates and must scroll with the list.
                   position: "relative",
+                  contain: "layout style paint",
+                  overscrollBehavior: "contain",
                   // Matches the horizontal padding above, so the ghost lines up
                   // with the rows rather than with the scroller's edges.
                   ["--ws-list-inset" as string]: "8px",
@@ -1201,8 +1281,8 @@ function WorkspaceRail(props: RailProps) {
             sourceRepo={props.sourceRepo}
             workspace={props.activeWorkspace}
             collapsed={collapsed.graph}
-            onToggleCollapse={() => onToggleSection("graph")}
-            headerDrag={headerDrag("graph")}
+            onToggleCollapse={toggleCollapseBySection.graph}
+            headerDrag={headerDragBySection.graph}
             onOpenGitHubQueueItem={props.onOpenGitHubQueueItem}
             git={props.git}
             onOpenDiffTab={props.onOpenDiffTab}
@@ -1228,8 +1308,8 @@ function WorkspaceRail(props: RailProps) {
               <SectionHeader
                 label="Explorer"
                 collapsed={collapsed.explorer}
-                onToggleCollapse={() => onToggleSection("explorer")}
-                {...headerDrag("explorer")}
+                onToggleCollapse={toggleCollapseBySection.explorer}
+                {...headerDragBySection.explorer}
               />
               {!collapsed.explorer && (
                 <div style={{ padding: "12px 14px", color: "var(--muted)", fontSize: 11 }}>
@@ -1257,17 +1337,10 @@ function WorkspaceRail(props: RailProps) {
               gitRoot={props.sourceRepo.shown ?? cwd}
               onOpenChanges={props.onOpenDiffForPath}
               collapsed={collapsed.explorer}
-              onToggleCollapse={() => onToggleSection("explorer")}
-              headerDrag={headerDrag("explorer")}
+              onToggleCollapse={toggleCollapseBySection.explorer}
+              headerDrag={headerDragBySection.explorer}
               onAddExternalFolder={props.onAddExternalFolder}
-              topRow={
-                <ExplorerFollowRow
-                  follow={explorerRoot.follow}
-                  workspaceName={ws.name}
-                  onShow={explorerRoot.show}
-                  onBack={explorerRoot.back}
-                />
-              }
+              topRow={explorerTopRow}
             />
             {/* External folders attached to this workspace: each is its own
                 single-root tree stacked under the primary one, sharing the
@@ -1339,7 +1412,7 @@ function WorkspaceRail(props: RailProps) {
                   onRenameFile={props.onRenameFile}
                   onRunPlan={props.onRunPlan}
                   collapsed={collapsed.explorer}
-                  onToggleCollapse={() => onToggleSection("explorer")}
+                  onToggleCollapse={toggleCollapseBySection.explorer}
                   onRemoveExternalFolder={() => props.onRemoveExternalFolder(ws.id, folder)}
                   heightPx={externalHeights[folder] ?? null}
                 />
@@ -1353,8 +1426,8 @@ function WorkspaceRail(props: RailProps) {
         if (!ws) return null;
         const header = {
           collapsed: collapsed.catchUp,
-          onToggleCollapse: () => onToggleSection("catchUp"),
-          headerDrag: headerDrag("catchUp"),
+          onToggleCollapse: toggleCollapseBySection.catchUp,
+          headerDrag: headerDragBySection.catchUp,
         };
         return (
           <React.Suspense
@@ -2098,46 +2171,22 @@ const RailIconButton = React.forwardRef<HTMLButtonElement, RailIconButtonProps>(
     { title, onClick, disabled = false, danger = false, children },
     ref,
   ) {
-    const [hover, setHover] = useState(false);
-    const [focus, setFocus] = useState(false);
-    const active = hover && !disabled;
     const tip = useTip(title);
     return (
       <button
         ref={ref}
         type="button"
-        className="spark-icon-btn"
+        className="spark-icon-btn spark-rail-icon-btn"
+        data-danger={danger ? "true" : undefined}
         onClick={() => {
           if (!disabled) onClick();
         }}
         disabled={disabled}
         aria-label={title}
         {...tip}
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
-        onFocus={() => setFocus(true)}
-        onBlur={() => setFocus(false)}
         style={{
-          // Routed through .spark-icon-btn for shared hover/press/disabled;
-          // sized to 20px and overridden inline for the danger tint + focus
-          // ring. No unconditional border — the band reads cleaner.
           ["--spark-icon-btn-size" as string]: "20px",
           borderRadius: "var(--radius-control, 7px)",
-          background: active
-            ? danger
-              ? "var(--danger-soft)"
-              : "var(--hover-strong, var(--hover))"
-            : "transparent",
-          color: disabled
-            ? "var(--muted-2)"
-            : active && danger
-              ? "var(--danger)"
-              : active
-                ? "var(--ink)"
-                : "var(--ink-dim)",
-          boxShadow: focus
-            ? "var(--focus-ring, 0 0 0 2px var(--accent-edge))"
-            : "none",
         }}
       >
         {children}
@@ -2541,16 +2590,34 @@ function WorkspaceRow({
     }
   }, [editing]);
 
+  const nameRef = useRef(name);
+  nameRef.current = name;
+  const wsNameRef = useRef(ws.name);
+  wsNameRef.current = ws.name;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const onCloseEditorRef = useRef(onCloseEditor);
+  onCloseEditorRef.current = onCloseEditor;
+
+  const commitName = useCallback(() => {
+    const v = nameRef.current.trim();
+    if (v && v !== wsNameRef.current) onChangeRef.current({ name: v });
+  }, []);
+
   useEffect(() => {
     if (!editing) return;
     const onDown = (e: MouseEvent) => {
       if (rowRef.current && e.target instanceof Node && !rowRef.current.contains(e.target)) {
         commitName();
-        onCloseEditor();
+        onCloseEditorRef.current();
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseEditor();
+      if (e.key === "Escape") {
+        nameRef.current = wsNameRef.current;
+        setName(wsNameRef.current);
+        onCloseEditorRef.current();
+      }
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -2558,35 +2625,25 @@ function WorkspaceRow({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editing]);
+  }, [editing, commitName]);
 
-  const commitName = () => {
-    const v = name.trim();
-    if (v && v !== ws.name) onChange({ name: v });
-  };
-
-  // A flat list at rest — no resting ink wash. Press is the tactile beat
-  // (--press), hover is the first tint step (--hover). The active row's
-  // identity now comes from a SOFT, ROUNDED, COLOR-TINTED FILL in the row's
-  // own color — a calm macOS-sidebar selection, not an outlined box. Editing
-  // shares that color wash (a touch lighter) so a rename never changes the
-  // surface. No left-edge bar, no stacked halo: the color carries it quietly.
+  // Only set an inline background when pressed, active, or editing; resting
+  // hover tint is painted purely via CSS :hover so moving across rows avoids
+  // React re-renders.
   const background = rowPressed
     ? "var(--press, color-mix(in oklab, var(--ink) 12%, transparent))"
     : active
       ? `color-mix(in oklab, ${accent} 14%, var(--panel))`
       : editing
         ? `color-mix(in oklab, ${accent} 9%, var(--panel))`
-        : rowHover
-          ? "var(--hover, color-mix(in oklab, var(--ink) 5%, transparent))"
-          : "transparent";
+        : undefined;
 
   return (
     <div
       ref={rowRef}
       data-workspace-id={ws.id}
       data-active={active ? "true" : undefined}
+      data-editing={editing ? "true" : undefined}
       data-nested={nested ? "true" : undefined}
       className={nested ? (faded || removing ? "spark-rail-row rail-child rail-child-faded" : "spark-rail-row rail-child") : "spark-rail-row"}
       data-removing={removing ? "true" : undefined}
@@ -2612,10 +2669,10 @@ function WorkspaceRow({
         event.stopPropagation();
         setMenuOpen(true);
       }}
-      onMouseEnter={() => setRowHover(true)}
+      onMouseEnter={canCleanUp || canRemoveFromRail ? () => setRowHover(true) : undefined}
       onMouseLeave={() => {
-        setRowHover(false);
-        setRowPressed(false);
+        if (rowHover) setRowHover(false);
+        if (rowPressed) setRowPressed(false);
       }}
       onMouseDown={(event) => {
         pressInAgents.current =
@@ -2645,7 +2702,7 @@ function WorkspaceRow({
         // never reflows the row (Apple inline-rename swaps only the affordance,
         // not the geometry).
         padding: nested ? "4px 6px 4px 7px" : "5px 6px 5px 9px",
-        background,
+        ...(background ? { background } : {}),
         cursor: "default",
         opacity: dragging ? 0.4 : 1,
         // Compositor-only slide, so a row opening the landing gap never
@@ -2653,19 +2710,16 @@ function WorkspaceRow({
         // put and dims, and the drag image is what follows the cursor.
         ...(dragOffset ? { transform: `translate3d(0, ${dragOffset}px, 0)` } : {}),
         position: "relative",
-        // Border stays 1px in every state — width never changes, so selection
-        // never shifts the box by a hair. The active row carries NO hard border
-        // (the soft color fill IS the selection); only editing keeps a faint,
-        // very soft color edge as a "this is being renamed" affordance.
+        // Border stays 1px in every state so selection never shifts the box.
+        // The active row carries NO hard border; only editing keeps a faint
+        // color edge as a rename affordance.
         border: editing
           ? `1px solid color-mix(in oklab, ${accent} 24%, var(--rule-soft))`
           : "1px solid transparent",
-        // Generous, calm rounding — de-boxed. Surfaces sit at the surface rung.
+        // Generous, calm rounding. Surfaces sit at the surface rung.
         borderRadius: nested ? 8 : "var(--radius-surface, 10px)",
-        // ONE soft cue, per the one-hairline elevation law: the tinted fill
-        // does the work; a single faint top highlight lifts active / editing /
-        // hover. No left-edge bar, no border+ring+shadow+inset halo.
-        boxShadow: !nested && (active || editing || rowHover) ? "var(--lift-hi)" : "none",
+        // Active/editing lift inline; resting hover lift handled in CSS.
+        ...(!nested && (active || editing) ? { boxShadow: "var(--lift-hi)" } : {}),
         marginBottom: nested ? 1 : 4,
         // --ws-reorder-motion is 0s at rest and the reorder curve for the
         // length of a drag; the list owns it (see styles.css), because an
@@ -2811,6 +2865,7 @@ function WorkspaceRow({
                 onCloseEditor();
               }
               if (e.key === "Escape") {
+                nameRef.current = ws.name;
                 setName(ws.name);
                 onCloseEditor();
               }
@@ -2863,7 +2918,7 @@ function WorkspaceRow({
               >
                 {branch ?? ws.copyBranch?.branch ?? ws.name}
               </span>
-              <span style={{ color: active ? "var(--ink-dim)" : "var(--muted)" }}>
+              <span style={{ color: active ? "var(--ink-dim)" : "var(--muted)", flexShrink: 0 }}>
                 <PullRequestMark entry={prWatch} />
               </span>
               <WorkspacePinKey workspaceId={ws.id} color={ws.color?.trim() || null} />
@@ -2935,35 +2990,46 @@ function WorkspaceRow({
             )}
             {branch && !missing && (
               <span
-                data-testid="workspace-branch"
-                title={`On branch ${branch}`}
                 style={{
+                  display: "flex",
+                  alignItems: "center",
+                  minWidth: 0,
                   fontSize: 10.5,
                   lineHeight: "13px",
                   color: active ? "var(--ink-dim)" : "var(--muted)",
-                  whiteSpace: "nowrap",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
                   fontVariantNumeric: "tabular-nums",
                 }}
               >
-                {agentCreator && (
-                  <span
-                    data-testid="workspace-agent-worktree"
-                    title={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
-                    aria-label={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
-                    style={{
-                      display: "inline-flex",
-                      verticalAlign: "-1px",
-                      marginRight: 3,
-                      color: active ? "var(--ink-dim)" : "var(--muted)",
-                    }}
-                  >
-                    <SparkIcon size={9} />
-                  </span>
-                )}
-                {branch}
-                <PullRequestMark entry={prWatch} hideMerged={merged} />
+                <span
+                  data-testid="workspace-branch"
+                  title={`On branch ${branch}`}
+                  style={{
+                    minWidth: 0,
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {agentCreator && (
+                    <span
+                      data-testid="workspace-agent-worktree"
+                      title={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
+                      aria-label={agentWorktreeTitle(agentCreator, ws.copyBranch!)}
+                      style={{
+                        display: "inline-flex",
+                        verticalAlign: "-1px",
+                        marginRight: 3,
+                        color: active ? "var(--ink-dim)" : "var(--muted)",
+                      }}
+                    >
+                      <SparkIcon size={9} />
+                    </span>
+                  )}
+                  {branch}
+                </span>
+                <span style={{ flexShrink: 0, display: "inline-flex", alignItems: "center" }}>
+                  <PullRequestMark entry={prWatch} hideMerged={merged} />
+                </span>
                 {merged && <MergedTag />}
               </span>
             )}
@@ -3303,7 +3369,7 @@ function RailContextMenu({
     // Capture-phase: some dialog surfaces stopPropagation on mousedown.
     document.addEventListener("mousedown", onPointerDown, true);
     document.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("resize", onClose);
     return () => {
       document.removeEventListener("mousedown", onPointerDown, true);
@@ -3343,6 +3409,7 @@ function MergedTag() {
       title="Its branch is merged into its base"
       style={{
         display: "inline-block",
+        flexShrink: 0,
         marginLeft: 6,
         padding: "0 5px",
         borderRadius: 4,
@@ -3377,10 +3444,10 @@ function RowQuickAction({
   disabled?: boolean;
   onClick: () => void;
 }) {
-  const [hover, setHover] = useState(false);
   return (
     <button
       type="button"
+      className="spark-rail-quick-action"
       data-testid={testId}
       title={title}
       aria-label={title}
@@ -3390,26 +3457,10 @@ function RowQuickAction({
         onClick();
       }}
       onMouseDown={(e) => e.stopPropagation()}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
       style={{
-        appearance: "none",
-        flex: "0 0 auto",
-        height: 20,
         minWidth: iconOnly ? 18 : undefined,
         padding: iconOnly ? 0 : "0 7px",
-        marginRight: 2,
-        border: "none",
-        borderRadius: "var(--radius-control, 7px)",
-        fontFamily: "inherit",
         fontSize: iconOnly ? 14 : 10.5,
-        lineHeight: "20px",
-        fontWeight: 600,
-        cursor: "default",
-        color: hover ? "var(--ink)" : "var(--ink-dim)",
-        background: hover ? "var(--hover-strong, var(--hover))" : "color-mix(in oklab, var(--ink) 6%, transparent)",
-        opacity: disabled ? 0.6 : 1,
-        transition: "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
       }}
     >
       {label}
@@ -3426,35 +3477,18 @@ function RowMenuItem({
   onClick: () => void;
   danger?: boolean;
 }) {
-  const [hover, setHover] = useState(false);
   return (
     <button
       type="button"
       role="menuitem"
+      className={danger ? "spark-menu-item is-danger" : "spark-menu-item"}
       onClick={(e) => {
         e.stopPropagation();
         onClick();
       }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
       style={{
-        appearance: "none",
-        textAlign: "left",
-        width: "100%",
-        fontFamily: "inherit",
-        fontSize: 12,
         fontWeight: 500,
         padding: "6px 9px",
-        borderRadius: "var(--radius-control, 7px)",
-        border: "none",
-        cursor: "default",
-        color: danger ? "var(--danger)" : "var(--ink)",
-        background: hover
-          ? danger
-            ? "var(--danger-soft)"
-            : "var(--hover)"
-          : "transparent",
-        transition: "background var(--motion-fast) var(--ease-out)",
       }}
     >
       {label}

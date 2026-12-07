@@ -214,6 +214,11 @@ export function terminalAgentCensus(
   for (const tab of tabs) {
     if (tab.kind !== "terminal") continue;
     collectLeaves(tab.root).forEach((leaf) => {
+      if (leaf.hibernation) {
+        agents.add(leaf.paneId);
+        working.delete(leaf.paneId);
+        return;
+      }
       const worker = leaf.worker;
       if (!worker) return;
       if (worker.source === "spark" || worker.agentRunning === false) {

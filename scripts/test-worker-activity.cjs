@@ -30,7 +30,7 @@ const reactStub = {
     build.onResolve({ filter: /^react$/ }, () => ({ path: "react", namespace: "stub-react" }));
     build.onLoad({ filter: /.*/, namespace: "stub-react" }, () => ({
       contents:
-        "export const useEffect = () => undefined; export const useState = (v) => [v, () => undefined]; export const useMemo = (f) => f(); export const useRef = (v) => ({ current: v }); export const useCallback = (f) => f; export default {};",
+        "export const useEffect = () => undefined; export const useState = (v) => [v, () => undefined]; export const useMemo = (f) => f(); export const useRef = (v) => ({ current: v }); export const useCallback = (f) => f; export const useSyncExternalStore = (_s, g) => g(); export default {};",
       loader: "js",
     }));
   },

@@ -10,7 +10,7 @@ export type AutomationTarget = Extract<NavigationTarget, { type: "automation" }>
 
 export interface NavigationHandlers {
   selectRun: (runId: string, workspaceId?: string) => void;
-  focusTerminal: (target: TerminalAgentTarget) => void;
+  focusTerminal: (target: TerminalAgentTarget) => void | Promise<unknown>;
   // Ask a sleeping agent pane for its agent back (agent hibernation): a
   // target that says `resume` is the user's explicit request.
   resumePane?: (paneId: string) => void;
@@ -48,6 +48,56 @@ export const GONE_LABEL: Record<NotifyGoneReason, string> = {
   workspace: "Workspace removed",
 };
 
+const RESUME_RETRY_DELAYS_MS = [60, 160, 360, 760] as const;
+const pendingResumeTimers = new Map<string, number>();
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return Boolean(value) && typeof (value as { then?: unknown }).then === "function";
+}
+
+function isPaneMountedInDom(paneId: string): boolean {
+  if (typeof document === "undefined") return true;
+  const escaped =
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(paneId)
+      : paneId.replace(/["\\]/g, "\\$&");
+  return document.querySelector(`[data-pane-id="${escaped}"]`) !== null;
+}
+
+function clearPendingResume(paneId: string): void {
+  const existing = pendingResumeTimers.get(paneId);
+  if (existing !== undefined && typeof window !== "undefined") {
+    window.clearTimeout(existing);
+  }
+  pendingResumeTimers.delete(paneId);
+}
+
+// Ask a sleeping pane to resume right away, and if its workspace was unmounted
+// (not yet in the DOM), schedule bounded DOM-aware retries so the newly
+// mounted pane receives the resume request once React finishes swapping layers.
+function requestPaneResume(paneId: string, resumePane: (paneId: string) => void): void {
+  clearPendingResume(paneId);
+  resumePane(paneId);
+  if (typeof window === "undefined" || typeof document === "undefined" || isPaneMountedInDom(paneId)) {
+    return;
+  }
+  let attempt = 0;
+  const retry = () => {
+    pendingResumeTimers.delete(paneId);
+    const mounted = isPaneMountedInDom(paneId);
+    const isLast = attempt >= RESUME_RETRY_DELAYS_MS.length - 1;
+    if (mounted || isLast) {
+      resumePane(paneId);
+      return;
+    }
+    attempt += 1;
+    const timer = window.setTimeout(retry, RESUME_RETRY_DELAYS_MS[attempt]);
+    pendingResumeTimers.set(paneId, timer);
+  };
+  const timer = window.setTimeout(retry, RESUME_RETRY_DELAYS_MS[0]);
+  pendingResumeTimers.set(paneId, timer);
+}
+
 export function createNavigateTo(handlers: NavigationHandlers): NavigateTo {
   return (target) => {
     if (!target || typeof target !== "object") return "gone";
@@ -69,14 +119,24 @@ export function createNavigateTo(handlers: NavigationHandlers): NavigateTo {
       case "run":
         handlers.selectRun(target.runId, target.workspaceId);
         break;
-      case "terminal":
-        handlers.focusTerminal({
+      case "terminal": {
+        const focused = handlers.focusTerminal({
           workspaceId: target.workspaceId,
           tabId: target.tabId,
           paneId: target.paneId,
         });
-        if (target.resume === true) handlers.resumePane?.(target.paneId);
+        if (target.resume === true && handlers.resumePane) {
+          const resume = handlers.resumePane;
+          if (isPromiseLike(focused)) {
+            void Promise.resolve(focused)
+              .catch(() => undefined)
+              .then(() => requestPaneResume(target.paneId, resume));
+          } else {
+            requestPaneResume(target.paneId, resume);
+          }
+        }
         break;
+      }
       case "automation":
         handlers.openAutomation(target);
         break;

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   CodaraBoxesListResult,
   CodaraBoxSummary,
@@ -109,12 +109,26 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
   // Per-host "Test" results, keyed by host id. Only hosts the user tested get
   // an entry; live status broadcasts keep existing entries fresh.
   const [testStatus, setTestStatus] = useState<Record<string, RemoteConnectionStatus>>({});
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const refreshHosts = useCallback(() => {
-    void window.spark.remote.listHosts().then(setHosts);
+    void window.spark.remote
+      .listHosts()
+      .then((next) => {
+        if (aliveRef.current) setHosts(next);
+      })
+      .catch(() => undefined);
   }, []);
   useEffect(refreshHosts, [refreshHosts]);
   useEffect(() => window.spark.remote.onStatus((s) => {
+    if (!aliveRef.current) return;
     setTestStatus((prev) => (prev[s.hostId] ? { ...prev, [s.hostId]: s } : prev));
     setStatus((prev) => (prev && prev.hostId === s.hostId ? s : s.hostId === activeHost?.id ? s : prev));
   }), [activeHost]);
@@ -124,32 +138,48 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
     setStage("browse");
     setBrowsing(true);
     setStatus({ hostId: host.id, state: "connecting" });
-    const st = await window.spark.remote.connect(host.id);
-    setStatus(st);
-    if (st.state !== "connected") {
-      setBrowsing(false);
-      return;
+    try {
+      const st = await window.spark.remote.connect(host.id);
+      if (!aliveRef.current) return;
+      setStatus(st);
+      if (st.state !== "connected") {
+        setBrowsing(false);
+        return;
+      }
+      const result = await window.spark.remote.browse(host.id, path);
+      if (!aliveRef.current) return;
+      setBrowse(result);
+    } catch {
+      /* status channel surfaces errors */
+    } finally {
+      if (aliveRef.current) setBrowsing(false);
     }
-    const result = await window.spark.remote.browse(host.id, path);
-    setBrowse(result);
-    setBrowsing(false);
   }, []);
 
   const navigate = useCallback(
     async (path: string) => {
       if (!activeHost) return;
       setBrowsing(true);
-      const result = await window.spark.remote.browse(activeHost.id, path);
-      setBrowse(result);
-      setBrowsing(false);
+      try {
+        const result = await window.spark.remote.browse(activeHost.id, path);
+        if (aliveRef.current) setBrowse(result);
+      } catch {
+        /* keep previous listing */
+      } finally {
+        if (aliveRef.current) setBrowsing(false);
+      }
     },
     [activeHost],
   );
 
   const testConnection = useCallback(async (host: RemoteHostConfig) => {
     setTestStatus((prev) => ({ ...prev, [host.id]: { hostId: host.id, state: "connecting" } }));
-    const st = await window.spark.remote.connect(host.id);
-    setTestStatus((prev) => ({ ...prev, [host.id]: st }));
+    try {
+      const st = await window.spark.remote.connect(host.id);
+      if (aliveRef.current) setTestStatus((prev) => ({ ...prev, [host.id]: st }));
+    } catch {
+      /* status channel surfaces errors */
+    }
   }, []);
 
   if (stage === "browse") {
@@ -263,7 +293,14 @@ function ServersTab({ onPick }: { onPick: (host: RemoteHostConfig, remotePath: s
                   type="button"
                   className="spark-btn"
                   style={{ fontSize: 11, padding: "3px 8px" }}
-                  onClick={() => void window.spark.remote.deleteHost(host.id).then(setHosts)}
+                  onClick={() =>
+                    void window.spark.remote
+                      .deleteHost(host.id)
+                      .then((next) => {
+                        if (aliveRef.current) setHosts(next);
+                      })
+                      .catch(() => undefined)
+                  }
                 >
                   Remove
                 </button>
@@ -314,13 +351,26 @@ function CodaraBoxesSection({ onConnect }: { onConnect: (host: RemoteHostConfig)
   const [loading, setLoading] = useState(false);
   const [preparing, setPreparing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(() => {
     setLoading(true);
     void window.spark.remote.codaraBoxes
       .list()
-      .then(setResult)
-      .finally(() => setLoading(false));
+      .then((next) => {
+        if (aliveRef.current) setResult(next);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (aliveRef.current) setLoading(false);
+      });
   }, []);
   useEffect(refresh, [refresh]);
 
@@ -422,6 +472,14 @@ export function HostForm({
   const [error, setError] = useState<string | null>(null);
   const [keys, setKeys] = useState<SshKeyInfo[] | null>(null);
   const [keyPickerOpen, setKeyPickerOpen] = useState(false);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const save = async () => {
     const address = parseHostAddress(host, port);
@@ -457,7 +515,14 @@ export function HostForm({
   };
 
   const openKeyPicker = () => {
-    if (keys === null) void window.spark.sshKeys.list().then(setKeys);
+    if (keys === null) {
+      void window.spark.sshKeys
+        .list()
+        .then((next) => {
+          if (aliveRef.current) setKeys(next);
+        })
+        .catch(() => undefined);
+    }
     setKeyPickerOpen((open) => !open);
   };
 

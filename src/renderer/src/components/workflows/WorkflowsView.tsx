@@ -221,25 +221,46 @@ export default function WorkflowsView({
   const [actionError, setActionError] = useState<string | null>(null);
   const selectionRef = useRef<Selection>(null);
   selectionRef.current = selection;
+  const aliveRef = useRef(true);
+  const listsInFlightRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const refreshLists = useCallback(async () => {
+    if (listsInFlightRef.current || !aliveRef.current) return;
+    listsInFlightRef.current = true;
     try {
       const [list, runList] = await Promise.all([
         window.spark.workflows.list(cwd),
         window.spark.workflows.listRuns(workspaceId),
       ]);
+      if (!aliveRef.current) return;
       setSaved(list);
       setRuns(runList.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 30));
     } catch {
       /* keep the last good lists */
+    } finally {
+      listsInFlightRef.current = false;
     }
   }, [cwd, workspaceId]);
 
   useEffect(() => {
     if (!visible) return undefined;
     void refreshLists();
-    const timer = window.setInterval(() => void refreshLists(), LIST_POLL_MS);
-    return () => window.clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "visible") void refreshLists();
+    };
+    const timer = window.setInterval(tick, LIST_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [visible, refreshLists]);
 
   useEffect(() => {
@@ -252,19 +273,29 @@ export default function WorkflowsView({
   useEffect(() => {
     if (!selectedRunId || !visible) return undefined;
     let cancelled = false;
+    let inFlight = false;
     const poll = async () => {
+      if (inFlight || cancelled) return;
+      inFlight = true;
       try {
         const next = await window.spark.workflows.status(selectedRunId);
         if (!cancelled) setStatus(next);
       } catch {
         if (!cancelled) setStatus(null);
+      } finally {
+        inFlight = false;
       }
     };
+    const tick = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
     void poll();
-    const timer = window.setInterval(() => void poll(), RUN_POLL_MS);
+    const timer = window.setInterval(tick, RUN_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [selectedRunId, visible]);
 

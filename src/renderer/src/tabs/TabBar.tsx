@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { AgentCliToolId } from "@shared/agent-cli-updates";
 import { agentCliMark, requestAgentCliUpdate, useAgentCliRequest, useAgentCliTool } from "../components/agent-cli-updates/agentCliUpdatesStore";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
@@ -206,6 +207,7 @@ function TabBar({
     left: false,
     right: false,
   });
+  const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
   const updateStripOverflow = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -213,9 +215,13 @@ function TabBar({
     setStripOverflow((current) =>
       current.left === next.left && current.right === next.right ? current : next,
     );
+    const overflowing = el.scrollWidth > el.clientWidth;
+    setHasHorizontalOverflow((current) => (current === overflowing ? current : overflowing));
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
+  const pickerMenuRef = useRef<HTMLDivElement | null>(null);
+  const [pickerPos, setPickerPos] = useState<{ left: number; top: number } | null>(null);
   const coraTip = useTip("Cora: start a new chat", "chat.new");
   const newTabTip = useTip("New tab");
   const [terminalDropActive, setTerminalDropActive] = useState(false);
@@ -292,13 +298,10 @@ function TabBar({
   useEffect(() => {
     if (!pickerOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (
-        pickerRef.current &&
-        e.target instanceof Node &&
-        !pickerRef.current.contains(e.target)
-      ) {
-        setPickerOpen(false);
-      }
+      if (!(e.target instanceof Node)) return;
+      if (pickerRef.current?.contains(e.target)) return;
+      if (pickerMenuRef.current?.contains(e.target)) return;
+      setPickerOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setPickerOpen(false);
@@ -309,6 +312,39 @@ function TabBar({
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
+  }, [pickerOpen]);
+
+  // Anchor the portaled "+" picker below (or above) its trigger, clamped to
+  // the viewport so it never clips under a split or over a webview.
+  useLayoutEffect(() => {
+    if (!pickerOpen) {
+      setPickerPos(null);
+      return;
+    }
+    const place = () => {
+      const trigger = pickerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const menuRect = pickerMenuRef.current?.getBoundingClientRect();
+      const menuWidth = menuRect && menuRect.width > 0 ? menuRect.width : 230;
+      const menuHeight = menuRect && menuRect.height > 0 ? menuRect.height : 320;
+      const margin = 8;
+      const left = Math.max(
+        margin,
+        Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - margin),
+      );
+      const belowTop = rect.bottom + 4;
+      const top =
+        belowTop + menuHeight > window.innerHeight - margin
+          ? Math.max(margin, rect.top - menuHeight - 4)
+          : Math.max(margin, belowTop);
+      setPickerPos((prev) =>
+        prev && prev.left === left && prev.top === top ? prev : { left, top },
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
   }, [pickerOpen]);
   // Close the tab context menu on any outside click, Escape, or a second
   // right-click elsewhere (the new contextmenu event replaces the state).
@@ -764,7 +800,14 @@ function TabBar({
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const onScroll = () => updateStripOverflow();
+    let scrollFrame: number | null = null;
+    const onScroll = () => {
+      if (scrollFrame !== null) return;
+      scrollFrame = window.requestAnimationFrame(() => {
+        scrollFrame = null;
+        updateStripOverflow();
+      });
+    };
     const resizeObserver = new ResizeObserver(updateStripOverflow);
     el.addEventListener("scroll", onScroll, { passive: true });
     resizeObserver.observe(el);
@@ -775,15 +818,16 @@ function TabBar({
     const frame = window.requestAnimationFrame(updateStripOverflow);
     return () => {
       window.cancelAnimationFrame(frame);
+      if (scrollFrame !== null) window.cancelAnimationFrame(scrollFrame);
       resizeObserver.disconnect();
       el.removeEventListener("scroll", onScroll);
     };
   }, [tabs, updateStripOverflow]);
 
   // Convert vertical wheel deltas to horizontal scroll on the tab strip,
-  // but only when there's actually overflow to scroll. We register with
-  // passive: false so preventDefault works.
+  // attaching a non-passive wheel listener only while the strip overflows.
   useEffect(() => {
+    if (!hasHorizontalOverflow) return;
     const el = scrollRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
@@ -795,7 +839,7 @@ function TabBar({
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [updateStripOverflow]);
+  }, [hasHorizontalOverflow, updateStripOverflow]);
 
   // Keep the active tab in view after a selection or open.
   useLayoutEffect(() => {
@@ -1065,92 +1109,104 @@ function TabBar({
         >
           <PlusIcon size={12} />
         </button>
-        {pickerOpen && (
-          <div className="spark-tabbar-picker spark-glass">
-            {/* Workspace tab kinds only — everything Cora (new chat,
-                automations, older chats) lives in the Cora Hub tab, opened
-                from the dedicated ✦ Cora button to the left. */}
-            <PickerSectionLabel label="Workspace" />
-            <PickerItem
-              label="Terminal"
-              hint={pickerHints?.terminal}
-              glyph={<PlusIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onNewTerminal();
+        {pickerOpen &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              ref={pickerMenuRef}
+              className="spark-tabbar-picker spark-menu"
+              style={{
+                ...PORTAL_MENU_SURFACE,
+                left: pickerPos?.left ?? 8,
+                top: pickerPos?.top ?? 40,
+                visibility: pickerPos ? undefined : "hidden",
               }}
-            />
-            <PickerItem
-              label="Browser"
-              hint={pickerHints?.preview}
-              glyph={<GlobeIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onNewPreview();
-              }}
-            />
-            <PickerSectionLabel label="Agents" />
-            <PickerItem
-              label="Claude agent"
-              glyph={<RuntimeGlyph runtime="claude" />}
-              accent="claude"
-              trailing={<AgentCliMark id="claude" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewClaudeWorker();
-              }}
-            />
-            <PickerItem
-              label="Codex agent"
-              glyph={<RuntimeGlyph runtime="codex" />}
-              accent="codex"
-              trailing={<AgentCliMark id="codex" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewCodexWorker();
-              }}
-            />
-            <PickerItem
-              label="Grok agent"
-              glyph={<RuntimeGlyph runtime="grok" />}
-              accent="grok"
-              trailing={<AgentCliMark id="grok" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewGrokWorker();
-              }}
-            />
-            <PickerItem
-              label="Pi agent"
-              glyph={<RuntimeGlyph runtime="pi" />}
-              accent="pi"
-              trailing={<AgentCliMark id="pi" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewPiWorker();
-              }}
-            />
-            <AntigravityPickerRow
-              onLaunch={() => {
-                setPickerOpen(false);
-                onNewAntigravityWorker();
-              }}
-            />
-            <PickerSectionLabel label="Sessions" />
-            <PickerItem
-              label="Resume a session…"
-              hint={pickerHints?.sessions}
-              glyph={<HistoryIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onOpenSessionPicker();
-              }}
-            />
-          </div>
-        )}
+            >
+              {/* Workspace tab kinds only: everything Cora (new chat,
+                  automations, older chats) lives in the Cora Hub tab, opened
+                  from the dedicated Cora button to the left. */}
+              <PickerSectionLabel label="Workspace" />
+              <PickerItem
+                label="Terminal"
+                hint={pickerHints?.terminal}
+                glyph={<PlusIcon size={11} />}
+                accent="shell"
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNewTerminal();
+                }}
+              />
+              <PickerItem
+                label="Browser"
+                hint={pickerHints?.preview}
+                glyph={<GlobeIcon size={11} />}
+                accent="shell"
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNewPreview();
+                }}
+              />
+              <PickerSectionLabel label="Agents" />
+              <PickerItem
+                label="Claude agent"
+                glyph={<RuntimeGlyph runtime="claude" />}
+                accent="claude"
+                trailing={<AgentCliMark id="claude" onOpenSettings={() => setPickerOpen(false)} />}
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNewClaudeWorker();
+                }}
+              />
+              <PickerItem
+                label="Codex agent"
+                glyph={<RuntimeGlyph runtime="codex" />}
+                accent="codex"
+                trailing={<AgentCliMark id="codex" onOpenSettings={() => setPickerOpen(false)} />}
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNewCodexWorker();
+                }}
+              />
+              <PickerItem
+                label="Grok agent"
+                glyph={<RuntimeGlyph runtime="grok" />}
+                accent="grok"
+                trailing={<AgentCliMark id="grok" onOpenSettings={() => setPickerOpen(false)} />}
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNewGrokWorker();
+                }}
+              />
+              <PickerItem
+                label="Pi agent"
+                glyph={<RuntimeGlyph runtime="pi" />}
+                accent="pi"
+                trailing={<AgentCliMark id="pi" onOpenSettings={() => setPickerOpen(false)} />}
+                onClick={() => {
+                  setPickerOpen(false);
+                  onNewPiWorker();
+                }}
+              />
+              <AntigravityPickerRow
+                onLaunch={() => {
+                  setPickerOpen(false);
+                  onNewAntigravityWorker();
+                }}
+              />
+              <PickerSectionLabel label="Sessions" />
+              <PickerItem
+                label="Resume a session…"
+                hint={pickerHints?.sessions}
+                glyph={<HistoryIcon size={11} />}
+                accent="shell"
+                onClick={() => {
+                  setPickerOpen(false);
+                  onOpenSessionPicker();
+                }}
+              />
+            </div>,
+            document.body,
+          )}
       </div>
     </div>
   );
@@ -1822,11 +1878,23 @@ function TabGroupMenu({
   const [draft, setDraft] = useState(group.name);
   const [confirmClose, setConfirmClose] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const swatchRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [pos, setPos] = useState<{ left: number; top: number }>(() => ({
+    left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    top: Math.max(8, y),
+  }));
   useLayoutEffect(() => {
     inputRef.current?.focus();
     inputRef.current?.select();
   }, []);
+  useLayoutEffect(() => {
+    const rect = menuRef.current?.getBoundingClientRect();
+    const height = rect && rect.height > 0 ? rect.height : 240;
+    const left = Math.max(8, Math.min(x, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - height - 8));
+    setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+  }, [x, y, confirmClose]);
   const moveColor = (delta: number) => {
     const index = TAB_GROUP_COLORS.indexOf(group.color);
     const next = TAB_GROUP_COLORS[(index + delta + TAB_GROUP_COLORS.length) % TAB_GROUP_COLORS.length];
@@ -1834,9 +1902,10 @@ function TabGroupMenu({
     swatchRefs.current[TAB_GROUP_COLORS.indexOf(next)]?.focus();
   };
   const terminalsLabel = `${terminalCount} running terminal${terminalCount === 1 ? "" : "s"}`;
-  return (
+  const menu = (
     <div
-      className="spark-tabbar-picker spark-glass spark-tab-group-menu"
+      ref={menuRef}
+      className="spark-tabbar-picker spark-menu spark-tab-group-menu"
       role="dialog"
       aria-label={group.name ? `Tab group ${group.name}` : "Unnamed tab group"}
       onMouseDown={(e) => e.stopPropagation()}
@@ -1849,10 +1918,9 @@ function TabGroupMenu({
         }
       }}
       style={{
-        position: "fixed",
-        zIndex: 100,
-        left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
-        top: y,
+        ...PORTAL_MENU_SURFACE,
+        left: pos.left,
+        top: pos.top,
         width,
       }}
     >
@@ -1946,6 +2014,7 @@ function TabGroupMenu({
       )}
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(menu, document.body) : menu;
 }
 
 function PencilGlyph() {
@@ -2483,11 +2552,23 @@ function RuntimeGlyph({ runtime }: { runtime: BrandRuntime }) {
   );
 }
 
-// Right-click menu for a file-backed tab. Fixed-position glass panel at the
-// cursor, clamped to the viewport's right edge (the strip sits at the top, so
-// vertical clamping is moot). The parent closes it on outside mousedown /
-// Escape / window blur; mousedown inside is stopped so a row click survives
-// long enough to fire.
+// Solid surface for portaled strip popovers so backdrop-filter never sits over
+// an Electron <webview> and CSS rules for in-bar absolute positioning are
+// overridden cleanly.
+const PORTAL_MENU_SURFACE: React.CSSProperties = {
+  position: "fixed",
+  right: "auto",
+  zIndex: 1000,
+  backgroundColor: "var(--panel-2)",
+  backgroundImage: "none",
+  backdropFilter: "none",
+  WebkitBackdropFilter: "none",
+};
+
+// Right-click menu for a tab. Portaled fixed-position solid menu at the
+// cursor, clamped to the viewport in both axes. The parent closes it on
+// outside mousedown / Escape / window blur; mousedown inside is stopped so a
+// row click survives long enough to fire.
 function TabContextMenu({
   path,
   browserTabId,
@@ -2521,17 +2602,29 @@ function TabContextMenu({
   onDismiss: () => void;
 }) {
   const width = 220;
-  return (
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>(() => ({
+    left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    top: Math.max(8, y),
+  }));
+  useLayoutEffect(() => {
+    const rect = menuRef.current?.getBoundingClientRect();
+    const height = rect && rect.height > 0 ? rect.height : 220;
+    const left = Math.max(8, Math.min(x, window.innerWidth - width - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - height - 8));
+    setPos((prev) => (prev.left === left && prev.top === top ? prev : { left, top }));
+  }, [x, y, otherGroups.length, grouped, path, browserTabId, link, onSplit, onOpenInSplit]);
+  const menu = (
     <div
-      className="spark-tabbar-picker spark-glass"
+      ref={menuRef}
+      className="spark-tabbar-picker spark-menu"
       role="menu"
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
       style={{
-        position: "fixed",
-        zIndex: 100,
-        left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
-        top: y,
+        ...PORTAL_MENU_SURFACE,
+        left: pos.left,
+        top: pos.top,
         width,
       }}
     >
@@ -2630,6 +2723,7 @@ function TabContextMenu({
       )}
     </div>
   );
+  return typeof document !== "undefined" ? createPortal(menu, document.body) : menu;
 }
 
 // Ghost pill shown at the end of the strip while a terminal-pane drag hovers

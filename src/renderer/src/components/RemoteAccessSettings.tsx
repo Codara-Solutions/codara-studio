@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import QRCode from "qrcode";
+import { useShared1sClock } from "../lib/sharedClock";
 import type {
   RemoteAccessStatus,
   RemotePairedDevice,
@@ -247,8 +248,9 @@ function PairingModal({ onClose }: { onClose: () => void }) {
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<RemotePairingState>({ phase: "idle" });
   const [error, setError] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
   const [deciding, setDeciding] = useState(false);
+  // Only tick the 1s countdown clock while a pairing QR window is waiting.
+  const now = useShared1sClock(phase.phase === "waiting");
 
   // Approving is the moment a device becomes trusted, so both decisions cross
   // their own main-process channels rather than riding on the pairing state.
@@ -316,11 +318,6 @@ function PairingModal({ onClose }: { onClose: () => void }) {
       }
     });
     return off;
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
   }, []);
 
   // On document, so it runs before Settings' window listener; marking the

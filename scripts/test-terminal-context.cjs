@@ -215,7 +215,7 @@ async function main() {
   assert.match(session, /registerTerminalContextSource\(sessionId,/);
   assert.match(session, /if \(!readOnlyRef\.current\) \{\s*cleanups\.push\(\s*registerTerminalContextSource/, "mirrors do not register");
   const stack = fs.readFileSync(path.join(ROOT, "src/renderer/src/tabs/TerminalStack.tsx"), "utf8");
-  assert.match(stack, /title="Copy terminal context" onClick=\{onCopyContext\}/);
+  assert.match(stack, /"Copy terminal context"[\s\S]{0,160}onClick=\{onCopyContext\}/);
   const app = fs.readFileSync(path.join(ROOT, "src/renderer/src/App.tsx"), "utf8");
   assert.match(app, /"terminal\.copyContext": \(\) => \{/);
   console.log("ok 6 links, the toolbar and the command use these rules");

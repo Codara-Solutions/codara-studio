@@ -4,7 +4,8 @@ import { resolveOpenRunQuestion, runQuestionDraftScopeKey } from "@shared/run-qu
 import { MoneyText } from "./MoneyText";
 import { capLabel, fmtClock, fmtElapsed, fmtCost } from "./presentation";
 import { workerModelLabel } from "./worker-models";
-import { describeWorkerLogFailure } from "./worker-log-tail";
+import { useShared1sClock } from "../../lib/sharedClock";
+import { useWorkerLogTail } from "../../lib/useWorkerLogTail";
 import RunIdChip from "../RunIdChip";
 
 // LiveRunHero — the automation page's signature moment: while an automation is
@@ -53,13 +54,7 @@ export default function LiveRunHero({
   const feedLive = feedWorker ? LIVE_ATTEMPT.has(feedWorker.status) : false;
 
   // 1s clock for the elapsed readout, ticking only while on screen.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!shown) return;
-    setNow(Date.now());
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [shown]);
+  const now = useShared1sClock(shown);
 
   const budget = job.loop?.stop?.budgetUsd;
   const tone = blocked ? "var(--danger)" : "var(--accent)";
@@ -264,43 +259,18 @@ function LiveActivityFeed({
   emptyLabel?: string | null;
   logPathOverride?: string | null;
 }): React.ReactElement {
-  const [content, setContent] = useState("");
-  const [failure, setFailure] = useState<string | null>(null);
   const scrollRef = useRef<HTMLPreElement | null>(null);
   const stickToBottomRef = useRef(true);
   const logPath = worker?.stdoutLogPath ?? logPathOverride ?? undefined;
+  const { content, failure } = useWorkerLogTail({
+    logPath,
+    poll: shown,
+    resetOnPathChange: true,
+  });
 
   useEffect(() => {
-    setContent("");
-    setFailure(null);
     stickToBottomRef.current = true;
-    if (!logPath) return;
-    let disposed = false;
-    const refresh = async (): Promise<void> => {
-      try {
-        const file = await window.spark.fs.readTextTail(logPath, 80_000);
-        if (disposed) return;
-        setContent(file.content);
-        setFailure(null);
-      } catch (err) {
-        // Only a not-yet-created log is hidden. Every other failure is shown,
-        // so a broken read can never masquerade as a quiet worker.
-        const described = describeWorkerLogFailure(err);
-        if (!disposed && described) setFailure(described);
-      }
-    };
-    void refresh();
-    if (!shown) {
-      return () => {
-        disposed = true;
-      };
-    }
-    const timer = window.setInterval(() => void refresh(), 1000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [logPath, shown]);
+  }, [logPath]);
 
   // Follow the stream: keep pinned to the newest output unless the user
   // scrolled up; scrolling back to the bottom re-arms the follow.

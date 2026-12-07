@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
+import { useShared30sClock } from "../../lib/sharedClock";
 import {
   AGENT_ASLEEP_LABEL,
   AGENT_LINE_STATE_LABELS,
@@ -27,16 +28,10 @@ import "./workspace-agents.css";
 // before Codara recorded origins also gets the button that confirms the
 // origin URL its gate found: the user's click, which no agent tool can make.
 
-// One minute is the finest age shown.
+// One minute is the finest age shown. Backed by the shared visibility-aware
+// 30s clock so rail rows never allocate one interval each.
 export function useMinuteClock(enabled: boolean): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!enabled) return undefined;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, [enabled]);
-  return now;
+  return useShared30sClock(enabled);
 }
 
 const lineText = {

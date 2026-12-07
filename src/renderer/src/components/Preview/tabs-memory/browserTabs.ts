@@ -128,6 +128,7 @@ export function forgetBrowserTab(id: string): void {
   wakeUrls.delete(id);
   wakingTabs.delete(id);
   if (records.delete(id)) {
+    if (records.size === 0) stopTimer();
     emit();
     emitTab(id);
   }
@@ -265,9 +266,20 @@ export function runAutoSleep(now = Date.now()): string[] {
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
+function stopTimer(): void {
+  if (!timer) return;
+  clearInterval(timer);
+  timer = null;
+}
 function ensureTimer(): void {
-  if (timer) return;
-  timer = setInterval(() => runAutoSleep(), 60_000);
+  if (timer || records.size === 0) return;
+  timer = setInterval(() => {
+    if (records.size === 0) {
+      stopTimer();
+      return;
+    }
+    runAutoSleep();
+  }, 60_000);
 }
 
 export function setBrowserWorkspaceNames(names: ReadonlyArray<readonly [string, string]>): void {

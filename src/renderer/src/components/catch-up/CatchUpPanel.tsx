@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import {
   applyCatchUpExplain,
   applyCatchUpGotIt,
@@ -77,7 +77,7 @@ function seenOf(panes: readonly CatchUpPane[]): CatchUpSeen[] {
   }));
 }
 
-export default function CatchUpPanel({
+const CatchUpPanel = React.memo(function CatchUpPanel({
   workspaceId,
   workspaceName,
   collapsed,
@@ -103,21 +103,33 @@ export default function CatchUpPanel({
   const held = pointerIn || focusIn || links.menuOpen;
   const heldRef = useRef(held);
   heldRef.current = held;
-  const rootRef = useRef<HTMLDivElement>(null);
-  // A focused button that goes (Got it, "N newer · show") sends no blur, so
-  // after each render the hold lets go if focus is no longer inside.
+  const mountedRef = useRef(true);
+  const workspaceIdRef = useRef(workspaceId);
+  workspaceIdRef.current = workspaceId;
+  const listGenRef = useRef(0);
   useEffect(() => {
-    if (focusIn && !rootRef.current?.contains(document.activeElement)) setFocusIn(false);
-  });
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
-    const read = (first: boolean) =>
-      void window.spark.catchUp.list(workspaceId).then((panes) => {
-        if (!alive) return;
-        setLatest(panes);
-        if (first || !heldRef.current) setShown(panes);
-      });
+    const read = (first: boolean) => {
+      const gen = ++listGenRef.current;
+      void window.spark.catchUp
+        .list(workspaceId)
+        .then((panes) => {
+          if (!alive || !mountedRef.current || gen !== listGenRef.current || workspaceIdRef.current !== workspaceId) {
+            return;
+          }
+          setLatest(panes);
+          if (first || !heldRef.current) setShown(panes);
+        })
+        .catch(() => undefined);
+    };
     read(true);
     const off = window.spark.catchUp.onChanged((changed) => {
       if (changed === workspaceId) read(false);
@@ -168,6 +180,12 @@ export default function CatchUpPanel({
       newerCatchUpCount(scope.others.panes, latestScope.others.panes) +
       newerCatchUpLiveCount(scope.live.concat(scope.others.live), latestScope.live.concat(latestScope.others.live))
     : 0;
+  // A focused button that goes (Got it, "N newer · show") sends no blur, so
+  // when the shown rows or newer banner change, let go if focus left the panel.
+  useEffect(() => {
+    if (focusIn && !rootRef.current?.contains(document.activeElement)) setFocusIn(false);
+  }, [focusIn, shown, liveShown, newer]);
+
   // Kept apart from the live lines, which change every minute and do not touch the summary.
   const scopedPanes = useMemo(() => catchUpScope(shownListed, [], session).panes, [shownListed, session]);
 
@@ -180,7 +198,17 @@ export default function CatchUpPanel({
       const entry = seen.find((item) => item.paneId === pane.paneId);
       return entry ? applyCatchUpGotIt(pane, entry, at) : pane;
     }));
-    void window.spark.catchUp.gotIt(workspaceId, seen).then(setLatest);
+    const targetWs = workspaceId;
+    const gen = ++listGenRef.current;
+    void window.spark.catchUp
+      .gotIt(targetWs, seen)
+      .then((panes) => {
+        if (!mountedRef.current || gen !== listGenRef.current || workspaceIdRef.current !== targetWs) {
+          return;
+        }
+        setLatest(panes);
+      })
+      .catch(() => undefined);
   }, [scope.panes, workspaceId]);
 
   // A note that leaves takes keyboard focus with it: the row now in its place takes it.
@@ -200,7 +228,17 @@ export default function CatchUpPanel({
         });
       setShown(apply);
       setLatest(apply);
-      void window.spark.catchUp.noteGotIt(workspaceId, notes).then(setLatest);
+      const targetWs = workspaceId;
+      const gen = ++listGenRef.current;
+      void window.spark.catchUp
+        .noteGotIt(targetWs, notes)
+        .then((panes) => {
+          if (!mountedRef.current || gen !== listGenRef.current || workspaceIdRef.current !== targetWs) {
+            return;
+          }
+          setLatest(panes);
+        })
+        .catch(() => undefined);
     },
     [workspaceId],
   );
@@ -215,8 +253,11 @@ export default function CatchUpPanel({
   const explainMore = useCallback(
     (note: CatchUpNoteRef) => {
       const key = `${note.paneId}:${note.key}`;
-      void window.spark.catchUp.explainMore(workspaceId, note).then(
-        (result) => {
+      const targetWs = workspaceId;
+      void window.spark.catchUp
+        .explainMore(targetWs, note)
+        .then((result) => {
+          if (!mountedRef.current || workspaceIdRef.current !== targetWs) return;
           setLatest(result.panes);
           if (!result.sent) {
             setRefused({ key, reason: result.reason });
@@ -225,9 +266,11 @@ export default function CatchUpPanel({
           setRefused(null);
           const at = Date.now();
           setShown((current) => current.map((pane) => (pane.paneId === note.paneId ? applyCatchUpExplain(pane, note.key, at) : pane)));
-        },
-        () => setRefused({ key, reason: "Codara could not reach that session." }),
-      );
+        })
+        .catch(() => {
+          if (!mountedRef.current || workspaceIdRef.current !== targetWs) return;
+          setRefused({ key, reason: "Codara could not reach that session." });
+        });
     },
     [workspaceId],
   );
@@ -240,7 +283,7 @@ export default function CatchUpPanel({
     const rows = [...root.querySelectorAll<HTMLElement>(".catch-up__open")];
     const next = rows[Math.min(index, rows.length - 1)] ?? root.querySelector<HTMLElement>(".catch-up__ack") ?? root.querySelector<HTMLElement>(".catch-up__others");
     (next ?? root).focus();
-  });
+  }, [shown]);
 
   // A live line changes every minute; the summary reads only the reports.
   const summary = useMemo(() => catchUpFinishedSummary(scopedPanes), [scopedPanes]);
@@ -413,7 +456,9 @@ export default function CatchUpPanel({
       )}
     </div>
   );
-}
+});
+
+export default CatchUpPanel;
 
 type OnLink = Parameters<typeof CatchUpBody>[0]["onLink"];
 type OnGotIt = (notes: CatchUpNoteRef[], from: HTMLElement) => void;

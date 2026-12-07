@@ -32,7 +32,8 @@ import { TRIGGER_ID, flowFromGraph, graphForJob } from "./flow/model";
 import { STEP_META, STEP_TONE, stepActionLine, stepTitle } from "./flow/step-meta";
 import { LoomIcon, Medallion, TopRule, WORKER_TONE } from "./flow/FlowNodes";
 import { workerModelLabel } from "./worker-models";
-import { describeWorkerLogFailure } from "./worker-log-tail";
+import { useShared1sClock } from "../../lib/sharedClock";
+import { useWorkerLogTail } from "../../lib/useWorkerLogTail";
 import { keyInsideModal } from "../../shortcuts/modal-keys";
 
 // LiveBoard — the "whiteboard" view of ONE running loom: the loom graph on a
@@ -196,12 +197,7 @@ export default function LiveBoard({
   const anyLive = workers.some((w) => LIVE_ATTEMPT.has(w.status));
 
   // One shared 1s clock for elapsed readouts, ticking only while watchable.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!shown || !anyLive) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [shown, anyLive]);
+  const now = useShared1sClock(shown && anyLive);
 
   // Sheet height drag. Applies to the VISIBLE mirror only in effect — hidden
   // sibling mirrors share the same box and re-fit locally, but being readOnly
@@ -818,32 +814,10 @@ function WorkerActivityLog({
   visible: boolean;
 }): React.ReactElement {
   const live = LIVE_ATTEMPT.has(worker.status);
-  const [content, setContent] = useState("");
-  const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => {
-    if (!worker.stdoutLogPath) return;
-    let disposed = false;
-    const refresh = async () => {
-      try {
-        const file = await window.spark.fs.readTextTail(worker.stdoutLogPath!, 80_000);
-        if (disposed) return;
-        setContent(file.content);
-        setFailure(null);
-      } catch (err) {
-        // Launch can precede log creation by one render, which is the only
-        // failure worth hiding; anything else surfaces in the pane.
-        const described = describeWorkerLogFailure(err);
-        if (!disposed && described) setFailure(described);
-      }
-    };
-    void refresh();
-    if (!visible || !live) return () => { disposed = true; };
-    const timer = window.setInterval(() => void refresh(), 1000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [live, visible, worker.stdoutLogPath]);
+  const { content, failure } = useWorkerLogTail({
+    logPath: worker.stdoutLogPath,
+    poll: visible && live,
+  });
 
   if (!content.trim()) {
     return (

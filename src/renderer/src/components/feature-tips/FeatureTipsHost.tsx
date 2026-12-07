@@ -136,8 +136,10 @@ export default function FeatureTipsHost({ onboardingOpen, hasWorkspaces }: Props
     const onKey = () => {
       lastKeyAt.current = Date.now();
     };
-    const onPointer = () => {
-      lastPointerAt.current = Date.now();
+    const onPointer = (event: Event) => {
+      const now = Date.now();
+      if (event.type === "pointermove" && now - lastPointerAt.current < 500) return;
+      lastPointerAt.current = now;
     };
     const pointerEvents = ["pointerdown", "pointermove", "wheel"] as const;
     window.addEventListener("keydown", onKey, { capture: true, passive: true });

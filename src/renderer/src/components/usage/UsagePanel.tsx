@@ -429,10 +429,17 @@ export default function UsagePanel({
     return [...entries.filter((entry) => entry.windows.length > 0), ...entries.filter((entry) => entry.windows.length === 0)];
   }, [usage, accounts, cli, usageLoading]);
 
-  // Countdowns stay true while the panel is open.
+  // Countdowns stay true while the panel is open and visible.
   useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "visible") setNowMs(Date.now());
+    };
+    const timer = window.setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, []);
   useEffect(() => setNowMs(Date.now()), [usage, forecast]);
 

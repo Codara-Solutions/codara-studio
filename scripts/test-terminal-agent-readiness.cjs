@@ -319,8 +319,8 @@ assert.match(listing.slice(0, 2500), /if \(!isListedStudioTerminal\(leaf\)\) ret
 assert.doesNotMatch(listing.slice(0, 2500), /leaf\.origin \|\| leaf\.worker\)/, "not every worker chip");
 assert.match(
   listing.slice(0, 2500),
-  /\.\.\.\(leaf\.worker \? \{ agentPane: true as const \} : \{\}\)/,
-  "every pane with a worker chip is flagged for the phone's filter",
+  /\.\.\.\(leaf\.worker \|\| leaf\.hibernation \? \{ agentPane: true as const \} : \{\}\)/,
+  "every pane with a worker chip or hibernation mark is flagged for the phone's filter",
 );
 
 console.log(

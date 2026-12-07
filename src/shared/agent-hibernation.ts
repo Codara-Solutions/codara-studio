@@ -431,21 +431,32 @@ const RUNTIME_NAMES: Record<AgentHibernationRuntime, string> = {
 
 /**
  * A sleep's answer arriving at a pane's sleeping mark. The pane's own
- * hibernated exit creates the mark; Sleep now's answer lands after it (main
- * waits up to SUMMARY_TIMEOUT_MS for the summary) and only fills in the
- * card's line and the memory freed. With no mark there, the user resumed
- * the pane meanwhile: the answer creates nothing, or the card would come
- * back stuck on "Waking…".
+ * hibernated exit creates a bare mark; Sleep now's answer lands after it
+ * (main waits up to SUMMARY_TIMEOUT_MS for the summary) and fills in the
+ * card's line, the memory freed, and main's proven runtime (only onto a bare
+ * exit mark so a populated mark's healed runtime is never clobbered). With no
+ * mark there, the user resumed the pane meanwhile: the answer creates
+ * nothing, or the card would come back stuck on "Waking…".
  */
-export function fillSleepMark<T extends { summary?: AgentSleepSummary | null; freedBytes?: number | null }>(
+export function fillSleepMark<
+  T extends { runtime?: AgentHibernationRuntime; summary?: AgentSleepSummary | null; freedBytes?: number | null },
+>(
   current: T | null,
-  answer: { summary?: AgentSleepSummary | null; freedBytes?: number | null },
+  answer: { runtime?: AgentHibernationRuntime; summary?: AgentSleepSummary | null; freedBytes?: number | null },
 ): T | null {
   if (!current) return current;
+  const bare = current.summary === undefined && current.freedBytes === undefined;
+  const runtime = bare && answer.runtime ? answer.runtime : current.runtime;
   const summary = current.summary ?? answer.summary ?? null;
   const freedBytes = current.freedBytes ?? answer.freedBytes ?? null;
-  if (summary === (current.summary ?? null) && freedBytes === (current.freedBytes ?? null)) return current;
-  return { ...current, summary, freedBytes };
+  if (
+    runtime === current.runtime &&
+    summary === current.summary &&
+    freedBytes === current.freedBytes
+  ) {
+    return current;
+  }
+  return { ...current, ...(runtime !== undefined ? { runtime } : {}), summary, freedBytes };
 }
 
 /**

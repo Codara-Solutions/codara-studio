@@ -112,10 +112,13 @@ function LogsView({ workspaceId, id }: { workspaceId: string; id: string }) {
 
   useEffect(() => {
     let live = true;
+    let inFlight = false;
     let cursor: number | undefined;
     // Each poll asks only for what came after the last one: a full read would
     // write the whole log to its file again every few seconds.
     const load = () => {
+      if (inFlight || !live) return;
+      inFlight = true;
       void window.spark.servers
         .logs(workspaceId, id, cursor)
         .then((next) => {
@@ -133,13 +136,21 @@ function LogsView({ workspaceId, id }: { workspaceId: string; id: string }) {
         })
         .catch((reason) => {
           if (live) setError(errorText(reason));
+        })
+        .finally(() => {
+          inFlight = false;
         });
     };
+    const tick = () => {
+      if (document.visibilityState === "visible") load();
+    };
     load();
-    const timer = window.setInterval(load, OPEN_POLL_MS);
+    const timer = window.setInterval(tick, OPEN_POLL_MS);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       live = false;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [workspaceId, id]);
 
@@ -502,22 +513,36 @@ export default function StatusChip({ workspace }: { workspace: Workspace | null 
   const [snapshot, setSnapshot] = useState<StatusSnapshot | null>(null);
   const [tabs, setTabs] = useState<TabOwner[]>([]);
   const root = useRef<HTMLDivElement | null>(null);
+  const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
   const workspaceId = workspace?.id ?? null;
   const remote = isRemotePath(workspace?.cwd);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(() => {
     if (!workspaceId) {
       setSnapshot(null);
       return;
     }
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setTabs(previewTabOwners(workspaceId));
     // Only the open popover shows what holds a taken port.
     void window.spark.servers
       .status(workspaceId, { detail: open })
       .then((next) => {
-        if (next.workspaceId === workspaceId) setSnapshot(next);
+        if (aliveRef.current && next.workspaceId === workspaceId) setSnapshot(next);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        inFlightRef.current = false;
+      });
   }, [workspaceId, open]);
 
   useEffect(() => {

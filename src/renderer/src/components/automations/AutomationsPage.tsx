@@ -1,6 +1,7 @@
 import { costForecast } from "./cost-forecast";
 import { MoneyText } from "./MoneyText";
 import { useMoneyRate } from "./useMoneyRate";
+import { useShared1sClock, useShared30sClock } from "../../lib/sharedClock";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   AutomationRunRecord,
@@ -101,8 +102,6 @@ type SubTab = "looms" | "workers" | "workflows";
 const SUBTAB_STORAGE_KEY = "spark.automations.subtab";
 const RECENT_RUNS_IN_ROW = 10;
 const RECENT_RUNS_ON_PAGE = 20;
-// Rows and stats say "next in 10h" and "Running 3m": a minute hand is enough.
-const CLOCK_TICK_MS = 30_000;
 
 const RUN_WORD: Record<RunMark, string> = {
   ok: "Finished",
@@ -134,13 +133,7 @@ export default function AutomationsPage({
 }: Props): React.ReactElement {
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
   const [search, setSearch] = useState("");
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    setNowMs(Date.now());
-    const clock = window.setInterval(() => setNowMs(Date.now()), CLOCK_TICK_MS);
-    return () => window.clearInterval(clock);
-  }, [active]);
+  const nowMs = useShared30sClock(active);
   const names = useMemo(() => new Map(jobs.map((job) => [job.id, job.name])), [jobs]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1330,12 +1323,7 @@ function DetailWorkersList({
   const anyLive = useMemo(() => workers.some((w) => LIVE_ATTEMPT.has(w.status)), [workers]);
   // One shared 1s clock for the elapsed readouts, ticking only while a worker
   // is live (a settled row's "finished" label needs no ticking).
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!anyLive) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [anyLive]);
+  const now = useShared1sClock(anyLive);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

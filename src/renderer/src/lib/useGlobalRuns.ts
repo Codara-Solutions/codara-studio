@@ -17,7 +17,7 @@
  * consumers that fire outside React's render flow — chiefly the window-focus
  * digest — can read the latest runs without taking `runs` as a dependency.
  */
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { leavesRunListUnchanged } from "@shared/live-events";
 import type { RunState } from "@shared/types";
 
@@ -82,10 +82,20 @@ export function useGlobalRuns(booted: boolean): {
   const runsRef = useRef(runs);
   runsRef.current = runs;
 
+  const aliveRef = useRef(true);
+  const refreshGenRef = useRef(0);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
   // Best-effort global re-list. Prefer lightweight run summaries when main
   // exposes them, and skip state replacement when nothing changed so no-op
   // refreshes never trigger a full App re-render.
-  const refresh = async (): Promise<void> => {
+  const refresh = useCallback(async (): Promise<void> => {
+    const gen = ++refreshGenRef.current;
     try {
       const orchestration = window.spark.orchestration as typeof window.spark.orchestration & {
         listRunSummaries?: () => Promise<RunState[]>;
@@ -93,6 +103,7 @@ export function useGlobalRuns(booted: boolean): {
       const next = orchestration.listRunSummaries
         ? await orchestration.listRunSummaries()
         : await orchestration.listRuns();
+      if (!aliveRef.current || gen !== refreshGenRef.current) return;
       if (!sameRunsList(runsRef.current, next)) {
         // A caller that awaits refresh() reads the ref next, before any re-render.
         runsRef.current = next;
@@ -102,7 +113,7 @@ export function useGlobalRuns(booted: boolean): {
     } catch {
       /* Surface details elsewhere; this is opportunistic. */
     }
-  };
+  }, []);
 
   // Initial load once booted, then trailing-debounce a global refresh on any
   // orchestration event. Unlike App's per-workspace flush there's no workspace
@@ -146,9 +157,11 @@ export function useGlobalRuns(booted: boolean): {
       }
       off();
     };
-    // booted is the only gate; refresh closes over stable setState.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [booted]);
+    // booted and stable refresh are the only dependencies.
+  }, [booted, refresh]);
 
-  return { runs, runsRef, loaded, refresh };
+  return useMemo(
+    () => ({ runs, runsRef, loaded, refresh }),
+    [runs, loaded, refresh],
+  );
 }

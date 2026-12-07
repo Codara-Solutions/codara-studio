@@ -1,4 +1,5 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type {
   NotificationCenterEntry,
   NotificationMute,
@@ -263,12 +264,19 @@ export default function NotificationCenter({
     if (restoreFocus) bellRef.current?.focus();
   }, []);
 
-  // Relative times tick while the panel is open.
+  // Relative times tick while the panel is open and visible.
   useEffect(() => {
     if (!open) return;
     setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "visible") setNow(Date.now());
+    };
+    const timer = window.setInterval(tick, 30_000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [open]);
 
   // Click-away closes. Escape is taken in the capture phase and stopped, so
@@ -279,9 +287,10 @@ export default function NotificationCenter({
     if (!open) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
-      // The link menu is drawn on the page, outside the panel, and closes
-      // itself on a press elsewhere.
-      if (target?.closest?.("[data-terminal-link-menu]")) return;
+      // The link menu and mute menu are portaled to document.body outside
+      // rootRef; let clicks inside them reach their handlers instead of
+      // closing the panel underneath.
+      if (target?.closest?.("[data-terminal-link-menu], .nc-menu")) return;
       if (rootRef.current && !rootRef.current.contains(target)) {
         close(false);
         return;
@@ -915,7 +924,44 @@ const CenterRow = memo(function CenterRow({
   const [muteSpan, setMuteSpan] = useState<MuteSpan>("hour");
   const rowRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!menuOpen) {
+      setMenuPos(null);
+      return;
+    }
+    const place = () => {
+      const anchor = triggerRef.current ?? rowRef.current;
+      if (!anchor) return;
+      const anchorRect = anchor.getBoundingClientRect();
+      const menuRect = menuRef.current?.getBoundingClientRect();
+      const menuWidth = menuRect && menuRect.width > 0 ? menuRect.width : 220;
+      const menuHeight = menuRect && menuRect.height > 0 ? menuRect.height : 180;
+      const margin = 8;
+      const left = Math.max(
+        margin,
+        Math.min(anchorRect.right - menuWidth, window.innerWidth - menuWidth - margin),
+      );
+      const belowTop = anchorRect.bottom + 4;
+      const top =
+        belowTop + menuHeight > window.innerHeight - margin
+          ? Math.max(margin, anchorRect.top - menuHeight - 4)
+          : Math.max(margin, belowTop);
+      setMenuPos((prev) =>
+        prev && prev.left === left && prev.top === top ? prev : { left, top },
+      );
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, { capture: true });
+    };
+  }, [menuOpen, view.muted]);
 
   const answer = view.answer;
   const answered = answer.phase === "sent";
@@ -1230,6 +1276,7 @@ const CenterRow = memo(function CenterRow({
           {entry.read ? <DotIcon /> : <CheckIcon />}
         </button>
         <button
+          ref={triggerRef}
           type="button"
           className="nc-action"
           tabIndex={-1}
@@ -1254,65 +1301,83 @@ const CenterRow = memo(function CenterRow({
           <CrossIcon />
         </button>
       </div>
-      {menuOpen && (
-        <div ref={menuRef} className="nc-menu" role="menu" aria-label="Mute" onKeyDown={onMenuKeyDown}>
-          {view.muted ? (
-            <button
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              onClick={() => actions.unmute(entry.id, view.muted!.key)}
-            >
-              Unmute {view.muted.label}
-            </button>
-          ) : (
-            <>
-              <div className="nc-menu-head">
-                <span className="nc-menu-label">Mute</span>
-                <div className="nc-menu-span" role="group" aria-label="For how long">
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    tabIndex={-1}
-                    aria-checked={muteSpan === "hour"}
-                    onClick={() => setMuteSpan("hour")}
-                  >
-                    1 hour
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    tabIndex={-1}
-                    aria-checked={muteSpan === "morning"}
-                    title="Until 8:00"
-                    onClick={() => setMuteSpan("morning")}
-                  >
-                    Until morning
-                  </button>
+      {menuOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="nc-menu"
+            role="menu"
+            aria-label="Mute"
+            onKeyDown={onMenuKeyDown}
+            style={{
+              position: "fixed",
+              right: "auto",
+              left: menuPos?.left ?? 8,
+              top: menuPos?.top ?? 30,
+              zIndex: 1400,
+              maxWidth: "min(280px, calc(100vw - 16px))",
+              visibility: menuPos ? undefined : "hidden",
+            }}
+          >
+            {view.muted ? (
+              <button
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                onClick={() => actions.unmute(entry.id, view.muted!.key)}
+              >
+                Unmute {view.muted.label}
+              </button>
+            ) : (
+              <>
+                <div className="nc-menu-head">
+                  <span className="nc-menu-label">Mute</span>
+                  <div className="nc-menu-span" role="group" aria-label="For how long">
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      tabIndex={-1}
+                      aria-checked={muteSpan === "hour"}
+                      onClick={() => setMuteSpan("hour")}
+                    >
+                      1 hour
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      tabIndex={-1}
+                      aria-checked={muteSpan === "morning"}
+                      title="Until 8:00"
+                      onClick={() => setMuteSpan("morning")}
+                    >
+                      Until morning
+                    </button>
+                  </div>
                 </div>
-              </div>
-              {muteChoices(entry, view.workspace, Boolean(gone)).map((choice) => (
-                <button
-                  key={choice.key}
-                  type="button"
-                  role="menuitem"
-                  tabIndex={-1}
-                  onClick={() =>
-                    actions.mute(
-                      entry.id,
-                      choice.key,
-                      choice.label,
-                      muteSpan === "hour" ? HOUR_MS : untilMorningMs(Date.now()),
-                    )
-                  }
-                >
-                  {choice.label}
-                </button>
-              ))}
-            </>
-          )}
-        </div>
-      )}
+                {muteChoices(entry, view.workspace, Boolean(gone)).map((choice) => (
+                  <button
+                    key={choice.key}
+                    type="button"
+                    role="menuitem"
+                    tabIndex={-1}
+                    onClick={() =>
+                      actions.mute(
+                        entry.id,
+                        choice.key,
+                        choice.label,
+                        muteSpan === "hour" ? HOUR_MS : untilMorningMs(Date.now()),
+                      )
+                    }
+                  >
+                    {choice.label}
+                  </button>
+                ))}
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 },

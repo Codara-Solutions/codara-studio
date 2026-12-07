@@ -1,17 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import {
   DEFAULT_PREFERENCES,
   type AppPreferences,
   type PrefKey,
 } from "@shared/types";
 
-// usePreferences() — small React hook that hydrates the preferences object
-// once on mount and subscribes to cross-window updates broadcast by the main
-// process. Both the main window and the settings window mount this hook, so
-// flipping a toggle in Settings reflects everywhere.
-//
-// Kept dependency-free (no zustand) to avoid pulling a new package; the
-// settings surface is small. If complexity grows, swap to a store.
+// Module-level preferences store backed by useSyncExternalStore. Every hook
+// caller shares a single initial IPC load and a single cross-window onChanged
+// subscription instead of opening one listener per mounted component.
 
 type SetPreferenceFn = <K extends PrefKey>(
   key: K,
@@ -24,32 +20,106 @@ export interface UsePreferencesResult {
   setPreference: SetPreferenceFn;
 }
 
-export function usePreferences(): UsePreferencesResult {
-  const [preferences, setPreferences] = useState<AppPreferences>(DEFAULT_PREFERENCES);
-  const [hydrated, setHydrated] = useState(false);
+const listeners = new Set<() => void>();
+let subscribedToIpc = false;
+let localOverrides: Partial<AppPreferences> = {};
 
-  useEffect(() => {
-    let alive = true;
-    void window.spark.preferences.load().then((p) => {
-      if (!alive) return;
-      setPreferences(p);
-      setHydrated(true);
-    });
-    const off = window.spark.preferences.onChanged((change) => {
-      setPreferences((current) => ({ ...current, [change.key]: change.value }));
-    });
-    return () => {
-      alive = false;
-      off();
+function notify(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+const setPreference: SetPreferenceFn = async (key, value) => {
+  ensureInitialized();
+  if (!snapshot.hydrated) {
+    localOverrides = { ...localOverrides, [key]: value };
+  }
+  if (!Object.is(snapshot.preferences[key], value)) {
+    snapshot = {
+      ...snapshot,
+      preferences: { ...snapshot.preferences, [key]: value },
     };
-  }, []);
+    notify();
+  }
+  await window.spark?.preferences?.set(key, value);
+};
 
-  const setPreference = useCallback<SetPreferenceFn>(async (key, value) => {
-    // Optimistic update — the broadcast event will reconcile if the write is
-    // rejected/normalized differently downstream.
-    setPreferences((current) => ({ ...current, [key]: value }));
-    await window.spark.preferences.set(key, value);
-  }, []);
+let snapshot: UsePreferencesResult = {
+  preferences: DEFAULT_PREFERENCES,
+  hydrated: false,
+  setPreference,
+};
 
-  return { preferences, hydrated, setPreference };
+const SERVER_SNAPSHOT: UsePreferencesResult = snapshot;
+
+function ensureInitialized(): void {
+  if (subscribedToIpc) return;
+  if (typeof window === "undefined" || !window.spark?.preferences) return;
+  subscribedToIpc = true;
+
+  void window.spark.preferences
+    .load()
+    .then((loaded) => {
+      const merged: AppPreferences = {
+        ...DEFAULT_PREFERENCES,
+        ...loaded,
+        ...localOverrides,
+      };
+      localOverrides = {};
+      snapshot = {
+        preferences: merged,
+        hydrated: true,
+        setPreference,
+      };
+      notify();
+    })
+    .catch(() => undefined);
+
+  window.spark.preferences.onChanged((change) => {
+    if (!snapshot.hydrated) {
+      localOverrides = { ...localOverrides, [change.key]: change.value };
+    }
+    if (Object.is(snapshot.preferences[change.key], change.value)) return;
+    snapshot = {
+      ...snapshot,
+      preferences: { ...snapshot.preferences, [change.key]: change.value },
+    };
+    notify();
+  });
+}
+
+function subscribe(listener: () => void): () => void {
+  ensureInitialized();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): UsePreferencesResult {
+  ensureInitialized();
+  return snapshot;
+}
+
+function getServerSnapshot(): UsePreferencesResult {
+  return SERVER_SNAPSHOT;
+}
+
+/** Read the latest preferences outside React's render cycle (e.g. inside event callbacks). */
+export function getPreferencesSnapshot(): AppPreferences {
+  return getSnapshot().preferences;
+}
+
+export function usePreferences(): UsePreferencesResult {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
+
+/** Subscribe to a single preference key so callers only re-render when that key changes. */
+export function usePreference<K extends PrefKey>(key: K): AppPreferences[K] {
+  return useSyncExternalStore(
+    subscribe,
+    () => getSnapshot().preferences[key],
+    () => DEFAULT_PREFERENCES[key],
+  );
 }

@@ -217,7 +217,7 @@
   color: var(--muted);
 }
 .bp-menu__label {
-  flex: 1 0 auto;
+  flex: 1 1 0;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;

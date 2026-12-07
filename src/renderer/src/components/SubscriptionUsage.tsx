@@ -5,7 +5,7 @@
 // section renders one inside each account's card and the title bar draws its
 // pills from the same hook, so the two never disagree.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   PiUsageOverview,
   PiUsageProfile,
@@ -305,8 +305,20 @@ export function useSubscriptionUsage() {
   const [overview, setOverview] = useState<PiUsageOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const load = useCallback((force: boolean, opts?: { quiet?: boolean }) => {
+    if (!aliveRef.current) return;
+    if (opts?.quiet && inFlightRef.current) return;
+    inFlightRef.current = true;
     // Quiet reads keep the bars on screen: a background tick must not flash
     // the loading state over numbers that are almost always unchanged.
     if (!opts?.quiet) {
@@ -315,12 +327,15 @@ export function useSubscriptionUsage() {
     }
     window.spark.piSubscriptions
       .usage(force)
-      .then((next) => setOverview(next))
+      .then((next) => {
+        if (aliveRef.current) setOverview(next);
+      })
       .catch((err: unknown) => {
-        if (!opts?.quiet) setError((err as Error).message);
+        if (aliveRef.current && !opts?.quiet) setError((err as Error).message);
       })
       .finally(() => {
-        if (!opts?.quiet) setLoading(false);
+        inFlightRef.current = false;
+        if (aliveRef.current && !opts?.quiet) setLoading(false);
       });
   }, []);
 
@@ -330,10 +345,17 @@ export function useSubscriptionUsage() {
 
   // Reset countdowns tick and the main-process cache may have been refreshed
   // by an agent finishing a turn; a quiet cached read every minute keeps the
-  // panel current without a network request of its own.
+  // panel current without a network request of its own while visible.
   useEffect(() => {
-    const timer = setInterval(() => load(false, { quiet: true }), USAGE_PANEL_TICK_MS);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "visible") load(false, { quiet: true });
+    };
+    const timer = window.setInterval(tick, USAGE_PANEL_TICK_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [load]);
 
   // A connect, disconnect, or completed login flow anywhere in the app drops

@@ -562,13 +562,21 @@ export default function BoardView({
   const filterRef = useRef<HTMLInputElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
-  // Elapsed-time ticker for running cards; only runs while something is live.
+  // Elapsed-time ticker for running cards; only runs while something is live
+  // and the window is visible.
   const anyRunning = (board?.cards ?? []).some((card) => card.status === "running");
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!anyRunning) return;
-    const id = window.setInterval(() => setTick((t) => t + 1), 1000);
-    return () => window.clearInterval(id);
+    const tick = () => {
+      if (document.visibilityState === "visible") setTick((t) => t + 1);
+    };
+    const id = window.setInterval(tick, 1000);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
   }, [anyRunning]);
 
   const panelCard = panel && panel.mode !== "compose"

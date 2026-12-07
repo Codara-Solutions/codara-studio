@@ -45,8 +45,11 @@ export function useAutomationWorkers(active: boolean): AutomationWorkerInfo[] {
   useEffect(() => {
     if (!active) return;
     let disposed = false;
+    let inFlight = false;
 
     const refresh = async (): Promise<void> => {
+      if (inFlight || disposed) return;
+      inFlight = true;
       try {
         const live = await window.spark.scheduler.listActiveWorkers();
         if (disposed) return;
@@ -71,6 +74,8 @@ export function useAutomationWorkers(active: boolean): AutomationWorkerInfo[] {
         setWorkers(next);
       } catch {
         /* keep the last good list; the next event/poll retries */
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -81,8 +86,12 @@ export function useAutomationWorkers(active: boolean): AutomationWorkerInfo[] {
       if (eventTimer !== undefined) return;
       eventTimer = window.setTimeout(() => {
         eventTimer = undefined;
-        void refresh();
+        if (document.visibilityState === "visible") void refresh();
       }, EVENT_DEBOUNCE_MS);
+    };
+
+    const tick = (): void => {
+      if (document.visibilityState === "visible") void refresh();
     };
 
     void refresh();
@@ -95,12 +104,14 @@ export function useAutomationWorkers(active: boolean): AutomationWorkerInfo[] {
         refreshSoon();
       }
     });
-    const interval = window.setInterval(() => void refresh(), POLL_MS);
+    const interval = window.setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       disposed = true;
       unsubscribe();
       if (eventTimer !== undefined) window.clearTimeout(eventTimer);
       window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [active]);
 

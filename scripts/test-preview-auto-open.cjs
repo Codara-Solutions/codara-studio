@@ -162,7 +162,7 @@ function testAutoOpenIgnoresLinkTarget() {
   const start = appSource.indexOf("const handleDetectedUrl = useCallback(");
   assert.ok(start >= 0, "handleDetectedUrl not found");
   const body = appSource.slice(start, appSource.indexOf("\n  );\n", start));
-  assert.match(body, /preferencesRef\.current\.autoOpenPreview !== true/);
+  assert.match(body, /(?:preferencesRef\.current|getPreferencesSnapshot\(\))\.autoOpenPreview !== true/);
   assert.match(
     body,
     /newPreviewTab\(url, \{ runId: ownerRunId, workspaceId: sourceWorkspaceId, focus: false \}\)/,

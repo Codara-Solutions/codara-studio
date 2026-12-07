@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   AGENT_ASLEEP_LABEL,
   AGENT_LINE_STATE_LABELS,
@@ -273,7 +273,6 @@ export function ExternalWorktreeRow({
     [notes, entry.path],
   );
   const now = useMinuteClock(true);
-  const [hover, setHover] = useState(false);
   const label = entry.branch ?? folderName(entry.path);
   const text = note?.entry.note ?? null;
   const by = note ? [note.entry.by.label, note.from ? `from ${note.from.workspaceName}` : null].filter(Boolean).join(" · ") : null;
@@ -310,9 +309,6 @@ export function ExternalWorktreeRow({
             }
           : undefined
       }
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{ background: hover ? "var(--hover, color-mix(in oklab, var(--ink) 5%, transparent))" : "transparent" }}
     >
       <span className="rail-child-line1">
         <span className="rail-child-branch">{label}</span>

@@ -268,7 +268,6 @@ const CommitRowView = React.memo(function CommitRowView({
   onOpenMenu: (row: GitLogRow, x: number, y: number) => void;
 }) {
   const row = viewModel.row;
-  const [hover, setHover] = useState(false);
   const refs = row.refs ?? [];
   const isCommit = Boolean(row.hash);
 
@@ -286,11 +285,12 @@ const CommitRowView = React.memo(function CommitRowView({
     };
   }, [highlighted]);
 
-  const restingBackground = isOpen
-    ? "var(--hover)"
-    : isCommit && hover
-      ? "color-mix(in oklab, var(--ink) 4%, transparent)"
-      : "transparent";
+  const inlineBackground =
+    highlighted && !fading
+      ? "color-mix(in oklab, var(--ink) 11%, transparent)"
+      : isOpen
+        ? "var(--hover)"
+        : undefined;
 
   const open = (e: React.MouseEvent): void => {
     if (!isCommit || !row.hash) return;
@@ -309,7 +309,11 @@ const CommitRowView = React.memo(function CommitRowView({
 
   return (
     <div
+      className="scm-commit-row"
       data-commit-hash={row.hash || undefined}
+      data-commit={isCommit ? "true" : undefined}
+      data-open={isOpen ? "true" : undefined}
+      data-highlighted={highlighted && !fading ? "true" : undefined}
       data-testid={isCommit ? "commit-row" : undefined}
       role={isCommit ? "button" : undefined}
       tabIndex={isCommit ? (tabbable ? 0 : -1) : undefined}
@@ -332,8 +336,6 @@ const CommitRowView = React.memo(function CommitRowView({
       }}
       onClick={open}
       onContextMenu={contextMenu}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
       title={
         isCommit
           ? `${row.shortHash}  ·  ${row.author ?? ""}  ·  ${row.relativeDate ?? ""}\n${row.subject ?? ""}\nClick to show its files · right-click for actions`
@@ -347,10 +349,7 @@ const CommitRowView = React.memo(function CommitRowView({
         minHeight: 22,
         paddingRight: 10,
         cursor: "default",
-        background:
-          highlighted && !fading
-            ? "color-mix(in oklab, var(--ink) 11%, transparent)"
-            : restingBackground,
+        ...(inlineBackground ? { background: inlineBackground } : {}),
         transition: highlighted
           ? fading
             ? "background 1000ms var(--ease-out)"
@@ -390,14 +389,13 @@ const CommitRowView = React.memo(function CommitRowView({
           ))}
           <span style={{ flex: 1 }} />
           <span
+            className="scm-commit-hash"
             style={{
               flex: "0 0 auto",
               fontFamily: "var(--font-mono)",
               fontSize: 10,
               fontVariantNumeric: "tabular-nums",
               color: "var(--muted-2)",
-              opacity: hover ? 1 : 0.85,
-              transition: "opacity var(--motion-fast) var(--ease-out)",
             }}
           >
             {row.shortHash}

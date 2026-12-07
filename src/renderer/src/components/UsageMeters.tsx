@@ -19,7 +19,7 @@ import { msUntilUsageReset } from "./usage-reset-timer";
 import UsagePanel, { ProviderGlyph, providerName } from "./usage/UsagePanel";
 import { glanceLimits, hairlineLimit, hairlineSentence, outlookEnd } from "./usage/usage-glance";
 import { BOOT_FORECAST_DEFER_MS, useUsageForecast } from "./usage/useUsageForecast";
-import { usePreferences } from "../preferences/usePreferences";
+import { usePreference } from "../preferences/usePreferences";
 import { useTip } from "./tooltip/Tooltip";
 
 type UsageEntry = PiUsageProfile;
@@ -168,33 +168,68 @@ function useRosterAccounts() {
   return { accounts, cli, want, setAccounts };
 }
 
-export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
+const UsageMeters = React.memo(function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void } = {}) {
   const [overview, setOverview] = useState<PiUsageOverview | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [openFrom, setOpenFrom] = useState<PiSubscriptionProvider | null>(null);
   const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const aliveRef = useRef(true);
+  const inFlightRef = useRef(false);
+  const staleWhileHiddenRef = useRef(false);
   const roster = useRosterAccounts();
-  const { preferences } = usePreferences();
-  const forecastOn = preferences.usageForecast !== false;
+  const usageForecast = usePreference("usageForecast");
+  const forecastOn = usageForecast !== false;
   const forecast = useUsageForecast(forecastOn, {
     deferMs: openFrom ? 0 : BOOT_FORECAST_DEFER_MS,
   });
 
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
   const load = useCallback((force: boolean) => {
+    if (!aliveRef.current) return;
+    if (inFlightRef.current && !force) return;
+    inFlightRef.current = true;
+    staleWhileHiddenRef.current = false;
     window.spark.piSubscriptions
       .usage(force)
-      .then(setOverview)
+      .then((next) => {
+        if (aliveRef.current) setOverview(next);
+      })
       // Silent: the title bar must never grow an error strip. Settings owns the
       // diagnosable version of this failure.
       .catch(() => undefined)
-      .finally(() => setLoaded(true));
+      .finally(() => {
+        inFlightRef.current = false;
+        if (aliveRef.current) setLoaded(true);
+      });
   }, []);
 
   useEffect(() => {
     load(false);
-    const timer = setInterval(() => load(false), POLL_INTERVAL_MS);
-    return () => clearInterval(timer);
+    const tick = () => {
+      if (document.visibilityState === "visible") {
+        load(false);
+      } else {
+        staleWhileHiddenRef.current = true;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && staleWhileHiddenRef.current) {
+        load(false);
+      }
+    };
+    const timer = window.setInterval(tick, POLL_INTERVAL_MS);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [load]);
 
   // A window that resets between two polls would keep its old, often full,
@@ -203,8 +238,11 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
   useEffect(() => {
     const delay = msUntilUsageReset(overview, Date.now());
     if (delay === null || delay >= POLL_INTERVAL_MS) return;
-    const timer = setTimeout(() => load(false), delay);
-    return () => clearTimeout(timer);
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "visible") load(false);
+      else staleWhileHiddenRef.current = true;
+    }, delay);
+    return () => window.clearTimeout(timer);
   }, [overview, load]);
 
   // Re-read the moment the auth store changes (connect, disconnect, a login
@@ -285,4 +323,6 @@ export default function UsageMeters({ onOpenUsage }: { onOpenUsage?: () => void 
       ) : null}
     </div>
   );
-}
+});
+
+export default UsageMeters;

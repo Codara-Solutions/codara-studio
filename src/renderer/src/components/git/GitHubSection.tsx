@@ -74,7 +74,6 @@ export default function GitHubSection({
 }: Props): React.ReactElement {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(false);
-  const [refreshHover, setRefreshHover] = useState(false);
   // Background/initial reads are intentionally invisible in the header. Only
   // an explicit click earns a progress label; otherwise a slow `gh` command
   // looked like the section was stuck in a permanent refresh loop.
@@ -297,6 +296,10 @@ export default function GitHubSection({
     : null;
 
   const dirtyCount = gitStatus ? gitChangeCount(gitStatus) : 0;
+  const refreshLabel =
+    view === "pull-request"
+      ? "Refresh pull request status"
+      : "Refresh GitHub issues and pull requests";
 
   return (
     <section aria-label={view === "issues" ? "GitHub issues and pull requests" : "Pull request"}>
@@ -321,35 +324,18 @@ export default function GitHubSection({
         ) : null}
         <button
           type="button"
-          title="Refresh GitHub issues and pull requests"
-          aria-label="Refresh GitHub issues and pull requests"
+          className="scm-gh-refresh"
+          title={refreshLabel}
+          aria-label={refreshLabel}
           disabled={manualRefresh}
           onClick={() => {
             setManualRefresh(true);
             onRefresh();
           }}
-          onMouseEnter={() => setRefreshHover(true)}
-          onMouseLeave={() => setRefreshHover(false)}
           style={{
-            appearance: "none",
-            height: 24,
-            minWidth: manualRefresh ? 76 : 65,
-            padding: "0 7px",
-            border: "1px solid var(--rule-soft)",
-            borderRadius: 6,
-            background: refreshHover && !manualRefresh ? "var(--hover)" : "transparent",
+            minWidth: 76,
             color: manualRefresh ? "var(--muted-2)" : "var(--muted)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            gap: 5,
-            cursor: "default",
-            fontFamily: "var(--font-sans)",
-            fontSize: 10.5,
-            fontWeight: 600,
             opacity: manualRefresh ? 0.78 : 1,
-            transition:
-              "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
           }}
         >
           {manualRefresh ? <Spinner size={10} /> : <RefreshIcon />}

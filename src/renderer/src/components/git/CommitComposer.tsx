@@ -49,6 +49,9 @@ interface Props {
 
 type CommitBoxProps = Omit<Props, "upstream" | "ahead" | "behind" | "onPush" | "onPull" | "onFetch">;
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
+const COMMIT_SHORTCUT = IS_MAC ? "Cmd+Enter" : "Ctrl+Enter";
+
 // Button labels sit in half-width flex children, so they clip with an ellipsis
 // instead of pushing their icon out of the button when the panel is narrow.
 const ELLIPSIS: React.CSSProperties = {
@@ -88,7 +91,6 @@ export default function CommitComposer({
   // box does not unfold it, for the same reason.
   const [held, setHeld] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
-  const [hover, setHover] = useState(false);
   // Fixed to the window: the panel scrolls, so it would clip a menu inside it.
   const [menuAnchor, setMenuAnchor] = useState<{ right: number; top?: number; bottom?: number }>({ right: 0, top: 0 });
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -102,8 +104,8 @@ export default function CommitComposer({
   const writing = focused || held || message.length > 0;
   const hint =
     branch && !detached
-      ? `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""} on "${branch}")`
-      : `Message (Ctrl+Enter to commit${repoName ? ` to ${repoName}` : ""})`;
+      ? `Message (${COMMIT_SHORTCUT} to commit${repoName ? ` to ${repoName}` : ""} on "${branch}")`
+      : `Message (${COMMIT_SHORTCUT} to commit${repoName ? ` to ${repoName}` : ""})`;
   // A menu item that closes the menu takes focus with it, without a blur
   // the box would see; let go of the height once focus is no longer inside.
   useEffect(() => {
@@ -141,7 +143,7 @@ export default function CommitComposer({
     const close = () => setMoreOpen(false);
     window.addEventListener("mousedown", onPointer);
     window.addEventListener("keydown", onKey);
-    window.addEventListener("scroll", close, true);
+    window.addEventListener("scroll", close, { capture: true, passive: true });
     window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("mousedown", onPointer);
@@ -188,10 +190,12 @@ export default function CommitComposer({
           title="HEAD is detached. Check out a branch to move it again"
           style={{
             alignSelf: "flex-start",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 4,
+            display: "inline-block",
+            maxWidth: "100%",
             minWidth: 0,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
             padding: "2px 7px",
             borderRadius: 999,
             fontFamily: "var(--font-mono)",
@@ -272,19 +276,13 @@ export default function CommitComposer({
       </div>
 
       <div
-        onMouseEnter={() => setHover(true)}
-        onMouseLeave={() => setHover(false)}
+        className={ready ? "scm-commit-bar is-ready" : "scm-commit-bar"}
         style={{
           display: "flex",
           alignItems: "stretch",
           height: 26,
           borderRadius: "var(--radius-control)",
           overflow: "hidden",
-          background: ready
-            ? hover
-              ? "color-mix(in oklab, var(--accent) 88%, var(--accent-ink))"
-              : "var(--accent)"
-            : "color-mix(in oklab, var(--ink) 6%, var(--panel))",
           color: ready ? "var(--accent-ink)" : "var(--muted)",
           transition: "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
         }}
@@ -477,36 +475,15 @@ function SyncButton({
   count?: number;
   children: React.ReactNode;
 }): React.ReactElement {
-  const [hover, setHover] = useState(false);
-  const lit = hover && !disabled;
   return (
     <button
       type="button"
+      className="scm-sync-btn"
       title={title}
       aria-label={label}
       disabled={disabled}
       onClick={() => {
         if (!disabled) onClick();
-      }}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      style={{
-        appearance: "none",
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        gap: 3,
-        height: 22,
-        minWidth: 22,
-        padding: "0 3px",
-        borderRadius: 5,
-        border: "none",
-        background: lit ? "var(--hover)" : "transparent",
-        color: disabled ? "var(--muted-2)" : lit ? "var(--ink)" : "var(--muted)",
-        cursor: "default",
-        opacity: disabled ? 0.5 : 1,
-        transition:
-          "background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out)",
       }}
     >
       {busy ? <Spinner size={11} /> : children}

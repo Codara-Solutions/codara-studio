@@ -122,8 +122,8 @@ function main() {
   );
   assert.match(
     unified,
-    /title="Refresh GitHub issues and pull requests"/,
-    "the unified GitHub block must keep one explicit refresh control",
+    /Refresh pull request status[\s\S]{0,80}Refresh GitHub issues and pull requests/,
+    "the unified GitHub block must keep one explicit tab-aware refresh control",
   );
   assert.match(unified, /onClick=\{\(\) => \{[\s\S]{0,120}onRefresh\(\);/);
   assert.doesNotMatch(unified, /How this works/);

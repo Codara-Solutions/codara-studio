@@ -55,6 +55,8 @@ let generation = 0;
 export type UsageForecastUpdate = { report: UsageForecastReport | null } | { error: string };
 const listeners = new Set<(update: UsageForecastUpdate) => void>();
 let pollTimer: number | null = null;
+let visibilityListener: (() => void) | null = null;
+let missedWhileHidden = false;
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -111,14 +113,37 @@ export function loadUsageForecast(force = false): Promise<UsageForecastReport | 
  */
 export function watchUsageForecast(listener: (update: UsageForecastUpdate) => void): () => void {
   listeners.add(listener);
-  pollTimer ??= window.setInterval(() => {
-    void loadUsageForecast().catch(() => undefined);
-  }, POLL_MS);
+  if (pollTimer === null) {
+    pollTimer = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        missedWhileHidden = true;
+        return;
+      }
+      missedWhileHidden = false;
+      void loadUsageForecast().catch(() => undefined);
+    }, POLL_MS);
+  }
+  if (visibilityListener === null && typeof document !== "undefined") {
+    visibilityListener = () => {
+      if (document.visibilityState === "visible" && missedWhileHidden) {
+        missedWhileHidden = false;
+        void loadUsageForecast().catch(() => undefined);
+      }
+    };
+    document.addEventListener("visibilitychange", visibilityListener);
+  }
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0 && pollTimer !== null) {
-      window.clearInterval(pollTimer);
-      pollTimer = null;
+    if (listeners.size === 0) {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (visibilityListener !== null && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", visibilityListener);
+        visibilityListener = null;
+      }
+      missedWhileHidden = false;
     }
   };
 }

@@ -847,7 +847,7 @@ async function main() {
     );
     check(
       "App.tsx preserves pi/antigravity profiles and StudioTerminalShareStore normalizes via isRemoteTerminalProfile",
-      shareSection.includes('profile: leaf.agentSession?.runtime ?? "shell"') &&
+      shareSection.includes('profile: leaf.hibernation?.runtime ?? leaf.agentSession?.runtime ?? "shell"') &&
         !/leaf\.agentSession\?\.runtime === "pi"[\s\S]*\?\s*"shell"/.test(shareSection) &&
         shareStoreSource.includes('isRemoteTerminalProfile(item.profile) ? item.profile : "shell"'),
     );

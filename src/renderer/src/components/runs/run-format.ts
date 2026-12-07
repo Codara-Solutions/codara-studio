@@ -19,6 +19,7 @@ import type {
   WorkerTask,
 } from "@shared/types";
 import { isRunningStatus as isRunningRunStatus, runStatusColor } from "../../lib/run-status";
+import { useShared1sClock } from "../../lib/sharedClock";
 
 // ── Status model ────────────────────────────────────────────────────────────
 
@@ -541,15 +542,24 @@ export function firstLine(value: string | undefined): string | undefined {
 
 // ── Live hooks ───────────────────────────────────────────────────────────────
 
-// Forces a re-render every `intervalMs` while `enabled` — keeps elapsed-time
-// labels advancing on the wall clock without piping a "now" prop everywhere.
+// Forces a re-render every `intervalMs` while `enabled` and visible, sharing
+// the global visibility-aware 1s clock for the standard 1 Hz cadence.
 export function useNowTick(intervalMs: number, enabled: boolean): void {
+  const useShared1s = enabled && intervalMs === 1000;
+  useShared1sClock(useShared1s);
   const [, setTick] = useState(0);
   useEffect(() => {
-    if (!enabled) return undefined;
-    const id = window.setInterval(() => setTick((n) => (n + 1) | 0), intervalMs);
-    return () => window.clearInterval(id);
-  }, [enabled, intervalMs]);
+    if (!enabled || useShared1s) return undefined;
+    const tick = () => {
+      if (document.visibilityState === "visible") setTick((n) => (n + 1) | 0);
+    };
+    const id = window.setInterval(tick, intervalMs);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [enabled, intervalMs, useShared1s]);
 }
 
 // True while the run still has a moving piece — an open attempt, a live step,

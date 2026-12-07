@@ -9,10 +9,11 @@ type AppRegionStyle = React.CSSProperties & {
 
 type MetricKind = "cpu" | "gpu" | "ram" | "swap";
 
-// The meters refresh at a calm pace. Pressing one opens what uses that
-// resource, sampled every second with per-process detail. Nothing samples
-// while the window is hidden.
+// The meters refresh at a calm pace (backing off further while the window is
+// unfocused). Pressing one opens what uses that resource, sampled every second
+// with per-process detail. Nothing samples while the window is hidden.
 const METER_POLL_MS = 2_000;
+const UNFOCUSED_METER_POLL_MS = 6_000;
 const POPOVER_POLL_MS = 1_000;
 
 const loadPopover = () => import("./system-activity/SystemActivityPopover");
@@ -51,22 +52,33 @@ function levelColor(level: SystemMemoryLevel | undefined, fallback: string): str
   return level === "critical" ? "var(--danger)" : level === "low" ? "var(--warn)" : fallback;
 }
 
-export default function SystemMeters() {
+const SystemMeters = React.memo(function SystemMeters() {
   const [snapshot, setSnapshot] = useState<SystemResourceSnapshot | null>(null);
   const [history, setHistory] = useState<HistoryPoint[]>([]);
+  // Keep history in a ref while the popover is closed so routine background
+  // samples do not trigger extra React state updates for hidden sparklines.
+  const historyRef = useRef<HistoryPoint[]>([]);
   // The resource the popover breaks down, and where it opened; null closed.
   const [view, setView] = useState<{ resource: SystemResource; anchor: DOMRect } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const pillRef = useRef<HTMLDivElement>(null);
   const buttonRefs = useRef(new Map<SystemResource, HTMLButtonElement>());
   const openRef = useRef<SystemResource | null>(null);
+  const aliveRef = useRef(true);
   const inflightRef = useRef(false);
   const queuedRef = useRef(false);
   const open = view !== null;
   const resource = view?.resource ?? null;
 
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
   const load = useCallback(() => {
-    if (document.visibilityState !== "visible") return;
+    if (!aliveRef.current || document.visibilityState !== "visible") return;
     if (inflightRef.current) {
       // Opening the popover (or switching what it breaks down) during a poll
       // still gets its own reading right after, not a second later.
@@ -78,6 +90,7 @@ export default function SystemMeters() {
     void window.spark.system
       .resourceSnapshot({ detail: focus !== null, focus: focus ?? undefined })
       .then((next) => {
+        if (!aliveRef.current) return;
         setSnapshot((current) =>
           // A meter poll that lands while the popover is open must not blank
           // its process list for a second.
@@ -85,12 +98,14 @@ export default function SystemMeters() {
             ? { ...next, processes: current.processes }
             : next,
         );
-        setHistory((current) => appendHistory(current, historyPoint(next)));
+        const nextHistory = appendHistory(historyRef.current, historyPoint(next));
+        historyRef.current = nextHistory;
+        if (openRef.current !== null) setHistory(nextHistory);
       })
       .catch(() => undefined)
       .finally(() => {
         inflightRef.current = false;
-        if (queuedRef.current) {
+        if (aliveRef.current && queuedRef.current) {
           queuedRef.current = false;
           load();
         }
@@ -98,20 +113,38 @@ export default function SystemMeters() {
   }, []);
 
   // A new resource is read at once: swap per process, say, is only read
-  // while its breakdown is open.
+  // while its breakdown is open. Sync ref-buffered history into state on open.
   useEffect(() => {
     openRef.current = resource;
-    if (resource) load();
+    if (resource) {
+      setHistory(historyRef.current);
+      load();
+    }
   }, [load, resource]);
 
   useEffect(() => {
-    const timer = window.setInterval(load, open ? POPOVER_POLL_MS : METER_POLL_MS);
+    let timer: number | null = null;
+    const period = () =>
+      open ? POPOVER_POLL_MS : document.hasFocus() ? METER_POLL_MS : UNFOCUSED_METER_POLL_MS;
+    const arm = () => {
+      if (timer !== null) window.clearInterval(timer);
+      timer = window.setInterval(load, period());
+    };
+    const onFocusChange = () => {
+      arm();
+      if (!open && document.hasFocus() && document.visibilityState === "visible") load();
+    };
     const onVisibility = () => {
       if (document.visibilityState === "visible") load();
     };
+    arm();
+    window.addEventListener("focus", onFocusChange);
+    window.addEventListener("blur", onFocusChange);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.clearInterval(timer);
+      if (timer !== null) window.clearInterval(timer);
+      window.removeEventListener("focus", onFocusChange);
+      window.removeEventListener("blur", onFocusChange);
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [load, open]);
@@ -225,4 +258,6 @@ export default function SystemMeters() {
       ) : null}
     </div>
   );
-}
+});
+
+export default SystemMeters;

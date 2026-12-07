@@ -525,6 +525,16 @@ async function main() {
     );
     check("what the mark has wins", fill({ ...bare, freedBytes: 1 }, answer).freedBytes === 1);
     check("nothing new: the same mark, no re-render", fill(filled, answer) === filled);
+    const healed = fill({ runtime: "claude", sleptAt: 5 }, { runtime: "codex", ...answer });
+    check(
+      "main's answer heals runtime onto a bare exit mark",
+      healed.runtime === "codex" && healed.summary === answer.summary && healed.freedBytes === answer.freedBytes,
+      healed,
+    );
+    check(
+      "a late mark with a different runtime never clobbers a populated mark's healed runtime",
+      fill(healed, { runtime: "claude", ...answer }) === healed,
+    );
   }
 
   if (failures > 0) {

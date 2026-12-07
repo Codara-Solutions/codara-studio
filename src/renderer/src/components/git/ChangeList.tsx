@@ -145,7 +145,6 @@ function FolderRow({
   onStage: () => void;
   onDiscard: () => void;
 }): React.ReactElement {
-  const [hover, setHover] = useState(false);
   // Discarding deletes files git never had, so the folder's button asks for a
   // second click; leaving the row disarms it.
   const [armed, setArmed] = useState(false);
@@ -159,9 +158,12 @@ function FolderRow({
       role="button"
       tabIndex={0}
       aria-expanded={open}
+      className="scm-change-row"
       data-testid="change-folder"
       data-path={dir}
       data-count={count}
+      data-disabled={disabled || undefined}
+      data-armed={armed || undefined}
       title={`${count} new files in ${dir}/ that git does not track yet. Click to ${open ? "fold them" : "list them"}`}
       onClick={onToggle}
       onKeyDown={(event) => {
@@ -171,15 +173,12 @@ function FolderRow({
           onToggle();
         }
       }}
-      onMouseEnter={() => setHover(true)}
       onMouseLeave={() => {
-        setHover(false);
-        setArmed(false);
+        if (armed) setArmed(false);
       }}
       style={{
         ...ROW_STYLE,
         paddingLeft: ROW_INDENT - 14,
-        background: hover ? "var(--hover)" : "transparent",
         color: "var(--muted)",
       }}
     >
@@ -201,10 +200,11 @@ function FolderRow({
         {name}
       </span>
       <span style={FOLDER_TEXT_STYLE}>{parent.replace(/\/$/, "")}</span>
-      {hover && !disabled ? (
+      {!disabled && (
         <span
+          className="scm-change-actions"
           onClick={(e) => e.stopPropagation()}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 1 }}
+          style={{ flex: "0 0 auto", alignItems: "center", gap: 1 }}
         >
           {deletable === 0 ? null : armed ? (
             <button
@@ -236,9 +236,10 @@ function FolderRow({
             <PlusGlyph />
           </IconButton>
         </span>
-      ) : (
-        <span style={{ flex: "0 0 auto", color: "var(--muted-2)", fontSize: 11.5 }}>{count} files</span>
       )}
+      <span className="scm-change-meta" style={{ flex: "0 0 auto", color: "var(--muted-2)", fontSize: 11.5 }}>
+        {count} files
+      </span>
       <StatusLetter status="untracked" />
     </div>
   );

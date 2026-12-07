@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import type { RunState } from "@shared/types";
 import { runStatusColor } from "../../lib/run-status";
+import { useWorkerLogTail } from "../../lib/useWorkerLogTail";
 import { fmtTime, fmtCost } from "./presentation";
 import { MoneyText } from "./MoneyText";
 
@@ -20,12 +21,15 @@ export default function RunPeek({
   const [run, setRun] = useState<RunState | null>(null);
   const [missing, setMissing] = useState(false);
 
-  // Fetch the run; while it is still running, keep refreshing so the peek's
-  // status dot, cost, transcript, and step states track the live pass.
+  // Fetch the run; while it is still running, keep refreshing while visible so
+  // the peek's status dot, cost, transcript, and step states track the live pass.
   const running = run?.status === "running";
   useEffect(() => {
     let disposed = false;
+    let inFlight = false;
     const refresh = async (): Promise<void> => {
+      if (inFlight || disposed) return;
+      inFlight = true;
       try {
         const next = await window.spark.orchestration.getRun(runId);
         if (disposed) return;
@@ -33,6 +37,8 @@ export default function RunPeek({
         else setMissing(true);
       } catch {
         if (!disposed) setMissing(true);
+      } finally {
+        inFlight = false;
       }
     };
     void refresh();
@@ -41,10 +47,15 @@ export default function RunPeek({
         disposed = true;
       };
     }
-    const timer = window.setInterval(() => void refresh(), 2000);
+    const tick = (): void => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const timer = window.setInterval(tick, 2000);
+    document.addEventListener("visibilitychange", tick);
     return () => {
       disposed = true;
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
     };
   }, [runId, running]);
 
@@ -183,32 +194,13 @@ function StepsTerminal({
   nodeStates: Record<string, { status: string; layer: number }>;
   live: boolean;
 }): React.ReactElement | null {
-  const [content, setContent] = useState("");
+  const { content } = useWorkerLogTail({
+    logPath,
+    poll: live,
+    reportFailure: false,
+  });
   const scrollRef = useRef<HTMLPreElement | null>(null);
   const stickToBottomRef = useRef(true);
-
-  useEffect(() => {
-    let disposed = false;
-    const refresh = async (): Promise<void> => {
-      try {
-        const file = await window.spark.fs.readTextTail(logPath, 80_000);
-        if (!disposed) setContent(file.content);
-      } catch {
-        /* not created yet, or retention removed it — the block stays quiet */
-      }
-    };
-    void refresh();
-    if (!live) {
-      return () => {
-        disposed = true;
-      };
-    }
-    const timer = window.setInterval(() => void refresh(), 1000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [logPath, live]);
 
   useEffect(() => {
     const el = scrollRef.current;

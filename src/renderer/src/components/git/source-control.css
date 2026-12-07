@@ -134,6 +134,7 @@
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .scm-tabpanel[hidden] {
@@ -157,7 +158,7 @@
 /* The same grey when the field shows its own placeholder (focused, empty),
    so the hint does not change colour on focus in either colour scheme. */
 .scm-commit-message::placeholder {
-  color: #757575;
+  color: var(--muted-2);
 }
 
 .scm-commit-message.is-resting::placeholder {
@@ -172,7 +173,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #757575;
+  color: var(--muted-2);
   font-family: var(--font-sans);
   font-size: 12px;
   line-height: 28px;
@@ -249,15 +250,24 @@
 }
 
 .scm-repo-name {
+  min-width: 0;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.scm-repo-branch,
+.scm-repo-branch {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .scm-repo-caret,
 .scm-repo-note {
+  flex-shrink: 0;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -332,4 +342,221 @@
   background: var(--group-surface);
   box-shadow: var(--group-shadow);
   pointer-events: none;
+}
+
+/* Pure CSS row hover and containment for Source Control lists and rail rows. */
+.scm-changes-scroll {
+  overscroll-behavior: contain;
+}
+
+.scm-change-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 22px;
+  contain: layout style paint;
+}
+
+.scm-change-row:not([data-selected="true"]):hover {
+  background: var(--hover);
+}
+
+.scm-change-row .scm-change-actions {
+  display: none;
+}
+
+.scm-change-row:not([data-disabled="true"]):hover .scm-change-actions,
+.scm-change-row:not([data-disabled="true"]):focus-within .scm-change-actions,
+.scm-change-row[data-armed="true"] .scm-change-actions {
+  display: inline-flex;
+}
+
+.scm-change-row:not([data-disabled="true"]):hover .scm-change-meta,
+.scm-change-row:not([data-disabled="true"]):focus-within .scm-change-meta,
+.scm-change-row[data-armed="true"] .scm-change-meta {
+  display: none;
+}
+
+.scm-commit-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 22px;
+  contain: layout style paint;
+}
+
+.scm-commit-row[data-commit="true"]:not([data-open="true"]):not([data-highlighted="true"]):hover {
+  background: color-mix(in oklab, var(--ink) 4%, transparent);
+}
+
+.scm-commit-hash {
+  opacity: 0.85;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.scm-commit-row:hover .scm-commit-hash {
+  opacity: 1;
+}
+
+.scm-commit-bar {
+  background: color-mix(in oklab, var(--ink) 6%, var(--panel));
+}
+
+.scm-commit-bar.is-ready {
+  background: var(--accent);
+}
+
+.scm-commit-bar.is-ready:hover {
+  background: color-mix(in oklab, var(--accent) 88%, var(--accent-ink));
+}
+
+.scm-sync-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 22px;
+  min-width: 22px;
+  padding: 0 3px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.scm-sync-btn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.scm-sync-btn:disabled {
+  color: var(--muted-2);
+  opacity: 0.5;
+}
+
+.scm-gh-refresh {
+  appearance: none;
+  height: 24px;
+  min-width: 76px;
+  padding: 0 7px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 6px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: default;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.scm-gh-refresh:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.scm-gh-refresh:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.scm-nonrepo-init {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  align-self: flex-start;
+  padding: 7px 12px;
+  border-radius: 7px;
+  cursor: default;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--rule-strong);
+  background: transparent;
+  box-shadow: none;
+  color: var(--ink-dim);
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    border-color var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.scm-nonrepo-init:hover:not(:disabled) {
+  border-color: var(--accent-edge);
+  background: var(--accent-soft);
+  box-shadow: var(--lift-hi);
+}
+
+.scm-nonrepo-init:disabled {
+  color: var(--muted-2);
+  opacity: 0.6;
+}
+
+/* Pure CSS hover rules for workspace rail rows and icon actions. */
+.spark-rail-row:not([data-active="true"]):not([data-editing="true"]):hover {
+  background: var(--hover, color-mix(in oklab, var(--ink) 5%, transparent));
+}
+
+.spark-rail-row:not([data-nested="true"]):not([data-active="true"]):not([data-editing="true"]):hover {
+  box-shadow: var(--lift-hi);
+}
+
+.rail-child-external:hover {
+  background: var(--hover, color-mix(in oklab, var(--ink) 5%, transparent));
+}
+
+.spark-rail-icon-btn {
+  color: var(--ink-dim);
+}
+
+.spark-rail-icon-btn:hover:not(:disabled) {
+  background: var(--hover-strong, var(--hover));
+  color: var(--ink);
+}
+
+.spark-rail-icon-btn[data-danger="true"]:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.spark-rail-icon-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring, 0 0 0 2px var(--accent-edge));
+}
+
+.spark-rail-icon-btn:disabled {
+  color: var(--muted-2);
+}
+
+.spark-rail-quick-action {
+  appearance: none;
+  flex: 0 0 auto;
+  height: 20px;
+  margin-right: 2px;
+  border: none;
+  border-radius: var(--radius-control, 7px);
+  font-family: inherit;
+  line-height: 20px;
+  font-weight: 600;
+  cursor: default;
+  color: var(--ink-dim);
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    color var(--motion-fast) var(--ease-out);
+}
+
+.spark-rail-quick-action:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hover-strong, var(--hover));
+}
+
+.spark-rail-quick-action:disabled {
+  opacity: 0.6;
 }

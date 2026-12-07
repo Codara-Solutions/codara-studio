@@ -202,17 +202,31 @@ export function usePanelLayout(): UsePanelLayoutApi {
   }, [layout]);
 
   // Every setter clamps, so callers can hand in raw drag-derived values.
+  // Bail out when the clamped value is unchanged so dragging against a stop
+  // does not allocate new state or re-render the panel tree.
   const setLeftWidth = useCallback((width: number) => {
-    setLayout((l) => ({ ...l, leftWidth: clamp(width, LEFT_WIDTH_RANGE.min, LEFT_WIDTH_RANGE.max) }));
+    setLayout((l) => {
+      const next = clamp(width, LEFT_WIDTH_RANGE.min, LEFT_WIDTH_RANGE.max);
+      return next === l.leftWidth ? l : { ...l, leftWidth: next };
+    });
   }, []);
   const setRightWidth = useCallback((width: number) => {
-    setLayout((l) => ({ ...l, rightWidth: clamp(width, RIGHT_WIDTH_RANGE.min, RIGHT_WIDTH_RANGE.max) }));
+    setLayout((l) => {
+      const next = clamp(width, RIGHT_WIDTH_RANGE.min, RIGHT_WIDTH_RANGE.max);
+      return next === l.rightWidth ? l : { ...l, rightWidth: next };
+    });
   }, []);
   const setLeftSplit = useCallback((ratio: number) => {
-    setLayout((l) => ({ ...l, leftSplit: clamp(ratio, SPLIT_RANGE.min, SPLIT_RANGE.max) }));
+    setLayout((l) => {
+      const next = clamp(ratio, SPLIT_RANGE.min, SPLIT_RANGE.max);
+      return next === l.leftSplit ? l : { ...l, leftSplit: next };
+    });
   }, []);
   const setRightSplit = useCallback((ratio: number) => {
-    setLayout((l) => ({ ...l, rightSplit: clamp(ratio, SPLIT_RANGE.min, SPLIT_RANGE.max) }));
+    setLayout((l) => {
+      const next = clamp(ratio, SPLIT_RANGE.min, SPLIT_RANGE.max);
+      return next === l.rightSplit ? l : { ...l, rightSplit: next };
+    });
   }, []);
   const toggleCollapse = useCallback((key: PanelSectionKey) => {
     setLayout((l) => ({ ...l, collapsed: { ...l.collapsed, [key]: !l.collapsed[key] } }));

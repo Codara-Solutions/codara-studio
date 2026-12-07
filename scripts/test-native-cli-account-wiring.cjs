@@ -165,7 +165,7 @@ for (const [id, runtime, command] of [
 }
 assert.match(
   app,
-  /const launchWorkerInNewTerminalTab = useCallback\([\s\S]*?tabs\.newTerminalTab\(cwd, launchCommand/,
+  /const launchWorkerInNewTerminalTab = useCallback\([\s\S]*?(?:tabs|tabsRef\.current)\.newTerminalTab\(cwd, launchCommand/,
   "the tab-strip worker launcher must always create a terminal tab",
 );
 assert.match(

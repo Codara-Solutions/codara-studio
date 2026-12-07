@@ -72,7 +72,7 @@ check("a scroll delivered after a menu opened closes it only when the anchor mov
   assert.match(menu, /placedAnchorRef\.current = \{ top: rect\.top, left: rect\.left \};/);
   assert.match(
     menu,
-    /if \(!target\.contains\(anchor\)\) return;\s*const placed = placedAnchorRef\.current;[\s\S]*?Math\.abs\(rect\.top - placed\.top\) < 1[\s\S]*?return;\s*\}\s*onClose\(\);/,
+    /!target\.contains\(anchor\)\) return;[\s\S]*?const placed = placedAnchorRef\.current;[\s\S]*?Math\.abs\(rect\.top - placed\.top\) < 1[\s\S]*?return;\s*\}\s*onClose(?:Ref\.current)?\(\);/,
   );
 });
 

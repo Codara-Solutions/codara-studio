@@ -6,7 +6,8 @@ import type {
 } from "@shared/types";
 import { automationDotColor, fmtClock, fmtElapsed } from "./presentation";
 import { workerModelLabel } from "./worker-models";
-import { describeWorkerLogFailure } from "./worker-log-tail";
+import { useShared1sClock } from "../../lib/sharedClock";
+import { useWorkerLogTail } from "../../lib/useWorkerLogTail";
 import { keyInsideModal } from "../../shortcuts/modal-keys";
 
 // The Workers sub-tab: every live automation worker as an ordered activity
@@ -93,12 +94,7 @@ export default function WorkersView({
 
   // One shared clock for every elapsed readout (section headers + pane
   // headers), ticking only while visible and something is live.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!visible || !anyLive) return;
-    const t = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(t);
-  }, [visible, anyLive]);
+  const now = useShared1sClock(visible && anyLive);
 
   const toggleCollapse = useCallback((automationId: string) => {
     setCollapsed((prev) => {
@@ -566,33 +562,10 @@ function StructuredWorkerActivity({
   visible: boolean;
   live: boolean;
 }): React.ReactElement {
-  const [content, setContent] = useState("");
-  const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => {
-    if (!worker.stdoutLogPath) return;
-    let disposed = false;
-    const refresh = async () => {
-      try {
-        const file = await window.spark.fs.readTextTail(worker.stdoutLogPath!, 80_000);
-        if (disposed) return;
-        setContent(file.content);
-        setFailure(null);
-      } catch (err) {
-        // A log that has not been created yet is normal on the first tick;
-        // every other failure is shown instead of leaving a permanently empty
-        // pane that reads as "the worker never printed anything".
-        const described = describeWorkerLogFailure(err);
-        if (!disposed && described) setFailure(described);
-      }
-    };
-    void refresh();
-    if (!visible || !live) return () => { disposed = true; };
-    const timer = window.setInterval(() => void refresh(), 1000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [live, visible, worker.stdoutLogPath]);
+  const { content, failure } = useWorkerLogTail({
+    logPath: worker.stdoutLogPath,
+    poll: visible && live,
+  });
 
   if (!content.trim()) {
     return (
