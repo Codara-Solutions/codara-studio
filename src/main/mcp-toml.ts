@@ -1,4 +1,10 @@
-import { parse as parseToml } from "smol-toml";
+let parseTomlFn: (typeof import("smol-toml"))["parse"] | null = null;
+function getParseToml(): (typeof import("smol-toml"))["parse"] {
+  if (!parseTomlFn) {
+    parseTomlFn = (require("smol-toml") as typeof import("smol-toml")).parse;
+  }
+  return parseTomlFn;
+}
 
 // Codex and Grok Build keep MCP servers in config.toml under
 // [mcp_servers.<name>]. Reads go through a real TOML parser. Writes splice
@@ -25,7 +31,7 @@ export type TomlParseResult = { ok: true; value: Record<string, unknown> } | { o
 export function parseTomlText(text: string): TomlParseResult {
   if (!text.trim()) return { ok: true, value: {} };
   try {
-    return { ok: true, value: parseToml(text) as Record<string, unknown> };
+    return { ok: true, value: getParseToml()(text) as Record<string, unknown> };
   } catch (error) {
     const message = error instanceof Error ? error.message.split("\n")[0] : String(error);
     return { ok: false, error: message };

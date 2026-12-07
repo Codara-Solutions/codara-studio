@@ -1,6 +1,6 @@
-import { Terminal } from "@xterm/headless";
+import type { Terminal } from "@xterm/headless";
 import { classifyCodexScreen, classifyCodexTurnScreen } from "@shared/agent-patterns";
-import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { applyHeadlessUnicode11Widths, getHeadlessTerminalCtor } from "./lazy-xterm-headless";
 import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 
 // Retain terminal cells, not a concatenation of repaint bytes. A shimmer may
@@ -15,8 +15,9 @@ export class CodexTerminalScreen {
   private completedFrame: string | null = null;
 
   constructor(cols: number, rows: number, private readonly onIdleFrame?: () => void) {
-    this.terminal = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
-    applyUnicode11Widths(this.terminal);
+    const HeadlessTerminal = getHeadlessTerminalCtor();
+    this.terminal = new HeadlessTerminal({ cols, rows, scrollback: 0, allowProposedApi: true });
+    applyHeadlessUnicode11Widths(this.terminal);
   }
 
   write(data: string | Uint8Array): void {

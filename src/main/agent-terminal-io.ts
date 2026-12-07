@@ -1,6 +1,5 @@
-import { Terminal } from "@xterm/headless";
 import { stripVTControlCharacters } from "node:util";
-import { applyUnicode11Widths } from "@shared/terminal-unicode";
+import { applyHeadlessUnicode11Widths, getHeadlessTerminalCtor } from "./lazy-xterm-headless";
 import { SHELL_MARKER } from "./shell-activity";
 
 // Terminal reads and runs for the codara-studio MCP tools (terminal.read,
@@ -112,13 +111,14 @@ export async function renderTerminalScreen(
   rows: number,
   lines: number,
 ): Promise<{ lines: string[]; altScreen: boolean }> {
-  const terminal = new Terminal({
+  const HeadlessTerminal = getHeadlessTerminalCtor();
+  const terminal = new HeadlessTerminal({
     cols: Math.max(20, Math.min(cols, 500)),
     rows: Math.max(5, Math.min(rows, 300)),
     scrollback: Math.max(0, lines),
     allowProposedApi: true,
   });
-  applyUnicode11Widths(terminal);
+  applyHeadlessUnicode11Widths(terminal);
   try {
     await new Promise<void>((resolve) => terminal.write(bytes, resolve));
     const buffer = terminal.buffer.active;

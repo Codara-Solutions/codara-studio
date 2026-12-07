@@ -18,7 +18,7 @@ import { flushMainLog, logMain, logMainSync, mainLogPath } from "./file-log";
 import { markFirstWindowCreated, markRendererNotReady, markRendererReady } from "./renderer-readiness";
 import { errorBoundaryLogEntry } from "@shared/error-boundary";
 import { randomUUID } from "node:crypto";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { broadcastGitRemoteUpdated, registerIpc, setTrayHook } from "./ipc";
@@ -43,11 +43,9 @@ import { setSeededRoots } from "./fs-sandbox";
 import { getEnrichedPath } from "./path-reconstruction";
 import { startHookRpc, stopHookRpc } from "./hook-rpc";
 import { setIntegrationBootPass, writeIntegrationFiles } from "./agent-launch-integration";
-import { writePaneHelperFiles } from "./pane-helper";
 import { watchStudioToolsInOtherApps } from "./builtin-mcp-actions";
 import { readSparkBuiltinOptOuts, withCodaraStudioGrokBlock } from "./mcp-installer";
 import { setManagedGrokConfigTransform } from "./orchestration/cli-account-homes";
-import { runGlobalConfigCleanup } from "./global-config-cleanup";
 import { registerPreviewBridge } from "./preview-bridge";
 import { routeGuestPopups } from "./guest-popups";
 import { isFreshPartition } from "../shared/browser-partition";
@@ -71,6 +69,7 @@ import { subscribeToEvents } from "./orchestration/event-log";
 import { registerPreviewTargets } from "./browser/preview-target";
 import { forwardGuestChords } from "./browser/guest-chords";
 import { registerAgentDelivery } from "./agent-delivery-live";
+import { provideAgentSessionSearchLoader } from "./preview-tools/session-search";
 import { startChromeLink } from "./browser/chrome";
 import { startKeepAwake } from "./keep-awake";
 import { startServers } from "./servers";
@@ -138,7 +137,6 @@ import {
   startUnifiedAccountMigration,
   unifiedAccountsReady,
 } from "./orchestration/unified-account-migration";
-import { startClaudeFollow } from "./claude-follow/claude-follow-service";
 import { credentialMirror } from "./orchestration/credential-mirror";
 import { decideGpuDrawingAtStartup, gpuDrawingQuitGoingAhead, startGpuDrawingSafetyNet } from "./gpu-drawing";
 
@@ -1291,6 +1289,25 @@ function createWindow(): void {
   mainWindow.loadURL(rendererUrl);
 }
 
+function hasActiveGitHubPullRequestImports(home: string): boolean {
+  const dir = join(home, "transactions", "github-pr-import", "active");
+  if (!existsSync(dir)) return false;
+  try {
+    return readdirSync(dir).some((entry) => entry.endsWith(".json"));
+  } catch {
+    return true;
+  }
+}
+
+function scheduleDeferredBoot(delayMs: number, task: () => void): void {
+  if (delayMs <= 0) {
+    task();
+    return;
+  }
+  const timer = setTimeout(task, delayMs);
+  timer.unref();
+}
+
 app.whenReady().then(async () => {
   // Lost the single-instance lock: another Codara Studio owns it. Unless that
   // one said it is quitting and then let go, bail before doing any startup
@@ -1359,8 +1376,14 @@ app.whenReady().then(async () => {
   );
   setIntegrationBootPass(
     (async () => {
+      // Yield one tick so createWindow() kicks off Chromium renderer startup
+      // before integration file writes and cleanup compete on the main thread.
+      await new Promise<void>((resolve) => setImmediate(resolve));
       try {
-        const settings = await loadSettings();
+        const [settings, { runGlobalConfigCleanup }] = await Promise.all([
+          loadSettings(),
+          import("./global-config-cleanup"),
+        ]);
         watchStudioToolsInOtherApps(settings);
         await runGlobalConfigCleanup({ keepMcpEntries: settings.studioToolsInOtherApps === true });
       } catch (err) {
@@ -1385,7 +1408,10 @@ app.whenReady().then(async () => {
       try {
         // The interpreter Cora's Pi processes use: on macOS the main binary
         // run as node puts a Dock tile up for every `codara-pane` call.
-        const { electronAsNodeInterpreter } = await import("./orchestration/pi-runtime-electron");
+        const [{ electronAsNodeInterpreter }, { writePaneHelperFiles }] = await Promise.all([
+          import("./orchestration/pi-runtime-electron"),
+          import("./pane-helper"),
+        ]);
         await writePaneHelperFiles({ nodePath: electronAsNodeInterpreter() });
       } catch (err) {
         console.warn("[main] pane helper files failed:", err);
@@ -1393,60 +1419,37 @@ app.whenReady().then(async () => {
     })(),
   );
 
-  // Warm the enriched-PATH cache. Electron from Finder/Dock/Explorer inherits
-  // a sparse PATH that doesn't include npm-global, nvm, scoop, etc. The first
-  // call sources the user's login shell (or reads the Windows registry) and
-  // caches the result; later PTY spawns and binary lookups read the cached
-  // value synchronously via getCachedEnrichedPath(). Fire-and-forget — we
-  // don't block startup; pre-warm callers just see process.env.PATH until
-  // the lookup finishes, which is fine.
-  void getEnrichedPath().catch((err) =>
-    console.error("[main] path enrichment failed:", err),
-  );
-
   // The worktree idle clock remembers agent turns across restarts; read
   // before the agent socket can ask it.
   persistAgentTurns(join(codaraHome(), "agent-turns.json"));
 
-  // Start the JSON-RPC agent socket as early as possible so its env vars are
-  // populated before pty-manager spawns its first session (user terminal or
-  // worker pane). Failures here are non-fatal — Codara itself works without
-  // the socket; sub-agents just won't be able to dial back in.
-  try {
-    await startAgentSocket();
-  } catch (err) {
-    console.error("[main] failed to start agent socket", err);
-  }
-
-  // Resolve durable PR-import transactions before any renderer/phone can
-  // issue a competing import and before the filesystem sandbox snapshots its
-  // workspace roots. Recovery is repair-only: it never calls GitHub, checks
-  // out code, creates/starts Cora, or treats restart as user consent.
-  try {
-    const { recoverGitHubPullRequestImports } = await import(
-      "./github-pull-request-workspace"
-    );
-    await recoverGitHubPullRequestImports();
-  } catch (err) {
-    console.warn("[main] pull-request import recovery failed:", err);
-  }
-
-  // Seed the fs sandbox allowlist from saved workspaces BEFORE registering
-  // IPC. The renderer's own ui:setAllowedRoots push (App.tsx) only fires
-  // AFTER FileTree/ChatComposer mount and call fs:list / fs:setWatchRoot
-  // (effects fire bottom-up: child effects run before parent effects).
-  // The seed is kept in its own list inside fs-sandbox.ts so renderer pushes
-  // can't accidentally shrink it during boot. The renderer still owns the
-  // live workspaceRoots list for runtime add/remove.
-  try {
-    const state = await loadState();
-    const roots = state.workspaces
-      .flatMap((w) => [w.cwd, ...(w.extraFolders ?? [])])
-      .filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0);
-    setSeededRoots(roots);
-  } catch (err) {
-    console.error("[main] failed to seed fs sandbox roots:", err);
-  }
+  // Load workspace state (for fs-sandbox seeded roots) and preferences before
+  // IPC registration and window creation. PR-import recovery skips importing
+  // github-pull-request-workspace/run-store when no active journal exists.
+  await Promise.all([
+    (async () => {
+      if (hasActiveGitHubPullRequestImports(codaraHome())) {
+        try {
+          const { recoverGitHubPullRequestImports } = await import(
+            "./github-pull-request-workspace"
+          );
+          await recoverGitHubPullRequestImports();
+        } catch (err) {
+          console.warn("[main] pull-request import recovery failed:", err);
+        }
+      }
+      try {
+        const state = await loadState();
+        const roots = state.workspaces
+          .flatMap((w) => [w.cwd, ...(w.extraFolders ?? [])])
+          .filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0);
+        setSeededRoots(roots);
+      } catch (err) {
+        console.error("[main] failed to seed fs sandbox roots:", err);
+      }
+    })(),
+    loadPreferences().catch(() => undefined),
+  ]);
 
   registerIpc();
   // Accounts: migrate an earlier build's registry once, project the Active
@@ -1454,12 +1457,92 @@ app.whenReady().then(async () => {
   // registered above awaits this pass, so it must start before any of them
   // can run, which is why it follows registerIpc() synchronously.
   void startUnifiedAccountMigration();
+  setTrayHook({ ensure: ensureTray, destroy: destroyTray });
+  registerPreviewBridge();
+  registerTerminalBridge();
+  onHeldTerminalOp((event) =>
+    logMain(
+      "terminal-bridge",
+      event.phase === "held"
+        ? `held ${event.op} until the window is ready`
+        : `held ${event.op} ${event.heldMs} ms, ${
+            event.phase === "copy" ? "answered from main's copy" : event.phase === "sent" ? "sent to the window" : "gave up"
+          }`,
+    ),
+  );
+  registerPreviewCdpSessions();
+  registerPreviewTargets();
+  registerAgentDelivery();
+  registerPreviewInput();
+  startEmulationRelease({ subscribeToEvents, onTerminalAgentReport, onTerminalPaneRemoved });
+
+  // Open the window as soon as IPC, sandbox roots, preferences, and bridges
+  // are ready so Chromium starts booting the renderer in parallel with main's
+  // socket, hook-RPC, and session-registry initialization below.
+  createWindow();
+
+  // Gate the first PTY spawn on agent socket, hook RPC, and session registry
+  // + hook watcher so every worker/shell sees SPARK_AGENT_SOCKET and
+  // SPARK_HOOK_* env vars without blocking createWindow().
+  const ptyBootReady = Promise.all([
+    startAgentSocket().catch((err) => {
+      console.error("[main] failed to start agent socket", err);
+    }),
+    startHookRpc({
+      onStateReport: (report) => {
+        void (async () => {
+          try {
+            const runStore = await getRunStore();
+            runStore.applyHookStateReport(report);
+          } catch (err) {
+            console.warn("[main] hook RPC apply threw:", err);
+          }
+        })();
+      },
+    })
+      .then(({ port }) => {
+        console.log(`[main] hook RPC listening on 127.0.0.1:${port}`);
+      })
+      .catch((err) => {
+        console.warn("[main] hook RPC failed to start:", err);
+      }),
+    (async () => {
+      try {
+        await initAgentSessionRegistry({
+          dir: codaraHome(),
+          log: (line) => logMain("restore", line),
+          broadcast: (rec) => {
+            liveMainWebContents()?.send("agentSession:started", rec);
+          },
+        });
+      } catch (err) {
+        console.warn("[main] agent-session registry failed to init:", err);
+      }
+      codexSessionTracker.start();
+      piSessionTracker.start();
+      try {
+        await startHookWatcher();
+      } catch (err) {
+        console.warn("[main] hook watcher failed to start:", err);
+      }
+    })(),
+  ]);
+  pty.setPtyBootReady(ptyBootReady);
+
+  // Warm the enriched-PATH cache in the background after window creation so
+  // login-shell spawning never sits ahead of BrowserWindow startup.
+  void getEnrichedPath().catch((err) =>
+    console.error("[main] path enrichment failed:", err),
+  );
+
   // The live Claude login gets one refresher ahead of Claude Code and Cora,
   // so the two never race for its single-use refresh token.
   startStudioClaudeLoginKeeper();
   // A plain `claude` in other terminals follows the active account, set up
   // only by an installed app (claude-follow/claude-follow.ts).
-  startClaudeFollow(unifiedAccountsReady());
+  void import("./claude-follow/claude-follow-service")
+    .then(({ startClaudeFollow }) => startClaudeFollow(unifiedAccountsReady()))
+    .catch((err) => console.warn("[main] claude-follow failed to start:", err));
   // Earlier builds installed a copy of Pi of their own under the Codara
   // home. Cora now runs the user's Pi (or the bundled one) and nothing
   // reads that copy any more.
@@ -1485,11 +1568,6 @@ app.whenReady().then(async () => {
     .catch((err) => {
       console.error("[main] native CLI pointer cleanup failed:", err);
     });
-  // Give the IPC layer a handle on ensureTray/destroyTray so the
-  // preferences:set handler can react to keepRunningInBackground changes
-  // without creating a circular import (index → ipc is safe; ipc → index
-  // would cycle).
-  setTrayHook({ ensure: ensureTray, destroy: destroyTray });
   // Re-enable the phone Remote Access listener when the user left the
   // setting on. The preference is checked BEFORE the import so users who
   // never enabled the feature never load the hyperswarm stack.
@@ -1502,20 +1580,6 @@ app.whenReady().then(async () => {
   } catch (err) {
     console.warn("[main] remote access boot check failed:", err);
   }
-  registerPreviewBridge();
-  registerTerminalBridge();
-  onHeldTerminalOp((event) =>
-    logMain(
-      "terminal-bridge",
-      event.phase === "held"
-        ? `held ${event.op} until the window is ready`
-        : `held ${event.op} ${event.heldMs} ms, ${
-            event.phase === "copy" ? "answered from main's copy" : event.phase === "sent" ? "sent to the window" : "gave up"
-          }`,
-    ),
-  );
-  // Non-fatal: Studio's own chords work without it, and a desktop script that
-  // cannot connect falls back to typing the key.
   if (process.platform === "linux") {
     registerDesktopCommandBridge();
     void startDesktopCommandSocket({
@@ -1528,83 +1592,12 @@ app.whenReady().then(async () => {
       })
       .catch((err) => console.warn("[main] desktop command socket unavailable:", err));
   }
-  // Every preview guest gets its DevTools protocol session (and console and
-  // network recording) as Chromium attaches it; the computer-use executor
-  // binds announced guests to their tabs.
-  registerPreviewCdpSessions();
-  registerPreviewTargets();
-  registerAgentDelivery();
-  registerPreviewInput();
-  startEmulationRelease({ subscribeToEvents, onTerminalAgentReport, onTerminalPaneRemoved });
-
-  // Hook RPC server for sub-agents (big-bet "Hook contract for sub-agents to
-  // self-report"). Starts before createWindow so the very first worker pty
-  // sees SPARK_HOOK_* env vars in pty-manager.spawn(). Failures here MUST NOT
-  // block startup — if the port bind fails for any reason, we log loudly and
-  // continue; sub-agents will fall back to regex-tail detection. The
-  // onStateReport handler dynamically imports run-store so we don't pay its
-  // module-load cost on cold start unless a worker actually phones in.
-  try {
-    const { port } = await startHookRpc({
-      onStateReport: (report) => {
-        void (async () => {
-          try {
-            const runStore = await getRunStore();
-            runStore.applyHookStateReport(report);
-          } catch (err) {
-            console.warn("[main] hook RPC apply threw:", err);
-          }
-        })();
-      },
-    });
-    console.log(`[main] hook RPC listening on 127.0.0.1:${port}`);
-  } catch (err) {
-    console.warn("[main] hook RPC failed to start:", err);
-  }
-
-  // Pane → session-identity registry, fed by SessionStart hook events. Must
-  // be initialized (persisted map loaded) BEFORE the hook watcher below
-  // replays its boot backlog, so backlog records merge newest-wins against
-  // the previous run instead of racing an empty map. The broadcast lands in
-  // the renderer as `agentSession:started` so live panes track `/clear` and
-  // `/resume` id changes the moment they happen.
-  try {
-    await initAgentSessionRegistry({
-      dir: codaraHome(),
-      log: (line) => logMain("restore", line),
-      broadcast: (rec) => {
-        liveMainWebContents()?.send("agentSession:started", rec);
-      },
-    });
-  } catch (err) {
-    console.warn("[main] agent-session registry failed to init:", err);
-  }
-  codexSessionTracker.start();
-  piSessionTracker.start();
   // Saved terminal output, replayed into panes the renderer restores. Loads
   // its index in the background; the first restore request waits for it.
   void initTerminalScrollback().catch((err) => {
     console.warn("[main] terminal scrollback store failed to init:", err);
   });
 
-  // CLI hook ingestion watcher (big-bet "CLI hook ingestion — free
-  // observability"). The installer (called earlier in app.whenReady) drops
-  // codara-hook.py into ~/.claude/settings.json; the watcher consumes the
-  // resulting JSON files from <spark-home>/hooks/. Started AFTER IPC + the
-  // hook RPC so dispatching events into run-store can immediately fan out
-  // to renderer listeners.
-  try {
-    await startHookWatcher();
-  } catch (err) {
-    console.warn("[main] hook watcher failed to start:", err);
-  }
-
-  // Warm the async preferences cache so the window `close` handler can read
-  // keepRunningInBackground synchronously via getPreferenceCached(). Awaited
-  // (best-effort) so the value is live before the window can be closed.
-  await loadPreferences().catch(() => undefined);
-
-  createWindow();
   startServers();
   startChromeLink();
   startKeepAwake();
@@ -1745,95 +1738,104 @@ app.whenReady().then(async () => {
   // createWindow(); this kicks off the event subscription. Idempotent.
   startNotifications();
 
-  // Background auto-fetch + "teammate pushed" alerts. Lazy-imported to keep
-  // it out of the eager main bundle; the electron-only probes are injected so
-  // the module itself stays electron-free (and unit-testable). Its first pass
-  // is delayed ~30s after boot so launch isn't network-heavy.
-  void import("./git-auto-fetch")
-    .then((m) =>
-      m.startGitAutoFetch({
-        broadcastRemoteUpdated: broadcastGitRemoteUpdated,
-        isOnline: () => net.isOnline(),
-        idleSeconds: () => {
-          try {
-            return powerMonitor.getSystemIdleTime();
-          } catch {
-            return 0;
-          }
-        },
-      }),
-    )
-    .catch((err) => {
-      logMain("git-auto-fetch", `failed to start: ${String(err)}`);
-    });
+  // Background services whose first pass already waits 10 to 45 s after boot:
+  // defer their dynamic imports briefly so cold launch and post-boot memory do
+  // not parse their dependency graphs (for example @earendil-works/pi-ai via
+  // worker-model-catalog) before the user sees the window. E2E test overrides
+  // still start immediately, and on-demand callers import each module directly.
+  const DEFERRED_BG_SERVICE_MS = 6_000;
+  const DEFERRED_MODEL_CATALOG_MS = 10_000;
 
-  // A dev build has no auto-updater: the status bar says when the folder it
-  // runs from is behind its upstream (dev-update-hint.ts). The e2e suite runs
-  // a dev build too, visible windows included (SPARK_E2E_BACKGROUND=0), and
-  // starts it only for the spec that points it at a generated repository.
+  scheduleDeferredBoot(DEFERRED_BG_SERVICE_MS, () => {
+    void import("./git-auto-fetch")
+      .then((m) =>
+        m.startGitAutoFetch({
+          broadcastRemoteUpdated: broadcastGitRemoteUpdated,
+          isOnline: () => net.isOnline(),
+          idleSeconds: () => {
+            try {
+              return powerMonitor.getSystemIdleTime();
+            } catch {
+              return 0;
+            }
+          },
+        }),
+      )
+      .catch((err) => {
+        logMain("git-auto-fetch", `failed to start: ${String(err)}`);
+      });
+  });
+
   const underTest = E2E_BACKGROUND || process.env.SPARK_E2E_BACKGROUND !== undefined;
   const devUpdateDir = underTest ? process.env.CODARA_E2E_DEV_UPDATE_DIR : app.getAppPath();
   if (!app.isPackaged && devUpdateDir) {
-    void Promise.all([import("./dev-update-hint"), import("./git-exec")])
-      .then(([m, git]) =>
-        m.startDevUpdateHint({
-          packaged: app.isPackaged,
-          appDir: devUpdateDir,
-          runGit: git.runGit,
-          autoFetched: async () =>
-            (await import("./git-auto-fetch"))
-              .getGitAutoFetchSnapshot()
-              .flatMap((repo) => repo.cwds.map((cwd) => ({ cwd, remote: repo.remote }))),
-          broadcast: (hint) => {
-            for (const window of BrowserWindow.getAllWindows()) {
-              if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("devUpdate:changed", hint);
-            }
-          },
-          log: (line) => logMain("dev-update", line),
-          now: () => Date.now(),
-        }),
-      )
-      .catch((err) => logMain("dev-update", `failed to start: ${String(err)}`));
+    scheduleDeferredBoot(process.env.CODARA_E2E_DEV_UPDATE_DIR ? 0 : DEFERRED_BG_SERVICE_MS, () => {
+      void Promise.all([import("./dev-update-hint"), import("./git-exec")])
+        .then(([m, git]) =>
+          m.startDevUpdateHint({
+            packaged: app.isPackaged,
+            appDir: devUpdateDir,
+            runGit: git.runGit,
+            autoFetched: async () =>
+              (await import("./git-auto-fetch"))
+                .getGitAutoFetchSnapshot()
+                .flatMap((repo) => repo.cwds.map((cwd) => ({ cwd, remote: repo.remote }))),
+            broadcast: (hint) => {
+              for (const window of BrowserWindow.getAllWindows()) {
+                if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send("devUpdate:changed", hint);
+              }
+            },
+            log: (line) => logMain("dev-update", line),
+            now: () => Date.now(),
+          }),
+        )
+        .catch((err) => logMain("dev-update", `failed to start: ${String(err)}`));
+    });
   }
 
-  // Keep Claude Code, Codex and Grok up to date (agent-cli-updates/). Off for
-  // test launches, so a suite never updates the machine's own tools.
-  void import("./agent-cli-updates")
-    .then((m) => m.startAgentCliUpdates((line) => logMain("agent-cli-updates", line)))
-    .catch((err) => logMain("agent-cli-updates", `failed to start: ${String(err)}`));
+  scheduleDeferredBoot(process.env.CODARA_FAKE_AGENT_CLI_UPDATES === "1" ? 0 : DEFERRED_BG_SERVICE_MS, () => {
+    void import("./agent-cli-updates")
+      .then((m) => m.startAgentCliUpdates((line) => logMain("agent-cli-updates", line)))
+      .catch((err) => logMain("agent-cli-updates", `failed to start: ${String(err)}`));
+  });
 
-  // Agent session search: the local index of agent transcripts. Its first
-  // pass waits out the launch and runs on its own low-priority thread.
-  void import("./session-search/service")
-    .then((m) => m.startSessionSearch())
-    .catch((err) => {
-      logMain("session-search", `failed to start: ${String(err)}`);
-    });
+  let sessionSearchBootPromise: Promise<void> | null = null;
+  const loadSessionSearch = (): Promise<void> => {
+    sessionSearchBootPromise ??= import("./session-search/service")
+      .then((m) => m.startSessionSearch())
+      .catch((err) => {
+        logMain("session-search", `failed to start: ${String(err)}`);
+      });
+    return sessionSearchBootPromise;
+  };
+  provideAgentSessionSearchLoader(loadSessionSearch);
+  scheduleDeferredBoot(process.env.CODARA_E2E_SESSION_SEARCH_INTRO === "1" ? 0 : DEFERRED_BG_SERVICE_MS, () => {
+    void loadSessionSearch();
+  });
 
-  // "A teammate pushed" alerts, sourced from GitHub's Events API so the
-  // pusher's identity is read rather than guessed from commit emails. Separate
-  // from the fetcher above: that one keeps local git state fresh, this one
-  // decides what is worth telling the user about.
-  void import("./github-push-watch")
-    .then((m) => m.startGitHubPushWatch({ isOnline: () => net.isOnline() }))
-    .catch((err) => {
-      logMain("github-push-watch", `failed to start: ${String(err)}`);
-    });
-  // "CI failed on your pull request" alerts (Settings, Git).
-  void import("./github-ci-watch")
-    .then((m) => m.startGitHubCiWatch())
-    .catch((err) => {
-      logMain("github-ci-watch", `failed to start: ${String(err)}`);
-    });
+  scheduleDeferredBoot(DEFERRED_BG_SERVICE_MS, () => {
+    void import("./github-push-watch")
+      .then((m) => m.startGitHubPushWatch({ isOnline: () => net.isOnline() }))
+      .catch((err) => {
+        logMain("github-push-watch", `failed to start: ${String(err)}`);
+      });
+  });
 
-  // Re-reads the providers' model lists every few hours so a model released
-  // while Codara runs appears in the worker list, switched off. Its first pass
-  // waits out the launch.
-  void import("./orchestration/worker-model-catalog")
-    .then((m) => m.startWorkerModelCatalogRefresh())
-    .catch((err) => {
-      logMain("worker-model-catalog", `failed to start: ${String(err)}`);
-    });
+  scheduleDeferredBoot(DEFERRED_BG_SERVICE_MS, () => {
+    void import("./github-ci-watch")
+      .then((m) => m.startGitHubCiWatch())
+      .catch((err) => {
+        logMain("github-ci-watch", `failed to start: ${String(err)}`);
+      });
+  });
+
+  scheduleDeferredBoot(DEFERRED_MODEL_CATALOG_MS, () => {
+    void import("./orchestration/worker-model-catalog")
+      .then((m) => m.startWorkerModelCatalogRefresh())
+      .catch((err) => {
+        logMain("worker-model-catalog", `failed to start: ${String(err)}`);
+      });
+  });
 
   // Arm automations (cron / interval / folder-watch triggers) and resume any
   // queue items left mid-flight by a previous session. This stays fire-and-

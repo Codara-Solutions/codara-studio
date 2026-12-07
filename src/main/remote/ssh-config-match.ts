@@ -1,7 +1,16 @@
 import { isIP } from "node:net";
 import { homedir } from "node:os";
 import { sep } from "node:path";
-import SSHConfig, { LineType } from "ssh-config";
+import type SSHConfig from "ssh-config";
+
+let sshConfigMod: (typeof import("ssh-config") & { default?: typeof SSHConfig }) | null = null;
+function getSshConfig(): { parse: typeof SSHConfig.parse; DIRECTIVE: number } {
+  if (!sshConfigMod) {
+    sshConfigMod = require("ssh-config") as typeof import("ssh-config") & { default?: typeof SSHConfig };
+  }
+  const parser = sshConfigMod.default ?? (sshConfigMod as unknown as typeof SSHConfig);
+  return { parse: parser.parse.bind(parser), DIRECTIVE: sshConfigMod.LineType.DIRECTIVE };
+}
 import { expandHostName, localUser, SshExpansionError } from "./ssh-tokens";
 import type { SshRules } from "./ssh-version";
 
@@ -211,13 +220,14 @@ export function parseEntries(entries: SourceEntry[], rules: SshRules): ParsedEnt
 // valid criteria such as `!final`, so a Match line goes through as a plain list.
 function parsedByPackage(text: string, param: string, keyword: string, where: string, rules: SshRules): ParsedEntry {
   const bad = (reason: string): ParsedEntry => ({ kind: "error", where, message: `ssh cannot read ${where} (${reason})` });
+  const sshConfig = getSshConfig();
   let nodes: ReturnType<typeof SSHConfig.parse>;
   try {
-    nodes = SSHConfig.parse(param === "match" ? text.replace(MATCH_KEYWORD, "$1SendEnv") : text);
+    nodes = sshConfig.parse(param === "match" ? text.replace(MATCH_KEYWORD, "$1SendEnv") : text);
   } catch (err) {
     return bad(err instanceof Error && !(err instanceof TypeError) ? err.message : `${keyword} has no value`);
   }
-  const node = nodes.find((n) => n.type === LineType.DIRECTIVE) as { param: string; value: Value } | undefined;
+  const node = nodes.find((n) => n.type === sshConfig.DIRECTIVE) as { param: string; value: Value } | undefined;
   if (!node) return bad(`${keyword} has no value`);
   if (param !== "match") {
     return words(node.value).every((w) => w === "")

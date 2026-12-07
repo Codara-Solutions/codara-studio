@@ -616,6 +616,13 @@ function ensureSpawnHelperExecutable(): void {
   }
 }
 
+let ptyBootReady: Promise<unknown> | null = null;
+
+/** Gate the first non-mirror PTY spawn until agent-socket and hook-RPC env vars are ready. */
+export function setPtyBootReady(ready: Promise<unknown>): void {
+  ptyBootReady = ready;
+}
+
 export async function spawn(
   opts: SpawnOptions,
 ): Promise<{
@@ -628,6 +635,9 @@ export async function spawn(
   nativeGrokProfileId?: string;
 }> {
   ensureSpawnHelperExecutable();
+  if (!opts.mirror && ptyBootReady) {
+    await ptyBootReady.catch(() => undefined);
+  }
   // Mirror attach (see SpawnOptions.mirror): observe-only. Checked FIRST so a
   // mirror can never clear a pending kill, mutate session sinks, resize the
   // pty, or fall through into a real spawn of the placeholder shell.
