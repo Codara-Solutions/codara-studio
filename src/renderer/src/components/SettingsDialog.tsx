@@ -67,6 +67,7 @@ import {
   normalizeAgentHibernationMinutes,
 } from "@shared/agent-hibernation";
 import { formatIdleMinutes, IdleMinutesField, WorkspaceIdleTimes } from "./settings/IdleAgentsControls";
+import { mergeSettingsRefresh, trackDraftEdit } from "./settings/settings-draft";
 import { DEFAULT_RELAY_ANSWER_ASSISTANT, RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import {
   UsageEntryBody,
@@ -250,26 +251,13 @@ export default function SettingsDialog({
   const [draft, setDraft] = useState<AppSettings>(settings);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
-  // Track keys edited locally so an external settings refresh merges only
-  // untouched fields and preserves unsaved Terminal/API drafts.
+  // Keys edited on the Terminal and API pages: a save from another page
+  // refreshes `settings` and must not throw these unsaved edits away.
   const dirtyKeysRef = useRef<Set<keyof AppSettings>>(new Set());
   const updateDraft: React.Dispatch<React.SetStateAction<AppSettings>> = useCallback((next) => {
     setDraft((current) => {
       const resolved = typeof next === "function" ? next(current) : next;
-      const latestSettings = settingsRef.current;
-      const keys = new Set([
-        ...(Object.keys(current) as Array<keyof AppSettings>),
-        ...(Object.keys(resolved) as Array<keyof AppSettings>),
-      ]);
-      for (const key of keys) {
-        if (!Object.is(current[key], resolved[key])) {
-          if (Object.is(resolved[key], latestSettings[key])) {
-            dirtyKeysRef.current.delete(key);
-          } else {
-            dirtyKeysRef.current.add(key);
-          }
-        }
-      }
+      trackDraftEdit(dirtyKeysRef.current, current, resolved, settingsRef.current);
       return resolved;
     });
   }, []);
@@ -300,16 +288,7 @@ export default function SettingsDialog({
   );
 
   useEffect(() => {
-    setDraft((current) => {
-      if (dirtyKeysRef.current.size === 0) return settings;
-      const merged: AppSettings = { ...settings };
-      const mutable = merged as unknown as Record<string, unknown>;
-      const prev = current as unknown as Record<string, unknown>;
-      for (const key of dirtyKeysRef.current) {
-        mutable[key] = prev[key];
-      }
-      return merged;
-    });
+    setDraft((current) => mergeSettingsRefresh(settings, current, dirtyKeysRef.current));
     setError(null);
   }, [settings]);
 
