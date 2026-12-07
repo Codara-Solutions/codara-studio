@@ -1,6 +1,10 @@
-import { memo, useMemo, useRef } from "react";
+import { memo, useMemo, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
+import {
+  getHighlightLanguageVersion,
+  subscribeHighlightLanguageLoaded,
+} from "../../lib/rehype-highlight-shared";
 import MermaidBlock from "./MermaidBlock";
 import MarkdownReviewLayer from "../review/MarkdownReviewLayer";
 import FindBar from "../find/FindBar";
@@ -79,6 +83,7 @@ function resolveResource(href: string, baseDir: string): string {
 }
 
 function MarkdownPreview({ text, basePath, zoomSlot }: Props) {
+  useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion);
   const baseDir = useMemo(() => dirnameOf(basePath), [basePath]);
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);

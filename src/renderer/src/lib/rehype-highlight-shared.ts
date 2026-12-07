@@ -1,17 +1,288 @@
-import rehypeHighlight from "rehype-highlight";
+import type { Element, ElementContent, Root } from "hast";
+import type { LanguageFn } from "highlight.js";
+import { createLowlight } from "lowlight";
+import bash from "highlight.js/lib/languages/bash";
+import css from "highlight.js/lib/languages/css";
+import diff from "highlight.js/lib/languages/diff";
+import go from "highlight.js/lib/languages/go";
+import javascript from "highlight.js/lib/languages/javascript";
+import json from "highlight.js/lib/languages/json";
+import markdown from "highlight.js/lib/languages/markdown";
+import plaintext from "highlight.js/lib/languages/plaintext";
+import python from "highlight.js/lib/languages/python";
+import rust from "highlight.js/lib/languages/rust";
+import shell from "highlight.js/lib/languages/shell";
+import sql from "highlight.js/lib/languages/sql";
+import typescript from "highlight.js/lib/languages/typescript";
+import xml from "highlight.js/lib/languages/xml";
+import yaml from "highlight.js/lib/languages/yaml";
+import { SizeBoundedLru } from "./size-bounded-lru";
 
-// rehype-highlight creates a lowlight instance, registering every common
-// highlight.js grammar, each time a processor attaches the plugin, and
-// react-markdown builds a new processor on every render. A streamed reply
-// re-renders per flush and a long chat per message it mounts, so that setup
-// (and recompiling each grammar it then uses) ran again every time. The
-// transformer the plugin returns keeps no per-document state, so one instance,
-// created on first use, gives identical output and keeps its grammars compiled.
-type HighlightTransformer = ReturnType<typeof rehypeHighlight>;
+// Shared rehype syntax highlighter built on lowlight + highlight.js/lib/core.
+//
+// Compared to eager rehype-highlight (which bundles all 37 `common` grammars
+// into the startup chunk and re-highlights every code block on every render):
+//   1. Registers 15 core grammars synchronously; lazily loads the other 22 on
+//      first encounter and notifies mounted Markdown blocks once loaded.
+//   2. Caches highlighted HAST children in a size-bounded LRU (total source
+//      chars, not entry count) so scroll-back remounts skip highlight.js.
+
+const CORE_GRAMMARS: Readonly<Record<string, LanguageFn>> = {
+  bash,
+  css,
+  diff,
+  go,
+  javascript,
+  json,
+  markdown,
+  plaintext,
+  python,
+  rust,
+  shell,
+  sql,
+  typescript,
+  xml,
+  yaml,
+};
+
+type LazyLoader = () => Promise<{ default: LanguageFn }>;
+
+const LAZY_GRAMMAR_LOADERS: Readonly<Record<string, LazyLoader>> = {
+  arduino: () => import("highlight.js/lib/languages/arduino"),
+  c: () => import("highlight.js/lib/languages/c"),
+  cpp: () => import("highlight.js/lib/languages/cpp"),
+  csharp: () => import("highlight.js/lib/languages/csharp"),
+  graphql: () => import("highlight.js/lib/languages/graphql"),
+  ini: () => import("highlight.js/lib/languages/ini"),
+  java: () => import("highlight.js/lib/languages/java"),
+  kotlin: () => import("highlight.js/lib/languages/kotlin"),
+  less: () => import("highlight.js/lib/languages/less"),
+  lua: () => import("highlight.js/lib/languages/lua"),
+  makefile: () => import("highlight.js/lib/languages/makefile"),
+  objectivec: () => import("highlight.js/lib/languages/objectivec"),
+  perl: () => import("highlight.js/lib/languages/perl"),
+  php: () => import("highlight.js/lib/languages/php"),
+  "php-template": () => import("highlight.js/lib/languages/php-template"),
+  "python-repl": () => import("highlight.js/lib/languages/python-repl"),
+  r: () => import("highlight.js/lib/languages/r"),
+  ruby: () => import("highlight.js/lib/languages/ruby"),
+  scss: () => import("highlight.js/lib/languages/scss"),
+  swift: () => import("highlight.js/lib/languages/swift"),
+  vbnet: () => import("highlight.js/lib/languages/vbnet"),
+  wasm: () => import("highlight.js/lib/languages/wasm"),
+};
+
+// Map highlight.js aliases for the 22 lazy grammars so blocks like ```rb,
+// ```cs, ```toml, ```ktm, or ```pluto trigger the right dynamic import.
+const LAZY_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
+  ino: "arduino",
+  h: "c",
+  cc: "cpp",
+  "c++": "cpp",
+  "h++": "cpp",
+  hpp: "cpp",
+  hh: "cpp",
+  hxx: "cpp",
+  cxx: "cpp",
+  cs: "csharp",
+  "c#": "csharp",
+  gql: "graphql",
+  toml: "ini",
+  jsp: "java",
+  kt: "kotlin",
+  kts: "kotlin",
+  ktm: "kotlin",
+  ktx: "kotlin",
+  pluto: "lua",
+  mk: "makefile",
+  mak: "makefile",
+  make: "makefile",
+  mm: "objectivec",
+  objc: "objectivec",
+  "obj-c": "objectivec",
+  "obj-c++": "objectivec",
+  "objective-c++": "objectivec",
+  pl: "perl",
+  pm: "perl",
+  pycon: "python-repl",
+  rb: "ruby",
+  gemspec: "ruby",
+  podspec: "ruby",
+  thor: "ruby",
+  irb: "ruby",
+  vb: "vbnet",
+};
+
+export const MAX_HIGHLIGHT_CACHE_CHARS = 512 * 1024;
+export const MAX_CACHED_CODE_CHARS = 64 * 1024;
+
+// Highlighted token spans are produced by lowlight as read-only text/span
+// nodes and rehypeHighlightShared runs last in the pipeline, so returning the
+// cached children array directly avoids cloning every token on cache hits.
+const highlightCache = new SizeBoundedLru<string, ElementContent[]>(
+  MAX_HIGHLIGHT_CACHE_CHARS,
+  MAX_CACHED_CODE_CHARS,
+);
+
+export function getHighlightCacheStats(): { entries: number; chars: number; maxChars: number } {
+  return {
+    entries: highlightCache.size,
+    chars: highlightCache.weight,
+    maxChars: highlightCache.maxWeight,
+  };
+}
+
+export function clearHighlightCache(): void {
+  highlightCache.clear();
+}
+
+type LowlightInstance = ReturnType<typeof createLowlight>;
+let lowlightInstance: LowlightInstance | null = null;
+const loadingGrammars = new Set<string>();
+const grammarListeners = new Set<() => void>();
+let grammarVersion = 0;
+
+function getLowlight(): LowlightInstance {
+  if (!lowlightInstance) {
+    lowlightInstance = createLowlight(CORE_GRAMMARS);
+  }
+  return lowlightInstance;
+}
+
+export function subscribeHighlightLanguageLoaded(listener: () => void): () => void {
+  grammarListeners.add(listener);
+  return () => {
+    grammarListeners.delete(listener);
+  };
+}
+
+export function getHighlightLanguageVersion(): number {
+  return grammarVersion;
+}
+
+function requestLazyLanguage(rawLang: string): void {
+  const normalized = rawLang.toLowerCase();
+  const canonical = LAZY_LANGUAGE_ALIASES[normalized] ?? normalized;
+  const loader = LAZY_GRAMMAR_LOADERS[canonical];
+  if (!loader || loadingGrammars.has(canonical)) return;
+  const ll = getLowlight();
+  if (ll.registered(canonical)) return;
+  loadingGrammars.add(canonical);
+  void loader()
+    .then((mod) => {
+      ll.register(canonical, mod.default);
+      grammarVersion += 1;
+      for (const listener of grammarListeners) listener();
+    })
+    .catch(() => {
+      /* keep plain monospace if dynamic import fails */
+    })
+    .finally(() => {
+      loadingGrammars.delete(canonical);
+    });
+}
+
+function codeLanguage(node: Element): false | string | undefined {
+  const list = node.properties?.className;
+  if (!Array.isArray(list)) return undefined;
+  let name: string | undefined;
+  for (let index = 0; index < list.length; index += 1) {
+    const value = String(list[index]);
+    if (value === "no-highlight" || value === "nohighlight") return false;
+    if (!name && value.startsWith("lang-")) name = value.slice(5);
+    if (!name && value.startsWith("language-")) name = value.slice(9);
+  }
+  return name;
+}
+
+function extractText(node: ElementContent | Element): string {
+  if (node.type === "text") return node.value;
+  if (node.type === "element") {
+    let out = "";
+    for (const child of node.children) out += extractText(child);
+    return out;
+  }
+  return "";
+}
+
+interface VFileLike {
+  message?: (reason: string, options?: Record<string, unknown>) => void;
+}
+
+function visitPreCode(
+  tree: Root | Element,
+  visitor: (code: Element, parent: Element) => void,
+): void {
+  const children = tree.children;
+  for (let i = 0; i < children.length; i += 1) {
+    const child = children[i];
+    if (child.type !== "element") continue;
+    if (
+      tree.type === "element" &&
+      tree.tagName === "pre" &&
+      child.tagName === "code"
+    ) {
+      visitor(child, tree);
+    }
+    if (child.children.length > 0) {
+      visitPreCode(child, visitor);
+    }
+  }
+}
+
+type HighlightTransformer = (tree: Root, file?: VFileLike) => undefined;
 
 let sharedTransformer: HighlightTransformer | null = null;
 
 export function rehypeHighlightShared(): HighlightTransformer {
-  sharedTransformer ??= rehypeHighlight();
+  if (sharedTransformer) return sharedTransformer;
+  const ll = getLowlight();
+  const prefix = "hljs-";
+  const name = "hljs";
+  sharedTransformer = (tree: Root, file?: VFileLike) => {
+    visitPreCode(tree, (node, parent) => {
+      const lang = codeLanguage(node);
+      if (lang === false || !lang) return;
+      if (!Array.isArray(node.properties.className)) {
+        node.properties.className = [];
+      }
+      if (!node.properties.className.includes(name)) {
+        node.properties.className.unshift(name);
+      }
+      const text = extractText(node);
+      const cacheKey = text.length <= MAX_CACHED_CODE_CHARS ? `${lang}\0${text}` : null;
+      if (cacheKey !== null) {
+        const cached = highlightCache.get(cacheKey);
+        if (cached) {
+          if (cached.length > 0) node.children = cached;
+          return;
+        }
+      }
+      let result: Root;
+      try {
+        result = ll.highlight(lang, text, { prefix });
+      } catch (error) {
+        const cause = error as Error;
+        if (/Unknown language/.test(cause.message)) {
+          requestLazyLanguage(lang);
+          file?.message?.(`Cannot highlight as \`${lang}\`, it's not registered`, {
+            ancestors: [parent, node],
+            cause,
+            place: node.position,
+            ruleId: "missing-language",
+            source: "rehype-highlight",
+          });
+          return;
+        }
+        throw cause;
+      }
+      if (result.children.length > 0) {
+        const children = result.children as ElementContent[];
+        if (cacheKey !== null) highlightCache.set(cacheKey, children, text.length);
+        node.children = children;
+      }
+    });
+    return undefined;
+  };
   return sharedTransformer;
 }
