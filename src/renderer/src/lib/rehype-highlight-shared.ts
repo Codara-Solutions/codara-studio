@@ -1,5 +1,7 @@
 import type { Element, ElementContent, Root } from "hast";
 import type { LanguageFn } from "highlight.js";
+// lowlight (and hast's types) come in with rehype-highlight, which pins the
+// version: removing rehype-highlight from package.json means adding lowlight.
 import { createLowlight } from "lowlight";
 import bash from "highlight.js/lib/languages/bash";
 import css from "highlight.js/lib/languages/css";
@@ -257,9 +259,12 @@ function codeLanguage(node: Element): false | string | undefined {
   return name;
 }
 
+// A <br> in raw HTML code is a line break, as rehype-highlight's
+// toText(node, { whitespace: "pre" }) reads it.
 function extractText(node: ElementContent | Element): string {
   if (node.type === "text") return node.value;
   if (node.type === "element") {
+    if (node.tagName === "br") return "\n";
     let out = "";
     for (const child of node.children) out += extractText(child);
     return out;

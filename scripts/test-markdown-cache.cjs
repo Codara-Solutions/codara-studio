@@ -22,8 +22,9 @@
 //     again, now coloured.
 //   - Share's one-pass render waits for the grammars its code needs.
 //   - A grammar whose import fails is logged once and not imported again.
-//   - When a reply finishes streaming, its code block keeps its DOM node and
-//     its Copy button state (a real browser).
+//   - When a reply with prose above its code finishes streaming, the code
+//     block keeps its DOM node, the selection and its Copy button state (a
+//     real browser).
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -61,6 +62,7 @@ const ENTRY = `
   import { rehypeHighlightShared } from "./src/renderer/src/lib/rehype-highlight-shared";
   export { React, renderToStaticMarkup };
   const fresh = rehypeHighlight();
+  export const freshHighlight = fresh;
   export const renderFresh = (md) =>
     renderToStaticMarkup(React.createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], rehypePlugins: [() => fresh] }, md));
   export const renderShared = (md) =>
@@ -313,6 +315,37 @@ async function main() {
     }
   });
 
+  await test("a <br> in raw HTML code is a line break, as in rehype-highlight", () => {
+    const tree = () => ({
+      type: "root",
+      children: [{
+        type: "element", tagName: "pre", properties: {},
+        children: [{
+          type: "element", tagName: "code", properties: { className: ["language-js"] },
+          children: [{ type: "text", value: "a();" }, { type: "element", tagName: "br", properties: {}, children: [] }, { type: "text", value: "b();" }],
+        }],
+      }],
+    });
+    const shared = tree();
+    const eager = tree();
+    H.rehypeHighlightShared()(shared);
+    M.freshHighlight(eager);
+    assert.deepEqual(shared, eager);
+  });
+
+  await test("every alias a lazy grammar declares asks for that grammar", async () => {
+    const hljs = require("highlight.js");
+    const F = await load();
+    const lazy = ["arduino", "c", "cpp", "csharp", "graphql", "ini", "java", "kotlin", "less", "lua", "makefile", "objectivec", "perl", "php", "php-template", "python-repl", "r", "ruby", "scss", "swift", "vbnet", "wasm"];
+    for (const name of lazy) {
+      const aliases = require(`highlight.js/lib/languages/${name}`)(hljs).aliases ?? [];
+      for (const alias of [name, ...aliases]) {
+        const { pending } = F.Highlight.renderWithPendingLanguages(() => F.renderShared(fence(alias, "x")));
+        assert.deepEqual(pending, [name], `${alias} asks for ${name}`);
+      }
+    }
+  });
+
   await testSettleInBrowser();
 
   console.log(`\n${passed} passed`);
@@ -347,7 +380,9 @@ async function testSettleInBrowser() {
           import React from "react";
           import { createRoot } from "react-dom/client";
           import Markdown from "./src/renderer/src/components/chat/Markdown";
-          const text = "\`\`\`ts\\nconst answer: number = 42;\\n\`\`\`";
+          // Prose above the fence, as most replies have: the reply is cut in
+          // two pieces while it streams.
+          const text = "Here it is:\\n\\n\`\`\`ts\\nconst answer: number = 42;\\n\`\`\`";
           window.spark = { clipboard: { writeText: async () => undefined } };
           function Harness() {
             const [streaming, setStreaming] = React.useState(true);
@@ -382,12 +417,13 @@ async function testSettleInBrowser() {
     await page.goto("file://" + path.join(directory, "settle.html"));
     await page.waitForSelector(".cora-md pre");
 
-    await test("a finished reply keeps its code block's DOM node and Copy state", async () => {
+    await test("a finished reply keeps its code block's DOM node, selection and Copy state", async () => {
       await page.evaluate(() => {
         window.__pre = document.querySelector(".cora-md pre");
       });
       await page.click(".cora-md-code__copy");
       await page.waitForSelector('.cora-md-code__copy[title="Copied"]');
+      await page.evaluate(() => window.getSelection().selectAllChildren(window.__pre.querySelector("code")));
       await page.evaluate(() => window.__settle());
       await page.waitForSelector('[data-streaming="false"] .cora-md .hljs-keyword');
       assert.equal(
@@ -396,6 +432,11 @@ async function testSettleInBrowser() {
         "the same <pre> is still on screen",
       );
       assert.equal(await page.getAttribute(".cora-md-code__copy", "title"), "Copied", "Copy kept its state");
+      assert.equal(
+        await page.evaluate(() => window.getSelection().toString()),
+        "const answer: number = 42;",
+        "the selection is still the code",
+      );
       assert.deepEqual(errors, []);
     });
   } finally {

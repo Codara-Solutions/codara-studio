@@ -268,9 +268,11 @@ const COMPONENTS: Components = {
  * enabled, so model output cannot inject DOM. GFM and highlight.js cover the
  * common tables/task-lists/code path; Mermaid runs in strict security mode. */
 function Markdown({ text, streaming = false }: { text: string; streaming?: boolean }) {
-  // Only text that is still growing is cut: every piece costs a parser setup,
-  // which a finished message would pay on every mount for nothing.
-  const blocks = useMemo(() => (streaming ? splitMarkdownBlocks(text) : [text]), [streaming, text]);
+  // A finished reply keeps the cut it streamed with: rendered whole, its last
+  // piece would unmount and its first rebuild it, losing a code block's Copy
+  // state and the selection. Settled pieces come from the rendered cache, so
+  // a remount does not pay their parse again.
+  const blocks = useMemo(() => splitMarkdownBlocks(text), [text]);
   // The newline between pieces is the text node the whole document's hast
   // puts between top-level blocks, so the DOM matches an unsplit render.
   return (
