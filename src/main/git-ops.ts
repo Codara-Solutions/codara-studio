@@ -52,26 +52,58 @@ interface CacheEntry<T> {
   expiresAt: number;
 }
 
-// A TTL cache that also coalesces concurrent callers onto one computation —
-// the panel polls on a timer and several effects can ask at once.
-function makeCachedReader<T>(ttlMs: number, compute: (cwd: string) => Promise<T>) {
+export const MAX_CACHED_READER_ENTRIES = 64;
+
+// A bounded LRU + TTL cache that also coalesces concurrent callers onto one
+// computation: the panel polls on a timer and several effects can ask at once.
+export function makeCachedReader<T>(
+  ttlMs: number,
+  compute: (cwd: string) => Promise<T>,
+  maxEntries = MAX_CACHED_READER_ENTRIES,
+) {
+  const limit = Math.max(1, Math.trunc(maxEntries));
   const cache = new Map<string, CacheEntry<T>>();
   const inFlight = new Map<string, Promise<T>>();
 
+  function evictExpiredAndBound(now: number): void {
+    for (const [key, entry] of cache) {
+      if (entry.expiresAt <= now) cache.delete(key);
+    }
+    while (cache.size >= limit) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
+
   function read(cwd: string): Promise<T> {
+    const now = Date.now();
     const hit = cache.get(cwd);
-    if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value);
+    if (hit) {
+      if (hit.expiresAt > now) {
+        // Refresh LRU recency.
+        cache.delete(cwd);
+        cache.set(cwd, hit);
+        return Promise.resolve(hit.value);
+      }
+      cache.delete(cwd);
+    }
 
     const pending = inFlight.get(cwd);
     if (pending) return pending;
 
     const promise = compute(cwd)
       .then((value) => {
-        cache.set(cwd, { value, expiresAt: Date.now() + ttlMs });
+        if (inFlight.get(cwd) === promise) {
+          const storedAt = Date.now();
+          cache.delete(cwd);
+          if (cache.size >= limit) evictExpiredAndBound(storedAt);
+          cache.set(cwd, { value, expiresAt: storedAt + ttlMs });
+        }
         return value;
       })
       .finally(() => {
-        inFlight.delete(cwd);
+        if (inFlight.get(cwd) === promise) inFlight.delete(cwd);
       });
     inFlight.set(cwd, promise);
     return promise;
@@ -82,7 +114,11 @@ function makeCachedReader<T>(ttlMs: number, compute: (cwd: string) => Promise<T>
     inFlight.delete(cwd);
   }
 
-  return { read, invalidate };
+  function size(): number {
+    return cache.size;
+  }
+
+  return { read, invalidate, size };
 }
 
 const statusReader = makeCachedReader<GitStatus>(2000, computeGitStatus);
