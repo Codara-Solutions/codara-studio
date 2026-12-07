@@ -81,7 +81,7 @@ export function makeCachedReader<T>(
     const hit = cache.get(cwd);
     if (hit) {
       if (hit.expiresAt > now) {
-        // Refresh LRU recency.
+        // Map order is the LRU order: re-inserting marks it most recent.
         cache.delete(cwd);
         cache.set(cwd, hit);
         return Promise.resolve(hit.value);
@@ -94,10 +94,13 @@ export function makeCachedReader<T>(
 
     const promise = compute(cwd)
       .then((value) => {
+        // invalidate() after a mutation drops this flight from inFlight. A
+        // read that started before the mutation and settles after a newer
+        // one must not put the pre-mutation state back in the cache.
         if (inFlight.get(cwd) === promise) {
           const storedAt = Date.now();
           cache.delete(cwd);
-          if (cache.size >= limit) evictExpiredAndBound(storedAt);
+          evictExpiredAndBound(storedAt);
           cache.set(cwd, { value, expiresAt: storedAt + ttlMs });
         }
         return value;
