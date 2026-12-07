@@ -248,6 +248,31 @@ export default function SettingsDialog({
   // the section body at deferred priority.
   const renderedTab = useDeferredValue(activeTab);
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  // Track keys edited locally so an external settings refresh merges only
+  // untouched fields and preserves unsaved Terminal/API drafts.
+  const dirtyKeysRef = useRef<Set<keyof AppSettings>>(new Set());
+  const updateDraft: React.Dispatch<React.SetStateAction<AppSettings>> = useCallback((next) => {
+    setDraft((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      const latestSettings = settingsRef.current;
+      const keys = new Set([
+        ...(Object.keys(current) as Array<keyof AppSettings>),
+        ...(Object.keys(resolved) as Array<keyof AppSettings>),
+      ]);
+      for (const key of keys) {
+        if (!Object.is(current[key], resolved[key])) {
+          if (Object.is(resolved[key], latestSettings[key])) {
+            dirtyKeysRef.current.delete(key);
+          } else {
+            dirtyKeysRef.current.add(key);
+          }
+        }
+      }
+      return resolved;
+    });
+  }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -275,7 +300,16 @@ export default function SettingsDialog({
   );
 
   useEffect(() => {
-    setDraft(settings);
+    setDraft((current) => {
+      if (dirtyKeysRef.current.size === 0) return settings;
+      const merged: AppSettings = { ...settings };
+      const mutable = merged as unknown as Record<string, unknown>;
+      const prev = current as unknown as Record<string, unknown>;
+      for (const key of dirtyKeysRef.current) {
+        mutable[key] = prev[key];
+      }
+      return merged;
+    });
     setError(null);
   }, [settings]);
 
@@ -427,6 +461,7 @@ export default function SettingsDialog({
         openRouterApiKey: draft.openRouterApiKey.trim(),
         openRouterModel: draft.openRouterModel.trim(),
       });
+      dirtyKeysRef.current.clear();
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -499,20 +534,20 @@ export default function SettingsDialog({
                   scrollbackLineLimit={draft.terminalScrollbackLineLimit}
                   osc52Clipboard={draft.terminalOsc52Clipboard !== false}
                   onSelect={(defaultShellId) =>
-                    setDraft((current) => ({ ...current, defaultShellId }))
+                    updateDraft((current) => ({ ...current, defaultShellId }))
                   }
                   onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
-                    setDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
+                    updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
                   }
                   onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
-                    setDraft((current) => ({ ...current, terminalOsc52Clipboard }))
+                    updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
                   }
                 />
               )}
               {renderedTab === "quick-commands" && <QuickCommandsSettings />}
               {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} />}
               {renderedTab === "browser" && <BrowserSettings />}
-              {renderedTab === "api" && <ApiSettings draft={draft} onChange={setDraft} />}
+              {renderedTab === "api" && <ApiSettings draft={draft} onChange={updateDraft} />}
               {renderedTab === "agents" && <AgentsSettings onClose={onClose} />}
               {renderedTab === "sessions" && (
                 <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />

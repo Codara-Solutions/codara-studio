@@ -255,27 +255,33 @@ function WindowChrome({
     };
   }, [isWin]);
 
-  // The centered brand and the trailing cluster are both absolutely placed, so
-  // nothing keeps them apart: account pills, the system meters and, on
-  // Windows, the caption buttons reach the middle of a 1280px window. The brand
-  // is decorative, so it steps aside rather than being painted over.
+  // The leading toggle and trailing cluster sit in normal flex flow so narrow
+  // windows never let them overlap. The centered brand stays absolute and
+  // steps aside whenever either edge enters its clearance zone.
+  const leadingRef = useRef<HTMLDivElement>(null);
   const brandRef = useRef<HTMLSpanElement>(null);
   const trailingRef = useRef<HTMLDivElement>(null);
   const [brandCrowded, setBrandCrowded] = useState(false);
   useLayoutEffect(() => {
     const brand = brandRef.current;
     const trailing = trailingRef.current;
+    const leading = leadingRef.current;
     if (!brand || !trailing) return;
     const measure = () => {
-      setBrandCrowded(
-        trailing.getBoundingClientRect().left <
-          brand.getBoundingClientRect().right + BRAND_CLEARANCE_PX,
-      );
+      const brandRect = brand.getBoundingClientRect();
+      const trailingRect = trailing.getBoundingClientRect();
+      const leadingRect = leading?.getBoundingClientRect();
+      const crowdedRight = trailingRect.left < brandRect.right + BRAND_CLEARANCE_PX;
+      const crowdedLeft = leadingRect
+        ? leadingRect.right + BRAND_CLEARANCE_PX > brandRect.left
+        : false;
+      setBrandCrowded(crowdedRight || crowdedLeft);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(brand);
     observer.observe(trailing);
+    if (leading) observer.observe(leading);
     window.addEventListener("resize", measure);
     return () => {
       observer.disconnect();
@@ -320,11 +326,9 @@ function WindowChrome({
       }
     >
       <div
+        ref={leadingRef}
         style={{
-          position: "absolute",
-          left: 0,
-          top: 0,
-          bottom: 0,
+          flex: "0 0 auto",
           display: "flex",
           alignItems: "stretch",
         }}
@@ -371,15 +375,13 @@ function WindowChrome({
           </span>
         </span>
       </div>
-      <div style={{ flex: 1 }} />
+      <div style={{ flex: "1 1 0", minWidth: 0 }} />
       <div
         ref={trailingRef}
         data-titlebar-trailing
         style={{
-          position: "absolute",
-          right: 0,
-          top: 0,
-          bottom: 0,
+          flex: "0 0 auto",
+          minWidth: 0,
           display: "flex",
           alignItems: "stretch",
         }}
