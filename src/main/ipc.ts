@@ -18,19 +18,9 @@ import {
   showPaneFolder,
 } from "./fs-sandbox";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
-import { createHomeSearchService } from "./quick-open-anywhere";
-import { createPathQueryService } from "./quick-open-path";
-import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
 import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
-import {
-  listKeys as listSshKeys,
-  generateKey as generateSshKey,
-  importKey as importSshKey,
-  deleteKey as deleteSshKey,
-} from "./remote/ssh-keys";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import { browseRemoteDir } from "./remote/browse";
 import {
   answerAuthPrompt,
   answerHostKeyPrompt,
@@ -38,6 +28,7 @@ import {
   forgetChangedHostKey,
   getConnection,
   getConnectionStatus,
+  onConnectionLifecycle,
   setAuthPromptSender,
   setHostKeyConfirmation,
   setHostKeyPromptClosedSender,
@@ -45,7 +36,6 @@ import {
   setStatusSender,
   trustChangedHostKey,
 } from "./remote/connections";
-import { createMachinesService, readLocalStats } from "./remote/machines";
 import type { MachinesSnapshot } from "@shared/machines";
 import { isRemotePath } from "@shared/remote";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
@@ -80,7 +70,6 @@ function assertLocalWorkspace(cwd: string, feature: string): void {
 }
 import { loadSettings, loadState, saveSettings, saveState } from "./storage";
 import { workspaceAllowedRoots } from "./workspace-state-edits";
-import { loadOnboardingProgress, saveOnboardingProgress, setupService } from "./onboarding";
 import { codaraHome } from "./codara-home";
 import type { MoneyRate } from "@shared/money";
 import { logMain } from "./file-log";
@@ -99,8 +88,7 @@ import {
 } from "./openrouter-config";
 import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
-import { streamGrep, type StreamGrepHandle } from "./search/grep";
-import { remoteStreamGrep } from "./remote/remote-search";
+import type { StreamGrepHandle } from "./search/grep";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
 import type {
   SavedWorkflow,
@@ -125,11 +113,6 @@ import {
   locateCodexRollout,
 } from "./orchestration/codex-sessions";
 import {
-  discoverGrokSessionForCwd,
-  grokSessionTranscriptPath,
-  resolveSafeGrokTranscriptPath,
-} from "./orchestration/grok-sessions";
-import {
   resolveFrozenNativeGrokProfile,
   resolveNewNativeGrokProfile,
 } from "./orchestration/native-grok-profile-runtime";
@@ -145,7 +128,6 @@ import {
   resolveFrozenNativeClaudeProfile,
   resolveNewNativeClaudeProfile,
 } from "./orchestration/native-claude-profile-runtime";
-import { nativeCliAccounts } from "./orchestration/native-cli-accounts";
 import {
   codexAccounts,
   grokAccounts,
@@ -173,10 +155,6 @@ import type {
   MemoryItemsView,
   MemoryLearningSettings,
 } from "@shared/memory-items";
-import {
-  deleteWorkerSession,
-  listAllWorkerSessions,
-} from "./worker-sessions";
 import {
   centerSummary,
   clearCenter,
@@ -339,6 +317,33 @@ async function getScheduler(): Promise<typeof import("./orchestration/scheduler"
   schedulerMod ??= await import("./orchestration/scheduler");
   return schedulerMod;
 }
+
+let onboardingMod: Promise<typeof import("./onboarding")> | null = null;
+const getOnboarding = () => (onboardingMod ??= import("./onboarding"));
+
+let nativeCliAccountsMod: Promise<typeof import("./orchestration/native-cli-accounts")> | null = null;
+const getNativeCliAccounts = () => (nativeCliAccountsMod ??= import("./orchestration/native-cli-accounts"));
+
+let workerSessionsMod: Promise<typeof import("./worker-sessions")> | null = null;
+const getWorkerSessions = () => (workerSessionsMod ??= import("./worker-sessions"));
+
+let grokSessionsMod: Promise<typeof import("./orchestration/grok-sessions")> | null = null;
+const getGrokSessions = () => (grokSessionsMod ??= import("./orchestration/grok-sessions"));
+
+let sshKeysMod: Promise<typeof import("./remote/ssh-keys")> | null = null;
+const getSshKeys = () => (sshKeysMod ??= import("./remote/ssh-keys"));
+
+let clipboardFilesMod: Promise<typeof import("./clipboard-files")> | null = null;
+const getClipboardFiles = () => (clipboardFilesMod ??= import("./clipboard-files"));
+
+let skillUpdatesMod: Promise<typeof import("./skill-updates-ipc")> | null = null;
+const getSkillUpdates = () => (skillUpdatesMod ??= import("./skill-updates-ipc"));
+
+let sessionSearchMod: Promise<typeof import("./session-search/service")> | null = null;
+const getSessionSearch = () => (sessionSearchMod ??= import("./session-search/service"));
+
+let reviewMod: Promise<typeof import("./review")> | null = null;
+const getReview = () => (reviewMod ??= import("./review"));
 
 
 // Remote Access (phone pairing + listener). Deferred like the git modules:
@@ -529,20 +534,13 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
-import { registerCaptureIpc } from "./browser/capture/ipc";
-import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
-import { registerPointIpc } from "./browser/point";
-import { registerReviewIpc, reviewBaseDeps } from "./review";
 import { registerGitFixIpc } from "./git-fix-ipc";
 import { registerDiagnosticsIpc } from "./diagnostics";
-import { registerFeatureTipsIpc } from "./feature-tips";
-import { registerSessionSearchIpc, withSessionNames } from "./session-search/service";
 import { registerServersIpc } from "./servers";
 import { registerWorkspaceStatusIpc } from "./workspace-status";
 import { registerPullRequestWatchIpc } from "./pull-request-watch-ipc";
 import { registerCosTasksIpc } from "./cos";
-import { afterSkillAssetDeleted, afterSkillAssetInstalled, registerSkillUpdatesIpc, skillOriginsDir } from "./skill-updates-ipc";
 import {
   forgetTerminalScrollback,
   registerTerminalScrollbackIpc,
@@ -550,15 +548,9 @@ import {
   trackTerminalScrollbackPanes,
 } from "./terminal-scrollback";
 import { agentPaneAsleep, onAgentHibernationMessage, registerAgentHibernationIpc } from "./agent-hibernation";
-import { registerAntigravityIpc } from "./antigravity-cli";
-import { isAntigravityConversationId } from "./antigravity-presence";
-import { currentAntigravityConversations } from "./session-search/antigravity-summaries";
-import { registerWorktreeCleanupIpc } from "./worktree-cleanup";
 import { registerCrossWorkspaceIpc } from "./cross-workspace-ipc";
 import { registerTabActionIpc } from "./tab-action-ipc";
 import { registerWorktreeSetupIpc } from "./worktree-setup";
-import { registerPortForwardIpc } from "./remote/port-forward-runtime";
-import { registerShareIpc } from "./share/ipc";
 import { registerFeedbackIpc } from "./feedback/ipc";
 
 function nativeCliAccountRuntimeFromIpc(value: unknown): NativeCliAccountRuntime {
@@ -819,6 +811,40 @@ function handle(channel: string, listener: InvokeListener): void {
   });
 }
 
+// Register an area's channels synchronously through `handle()` while deferring
+// the module import until the first trusted call on any of its channels.
+function registerLazyArea(
+  channels: readonly string[],
+  load: () => Promise<(register: IpcHandle) => void>,
+): void {
+  let handlersPromise: Promise<Map<string, InvokeListener>> | null = null;
+  const resolveHandlers = (): Promise<Map<string, InvokeListener>> => {
+    if (!handlersPromise) {
+      handlersPromise = load()
+        .then((register) => {
+          const map = new Map<string, InvokeListener>();
+          register((ch, listener) => {
+            map.set(ch, listener);
+          });
+          return map;
+        })
+        .catch((err) => {
+          handlersPromise = null;
+          throw err;
+        });
+    }
+    return handlersPromise;
+  };
+  for (const channel of channels) {
+    handle(channel, async (event, ...args) => {
+      const map = await resolveHandlers();
+      const listener = map.get(channel);
+      if (!listener) throw new Error(`IPC channel not registered: ${channel}`);
+      return listener(event, ...args);
+    });
+  }
+}
+
 // Explicit, commented opt-out: NOT gated, for the (currently empty) set of
 // channels that must accept a non-main-window sender. Kept as a distinct,
 // greppable entry point so every ungated channel is auditable at a glance and
@@ -857,11 +883,11 @@ function notifyViewFromIpc(
 }
 
 export function registerIpc(): void {
-  handle("onboarding:load", () => loadOnboardingProgress());
-  handle("onboarding:save", (_event, value: unknown) => saveOnboardingProgress(value));
-  handle("onboarding:check", () => setupService.check());
-  handle("onboarding:install", (_event, tool: unknown) => setupService.installTool(tool));
-  handle("onboarding:install-status", () => setupService.installStatus());
+  handle("onboarding:load", async () => (await getOnboarding()).loadOnboardingProgress());
+  handle("onboarding:save", async (_event, value: unknown) => (await getOnboarding()).saveOnboardingProgress(value));
+  handle("onboarding:check", async () => (await getOnboarding()).setupService.check());
+  handle("onboarding:install", async (_event, tool: unknown) => (await getOnboarding()).setupService.installTool(tool));
+  handle("onboarding:install-status", async () => (await getOnboarding()).setupService.installStatus());
   // Account changes never close a terminal: a deleted account's home waits
   // for its terminals to exit. The pty layer owns the session table, so the
   // services learn which lease owners are still alive from it.
@@ -929,7 +955,7 @@ export function registerIpc(): void {
     "native-cli-accounts:inspect",
     async (): Promise<NativeCliAccountsInspection> => {
       await unifiedAccountsReady();
-      return nativeCliAccounts.inspect();
+      return (await getNativeCliAccounts()).nativeCliAccounts.inspect();
     },
   );
   handle(
@@ -944,7 +970,7 @@ export function registerIpc(): void {
         ...profile,
         label: nativeCliAccountLabelFromIpc(rawInput?.label),
       };
-      const result = await nativeCliAccounts.rename(input);
+      const result = await (await getNativeCliAccounts()).nativeCliAccounts.rename(input);
       broadcastNativeCliAccountsChanged();
       return result;
     },
@@ -1271,7 +1297,10 @@ export function registerIpc(): void {
   handle(
     "agents:deleteAsset",
     async (_e, input: { id: string }) => {
-      const { deleteAgentAsset } = await getAgentSync();
+      const [{ deleteAgentAsset }, { afterSkillAssetDeleted }] = await Promise.all([
+        getAgentSync(),
+        getSkillUpdates(),
+      ]);
       const result = await deleteAgentAsset({ id: input.id });
       await afterSkillAssetDeleted(result);
       return result;
@@ -1280,7 +1309,10 @@ export function registerIpc(): void {
   handle(
     "agents:installAsset",
     async (_e, input: { id: string; target: "claude" | "codex" | "grok" }) => {
-      const { installAgentAssetToRuntime } = await getAgentSync();
+      const [{ installAgentAssetToRuntime }, { afterSkillAssetInstalled }] = await Promise.all([
+        getAgentSync(),
+        getSkillUpdates(),
+      ]);
       const result = await installAgentAssetToRuntime({ id: input.id, target: input.target });
       await afterSkillAssetInstalled(input.id, result);
       return result;
@@ -1381,7 +1413,11 @@ export function registerIpc(): void {
     },
   );
   handle("agents:createSkill", async (_e, input: AgentSkillCreateInput) => {
-    const [{ codaraSkillsDir }, { createCodaraSkill }] = await Promise.all([getAgentSync(), import("./skill-import")]);
+    const [{ codaraSkillsDir }, { createCodaraSkill }, { skillOriginsDir }] = await Promise.all([
+      getAgentSync(),
+      import("./skill-import"),
+      getSkillUpdates(),
+    ]);
     return createCodaraSkill(
       {
         name: typeof input?.name === "string" ? input.name : "",
@@ -1392,7 +1428,11 @@ export function registerIpc(): void {
     );
   });
   handle("agents:importSkill", async (_e, input: AgentSkillImportSource) => {
-    const [{ codaraSkillsDir }, { importCodaraSkill }] = await Promise.all([getAgentSync(), import("./skill-import")]);
+    const [{ codaraSkillsDir }, { importCodaraSkill }, { skillOriginsDir }] = await Promise.all([
+      getAgentSync(),
+      import("./skill-import"),
+      getSkillUpdates(),
+    ]);
     const subdir = typeof input?.subdir === "string" && input.subdir ? input.subdir : undefined;
     const source: AgentSkillImportSource | null =
       input?.kind === "folder" && typeof input.path === "string"
@@ -1983,24 +2023,44 @@ export function registerIpc(): void {
   // Quick Open's "Elsewhere on this computer": file names under the home
   // folder. One search per window at a time; the pick grants the read sandbox
   // that one file, and only when the window's last search returned it.
-  const homeSearch = createHomeSearchService({
-    home: homedir,
-    enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
-    grantReadFile,
-    // A Codara home set outside ~/.codarastudio (CODARA_HOME) holds the same
-    // keys and runs, so it stays out too.
-    extraSkipped: () => {
-      const rel = relative(homedir(), codaraHome()).split(sep).join("/");
-      return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
-    },
-  });
+  type HomeSearchService = ReturnType<typeof import("./quick-open-anywhere").createHomeSearchService>;
+  type PathQueryService = ReturnType<typeof import("./quick-open-path").createPathQueryService>;
+  let homeSearchInst: HomeSearchService | null = null;
+  let homeSearchPromise: Promise<HomeSearchService> | null = null;
+  const getHomeSearch = (): Promise<HomeSearchService> => {
+    if (homeSearchInst) return Promise.resolve(homeSearchInst);
+    homeSearchPromise ??= import("./quick-open-anywhere").then(({ createHomeSearchService }) => {
+      homeSearchInst = createHomeSearchService({
+        home: homedir,
+        enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
+        grantReadFile,
+        // A Codara home set outside ~/.codarastudio (CODARA_HOME) holds the same
+        // keys and runs, so it stays out too.
+        extraSkipped: () => {
+          const rel = relative(homedir(), codaraHome()).split(sep).join("/");
+          return rel && !rel.startsWith("..") && !isAbsolute(rel) ? [rel] : [];
+        },
+      });
+      return homeSearchInst;
+    });
+    return homeSearchPromise;
+  };
   // Quick Open's path mode: the names in the one folder a typed path names.
-  const pathQuery = createPathQueryService({
-    home: homedir,
-    codaraHome,
-    enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
-    grantResolvedFile,
-  });
+  let pathQueryInst: PathQueryService | null = null;
+  let pathQueryPromise: Promise<PathQueryService> | null = null;
+  const getPathQuery = (): Promise<PathQueryService> => {
+    if (pathQueryInst) return Promise.resolve(pathQueryInst);
+    pathQueryPromise ??= import("./quick-open-path").then(({ createPathQueryService }) => {
+      pathQueryInst = createPathQueryService({
+        home: homedir,
+        codaraHome,
+        enabled: () => getPreferenceCached("quickOpenAnywhere") !== false,
+        grantResolvedFile,
+      });
+      return pathQueryInst;
+    });
+    return pathQueryPromise;
+  };
   const homeSearchSenders = new Set<number>();
   const trackHomeSearchSender = (sender: WebContents): number => {
     const id = sender.id;
@@ -2008,22 +2068,30 @@ export function registerIpc(): void {
       homeSearchSenders.add(id);
       sender.once("destroyed", () => {
         homeSearchSenders.delete(id);
-        homeSearch.forget(id);
-        pathQuery.forget(id);
+        homeSearchInst?.forget(id);
+        pathQueryInst?.forget(id);
       });
     }
     return id;
   };
   handle("fs:searchHome", async (e, query: unknown, excludeRoot: unknown): Promise<HomeFileSearchResult> =>
-    homeSearch.search(trackHomeSearchSender(e.sender), query, excludeRoot),
+    (await getHomeSearch()).search(trackHomeSearchSender(e.sender), query, excludeRoot),
   );
-  handle("fs:cancelHomeSearch", async (e): Promise<void> => homeSearch.cancel(e.sender.id));
-  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> => homeSearch.pick(e.sender.id, file));
+  handle("fs:cancelHomeSearch", async (e): Promise<void> => {
+    homeSearchInst?.cancel(e.sender.id);
+  });
+  handle("fs:openHomeSearchPick", async (e, file: unknown): Promise<HomePickResult> =>
+    (await getHomeSearch()).pick(e.sender.id, file),
+  );
   handle("fs:searchPath", async (e, query: unknown, cwd: unknown): Promise<PathQueryResult> =>
-    pathQuery.search(trackHomeSearchSender(e.sender), query, cwd),
+    (await getPathQuery()).search(trackHomeSearchSender(e.sender), query, cwd),
   );
-  handle("fs:cancelPathSearch", async (e): Promise<void> => pathQuery.cancel(e.sender.id));
-  handle("fs:openPathPick", async (e, target: unknown): Promise<PathPickResult> => pathQuery.pick(e.sender.id, target));
+  handle("fs:cancelPathSearch", async (e): Promise<void> => {
+    pathQueryInst?.cancel(e.sender.id);
+  });
+  handle("fs:openPathPick", async (e, target: unknown): Promise<PathPickResult> =>
+    (await getPathQuery()).pick(e.sender.id, target),
+  );
 
 
   handle(
@@ -2315,7 +2383,10 @@ export function registerIpc(): void {
   handle("git:laneChanges", async (_e, cwds: unknown): Promise<Record<string, LaneChanges>> => {
     if (!Array.isArray(cwds)) return {};
     const wanted = cwds.filter((cwd): cwd is string => typeof cwd === "string" && cwd.length > 0 && cwd.length <= 16_384);
-    const { readLaneChanges } = await import("./git-lanes");
+    const [{ readLaneChanges }, { reviewBaseDeps }] = await Promise.all([
+      import("./git-lanes"),
+      getReview(),
+    ]);
     return readLaneChanges(wanted, reviewBaseDeps);
   });
 
@@ -3568,10 +3639,12 @@ export function registerIpc(): void {
   handle(
     "agentSession:listAll",
     async (): Promise<WorkerSessionSummary[]> => {
-      const [execution, claudeExecution, grokExecution] = await Promise.all([
+      const [execution, claudeExecution, grokExecution, { listAllWorkerSessions }, { withSessionNames }] = await Promise.all([
         resolveNewNativeCodexProfile(),
         resolveNewNativeClaudeProfile(),
         resolveNewNativeGrokProfile(),
+        getWorkerSessions(),
+        getSessionSearch(),
       ]);
       const items = await listAllWorkerSessions({
         codexHome: execution.stateHome,
@@ -3595,6 +3668,7 @@ export function registerIpc(): void {
       if (typeof input?.cwd === "string") {
         assertLocalWorkspace(input.cwd, "Worker session deletion");
       }
+      const { deleteWorkerSession } = await getWorkerSessions();
       if (input.runtime === "claude") {
         const execution = await resolveFrozenNativeClaudeProfile(
           input.nativeClaudeProfileId,
@@ -3713,6 +3787,7 @@ export function registerIpc(): void {
               }
             : null;
         } else if (args.runtime === "grok") {
+          const { discoverGrokSessionForCwd } = await getGrokSessions();
           const discovered = await discoverGrokSessionForCwd(
             args.cwd,
             since,
@@ -3824,6 +3899,10 @@ export function registerIpc(): void {
         // agy keeps no transcript Codara reads: a conversation in its own
         // list reopens with `agy --conversation <id>`. An unreadable list is
         // an error, never "gone".
+        const [{ isAntigravityConversationId }, { currentAntigravityConversations }] = await Promise.all([
+          import("./antigravity-presence"),
+          import("./session-search/antigravity-summaries"),
+        ]);
         if (!isAntigravityConversationId(args.sessionId)) return { exists: false };
         const conversations = currentAntigravityConversations();
         if (!conversations) throw new Error("agy's conversation list could not be read");
@@ -3836,9 +3915,10 @@ export function registerIpc(): void {
         return path ? { exists: true, resumable: true, transcriptPath: path } : { exists: false };
       }
       if (args.runtime === "grok") {
-        const execution = await resolveFrozenNativeGrokProfile(
-          args.nativeGrokProfileId,
-        );
+        const [execution, { grokSessionTranscriptPath, resolveSafeGrokTranscriptPath }] = await Promise.all([
+          resolveFrozenNativeGrokProfile(args.nativeGrokProfileId),
+          getGrokSessions(),
+        ]);
         const expectedPath = grokSessionTranscriptPath(
           args.cwd,
           args.sessionId,
@@ -4185,7 +4265,10 @@ export function registerIpc(): void {
       const searchId = `search-${Date.now().toString(36)}-${(searchCounter++).toString(36)}`;
       const hitChannel = `search:hit:${searchId}`;
       const doneChannel = `search:done:${searchId}`;
-      const handle = (remote ? remoteStreamGrep : streamGrep)(
+      const runGrep = remote
+        ? (await import("./remote/remote-search")).remoteStreamGrep
+        : (await import("./search/grep")).streamGrep;
+      const handle = runGrep(
         opts,
         // streamGrep batches hits, so each message carries an array — keeps
         // a 2000-hit search to a handful of IPC sends.
@@ -4258,26 +4341,33 @@ export function registerIpc(): void {
   setHostKeyPromptClosedSender((requestId) => broadcast("remote:hostKeyPromptClosed", requestId));
   setHostKeyConfirmation(async () => (await loadPreferences()).machinesEnabled === true);
   setStatusSender((status) => broadcast("remote:status", status));
-  const machines = createMachinesService({
-    listHosts,
-    connectionStatus: getConnectionStatus,
-    exec: async (hostId, command, timeoutMs) => {
-      // Never opens a connection: only hosts the snapshot saw connected get
-      // here, and one that drops in between is not reconnected (quiet).
-      const conn = await getConnection(hostId);
-      if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
-      return conn.exec(command, { timeoutMs, quiet: true });
-    },
-    agentActivity: terminalAgentActivitySnapshot,
-    sessions: pty.sessionCwds,
-    localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
-    now: Date.now,
-  });
-  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => machines.snapshot());
+  type MachinesService = ReturnType<typeof import("./remote/machines").createMachinesService>;
+  let machinesPromise: Promise<MachinesService> | null = null;
+  const getMachines = (): Promise<MachinesService> => {
+    machinesPromise ??= import("./remote/machines").then(({ createMachinesService, readLocalStats }) =>
+      createMachinesService({
+        listHosts,
+        connectionStatus: getConnectionStatus,
+        exec: async (hostId, command, timeoutMs) => {
+          // Never opens a connection: only hosts the snapshot saw connected get
+          // here, and one that drops in between is not reconnected (quiet).
+          const conn = await getConnection(hostId);
+          if (conn.state !== "connected") throw new Error(`${hostId} is not connected.`);
+          return conn.exec(command, { timeoutMs, quiet: true });
+        },
+        agentActivity: terminalAgentActivitySnapshot,
+        sessions: pty.sessionCwds,
+        localStats: (previous) => readLocalStats(previous, () => readSystemCpuTimes().total),
+        now: Date.now,
+      }),
+    );
+    return machinesPromise;
+  };
+  handle("machines:snapshot", async (): Promise<MachinesSnapshot> => (await getMachines()).snapshot());
   handle(
     "machines:stopSession",
     async (_e, args: { hostId: string; sessionName: string }): Promise<boolean> =>
-      machines.stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
+      (await getMachines()).stopSession(String(args?.hostId ?? ""), String(args?.sessionName ?? "")),
   );
   handle(
     "remote:trustChangedHostKey",
@@ -4349,19 +4439,22 @@ export function registerIpc(): void {
     disconnectHost(hostId);
   });
   // SSH key management for the SSH manager dialog's Keys tab.
-  handle("sshKeys:list", async (): Promise<SshKeyInfo[]> => listSshKeys());
+  handle("sshKeys:list", async (): Promise<SshKeyInfo[]> => (await getSshKeys()).listKeys());
   handle(
     "sshKeys:generate",
     async (
       _e,
       opts: { name: string; passphrase?: string; comment?: string },
-    ): Promise<SshKeyInfo> => generateSshKey(opts),
+    ): Promise<SshKeyInfo> => (await getSshKeys()).generateKey(opts),
   );
   handle(
     "sshKeys:import",
-    async (_e, sourcePath: string): Promise<SshKeyImportResult> => importSshKey(sourcePath),
+    async (_e, sourcePath: string): Promise<SshKeyImportResult> =>
+      (await getSshKeys()).importKey(sourcePath),
   );
-  handle("sshKeys:delete", async (_e, name: string): Promise<void> => deleteSshKey(name));
+  handle("sshKeys:delete", async (_e, name: string): Promise<void> =>
+    (await getSshKeys()).deleteKey(name),
+  );
   handle(
     "remote:status",
     async (_e, hostId: string): Promise<RemoteConnectionStatus> => getConnectionStatus(hostId),
@@ -4369,7 +4462,7 @@ export function registerIpc(): void {
   handle(
     "remote:browse",
     async (_e, args: { hostId: string; path: string | null }): Promise<RemoteBrowseResult> =>
-      browseRemoteDir(args.hostId, args.path),
+      (await import("./remote/browse")).browseRemoteDir(args.hostId, args.path),
   );
   ipcMain.on("remote:authPromptAnswer", (e, answer: RemoteAuthPromptAnswer) => {
     // Answers an SSH auth prompt (password/passphrase/host-key acceptance);
@@ -4436,7 +4529,7 @@ export function registerIpc(): void {
   // CF_HDROP, macOS NSPasteboard file URLs); both directions fail soft so the
   // renderer's in-app clipboard keeps working regardless.
   handle("clipboard:readFilePaths", async (): Promise<string[] | null> => {
-    return readClipboardFilePaths();
+    return (await getClipboardFiles()).readClipboardFilePaths();
   });
   handle(
     "clipboard:writeFilePaths",
@@ -4444,7 +4537,7 @@ export function registerIpc(): void {
       const paths = Array.isArray(args?.paths)
         ? args.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
         : [];
-      return writeClipboardFilePaths(paths);
+      return (await getClipboardFiles()).writeClipboardFilePaths(paths);
     },
   );
   // Image paste bridge for terminal panes. Agent CLIs (Claude Code) accept an
@@ -4530,27 +4623,143 @@ export function registerIpc(): void {
   // Areas that keep their channels next to their code.
   registerDiagnosticsIpc(handle);
   registerServersIpc(handle);
-  registerSkillUpdatesIpc(handle);
+  registerLazyArea(
+    [
+      "skills:origins",
+      "skills:checkUpdates",
+      "skills:update",
+      "skills:rollback",
+      "skills:pluginSkills",
+    ],
+    async () => (await getSkillUpdates()).registerSkillUpdatesIpc,
+  );
   registerGitFixIpc(handle);
   registerWorktreeSetupIpc(handle);
   registerChromeLinkIpc(handle);
-  registerCaptureIpc(handle);
-  registerPreviewTabsIpc(handle);
-  registerPointIpc(handle);
+  registerLazyArea(
+    ["capture:record", "capture:recordingFile", "capture:frameEmulation"],
+    async () => (await import("./browser/capture/ipc")).registerCaptureIpc,
+  );
+  registerLazyArea(
+    ["preview-bridge:tab-memory", "preview-bridge:full-screen"],
+    async () => (await import("./browser/preview-tabs")).registerPreviewTabsIpc,
+  );
+  registerLazyArea(
+    ["point:inspect", "point:saveImage", "point:saveDetails"],
+    async () => (await import("./browser/point")).registerPointIpc,
+  );
   registerWorkspaceStatusIpc(handle);
   registerPullRequestWatchIpc(handle);
   registerCosTasksIpc(handle);
-  registerReviewIpc(handle);
+  registerLazyArea(
+    [
+      "agentReview:list",
+      "agentReview:prepare",
+      "agentReview:start",
+      "agentReview:acknowledge",
+      "agentReview:dismiss",
+      "sourceAgents:start",
+      "review:diff",
+      "review:notes:list",
+      "review:notes:save",
+      "review:handoff",
+    ],
+    async () => (await getReview()).registerReviewIpc,
+  );
   registerTerminalScrollbackIpc(handle);
   registerAgentHibernationIpc(handle);
-  registerAntigravityIpc(handle);
-  registerWorktreeCleanupIpc(handle);
+  registerLazyArea(
+    [
+      "antigravity:live-conversations",
+      "antigravity:claim-continue",
+      "antigravity:release-continue",
+      "antigravity:status",
+      "antigravity:runs-in-pane",
+      "antigravity:pane-conversation",
+      "antigravity:conversation-held",
+    ],
+    async () => (await import("./antigravity-cli")).registerAntigravityIpc,
+  );
+  // Keep the 60s archive-prune timer without pulling the full worktree-cleanup
+  // module graph into the cold startup bundle.
+  setTimeout(() => {
+    void import("./worktree-cleanup/archive")
+      .then(({ pruneWorktreeArchive, worktreeArchiveRoot }) =>
+        pruneWorktreeArchive(worktreeArchiveRoot(codaraHome()), new Date()),
+      )
+      .catch(() => undefined);
+  }, 60_000).unref();
+  registerLazyArea(
+    [
+      "worktreeCleanup:scan",
+      "worktreeCleanup:measure",
+      "worktreeCleanup:stopMeasuring",
+      "worktreeCleanup:check",
+      "worktreeCleanup:remove",
+      "worktreeCleanup:railStates",
+      "worktreeCleanup:railCleanUp",
+      "worktreeCleanup:approvalAnswer",
+    ],
+    async () => (await import("./worktree-cleanup")).registerWorktreeCleanupIpc,
+  );
   registerCrossWorkspaceIpc(handle);
   registerTabActionIpc(handle);
-  registerFeatureTipsIpc(handle);
-  registerPortForwardIpc(handle);
-  registerShareIpc(handle);
-  registerSessionSearchIpc(handle);
+  registerLazyArea(
+    [
+      "feature-tips:load",
+      "feature-tips:record-use",
+      "feature-tips:tip-shown",
+      "feature-tips:tip-outcome",
+      "feature-tips:set-enabled",
+      "feature-tips:reset",
+    ],
+    async () => (await import("./feature-tips")).registerFeatureTipsIpc,
+  );
+  let portForwardModPromise: Promise<typeof import("./remote/port-forward-runtime")> | null = null;
+  const loadPortForward = () => (portForwardModPromise ??= import("./remote/port-forward-runtime"));
+  const unsubPortForwardBootstrap = onConnectionLifecycle((hostId, event) => {
+    if (event !== "connected") return;
+    unsubPortForwardBootstrap();
+    void loadPortForward()
+      .then((mod) => {
+        mod.portForwarding().connectionEvent(hostId, event);
+      })
+      .catch(() => undefined);
+  });
+  registerLazyArea(["ports:snapshot", "ports:forward", "ports:stop"], async () => {
+    unsubPortForwardBootstrap();
+    return (await loadPortForward()).registerPortForwardIpc;
+  });
+  registerLazyArea(
+    [
+      "share:status",
+      "share:create",
+      "share:list",
+      "share:readAsset",
+      "share:fetchRemote",
+      "share:delete",
+      "share:setExpiry",
+    ],
+    async () => (await import("./share/ipc")).registerShareIpc,
+  );
+  registerLazyArea(
+    [
+      "sessionSearch:status",
+      "sessionSearch:search",
+      "sessionSearch:refresh",
+      "sessionSearch:transcript",
+      "sessionSearch:preview",
+      "sessionSearch:set-label",
+      "sessionSearch:reveal",
+      "sessionSearch:handoff",
+      "sessionSearch:rebuild",
+      "sessionSearch:forget",
+      "sessionSearch:forget-kept",
+      "sessionSearch:delete",
+      "sessionSearch:dismiss-intro",
+    ],
+    async () => (await getSessionSearch()).registerSessionSearchIpc,
+  );
   registerFeedbackIpc(handle);
 }
 
