@@ -165,6 +165,27 @@ checkAsync(
 );
 
 checkAsync(
+  "a live server this run cannot see (another PID and network namespace) keeps its socket",
+  withFakes(async ({ options, started, env, leftovers, socketPath }) => {
+    leftovers(5, DEAD_PID);
+    fs.rmSync(socketPath(5));
+    const server = require("node:net").createServer();
+    await new Promise((resolve, reject) => server.once("error", reject).listen(socketPath(5), resolve));
+    try {
+      const hidden = { ...options, listSockets: () => new Set() };
+      assert.equal(require("./virtual-display.cjs").useVirtualDisplay(env(), hidden), ":6");
+      assert.deepEqual(
+        started.map((s) => s.n),
+        [6],
+      );
+      assert.ok(fs.existsSync(socketPath(5)), "a socket that still answers is never removed");
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }),
+);
+
+checkAsync(
   "with every display held by a live server, nothing that opens windows gets the desktop",
   withFakes(({ options, started, env, leftovers }) => {
     for (let n = 5; n <= 7; n += 1) leftovers(n, process.pid);
@@ -178,10 +199,18 @@ checkAsync(
 
     // The unit runner goes on with no display at all, and its suites refuse
     // at once instead of looking for one again.
-    const run = env({ DISPLAY: ":0", WAYLAND_DISPLAY: "wayland-1" });
+    const run = env({
+      DISPLAY: ":0",
+      WAYLAND_DISPLAY: "wayland-1",
+      XDG_SESSION_TYPE: "wayland",
+      ELECTRON_OZONE_PLATFORM_HINT: "wayland",
+    });
     assert.equal(keepTestRunOffDesktop(run, options), null);
     assert.equal(run.DISPLAY, undefined);
     assert.equal(run.WAYLAND_DISPLAY, undefined);
+    // A Wayland client falls back to the default wayland-0 socket from these.
+    assert.equal(run.XDG_SESSION_TYPE, undefined);
+    assert.equal(run.ELECTRON_OZONE_PLATFORM_HINT, undefined);
     const suite = { ...run };
     assert.throws(() => keepTestAppOffDesktop(suite, throwing), /Refusing to boot the app.*WAYLAND_DISPLAY/);
     assert.equal(useVirtualDisplay({ ...run }, options), null);

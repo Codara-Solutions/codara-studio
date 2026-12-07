@@ -16,7 +16,7 @@
 // that and only point their environment at it. Without one on a Linux desktop,
 // whatever would open app windows refuses to start instead.
 
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
@@ -59,6 +59,7 @@ function displayOptions(options = {}) {
     first: options.first ?? FIRST_DISPLAY,
     last: options.last ?? LAST_DISPLAY,
     startServer: options.startServer ?? startXvfb,
+    listSockets: options.listSockets ?? listeningSockets,
   };
 }
 
@@ -129,6 +130,23 @@ function displayState(n, o, listening) {
   return "stale";
 }
 
+// A run in its own PID and network namespaces that still shares /tmp (a
+// bubblewrap sandbox) sees neither another run's Xvfb process nor its
+// listening socket, so its display looks stale. A connection through the
+// socket file still reaches that server across namespaces.
+function socketAnswers(socket) {
+  const probe =
+    "const s=require('node:net').connect(process.argv[1]);" +
+    "s.on('connect',()=>process.exit(0));s.on('error',()=>process.exit(1));" +
+    "setTimeout(()=>process.exit(1),1000);";
+  const result = spawnSync(process.execPath, ["-e", probe, socket], {
+    stdio: "ignore",
+    timeout: 2_000,
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+  });
+  return result.status === 0;
+}
+
 // Removes the dead socket, which startXvfb waits to see appear. The lock
 // file stays: Xvfb itself replaces a lock whose PID is gone. Leftovers of
 // another user (who may own a server this process cannot see) are left alone.
@@ -136,6 +154,7 @@ function clearLeftovers(n, o) {
   const uid = process.getuid();
   const socket = socketPath(o, n);
   if ([socket, lockPath(o, n)].some((file) => (lstat(file)?.uid ?? uid) !== uid)) return false;
+  if (lstat(socket)?.isSocket() && socketAnswers(socket)) return false;
   try {
     fs.rmSync(socket, { force: true });
     return true;
@@ -186,14 +205,14 @@ function pointAt(env, display) {
  * run keeps the desktop (not Linux, opted out with SPARK_E2E_BACKGROUND=0) or
  * none could be had. Callers that open windows go through
  * keepTestAppOffDesktop or keepTestRunOffDesktop, which refuse on null.
- * `options` (socketDir, lockDir, first, last, startServer) are for tests.
+ * `options` (socketDir, lockDir, first, last, startServer, listSockets) are for tests.
  */
 function useVirtualDisplay(env = process.env, options = {}) {
   if (process.platform !== "linux" || env.SPARK_E2E_BACKGROUND === "0") return null;
   if (env[NO_DISPLAY]) return null;
   const o = displayOptions(options);
   const inherited = env[MARKER];
-  if (/^:\d+$/.test(inherited ?? "") && displayState(Number(inherited.slice(1)), o, listeningSockets()) === "live") {
+  if (/^:\d+$/.test(inherited ?? "") && displayState(Number(inherited.slice(1)), o, o.listSockets()) === "live") {
     pointAt(env, inherited);
     return inherited;
   }
@@ -205,7 +224,7 @@ function useVirtualDisplay(env = process.env, options = {}) {
     );
     return null;
   }
-  const listening = listeningSockets();
+  const listening = o.listSockets();
   for (let n = o.first; n <= o.last; n += 1) {
     const state = displayState(n, o, listening);
     if (state === "live" || (state === "stale" && !clearLeftovers(n, o))) continue;
@@ -274,6 +293,11 @@ function keepTestRunOffDesktop(env = process.env, options = {}) {
   env[NO_DISPLAY] = reason;
   delete env.DISPLAY;
   delete env.WAYLAND_DISPLAY;
+  // Without WAYLAND_DISPLAY a Wayland client still dials the default
+  // $XDG_RUNTIME_DIR/wayland-0, and the app and Electron's automatic platform
+  // choice pick Wayland from these alone.
+  delete env.XDG_SESSION_TYPE;
+  delete env.ELECTRON_OZONE_PLATFORM_HINT;
   return null;
 }
 
