@@ -24,7 +24,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
-const { useVirtualDisplay } = require("./virtual-display.cjs");
+const { keepTestAppOffDesktop } = require("./virtual-display.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
@@ -290,8 +290,7 @@ async function main() {
   }
   if (process.platform !== "linux") throw new Error("measure-spawns runs on Linux only");
   process.env.SPARK_E2E_BACKGROUND = "1";
-  const display = useVirtualDisplay();
-  if (!display) throw new Error("no private Xvfb display could be started (install xvfb)");
+  keepTestAppOffDesktop();
   const { _electron: electron } = require("playwright");
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codara-spawns-"));
