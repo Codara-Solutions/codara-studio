@@ -43,6 +43,9 @@ import { setSeededRoots } from "./fs-sandbox";
 import { getEnrichedPath } from "./path-reconstruction";
 import { startHookRpc, stopHookRpc } from "./hook-rpc";
 import { setIntegrationBootPass, writeIntegrationFiles } from "./agent-launch-integration";
+import { writePaneHelperFiles } from "./pane-helper";
+import { deferBootTask, setBootGate } from "./boot-gate";
+import { afterFirstPaintCompileCache } from "./compile-cache-flush";
 import { watchStudioToolsInOtherApps } from "./builtin-mcp-actions";
 import { readSparkBuiltinOptOuts, withCodaraStudioGrokBlock } from "./mcp-installer";
 import { setManagedGrokConfigTransform } from "./orchestration/cli-account-homes";
@@ -69,7 +72,6 @@ import { subscribeToEvents } from "./orchestration/event-log";
 import { registerPreviewTargets } from "./browser/preview-target";
 import { forwardGuestChords } from "./browser/guest-chords";
 import { registerAgentDelivery } from "./agent-delivery-live";
-import { provideAgentSessionSearchLoader } from "./preview-tools/session-search";
 import { startChromeLink } from "./browser/chrome";
 import { startKeepAwake } from "./keep-awake";
 import { startServers } from "./servers";
@@ -94,7 +96,7 @@ import {
 } from "./terminal-agent-notify";
 import { flushAgentTurns, persistAgentTurns } from "./agent-turn-ledger";
 import { collectLiveWork, hasLiveWork, quitPromptText, type LiveWork } from "./quit-guard";
-import { busyTools } from "./agent-cli-updates/launch-guard";
+import { busyTools, vendorHoldKnown } from "./agent-cli-updates/launch-guard";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
   acquireLockAfterHandoff,
@@ -1027,6 +1029,9 @@ function createWindow(): void {
     if (E2E_BACKGROUND) hideWindowFromDesktop(windowForEvents);
     else windowForEvents.show();
     registerUpdaterAfterFirstPaint(windowForEvents);
+    // Save main's compiled code now rather than only at exit, which a crash
+    // or a forced quit skips (compile-cache.ts).
+    setImmediate(afterFirstPaintCompileCache);
   };
   windowForEvents.once("ready-to-show", showFirstTime);
   // Some Wayland compositors (COSMIC 1.10) never paint a window that has not
@@ -1300,12 +1305,7 @@ function hasActiveGitHubPullRequestImports(home: string): boolean {
 }
 
 function scheduleDeferredBoot(delayMs: number, task: () => void): void {
-  if (delayMs <= 0) {
-    task();
-    return;
-  }
-  const timer = setTimeout(task, delayMs);
-  timer.unref();
+  deferBootTask(delayMs, task, () => cleanupRan);
 }
 
 app.whenReady().then(async () => {
@@ -1408,10 +1408,7 @@ app.whenReady().then(async () => {
       try {
         // The interpreter Cora's Pi processes use: on macOS the main binary
         // run as node puts a Dock tile up for every `codara-pane` call.
-        const [{ electronAsNodeInterpreter }, { writePaneHelperFiles }] = await Promise.all([
-          import("./orchestration/pi-runtime-electron"),
-          import("./pane-helper"),
-        ]);
+        const { electronAsNodeInterpreter } = await import("./orchestration/pi-runtime-electron");
         await writePaneHelperFiles({ nodePath: electronAsNodeInterpreter() });
       } catch (err) {
         console.warn("[main] pane helper files failed:", err);
@@ -1527,7 +1524,21 @@ app.whenReady().then(async () => {
       }
     })(),
   ]);
-  pty.setPtyBootReady(ptyBootReady);
+  // Keep Claude Code, Codex and Grok up to date (agent-cli-updates/). Off for
+  // test launches, so a suite never updates the machine's own tools. The
+  // service reads its saved state right away, so a terminal opened at once
+  // still keeps the self-updater of a rolled-back tool off; its first check
+  // waits out the launch on its own.
+  const agentCliHold = import("./agent-cli-updates")
+    .then(async (m) => {
+      m.startAgentCliUpdates((line) => logMain("agent-cli-updates", line));
+      await vendorHoldKnown();
+    })
+    .catch((err) => logMain("agent-cli-updates", `failed to start: ${String(err)}`));
+  setBootGate({
+    "the agent socket, hook RPC and session registry": ptyBootReady,
+    "the agent CLI updater": agentCliHold,
+  });
 
   // Warm the enriched-PATH cache in the background after window creation so
   // login-shell spawning never sits ahead of BrowserWindow startup.
@@ -1793,25 +1804,13 @@ app.whenReady().then(async () => {
     });
   }
 
-  scheduleDeferredBoot(process.env.CODARA_FAKE_AGENT_CLI_UPDATES === "1" ? 0 : DEFERRED_BG_SERVICE_MS, () => {
-    void import("./agent-cli-updates")
-      .then((m) => m.startAgentCliUpdates((line) => logMain("agent-cli-updates", line)))
-      .catch((err) => logMain("agent-cli-updates", `failed to start: ${String(err)}`));
-  });
-
-  let sessionSearchBootPromise: Promise<void> | null = null;
-  const loadSessionSearch = (): Promise<void> => {
-    sessionSearchBootPromise ??= import("./session-search/service")
-      .then((m) => m.startSessionSearch())
-      .catch((err) => {
-        logMain("session-search", `failed to start: ${String(err)}`);
-      });
-    return sessionSearchBootPromise;
-  };
-  provideAgentSessionSearchLoader(loadSessionSearch);
-  scheduleDeferredBoot(process.env.CODARA_E2E_SESSION_SEARCH_INTRO === "1" ? 0 : DEFERRED_BG_SERVICE_MS, () => {
-    void loadSessionSearch();
-  });
+  // Agent session search: the local index of agent transcripts. Its first
+  // pass waits out the launch and runs on its own low-priority thread.
+  void import("./session-search/service")
+    .then((m) => m.startSessionSearch())
+    .catch((err) => {
+      logMain("session-search", `failed to start: ${String(err)}`);
+    });
 
   scheduleDeferredBoot(DEFERRED_BG_SERVICE_MS, () => {
     void import("./github-push-watch")

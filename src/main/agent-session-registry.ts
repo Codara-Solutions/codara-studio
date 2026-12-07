@@ -302,7 +302,12 @@ export function flushAgentSessionRegistry(): Promise<void> {
 export async function initAgentSessionRegistry(opts: RegistryDeps): Promise<void> {
   deps = opts;
   quitting = false;
-  const hadFile = await loadFromDisk();
+  let hadFile = false;
+  try {
+    hadFile = await loadFromDisk();
+  } finally {
+    markLoaded();
+  }
   coldEntries = new Map(entries);
   if (!hadFile) {
     // Deliberately NOT awaited. A just-migrated processed/ history (thousands
@@ -314,6 +319,32 @@ export async function initAgentSessionRegistry(opts: RegistryDeps): Promise<void
       deps?.log?.(`registry backfill failed: ${(err as Error)?.message ?? String(err)}`),
     );
   }
+}
+
+let markLoaded: () => void = () => undefined;
+let loaded = newLoadedPromise();
+function newLoadedPromise(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    markLoaded = resolve;
+  });
+}
+
+/**
+ * Resolves once the persisted map has been read. The window opens while main
+ * is still loading it, and a restored pane asks for its newest session first
+ * thing: answered from an empty map it would resume a stale id. After the
+ * time limit it resolves anyway, so a registry that never loads answers from
+ * what it has instead of holding the pane.
+ */
+export function agentSessionRegistryLoaded(timeoutMs = 10_000): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, timeoutMs);
+    timer.unref?.();
+    void loaded.then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 /** Resolves once the one-time backfill (if any started) has settled. */
@@ -387,6 +418,7 @@ export function __resetAgentSessionRegistryForTest(): void {
   coldEntries = new Map();
   quitting = false;
   backfillPromise = null;
+  loaded = newLoadedPromise();
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = null;

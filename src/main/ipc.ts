@@ -133,7 +133,7 @@ import {
   resolveFrozenNativeGrokProfile,
   resolveNewNativeGrokProfile,
 } from "./orchestration/native-grok-profile-runtime";
-import { latestSessionStart } from "./agent-session-registry";
+import { agentSessionRegistryLoaded, latestSessionStart } from "./agent-session-registry";
 import { findPiSessionFile } from "./pi-session-tracker";
 import { parseManualAgentStartupCommand, startupCommandRunsUserAgent } from "./manual-agent-startup";
 import { workspaceProjectPolicyModeForTerminalCwd } from "./orchestration/project-policy";
@@ -3783,11 +3783,12 @@ export function registerIpc(): void {
   // The renderer consults this before every restore/hint so a pointer that
   // went stale via in-TUI `/resume` or `/clear` heals to the session that
   // ACTUALLY last ran in the pane, instead of resuming a dead id.
-  handle(
-    "agentSession:latestStart",
-    async (_e, args: { paneId: string }) =>
-      args?.paneId ? latestSessionStart(args.paneId) : null,
-  );
+  // The window opens before the registry has loaded (index.ts): wait for it.
+  handle("agentSession:latestStart", async (_e, args: { paneId: string }) => {
+    if (!args?.paneId) return null;
+    await agentSessionRegistryLoaded();
+    return latestSessionStart(args.paneId);
+  });
 
   // Probe: on reopen, before a restored pane fires its `--resume` autorun, check
   // that the CLI's transcript still exists on disk AND is actually resumable.

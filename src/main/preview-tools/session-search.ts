@@ -37,14 +37,9 @@ export type AgentSessionSearch = (input: {
 >;
 
 let search: AgentSessionSearch | null = null;
-let searchLoader: (() => Promise<void>) | null = null;
 
 export function provideAgentSessionSearch(next: AgentSessionSearch): void {
   search = next;
-}
-
-export function provideAgentSessionSearchLoader(loader: () => Promise<void>): void {
-  searchLoader = loader;
 }
 
 const QUERY_MAX = 200;
@@ -89,9 +84,6 @@ async function runSessionSearch(
     throw new PreviewToolParamsError("limit must be a number.");
   }
   const limit = Math.max(1, Math.min(LIMIT_MAX, Math.floor((rawLimit as number | undefined) ?? LIMIT_DEFAULT)));
-  if (!search && searchLoader) {
-    await searchLoader().catch(() => undefined);
-  }
   if (!search) return { ok: false, note: "Codara's session search is not ready yet." };
   const cwd = await callerFolder(params, host);
   const result = await search({ query, cwd, limit });

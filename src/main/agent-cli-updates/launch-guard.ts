@@ -29,9 +29,31 @@ let held: readonly string[] = [];
 const busy = new Map<string, string>();
 const starting = new Map<string, number>();
 
+let markHoldKnown: () => void = () => undefined;
+const holdKnown = new Promise<void>((resolve) => {
+  markHoldKnown = resolve;
+});
+
 /** Tools whose own updater stays off in the terminals Codara opens. */
 export function holdVendorUpdates(tools: readonly string[]): void {
   held = [...tools];
+  markHoldKnown();
+}
+
+/**
+ * The saved state was read (or there is none to read): from here on
+ * vendorUpdaterEnv() is right. A terminal opened before then would miss
+ * DISABLE_AUTOUPDATER for a tool that was rolled back, and that tool could
+ * reinstall the version it was rolled back from. Boot waits on this
+ * (boot-gate.ts).
+ */
+export function vendorHoldKnown(): Promise<void> {
+  return holdKnown;
+}
+
+/** No saved state will be read in this launch (the service is off, or reading it failed). */
+export function vendorHoldSettled(): void {
+  markHoldKnown();
 }
 
 /** The environment that keeps those updaters off. */

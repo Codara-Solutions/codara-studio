@@ -13,6 +13,7 @@ import type {
 import { familyForSubscription } from "../../shared/agent-families";
 import { fastModeAvailableFor } from "../../shared/fast-mode";
 import { resolveBundledResourcePath } from "../bundled-resources";
+import { waitForBoot } from "../boot-gate";
 import {
   mintAgentSocketCapability,
   revokeAgentSocketCapability,
@@ -667,6 +668,8 @@ export async function resolveCodaraPiWebSearchExtension(): Promise<string | null
 export async function createCodaraPiLaunchPlan(
   options: CreateCodaraPiLaunchOptions,
 ): Promise<PiManagerLaunchPlan> {
+  // The agent socket a plan points at may still be starting (boot-gate.ts).
+  await waitForBoot("Cora");
   const isOpenRouter = options.provider === "openrouter";
   const accountRequest = {
     provider: options.provider as PiSubscriptionProvider,
@@ -865,6 +868,7 @@ export function isDirectChatLaunch(
 export async function createCodaraPiWorkerLaunchPlan(
   options: CreateCodaraPiWorkerLaunchOptions,
 ): Promise<PiManagerLaunchPlan> {
+  await waitForBoot("A Cora worker");
   const isOpenRouter = options.provider === "openrouter";
   const untrustedPullRequest =
     options.projectPolicyMode === "untrusted-pull-request";

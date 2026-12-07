@@ -20,7 +20,7 @@ import { inspectInstalledTool, type InspectDependencies } from "./inspect";
 import { spawnableCommand } from "./install-plan";
 import { claudeChannelFromSettings, fetchLatestVersion } from "./latest-version";
 import { agentCliUpdatesAllowed } from "./launch-gate";
-import { holdVendorUpdates, launchesStarting, setToolBusy } from "./launch-guard";
+import { holdVendorUpdates, launchesStarting, setToolBusy, vendorHoldSettled } from "./launch-guard";
 import { relinkLauncher } from "./relink";
 import { liveToolSessions } from "./live-sessions";
 import { createAgentCliUpdateService, inProgressFrom, type AgentCliUpdateService, type PersistedUpdateState } from "./service";
@@ -139,6 +139,7 @@ function fakeRequested(env: NodeJS.ProcessEnv): boolean {
 export function startAgentCliUpdates(log: (line: string) => void): void {
   if (service) return;
   if (fakeRequested(process.env)) {
+    vendorHoldSettled();
     void fakeDependencies().then((fake) => {
       service = createService(log, fake);
       watchSwitch(service);
@@ -146,11 +147,17 @@ export function startAgentCliUpdates(log: (line: string) => void): void {
     });
     return;
   }
-  if (!agentCliUpdatesAllowed(process.env, defaultCodaraHome())) return;
+  if (!agentCliUpdatesAllowed(process.env, defaultCodaraHome())) {
+    vendorHoldSettled();
+    return;
+  }
   const started = createService(log, null);
   service = started;
   watchSwitch(started);
-  void started.prime();
+  void started
+    .prime()
+    .catch((error) => log(`reading the saved state failed: ${(error as Error).message}`))
+    .finally(vendorHoldSettled);
   const timer = setTimeout(() => void started.start(), FIRST_CHECK_DELAY_MS);
   timer.unref?.();
 }

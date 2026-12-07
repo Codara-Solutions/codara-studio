@@ -25,6 +25,7 @@ import {
 import { injectEnrichedPath } from "./path-reconstruction";
 import { resolveBinary } from "./binary-resolver";
 import { LAUNCH_SETTLE_MS, beginToolLaunch, vendorUpdaterEnv } from "./agent-cli-updates/launch-guard";
+import { waitForBoot } from "./boot-gate";
 import { getHookRpcEnvSafe } from "./hook-rpc";
 import { codaraHome } from "./codara-home";
 import { logMain } from "./file-log";
@@ -616,13 +617,6 @@ function ensureSpawnHelperExecutable(): void {
   }
 }
 
-let ptyBootReady: Promise<unknown> | null = null;
-
-/** Gate the first non-mirror PTY spawn until agent-socket and hook-RPC env vars are ready. */
-export function setPtyBootReady(ready: Promise<unknown>): void {
-  ptyBootReady = ready;
-}
-
 export async function spawn(
   opts: SpawnOptions,
 ): Promise<{
@@ -635,9 +629,9 @@ export async function spawn(
   nativeGrokProfileId?: string;
 }> {
   ensureSpawnHelperExecutable();
-  if (!opts.mirror && ptyBootReady) {
-    await ptyBootReady.catch(() => undefined);
-  }
+  // A mirror starts no process; anything else needs the socket, hook and
+  // updater environment that main may still be setting up (boot-gate.ts).
+  if (!opts.mirror) await waitForBoot("The terminal");
   // Mirror attach (see SpawnOptions.mirror): observe-only. Checked FIRST so a
   // mirror can never clear a pending kill, mutate session sinks, resize the
   // pty, or fall through into a real spawn of the placeholder shell.
