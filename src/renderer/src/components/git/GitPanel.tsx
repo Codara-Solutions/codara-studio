@@ -208,8 +208,9 @@ export default function GitPanel({
   }, [cwd]);
 
   // Amend rewrites whatever HEAD is when Commit is clicked. An agent can
-  // commit in the meantime, so the tick is cleared when HEAD moves: the user
-  // never rewords a commit they did not see.
+  // commit in the meantime, so the tick is cleared when the history shows that
+  // HEAD moved (their own amend included). It narrows the window, it does not
+  // close it: a commit the history has not shown yet can still be reworded.
   const headHash = log?.rows.find((row) => row.isHead)?.hash ?? null;
   const amendHeadRef = useRef<string | null>(null);
   useEffect(() => {
@@ -217,6 +218,8 @@ export default function GitPanel({
       amendHeadRef.current = null;
       return;
     }
+    // No head to compare (the history is loading, or one read failed): keep the tick.
+    if (headHash === null) return;
     if (amendHeadRef.current === null) amendHeadRef.current = headHash;
     else if (headHash !== amendHeadRef.current) setAmend(false);
   }, [amend, headHash]);
