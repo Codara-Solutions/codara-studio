@@ -521,6 +521,14 @@ function rememberXtermBufferSnapshot(
     forgetXtermBufferSnapshot(oldest);
   }
 }
+
+export const xtermBufferSnapshotsForTests = {
+  remember: rememberXtermBufferSnapshot,
+  has: (sessionId: string): boolean => xtermBufferSnapshots.has(sessionId),
+  count: (): number => xtermBufferSnapshots.size,
+  bytes: (): number => xtermBufferSnapshotBytes,
+};
+
 // Matches dev-server-style local URLs (vite, next dev, webpack, ...). Anchors
 // on a word boundary so we do not capture substrings of longer paths. The
 // `\x1b` exclusion stops ANSI escape bytes from being absorbed when a URL

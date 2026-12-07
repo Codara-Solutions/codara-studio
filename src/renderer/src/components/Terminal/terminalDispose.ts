@@ -1,7 +1,8 @@
-// Work around an upstream @xterm/xterm leak in CoreBrowserService: its
-// ScreenDprMonitor attaches window.resize and matchMedia listeners but is
-// never registered on CoreBrowserService's Disposable store, so
-// Terminal.dispose() leaves both listeners pinned for the life of the window.
+// Works around a leak in @xterm/xterm 5: CoreBrowserService builds its
+// ScreenDprMonitor without registering it on its Disposable store, so
+// Terminal.dispose() leaves the monitor's window resize and matchMedia
+// listeners attached for the life of the window. xterm 6 registers the
+// monitor itself; delete this file once the app is on @xterm/xterm 6 or later.
 interface XtermInternalDisposable {
   dispose?: () => void;
 }

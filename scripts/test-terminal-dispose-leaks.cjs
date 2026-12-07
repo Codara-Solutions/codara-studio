@@ -4,8 +4,10 @@
 // 1. disposeTerminalInstance disposes xterm's unregistered ScreenDprMonitor
 //    before Terminal.dispose() so window.resize and matchMedia listeners are
 //    not leaked per closed terminal.
-// 2. forgetTerminalSessionMemory drops xtermBufferSnapshots so closed panes do
-//    not retain buffer text and pendingBytes until hitting the 64 MB cap.
+// 2. forgetTerminalSessionMemory drops the pane's xterm buffer snapshot. The
+//    snapshot cache holds at most 16 entries and 16 MB, so a closed pane's
+//    snapshot used to take one of the 16 slots and push a hidden workspace's
+//    snapshot out.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -15,18 +17,21 @@ const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 
-function loadDisposeHelper() {
+const TERMINAL_DIR = path.join(ROOT, "src", "renderer", "src", "components", "Terminal");
+
+function loadTerminalModule(file) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "codara-test-term-dispose-"));
-  const outfile = path.join(tmp, "terminalDispose.cjs");
+  const outfile = path.join(tmp, "module.cjs");
   try {
     esbuild.buildSync({
-      entryPoints: [
-        path.join(ROOT, "src", "renderer", "src", "components", "Terminal", "terminalDispose.ts"),
-      ],
+      entryPoints: [path.join(TERMINAL_DIR, file)],
       bundle: true,
       format: "cjs",
       platform: "node",
       outfile,
+      tsconfig: path.join(ROOT, "tsconfig.web.json"),
+      loader: { ".css": "empty" },
+      logLevel: "silent",
     });
     return require(outfile);
   } finally {
@@ -34,8 +39,12 @@ function loadDisposeHelper() {
   }
 }
 
+function snapshot(chars) {
+  return { text: "x".repeat(chars), pendingBytes: new Uint8Array(chars), viewportFromBottom: 0 };
+}
+
 function main() {
-  const { disposeTerminalInstance } = loadDisposeHelper();
+  const { disposeTerminalInstance } = loadTerminalModule("terminalDispose.ts");
 
   // 1. Order and listener release when _screenDprMonitor is present.
   const order = [];
@@ -112,17 +121,31 @@ function main() {
     "xterm constructs _screenDprMonitor on CoreBrowserService",
   );
 
-  // 4. useTerminalSession wiring: unmount uses disposeTerminalInstance and
-  //    forgetTerminalSessionMemory clears xtermBufferSnapshots.
-  const sessionSrc = fs.readFileSync(
-    path.join(ROOT, "src", "renderer", "src", "components", "Terminal", "useTerminalSession.ts"),
-    "utf8",
-  );
-  assert.match(
-    sessionSrc,
-    /export function forgetTerminalSessionMemory\(sessionId: string\): void \{[\s\S]*?forgetXtermBufferSnapshot\(sessionId\);[\s\S]*?\}/,
-    "forgetTerminalSessionMemory must call forgetXtermBufferSnapshot(sessionId)",
-  );
+  // 4. Closing a pane forgets its buffer snapshot, so it no longer holds one
+  //    of the 16 cache slots that hidden workspaces need.
+  // xterm's browser bundle reads `self` when it loads; nothing here renders.
+  globalThis.self ??= globalThis;
+  const { forgetTerminalSessionMemory, xtermBufferSnapshotsForTests: cache } =
+    loadTerminalModule("useTerminalSession.ts");
+  assert.equal(cache.count(), 0);
+  for (let i = 0; i < 16; i += 1) cache.remember(`hidden-${i}`, snapshot(1000));
+  assert.equal(cache.count(), 16);
+  assert.equal(cache.bytes(), 16 * 3000);
+
+  forgetTerminalSessionMemory("hidden-15");
+  assert.equal(cache.count(), 15, "closed pane's snapshot is dropped");
+  assert.equal(cache.bytes(), 15 * 3000, "its bytes leave the budget");
+  assert.equal(cache.has("hidden-15"), false);
+
+  cache.remember("hidden-16", snapshot(1000));
+  assert.equal(cache.count(), 16);
+  assert.equal(cache.has("hidden-0"), true, "the oldest hidden snapshot is not pushed out");
+
+  forgetTerminalSessionMemory("never-had-a-snapshot");
+  assert.equal(cache.count(), 16);
+
+  // 5. The unmount path disposes through disposeTerminalInstance.
+  const sessionSrc = fs.readFileSync(path.join(TERMINAL_DIR, "useTerminalSession.ts"), "utf8");
   assert.ok(
     sessionSrc.includes("disposeTerminalInstance(termRef.current)"),
     "useTerminalSession unmount must dispose via disposeTerminalInstance",
