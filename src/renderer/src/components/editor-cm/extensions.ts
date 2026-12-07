@@ -30,7 +30,8 @@ export function buildSharedExtensions(): Extension[] {
         fontFamily: "var(--font-mono)",
         fontSize: "13px",
         lineHeight: "1.55",
-        backgroundColor: "transparent !important",
+        backgroundColor: "var(--bg) !important",
+        overscrollBehavior: "contain",
       },
       // Unwrapped long lines scroll sideways. The app-wide 10px bar with a
       // 70% rule thumb all but vanishes on the editor surface and sits at the

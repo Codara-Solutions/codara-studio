@@ -20,15 +20,48 @@ const EMPTY: WorkerFeedState = {
   error: null,
 };
 
+const MAX_WORKER_FEED_CACHE_ENTRIES = 128;
+// Bounded LRU cache keyed by `${runId}:${attemptId}` so virtualized rows
+// (such as DirectTurn in ChatConversation) mount at their true height on
+// scroll-back without flashing an empty 40px placeholder.
+const workerFeedCache = new Map<string, WorkerFeedState>();
+
+function workerFeedCacheKey(runId: string, attemptId: string | null): string | null {
+  return attemptId ? `${runId}:${attemptId}` : null;
+}
+
+function readWorkerFeedCache(key: string | null): WorkerFeedState | null {
+  if (!key) return null;
+  const cached = workerFeedCache.get(key);
+  if (!cached) return null;
+  workerFeedCache.delete(key);
+  workerFeedCache.set(key, cached);
+  return cached;
+}
+
+function writeWorkerFeedCache(key: string | null, state: WorkerFeedState): void {
+  if (!key || (!state.available && state.records.length === 0)) return;
+  if (workerFeedCache.has(key)) workerFeedCache.delete(key);
+  else if (workerFeedCache.size >= MAX_WORKER_FEED_CACHE_ENTRIES) {
+    const oldest = workerFeedCache.keys().next().value;
+    if (oldest !== undefined) workerFeedCache.delete(oldest);
+  }
+  workerFeedCache.set(key, state);
+}
+
 /**
  * One worker attempt's feed, live. Subscribes before it reads and merges by
  * record id, so nothing pushed during the read is lost; a reset (a new
  * session, or the writer dropped its oldest records) reads it again.
  */
 export function useWorkerFeed(runId: string, attemptId: string | null): WorkerFeedState {
-  const [state, setState] = useState<WorkerFeedState>(EMPTY);
+  const cacheKey = workerFeedCacheKey(runId, attemptId);
+  const [state, setState] = useState<WorkerFeedState>(
+    () => readWorkerFeedCache(cacheKey) ?? EMPTY,
+  );
   useEffect(() => {
-    setState(EMPTY);
+    const cached = readWorkerFeedCache(cacheKey);
+    setState(cached ?? EMPTY);
     if (!attemptId) return undefined;
     let disposed = false;
     let generation = 0;
@@ -41,6 +74,14 @@ export function useWorkerFeed(runId: string, attemptId: string | null): WorkerFe
       ...(update.partial !== undefined ? { partial: update.partial } : {}),
       ...(update.ended ? { live: false, partial: null } : {}),
     });
+
+    const commit = (updater: (current: WorkerFeedState) => WorkerFeedState) => {
+      setState((current) => {
+        const next = updater(current);
+        writeWorkerFeedCache(cacheKey, next);
+        return next;
+      });
+    };
 
     const read = () => {
       const mine = (generation += 1);
@@ -55,7 +96,7 @@ export function useWorkerFeed(runId: string, attemptId: string | null): WorkerFe
           // snapshot, their streaming text is not.
           const buffered = pending.map(({ partial: _older, ...rest }) => rest);
           pending = [];
-          setState((current) => {
+          commit((current) => {
             // A feed that never reached disk (its file could not be made)
             // reads back empty once the session ends: keep what was streamed.
             const base: WorkerFeedState =
@@ -70,7 +111,7 @@ export function useWorkerFeed(runId: string, attemptId: string | null): WorkerFe
           reading = false;
           const buffered = pending;
           pending = [];
-          setState((current) => ({
+          commit((current) => ({
             ...buffered.reduce<WorkerFeedState>(apply, current),
             loaded: true,
             error: error instanceof Error ? error.message : String(error),
@@ -88,16 +129,20 @@ export function useWorkerFeed(runId: string, attemptId: string | null): WorkerFe
         pending.push(update);
         return;
       }
-      setState((current) => apply(current, update));
+      commit((current) => apply(current, update));
       // A finished session's file is the record that lasts; read it once so
       // what is on screen is exactly what a reopen would show.
       if (update.ended) read();
     });
-    read();
+    // Settled attempts already cached in memory skip redundant disk reads on
+    // virtualized scroll-back while staying subscribed to handle any reset.
+    if (!cached || cached.live || !cached.loaded) {
+      read();
+    }
     return () => {
       disposed = true;
       unsubscribe();
     };
-  }, [runId, attemptId]);
+  }, [runId, attemptId, cacheKey]);
   return state;
 }

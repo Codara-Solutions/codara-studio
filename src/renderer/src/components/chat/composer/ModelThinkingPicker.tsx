@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentEffortLevel, ChatBackendKind, PiCatalogModel } from "@shared/types";
 import {
   EFFORT_LABELS,
@@ -47,11 +47,64 @@ const EFFORT_DESCRIPTIONS: Partial<Record<AgentEffortLevel, string>> = {
   max: "Maximum",
 };
 
+const CATALOG_CACHE_TTL_MS = 10_000;
+let cachedPiCatalog: PiCatalogModel[] | null = null;
+let cachedPiCatalogExpiresAt = 0;
+let pendingPiCatalog: Promise<PiCatalogModel[]> | null = null;
+
+function loadPiCatalogShared(force = false): Promise<PiCatalogModel[]> {
+  const now = Date.now();
+  if (!force && cachedPiCatalog && now < cachedPiCatalogExpiresAt) {
+    return Promise.resolve(cachedPiCatalog);
+  }
+  if (pendingPiCatalog) return pendingPiCatalog;
+  const req = window.spark.piSubscriptions
+    .catalog()
+    .then((models) => {
+      const resolved = models ?? [];
+      cachedPiCatalog = resolved;
+      cachedPiCatalogExpiresAt = Date.now() + CATALOG_CACHE_TTL_MS;
+      return resolved;
+    })
+    .catch(() => cachedPiCatalog ?? [])
+    .finally(() => {
+      if (pendingPiCatalog === req) pendingPiCatalog = null;
+    });
+  pendingPiCatalog = req;
+  return req;
+}
+
+let cachedOpenRouterModels: string[] | null = null;
+let cachedOpenRouterExpiresAt = 0;
+let pendingOpenRouterModels: Promise<string[]> | null = null;
+
+function loadOpenRouterModelsShared(force = false): Promise<string[]> {
+  const now = Date.now();
+  if (!force && cachedOpenRouterModels && now < cachedOpenRouterExpiresAt) {
+    return Promise.resolve(cachedOpenRouterModels);
+  }
+  if (pendingOpenRouterModels) return pendingOpenRouterModels;
+  const req = window.spark.openRouter
+    .coraModels()
+    .then((models) => {
+      const resolved = models ?? [];
+      cachedOpenRouterModels = resolved;
+      cachedOpenRouterExpiresAt = Date.now() + CATALOG_CACHE_TTL_MS;
+      return resolved;
+    })
+    .catch(() => cachedOpenRouterModels ?? [])
+    .finally(() => {
+      if (pendingOpenRouterModels === req) pendingOpenRouterModels = null;
+    });
+  pendingOpenRouterModels = req;
+  return req;
+}
+
 // Grok Build's /model flow is the useful idea here: one small picker, in two
 // steps. Choose a model first; if it supports reasoning levels, the same panel
 // advances to effort. That keeps the composer to one button without cramming
 // two unrelated lists into one oversized settings sheet.
-export default function ModelThinkingPicker({
+function ModelThinkingPicker({
   activeBackend,
   activeModelId,
   effort,
@@ -63,37 +116,88 @@ export default function ModelThinkingPicker({
 }: Props) {
   const [open, setOpen] = useState(false);
   const [effortStep, setEffortStep] = useState<EffortStep | null>(null);
-  const [piCatalog, setPiCatalog] = useState<PiCatalogModel[]>([]);
-  const [openRouterModels, setOpenRouterModels] = useState<string[]>([]);
+  const [piCatalog, setPiCatalog] = useState<PiCatalogModel[]>(() => cachedPiCatalog ?? []);
+  const [openRouterModels, setOpenRouterModels] = useState<string[]>(() => cachedOpenRouterModels ?? []);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const { usableProviders } = useCoraAccountReadiness();
   const [visibility, setVisibility] = useState<ModelVisibility>(readModelVisibility);
   const activeCompoundId = composeModelId(activeModelId, false);
-  const isActive = (model: ChatModelOption) =>
-    model.id === activeCompoundId && model.backend === activeBackend;
-  const allGroups: ChatBackendGroup[] = allModelGroups(piCatalog, openRouterModels);
-  const groups: ChatBackendGroup[] = shownModelGroups(piCatalog, openRouterModels, visibility, isActive);
-  const lineup = new Set(
-    buildVisibleGroups({ piCatalog, openRouterModels }).flatMap((group) => group.models.map(modelVisibilityKey)),
+  const isActive = useCallback(
+    (model: ChatModelOption) =>
+      model.id === activeCompoundId && model.backend === activeBackend,
+    [activeCompoundId, activeBackend],
   );
-  const toggleShown = (model: ChatModelOption) => {
-    const next = { ...visibility, [modelVisibilityKey(model)]: !isModelShown(model, lineup, visibility) };
-    setVisibility(next);
-    writeModelVisibility(next);
-  };
-  const activeOption = allGroups
-    .filter((group) => group.backend === activeBackend)
-    .flatMap((group) => group.models)
-    .find((model) => model.id === activeCompoundId);
+  const allGroups: ChatBackendGroup[] = useMemo(
+    () => allModelGroups(piCatalog, openRouterModels),
+    [piCatalog, openRouterModels],
+  );
+  const groups: ChatBackendGroup[] = useMemo(
+    () => shownModelGroups(piCatalog, openRouterModels, visibility, isActive),
+    [piCatalog, openRouterModels, visibility, isActive],
+  );
+  const lineup = useMemo(
+    () =>
+      new Set(
+        buildVisibleGroups({ piCatalog, openRouterModels }).flatMap((group) =>
+          group.models.map(modelVisibilityKey),
+        ),
+      ),
+    [piCatalog, openRouterModels],
+  );
+  const toggleShown = useCallback(
+    (model: ChatModelOption) => {
+      setVisibility((current) => {
+        const next = {
+          ...current,
+          [modelVisibilityKey(model)]: !isModelShown(model, lineup, current),
+        };
+        writeModelVisibility(next);
+        return next;
+      });
+    },
+    [lineup],
+  );
+  const activeOption = useMemo(
+    () =>
+      allGroups
+        .filter((group) => group.backend === activeBackend)
+        .flatMap((group) => group.models)
+        .find((model) => model.id === activeCompoundId),
+    [allGroups, activeBackend, activeCompoundId],
+  );
 
   useEffect(() => {
-    void window.spark.piSubscriptions.catalog().then((models) => setPiCatalog(models ?? []));
-    void window.spark.openRouter.coraModels().then((models) => setOpenRouterModels(models ?? []));
+    let alive = true;
+    void loadPiCatalogShared(false)
+      .then((models) => {
+        if (alive) setPiCatalog(models);
+      })
+      .catch(() => undefined);
+    void loadOpenRouterModelsShared(false)
+      .then((models) => {
+        if (alive) setOpenRouterModels(models);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
   }, []);
   useEffect(() => {
     if (!open) return;
-    void window.spark.piSubscriptions.catalog().then((models) => setPiCatalog(models ?? []));
-    void window.spark.openRouter.coraModels().then((models) => setOpenRouterModels(models ?? []));
+    let alive = true;
+    void loadPiCatalogShared(true)
+      .then((models) => {
+        if (alive) setPiCatalog(models);
+      })
+      .catch(() => undefined);
+    void loadOpenRouterModelsShared(true)
+      .then((models) => {
+        if (alive) setOpenRouterModels(models);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
   }, [open]);
   useEffect(() => {
     if (!openModelSignal) return;
@@ -196,6 +300,8 @@ export default function ModelThinkingPicker({
     </div>
   );
 }
+
+export default React.memo(ModelThinkingPicker);
 
 const PROVIDER_TAB_KEY = "codara.modelPicker.provider";
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   Checkpoint,
   PlanValidation,
@@ -86,13 +86,45 @@ interface ConversationMinimapEntry {
 // orchestration events, reconstructed by useRunExecutionRecord.
 type LiveToolCall = ExecutionToolCall;
 
+interface VisibleRange {
+  startIndex: number;
+  endIndex: number;
+}
+
+interface VisibleRangeStore {
+  get: () => VisibleRange;
+  set: (next: VisibleRange) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+function createVisibleRangeStore(): VisibleRangeStore {
+  let current: VisibleRange = { startIndex: 0, endIndex: 0 };
+  const listeners = new Set<() => void>();
+  return {
+    get: () => current,
+    set(next) {
+      if (next.startIndex === current.startIndex && next.endIndex === current.endIndex) return;
+      current = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+interface WorkerWaitContextValue {
+  summarize: (taskIds: string[]) => string | null;
+  subscribe: (listener: () => void) => () => void;
+}
+
 // Live worker composition for a `wait_for_workers` row, resolved against the
-// current run. A context rather than a prop: the row sits four components deep
-// inside the streamed execution trace, and a context read pierces the memo
-// boundaries that keep the rest of the conversation from re-rendering.
-const WorkerWaitContext = React.createContext<
-  ((taskIds: string[]) => string | null) | null
->(null);
+// current run via a ref-backed stable context so settled rows never re-render
+// on live ticks; only active wait rows subscribe to worker updates.
+const WorkerWaitContext = React.createContext<WorkerWaitContextValue | null>(null);
 
 // Goes inside a worker: the panel swaps this conversation for the worker's own
 // chat. Takes the row's logical worker id. A context for the same reason as
@@ -256,10 +288,25 @@ function ChatConversation({
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   const [readerAtBottom, setReaderAtBottom] = useState(true);
-  // Shows the conversation map while the reader scrolls; at rest it stays out
-  // of sight until hovered.
-  const [scrolling, setScrolling] = useState(false);
-  const [visibleRange, setVisibleRange] = useState({ startIndex: 0, endIndex: 0 });
+  // Toggle data-scrolling directly on the container DOM node and keep
+  // visibleRange in an external store so scrolling triggers zero ChatConversation
+  // re-renders; ConversationMinimap updates only itself when it has >= 7 entries.
+  const handleIsScrolling = useCallback((isScrolling: boolean) => {
+    const el = conversationRef.current;
+    if (!el) return;
+    if (isScrolling) el.dataset.scrolling = "true";
+    else delete el.dataset.scrolling;
+  }, []);
+  const visibleRangeStore = useMemo(() => createVisibleRangeStore(), []);
+  const handleRangeChanged = useCallback(
+    (range: VisibleRange) => {
+      visibleRangeStore.set(range);
+    },
+    [visibleRangeStore],
+  );
+  const handleMinimapSelect = useCallback((index: number) => {
+    virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
+  }, []);
 
   // One durable projection owns history hydration and live frames. It
   // subscribes before loading events, buffers during hydration, merges by id,
@@ -352,9 +399,23 @@ function ChatConversation({
     if (leftBottomMarkRef.current === null) leftBottomMarkRef.current = activityMark;
     else if (leftBottomMarkRef.current !== activityMark) setNewActivity(true);
   }, [readerAtBottom, activityMark]);
-  const summarizeWait = useMemo(
-    () => (taskIds: string[]) => summarizeWorkerWait(run, taskIds)?.label || null,
-    [run],
+  const runRef = useRef(run);
+  runRef.current = run;
+  const waitListenersRef = useRef(new Set<() => void>());
+  useEffect(() => {
+    for (const listener of waitListenersRef.current) listener();
+  }, [run.workerTasks, run.workerAttempts]);
+  const workerWaitContext = useMemo<WorkerWaitContextValue>(
+    () => ({
+      summarize: (taskIds: string[]) => summarizeWorkerWait(runRef.current, taskIds)?.label || null,
+      subscribe: (listener: () => void) => {
+        waitListenersRef.current.add(listener);
+        return () => {
+          waitListenersRef.current.delete(listener);
+        };
+      },
+    }),
+    [],
   );
 
   const sendNowOffered = useMemo(() => offersSendNow(run), [run]);
@@ -453,7 +514,7 @@ function ChatConversation({
   );
 
   return (
-    <WorkerWaitContext.Provider value={summarizeWait}>
+    <WorkerWaitContext.Provider value={workerWaitContext}>
       <WorkerOpenContext.Provider value={onOpenWorker ?? null}>
       <StepWorkerRowsContext.Provider value={stepWorkerRows}>
       <MarkdownWorkspaceContext.Provider value={cwd || null}>
@@ -462,7 +523,6 @@ function ChatConversation({
         className="cora-conversation"
         style={SCROLL_STYLE}
         data-testid="cora-conversation"
-        data-scrolling={scrolling ? "true" : undefined}
         data-list-revealed={listRevealed ? "true" : undefined}
       >
         {rowCount === 0 ? (
@@ -490,8 +550,8 @@ function ChatConversation({
             // bottom edge and never falls behind.
             followOutput={readerAtBottom ? "auto" : false}
             atBottomStateChange={setReaderAtBottom}
-            isScrolling={setScrolling}
-            rangeChanged={setVisibleRange}
+            isScrolling={handleIsScrolling}
+            rangeChanged={handleRangeChanged}
             increaseViewportBy={VIRTUOSO_INCREASE_VIEWPORT_BY}
             computeItemKey={computeItemKey}
             itemContent={renderConversationRow}
@@ -508,10 +568,8 @@ function ChatConversation({
         )}
         <ConversationMinimap
           entries={minimapEntries}
-          visibleRange={visibleRange}
-          onSelect={(index) => {
-            virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
-          }}
+          visibleRangeStore={visibleRangeStore}
+          onSelect={handleMinimapSelect}
         />
         {findOpen && (
           <div className="cora-find-bar" role="search">
@@ -628,17 +686,39 @@ function minimapText(value: string): string {
     .slice(0, 220);
 }
 
-function ConversationMinimap({
+const ConversationMinimap = React.memo(function ConversationMinimap({
   entries,
-  visibleRange,
+  visibleRangeStore,
   onSelect,
 }: {
   entries: ConversationMinimapEntry[];
-  visibleRange: { startIndex: number; endIndex: number };
+  visibleRangeStore: VisibleRangeStore;
+  onSelect: (index: number) => void;
+}) {
+  if (entries.length < 7) return null;
+  return (
+    <ConversationMinimapNav
+      entries={entries}
+      visibleRangeStore={visibleRangeStore}
+      onSelect={onSelect}
+    />
+  );
+});
+
+function ConversationMinimapNav({
+  entries,
+  visibleRangeStore,
+  onSelect,
+}: {
+  entries: ConversationMinimapEntry[];
+  visibleRangeStore: VisibleRangeStore;
   onSelect: (index: number) => void;
 }) {
   const [activeId, setActiveId] = useState<string | null>(null);
-  if (entries.length < 7) return null;
+  const visibleRange = useSyncExternalStore(
+    visibleRangeStore.subscribe,
+    visibleRangeStore.get,
+  );
   const active = entries.find((entry) => entry.id === activeId) ?? null;
   return (
     <nav
@@ -1178,11 +1258,14 @@ function CopyMessageControl({ text }: { text: string }) {
       aria-label="Copy message"
       title={copied ? "Copied" : "Copy message"}
       onClick={() => {
-        void window.spark.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          if (timer.current !== null) window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setCopied(false), 1200);
-        });
+        void window.spark.clipboard
+          .writeText(text)
+          .then(() => {
+            setCopied(true);
+            if (timer.current !== null) window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => setCopied(false), 1200);
+          })
+          .catch(() => undefined);
       }}
     >
       {copied ? <CheckGlyph /> : <CopyGlyph />}
@@ -1552,13 +1635,19 @@ function LiveToolRow({ call, live = false }: { call: LiveToolCall; live?: boolea
   // retry replacements as the workers they are rather than as dead tasks. A
   // settled call keeps its original detail: recomputing from today's state
   // would rewrite history.
-  const summarizeWait = React.useContext(WorkerWaitContext);
+  const workerWait = React.useContext(WorkerWaitContext);
   const waitTaskIds = useMemo(
     () => waitForWorkersTaskIds(call.toolName, call.input),
     [call.toolName, call.input],
   );
-  const liveWait = !finished && waitTaskIds && summarizeWait
-    ? summarizeWait(waitTaskIds)
+  const activeWait = !finished && Boolean(waitTaskIds) && Boolean(workerWait);
+  const [, setWaitTick] = useState(0);
+  useEffect(() => {
+    if (!activeWait || !workerWait) return undefined;
+    return workerWait.subscribe(() => setWaitTick((tick) => tick + 1));
+  }, [activeWait, workerWait]);
+  const liveWait = activeWait && waitTaskIds && workerWait
+    ? workerWait.summarize(waitTaskIds)
     : null;
   const inlineDetail = failed
     ? compactPreview(readableOutput) || "failed"
@@ -3023,8 +3112,29 @@ const STOP_CHORD_HINT = chordToHint(mod("."));
 function StallHint({ since }: { since: string }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const start = () => {
+      setNow(Date.now());
+      if (timer === null) {
+        timer = window.setInterval(() => setNow(Date.now()), 5_000);
+      }
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, []);
   const last = Date.parse(since);
   if (!Number.isFinite(last) || now - last < STALL_AFTER_MS) return null;
@@ -3045,15 +3155,35 @@ function ElapsedSince({ since }: { since: string }) {
   useEffect(() => {
     const started = Date.parse(since);
     if (!Number.isFinite(started)) return undefined;
+    let timer: number | null = null;
     const update = () => {
       if (!ref.current) return;
       const seconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
       const label = seconds >= 60 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`;
       ref.current.textContent = seconds > 0 ? ` for ${label}` : "…";
     };
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
+    const start = () => {
+      update();
+      if (timer === null) {
+        timer = window.setInterval(update, 1000);
+      }
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [since]);
   return <span ref={ref} style={{ fontVariantNumeric: "tabular-nums" }}>…</span>;
 }
@@ -3912,34 +4042,23 @@ function DisclosureButton({
   title?: string;
   children: React.ReactNode;
 }) {
-  const [hover, setHover] = useState(false);
-  const [pressed, setPressed] = useState(false);
-  const [focusRing, setFocusRing] = useState(false);
+  const { background, boxShadow, ...restStyle } = baseStyle;
+  const style: React.CSSProperties = {
+    ...restStyle,
+    ...(background !== undefined
+      ? ({ ["--disclosure-bg" as string]: background } as React.CSSProperties)
+      : {}),
+    ...(boxShadow !== undefined
+      ? ({ ["--disclosure-shadow" as string]: boxShadow } as React.CSSProperties)
+      : {}),
+  };
   return (
     <button
       type="button"
+      className="cora-disclosure-btn"
       onClick={onClick}
       title={title}
-      onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => {
-        setHover(false);
-        setPressed(false);
-      }}
-      onMouseDown={() => setPressed(true)}
-      onMouseUp={() => setPressed(false)}
-      onFocus={(event) => setFocusRing(event.target.matches(":focus-visible"))}
-      onBlur={() => setFocusRing(false)}
-      style={{
-        ...baseStyle,
-        background: pressed
-          ? "var(--press, color-mix(in oklab, var(--ink) 12%, transparent))"
-          : hover
-            ? "var(--hover)"
-            : (baseStyle.background ?? "transparent"),
-        boxShadow: focusRing ? "var(--focus-ring)" : baseStyle.boxShadow,
-        transition:
-          "background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
-      }}
+      style={style}
     >
       {children}
     </button>

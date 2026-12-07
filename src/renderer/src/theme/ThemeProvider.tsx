@@ -132,24 +132,31 @@ function applyGlassTuning(): void {
     .forEach((node, i) => node.setAttribute("scale", String(scales[i] ?? center)));
 }
 
+export function isSoftwareGpuActive(): boolean {
+  return typeof document !== "undefined" && document.documentElement.dataset.gpu === "software";
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => readFastShadow());
 
   // Hydrate from the persisted preferences (cross-window source of truth).
   useEffect(() => {
     let alive = true;
-    void window.spark.preferences.load().then((p) => {
-      if (!alive) return;
-      const next = normalizeTheme(p.theme);
-      setThemeState(next);
-      writeFastShadow(next);
-      applyGlassAttr(p.glassEffects !== false);
-      for (const key of GLASS_TUNING_KEYS) {
-        const v = p[key];
-        if (typeof v === "number" && Number.isFinite(v)) glassTuning[key] = v;
-      }
-      applyGlassTuning();
-    });
+    void window.spark.preferences
+      .load()
+      .then((p) => {
+        if (!alive) return;
+        const next = normalizeTheme(p.theme);
+        setThemeState(next);
+        writeFastShadow(next);
+        applyGlassAttr(p.glassEffects !== false);
+        for (const key of GLASS_TUNING_KEYS) {
+          const v = p[key];
+          if (typeof v === "number" && Number.isFinite(v)) glassTuning[key] = v;
+        }
+        applyGlassTuning();
+      })
+      .catch(() => undefined);
     void window.spark.gpuDrawing
       ?.status?.()
       .then((gpuStatus) => {

@@ -88,6 +88,19 @@ export default function RunSwitcher({
   // Mouse hover should never cause scrollIntoView. Doing that creates a
   // mouseenter -> scroll -> mouseenter loop when rows move under the pointer.
   const keyboardMoveRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const handleRowPointerMove = (index: number, event: React.MouseEvent) => {
+    const prev = lastPointerRef.current;
+    if (
+      prev &&
+      Math.abs(event.clientX - prev.x) < 2 &&
+      Math.abs(event.clientY - prev.y) < 2
+    ) {
+      return;
+    }
+    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    setSelectedIndex((current) => (current === index ? current : index));
+  };
 
   const rows = useMemo(
     () => selectRunSwitcherRows(runs, workspaces, filter),
@@ -250,7 +263,7 @@ export default function RunSwitcher({
                   role="option"
                   aria-selected={selected}
                   data-run-index={index}
-                  onMouseEnter={() => setSelectedIndex(index)}
+                  onMouseMove={selected ? undefined : (event) => handleRowPointerMove(index, event)}
                   onClick={() => select(row)}
                   style={{
                     width: "100%",

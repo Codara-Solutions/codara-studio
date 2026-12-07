@@ -96,7 +96,7 @@ interface Props {
   onDeleteChat?: (runId: string) => void;
 }
 
-export default function ChatPanel({
+function ChatPanel({
   workspace,
   runs,
   activeRun,
@@ -497,6 +497,8 @@ export default function ChatPanel({
     </div>
   );
 }
+
+export default React.memo(ChatPanel);
 
 function HeaderMeta({ run }: { run: RunState }) {
   // Title, status and cost share one row to keep the SectionHeader compact.

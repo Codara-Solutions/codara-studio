@@ -1525,7 +1525,10 @@ a { color: inherit; }
   background: var(--bg);
   font-family: var(--font-mono);
 }
-.xterm-host .xterm-viewport,
+.xterm-host .xterm-viewport {
+  background: var(--bg) !important;
+  overscroll-behavior: contain;
+}
 .xterm-host .xterm {
   background: transparent !important;
 }
@@ -3712,23 +3715,76 @@ a { color: inherit; }
   pointer-events: auto;
 }
 
-.cora-working-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 14px;
-  padding-left: 2px;
+/* Pause infinite CSS/SVG animations inside hidden retained tabs and workspace
+   layers without freezing visible decorative spinners or notices that carry
+   aria-hidden="true" for screen readers. */
+[style*="visibility: hidden"],
+[style*="visibility: hidden"] *,
+[style*="visibility: hidden"] *::before,
+[style*="visibility: hidden"] *::after,
+[aria-hidden="true"][inert],
+[aria-hidden="true"][inert] *,
+[aria-hidden="true"][inert] *::before,
+[aria-hidden="true"][inert] *::after,
+[data-terminal-pane-id][aria-hidden="true"],
+[data-terminal-pane-id][aria-hidden="true"] *,
+[data-terminal-pane-id][aria-hidden="true"] *::before,
+[data-terminal-pane-id][aria-hidden="true"] *::after {
+  animation-play-state: paused !important;
 }
-.cora-working-dots > span {
-  width: 4px;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--muted);
-  opacity: 0.45;
-  animation: spark-pulse 1.2s ease-in-out infinite;
+
+.cora-disclosure-btn {
+  background: var(--disclosure-bg, transparent);
+  box-shadow: var(--disclosure-shadow, none);
+  transition:
+    background var(--motion-fast) var(--ease-out),
+    box-shadow var(--motion-fast) var(--ease-out);
 }
-.cora-working-dots > span:nth-child(2) { animation-delay: 0.2s; }
-.cora-working-dots > span:nth-child(3) { animation-delay: 0.4s; }
+.cora-disclosure-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--hover);
+}
+.cora-disclosure-btn:active:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--press, color-mix(in oklab, var(--ink) 12%, transparent));
+}
+.cora-disclosure-btn:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.spark-filetree-row {
+  background: transparent;
+  contain: layout style paint;
+}
+.spark-filetree-row:hover:not([data-has-bg="true"]) {
+  background: color-mix(in oklab, var(--ink) 4%, transparent);
+}
+.spark-filetree-direct .spark-filetree-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 22px;
+}
+
+.spark-hover-row {
+  transition: background var(--motion-fast) var(--ease-out);
+}
+.spark-hover-row:hover:not([data-selected="true"]):not([data-has-bg="true"]) {
+  background: var(--hover);
+}
+.spark-hover-reveal {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+.spark-hover-row:hover .spark-hover-reveal,
+.spark-hover-row:focus-within .spark-hover-reveal,
+.spark-hover-row[data-armed="true"] .spark-hover-reveal {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .spark-hover-reveal {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
 
 .cora-timeline-minimap {
   display: none;
@@ -4584,11 +4640,11 @@ a { color: inherit; }
     box-shadow var(--motion-fast) var(--ease-out),
     transform var(--motion-fast) var(--ease-out);
 }
-.spark-btn:hover {
+.spark-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in oklab, var(--ink) 9%, var(--panel));
   border-color: var(--rule-strong);
 }
-.spark-btn:active {
+.spark-btn:active:not(:disabled):not([aria-disabled="true"]) {
   transform: translateY(0.5px);
   background: color-mix(in oklab, var(--ink) 12%, var(--panel));
   box-shadow: var(--well);
@@ -4604,10 +4660,10 @@ a { color: inherit; }
   color: var(--accent-ink);
   border-color: var(--accent-edge);
 }
-.spark-btn.is-primary:hover {
+.spark-btn.is-primary:hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in oklch, var(--accent) 90%, var(--ink));
 }
-.spark-btn.is-primary:active {
+.spark-btn.is-primary:active:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in oklch, var(--accent) 82%, var(--ink));
 }
 .spark-btn.is-danger {
@@ -4615,7 +4671,7 @@ a { color: inherit; }
   border-color: color-mix(in oklch, var(--danger) 40%, transparent);
   background: color-mix(in oklch, var(--danger) 8%, var(--panel));
 }
-.spark-btn.is-danger:hover {
+.spark-btn.is-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--danger-soft);
   border-color: color-mix(in oklch, var(--danger) 55%, transparent);
 }
@@ -4642,11 +4698,11 @@ a { color: inherit; }
     background var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out);
 }
-.spark-icon-btn:hover {
+.spark-icon-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in oklab, var(--ink) 9%, transparent);
   color: var(--ink);
 }
-.spark-icon-btn:active {
+.spark-icon-btn:active:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in oklab, var(--ink) 13%, transparent);
 }
 .spark-icon-btn.is-active {
@@ -4734,20 +4790,8 @@ a { color: inherit; }
 }
 .spark-input.spark-mono { font-family: var(--font-mono); }
 
-/* ── List / menu row ─────────────────────────────────────────────────────────
-   Full-width row for lists and menus. Hover is an ink-tint; .is-selected
-   carries the accent-edge + soft fill the way active rows read across the app.
-   --row-h drives the height for vertical rhythm. */
-.spark-row.is-disabled,
-
-/* ── Card ────────────────────────────────────────────────────────────────────
-   A raised container. Square corners by default to honor the panel-container
-   rule (round only interactive children); set a radius inline if the card is
-   itself a floating element. Depth is tint + the 1px --lift-hi top highlight,
-   not a border on everything. */
-
-/* ── Empty state ─────────────────────────────────────────────────────────────
-   Calm centered hint for empty / first-run / error surfaces — never a blank
+/* Empty state
+   Calm centered hint for empty / first-run / error surfaces, never a blank
    void. The eyebrow names the absent thing; an optional body line explains.
    Add the .spark-eyebrow utility to the label element. */
 .spark-empty {
@@ -5060,34 +5104,6 @@ a { color: inherit; }
       var(--glass-shadow),
       var(--shadow-2);
   }
-  html:not([data-glass="off"]) .spark-backdrop-glass {
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
-  }
-  /* Fast modal glass: keep the translucent fill, sheen, rim and one local
-     frost layer on the card, but never run the SVG refraction lens over a
-     large scrolling dialog. */
-  html:not([data-glass="off"]) .spark-glass--strong.spark-overlay-surface {
-    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    contain: paint;
-  }
-  /* Under software rendering (Wayland fallback or headless Xvfb), SVG
-     feDisplacementMap filters run on the CPU and spike GPU-process usage.
-     Keep clean translucent frost without the refraction lens there. */
-  html[data-gpu="software"]:not([data-glass="off"]) .spark-glass,
-  html[data-gpu="software"]:not([data-glass="off"]) .spark-menu {
-    -webkit-backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
-    backdrop-filter: blur(var(--glass-blur-menu)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-menu));
-  }
-  html[data-gpu="software"]:not([data-glass="off"]) .spark-glass--strong {
-    -webkit-backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    backdrop-filter: blur(var(--glass-blur-strong)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-  }
-  html[data-gpu="software"]:not([data-glass="off"]) .spark-toast {
-    -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-  }
   /* Menus nested in either face match its opaque reading pane rather than
      frost it: they open over its dense rows, and inside the nav they would
      be glass on glass. The account and session menus are portalled out of
@@ -5165,15 +5181,30 @@ a { color: inherit; }
    film over the whole app. Terminal panes and the editor are always opaque. */
 @media not (prefers-reduced-transparency: reduce) {
   /* Palettes and dialogs hold dense text over live content, so they take
-     the read tier: a deeper tint and frost than menus, no lens. */
+     the read tier: a deeper tint and frost than menus, no lens. Paint the
+     backdrop filter on a static ::before layer under isolation: isolate so
+     scrolling Virtuoso children never force full-panel backdrop readback. */
   html:not([data-glass="off"]) .spark-glass--strong.spark-overlay-surface {
+    isolation: isolate;
+    background-color: transparent;
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
+    contain: paint;
+  }
+  html:not([data-glass="off"]) .spark-glass--strong.spark-overlay-surface::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
     background-color: var(--glass-bg-read);
     background-image: var(--glass-specular);
     -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
     backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
-    contain: paint;
   }
   html:not([data-glass="off"]) .spark-quick-open__results {
     background: transparent;
@@ -5436,17 +5467,39 @@ a { color: inherit; }
   }
 }
 
-/* ── Divider ─────────────────────────────────────────────────────────────────
-   A hairline rule. Horizontal by default; add .is-vertical inside a flex row. */
-.spark-divider {
-  flex: 0 0 auto;
-  border: none;
-  margin: 0;
-  align-self: stretch;
-  background: var(--rule-soft);
+/* Under software rendering (Wayland fallback, headless Xvfb, SwiftShader),
+   disable all backdrop-filter Gaussian blurs and fall back to solid --panel-2
+   surfaces so CPU rasterization never stalls scroll or paint. */
+html[data-gpu="software"] .spark-glass,
+html[data-gpu="software"] .spark-menu,
+html[data-gpu="software"] .spark-glass--strong,
+html[data-gpu="software"] .spark-toast,
+html[data-gpu="software"] .spark-overlay-surface,
+html[data-gpu="software"] .spark-overlay-surface::before,
+html[data-gpu="software"] .nc-panel,
+html[data-gpu="software"] .nc-panel::before,
+html[data-gpu="software"] .settings-dialog-surface .st-nav,
+html[data-gpu="software"] .agent-capabilities-surface .st-nav,
+html[data-gpu="software"] .st-nav {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  background-image: none !important;
+}
+html[data-gpu="software"] .spark-glass,
+html[data-gpu="software"] .spark-menu,
+html[data-gpu="software"] .spark-glass--strong,
+html[data-gpu="software"] .spark-toast,
+html[data-gpu="software"] .spark-overlay-surface,
+html[data-gpu="software"] .nc-panel,
+html[data-gpu="software"] .st-nav {
+  background-color: var(--panel-2) !important;
+}
+html[data-gpu="software"] .spark-overlay-surface::before,
+html[data-gpu="software"] .nc-panel::before {
+  background-color: transparent !important;
 }
 
-/* ── Loom node-flow canvas (@xyflow/react) ────────────────────────────────────
+/* Loom node-flow canvas (@xyflow/react)
    Retint ReactFlow's default chrome to Codara's dark palette. The default
    style.css is imported once by the editor; these scoped rules override it so
    no n8n purple ships. Everything is scoped under .loom-flow. */
@@ -8450,6 +8503,7 @@ a { color: inherit; }
   grid-area: content;
   min-height: 0;
   overflow-y: auto;
+  contain: layout style paint;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   padding: 8px calc(var(--st-pad-x) - 8px) 40px var(--st-pad-x);
@@ -8514,6 +8568,8 @@ a { color: inherit; }
   flex-direction: column;
   gap: 10px;
   min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
 }
 .st-section__head {
   display: flex;
@@ -8587,6 +8643,8 @@ a { color: inherit; }
   border-radius: var(--st-card-radius);
   background: var(--st-card);
   box-shadow: var(--st-card-shadow);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
 }
 .st-card > * + * {
   border-top: 1px solid var(--st-line);
@@ -8841,7 +8899,7 @@ a { color: inherit; }
   border-color: color-mix(in oklab, var(--ink) 16%, transparent);
   box-shadow: 0 1px 1px oklch(0 0 0 / 0.04);
 }
-:root[data-theme-mode="light"] .settings-dialog-surface .spark-btn:not(.is-primary):not(.is-danger):not(.st-btn-quiet):hover {
+:root[data-theme-mode="light"] .settings-dialog-surface .spark-btn:not(.is-primary):not(.is-danger):not(.st-btn-quiet):hover:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in oklab, var(--ink) 4%, var(--bg));
 }
 .spark-btn.st-btn-quiet {
@@ -8850,14 +8908,14 @@ a { color: inherit; }
   box-shadow: none;
   color: var(--st-desc);
 }
-.spark-btn.st-btn-quiet:hover {
+.spark-btn.st-btn-quiet:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--st-hover);
   color: var(--ink);
 }
 .spark-btn.st-btn-quiet.is-danger {
   color: var(--danger);
 }
-.spark-btn.st-btn-quiet.is-danger:hover {
+.spark-btn.st-btn-quiet.is-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--danger-soft);
 }
 .spark-btn.st-btn-quiet:disabled {
@@ -8899,7 +8957,7 @@ a { color: inherit; }
   border-radius: 7px;
   color: var(--st-desc);
 }
-.st-icon-btn:hover {
+.st-icon-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--st-hover);
   color: var(--ink);
 }
@@ -8907,7 +8965,7 @@ a { color: inherit; }
   outline: none;
   box-shadow: var(--focus-ring);
 }
-.st-icon-btn--danger:hover {
+.st-icon-btn--danger:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--danger-soft);
   color: var(--danger);
 }
@@ -8927,7 +8985,7 @@ a { color: inherit; }
   font-size: 12px;
   cursor: default;
 }
-.st-link-btn:hover {
+.st-link-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -9571,7 +9629,6 @@ button.st-list__row:hover,
   flex: none;
   color: var(--st-faint);
 }
-.st-choice__text,
 .st-result__text,
 .st-session__text,
 .st-run__text,
@@ -9582,7 +9639,6 @@ button.st-list__row:hover,
   gap: 3px;
   min-width: 0;
 }
-.st-choice__title,
 .st-result__title,
 .st-session__title,
 .st-run__title,
@@ -9594,7 +9650,6 @@ button.st-list__row:hover,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.st-choice__meta,
 .st-result__crumb,
 .st-device__meta {
   overflow: hidden;
@@ -9602,42 +9657,6 @@ button.st-list__row:hover,
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.st-choice {
-  min-height: 42px;
-  padding-block: 6px;
-}
-.st-choice__text {
-  gap: 1px;
-}
-.st-choice__meta {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-}
-.st-choice__tag {
-  flex: none;
-  color: var(--accent-text);
-  font-size: 12px;
-  font-weight: 500;
-}
-.st-radio {
-  position: relative;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  border: 1.5px solid color-mix(in oklab, var(--ink) 30%, transparent);
-  border-radius: 50%;
-  transition: border-color var(--motion-fast) var(--ease-out);
-}
-.st-choice.is-selected .st-radio {
-  border-color: var(--accent);
-}
-.st-choice.is-selected .st-radio::after {
-  content: "";
-  position: absolute;
-  inset: 3px;
-  border-radius: 50%;
-  background: var(--accent);
 }
 .st-session.is-selected {
   background: color-mix(in oklch, var(--accent) 8%, transparent);
@@ -9963,7 +9982,7 @@ button.st-list__row:hover,
   font-weight: 500;
   box-shadow: none;
 }
-.st-provider__head .spark-btn.st-btn-quiet:hover {
+.st-provider__head .spark-btn.st-btn-quiet:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: color-mix(in oklab, var(--ink) 24%, transparent);
   background: color-mix(in oklab, var(--ink) 6%, transparent);
   color: var(--ink);
@@ -10665,20 +10684,30 @@ button.st-list__row:hover,
   animation: spark-fade-in var(--motion-fast) var(--ease-out) both;
 }
 @media not (prefers-reduced-transparency: reduce) {
-  /* See-through glass with the read tier's frost: the workbench shows
-     through as color and never as words behind a list of small text. The
-     backdrop is dimmed (lifted in light) before the fill tints it, so bright
-     content behind the panel cannot wash the fill toward the text, and the
-     muted tier leans toward ink-dim. No lens: the rows repaint under the
-     pointer, and the SVG lens would rerun over the whole tall panel. */
+  /* See-through glass with the read tier's frost: paint the backdrop blur on
+     a static ::before layer under isolation: isolate so scrolling .nc-list
+     rows never force full-panel backdrop readback. */
   html:not([data-glass="off"]) .nc-panel {
     --muted: var(--glass-muted);
+    isolation: isolate;
+    background-color: transparent;
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
+  }
+  html:not([data-glass="off"]) .nc-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
     background-color: var(--glass-bg-panel);
     background-image: var(--glass-specular);
     -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read)) brightness(var(--glass-tone-panel));
     backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read)) brightness(var(--glass-tone-panel));
-    border-color: var(--glass-border);
-    box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
   }
   /* A section label rests on the glass. Once it sticks, rows scroll under
      it, so it shows a band of the panel's own color: opaque, since any
@@ -10721,9 +10750,11 @@ button.st-list__row:hover,
 }
 .nc-head-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-height: 24px;
+  min-width: 0;
 }
 .nc-heading {
   font-size: 13px;
@@ -10738,6 +10769,8 @@ button.st-list__row:hover,
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  max-width: 100%;
+  min-width: 0;
   height: 24px;
   padding: 0 8px;
   border: none;
@@ -10752,7 +10785,14 @@ button.st-list__row:hover,
 .nc-btn:hover:not(:disabled) { background: var(--hover-strong); color: var(--ink); }
 .nc-btn:active:not(:disabled) { background: var(--press); }
 .nc-btn:disabled { opacity: 0.4; }
-.nc-btn-note { color: var(--muted); font-weight: 500; }
+.nc-btn-note {
+  color: var(--muted);
+  font-weight: 500;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .nc-btn-note::before { content: "·"; margin-right: 5px; opacity: 0.7; }
 .nc-btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .nc-btn svg { flex: 0 0 auto; }
@@ -11300,12 +11340,12 @@ button.st-list__row:hover,
 .nc-action:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 .nc-menu {
-  position: absolute;
+  position: fixed;
   top: 30px;
   right: 6px;
-  z-index: 5;
+  z-index: 1400;
   min-width: 220px;
-  max-width: calc(100% - 12px);
+  max-width: calc(100vw - 16px);
   padding: 4px;
   border: 1px solid var(--rule);
   border-radius: 10px;

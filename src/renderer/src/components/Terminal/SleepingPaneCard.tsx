@@ -239,6 +239,31 @@ export default function SleepingPaneCard({
   // when one of them changes, not on every frame.
   const [step, setStep] = useState<PillStep>(0);
   const [short, setShort] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let timer: number | null = null;
+    const start = () => {
+      if (timer !== null) return;
+      setNow(Date.now());
+      timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    };
+    const stop = () => {
+      if (timer === null) return;
+      window.clearInterval(timer);
+      timer = null;
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") start();
+      else stop();
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
   useEffect(() => {
     const node = ref.current;
     if (!node || typeof ResizeObserver === "undefined") return;
@@ -281,7 +306,7 @@ export default function SleepingPaneCard({
           hibernation={hibernation}
           step={step}
           short={short}
-          now={Date.now()}
+          now={now}
           onResume={onResume}
           onResumeKeepRunning={onResumeKeepRunning}
         />

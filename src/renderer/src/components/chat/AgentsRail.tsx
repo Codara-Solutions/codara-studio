@@ -57,11 +57,34 @@ interface Props {
 function useNow(active: boolean, run: RunState): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    setNow(Date.now());
-    if (!active) return undefined;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
+    if (!active) setNow(Date.now());
   }, [active, run]);
+  useEffect(() => {
+    if (!active) return undefined;
+    let timer: number | null = null;
+    const start = () => {
+      setNow(Date.now());
+      if (timer === null) {
+        timer = window.setInterval(() => setNow(Date.now()), 1000);
+      }
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") start();
+      else stop();
+    };
+    if (document.visibilityState === "visible") start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [active]);
   return now;
 }
 

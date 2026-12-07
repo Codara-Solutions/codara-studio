@@ -99,6 +99,7 @@ function VirtuosoFooter() {
 }
 
 const LIST_COMPONENTS = { Header: VirtuosoHeader, Footer: VirtuosoFooter };
+const VIRTUOSO_STYLE: React.CSSProperties = { height: "100%", width: "100%" };
 
 function normalizePath(path: string): string {
   // fs.watch on Windows can produce mixed separators; normalize for set lookups.
@@ -275,7 +276,7 @@ interface MarqueeSelection {
   active: boolean;
 }
 
-export default function FileTree({
+function FileTree({
   cwd,
   activePath,
   onOpenFile,
@@ -1565,44 +1566,77 @@ export default function FileTree({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePath]);
 
-  const renderFlatRow = (row: FlatRow): React.ReactNode => {
-    if (row.kind === "placeholder") {
+  const computeItemKey = useCallback(
+    (_index: number, row: FlatRow) =>
+      row.kind === "node"
+        ? row.node.entry.path
+        : `placeholder:${row.parentPath}:${row.entryKind}`,
+    [],
+  );
+
+  const renderFlatRow = useCallback(
+    (row: FlatRow): React.ReactNode => {
+      if (row.kind === "placeholder") {
+        return (
+          <PlaceholderRow
+            depth={row.depth}
+            kind={row.entryKind}
+            onCommit={commitCreate}
+            onCancel={cancelCreate}
+          />
+        );
+      }
+      const dirNode = row.node.kind === "dir" ? row.node : null;
       return (
-        <PlaceholderRow
+        <Row
+          node={row.node}
           depth={row.depth}
-          kind={row.entryKind}
-          onCommit={commitCreate}
-          onCancel={cancelCreate}
+          externalRoot={variant === "external" && row.node.entry.path === cwd}
+          active={row.node.entry.path === activePath}
+          selected={selectedFilePaths.has(row.node.entry.path)}
+          dirOpen={Boolean(dirNode?.open)}
+          dirLoading={Boolean(dirNode?.loading)}
+          dirLoaded={Boolean(dirNode?.loaded)}
+          dirError={dirNode?.error}
+          renaming={renamingPath === row.node.entry.path}
+          isDropTarget={dirNode != null && externalDropDir === row.node.entry.path}
+          cut={cutSet?.has(row.node.entry.path) ?? false}
+          gitFileStatus={
+            row.node.entry.isDir ? undefined : statusByPath?.get(row.node.entry.path)
+          }
+          onRowClick={handleRowClick}
+          onRowElement={updateRowElement}
+          onContextMenu={handleContextMenu}
+          onCommitRename={handleCommitRename}
+          onCancelRename={cancelRename}
+          onRowDragStart={handleRowDragStart}
         />
       );
-    }
-    const dirNode = row.node.kind === "dir" ? row.node : null;
-    return (
-      <Row
-        node={row.node}
-        depth={row.depth}
-        externalRoot={variant === "external" && row.node.entry.path === cwd}
-        active={row.node.entry.path === activePath}
-        selected={selectedFilePaths.has(row.node.entry.path)}
-        dirOpen={Boolean(dirNode?.open)}
-        dirLoading={Boolean(dirNode?.loading)}
-        dirLoaded={Boolean(dirNode?.loaded)}
-        dirError={dirNode?.error}
-        renaming={renamingPath === row.node.entry.path}
-        isDropTarget={dirNode != null && externalDropDir === row.node.entry.path}
-        cut={cutSet?.has(row.node.entry.path) ?? false}
-        gitFileStatus={
-          row.node.entry.isDir ? undefined : statusByPath?.get(row.node.entry.path)
-        }
-        onRowClick={handleRowClick}
-        onRowElement={updateRowElement}
-        onContextMenu={handleContextMenu}
-        onCommitRename={handleCommitRename}
-        onCancelRename={cancelRename}
-        onRowDragStart={handleRowDragStart}
-      />
-    );
-  };
+    },
+    [
+      activePath,
+      cancelCreate,
+      cancelRename,
+      commitCreate,
+      cutSet,
+      cwd,
+      externalDropDir,
+      handleCommitRename,
+      handleContextMenu,
+      handleRowClick,
+      handleRowDragStart,
+      renamingPath,
+      selectedFilePaths,
+      statusByPath,
+      updateRowElement,
+      variant,
+    ],
+  );
+
+  const renderVirtuosoRow = useCallback(
+    (_index: number, row: FlatRow) => renderFlatRow(row),
+    [renderFlatRow],
+  );
 
   return (
     <div
@@ -1761,7 +1795,10 @@ export default function FileTree({
         }}
       >
         {flat.length <= DIRECT_TREE_RENDER_LIMIT ? (
-          <div style={{ height: "100%", width: "100%", overflow: "auto", padding: "2px 0 8px" }}>
+          <div
+            className="spark-filetree-direct"
+            style={{ height: "100%", width: "100%", overflow: "auto", padding: "2px 0 8px" }}
+          >
             {flat.map((row) => (
               <React.Fragment
                 key={
@@ -1777,7 +1814,7 @@ export default function FileTree({
         ) : (
           <Virtuoso<FlatRow>
             ref={virtuosoRef}
-            style={{ height: "100%", width: "100%" }}
+            style={VIRTUOSO_STYLE}
             // Supplying the rows as data (instead of closing over `flat` plus
             // totalCount) gives Virtuoso an explicit structural update when a
             // folder expands or a watcher adds a file.
@@ -1786,12 +1823,8 @@ export default function FileTree({
             initialItemCount={Math.min(flat.length, 24)}
             overscan={400}
             components={LIST_COMPONENTS}
-            computeItemKey={(_index, row) =>
-              row.kind === "node"
-                ? row.node.entry.path
-                : `placeholder:${row.parentPath}:${row.entryKind}`
-            }
-            itemContent={(_index, row) => renderFlatRow(row)}
+            computeItemKey={computeItemKey}
+            itemContent={renderVirtuosoRow}
           />
         )}
         {flat.length === 0 && (
@@ -2178,6 +2211,8 @@ export default function FileTree({
   );
 }
 
+export default React.memo(FileTree);
+
 type FlatRow =
   | { kind: "node"; node: Node; depth: number }
   | { kind: "placeholder"; depth: number; parentPath: string; entryKind: "file" | "dir" };
@@ -2536,7 +2571,6 @@ const Row = React.memo(function Row({
   onRowDragStart,
 }: RowProps) {
   const isDir = node.kind === "dir";
-  const [hover, setHover] = useState(false);
   const rowPaddingLeft = BASE_LEFT + depth * INDENT_STEP;
   const background = isDropTarget
     ? "color-mix(in oklch, var(--accent) 16%, transparent)"
@@ -2546,11 +2580,9 @@ const Row = React.memo(function Row({
         : "color-mix(in oklch, var(--accent) 12%, transparent)"
       : active
         ? "color-mix(in oklab, var(--ink) 9%, transparent)"
-        : hover
-          ? "color-mix(in oklab, var(--ink) 4%, transparent)"
-          : externalRoot
-            ? "color-mix(in oklch, var(--accent) 6%, transparent)"
-            : "transparent";
+        : externalRoot
+          ? "color-mix(in oklch, var(--accent) 6%, transparent)"
+          : undefined;
   const rowShadow = isDropTarget
     ? "inset 0 0 0 1px color-mix(in oklch, var(--accent) 55%, transparent)"
     : selected
@@ -2566,7 +2598,6 @@ const Row = React.memo(function Row({
   // row's own data changes, which is also the only time `React.memo` lets the
   // row re-render.
   const handleClick = renaming ? undefined : (event: React.MouseEvent) => onRowClick(node, event);
-  const handleMouseEnter = () => setHover(true);
   const handleRowRef = useCallback(
     (element: HTMLDivElement | null) => {
       onRowElement(node.entry.path, element);
@@ -2587,20 +2618,20 @@ const Row = React.memo(function Row({
   return (
     <div
       ref={handleRowRef}
+      className="spark-filetree-row"
       data-fs-row=""
       data-fs-path={node.entry.path}
       data-fs-dir-path={isDir ? node.entry.path : undefined}
+      data-has-bg={background ? "true" : undefined}
       draggable={!renaming}
       onDragStart={handleDragStart}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={() => setHover(false)}
       aria-selected={selected || active}
       style={{
         ...ROW_STYLE_BASE,
         padding: `0 8px 0 ${rowPaddingLeft}px`,
-        background,
+        ...(background ? { background } : {}),
         color: selected || active ? "var(--ink)" : "var(--ink-dim)",
         opacity: cut ? 0.55 : undefined,
         boxShadow: rowShadow,

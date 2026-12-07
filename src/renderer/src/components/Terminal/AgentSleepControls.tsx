@@ -82,7 +82,7 @@ export function SleepingPaneChip({
         gap: 6,
         padding: "2px 8px",
         borderRadius: 999,
-        maxWidth: "max(80px, calc(100% - 180px))",
+        maxWidth: "max(80px, calc(100% - 220px))",
         minWidth: 0,
         whiteSpace: "nowrap",
         background: "color-mix(in oklab, var(--panel-2) 82%, transparent)",

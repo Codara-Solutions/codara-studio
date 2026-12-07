@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React, { useCallback, useEffect, useMemo } from "react";
 import { GroupedVirtuoso, type GroupedVirtuosoHandle } from "react-virtuoso";
 import type { ReviewDiffFile, ReviewDiffLine } from "@shared/review-notes";
 import { IconButton, MinusGlyph, OpenFileIcon, PlusGlyph, Spinner, UndoIcon, splitPath } from "../git/git-ui";
@@ -62,7 +62,28 @@ function lineTarget(target: EventTarget | null): { path: string; lineIndex: numb
   return { path: row.dataset.path, lineIndex: Number(row.dataset.lineIndex), add: Boolean(target.closest(".rv-add")) };
 }
 
+const REVIEW_VIRTUOSO_STYLE: React.CSSProperties = { height: "100%" };
+const REVIEW_INCREASE_VIEWPORT_BY = { top: 600, bottom: 900 };
+
 export default function ReviewDiffList({ groups, rows, keys, context, dragging, listRef, onLineDown, onLineEnter, onLineKey }: Props): React.ReactElement {
+  const groupCounts = useMemo(() => groups.map((group) => group.rows.length), [groups]);
+  const computeItemKey = useCallback((index: number) => keys[index] ?? index, [keys]);
+  const groupContent = useCallback(
+    (index: number, ctx: ReviewListContext) => {
+      const group = groups[index];
+      return group ? <FileHeader group={group} ctx={ctx} /> : null;
+    },
+    [groups],
+  );
+  const itemContent = useCallback(
+    (index: number, groupIndex: number, _data: unknown, ctx: ReviewListContext) => {
+      const row = rows[index];
+      const group = groups[groupIndex];
+      if (!row || !group) return <div style={{ height: 1 }} />;
+      return <RowView row={row} file={group.file} ctx={ctx} />;
+    },
+    [groups, rows],
+  );
   return (
     <div
       className={`rv-list${dragging ? " is-dragging" : ""}`}
@@ -91,27 +112,19 @@ export default function ReviewDiffList({ groups, rows, keys, context, dragging, 
     >
       <GroupedVirtuoso
         ref={listRef}
-        style={{ height: "100%" }}
+        style={REVIEW_VIRTUOSO_STYLE}
         context={context}
-        groupCounts={groups.map((group) => group.rows.length)}
-        increaseViewportBy={{ top: 600, bottom: 900 }}
-        computeItemKey={(index) => keys[index] ?? index}
-        groupContent={(index, ctx: ReviewListContext) => {
-          const group = groups[index];
-          return group ? <FileHeader group={group} ctx={ctx} /> : null;
-        }}
-        itemContent={(index, groupIndex, _data, ctx: ReviewListContext) => {
-          const row = rows[index];
-          const group = groups[groupIndex];
-          if (!row || !group) return <div style={{ height: 1 }} />;
-          return <RowView row={row} file={group.file} ctx={ctx} />;
-        }}
+        groupCounts={groupCounts}
+        increaseViewportBy={REVIEW_INCREASE_VIEWPORT_BY}
+        computeItemKey={computeItemKey}
+        groupContent={groupContent}
+        itemContent={itemContent}
       />
     </div>
   );
 }
 
-function FileHeader({ group, ctx }: { group: FileGroup; ctx: ReviewListContext }): React.ReactElement {
+const FileHeader = React.memo(function FileHeader({ group, ctx }: { group: FileGroup; ctx: ReviewListContext }): React.ReactElement {
   const { file } = group;
   const { dir, name } = splitPath(file.path);
   const conflicted = ctx.conflicted.has(file.path);
@@ -175,7 +188,7 @@ function FileHeader({ group, ctx }: { group: FileGroup; ctx: ReviewListContext }
       </span>
     </div>
   );
-}
+});
 
 function inRanges(ranges: ReadonlyArray<readonly [number, number]> | undefined, index: number): boolean {
   if (!ranges) return false;
@@ -183,7 +196,7 @@ function inRanges(ranges: ReadonlyArray<readonly [number, number]> | undefined, 
   return false;
 }
 
-function RowView({ row, file, ctx }: { row: ReviewRow; file: ReviewDiffFile; ctx: ReviewListContext }): React.ReactElement {
+const RowView = React.memo(function RowView({ row, file, ctx }: { row: ReviewRow; file: ReviewDiffFile; ctx: ReviewListContext }): React.ReactElement {
   switch (row.kind) {
     case "line": {
       const selection = ctx.selection;
@@ -220,7 +233,7 @@ function RowView({ row, file, ctx }: { row: ReviewRow; file: ReviewDiffFile; ctx
     case "placeholder":
       return <Placeholder row={row} ctx={ctx} />;
   }
-}
+});
 
 function sign(line: ReviewDiffLine): string {
   return line.kind === "add" ? "+" : line.kind === "del" ? "-" : "";

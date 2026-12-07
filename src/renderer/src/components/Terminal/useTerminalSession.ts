@@ -98,6 +98,7 @@ import {
   type TerminalScreenModes,
 } from "./terminalScreenModes";
 import { createTerminalRightClickHandler, isRightButtonReport } from "./terminalRightClick";
+import { isSoftwareGpuActive } from "../../theme/ThemeProvider";
 
 export type { SparkOpenInput };
 
@@ -108,10 +109,47 @@ const FIT_DEBOUNCE_MS = 8;
 // renderer, so a machine that can't hold a context (GPU eviction storms, driver
 // flake) doesn't thrash a new addon on every tab switch.
 const WEBGL_MAX_RELOADS = 3;
-// Release a hidden pane's WebGL2 context and glyph atlas after it stays off
-// screen for 15 s, reclaiming 4-16 MB of GPU/renderer memory per hidden pane.
-// Revealing the pane loads WebGL again before fitting.
-const HIDDEN_WEBGL_RELEASE_MS = 15_000;
+// Keep up to 8 recently visible panes warm with WebGL2 contexts (4 on <=4 GB
+// devices) so switching tabs/workspaces skips shader compile and glyph atlas
+// rebuilds. Only evict the oldest hidden pane when opening a new visible pane
+// past the cap, and always release immediately on hibernation or dispose.
+const MAX_WEBGL_PANES = 8;
+const LOW_MEMORY_MAX_WEBGL_PANES = 4;
+
+interface WebglPoolEntry {
+  isVisible: () => boolean;
+  release: () => void;
+}
+
+const webglLruPool = new Map<string, WebglPoolEntry>();
+
+function maxWebglPanes(): number {
+  const memoryGb =
+    typeof navigator !== "undefined"
+      ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+      : undefined;
+  return typeof memoryGb === "number" && memoryGb <= 4
+    ? LOW_MEMORY_MAX_WEBGL_PANES
+    : MAX_WEBGL_PANES;
+}
+
+function touchWebglPool(sessionId: string, entry?: WebglPoolEntry): void {
+  const next = entry ?? webglLruPool.get(sessionId);
+  if (!next) return;
+  webglLruPool.delete(sessionId);
+  webglLruPool.set(sessionId, next);
+}
+
+function evictHiddenWebglForSlot(incomingSessionId: string): void {
+  const cap = maxWebglPanes();
+  const targetSize = webglLruPool.has(incomingSessionId) ? cap : cap - 1;
+  for (const [id, entry] of webglLruPool) {
+    if (webglLruPool.size <= targetSize) break;
+    if (id === incomingSessionId || entry.isVisible()) continue;
+    webglLruPool.delete(id);
+    entry.release();
+  }
+}
 // Cap concurrent hidden boot restores so restoring many agent panes never
 // thundering-herds disk probes and PTY spawns at once. Visible panes bypass
 // this queue immediately (priority 0).
@@ -243,25 +281,36 @@ function loadTerminalNotifySnapshotShared(): Promise<TerminalNotifySnapshot> | n
   sharedNotifySnapshotExpiresAt = now + SHARED_NOTIFY_SNAPSHOT_TTL_MS;
   return pending;
 }
-// Whether this renderer process can create a WebGL2 context at all. With
-// hardware acceleration off (the Wayland software fallback) it cannot, and
-// the addon then fails inside term.open where the error is swallowed, leaving
-// a handle to an addon that never started. Probed once: the answer cannot
-// change without a restart.
-let webgl2Supported: boolean | null = null;
+// Whether this renderer process has a hardware-backed WebGL2 context. We avoid
+// failIfMajorPerformanceCaveat because Linux Mesa/Intel/AMD/dual-GPU laptops
+// often trip that flag despite having hardware acceleration. Instead we skip
+// WebGL only when main marked software GPU mode or the unmasked renderer names
+// a software rasterizer, and we never latch false on a transient context failure.
+const SOFTWARE_WEBGL_RENDERER_RE =
+  /swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render/i;
+let webgl2ProbeResult: "hardware" | "software" | null = null;
 function canUseWebgl2(): boolean {
-  if (webgl2Supported !== null) return webgl2Supported;
+  if (isSoftwareGpuActive()) return false;
+  if (webgl2ProbeResult === "hardware") return true;
+  if (webgl2ProbeResult === "software") return false;
   try {
-    const gl = document
-      .createElement("canvas")
-      .getContext("webgl2", { failIfMajorPerformanceCaveat: true });
-    webgl2Supported = gl !== null;
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (!gl) return false;
+    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = debugInfo
+      ? String(gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) ?? "")
+      : "";
     // Chromium caps live contexts per window; give the probe's back now.
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    if (renderer && SOFTWARE_WEBGL_RENDERER_RE.test(renderer)) {
+      webgl2ProbeResult = "software";
+      return false;
+    }
+    webgl2ProbeResult = "hardware";
+    return true;
   } catch {
-    webgl2Supported = false;
+    return false;
   }
-  return webgl2Supported;
 }
 // How long to wait after an alt-screen leave before deciding it was an exit.
 // Long enough for the agent's restored frame to reach the rows, short enough
@@ -950,7 +999,7 @@ export function useTerminalSession({
   hibernationRef.current = hibernation;
   const sleepingRef = useRef(false);
   const wakeRef = useRef<(() => void) | null>(null);
-  const releaseHiddenWebglRef = useRef<(() => void) | null>(null);
+  const releaseWebglRef = useRef<(() => void) | null>(null);
   const ensureVisibleWebglRef = useRef<(() => void) | null>(null);
   const promoteBootRestoreRef = useRef<(() => void) | null>(null);
   const onWokeRef = useRef(onWoke);
@@ -1261,7 +1310,8 @@ export function useTerminalSession({
         // retained scrollback finite so renderer memory cannot grow unbounded.
         scrollback: scrollbackLineLimitRef.current,
         allowProposedApi: true,
-        allowTransparency: true,
+        allowTransparency: false,
+        smoothScrollDuration: 0,
         // A glyph a font draws wider than its cell (box drawing and symbols
         // from a fallback font, roman numerals) is squeezed into the cell
         // instead of overlapping its neighbor. WebGL only; never emoji.
@@ -1288,6 +1338,18 @@ export function useTerminalSession({
         },
       });
       termRef.current = term;
+      // Keep 1:1 tracking for high-Hz trackpad pixel scrolling while applying
+      // short smooth tweening to discrete notched mouse-wheel clicks.
+      term.attachCustomWheelEventHandler((event) => {
+        const isDiscreteWheel =
+          event.deltaMode !== 0 ||
+          (Math.abs(event.deltaY) >= 48 && Number.isInteger(event.deltaY));
+        const targetDuration = isDiscreteWheel ? 100 : 0;
+        if (term.options.smoothScrollDuration !== targetDuration) {
+          term.options.smoothScrollDuration = targetDuration;
+        }
+        return true;
+      });
       // Before anything is written: widths are fixed as bytes are parsed.
       applyUnicode11Widths(term);
       const sliceWriter = createSliceWriter(
@@ -1385,6 +1447,7 @@ export function useTerminalSession({
           if (webgl === addon) {
             webgl = null;
             webglLost = true;
+            webglLruPool.delete(sessionId);
           }
           // Disposing the WebGL addon makes xterm fall back to the DOM renderer.
           // The DOM renderer derives a WIDER css cell width than WebGL (it does
@@ -1400,24 +1463,9 @@ export function useTerminalSession({
           refitAfterRendererSwapRef.current?.();
         });
       };
-      const loadWebgl = (): boolean => {
-        if (!canUseWebgl2()) return false;
-        if (!visibleRef.current || hibernatedRef.current) return false;
-        try {
-          const addon = new WebglAddon();
-          attachWebglLossHandler(addon);
-          term.loadAddon(addon);
-          webgl = addon;
-          webglLost = false;
-          return true;
-        } catch {
-          webgl = null;
-          return false;
-        }
-      };
-
-      const releaseHiddenWebgl = () => {
-        if (!webgl || visibleRef.current) return;
+      const releaseWebgl = () => {
+        webglLruPool.delete(sessionId);
+        if (!webgl) return;
         try {
           webgl.dispose();
         } catch {
@@ -1426,15 +1474,44 @@ export function useTerminalSession({
         webgl = null;
         webglLost = false;
       };
-      releaseHiddenWebglRef.current = releaseHiddenWebgl;
+      const webglPoolEntry: WebglPoolEntry = {
+        isVisible: () => visibleRef.current,
+        release: releaseWebgl,
+      };
+      const loadWebgl = (): boolean => {
+        if (!canUseWebgl2()) return false;
+        if (!visibleRef.current || hibernatedRef.current) return false;
+        evictHiddenWebglForSlot(sessionId);
+        try {
+          const addon = new WebglAddon();
+          attachWebglLossHandler(addon);
+          term.loadAddon(addon);
+          webgl = addon;
+          webglLost = false;
+          touchWebglPool(sessionId, webglPoolEntry);
+          return true;
+        } catch {
+          webgl = null;
+          webglLruPool.delete(sessionId);
+          return false;
+        }
+      };
+
+      releaseWebglRef.current = releaseWebgl;
       cleanups.push(() => {
-        if (releaseHiddenWebglRef.current === releaseHiddenWebgl) {
-          releaseHiddenWebglRef.current = null;
+        releaseWebgl();
+        if (releaseWebglRef.current === releaseWebgl) {
+          releaseWebglRef.current = null;
         }
       });
 
       const ensureVisibleWebgl = () => {
-        if (!webgl && !webglLost && visibleRef.current && !hibernatedRef.current) {
+        if (hibernatedRef.current || !visibleRef.current) return;
+        if (webgl) {
+          touchWebglPool(sessionId, webglPoolEntry);
+          return;
+        }
+        if (!webglLost) {
           if (loadWebgl()) refitAfterRendererSwapRef.current?.();
         }
       };
@@ -1497,15 +1574,17 @@ export function useTerminalSession({
               /* ignore */
             }
             webgl = null;
+            webglLruPool.delete(sessionId);
             if (webglReloads < WEBGL_MAX_RELOADS && loadWebgl()) {
               webglReloads += 1;
             }
             // DOM fallback also changes cell metrics and needs a PTY resize.
             refitAfterRendererSwapRef.current?.();
           } else {
-            // Live context — clear any prior reload debt so a single future loss
-            // still gets the full reload budget.
+            // Live context: clear any prior reload debt so a single future loss
+            // still gets the full reload budget, and mark this pane warm in LRU.
             webglReloads = 0;
+            touchWebglPool(sessionId, webglPoolEntry);
           }
         }
         try {
@@ -2424,6 +2503,9 @@ export function useTerminalSession({
       // STATE_POLL_MS tick after refocus resumes full speed on its own, so the
       // timer lifecycle is untouched.
       let lastProcessedTickMs = 0;
+      let outputSeq = 0;
+      let lastPolledOutputSeq = -1;
+      let lastPolledVisible = false;
       const clearCtrlCExitTimer = () => {
         if (ctrlCExitTimer !== null) {
           window.clearTimeout(ctrlCExitTimer);
@@ -2461,11 +2543,14 @@ export function useTerminalSession({
         lastWorkingTail = null;
         idleFrozenTail = null;
         lastProcessedTickMs = 0;
+        lastPolledOutputSeq = -1;
         clearCtrlCExitTimer();
       };
       const tickStatePoller = () => {
         const t = termRef.current;
-        if (!t || !activeRuntime) return;
+        // `sleepingRef.current` is this pane's synchronous truth; the React
+        // `hibernated` prop lags wakeFromSleep until onWoke re-renders.
+        if (!t || !activeRuntime || sleepingRef.current) return;
         const now = Date.now();
         // A pane nobody can see (a hidden window, tab or workspace) only
         // needs its state for notifications and the tab badge, and main
@@ -2478,7 +2563,29 @@ export function useTerminalSession({
         ) {
           return;
         }
+        // Skip tail reads and regex classification on settled panes when zero
+        // new PTY bytes arrived since the last tick and visibility is unchanged.
+        const settled =
+          pendingState === null &&
+          idleSinceMs === null &&
+          baselineIdleSinceMs === null &&
+          uiGoneTicks === 0 &&
+          (confirmedState === "idle" ||
+            confirmedState === "blocked" ||
+            confirmedState === "done" ||
+            (confirmedState === "working" &&
+              activeRuntime !== "claude" &&
+              activeRuntime !== "pi"));
+        if (
+          settled &&
+          outputSeq === lastPolledOutputSeq &&
+          visibleRef.current === lastPolledVisible
+        ) {
+          return;
+        }
         lastProcessedTickMs = now;
+        lastPolledOutputSeq = outputSeq;
+        lastPolledVisible = visibleRef.current;
         const tail = readTerminalTail(t, STATE_TAIL_ROWS);
         let raw = activeRuntime === "codex" ? classifyCodexScreen(tail) : classifyTail(activeRuntime, tail);
         if (activeRuntime === "codex" && raw === "blocked") raw = null;
@@ -2672,10 +2779,27 @@ export function useTerminalSession({
         lastWorkingTail = null;
         idleFrozenTail = null;
         lastProcessedTickMs = 0;
+        lastPolledOutputSeq = -1;
         clearCtrlCExitTimer();
-        if (stateTimer !== null) window.clearInterval(stateTimer);
-        stateTimer = window.setInterval(tickStatePoller, STATE_POLL_MS);
+        if (stateTimer !== null) {
+          window.clearInterval(stateTimer);
+          stateTimer = null;
+        }
+        if (!sleepingRef.current) {
+          stateTimer = window.setInterval(tickStatePoller, STATE_POLL_MS);
+        }
       };
+      const onStatePollerVisibilityChange = () => {
+        if (disposed || !activeRuntime || sleepingRef.current) return;
+        if (!document.hidden) {
+          lastProcessedTickMs = 0;
+          tickStatePoller();
+        }
+      };
+      document.addEventListener("visibilitychange", onStatePollerVisibilityChange);
+      cleanups.push(() => {
+        document.removeEventListener("visibilitychange", onStatePollerVisibilityChange);
+      });
 
       const promoteAgentRuntime = (runtime: PublicAgentRuntime, fromLaunch = false) => {
         activeRuntimeFromLaunch = fromLaunch;
@@ -3271,6 +3395,7 @@ export function useTerminalSession({
       });
 
       const offData = window.spark.pty.onData(sessionId, (data) => {
+        outputSeq += 1;
         // Main ships Uint8Array. xterm.js's parser reassembles partial ANSI
         // sequences across writes when fed Uint8Array, which is what TUIs
         // (claude/codex/Ink) need to render cursor sequences without smearing.
@@ -3691,6 +3816,11 @@ export function useTerminalSession({
           // Codara stopped the idle agent (agent hibernation). Not an exit the
           // user should read as one: keep the output, say how it comes back.
           sleepingRef.current = true;
+          stopStatePoller();
+          cancelAltScreenExitConfirm();
+          clearCtrlCExitTimer();
+          cancelTailRedetect();
+          releaseWebgl();
           term.options.disableStdin = true;
           term.write(`\r\n\x1b[2m[asleep to save memory: press Resume or Enter to continue]\x1b[0m\r\n`);
           onExitRef.current?.(info);
@@ -4677,24 +4807,21 @@ export function useTerminalSession({
     }
   }, [visible]);
 
-  // Free a hidden pane's WebGL2 context and glyph atlas once it stays off
-  // screen past HIDDEN_WEBGL_RELEASE_MS; when a pane stays visible after a
-  // workspace/tab switch, upgrade it to WebGL after a brief settle delay so
-  // rapid workspace switching never stalls compiling WebGL shaders.
+  // Keep up to MAX_WEBGL_PANES recently visible panes warm in the module-level
+  // LRU pool; release immediately when hibernated, and upgrade an evicted pane
+  // on the first rAF when revealed so tab switches do not hitch mid-scroll.
   useEffect(() => {
-    if (visible) {
-      if (hibernated) return;
-      const upgradeTimer = window.setTimeout(() => {
-        if (visibleRef.current && !hibernatedRef.current) {
-          ensureVisibleWebglRef.current?.();
-        }
-      }, 250);
-      return () => window.clearTimeout(upgradeTimer);
+    if (hibernated) {
+      releaseWebglRef.current?.();
+      return;
     }
-    const timer = window.setTimeout(() => {
-      if (!visibleRef.current) releaseHiddenWebglRef.current?.();
-    }, HIDDEN_WEBGL_RELEASE_MS);
-    return () => window.clearTimeout(timer);
+    if (!visible) return;
+    const frame = window.requestAnimationFrame(() => {
+      if (visibleRef.current && !hibernatedRef.current) {
+        ensureVisibleWebglRef.current?.();
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
   }, [visible, hibernated]);
 
   // Agent hibernation: a sleeping pane resumes only once the user asked for

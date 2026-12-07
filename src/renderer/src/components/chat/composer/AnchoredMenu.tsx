@@ -359,21 +359,27 @@ export default function AnchoredMenu({
     // Capture-phase because scroll does not bubble; that is also why the target
     // can be the Document (a page-level scroll), which contains everything and
     // therefore still closes.
+    let scrollRaf: number | null = null;
     const onScroll = (event: Event) => {
       const target = event.target as Node | null;
       const anchor = anchorRef.current;
-      if (!target || !anchor) return;
-      if (!target.contains(anchor)) return;
-      const placed = placedAnchorRef.current;
-      const rect = anchor.getBoundingClientRect();
-      if (
-        placed &&
-        Math.abs(rect.top - placed.top) < 1 &&
-        Math.abs(rect.left - placed.left) < 1
-      ) {
-        return;
-      }
-      onClose();
+      if (!target || !anchor || !target.contains(anchor)) return;
+      if (scrollRaf !== null) return;
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = null;
+        const currentAnchor = anchorRef.current;
+        if (!currentAnchor) return;
+        const placed = placedAnchorRef.current;
+        const rect = currentAnchor.getBoundingClientRect();
+        if (
+          placed &&
+          Math.abs(rect.top - placed.top) < 1 &&
+          Math.abs(rect.left - placed.left) < 1
+        ) {
+          return;
+        }
+        onCloseRef.current();
+      });
     };
     // The anchor can change size while the menu is open, and the old absolute
     // positioning tracked that for free. The @-mention popover is anchored to
@@ -383,7 +389,7 @@ export default function AnchoredMenu({
     //
     // The boundary element is watched too: dragging a section divider in the
     // workspace rail resizes the workspaces scroll container, which moves the
-    // anchor row WITHOUT firing window resize, anchor resize, or a scroll — the
+    // anchor row WITHOUT firing window resize, anchor resize, or a scroll; the
     // open row menu kept its stale fixed coordinates and stranded on top of the
     // Source Control panel. Re-measuring here follows the row and re-runs the
     // boundary flip test.
@@ -403,8 +409,9 @@ export default function AnchoredMenu({
     document.addEventListener("mousedown", onPointerDown, true);
     document.addEventListener("keydown", onKey);
     window.addEventListener("resize", measure);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
+      if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf);
       observer?.disconnect();
       document.removeEventListener("mousedown", onPointerDown, true);
       document.removeEventListener("keydown", onKey);

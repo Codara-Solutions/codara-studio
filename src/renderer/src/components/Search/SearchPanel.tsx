@@ -28,6 +28,7 @@ interface Props {
 
 const HIT_CAP = 1000;
 const DEBOUNCE_MS = 300;
+const VIRTUOSO_STYLE: React.CSSProperties = { height: "100%", width: "100%" };
 
 interface FileGroup {
   path: string;
@@ -271,6 +272,34 @@ function SearchPanel({ open, cwd, onClose, onOpenFile }: Props) {
   }, []);
 
   const rows = useMemo(() => buildRows(results, collapsed), [results, collapsed]);
+  const computeItemKey = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      if (!row) return index;
+      return row.kind === "header"
+        ? `h:${row.group.path}`
+        : `hit:${row.hit.path}:${row.hit.line}:${row.hit.column}:${index}`;
+    },
+    [rows],
+  );
+  const renderItem = useCallback(
+    (index: number) => {
+      const row = rows[index];
+      if (!row) return null;
+      if (row.kind === "header") {
+        return (
+          <FileHeader
+            group={row.group}
+            collapsed={row.collapsed}
+            onToggle={() => toggleGroup(row.group.path)}
+            cwd={cwd ?? ""}
+          />
+        );
+      }
+      return <HitRow hit={row.hit} onClick={() => handleHitClick(row.hit)} />;
+    },
+    [cwd, handleHitClick, rows, toggleGroup],
+  );
 
   const filesCount = results.groups.length;
   const hitCap = summary?.hitCap === true || results.totalHits >= HIT_CAP;
@@ -543,24 +572,11 @@ function SearchPanel({ open, cwd, onClose, onOpenFile }: Props) {
             )
           ) : (
             <Virtuoso
-              style={{ height: "100%", width: "100%" }}
+              style={VIRTUOSO_STYLE}
               totalCount={rows.length}
               overscan={400}
-              itemContent={(index) => {
-                const row = rows[index];
-                if (!row) return null;
-                if (row.kind === "header") {
-                  return (
-                    <FileHeader
-                      group={row.group}
-                      collapsed={row.collapsed}
-                      onToggle={() => toggleGroup(row.group.path)}
-                      cwd={cwd}
-                    />
-                  );
-                }
-                return <HitRow hit={row.hit} onClick={() => handleHitClick(row.hit)} />;
-              }}
+              computeItemKey={computeItemKey}
+              itemContent={renderItem}
             />
           )}
         </div>

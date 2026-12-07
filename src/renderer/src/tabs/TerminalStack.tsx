@@ -79,6 +79,8 @@ import {
   workerSessionsRuntime,
 } from "../workers/launch-commands";
 import { offerWorkerSessions } from "../components/session-search/sessionSearchStore";
+import { commandKeys } from "../shortcuts/bindings";
+import { useBindingTable } from "../shortcuts/BindingTableContext";
 
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
@@ -1137,8 +1139,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         const isZoomed = zoomedPaneId === leaf.paneId;
         const isHiddenByZoom = zoomedPaneId !== null && !isZoomed;
         // Labelled once this tab is a real split: see the paddingTop note on
-        // the pane below. Worker panes carry WorkerPaneHeader instead.
-        const labelled = renderLeaves.length > 1 && !workerTerminal && !leaf.worker;
+        // the pane below. Worker and sleeping panes carry their own header/chip.
+        const labelled =
+          renderLeaves.length > 1 && !workerTerminal && !leaf.worker && !leaf.hibernation;
         // Dock cell: the content itself is mounted by its own Stack and merely
         // positioned at this rect (dockGeometry), so all the grid renders here
         // is the card well behind it. Deliberately carries neither
@@ -1318,6 +1321,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             {workerTerminal && leaf.worker ? (
               <WorkerPaneHeader
                 worker={leaf.worker}
+                visible={visible && !placeOffScreen}
                 // Only when the guard controls could not dock into the inner
                 // tab strip do they float over the tab's top-right corner; the
                 // pane rendered there then keeps its header meta clear of them.
@@ -2517,6 +2521,12 @@ interface PaneToolbarProps {
   sleepNow?: { onSleep: () => Promise<string | null> } | null;
 }
 
+function formatToolbarShortcutTitle(label: string, keys: string[]): string {
+  if (keys.length === 0) return label;
+  const joiner = keys.every((part) => part.length === 1) ? "" : "+";
+  return `${label} (${keys.join(joiner)})`;
+}
+
 function PaneToolbar({
   dragPayload,
   onSmartAdd,
@@ -2531,6 +2541,7 @@ function PaneToolbar({
   keepAwake = null,
   sleepNow = null,
 }: PaneToolbarProps) {
+  const bindingTable = useBindingTable();
   const stop = (e: React.MouseEvent | React.PointerEvent) => e.stopPropagation();
   const [sleeping, setSleeping] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -2590,13 +2601,30 @@ function PaneToolbar({
       setMenuPosition({ top, left });
     };
     updatePosition();
-    const frame = window.requestAnimationFrame(updatePosition);
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
+    let frame: number | null = window.requestAnimationFrame(() => {
+      frame = null;
+      updatePosition();
+    });
+    const scheduleUpdate = () => {
+      if (frame !== null) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        updatePosition();
+      });
+    };
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof Node && plusRef.current && !target.contains(plusRef.current)) {
+        return;
+      }
+      scheduleUpdate();
+    };
+    window.addEventListener("resize", scheduleUpdate);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      window.removeEventListener("resize", scheduleUpdate);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [menuOpen]);
 
@@ -2679,17 +2707,38 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
-        <ToolbarButton title="Copy terminal context" onClick={onCopyContext}>
+        <ToolbarButton
+          title={formatToolbarShortcutTitle(
+            "Copy terminal context",
+            commandKeys(bindingTable, "terminal.copyContext"),
+          )}
+          onClick={onCopyContext}
+        >
           <TerminalContextGlyph size={12} />
         </ToolbarButton>
-        <ToolbarButton title="Split right (Ctrl+\\)" onClick={onSplitRight}>
+        <ToolbarButton
+          title={formatToolbarShortcutTitle(
+            "Split right",
+            commandKeys(bindingTable, "terminal.splitRight"),
+          )}
+          onClick={onSplitRight}
+        >
           <SplitRightIcon size={12} />
         </ToolbarButton>
-        <ToolbarButton title="Split down (Ctrl+Shift+\\)" onClick={onSplitDown}>
+        <ToolbarButton
+          title={formatToolbarShortcutTitle(
+            "Split down",
+            commandKeys(bindingTable, "terminal.splitDown"),
+          )}
+          onClick={onSplitDown}
+        >
           <SplitDownIcon size={12} />
         </ToolbarButton>
         <ToolbarButton
-          title={isZoomed ? "Restore pane (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)"}
+          title={formatToolbarShortcutTitle(
+            isZoomed ? "Restore pane" : "Zoom pane",
+            commandKeys(bindingTable, "terminal.toggleZoom"),
+          )}
           onClick={onToggleZoom}
           active={isZoomed}
         >
@@ -2697,7 +2746,14 @@ function PaneToolbar({
         </ToolbarButton>
         {sleepNow ? <SleepNowButton busy={sleeping} refusal={refusal} onSleep={onSleepNow} /> : null}
         {keepAwake ? <KeepAwakeButton pinned={keepAwake.pinned} onToggle={keepAwake.onToggle} /> : null}
-        <ToolbarButton title="Close pane" onClick={onClose} danger>
+        <ToolbarButton
+          title={formatToolbarShortcutTitle(
+            "Close pane",
+            commandKeys(bindingTable, "terminal.closePane"),
+          )}
+          onClick={onClose}
+          danger
+        >
           <CloseIcon size={12} />
         </ToolbarButton>
         {menuOpen && menuPosition && createPortal(
@@ -3308,21 +3364,47 @@ function formatWorkerElapsed(startMs: number, now: number): string {
   return `${seconds}s`;
 }
 
-function WorkerElapsedText({ startedAt }: { startedAt: string | undefined }) {
+function WorkerElapsedText({
+  startedAt,
+  visible = true,
+}: {
+  startedAt: string | undefined;
+  visible?: boolean;
+}) {
   const spanRef = useRef<HTMLSpanElement | null>(null);
   const startMs = startedAt ? Date.parse(startedAt) : Number.NaN;
   const valid = Number.isFinite(startMs);
   useEffect(() => {
-    if (!valid) return;
+    if (!valid || !visible) return;
+    let timer: number | null = null;
     const update = () => {
       if (spanRef.current) {
         spanRef.current.textContent = formatWorkerElapsed(startMs, Date.now());
       }
     };
-    update();
-    const timer = window.setInterval(update, 1_000);
-    return () => window.clearInterval(timer);
-  }, [startMs, valid]);
+    const start = () => {
+      update();
+      if (timer === null) {
+        timer = window.setInterval(update, 1_000);
+      }
+    };
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+    if (!document.hidden) start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [startMs, valid, visible]);
   if (!valid) return null;
   return (
     <span ref={spanRef} style={{ flex: "0 0 auto", fontVariantNumeric: "tabular-nums" }}>
@@ -3334,16 +3416,18 @@ function WorkerElapsedText({ startedAt }: { startedAt: string | undefined }) {
 // Per-pane header row for Cora worker terminals: names the worker (task
 // title), shows attempt ordinal / runtime / live elapsed, and carries the
 // status word that used to float on the WorkerChip overlay. Restrained on
-// purpose — hairline bottom rule, muted metadata, tone color reserved for the
-// status word — and it sits in normal flow above the terminal so it never
+// purpose: hairline bottom rule, muted metadata, tone color reserved for the
+// status word, and it sits in normal flow above the terminal so it never
 // covers output. Clicks bubble to the pane wrapper, so the header also
-// selects its pane; the aria-label keeps the "… Cora <status>" phrasing the
+// selects its pane; the aria-label keeps the "... Cora <status>" phrasing the
 // chip announced.
 function WorkerPaneHeader({
   worker,
+  visible = true,
   reserveControlsSpace,
 }: {
   worker: TerminalLeafWorker;
+  visible?: boolean;
   reserveControlsSpace?: boolean;
 }) {
   const tone = deriveChipTone(worker);
@@ -3440,7 +3524,7 @@ function WorkerPaneHeader({
           {engine}
         </span>
       ) : null}
-      <WorkerElapsedText startedAt={elapsedStart} />
+      <WorkerElapsedText startedAt={elapsedStart} visible={visible} />
       {/* Only the status word is a live region — the ticking elapsed readout
           above must stay outside it, or it would be announced every second. */}
       <span
@@ -3531,7 +3615,7 @@ function WorkerChip({ worker }: { worker: TerminalLeafWorker }) {
         // a nowrap label overflow into the toolbar). The label span — not this
         // container — owns the ellipsis, so the live dot's glow is never
         // clipped.
-        maxWidth: "max(80px, calc(100% - 180px))",
+        maxWidth: "max(80px, calc(100% - 220px))",
         minWidth: 0,
         whiteSpace: "nowrap",
         // A panel veil over the terminal canvas keeps the label legible

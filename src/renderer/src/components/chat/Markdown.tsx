@@ -1,8 +1,12 @@
-import React, { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
-import { rehypeHighlightShared } from "../../lib/rehype-highlight-shared";
+import {
+  getHighlightLanguageVersion,
+  rehypeHighlightShared,
+  subscribeHighlightLanguageLoaded,
+} from "../../lib/rehype-highlight-shared";
 import {
   classifyChatHref,
   codeSpanFileReference,
@@ -24,6 +28,44 @@ const REMARK_PLUGINS = [remarkGfm, remarkBreaks, remarkTabLinks];
 // react-markdown still rebuilds its processor per render; the shared plugin
 // keeps the highlighter it attaches from being rebuilt with it.
 const REHYPE_PLUGINS = [rehypeHighlightShared];
+
+const MarkdownStreamingContext = React.createContext(false);
+
+const MAX_RENDERED_MARKDOWN_CACHE = 256;
+const MAX_CACHED_MARKDOWN_CHARS = 128_000;
+const renderedMarkdownCache = new Map<string, React.ReactElement>();
+let renderedCacheGrammarVersion = -1;
+
+function renderCachedMarkdown(text: string, grammarVersion: number): React.ReactElement {
+  if (grammarVersion !== renderedCacheGrammarVersion) {
+    renderedMarkdownCache.clear();
+    renderedCacheGrammarVersion = grammarVersion;
+  }
+  const cacheable = text.length <= MAX_CACHED_MARKDOWN_CHARS;
+  if (cacheable) {
+    const cached = renderedMarkdownCache.get(text);
+    if (cached) {
+      renderedMarkdownCache.delete(text);
+      renderedMarkdownCache.set(text, cached);
+      return cached;
+    }
+  }
+  const rendered = ReactMarkdown({
+    remarkPlugins: REMARK_PLUGINS,
+    rehypePlugins: REHYPE_PLUGINS,
+    components: COMPONENTS,
+    urlTransform: chatUrlTransform,
+    children: text,
+  });
+  if (cacheable) {
+    if (renderedMarkdownCache.size >= MAX_RENDERED_MARKDOWN_CACHE) {
+      const oldest = renderedMarkdownCache.keys().next().value;
+      if (oldest !== undefined) renderedMarkdownCache.delete(oldest);
+    }
+    renderedMarkdownCache.set(text, rendered);
+  }
+  return rendered;
+}
 
 // The workspace that relative paths in an answer belong to. Null (the
 // default) keeps links external-only, for markdown rendered outside a run.
@@ -151,7 +193,7 @@ function CopyCodeButton({ getText }: { getText: () => string }) {
           setCopied(true);
           if (timer.current !== null) window.clearTimeout(timer.current);
           timer.current = window.setTimeout(() => setCopied(false), 1200);
-        });
+        }).catch(() => undefined);
       }}
     >
       {copied ? "Copied" : "Copy"}
@@ -202,14 +244,16 @@ function Markdown({ text, streaming = false }: { text: string; streaming?: boole
   // The newline between pieces is the text node the whole document's hast
   // puts between top-level blocks, so the DOM matches an unsplit render.
   return (
-    <div className="cora-md">
-      {blocks.map((block, index) => (
-        <React.Fragment key={index}>
-          {index > 0 && "\n"}
-          <MarkdownBlock text={block} />
-        </React.Fragment>
-      ))}
-    </div>
+    <MarkdownStreamingContext.Provider value={streaming}>
+      <div className="cora-md">
+        {blocks.map((block, index) => (
+          <React.Fragment key={index}>
+            {index > 0 && "\n"}
+            <MarkdownBlock text={block} />
+          </React.Fragment>
+        ))}
+      </div>
+    </MarkdownStreamingContext.Provider>
   );
 }
 
@@ -217,7 +261,17 @@ export default React.memo(Markdown);
 
 // Memoized per piece: while a reply streams, only the piece still growing
 // gets new text, so the finished ones above it are never parsed again.
+// Completed (non-streaming) messages reuse a module-level LRU cache of rendered
+// React element trees so Virtuoso scroll-back mounts without re-parsing.
 const MarkdownBlock = React.memo(function MarkdownBlock({ text }: { text: string }) {
+  const streaming = useContext(MarkdownStreamingContext);
+  const grammarVersion = useSyncExternalStore(
+    subscribeHighlightLanguageLoaded,
+    getHighlightLanguageVersion,
+  );
+  if (!streaming) {
+    return renderCachedMarkdown(text, grammarVersion);
+  }
   return (
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}

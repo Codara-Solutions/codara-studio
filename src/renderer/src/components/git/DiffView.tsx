@@ -1,6 +1,16 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
+import { Virtuoso } from "react-virtuoso";
 import type { GitConflictSide, GitDiff, GitDiffLine, GitDiffLineKind } from "@shared/types";
 import { BackIcon, IconButton, OpenFileIcon, Spinner, splitPath } from "./git-ui";
+
+const DIFF_VIRTUALIZE_THRESHOLD = 200;
+const DIFF_VIRTUOSO_STYLE: React.CSSProperties = {
+  height: "100%",
+  width: "100%",
+  fontFamily: "var(--font-mono)",
+  fontSize: 11,
+};
+const DIFF_VIRTUOSO_OVERSCAN = { top: 400, bottom: 600 };
 
 interface Props {
   path: string;
@@ -247,39 +257,98 @@ export default function DiffView({
     return Math.max(2, String(max).length);
   }, [renderLines]);
 
-  async function runApply(id: string, fn: () => Promise<{ ok: boolean; error?: string }>) {
-    if (busy) return;
-    setBusy(id);
-    setError(null);
-    try {
-      const result = await fn();
-      if (result.ok) {
-        // GitPanel reloads the diff on the version bump; reset transient UI.
-        setConfirmDiscard(null);
-        onChanged();
-      } else {
-        setError(result.error ?? "Operation failed.");
+  const runApply = useCallback(
+    async (id: string, fn: () => Promise<{ ok: boolean; error?: string }>) => {
+      if (busy) return;
+      setBusy(id);
+      setError(null);
+      try {
+        const result = await fn();
+        if (result.ok) {
+          // GitPanel reloads the diff on the version bump; reset transient UI.
+          setConfirmDiscard(null);
+          onChanged();
+        } else {
+          setError(result.error ?? "Operation failed.");
+        }
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setBusy(null);
       }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  }
+    },
+    [busy, onChanged],
+  );
 
-  function applyHunk(hunk: Hunk, kind: ApplyKind): void {
-    if (!structure) return;
-    const patch = buildHunkPatch(structure, hunk);
-    const id = `hunk:${hunk.index}:${kind}`;
-    if (kind === "stageHunk") {
-      void runApply(id, () => window.spark.git.applyPatch(cwd, patch, { cached: true, reverse: false }));
-    } else if (kind === "unstageHunk") {
-      void runApply(id, () => window.spark.git.applyPatch(cwd, patch, { cached: true, reverse: true }));
-    } else {
-      // Discard: reverse-apply to the working tree.
-      void runApply(id, () => window.spark.git.applyPatch(cwd, patch, { cached: false, reverse: true }));
-    }
-  }
+  const applyHunk = useCallback(
+    (hunk: Hunk, kind: ApplyKind): void => {
+      if (!structure) return;
+      const patch = buildHunkPatch(structure, hunk);
+      const id = `hunk:${hunk.index}:${kind}`;
+      if (kind === "stageHunk") {
+        void runApply(id, () => window.spark.git.applyPatch(cwd, patch, { cached: true, reverse: false }));
+      } else if (kind === "unstageHunk") {
+        void runApply(id, () => window.spark.git.applyPatch(cwd, patch, { cached: true, reverse: true }));
+      } else {
+        // Discard: reverse-apply to the working tree.
+        void runApply(id, () => window.spark.git.applyPatch(cwd, patch, { cached: false, reverse: true }));
+      }
+    },
+    [cwd, runApply, structure],
+  );
+
+  const handleStageHunk = useCallback((h: Hunk) => applyHunk(h, "stageHunk"), [applyHunk]);
+  const handleUnstageHunk = useCallback((h: Hunk) => applyHunk(h, "unstageHunk"), [applyHunk]);
+  const handleDiscardHunk = useCallback(
+    (h: Hunk) => {
+      if (confirmDiscard === h.index) applyHunk(h, "discardHunk");
+      else setConfirmDiscard(h.index);
+    },
+    [applyHunk, confirmDiscard],
+  );
+  const handleCancelConfirm = useCallback(() => setConfirmDiscard(null), []);
+
+  const computeItemKey = useCallback(
+    (index: number) => renderLines[index]?.index ?? index,
+    [renderLines],
+  );
+  const renderDiffItem = useCallback(
+    (index: number) => {
+      const r = renderLines[index];
+      if (!r) return null;
+      if (r.line.kind === "hunk") {
+        return (
+          <HunkRow
+            hunk={hunksByIndex.get(r.index)!}
+            staged={staged}
+            showActions={canPartialStage}
+            gutterWidth={gutterWidth}
+            busy={busy}
+            anyBusy={busy !== null}
+            confirmDiscard={confirmDiscard}
+            onStage={handleStageHunk}
+            onUnstage={handleUnstageHunk}
+            onDiscard={handleDiscardHunk}
+            onCancelConfirm={handleCancelConfirm}
+          />
+        );
+      }
+      return <DiffLineRow render={r} gutterWidth={gutterWidth} />;
+    },
+    [
+      busy,
+      canPartialStage,
+      confirmDiscard,
+      gutterWidth,
+      handleCancelConfirm,
+      handleDiscardHunk,
+      handleStageHunk,
+      handleUnstageHunk,
+      hunksByIndex,
+      renderLines,
+      staged,
+    ],
+  );
 
   function applyAll(kind: ApplyKind): void {
     if (!structure || structure.hunks.length === 0) return;
@@ -436,7 +505,20 @@ export default function DiffView({
 
       {error && <ApplyError text={error} onDismiss={() => setError(null)} />}
 
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflow:
+            !loading &&
+            diff &&
+            !diff.error &&
+            !diff.binary &&
+            renderLines.length > DIFF_VIRTUALIZE_THRESHOLD
+              ? "hidden"
+              : "auto",
+        }}
+      >
         {loading ? (
           <DiffHint>
             <Spinner /> <span style={{ marginLeft: 8 }}>Loading diff…</span>
@@ -449,31 +531,19 @@ export default function DiffView({
           <DiffHint eyebrow="Binary">Binary file, no inline preview.</DiffHint>
         ) : diff.lines.length === 0 ? (
           <DiffHint eyebrow="No changes">No textual changes to show.</DiffHint>
+        ) : renderLines.length > DIFF_VIRTUALIZE_THRESHOLD ? (
+          <Virtuoso
+            style={DIFF_VIRTUOSO_STYLE}
+            totalCount={renderLines.length}
+            increaseViewportBy={DIFF_VIRTUOSO_OVERSCAN}
+            computeItemKey={computeItemKey}
+            itemContent={renderDiffItem}
+          />
         ) : (
           <div style={{ fontFamily: "var(--font-mono)", fontSize: 11 }}>
-            {renderLines.map((r) =>
-              r.line.kind === "hunk" ? (
-                <HunkRow
-                  key={r.index}
-                  hunk={hunksByIndex.get(r.index)!}
-                  staged={staged}
-                  showActions={canPartialStage}
-                  gutterWidth={gutterWidth}
-                  busy={busy}
-                  anyBusy={busy !== null}
-                  confirmDiscard={confirmDiscard}
-                  onStage={(h) => applyHunk(h, "stageHunk")}
-                  onUnstage={(h) => applyHunk(h, "unstageHunk")}
-                  onDiscard={(h) => {
-                    if (confirmDiscard === h.index) applyHunk(h, "discardHunk");
-                    else setConfirmDiscard(h.index);
-                  }}
-                  onCancelConfirm={() => setConfirmDiscard(null)}
-                />
-              ) : (
-                <DiffLineRow key={r.index} render={r} gutterWidth={gutterWidth} />
-              ),
-            )}
+            {renderLines.map((r, index) => (
+              <React.Fragment key={r.index}>{renderDiffItem(index)}</React.Fragment>
+            ))}
           </div>
         )}
       </div>
@@ -562,7 +632,7 @@ function Gutter({ value, width }: { value: number | null; width: number }): Reac
 
 // ── Hunk header row, with hover-revealed stage / unstage / discard ────────────
 
-function HunkRow({
+const HunkRow = React.memo(function HunkRow({
   hunk,
   staged,
   showActions,
@@ -587,7 +657,6 @@ function HunkRow({
   onDiscard: (h: Hunk) => void;
   onCancelConfirm: () => void;
 }): React.ReactElement {
-  const [hover, setHover] = useState(false);
   const gw = gutterWidth * GUTTER_DIGIT + 8;
   const armed = confirmDiscard === hunk.index;
   const stageBusy = busy === `hunk:${hunk.index}:stageHunk`;
@@ -598,9 +667,9 @@ function HunkRow({
 
   return (
     <div
-      onMouseEnter={() => setHover(true)}
+      className="spark-hover-row"
+      data-armed={armed ? "true" : undefined}
       onMouseLeave={() => {
-        setHover(false);
         if (armed) onCancelConfirm();
       }}
       style={{
@@ -636,6 +705,7 @@ function HunkRow({
       </span>
       {showActions && (
         <span
+          className="spark-hover-reveal"
           style={{
             flex: `0 0 ${slotWidth}px`,
             display: "flex",
@@ -645,43 +715,42 @@ function HunkRow({
             paddingRight: 4,
           }}
         >
-          {hover &&
-            (staged ? (
+          {staged ? (
+            <IconButton
+              title="Unstage this hunk"
+              onClick={() => onUnstage(hunk)}
+              disabled={anyBusy}
+              size={18}
+            >
+              {unstageBusy ? <Spinner size={11} /> : <MinusGlyph />}
+            </IconButton>
+          ) : (
+            <>
               <IconButton
-                title="Unstage this hunk"
-                onClick={() => onUnstage(hunk)}
+                title={armed ? "Click again to discard this hunk" : "Discard this hunk"}
+                danger
+                active={armed}
+                disabled={anyBusy}
+                onClick={() => onDiscard(hunk)}
+                size={18}
+              >
+                {discardBusy ? <Spinner size={11} /> : <UndoIcon />}
+              </IconButton>
+              <IconButton
+                title="Stage this hunk"
+                onClick={() => onStage(hunk)}
                 disabled={anyBusy}
                 size={18}
               >
-                {unstageBusy ? <Spinner size={11} /> : <MinusGlyph />}
+                {stageBusy ? <Spinner size={11} /> : <PlusGlyph />}
               </IconButton>
-            ) : (
-              <>
-                <IconButton
-                  title={armed ? "Click again to discard this hunk" : "Discard this hunk"}
-                  danger
-                  active={armed}
-                  disabled={anyBusy}
-                  onClick={() => onDiscard(hunk)}
-                  size={18}
-                >
-                  {discardBusy ? <Spinner size={11} /> : <UndoIcon />}
-                </IconButton>
-                <IconButton
-                  title="Stage this hunk"
-                  onClick={() => onStage(hunk)}
-                  disabled={anyBusy}
-                  size={18}
-                >
-                  {stageBusy ? <Spinner size={11} /> : <PlusGlyph />}
-                </IconButton>
-              </>
-            ))}
+            </>
+          )}
         </span>
       )}
     </div>
   );
-}
+});
 
 // ── Per-file action bar ───────────────────────────────────────────────────────
 

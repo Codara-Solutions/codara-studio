@@ -112,29 +112,17 @@ const LAZY_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
 
 const MAX_HIGHLIGHT_CACHE_ENTRIES = 400;
 const MAX_CACHED_CODE_CHARS = 64_000;
+// Highlighted token spans are produced by lowlight as pure read-only text/span
+// nodes and rehypeHighlightShared runs last in every pipeline, so returning the
+// cached children array directly avoids deep-cloning every token on cache hits.
 const highlightCache = new Map<string, ElementContent[]>();
-
-function cloneHastNode(node: ElementContent): ElementContent {
-  if (node.type === "element") {
-    const props = node.properties ? { ...node.properties } : {};
-    if (Array.isArray(props.className)) {
-      props.className = [...props.className];
-    }
-    return {
-      ...node,
-      properties: props,
-      children: node.children.map(cloneHastNode),
-    };
-  }
-  return { ...node };
-}
 
 function getCachedHighlight(key: string): ElementContent[] | undefined {
   const cached = highlightCache.get(key);
   if (!cached) return undefined;
   highlightCache.delete(key);
   highlightCache.set(key, cached);
-  return cached.map(cloneHastNode);
+  return cached;
 }
 
 function putCachedHighlight(key: string, children: ElementContent[]): void {
@@ -143,7 +131,7 @@ function putCachedHighlight(key: string, children: ElementContent[]): void {
     const oldest = highlightCache.keys().next().value;
     if (oldest !== undefined) highlightCache.delete(oldest);
   }
-  highlightCache.set(key, children.map(cloneHastNode));
+  highlightCache.set(key, children);
 }
 
 type LowlightInstance = ReturnType<typeof createLowlight>;

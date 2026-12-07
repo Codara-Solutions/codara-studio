@@ -34,7 +34,20 @@ export default function QuickCommandsPalette({ api, onClose, onAdd, onEdit }: Qu
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const keyboardMoveRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const previousRef = useRef<HTMLElement | null>(null);
+  const handleRowPointerMove = (index: number, event: React.MouseEvent) => {
+    const prev = lastPointerRef.current;
+    if (
+      prev &&
+      Math.abs(event.clientX - prev.x) < 2 &&
+      Math.abs(event.clientY - prev.y) < 2
+    ) {
+      return;
+    }
+    lastPointerRef.current = { x: event.clientX, y: event.clientY };
+    setSelected((current) => (current === index ? current : index));
+  };
 
   const rows = useMemo(() => paletteRows(api.commands, api.repoKey, filter), [api.commands, api.repoKey, filter]);
   const hasCommands = rows.length > 1;
@@ -205,7 +218,7 @@ export default function QuickCommandsPalette({ api, onClose, onAdd, onEdit }: Qu
                   aria-selected={isSelected}
                   data-qc-index={index}
                   data-quick-command={row.kind === "command" ? row.command.id : undefined}
-                  onMouseEnter={() => setSelected(index)}
+                  onMouseMove={isSelected ? undefined : (event) => handleRowPointerMove(index, event)}
                   onClick={() => choose(row)}
                   style={{
                     display: "flex",

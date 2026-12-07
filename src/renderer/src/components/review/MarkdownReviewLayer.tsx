@@ -93,6 +93,20 @@ function readSelection(container: HTMLElement): TextPick | null {
   };
 }
 
+function samePick(a: TextPick | null, b: TextPick | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.startLine === b.startLine &&
+    a.endLine === b.endLine &&
+    a.quote === b.quote &&
+    Math.abs(a.rect.left - b.rect.left) < 0.5 &&
+    Math.abs(a.rect.top - b.rect.top) < 0.5 &&
+    Math.abs(a.rect.bottom - b.rect.bottom) < 0.5 &&
+    Math.abs(a.rect.right - b.rect.right) < 0.5
+  );
+}
+
 function where(pick: TextPick): string {
   return pick.startLine === pick.endLine ? `line ${pick.startLine}` : `lines ${pick.startLine}-${pick.endLine}`;
 }
@@ -106,6 +120,8 @@ export default function MarkdownReviewLayer({ containerRef, basePath, text }: Pr
     [basePath, notes],
   );
   const [pick, setPick] = useState<TextPick | null>(null);
+  const pickRef = useRef<TextPick | null>(null);
+  pickRef.current = pick;
   const [composing, setComposing] = useState<TextPick | null>(null);
   const [error, setError] = useState<string | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -120,17 +136,27 @@ export default function MarkdownReviewLayer({ containerRef, basePath, text }: Pr
     const update = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
+        timer = null;
         const container = containerRef.current;
-        setPick(container ? readSelection(container) : null);
+        const next = container ? readSelection(container) : null;
+        setPick((current) => (samePick(current, next) ? current : next));
       }, 40);
+    };
+    const onScroll = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+        if (pickRef.current !== null) setPick(null);
+        return;
+      }
+      update();
     };
     document.addEventListener("selectionchange", update);
     const container = containerRef.current;
-    container?.addEventListener("scroll", update, { passive: true });
+    container?.addEventListener("scroll", onScroll, { passive: true });
     return () => {
       if (timer) clearTimeout(timer);
       document.removeEventListener("selectionchange", update);
-      container?.removeEventListener("scroll", update);
+      container?.removeEventListener("scroll", onScroll);
     };
   }, [composing, containerRef, workspaceId]);
 

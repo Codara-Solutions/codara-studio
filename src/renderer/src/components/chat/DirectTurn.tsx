@@ -24,7 +24,7 @@ import { workerRows, type WorkerRow } from "./worker-view";
 // (model, time, changed files) sit on one quiet line, and Details goes inside
 // the worker for its brief, report and raw output. The reply is the message
 // the pass leaves below.
-export default function DirectTurnWork({ item, runId }: { item: StepItem; runId: string }) {
+function DirectTurnWork({ item, runId }: { item: StepItem; runId: string }) {
   const worker = item.workers[0] ?? null;
   const row = React.useContext(StepWorkerRowsContext).get(worker?.id ?? "");
   const stoppedByUser = item.direct?.stopped === true;
@@ -140,12 +140,18 @@ export default function DirectTurnWork({ item, runId }: { item: StepItem; runId:
   );
 }
 
-function DirectWorkRow({ row, live }: { row: WorkerRow; live: boolean }) {
-  if (row.kind === "turn") return <TurnSegments segments={liveTurnSegments(row.blocks)} live={live} />;
+export default React.memo(DirectTurnWork);
+
+const DirectWorkRow = React.memo(function DirectWorkRow({ row, live }: { row: WorkerRow; live: boolean }) {
+  const segments = useMemo(
+    () => (row.kind === "turn" ? liveTurnSegments(row.blocks) : null),
+    [row],
+  );
+  if (row.kind === "turn") return <TurnSegments segments={segments ?? []} live={live} />;
   if (row.kind === "message") return <DirectMessageRow row={row} />;
   const text = row.kind === "note" ? row.text : `${row.count.toLocaleString()} earlier steps were not kept.`;
   return <div style={{ fontSize: 12, color: "var(--muted)" }}>{text}</div>;
-}
+});
 
 // A pass whose worker is not listed: read from the step, so a pass that
 // failed or was stopped before its worker existed never reads "Starting".

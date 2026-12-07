@@ -41,6 +41,7 @@ type Pick = { kind: "file"; row: FileRow } | { kind: "home"; hit: HomeFileHit } 
 const DISPLAY_LIMIT = 250;
 const DEBOUNCE_MS = 250;
 const FILE_LIST_CACHE_MS = 30_000;
+const VIRTUOSO_STYLE: React.CSSProperties = { height: "100%", width: "100%" };
 
 function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props) {
   const [query, setQuery] = useState("");
@@ -59,6 +60,7 @@ function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props
   const loadGenerationRef = useRef(0);
   const loadedWorkspaceRef = useRef<{ cwd: string; at: number } | null>(null);
   const keyboardMoveRef = useRef(false);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   // Deferred Enter: the keydown handler flushed the scoring debounce and
   // parked the query it wants opened; the effect below `openPick` completes
   // the open on the first render where the rows reflect exactly that query.
@@ -81,6 +83,7 @@ function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props
     // tab once the panel has closed (Escape) or opened again.
     pickGenerationRef.current += 1;
     pendingOpenQueryRef.current = null;
+    lastPointerRef.current = null;
     if (!open) return;
     setPickError(null);
     setQuery("");
@@ -435,6 +438,80 @@ function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props
     ],
   );
 
+  const handleRowPointerMove = useCallback(
+    (pick: number, event: React.MouseEvent) => {
+      const prev = lastPointerRef.current;
+      if (
+        prev &&
+        Math.abs(event.clientX - prev.x) < 2 &&
+        Math.abs(event.clientY - prev.y) < 2
+      ) {
+        return;
+      }
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      setSelectedIndex((current) => (current === pick ? current : pick));
+    },
+    [],
+  );
+
+  const computeItemKey = useCallback(
+    (index: number) => {
+      const item = items[index];
+      if (!item) return index;
+      if (item.kind === "file") return `f:${item.row.entry.path}`;
+      if (item.kind === "path") return `p:${item.hit.path}`;
+      if (item.kind === "home") return `h:${item.hit.path}`;
+      if (item.kind === "heading") return "heading:elsewhere";
+      return `status:${index}:${item.text}`;
+    },
+    [items],
+  );
+
+  const renderItem = useCallback(
+    (index: number) => {
+      const item = items[index];
+      if (!item) return null;
+      if (item.kind === "heading") return <SectionHeading />;
+      if (item.kind === "status") return <SectionStatus text={item.text} danger={item.danger} />;
+      const pick = item.pick;
+      const active = pick === selectedIndex;
+      if (item.kind === "path") {
+        const openHere = item.hit.kind === "folder";
+        return (
+          <FileResultRow
+            name={item.hit.name}
+            isDir={item.hit.isDir}
+            directory={openHere ? "Open as workspace" : item.hit.label}
+            title={item.hit.path}
+            active={active}
+            onMouseMove={active ? undefined : (event) => handleRowPointerMove(pick, event)}
+            onClick={() => openPick(picks[pick])}
+          />
+        );
+      }
+      return item.kind === "file" ? (
+        <FileResultRow
+          name={item.row.entry.name}
+          directory={item.row.directory}
+          title={item.row.entry.path}
+          active={active}
+          onMouseMove={active ? undefined : (event) => handleRowPointerMove(pick, event)}
+          onClick={() => openPick(picks[pick])}
+        />
+      ) : (
+        <FileResultRow
+          name={item.hit.name}
+          directory={homeDirectoryLabel(item.hit.rel)}
+          title={item.hit.path}
+          active={active}
+          onMouseMove={active ? undefined : (event) => handleRowPointerMove(pick, event)}
+          onClick={() => openPick(picks[pick])}
+        />
+      );
+    },
+    [handleRowPointerMove, items, openPick, picks, selectedIndex],
+  );
+
   if (!open) return null;
 
   return (
@@ -629,50 +706,12 @@ function FileSearchPanel({ open, cwd, onClose, onOpenFile, onOpenFolder }: Props
           ) : (
             <Virtuoso
               ref={virtuosoRef}
-              style={{ height: "100%", width: "100%" }}
+              style={VIRTUOSO_STYLE}
               fixedItemHeight={RESULT_ROW_HEIGHT}
               totalCount={items.length}
               overscan={400}
-              itemContent={(index) => {
-                const item = items[index];
-                if (!item) return null;
-                if (item.kind === "heading") return <SectionHeading />;
-                if (item.kind === "status") return <SectionStatus text={item.text} danger={item.danger} />;
-                const pick = item.pick;
-                if (item.kind === "path") {
-                  const openHere = item.hit.kind === "folder";
-                  return (
-                    <FileResultRow
-                      name={item.hit.name}
-                      isDir={item.hit.isDir}
-                      directory={openHere ? "Open as workspace" : item.hit.label}
-                      title={item.hit.path}
-                      active={pick === selectedIndex}
-                      onMouseEnter={() => setSelectedIndex(pick)}
-                      onClick={() => openPick(picks[pick])}
-                    />
-                  );
-                }
-                return item.kind === "file" ? (
-                  <FileResultRow
-                    name={item.row.entry.name}
-                    directory={item.row.directory}
-                    title={item.row.entry.path}
-                    active={pick === selectedIndex}
-                    onMouseEnter={() => setSelectedIndex(pick)}
-                    onClick={() => openPick(picks[pick])}
-                  />
-                ) : (
-                  <FileResultRow
-                    name={item.hit.name}
-                    directory={homeDirectoryLabel(item.hit.rel)}
-                    title={item.hit.path}
-                    active={pick === selectedIndex}
-                    onMouseEnter={() => setSelectedIndex(pick)}
-                    onClick={() => openPick(picks[pick])}
-                  />
-                );
-              }}
+              computeItemKey={computeItemKey}
+              itemContent={renderItem}
             />
           )}
         </div>
@@ -791,7 +830,7 @@ function FileResultRow({
   directory,
   title,
   active,
-  onMouseEnter,
+  onMouseMove,
   onClick,
 }: {
   name: string;
@@ -799,7 +838,7 @@ function FileResultRow({
   directory: string;
   title: string;
   active: boolean;
-  onMouseEnter: () => void;
+  onMouseMove?: (event: React.MouseEvent) => void;
   onClick: () => void;
 }) {
   return (
@@ -807,7 +846,7 @@ function FileResultRow({
       role="button"
       tabIndex={-1}
       aria-selected={active}
-      onMouseEnter={onMouseEnter}
+      onMouseMove={onMouseMove}
       onClick={onClick}
       title={title}
       // The selected row is the inset capsule every palette and glass menu

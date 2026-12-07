@@ -11,11 +11,9 @@ import FindBar from "../find/FindBar";
 import { useGridFind, type GridSource } from "../find/useGridFind";
 import { isShown } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
+import { attachZoomWheelListener } from "../zoom/useViewerZoom";
 import { wheelPixels } from "../zoom/zoom-math";
 import "./csv.css";
-
-// Cmd+wheel zooms on macOS only, as in the other viewers (useViewerZoom).
-const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
 interface ViewSettings {
   delimiter: CsvDelimiter;
@@ -233,19 +231,17 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
       zoom: (action) => (action === "reset" ? setFontSize(() => defaults.fontSize) : step(action === "in" ? 1 : -1)),
     });
     let carry = 0;
-    const onWheel = (event: WheelEvent) => {
-      if (!(event.ctrlKey || (IS_MAC && event.metaKey))) return;
-      event.preventDefault();
+    const offWheel = attachZoomWheelListener(grid, (event) => {
       const pixels = wheelPixels(event.deltaY, event.deltaMode);
       carry = Math.sign(pixels) === Math.sign(carry) ? carry + pixels : pixels;
-      if (Math.abs(carry) < 50) return;
+      if (Math.abs(carry) < 50) return true;
       carry = 0;
       step(pixels < 0 ? 1 : -1);
-    };
-    grid.addEventListener("wheel", onWheel, { passive: false });
+      return true;
+    });
     return () => {
       off();
-      grid.removeEventListener("wheel", onWheel);
+      offWheel();
     };
   }, []);
   const cellClass = (column: number) => settings.freeze && column === firstVisible ? " csv-frozen" : "";

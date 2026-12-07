@@ -68,6 +68,8 @@ export default function TooltipHost() {
     };
     const onOver = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
+      const shown = timer.shown();
+      if (shown && !shown.isConnected) timer.dismiss();
       const el = tipTarget(event.target);
       if (el === hovered) return;
       if (hovered) timer.leave(hovered);
@@ -76,6 +78,8 @@ export default function TooltipHost() {
       enter(el);
     };
     const onOut = (event: PointerEvent) => {
+      const shown = timer.shown();
+      if (shown && !shown.isConnected) timer.dismiss();
       if (!hovered || (event.relatedTarget instanceof Node && hovered.contains(event.relatedTarget))) return;
       timer.leave(hovered);
       if (hovered === quiet) quiet = null;
@@ -106,7 +110,9 @@ export default function TooltipHost() {
       const shown = timer.shown();
       const scrolled = event.target;
       if (!shown) return;
-      if (scrolled === document || (scrolled instanceof Node && scrolled.contains(shown))) timer.dismiss();
+      if (!shown.isConnected || scrolled === document || (scrolled instanceof Node && scrolled.contains(shown))) {
+        timer.dismiss();
+      }
     };
     const onBlur = () => timer.dismiss();
 
@@ -116,7 +122,7 @@ export default function TooltipHost() {
     document.addEventListener("focusin", onFocusIn, true);
     document.addEventListener("focusout", onFocusOut, true);
     document.addEventListener("keydown", onKey, true);
-    document.addEventListener("scroll", onScroll, true);
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("blur", onBlur);
     return () => {
       timer.dismiss();
@@ -131,16 +137,27 @@ export default function TooltipHost() {
     };
   }, []);
 
-  // While a tooltip is up: it goes with its control (a closed tab's ×), and
-  // follows a name that changes under it (an automation starting).
+  // While a tooltip is up: it goes with its control (a closed tab's x), and
+  // follows a name that changes under it (an automation starting). Observe only
+  // the target's attributes and direct child-list changes along its own parent
+  // chain (never a document.body subtree scan, which wakes on every terminal,
+  // chat, or Virtuoso DOM update).
   useEffect(() => {
     if (!target) return;
     const observer = new MutationObserver((records) => {
       if (!target.isConnected) dismissRef.current();
       else if (records.some((record) => record.type === "attributes")) setRevision((n) => n + 1);
     });
-    observer.observe(document.body, { childList: true, subtree: true });
     observer.observe(target, { attributes: true, attributeFilter: [TIP_ATTR, KEYS_ATTR] });
+    let ancestor: Node | null = target.parentNode;
+    for (
+      let depth = 0;
+      depth < 6 && ancestor && ancestor !== document.body && ancestor !== document;
+      depth += 1
+    ) {
+      observer.observe(ancestor, { childList: true });
+      ancestor = ancestor.parentNode;
+    }
     return () => observer.disconnect();
   }, [target]);
 

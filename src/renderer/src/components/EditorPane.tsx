@@ -69,9 +69,28 @@ function isMarkdownPath(p: string): boolean {
 
 type ViewMode = "edit" | "preview";
 
-// Vim ex-commands (`:w`, `:q`, `:wq`, `:x`) and arrow→hjkl remaps are
+// Vim ex-commands (`:w`, `:q`, `:wq`, `:x`) and arrow->hjkl remaps are
 // installed once at module load. Subsequent EditorPane mounts reuse them.
 initVimGlobals();
+
+const CODEMIRROR_STYLE: React.CSSProperties = {
+  flex: 1,
+  minHeight: 0,
+  height: "100%",
+};
+
+const BASIC_SETUP = {
+  lineNumbers: true,
+  highlightActiveLineGutter: true,
+  foldGutter: true,
+  bracketMatching: true,
+  closeBrackets: true,
+  autocompletion: true,
+  highlightActiveLine: true,
+  highlightSelectionMatches: true,
+  // The find bar replaces the stock search panel and its keys (editor-cm/find.ts).
+  searchKeymap: false,
+} as const;
 
 // Imperative handle preserved for future consumers (search, reload). The
 // current parent (EditorStack) doesn't grab a ref today, but exposing
@@ -702,20 +721,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
               extensions={extensions}
               theme="none"
               height="100%"
-              style={{ flex: 1, minHeight: 0, height: "100%" }}
-              basicSetup={{
-                lineNumbers: true,
-                highlightActiveLineGutter: true,
-                foldGutter: true,
-                bracketMatching: true,
-                closeBrackets: true,
-                autocompletion: true,
-                highlightActiveLine: true,
-                highlightSelectionMatches: true,
-                // The find bar replaces the stock search panel and its keys
-                // (editor-cm/find.ts).
-                searchKeymap: false,
-              }}
+              style={CODEMIRROR_STYLE}
+              basicSetup={BASIC_SETUP}
             />
             {editorFind.bar && <FindBar {...editorFind.bar} />}
           </div>
