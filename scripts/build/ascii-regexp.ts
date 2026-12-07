@@ -6,6 +6,13 @@
 // template literals and identifiers, but prints regular expression literals
 // as written, so the characters left inside them are escaped here, after
 // minification.
+//
+// One thing does change: what a regular expression matches stays the same,
+// but its `.source` (and `String(re)`) now holds the escape, so `/é/.source`
+// is `é`. An astral character in a `u` or `v` expression becomes
+// `\u{1f600}`, which only means that character in Unicode mode. So never
+// build `new RegExp(other.source)` without carrying `other.flags` over when
+// `other` may hold non-ASCII text.
 
 import { tokenizer, tokTypes } from "acorn";
 // Comes with electron-vite (and Vite's own plugins use it for the same job).
