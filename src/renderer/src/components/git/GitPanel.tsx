@@ -233,9 +233,10 @@ export default function GitPanel({
   }, [cwd, status?.isRepo, gitVersion]);
 
   // Run one git mutation: block re-entrancy, surface failures, refresh after.
+  // Returns false if skipped because another git action is already in flight.
   const runAction = useCallback(
-    async (id: string, fn: () => Promise<GitOpResult>): Promise<void> => {
-      if (busyRef.current) return;
+    async (id: string, fn: () => Promise<GitOpResult>): Promise<boolean> => {
+      if (busyRef.current) return false;
       setBusy(id);
       setOpError(null);
       // An action ends in the repository it started in: its error is not
@@ -250,6 +251,7 @@ export default function GitPanel({
         setBusy(null);
         notifyChanged();
       }
+      return true;
     },
     [notifyChanged],
   );
@@ -340,9 +342,12 @@ export default function GitPanel({
   // have reached the remote.
   const handlePush = useCallback(() => {
     if (!cwd) return;
-    void runAction("push", () => window.spark.git.push(cwd)).then(() =>
-      setGitHubRefreshNonce((value) => value + 1),
-    );
+    const startedIn = cwdRef.current;
+    void runAction("push", () => window.spark.git.push(cwd)).then((ran) => {
+      if (ran && cwdRef.current === startedIn) {
+        setGitHubRefreshNonce((value) => value + 1);
+      }
+    });
   }, [cwd, runAction]);
   const handlePull = useCallback(() => {
     if (cwd) void runAction("pull", () => window.spark.git.pull(cwd));
@@ -382,14 +387,16 @@ export default function GitPanel({
 
   const handleGenerateMessage = useCallback(async (): Promise<void> => {
     if (!cwd || busyRef.current) return;
+    const startedIn = cwdRef.current;
     setBusy("generateMessage");
     setOpError(null);
     try {
       const result = await window.spark.git.generateCommitMessage(cwd);
+      if (cwdRef.current !== startedIn) return;
       if (result.ok) setMessage(result.message);
       else setOpError(result.error);
     } catch (err) {
-      setOpError((err as Error).message);
+      if (cwdRef.current === startedIn) setOpError((err as Error).message);
     } finally {
       setBusy(null);
       void refresh(true);
@@ -398,13 +405,14 @@ export default function GitPanel({
 
   // Commit. For a normal commit with nothing staged, stage everything first so
   // the button doubles as "Commit All" (matching VS Code). For an amend, never
-  // auto-stage — amend rewrites the last commit with exactly what's staged (or
+  // auto-stage: amend rewrites the last commit with exactly what's staged (or
   // a pure reword when nothing is staged).
   const handleCommit = useCallback(
     async (amend: boolean): Promise<void> => {
       if (!cwd || busyRef.current) return;
       const text = message.trim();
       if (!text) return;
+      const startedIn = cwdRef.current;
       const nothingStaged = (statusRef.current?.staged.length ?? 0) === 0;
       setBusy("commit");
       setOpError(null);
@@ -413,18 +421,19 @@ export default function GitPanel({
         if (!amend && nothingStaged) {
           const staged = await window.spark.git.stageAll(cwd);
           if (!staged.ok) {
-            setOpError(staged.error);
+            if (cwdRef.current === startedIn) setOpError(staged.error);
             return;
           }
         }
         const result = await window.spark.git.commit(cwd, text, amend);
+        if (cwdRef.current !== startedIn) return;
         if (result.ok) setMessage("");
         else {
           setOpError(result.error);
           setCommitFailure({ output: result.error, message: text });
         }
       } catch (err) {
-        setOpError((err as Error).message);
+        if (cwdRef.current === startedIn) setOpError((err as Error).message);
       } finally {
         setBusy(null);
         notifyChanged();
@@ -563,7 +572,7 @@ export default function GitPanel({
   const notListed = status?.untrackedNotListed;
   const unstagedCount = unstaged.length + (notListed?.count ?? 0);
   const changeCount = stagedCount + unstagedCount;
-  const canCommit = message.trim().length > 0 && changeCount > 0;
+  const canCommit = message.trim().length > 0 && (amend || changeCount > 0);
   const canGenerateMessage = changeCount > 0;
   const commitLabel = stagedCount === 0 && unstagedCount > 0 ? "Commit All" : "Commit";
   // Tabs only make sense over a repository; a folder that is not one keeps
