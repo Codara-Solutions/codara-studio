@@ -21,6 +21,9 @@
 //     cache; when a lazy grammar it needed arrives, only that entry renders
 //     again, now coloured.
 //   - Share's one-pass render waits for the grammars its code needs.
+//   - Code that embeds a lazy grammar (a gql`...` query in JS/TS, ERB in
+//     YAML, PHP in a PHP template) waits for it and is not cached half
+//     coloured.
 //   - A grammar whose import fails is logged once and not imported again.
 //   - When a reply with prose above its code finishes streaming, the code
 //     block keeps its DOM node, the selection and its Copy button state (a
@@ -315,22 +318,28 @@ async function main() {
     }
   });
 
-  await test("a <br> in raw HTML code is a line break, as in rehype-highlight", () => {
-    const tree = () => ({
+  await test("a <br> or a block element in raw HTML code is a line break, as in rehype-highlight", () => {
+    const element = (tagName, children) => ({ type: "element", tagName, properties: {}, children });
+    const text = (value) => ({ type: "text", value });
+    const tree = (children) => ({
       type: "root",
       children: [{
         type: "element", tagName: "pre", properties: {},
-        children: [{
-          type: "element", tagName: "code", properties: { className: ["language-js"] },
-          children: [{ type: "text", value: "a();" }, { type: "element", tagName: "br", properties: {}, children: [] }, { type: "text", value: "b();" }],
-        }],
+        children: [{ type: "element", tagName: "code", properties: { className: ["language-js"] }, children }],
       }],
     });
-    const shared = tree();
-    const eager = tree();
-    H.rehypeHighlightShared()(shared);
-    M.freshHighlight(eager);
-    assert.deepEqual(shared, eager);
+    const cases = [
+      () => [text("a();"), element("br", []), text("b();")],
+      () => [element("p", [text("a()")]), element("p", [text("b()")])],
+      () => [element("div", [text("let x")]), element("div", [text("= 1")])],
+    ];
+    for (const children of cases) {
+      const shared = tree(children());
+      const eager = tree(children());
+      H.rehypeHighlightShared()(shared);
+      M.freshHighlight(eager);
+      assert.deepEqual(shared, eager);
+    }
   });
 
   await test("every alias a lazy grammar declares asks for that grammar", async () => {
@@ -344,6 +353,47 @@ async function main() {
         assert.deepEqual(pending, [name], `${alias} asks for ${name}`);
       }
     }
+  });
+
+  await test("code that embeds a lazy grammar is coloured as rehype-highlight colours it", async () => {
+    const hljs = require("highlight.js");
+    // A fresh copy: graphql, ruby and php are not loaded yet.
+    const F = await load();
+    const hosts = [
+      ["javascript", "graphql", "const Q = gql`query { user(id: 1) { name } }`;"],
+      ["typescript", "graphql", "export const Q = gql`query User { user(id: 1) { name } }`;"],
+      ["yaml", "ruby", 'database: <%= ENV["DB"] %>\npool: <%= 5 + 1 %>'],
+      ["php-template", "php", "<p><?php echo $name; ?></p>"],
+    ];
+    const samples = [];
+    for (const [host, needs, code] of hosts) {
+      for (const alias of [host, ...(hljs.getLanguage(host).aliases ?? [])]) samples.push([alias, needs, code]);
+    }
+    const settled = F.renderSettledMarkdown(fence("ts", hosts[1][2]));
+    assert.doesNotMatch(F.renderToStaticMarkup(settled), /language-graphql/, "the query is still plain");
+    for (const [alias, needs, code] of samples) {
+      assert.equal(F.Highlight.isHighlightLanguageLoaded(needs), false, `${needs} is not loaded yet`);
+      // php-template is itself lazy: its first render only asks for it.
+      if (alias === "php-template") await F.Highlight.ensureHighlightLanguages(fence("php-template", "x"));
+      const { pending } = F.Highlight.renderWithPendingLanguages(() => F.renderShared(fence(alias, code)));
+      assert.deepEqual(pending, [needs], `${alias} asks for ${needs}`);
+    }
+    assert.equal(F.Highlight.getHighlightCacheStats().entries, 0, "nothing half coloured was cached");
+    await F.Highlight.ensureHighlightLanguages(samples.map(([alias, , code]) => fence(alias, code)).join("\n\n"));
+    for (const [alias, needs, code] of samples) {
+      assert.ok(F.Highlight.isHighlightLanguageLoaded(needs), `${needs} loaded`);
+      assert.equal(F.renderShared(fence(alias, code)), M.renderFresh(fence(alias, code)), alias);
+    }
+    assert.notEqual(F.renderSettledMarkdown(fence("ts", hosts[1][2])), settled, "the cached reply rendered again");
+    assert.ok(F.Highlight.getHighlightCacheStats().entries > 0, "now cached");
+    // Code without the embedded part does not wait for it.
+    const G = await load();
+    const { pending } = G.Highlight.renderWithPendingLanguages(() => G.renderShared(fence("ts", "const n: number = 1;")));
+    assert.deepEqual(pending, []);
+    assert.equal(G.Highlight.getHighlightCacheStats().entries, 1);
+    // Share loads them before its one-pass render.
+    const share = await G.renderMarkdownDocument(fence("ts", hosts[1][2]), "Shared");
+    assert.ok(share.includes(M.renderFresh(fence("ts", hosts[1][2]))), "Share colours the query");
   });
 
   await testSettleInBrowser();

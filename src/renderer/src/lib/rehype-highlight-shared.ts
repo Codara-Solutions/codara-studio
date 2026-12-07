@@ -1,7 +1,9 @@
 import type { Element, ElementContent, Root } from "hast";
 import type { LanguageFn } from "highlight.js";
-// lowlight (and hast's types) come in with rehype-highlight, which pins the
-// version: removing rehype-highlight from package.json means adding lowlight.
+// lowlight, hast-util-to-text (and hast's types) come in with rehype-highlight,
+// which pins their versions: removing rehype-highlight from package.json means
+// adding them.
+import { toText } from "hast-util-to-text";
 import { createLowlight } from "lowlight";
 import bash from "highlight.js/lib/languages/bash";
 import css from "highlight.js/lib/languages/css";
@@ -115,6 +117,30 @@ const LAZY_LANGUAGE_ALIASES: Readonly<Record<string, string>> = {
   vb: "vbnet",
 };
 
+// Grammars that colour a second, embedded language (a gql`...` query in
+// JS/TS, Rails ERB in YAML, PHP in a PHP template) only when that grammar is
+// registered: highlight.js leaves the embedded part plain otherwise, without
+// an error. `marker` opens the embedded part, so only code that has one waits
+// for the second grammar.
+const EMBEDDED_GRAMMARS: Readonly<Record<string, { needs: string; marker: string }>> = {
+  javascript: { needs: "graphql", marker: "gql`" },
+  typescript: { needs: "graphql", marker: "gql`" },
+  yaml: { needs: "ruby", marker: "<%" },
+  "php-template": { needs: "php", marker: "<?" },
+};
+
+const EMBEDDING_ALIASES: Readonly<Record<string, string>> = {
+  js: "javascript",
+  jsx: "javascript",
+  mjs: "javascript",
+  cjs: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  mts: "typescript",
+  cts: "typescript",
+  yml: "yaml",
+};
+
 // Weighed in estimated heap bytes, not characters: a highlighted block holds
 // a span object and a text node per token. In Electron's V8 that retains 12
 // to 35 bytes per source character (retained heap of typical code blocks);
@@ -185,6 +211,15 @@ export function isHighlightLanguageLoaded(canonical: string): boolean {
   return getLowlight().registered(canonical);
 }
 
+/** The lazy grammar the code embeds and that is not registered yet, if any. */
+function missingEmbeddedGrammar(rawLang: string, text: string): string | null {
+  const normalized = rawLang.toLowerCase();
+  const embedded = EMBEDDED_GRAMMARS[EMBEDDING_ALIASES[normalized] ?? normalized];
+  if (!embedded || !text.includes(embedded.marker)) return null;
+  if (failedGrammars.has(embedded.needs) || getLowlight().registered(embedded.needs)) return null;
+  return embedded.needs;
+}
+
 function loadLazyLanguage(canonical: string): Promise<void> {
   const ll = getLowlight();
   if (failedGrammars.has(canonical) || ll.registered(canonical)) return Promise.resolve();
@@ -225,6 +260,10 @@ export async function ensureHighlightLanguages(text: string): Promise<void> {
     for (const match of text.matchAll(pattern)) {
       const canonical = lazyGrammarName(match[1]);
       if (canonical) names.add(canonical);
+      // The whole text stands in for the block's code: a false match only
+      // loads a grammar early.
+      const embedded = missingEmbeddedGrammar(match[1], text);
+      if (embedded) names.add(embedded);
     }
   }
   await Promise.all([...names].map(loadLazyLanguage));
@@ -257,19 +296,6 @@ function codeLanguage(node: Element): false | string | undefined {
     if (!name && value.startsWith("language-")) name = value.slice(9);
   }
   return name;
-}
-
-// A <br> in raw HTML code is a line break, as rehype-highlight's
-// toText(node, { whitespace: "pre" }) reads it.
-function extractText(node: ElementContent | Element): string {
-  if (node.type === "text") return node.value;
-  if (node.type === "element") {
-    if (node.tagName === "br") return "\n";
-    let out = "";
-    for (const child of node.children) out += extractText(child);
-    return out;
-  }
-  return "";
 }
 
 interface VFileLike {
@@ -313,7 +339,9 @@ function createTransformer(storeInCache: boolean): HighlightTransformer {
       if (!node.properties.className.includes(name)) {
         node.properties.className.unshift(name);
       }
-      const text = extractText(node);
+      // As rehype-highlight reads it: a <br> or a block element in raw HTML
+      // code is a line break.
+      const text = toText(node, { whitespace: "pre" });
       const cacheKey = text.length <= MAX_CACHED_CODE_CHARS ? `${lang}\0${text}` : null;
       if (cacheKey !== null) {
         const cached = highlightCache.get(cacheKey);
@@ -344,9 +372,16 @@ function createTransformer(storeInCache: boolean): HighlightTransformer {
         }
         throw cause;
       }
+      // Coloured but for an embedded part whose grammar is still loading:
+      // not cached, and the render asks to be redone once it lands.
+      const embedded = missingEmbeddedGrammar(lang, text);
+      if (embedded) {
+        pendingCollector?.add(embedded);
+        void loadLazyLanguage(embedded);
+      }
       if (result.children.length > 0) {
         const children = result.children as ElementContent[];
-        if (cacheKey !== null && storeInCache) {
+        if (cacheKey !== null && storeInCache && !embedded) {
           highlightCache.set(cacheKey, children, text.length * HIGHLIGHT_BYTES_PER_CHAR);
         }
         node.children = children;
