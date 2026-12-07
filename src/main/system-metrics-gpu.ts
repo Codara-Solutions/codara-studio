@@ -311,6 +311,12 @@ function listDir(path: string): string[] {
   }
 }
 
+// Copy a short match out of a large parent string so V8 does not keep the
+// entire ~1.4 MB pci.ids database alive behind a SlicedString in cached GPU cards.
+function detachSlicedString(value: string): string {
+  return Buffer.from(value, "utf8").toString("utf8");
+}
+
 /**
  * The device's name from the PCI ID database lspci uses: the bracketed
  * marketing name when there is one ("AD103 [GeForce RTX 4080 SUPER]").
@@ -326,10 +332,11 @@ export function pciDeviceName(database: string, vendorId: string, deviceId: stri
   const line = new RegExp(`^\\t${device}  (.+)$`, "m").exec(vendorBlock)?.[1]?.trim();
   if (!line) return null;
   const bracket = /\[([^\]]+)\]/.exec(line)?.[1]?.trim();
-  if (!bracket) return line;
+  if (!bracket) return detachSlicedString(line);
   const chip = line.replace(/\s*\[[^\]]+\]\s*/, " ").trim();
   // Intel's bracket is just "Intel Graphics"; the chip says which.
-  return /^Intel (?:UHD |Iris |Arc )?Graphics$/i.test(bracket) && chip ? `${bracket} (${chip})` : bracket;
+  const resolved = /^Intel (?:UHD |Iris |Arc )?Graphics$/i.test(bracket) && chip ? `${bracket} (${chip})` : bracket;
+  return detachSlicedString(resolved);
 }
 
 function readPciDatabase(): string | null {
