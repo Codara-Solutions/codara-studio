@@ -28,24 +28,9 @@ const { keepTestAppOffDesktop } = require("./virtual-display.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 
-const INHERITED_KEYS = [
-  "CODARA_HOME_DIR",
-  "SPARK_HOME_DIR",
-  "SPARK_AGENT_SOCKET",
-  "SPARK_AGENT_TOKEN",
-  "SPARK_AGENT_PANE_ID",
-  "SPARK_HOOK_URL",
-  "SPARK_HOOK_TOKEN",
-  "SPARK_PANE_ID",
-  "SPARK_PANE_SOCKET",
-  "SPARK_PANE_TOKEN",
-  "ELECTRON_RENDERER_URL",
-  "ELECTRON_EXEC_PATH",
-  "ELECTRON_ENTRY",
-  "ELECTRON_CLI_ARGS",
-  "ELECTRON_MAJOR_VER",
-  "ZDOTDIR",
-];
+// The isolation list shared with measure-startup.cjs and the benchmark
+// harness; this script only adds its stand-ins and the census on top.
+const { createIsolatedEnv } = require("./bench/lib.cjs");
 
 function parseArgs(argv) {
   const options = { projects: 14, worktrees: 4, warmupMs: 30_000, idleMs: 120_000, json: null, stale: false };
@@ -135,34 +120,12 @@ function seed(root, options) {
   );
   fs.writeFileSync(path.join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
 
-  const env = { ...process.env };
-  for (const key of INHERITED_KEYS) delete env[key];
-  for (const key of Object.keys(env)) if (key.startsWith("CLAUDE_CODE_") || key === "CLAUDECODE") delete env[key];
-  Object.assign(env, {
-    HOME: osHome,
-    USERPROFILE: osHome,
+  const env = Object.assign(createIsolatedEnv(osHome, home, cliHomes), {
     PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
     SHELL: "/bin/sh",
-    XDG_CONFIG_HOME: path.join(osHome, ".config"),
-    XDG_CACHE_HOME: path.join(osHome, ".cache"),
-    XDG_DATA_HOME: path.join(osHome, ".local", "share"),
-    XDG_STATE_HOME: path.join(osHome, ".local", "state"),
-    CODARA_HOME_DIR: home,
-    SPARK_HOME_DIR: home,
-    SPARK_USER_DATA_DIR: home,
-    SPARK_SKIP_LEGACY_MIGRATION: "1",
-    SPARK_NO_SHELL_INTEGRATION: "1",
-    SPARK_ALLOW_MULTI: "1",
-    SPARK_E2E_BACKGROUND: "1",
-    CODARA_CHROME_LINK: "0",
-    CODARA_DISABLE_KEYCHAIN: "1",
     CODARA_E2E_SEED_TERMINAL: "1",
     CODARA_SPAWN_CENSUS: path.join(root, "census.json"),
-    CLAUDE_CONFIG_DIR: path.join(cliHomes, "claude"),
-    CODEX_HOME: path.join(cliHomes, "codex"),
-    GROK_HOME: path.join(cliHomes, "grok"),
   });
-  for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME"]) fs.mkdirSync(env[key], { recursive: true });
   return { env, workspaces, census: env.CODARA_SPAWN_CENSUS };
 }
 
