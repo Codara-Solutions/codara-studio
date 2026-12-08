@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import { markdownRemarkPlugins } from "../markdown-preview/pipeline";
 import { markdownRehypePlugins } from "../markdown-preview/pipeline-rehype";
+import { ensureHighlightLanguages } from "../../lib/rehype-highlight-shared";
 import { SHARED_MARKDOWN_CSS } from "./page-style";
 
 /** SVG markup for a diagram, or null to show its source instead. */
@@ -32,6 +33,9 @@ export async function renderMarkdownDocument(
   title: string,
   renderMermaid?: MermaidRenderer,
 ): Promise<string> {
+  // One synchronous pass: a grammar still loading when it runs would leave
+  // that language's code uncoloured in the published page.
+  await ensureHighlightLanguages(text);
   // Diagrams render asynchronously, renderToStaticMarkup does not: each one
   // leaves a placeholder no Markdown can forge (the nonce), replaced below.
   const nonce = placeholderNonce();

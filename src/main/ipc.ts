@@ -3444,9 +3444,6 @@ export function registerIpc(): void {
     }
     return agentDelivery().deliver(request);
   });
-  handle("agent:inboxPending", async (_e, args: { workspaceId: string; paneId?: string | null }): Promise<number> =>
-    agentDelivery().pending(args.workspaceId, args.paneId ?? null),
-  );
 
   handle(
     "pty:inject",

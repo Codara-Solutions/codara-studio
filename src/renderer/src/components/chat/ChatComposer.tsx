@@ -15,6 +15,13 @@ import { isQuestionInactiveError } from "@shared/run-questions";
 import { pathToFileUrl } from "../../lib/pathToFileUrl";
 import { unwrapIpcError } from "../../lib/ipc-error";
 import AnchoredMenu from "./composer/AnchoredMenu";
+import {
+  deleteChatComposerChipConfig,
+  peekChatComposerChipConfig,
+  setChatComposerChipConfig,
+  type ChatComposerChipConfig,
+} from "./composerChipCache";
+import { composerListenerMounted } from "./composerReady";
 import { DEFAULT_PI_COMPACT_AT_TOKENS } from "@shared/context-compaction";
 import { fastModeAvailableFor } from "@shared/fast-mode";
 import { useOpenAiFastMode } from "../../lib/useOpenAiFastMode";
@@ -187,25 +194,7 @@ function rememberChatComposerDraft(key: string, snapshot: ChatComposerDraftSnaps
   }
 }
 
-// Live chip selections of MOUNTED draft composers, keyed by draftKey. The
-// draft cache above is deliberately written only on unmount, but the board's
-// draft-promotion path (App.handleCreateBoardRun) needs the chip's current
-// backend/model/effort at the moment a card mints the run — otherwise the
-// promoted chat silently flips back to the Pi defaults the user steered away
-// from. Written each render under the mount-time key; removed on unmount.
-export interface ChatComposerChipConfig {
-  backend: ChatBackendKind;
-  model: string;
-  effort: AgentEffortLevel;
-  profileId: string;
-}
-const liveDraftChipByKey = new Map<string, ChatComposerChipConfig>();
-
-export function peekChatComposerChipConfig(
-  draftKey: string,
-): ChatComposerChipConfig | undefined {
-  return liveDraftChipByKey.get(draftKey);
-}
+export { peekChatComposerChipConfig, type ChatComposerChipConfig };
 
 export default function ChatComposer({
   run,
@@ -386,14 +375,14 @@ export default function ChatComposer({
     return () => {
       const snapshot = draftSnapshotRef.current;
       if (snapshot) rememberChatComposerDraft(key, snapshot);
-      liveDraftChipByKey.delete(key);
+      deleteChatComposerChipConfig(key);
     };
   }, [draftKey]);
   // Publish the live chip config for the board's draft-promotion path. Only
   // while this composer is a DRAFT (run === null) and only under its own
   // mount-time key, mirroring the guard on the unmount snapshot above.
   if (!run && draftKey && draftKey === boundDraftKeyRef.current) {
-    liveDraftChipByKey.set(draftKey, {
+    setChatComposerChipConfig(draftKey, {
       backend: draftChatBackend,
       model: draftChatModel,
       effort: draftChatEffort,
@@ -1393,7 +1382,10 @@ export default function ChatComposer({
     window.addEventListener("spark:cycle-effort", onCycleEffort);
     window.addEventListener("spark:open-model-picker", onOpenModel);
     window.addEventListener("spark:open-thinking-picker", onOpenThinking);
+    // After the focus listener above too: effects run in order in one commit.
+    const releaseListening = composerListenerMounted();
     return () => {
+      releaseListening();
       window.removeEventListener("spark:cycle-model", onCycleModel);
       window.removeEventListener("spark:cycle-effort", onCycleEffort);
       window.removeEventListener("spark:open-model-picker", onOpenModel);
