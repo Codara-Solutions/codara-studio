@@ -1842,16 +1842,21 @@ was rejected too: the panel follows the workspace in view.
   left one out closed it). A report adds its asks and never closes one by
   leaving it out; a question asked again is one row, "asked 3 times since 2h
   ago". An ask closes when the agent writes a line `Withdrawn: <ask>` or
-  `Answered: <ask>` (its words or the id `codara_catch_up_read` gives; a line
-  that fits two open asks closes neither and stays as a result line), when
+  `Answered: <ask>` (its words or the ids `codara_catch_up_read` gives; a line
+  that fits two open asks, or names anything the ask does not, closes none
+  and stays as a result line), when
   the user presses its own Got it, when the session ends (or the agent hands
   the pane back to its shell), or when the user writes in the pane: then
   the open asks leave the panel at once, marked, and the agent's next report
   with a result closes those it does not ask again (a "nothing new" wake-up
-  closes none). Lines Studio types (Explain more) are no message of his. An
-  agent stopped by Codara (hibernation, quitting) keeps them. At most 20
-  open asks per pane: past that the one asked longest ago is closed. The
-  count is the open asks. An agent that leaves an ask behind when it is
+  closes none). Lines Studio types (Explain more, a CI failure) and
+  messages from other sessions are no message of his, and a `claude -p` run
+  in the background takes nothing over. An agent stopped by Codara
+  (hibernation, quitting) keeps them. Only another wording of an ask is that
+  ask: one that adds or changes a word that counts is a second row, since a
+  row too many is dismissed and a lost ask is not seen. At most 20 asks per
+  pane: past that the one asked longest ago is closed, those off the panel
+  already first. The count is the open asks. An agent that leaves an ask behind when it is
   settled leaves a stale row until the user writes or presses Got it.
 - An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
   questions" from Catch-up alone). Closed, the row shows the whole ask up to

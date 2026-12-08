@@ -120,11 +120,11 @@ function busy(target: RelayTarget): string | null {
 
 // The submit path session.message uses: one bracketed paste and Enter, with
 // a draft the user left in Claude Code stashed first.
-function deliver(target: RelayTarget, prompt: string): void {
+function deliver(target: RelayTarget, prompt: string, answer: boolean): void {
   // inject() drops text for a pane that is gone without saying so.
   if (!pty.hasSession(target.id)) throw new Error("its terminal has closed");
   pty.inject(target.id, prompt, { submit: true, stashDraft: target.runtime === "claude" });
-  noteTerminalUserInput(target.id);
+  noteTerminalUserInput(target.id, undefined, answer ? undefined : prompt);
 }
 
 function announce(relay: PendingRelay, grouped: boolean): void {

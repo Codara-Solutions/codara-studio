@@ -319,6 +319,12 @@ test("codara_catch_up_read: the caller's own notes only, with their state and id
   assert.ok(twenty.openAsks.every((ask) => /^Ask number \d+: which bed/.test(ask.text)), "each still names its ask");
   assert.equal(twenty.omitted, 40, "the reports are what is left out");
 
+  // Also in a script of three bytes a character, with the user's reply marked.
+  const wide = { ...full, questions: full.questions.map((question) => ({ ...question, text: "霜よけの布をどの畝に掛けますか".repeat(6), answeredAt: 50 })) };
+  const wideView = notes.catchUpReadView([wide], "pane-9");
+  assert.ok(Buffer.byteLength(JSON.stringify(wideView)) <= notes.CATCH_UP_READ_MAX_BYTES);
+  assert.equal(wideView.openAsks.length, 20);
+
   // The socket method reads the pane the caller runs in, never one the call names.
   const asked = [];
   tool.provideCatchUpRead((paneId, sessionId) => {

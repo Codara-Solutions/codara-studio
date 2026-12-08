@@ -19,8 +19,8 @@ export const CATCH_UP_EXPLAIN_REPEAT_MS = 60_000;
 export const CATCH_UP_READ_MAX_NOTES = 30;
 export const CATCH_UP_READ_MAX_BYTES = 2_000;
 const READ_TEXT_MAX = 160;
-// What an open ask's words are cut to when the asks do not fit whole: 20 asks fit at 40.
-const READ_ASK_SHORTER = [80, 40];
+// What an open ask's words are cut to, in characters, when the asks do not fit whole: 20 asks fit at 40, in a three-byte script at 20 or 8.
+const READ_ASK_SHORTER = [80, 40, 20, 8];
 
 // Line breaks become spaces; then every control, format (zero-width, bidi
 // marks, overrides and isolates, tags) and other invisible character goes, so

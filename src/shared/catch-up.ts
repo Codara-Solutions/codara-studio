@@ -37,11 +37,17 @@ export interface CatchUpReport {
    * ask (its words or its id), `line` is the line as one plain line.
    */
   withdrawn?: CatchUpWithdrawn[];
+  /** How many of `asks`, its last ones, are questions asked in full (a closing question, a plain Questions list), not Still waiting lines. */
+  asksInFull?: number;
+  /** The message is on the row of the user's own question already: a Withdrawn or Answered line that closes nothing adds no result. */
+  onAnswerRow?: boolean;
 }
 
 export interface CatchUpWithdrawn {
   ask: string;
   line: string;
+  /** The line as written, for a line that closes nothing and stays a result. */
+  md: string;
 }
 
 export interface CatchUpQuestion {
@@ -399,7 +405,7 @@ function withdrawnLines(message: string): { rest: string; withdrawn: CatchUpWith
       continue;
     }
     const label = match[1].charAt(0).toUpperCase() + match[1].slice(1).toLowerCase();
-    withdrawn.push({ ask, line: `${label}: ${ask}` });
+    withdrawn.push({ ask, line: `${label}: ${ask}`, md: itemMarkdown(`${label}: ${match[2]}`) });
   }
   return { rest: kept.join("\n"), withdrawn };
 }
@@ -833,6 +839,7 @@ function parseReportBlocks(written: string): CatchUpReport {
   const structured = seen.has("needs") || seen.has("finished") || seen.has("running") || seen.has("verified");
   if (!structured) {
     // Plain "Questions: ..." or "Still running: ..." lines still count.
+    const waitingLines = asks.length;
     if (weak.has("needs")) {
       asks.push(...items.needs);
       asksMd.push(...md.needs);
@@ -842,6 +849,7 @@ function parseReportBlocks(written: string): CatchUpReport {
       asks.push(question);
       asksMd.push(question);
     }
+    const asksInFull = asks.length - waitingLines;
     const summary = firstSentence(message);
     // A message that ends on a question or lists its questions is an ask. One
     // whose opening line says nothing came of the turn (it only says what it
@@ -868,13 +876,15 @@ function parseReportBlocks(written: string): CatchUpReport {
       finished,
       needs: null,
       asks,
+      ...(asksInFull ? { asksInFull } : {}),
       running: weak.has("running") ? items.running : null,
       md: { finished: [], needs: [], asks: asksMd, verified: [] },
       body: finished.length ? afterFirstSentence(message, finished[0]) : null,
     };
   }
   const closing = outside ? lastQuestion(outside) : null;
-  if (closing && !asks.some((entry) => questionKey(entry) === questionKey(closing))) {
+  const closes = closing !== null && !asks.some((entry) => questionKey(entry) === questionKey(closing));
+  if (closes) {
     asks.push(closing);
     asksMd.push(closing);
   }
@@ -883,6 +893,7 @@ function parseReportBlocks(written: string): CatchUpReport {
     finished: items.finished,
     needs: seen.has("needs") ? items.needs : null,
     asks,
+    ...(closes ? { asksInFull: 1 } : {}),
     running: seen.has("running") ? items.running : null,
     md: { finished: md.finished, needs: md.needs, asks: asksMd, verified: md.verified },
     body: null,
@@ -973,29 +984,43 @@ export function questionKey(text: string): string {
 
 const STOP_WORDS = new Set(["the", "a", "an", "to", "of", "or", "and", "on", "for", "in", "is", "it", "this", "that", "your", "you", "me", "i", "we", "do", "should", "can", "please", "still", "waiting"]);
 
-function words(key: string): Set<string> {
-  return new Set(key.split(" ").filter((word) => word.length > 1 && !STOP_WORDS.has(word)));
+// Words that never make two asks different; every other word may ("delete the server", "delete the server snapshots").
+const SAME_ASK_FILLER = new Set([...STOP_WORDS, "now", "just"]);
+
+function subjectWords(text: string): string {
+  return questionKey(text)
+    .split(" ")
+    .filter((word) => !SAME_ASK_FILLER.has(word))
+    .join(" ");
 }
 
-/** Two asks are the same when most of their words are. */
-export function sameQuestion(a: string, b: string): boolean {
-  if (a === b) return true;
-  const short = a.length < b.length ? a : b;
-  const long = a.length < b.length ? b : a;
-  if (short.length >= 16 && long.includes(short)) return true;
-  // "pull request 358" and "pull request 359" are two questions.
-  const na = a.match(/\d+/g)?.join(" ") ?? "";
-  const nb = b.match(/\d+/g)?.join(" ") ?? "";
-  if (na !== nb) return false;
-  const wa = words(a);
-  const wb = words(b);
-  if (wa.size < 3 || wb.size < 3) return false;
-  let common = 0;
-  for (const word of wa) if (wb.has(word)) common += 1;
-  // One wording may add words to the other; when each has words the other
-  // lacks ("delete the bucket" and "keep the bucket") they are two questions.
-  if (common !== wa.size && common !== wb.size) return false;
-  return common / (wa.size + wb.size - common) >= 0.6;
+/**
+ * Whether `long` is `short` and then more of the same ask: the words of
+ * `short`, at least two that count, up to a mark that ends a clause
+ * ("Approve #182?" and "Approve #182 (seed export): merge now?"). Not a
+ * comma: what follows one may be another ask ("Approve #182, the bucket name").
+ */
+function opensWith(long: string, short: string): boolean {
+  const words = subjectWords(short);
+  if (!words.includes(" ")) return false;
+  for (const match of long.matchAll(/\s[([]|[:?.!](?=\s)|\s[-\u2013\u2014]\s/g)) if (subjectWords(long.slice(0, match.index)) === words) return true;
+  return false;
+}
+
+/** Two wordings of one ask. Strict: an open ask taken for another is lost, one listed twice is not. */
+export function sameAsk(a: string, b: string): boolean {
+  const words = subjectWords(a);
+  return words ? words === subjectWords(b) || opensWith(a, b) || opensWith(b, a) : questionKey(a) === questionKey(b);
+}
+
+/** The open ask that `text` asks again: the same words first, then another wording of it. */
+function findAsk(open: readonly CatchUpQuestion[], text: string): CatchUpQuestion | undefined {
+  const key = questionKey(text);
+  return (
+    open.find((question) => question.key === key || questionKey(question.text) === key) ??
+    open.find((question) => subjectWords(question.text) === subjectWords(text) && sameAsk(question.text, text)) ??
+    open.find((question) => sameAsk(question.text, text))
+  );
 }
 
 // Words that say how an ask is put, not what it is about: "your call on the bucket".
@@ -1037,42 +1062,41 @@ function askParts(text: string): string[] {
   return parts.map((part) => part.replace(/^[\s.:]+|[\s.:]+$/g, "")).filter(Boolean);
 }
 
+/** Whether an ask holds all a text names: its pull requests, its other numbers and its words. */
+function holdsAll(question: CatchUpQuestion, text: string): boolean {
+  const whole = `${question.text}\n${question.body ?? ""}`;
+  const numbers = (from: string) => from.replace(ASK_REF_RE, " ").match(/\d+/g) ?? [];
+  const refs = askRefs(whole);
+  const held = new Set(numbers(whole));
+  const stems = askStems(whole);
+  return [...askRefs(text)].every((ref) => refs.has(ref)) && numbers(text).every((number) => held.has(number)) && [...askStems(text)].every((word) => stems.has(word));
+}
+
 /**
  * The open asks a Still waiting line repeats in fewer words: the ask it is
- * the same question as, else, part by part ("your Approve on #12", "the
- * bucket name"), the asks that name the same pull request, or for a part
- * that names none, those that hold all its words. A closed ask (key in
- * `closed`) matched by its pull request also shares a word with the part,
- * so "CI on #182" never brings back "Approve #182". `rest`: the parts that
- * repeat no ask.
+ * another wording of, else, part by part ("your Approve on #12", "the
+ * bucket name"), the asks that name the same pull request and share a word
+ * with the part, if it has any ("CI on #182" is not "Approve #182"), or for
+ * a part that names none, those that hold all its words. `rest`: the parts
+ * that repeat no ask.
  */
-function repeatedAsks(
-  line: string,
-  open: readonly CatchUpQuestion[],
-  closed: ReadonlySet<string> = new Set(),
-): { asks: CatchUpQuestion[]; rest: string[] } {
-  const key = questionKey(line);
-  const same = open.find((question) => sameQuestion(question.key, key));
+function repeatedAsks(line: string, open: readonly CatchUpQuestion[]): { asks: CatchUpQuestion[]; rest: string[] } {
+  const same = findAsk(open, line);
   if (same) return { asks: [same], rest: [] };
   const found = new Set<CatchUpQuestion>();
   const rest: string[] = [];
-  const whole = (question: CatchUpQuestion) => `${question.text}\n${question.body ?? ""}`;
   for (const part of askParts(line)) {
     const refs = askRefs(part);
     const words = askStems(part);
     if (refs.size === 0 && words.size === 0) continue;
-    const hits = refs.size
-      ? open.filter((question) => {
-          const named = askRefs(whole(question));
-          if (![...refs].every((ref) => named.has(ref))) return false;
-          if (!closed.has(question.key) || words.size === 0) return true;
-          const held = askStems(whole(question));
-          return [...words].some((word) => held.has(word));
-        })
-      : open.filter((question) => {
-          const held = askStems(whole(question));
-          return [...words].every((word) => held.has(word));
-        });
+    const hits = open.filter((question) => {
+      if (refs.size === 0) return holdsAll(question, part);
+      const whole = `${question.text}\n${question.body ?? ""}`;
+      const named = askRefs(whole);
+      if (![...refs].every((ref) => named.has(ref))) return false;
+      const held = askStems(whole);
+      return words.size === 0 || [...words].some((word) => held.has(word));
+    });
     if (hits.length) for (const question of hits) found.add(question);
     else rest.push(part);
   }
@@ -1095,7 +1119,9 @@ export function emptyCatchUpPane(paneId: string, workspaceId: string, tabId: str
 
 function ask(questions: CatchUpQuestion[], text: string, at: number, md?: string): CatchUpQuestion {
   const key = questionKey(text);
-  const before = questions.find((question) => sameQuestion(question.key, key));
+  const before = findAsk(questions, text);
+  // Its opening words alone ("Approve #182?"): the fuller ask stays as it was written.
+  if (before && subjectWords(before.text) !== subjectWords(text) && opensWith(before.text, text)) return { ...before, asked: before.asked + 1, lastAt: at };
   // The newest wording is shown; the key stays, so what the user saw keeps matching.
   const next: CatchUpQuestion = before
     ? { ...before, text, asked: before.asked + 1, lastAt: at }
@@ -1122,17 +1148,23 @@ export function catchUpAskId(sessionId: string | null, key: string): string {
 }
 
 /**
- * The open asks one Withdrawn line names: the ask with that id, else the
- * asks that are the same question, else those a Still waiting line naming
- * it would repeat. More than one is no answer: the line closes none.
+ * The open asks one Withdrawn line closes: every ask whose id it has, else
+ * the one ask it is another wording of, else the one ask that holds all it
+ * names. Fitting two asks, or naming anything the ask does not ("Answered:
+ * Bugbot's comments on #182"), it closes none.
  */
 function withdrawnAsks(withdrawn: CatchUpWithdrawn, open: readonly CatchUpQuestion[], sessionId: string | null): CatchUpQuestion[] {
-  const id = withdrawn.ask.replace(/^[`'"]+|[`'".]+$/g, "");
-  const byId = open.filter((question) => catchUpAskId(sessionId, question.key) === id);
+  const tokens = new Set(withdrawn.ask.toLowerCase().match(/[a-z0-9]+/g) ?? []);
+  const byId = open.filter((question) => tokens.has(catchUpAskId(sessionId, question.key)));
   if (byId.length) return byId;
   const key = questionKey(withdrawn.ask);
-  const same = open.filter((question) => sameQuestion(question.key, key));
-  return same.length ? same : repeatedAsks(withdrawn.ask, open).asks;
+  const exact = open.filter((question) => question.key === key || questionKey(question.text) === key);
+  if (exact.length === 1) return exact;
+  const same = open.filter((question) => sameAsk(question.text, withdrawn.ask));
+  if (same.length) return same.length === 1 ? same : [];
+  if (askRefs(withdrawn.ask).size === 0 && askStems(withdrawn.ask).size === 0) return [];
+  const held = open.filter((question) => holdsAll(question, withdrawn.ask));
+  return held.length === 1 ? held : [];
 }
 
 /** An ask asked again: off the answered list, and after the user wrote, news again. */
@@ -1147,7 +1179,7 @@ function askedAgain(question: CatchUpQuestion): CatchUpQuestion {
  * list of open asks, its "Still waiting" lines and a closing question) to
  * the open ones and never closes an ask by leaving it out: an agent states
  * an ask once. An ask it repeats keeps its count and whether it was seen.
- * An ask closes when a "Withdrawn:" or "Answered:" line names it alone,
+ * An ask closes when a "Withdrawn:" or "Answered:" line names it,
  * and, after the user wrote in the pane, when this report has a result and
  * does not ask it again. The report's results are one Finished item, which
  * replaces an item with the same headline. A wake-up that says nothing came
@@ -1166,7 +1198,6 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   // of this report are never folded into one.
   const used = new Set<string>();
   const unused = () => [...before, ...earlier].filter((question) => !used.has(question.key));
-  const closedKeys = new Set(earlier.filter((question) => !before.some((open) => open.key === question.key)).map((question) => question.key));
   const take = (text: string, md: string | undefined): CatchUpQuestion | null => {
     const entry = ask(unused(), text, at, md);
     if (used.has(entry.key)) return null;
@@ -1183,12 +1214,20 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
     const entry = take(text, report.md.needs[index]);
     if (entry) stated.push(entry);
   });
+  const inFull = report.asks.length - (report.asksInFull ?? 0);
   report.asks.forEach((text, index) => {
+    // A question asked in full is its own ask, also when it names the pull
+    // request of an open one; only another wording of an ask is that ask.
+    if (index >= inFull) {
+      const entry = findAsk(stated, text) ? null : take(text, report.md.asks[index]);
+      if (entry) stated.push(entry);
+      return;
+    }
     // A "Still waiting" line repeats asks in fewer words, of this report's own
     // list, open from before or closed since: the fuller asks stay, asked
     // once more, and the line adds no row of its own (only what it names
     // besides them).
-    const repeat = repeatedAsks(text, [...stated, ...unused()], closedKeys);
+    const repeat = repeatedAsks(text, [...stated, ...unused()]);
     if (repeat.asks.length === 0) {
       const entry = take(text, report.md.asks[index]);
       if (entry) stated.push(entry);
@@ -1199,7 +1238,13 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
       used.add(question.key);
       // The same ask in more words than the one kept, which has no steps under it: the newer wording.
       // Not when a part of the line is an ask of its own: that part would show twice.
-      const fuller = repeat.asks.length === 1 && repeat.rest.length === 0 && !question.body && cleanText(text).length > question.text.length;
+      // Nor when the kept one says something the line does not: that would be lost.
+      const fuller =
+        repeat.asks.length === 1 &&
+        repeat.rest.length === 0 &&
+        !question.body &&
+        cleanText(text).length > question.text.length &&
+        holdsAll({ ...question, text }, question.text);
       stated.push(askedAgain({ ...question, ...(fuller ? { text: cleanText(text) } : {}), asked: question.asked + 1, lastAt: at }));
     }
     if (repeat.rest.length) {
@@ -1211,15 +1256,15 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   // state; the asks new to the pane follow.
   const byKey = new Map(stated.map((question) => [question.key, question]));
   let open = [...before.map((question) => byKey.get(question.key) ?? question), ...stated.filter((question) => !before.some((entry) => entry.key === question.key))];
-  // A Withdrawn line closes the one ask it names, never one this report asks;
-  // naming more than one, it closes none and stays with the results.
+  // A Withdrawn line closes the ask it names, never one this report asks; one
+  // that closes none stays with the results.
   const named = open.filter((question) => !used.has(question.key));
   const gone = new Set<string>();
-  const unclear: string[] = [];
+  const kept: CatchUpWithdrawn[] = [];
   for (const entry of withdrawn) {
     const asks = withdrawnAsks(entry, named, pane.sessionId);
-    if (asks.length === 1) gone.add(asks[0].key);
-    else if (asks.length > 1) unclear.push(entry.line);
+    for (const question of asks) gone.add(question.key);
+    if (asks.length === 0 && !report.onAnswerRow) kept.push(entry);
   }
   // The user wrote since these were asked: a report with a result that does not ask one again closes it.
   const answered = (question: CatchUpQuestion) => !report.noResult && question.answeredAt !== undefined;
@@ -1227,26 +1272,32 @@ export function applyCatchUpReport(pane: CatchUpPane, report: CatchUpReport, at:
   open = open.filter((question) => !gone.has(question.key) && !answered(question));
   // At most QUESTIONS_MAX open asks: past it, the one asked longest ago is
   // closed, kept with the closed asks so a Still waiting line brings it back.
+  // One off the panel already (its Got it, or the user wrote since) goes first.
+  const hidden = (question: CatchUpQuestion) => question.gotItAt !== undefined || question.answeredAt !== undefined;
+  const sooner = (a: CatchUpQuestion, b: CatchUpQuestion) => (hidden(a) === hidden(b) ? a.lastAt < b.lastAt : hidden(a));
   const pushedOut: CatchUpQuestion[] = [];
   while (open.length > QUESTIONS_MAX) {
     let oldest = 0;
-    for (let index = 1; index < open.length; index += 1) if (open[index].lastAt < open[oldest].lastAt) oldest = index;
+    for (let index = 1; index < open.length; index += 1) if (sooner(open[index], open[oldest])) oldest = index;
     pushedOut.push(...open.splice(oldest, 1));
   }
   let finished = pane.finished;
-  const results = [...report.finished, ...unclear];
+  // A message without blocks has its other lines in its body, under its one headline.
+  const inBody = !report.structured && report.finished.length > 0;
+  const results = inBody ? report.finished : [...report.finished, ...kept.map((entry) => entry.line)];
   const headline = results[0];
   if (headline) {
     const same = questionKey(headline);
     // Each report its own key, so Got it on a row never clears a newer
     // report with the same headline that replaced it after the screen was drawn.
     const key = `${same}@${at}`;
-    const kept = boundedLines([...report.md.finished, ...unclear], ENTRY_MD_MAX_CHARS);
+    const lines = boundedLines(inBody ? report.md.finished : [...report.md.finished, ...kept.map((entry) => entry.md)], ENTRY_MD_MAX_CHARS);
     // One result is kept as written only when it says more than its plain line (bold, code, a link).
-    const items = kept.length > 1 || (kept.length === 1 && kept[0] !== headline) ? { items: kept } : {};
-    const proofLines = boundedLines(report.md.verified, ENTRY_MD_MAX_CHARS - kept.reduce((sum, line) => sum + line.length, 0));
+    const items = lines.length > 1 || (lines.length === 1 && lines[0] !== headline) ? { items: lines } : {};
+    const proofLines = boundedLines(report.md.verified, ENTRY_MD_MAX_CHARS - lines.reduce((sum, line) => sum + line.length, 0));
     const proof = proofLines.length ? { proof: proofLines } : {};
-    const body = report.body ? { body: report.body } : {};
+    const text = inBody ? bounded([report.body ?? "", ...kept.map((entry) => entry.md)].filter(Boolean).join("\n\n")) : report.body;
+    const body = text ? { body: text } : {};
     finished = [...finished.filter((item) => questionKey(item.text) !== same), { key, text: headline, at, ...items, ...proof, ...body }];
   }
   // What runs is what the latest report says runs: a wake-up saying the

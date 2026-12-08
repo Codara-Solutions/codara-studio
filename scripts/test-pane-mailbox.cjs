@@ -350,9 +350,11 @@ test("Explain more's typed line, now marked, still answers no ask; the user's ow
   emit("pane-1", { kind: "report", message: "**Need from you**\n1. Approve the move?\n2. Disk A or B?" });
   await catchUp.explainMore("ws-1", { paneId: "pane-1", key: catchUp.list("ws-1")[0].questions[0].key });
   emit("pane-1", { kind: "prompt", prompt: `${MARK}${sent[0]}` });
-  assert.equal(catchUp.list("ws-1")[0].questions.length, 2);
+  // An ask the user wrote after is marked, off the panel, until the agent's next report.
+  const open = () => catchUp.list("ws-1")[0].questions.filter((question) => question.answeredAt === undefined).length;
+  assert.equal(open(), 2);
   emit("pane-1", { kind: "prompt", prompt: "Use disk B." });
-  assert.equal(catchUp.list("ws-1")[0].questions.length, 0);
+  assert.equal(open(), 0);
 });
 
 (async () => {

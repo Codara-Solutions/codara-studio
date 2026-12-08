@@ -711,6 +711,47 @@ async function main() {
   );
   await sleep(1100);
 
+  // A background `claude -p` run while the pane's own session is idle: the
+  // Catch-up feed hears nothing of it, and the lead's next turn counts.
+  const leadFeed = [];
+  const stopLeadFeed = mod.onTerminalAgentReport((event) => leadFeed.push(event));
+  const oneShot = { session_id: "55555555" };
+  mod.noteTerminalHookEvent("h2", "SessionStart", { ...oneShot, source: "startup" });
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { ...oneShot, prompt: "summarise the log" });
+  mod.noteTerminalUserInput("h2", "go on\r");
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "44444444", prompt: "go on" });
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "44444444", last_assistant_message: "Went on." });
+  mod.noteTerminalHookEvent("h2", "Stop", { ...oneShot, last_assistant_message: "one-shot output" });
+  mod.noteTerminalHookEvent("h2", "SessionEnd", { ...oneShot, reason: "other" });
+  check(
+    "catch-up feed: a one-shot run beside an idle lead reports nothing, the lead's turn does",
+    leadFeed.map((event) => `${event.kind}:${event.sessionId}`).join() === "prompt:44444444,report:44444444",
+  );
+  // The lead ended: the next session in the pane is its own, typed or not.
+  leadFeed.length = 0;
+  mod.noteTerminalHookEvent("h2", "SessionEnd", { session_id: "44444444", reason: "other" });
+  mod.noteTerminalHookEvent("h2", "SessionStart", { session_id: "66666666", source: "startup" });
+  mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "66666666", prompt: "a brief" });
+  mod.noteTerminalHookEvent("h2", "Stop", { session_id: "66666666", last_assistant_message: "Briefed." });
+  check("catch-up feed: after the lead ended, the next session reports", leadFeed.map((event) => event.kind).join() === "prompt,report");
+  // Who wrote a prompt is told by its words, whatever was submitted last.
+  leadFeed.length = 0;
+  const promptOf = (prompt) => mod.noteTerminalHookEvent("h2", "UserPromptSubmit", { session_id: "66666666", prompt });
+  mod.noteTerminalUserInput("h2", "merge it\r");
+  mod.noteTerminalUserInput("h2", undefined, "The builder\nis done.");
+  promptOf("merge it");
+  promptOf("The builder\nis done.");
+  mod.noteTerminalUserInput("h2");
+  promptOf("sent from Studio's UI");
+  mod.noteTerminalAgentPrompt("h2", "CI failed.");
+  promptOf("CI failed.\nand merge it");
+  stopLeadFeed();
+  check(
+    "catch-up feed: only a prompt that is all another session's or Studio's text is marked so",
+    leadFeed.map((event) => event.fromAgent === true).join() === "false,true,false,false",
+  );
+  await sleep(1100);
+
   // ── OSC 7501 program status ──
   // The pane answers the support query; Claude then reports its own state.
   mod.syncTerminalNotifyPanes({
@@ -1404,6 +1445,7 @@ async function main() {
     { paneId: "r-appr", tabId: "tr5", tabTitle: "Approvals", excluded: false },
     { paneId: "r-feed", tabId: "tr6", tabTitle: "Codex feed", excluded: false },
     { paneId: "r-feed-auto", tabId: "tr7", tabTitle: "Codex feed auto", excluded: false },
+    { paneId: "r-origin", tabId: "tr-origin", tabTitle: "Codex origin", excluded: false },
     { paneId: "r-feed-empty", tabId: "tr8", tabTitle: "Codex feed empty", excluded: false },
     { paneId: "r-feed-slash", tabId: "tr9", tabTitle: "Codex feed slash", excluded: false },
   ] });
@@ -1498,6 +1540,12 @@ async function main() {
   mod.noteTerminalUserInput("r-feed-slash", "\r");
   check("catch-up feed, Codex: a slash command is no message to the agent", codexFeed.join() === "");
   feed("r-feed", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  const codexOrigin = [];
+  const stopCodexOrigin = mod.onTerminalAgentReport((event) => codexOrigin.push(event.fromAgent === true));
+  feed("r-origin", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
+  mod.noteTerminalUserInput("r-origin", undefined, "The builder is done.");
+  stopCodexOrigin();
+  check("catch-up feed, Codex: another session's message is marked so", codexOrigin.join() === "true");
   mod.noteTerminalUserInput("r-feed", "yes, open it\r");
   check("catch-up feed, Codex: a message sent at the prompt answers at once, before the turn ends", codexFeed.join() === "r-feed:prompt");
   mod.noteTerminalHookEvent("r-feed", "CodexNotify", {
