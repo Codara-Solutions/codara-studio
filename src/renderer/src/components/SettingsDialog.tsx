@@ -67,6 +67,7 @@ import {
   normalizeAgentHibernationMinutes,
 } from "@shared/agent-hibernation";
 import { formatIdleMinutes, IdleMinutesField, WorkspaceIdleTimes } from "./settings/IdleAgentsControls";
+import { mergeSettingsRefresh, trackDraftEdit } from "./settings/settings-draft";
 import { DEFAULT_RELAY_ANSWER_ASSISTANT, RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import {
   UsageEntryBody,
@@ -248,6 +249,18 @@ export default function SettingsDialog({
   // the section body at deferred priority.
   const renderedTab = useDeferredValue(activeTab);
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  // Keys edited on the Terminal and API pages: a save from another page
+  // refreshes `settings` and must not throw these unsaved edits away.
+  const dirtyKeysRef = useRef<Set<keyof AppSettings>>(new Set());
+  const updateDraft: React.Dispatch<React.SetStateAction<AppSettings>> = useCallback((next) => {
+    setDraft((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      trackDraftEdit(dirtyKeysRef.current, current, resolved, settingsRef.current);
+      return resolved;
+    });
+  }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -275,7 +288,7 @@ export default function SettingsDialog({
   );
 
   useEffect(() => {
-    setDraft(settings);
+    setDraft((current) => mergeSettingsRefresh(settings, current, dirtyKeysRef.current));
     setError(null);
   }, [settings]);
 
@@ -427,6 +440,7 @@ export default function SettingsDialog({
         openRouterApiKey: draft.openRouterApiKey.trim(),
         openRouterModel: draft.openRouterModel.trim(),
       });
+      dirtyKeysRef.current.clear();
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -499,20 +513,20 @@ export default function SettingsDialog({
                   scrollbackLineLimit={draft.terminalScrollbackLineLimit}
                   osc52Clipboard={draft.terminalOsc52Clipboard !== false}
                   onSelect={(defaultShellId) =>
-                    setDraft((current) => ({ ...current, defaultShellId }))
+                    updateDraft((current) => ({ ...current, defaultShellId }))
                   }
                   onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
-                    setDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
+                    updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
                   }
                   onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
-                    setDraft((current) => ({ ...current, terminalOsc52Clipboard }))
+                    updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
                   }
                 />
               )}
               {renderedTab === "quick-commands" && <QuickCommandsSettings />}
               {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} />}
               {renderedTab === "browser" && <BrowserSettings />}
-              {renderedTab === "api" && <ApiSettings draft={draft} onChange={setDraft} />}
+              {renderedTab === "api" && <ApiSettings draft={draft} onChange={updateDraft} />}
               {renderedTab === "agents" && <AgentsSettings onClose={onClose} />}
               {renderedTab === "sessions" && (
                 <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
