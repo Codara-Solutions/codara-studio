@@ -539,7 +539,7 @@ const SESSION_SEARCH_TOOL = {
 const CATCH_UP_READ_TOOL = {
   name: "codara_catch_up_read",
   description:
-    "Your own notes in the user's Catch-up panel: open asks, and per note showing, got it at, or explain more asked at. Use before repeating an ask or report the user may have acknowledged.",
+    "Your Catch-up panel notes: open asks with ids; per note showing, got it at or explain more asked at. An ask stays open until answered or you write `Withdrawn: <id>`; do not repeat it.",
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 

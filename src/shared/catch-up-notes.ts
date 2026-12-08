@@ -5,7 +5,7 @@
 // only, when the agent asks for it: nothing is pushed. Pure, so
 // scripts/test-catch-up-explain.cjs runs it without the app.
 
-import { catchUpListedQuestions, catchUpPlainText, type CatchUpPane } from "./catch-up";
+import { catchUpAskId, catchUpAskLead, catchUpPlainText, type CatchUpPane } from "./catch-up";
 
 export const CATCH_UP_EXPLAIN_PREFIX = "Explain more, simply, ";
 /** The whole line typed into the agent's pane, prefix included, in characters. */
@@ -19,6 +19,8 @@ export const CATCH_UP_EXPLAIN_REPEAT_MS = 60_000;
 export const CATCH_UP_READ_MAX_NOTES = 30;
 export const CATCH_UP_READ_MAX_BYTES = 2_000;
 const READ_TEXT_MAX = 160;
+// What an open ask's words are cut to when the asks do not fit whole: 20 asks fit at 40.
+const READ_ASK_SHORTER = [80, 40];
 
 // Line breaks become spaces; then every control, format (zero-width, bidi
 // marks, overrides and isolates, tags) and other invisible character goes, so
@@ -124,9 +126,19 @@ export interface CatchUpReadNote {
   explainMoreAskedAt?: string;
 }
 
+/** One ask of the caller's that is still open. */
+export interface CatchUpReadAsk {
+  /** Stable for the session and the ask: `Withdrawn: <id>` closes it. */
+  id: string;
+  text: string;
+  explainMoreAskedAt?: string;
+  /** The user wrote since: off the panel, and the agent's next report closes it unless it asks it again. */
+  userReplied?: true;
+}
+
 export interface CatchUpRead {
-  /** The asks of the caller's that are still open on the panel. */
-  openAsks: string[];
+  /** The asks of the caller's that are still open: they stay until answered or withdrawn. */
+  openAsks: CatchUpReadAsk[];
   /** Its notes, newest first, with what the user did with each. */
   notes: CatchUpReadNote[];
   /** How many older notes were left out to stay short. */
@@ -159,7 +171,8 @@ export function catchUpReadView(panes: readonly CatchUpPane[], paneId: string): 
   // the same pane) are not the caller's. An ack from before `at` was kept
   // has only its Got it time, which is never earlier than its report.
   const since = pane.sessionSince ?? -Infinity;
-  const open = catchUpListedQuestions(pane).filter((question) => question.lastAt >= since);
+  // The asks still open as the panel lists them, and those the user wrote after, which the agent's next report may ask again.
+  const open = pane.questions.filter((question) => question.gotItAt === undefined && catchUpAskLead(question.text) !== null && question.lastAt >= since);
   const dated: Array<{ at: number; note: CatchUpReadNote }> = [
     ...pane.questions
       .filter((question) => question.gotItAt !== undefined && question.lastAt >= since)
@@ -169,15 +182,24 @@ export function catchUpReadView(panes: readonly CatchUpPane[], paneId: string): 
       .filter((ack) => (ack.at ?? ack.gotItAt) >= since)
       .map((ack) => ({ at: ack.gotItAt, note: note("report", ack.text, ack.gotItAt, ack.gotItAt, ack.explainAt) })),
   ];
-  // Explain more asked on an open ask is said with it.
-  const asks = open.map((question) => cut(plain(question.text), READ_TEXT_MAX) + (question.explainAt ? ` (explain more asked at ${iso(question.explainAt)})` : ""));
+  const asks = (max: number) =>
+    open.slice(0, CATCH_UP_READ_MAX_NOTES).map(
+      (question): CatchUpReadAsk => ({
+        id: catchUpAskId(pane.sessionId, question.key),
+        text: cut(plain(question.text), max),
+        ...(question.explainAt ? { explainMoreAskedAt: iso(question.explainAt) } : {}),
+        ...(question.answeredAt !== undefined ? { userReplied: true as const } : {}),
+      }),
+    );
   const notes = dated.sort((a, b) => b.at - a.at).map((entry) => entry.note);
-  const view: CatchUpRead = { openAsks: asks.slice(0, CATCH_UP_READ_MAX_NOTES), notes: notes.slice(0, Math.max(0, CATCH_UP_READ_MAX_NOTES - asks.length)) };
+  const view: CatchUpRead = { openAsks: asks(READ_TEXT_MAX), notes: notes.slice(0, Math.max(0, CATCH_UP_READ_MAX_NOTES - open.length)) };
   // Room kept for `"omitted":NNN`.
   const over = () => new TextEncoder().encode(JSON.stringify(view)).length > CATCH_UP_READ_MAX_BYTES - 16;
   while (over() && view.notes.length > 0) view.notes.pop();
+  // Every open ask keeps its id, so the agent can tell what is open: shorter words before fewer asks.
+  for (const max of READ_ASK_SHORTER) if (over()) view.openAsks = asks(max);
   while (over() && view.openAsks.length > 1) view.openAsks.pop();
-  const omitted = asks.length + notes.length - view.openAsks.length - view.notes.length;
+  const omitted = open.length + notes.length - view.openAsks.length - view.notes.length;
   if (omitted > 0) view.omitted = omitted;
   return view;
 }
