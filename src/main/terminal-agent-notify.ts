@@ -635,6 +635,8 @@ function attach(w: PaneWatcher): void {
     w.runtime = w.runtimeHint;
     w.runtimeFromScreen = false;
     resetAgentSession(w);
+    w.leadSessionId = null;
+    w.agentPrompts = [];
     // The next process (a woken agent, a respawn) brings its own startup command.
     w.startupCommandSpent = false;
     w.lastOutputAt = 0;
@@ -1379,6 +1381,9 @@ const flatText = (text: string): string => text.replace(/\s+/g, " ").trim();
 export function noteTerminalAgentPrompt(paneId: string, text: string): void {
   const w = watchers.get(paneId);
   const flat = flatText(text);
+  // An answer to a dialog becomes no prompt: kept, it would later pass the
+  // user's own "1" off as the agent's.
+  if (w && (w.state === "blocked" || screenDialogOpen(w))) return;
   if (w && flat) w.agentPrompts = [...w.agentPrompts, flat].slice(-AGENT_PROMPTS_KEPT);
 }
 
@@ -1396,6 +1401,22 @@ function takeAgentPrompt(w: PaneWatcher, prompt: string): boolean {
     left.splice(index, 1);
   }
   w.agentPrompts = left;
+  return true;
+}
+
+// codara-codex-notify.py cuts each input message to this many characters.
+const CODEX_INPUT_CHARS = 200;
+
+// The same for Codex's notify, whose input messages are the whole
+// conversation's, oldest first: the newest one is the turn's.
+function takeAgentInput(w: PaneWatcher, inputs: unknown[]): boolean {
+  const newest = inputs.filter((m): m is string => typeof m === "string").at(-1) ?? "";
+  if (takeAgentPrompt(w, newest)) return true;
+  if ([...newest].length < CODEX_INPUT_CHARS) return false;
+  const start = flatText(newest);
+  const index = start ? w.agentPrompts.findIndex((text) => text.startsWith(start)) : -1;
+  if (index < 0) return false;
+  w.agentPrompts = w.agentPrompts.filter((_, i) => i !== index);
   return true;
 }
 
@@ -1441,8 +1462,7 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   clearComposerScreen(w);
   w.composerGap = false;
   if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
-  // Codex names no prompt: its event is sent below, with the submit itself.
-  if (agentText !== undefined && w.runtime !== "codex") noteTerminalAgentPrompt(paneId, agentText);
+  if (agentText !== undefined && !answersDialog) noteTerminalAgentPrompt(paneId, agentText);
   if (!answersDialog) codexTurnSeen(w, now, "submit");
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
@@ -1700,8 +1720,9 @@ export function noteTerminalHookEvent(
       const source = stringField(payload, "source") ?? "";
       // compact fires inside a turn.
       if (source === "compact") return;
-      // Started by the user's Enter, or by /clear: this session leads now.
-      if (sessionId && (source === "clear" || w.lastSubmitSource === "typed")) w.leadSessionId = sessionId;
+      // Only /clear replaces a lead that has not ended. The user's last Enter
+      // says nothing here: `! ./script` may start a `claude -p` run.
+      if (sessionId && source === "clear") w.leadSessionId = sessionId;
       // The Enter that started this session (a command typed in the shell,
       // or /clear) does not make its first prompt typed: a brief given on
       // the command line is not the user's question.
@@ -1832,6 +1853,7 @@ function codexCompleted(
   message: unknown,
   userInput: boolean | null,
   why: string,
+  fromAgent = false,
 ): void {
   if (!rememberCodexTurn(w, turnId)) return;
   w.codexTurnSeen = true;
@@ -1843,7 +1865,9 @@ function codexCompleted(
   // input; the session file names none, and it can report the turn first or
   // be the only source. A turn opened by an Enter in this pane counts too.
   const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
-  if (!repeat && submitted && !w.turn?.promptReported) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  if (!repeat && submitted && !w.turn?.promptReported) {
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent } : {}) });
+  }
   if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;
@@ -1894,7 +1918,9 @@ function handleCodexNotify(w: PaneWatcher, now: number, payload: Record<string, 
   }
   const inputs = payload["input-messages"];
   const userInput = Array.isArray(inputs) ? inputs.some((m) => typeof m === "string" && m.trim().length > 0) : null;
-  codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify");
+  // Taken also when the session file reported this turn first.
+  const fromAgent = Array.isArray(inputs) && takeAgentInput(w, inputs);
+  codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent);
 }
 
 function pollCodexRollout(w: PaneWatcher): void {

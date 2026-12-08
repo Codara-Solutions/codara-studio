@@ -174,7 +174,7 @@ async function main() {
     const payload = JSON.stringify({
       type: "agent-turn-complete",
       "turn-id": "t-1",
-      "input-messages": ["x".repeat(5000)],
+      "input-messages": [...Array.from({ length: 9 }, (_, i) => `older ${i}`), "x".repeat(5000)],
       "last-assistant-message": "All green.",
     });
     const hooksDir = path.join(process.env.CODARA_HOME_DIR, "hooks");
@@ -187,7 +187,9 @@ async function main() {
     const events = fs.existsSync(hooksDir) ? fs.readdirSync(hooksDir).filter((f) => f.endsWith(".json")) : [];
     const event = events.length === 1 ? JSON.parse(fs.readFileSync(path.join(hooksDir, events[0]), "utf8")) : null;
     check("the script writes a CodexNotify event for the pane", proc.status === 0 && event?.hookName === "CodexNotify" && event.paneId === "pane-7", proc.stderr);
-    check("the event keeps the answer and trims the input", event?.payload["last-assistant-message"] === "All green." && event.payload["input-messages"][0].length === 200);
+    const inputs = event?.payload["input-messages"] ?? [];
+    check("the event keeps the answer and trims the input", event?.payload["last-assistant-message"] === "All green." && inputs.at(-1)?.length === 200);
+    check("of a long conversation's inputs the newest are kept", inputs.length === 8 && inputs[0] === "older 2" && inputs.at(-1) === "x".repeat(200));
     check("the previous notify program still runs with the payload", JSON.stringify(JSON.parse(readIfExists(marker) ?? "null")) === JSON.stringify(["--flag", payload]));
     fs.rmSync(marker, { force: true });
     fs.rmSync(hooksDir, { recursive: true, force: true });
