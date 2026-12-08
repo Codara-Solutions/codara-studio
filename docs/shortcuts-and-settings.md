@@ -1028,10 +1028,13 @@ it folds from its header, moves by dragging the header, and takes its height
 from the line above it (arrow keys too, once focused); with nothing to show it
 is one header line. For the agents of the workspace in view it lists:
 
-- **Needs you**: what each session's newest report asks you. A newer report
-  replaces what the session asked before, a message you send to that session
-  clears its asks at once, and so does ending the session. A question asked
-  again is one row that says how many times and since when.
+- **Needs you**: what each session asks you. An ask stays until it is
+  settled: a newer report that leaves it out does not close it. It goes when
+  the agent writes `Withdrawn: <the ask>`, when you press its own **Got it**,
+  when you end the session, or when you send that session a message: then
+  it leaves at once, and comes back only if the agent's next report asks it
+  again. A question asked again is one row that says how many times and
+  since when.
 - **Finished**: a short summary of the reports since you last pressed **Got
   it**, one line per subject with where it stands now ("7 reports from 1
   session, since 17:12" above them). A subject is the first pull request or

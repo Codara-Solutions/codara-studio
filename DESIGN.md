@@ -1837,12 +1837,22 @@ was rejected too: the panel follows the workspace in view.
   held. A question written in the agent's text mid-turn does not show: Claude's
   hooks carry only the end-of-turn message, so it would need the session
   transcript read as it grows.
-- Needs you shows the asks of each session's newest report only, so a newer
-  report replaces the older ones; a question asked again is one row, "asked 3
-  times since 2h ago". A message the user sends to that session clears its
-  asks at once, as does a session he ends (or an agent that hands the pane back
-  to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
-  The count is the open asks.
+- An ask stays open until it is settled (9 Dec 2026: agents reprinted
+  every open ask in every message, 3.4 times per ask, because a report that
+  left one out closed it). A report adds its asks and never closes one by
+  leaving it out; a question asked again is one row, "asked 3 times since 2h
+  ago". An ask closes when the agent writes a line `Withdrawn: <ask>` or
+  `Answered: <ask>` (its words or the id `codara_catch_up_read` gives; a line
+  that fits two open asks closes neither and stays as a result line), when
+  the user presses its own Got it, when the session ends (or the agent hands
+  the pane back to its shell), or when the user writes in the pane: then
+  the open asks leave the panel at once, marked, and the agent's next report
+  with a result closes those it does not ask again (a "nothing new" wake-up
+  closes none). Lines Studio types (Explain more) are no message of his. An
+  agent stopped by Codara (hibernation, quitting) keeps them. At most 20
+  open asks per pane: past that the one asked longest ago is closed. The
+  count is the open asks. An agent that leaves an ask behind when it is
+  settled leaves a stale row until the user writes or presses Got it.
 - An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
   questions" from Catch-up alone). Closed, the row shows the whole ask up to
   eight lines, then its options one per line (two lines each, at most four,
@@ -1877,11 +1887,10 @@ was rejected too: the panel follows the workspace in view.
   names the same pull request, or holds every word of an open ask, is that
   ask asked once more, with its fuller words, options and pick kept. One
   line naming several asks matches each; a part that names none is an ask
-  of its own. A report with a result that names no asks still closes them,
-  but the pane keeps the closed asks (at most eight, not shown), so the
-  agent's next Still waiting line brings back the fuller ask with its count.
-  The user's message, the session ending or another session in the pane
-  clears them.
+  of its own. The pane keeps the asks the agent withdrew or the cap pushed
+  out (at most eight, not shown), so the agent's next Still waiting line
+  brings back the fuller ask with its count. The user's message, the
+  session ending or another session in the pane clears them.
 - A message that says nothing came of the turn ("Nothing finished yet since
   the last report", "The watch is re-armed; nothing new", "Still waiting:
   ...") is no result: it makes no Finished line, is not counted and takes
