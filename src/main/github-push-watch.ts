@@ -605,6 +605,13 @@ export function parseClosedPullRequests(body: unknown): number[] {
   return out;
 }
 
+// Events come newest first: was this pull request closed after the event `id`?
+// A close before it (closed, then reopened) does not count.
+export function closedSince(events: readonly unknown[], id: string, number: number): boolean {
+  const at = events.findIndex((event) => (event as { id?: unknown })?.id === id);
+  return at > 0 && parseClosedPullRequests(events.slice(0, at)).includes(number);
+}
+
 export function formatPullRequestNotification(
   repoName: string,
   pr: { actor: string; action: string; number: number; title: string },
@@ -753,6 +760,8 @@ async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string
   if (!repo.seeded && !live) { repo.seeded = true; return; }
   // Oldest first, so several PRs opened between polls arrive in order.
   for (const pr of [...freshPullRequests].reverse()) {
+    // Opened and closed between two polls: nothing is left to look at.
+    if (closedSince(events, pr.id, pr.number)) continue;
     const { title, body } = formatPullRequestNotification(repo.displayName, pr);
     const target = pickTargetWorkspace(repo, pr.headBranch ? [pr.headBranch] : []);
     const sourceKey = `github-pr:${repo.key}#${pr.number}`;
