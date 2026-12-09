@@ -39,15 +39,17 @@ export function SharePrompt({
   path,
   getText,
   onClose,
+  zIndex,
 }: {
   anchorRef: React.RefObject<HTMLElement | null>;
   path: string;
   getText: () => string;
   onClose: () => void;
+  zIndex?: number;
 }) {
   return (
     <Suspense fallback={null}>
-      <SharePopover anchorRef={anchorRef} path={path} getText={getText} onClose={onClose} />
+      <SharePopover anchorRef={anchorRef} path={path} getText={getText} onClose={onClose} zIndex={zIndex} />
     </Suspense>
   );
 }

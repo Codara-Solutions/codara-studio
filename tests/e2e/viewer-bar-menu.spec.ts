@@ -28,7 +28,10 @@ const CODE = Array.from(
   (_, i) => `export const line${i} = "${"a long string that runs past the edge of the pane ".repeat(4)}";`,
 ).join("\n");
 
-async function studio(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
+async function studio(
+  extra: Record<string, string> = {},
+  env: Record<string, string> = {},
+): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
   const home = join(root, "home");
   const cwd = join(root, "files");
@@ -57,6 +60,7 @@ async function studio(extra: Record<string, string> = {}): Promise<{ app: Electr
       SPARK_NO_SHELL_INTEGRATION: "1",
       SPARK_ALLOW_MULTI: "1",
       CODARA_E2E_SEED_TERMINAL: "0",
+      ...env,
     },
   });
   const page = await app.firstWindow();
@@ -190,9 +194,9 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect(b.chip).toHaveText("100%");
     await page.keyboard.press("Escape");
     await expect(b.menu).toHaveCount(0);
-    await expect(b.view).toBeFocused();
-    // The keys still zoom, and the chip resets.
-    await preview.click({ position: { x: 20, y: 20 } });
+    // After a zoom step, Escape gives focus to the preview, not View: the
+    // next Ctrl+= zooms the document, not the whole window.
+    await expect(b.view).not.toBeFocused();
     await page.keyboard.press("Control+=");
     await expect(b.chip).toHaveText("110%");
     await b.chip.click();
@@ -289,6 +293,14 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.row("Zoom out").click();
     await expect(b.chip).toHaveText("90%");
     await page.keyboard.press("Escape");
+    // Focus went back to the page: Ctrl+= zooms it, not the window.
+    await expect(b.menu).toHaveCount(0);
+    await expect(b.view).not.toBeFocused();
+    await page.keyboard.press("Control+=");
+    await expect(b.chip).toHaveText("100%");
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1);
+    await page.keyboard.press("Control+=");
+    await expect(b.chip).toHaveText("110%");
     await b.chip.click();
     await expect(b.chip).toHaveText("100%");
     await expect.poll(zoomFactor).toBeCloseTo(1, 2);

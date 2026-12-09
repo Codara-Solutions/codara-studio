@@ -31,8 +31,7 @@ import {
 } from "./editor-cm/extensions";
 import { EDITOR_THEME_EXT } from "./editor-cm/themes";
 import { resolveWordWrap } from "./editor-cm/wordWrap";
-import { buildBindingTable, commandHint, commandKeys } from "../shortcuts/bindings";
-import { chordToDisplay } from "../shortcuts/chord";
+import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
 import { languageLabel, resolveLanguage } from "./editor-cm/languageResolver";
 import { useDocument } from "./editor-cm/useDocument";
@@ -123,6 +122,11 @@ interface Props {
 }
 
 const VIEW_SAVE_DELAY_MS = 250;
+
+// Full screen, the preview is a fixed layer over the whole renderer; the menus
+// it opens (View, the Share prompt) are drawn on the page body and go above it.
+const FULLSCREEN_Z = 10_000;
+const FULLSCREEN_MENU_Z = FULLSCREEN_Z + 1;
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -282,8 +286,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const wrapOnRef = useRef(wrapOn);
   wrapOnRef.current = wrapOn;
   const wrapShortcutLabel = commandHint(preferences.keybindings, "editor.toggleWordWrap");
-  const wrapKeys = useMemo(
-    () => commandKeys(buildBindingTable(preferences.keybindings), "editor.toggleWordWrap"),
+  const wrapChord = useMemo(
+    () => buildBindingTable(preferences.keybindings).find((b) => b.command.id === "editor.toggleWordWrap")?.chords[0],
     [preferences.keybindings],
   );
   const previewVisible = secretKnown && (previewOnly || (hasViewToggle && viewMode === "preview"));
@@ -689,8 +693,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     kind: barKind,
     preview: previewVisible,
     fullscreen: previewVisible ? fullscreen : null,
-    wrap: codeVisible ? { on: wrapOn, keys: wrapKeys } : null,
-    findKeys: chordToDisplay(FIND_CHORD),
+    wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
+    findChord: FIND_CHORD,
     canShare: shareReady && sharePrompt.available,
     canCopySource: doc.status === "ready",
     remote: isRemotePath(path),
@@ -730,7 +734,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           background: "var(--bg)",
           position: fullscreen ? "fixed" : "relative",
           inset: fullscreen ? 0 : undefined,
-          zIndex: fullscreen ? 10_000 : undefined,
+          zIndex: fullscreen ? FULLSCREEN_Z : undefined,
           boxShadow: fullscreen
             ? "0 0 0 1px var(--rule), 0 24px 80px rgba(0,0,0,0.42)"
             : undefined,
@@ -750,10 +754,18 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             boundsRef={paneRef}
             notice={copiedAt !== null ? "Copied" : null}
             fullscreen={fullscreen}
+            shown={active}
           />
         )}
         {shareReady && sharePrompt.available && sharePrompt.open && (
-          <SharePrompt key={path} anchorRef={viewButtonRef} path={path} getText={getShareText} onClose={sharePrompt.close} />
+          <SharePrompt
+            key={path}
+            anchorRef={viewButtonRef}
+            path={path}
+            getText={getShareText}
+            onClose={sharePrompt.close}
+            zIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
+          />
         )}
         {!menuInput && hasViewToggle && doc.status === "ready" && (
           <MarkdownToolbar
@@ -1108,6 +1120,7 @@ function FileBar({
   boundsRef,
   notice,
   fullscreen,
+  shown,
 }: {
   store: ViewerControlsStore;
   menu: Omit<FileMenuInput, "zoom" | "reload" | "devTools">;
@@ -1116,6 +1129,7 @@ function FileBar({
   boundsRef: React.RefObject<HTMLElement | null>;
   notice: string | null;
   fullscreen: boolean;
+  shown: boolean;
 }) {
   const controls = useViewerControls(store);
   const zoom = menu.preview ? controls.zoom : undefined;
@@ -1138,8 +1152,8 @@ function FileBar({
       boundsRef={boundsRef}
       notice={notice}
       forceLocal={fullscreen}
-      // Above the full-screen layer.
-      menuZIndex={fullscreen ? 10_001 : undefined}
+      shown={shown}
+      menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
     />
   );
 }

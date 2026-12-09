@@ -71,10 +71,24 @@ const barStyle: React.CSSProperties = {
   fontSize: 11,
 };
 
+// Fills the band's slot, which stays the pointer-none dead space around it.
+const dockedWrapStyle: React.CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  alignSelf: "stretch",
+  display: "flex",
+  alignItems: "center",
+  justifyContent: "flex-end",
+  gap: 6,
+  pointerEvents: "none",
+};
+
 // Toolbar row for dockable content. Undocked it renders the familiar block
 // row; docked it portals the same children into the cell's chrome band. The
 // slot is pointer-events:none (band dead space stays click-through to the
 // cell), so interactive children must carry pointerEvents: "auto" themselves.
+// A bar with a className keeps an element of that class around its controls
+// when docked too, so rules on the class (a size container) still apply there.
 export function DockablePaneBar({
   children,
   style,
@@ -87,7 +101,18 @@ export function DockablePaneBar({
   forceLocal?: boolean;
 }) {
   const slot = useDockChromeSlot();
-  if (slot && !forceLocal) return createPortal(children, slot);
+  if (slot && !forceLocal) {
+    return createPortal(
+      className ? (
+        <div className={className} style={{ ...dockedWrapStyle, gap: style?.gap ?? dockedWrapStyle.gap }}>
+          {children}
+        </div>
+      ) : (
+        children
+      ),
+      slot,
+    );
+  }
   return (
     <div className={className} style={style ? { ...barStyle, ...style } : barStyle}>
       {children}
