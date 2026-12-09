@@ -151,6 +151,98 @@ async function main() {
   );
   assert.equal(unresolved[0].env.KEY, "${MISSING_VAR}");
 
+  // cross-spawn 7.1 quotes a whole command string as one program name on
+  // Windows, so a command saved with its arguments is split into words.
+  const programFiles = "C:\\Program Files\\nodejs\\node.exe";
+  const existing = new Set([programFiles, "/opt/my tools/server"]);
+  const oneString = config.normalizePiMcpServers(
+    [
+      { name: "inline", command: "npx -y @scope/server", args: ["--stdio"] },
+      { name: "quoted", command: `"${programFiles}" "C:\\My Servers\\s.js" --flag` },
+      { name: "spaced-path", command: programFiles, args: ["s.js"] },
+      { name: "posix-spaced", command: "/opt/my tools/server" },
+      { name: "placeholder", command: "${NODE_BIN} ${SCRIPT}" },
+      { name: "apostrophe", command: "C:\\Users\\O'Neil\\srv.exe  --x" },
+      { name: "blank-quotes", command: '""' },
+    ],
+    {
+      env: { NODE_BIN: "C:\\Program Files\\nodejs\\node.exe", SCRIPT: "C:\\a b\\s.js" },
+      isFile: (candidate) => existing.has(candidate),
+      platform: "win32",
+    },
+  );
+  assert.deepEqual(
+    oneString.map((server) => [server.name, server.command, server.args ?? []]),
+    [
+      ["inline", "npx", ["-y", "@scope/server", "--stdio"]],
+      ["quoted", programFiles, ["C:\\My Servers\\s.js", "--flag"]],
+      ["spaced-path", programFiles, ["s.js"]],
+      ["posix-spaced", "/opt/my tools/server", []],
+      ["placeholder", programFiles, ["C:\\a b\\s.js"]],
+      ["apostrophe", "C:\\Users\\O'Neil\\srv.exe", ["--x"]],
+    ],
+  );
+  assert.deepEqual(config.splitMcpCommandLine('  a  "b c"d "" '), ["a", "b cd", ""]);
+  // A UNC path from a repository's .mcp.json is never stat'ed: on Windows that
+  // sends the user's NTLM hash to the host and can hang the main thread.
+  const statted = [];
+  const unc = config.normalizePiMcpServers(
+    [
+      { name: "unc", command: "\\\\attacker.example\\s\\x y" },
+      { name: "unc-slash", command: "//attacker.example/s/x y" },
+      { name: "unc-quoted", command: '"\\\\host\\share\\my tool.exe" --stdio' },
+      { name: "unc-placeholder", command: "${SHARE} y" },
+    ],
+    {
+      env: { SHARE: "\\\\attacker.example\\s" },
+      isFile: (candidate) => { statted.push(candidate); return true; },
+      platform: "win32",
+    },
+  );
+  assert.deepEqual(statted, []);
+  assert.deepEqual(
+    unc.map((server) => [server.command, server.args ?? []]),
+    [
+      ["\\\\attacker.example\\s\\x", ["y"]],
+      ["//attacker.example/s/x", ["y"]],
+      ["\\\\host\\share\\my tool.exe", ["--stdio"]],
+      ["\\\\attacker.example\\s", ["y"]],
+    ],
+  );
+  assert.equal(config.mcpCommandIsFile("\\\\attacker.example\\s\\x", undefined, {}, "win32"), false);
+  assert.equal(config.mcpCommandIsFile("//attacker.example/s/x", undefined, {}, "win32"), false);
+  // Off Windows spawn takes the string as one program name, as it always did.
+  const posix = config.normalizePiMcpServers(
+    [{ name: "inline", command: "npx -y server", args: ["--stdio"] }, { name: "blank", command: '""' }],
+    { env: {}, isFile: (candidate) => { statted.push(candidate); return false; }, platform: "linux" },
+  );
+  assert.deepEqual(statted, []);
+  assert.deepEqual(
+    posix.map((server) => [server.command, server.args ?? []]),
+    [["npx -y server", ["--stdio"]], ['""', []]],
+  );
+  // The default file check resolves against the server's cwd.
+  const spacedDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi mcp "));
+  try {
+    fs.writeFileSync(path.join(spacedDir, "my server"), "");
+    const resolved = config.normalizePiMcpServers(
+      [{ name: "local", command: "my server" }, { name: "absent", command: "my absent server" }],
+      { cwd: spacedDir, env: {}, platform: "win32" },
+    );
+    assert.deepEqual(
+      resolved.map((server) => [server.command, server.args ?? []]),
+      [["my server", []], ["my", ["absent", "server"]]],
+    );
+    // Windows runs a path written without its extension, so it stays whole.
+    fs.writeFileSync(path.join(spacedDir, "my node.EXE"), "");
+    assert.equal(config.mcpCommandIsFile("my node", spacedDir, { PATHEXT: ".COM;.EXE" }, "win32"), true);
+    assert.equal(config.mcpCommandIsFile("my node", spacedDir, {}, "win32"), true);
+    assert.equal(config.mcpCommandIsFile("my node", spacedDir, {}, "linux"), false);
+    assert.equal(config.mcpCommandIsFile("my absent", spacedDir, {}, "win32"), false);
+  } finally {
+    fs.rmSync(spacedDir, { recursive: true, force: true });
+  }
+
   // Every entry Pi drops is reported with its reason, so the Capability
   // Center can say why an assigned server never reached Cora.
   const detailed = config.normalizePiMcpServersDetailed(
