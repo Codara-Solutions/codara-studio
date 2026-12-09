@@ -294,6 +294,12 @@ interface PaneWatcher {
   // takes it: from the keyboard, or injected (a session message, a line
   // Studio typed). A prompt with none was given on the command line.
   lastSubmitSource: "typed" | "injected" | null;
+  // Text another session or Studio itself sent here, until its prompt event
+  // comes: the Catch-up feed says the user did not write that prompt.
+  agentPrompts: string[];
+  // The Claude session that owns the pane, until it ends: a `claude -p` run
+  // it started in the background shares the pane id, also while it is idle.
+  leadSessionId: string | null;
   // The running turn came from a task notification or a mailbox wake, not a prompt (the Catch-up feed).
   unpromptedTurn: boolean;
   lastHookEventAt: number;
@@ -509,6 +515,8 @@ export function syncTerminalNotifyPanes(input: {
       dialogWindowUntil: 0,
       lastInterruptKeyAt: 0,
       lastSubmitSource: null,
+      agentPrompts: [],
+      leadSessionId: null,
       unpromptedTurn: false,
       lastHookEventAt: 0,
       pendingToolCalls: 0,
@@ -627,6 +635,8 @@ function attach(w: PaneWatcher): void {
     w.runtime = w.runtimeHint;
     w.runtimeFromScreen = false;
     resetAgentSession(w);
+    w.leadSessionId = null;
+    w.agentPrompts = [];
     // The next process (a woken agent, a respawn) brings its own startup command.
     w.startupCommandSpent = false;
     w.lastOutputAt = 0;
@@ -1364,10 +1374,57 @@ export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
   return w.composerScreen.settled();
 }
 
+const AGENT_PROMPTS_KEPT = 8;
+const flatText = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** Text the user did not write is being submitted in this pane: another session's, or Studio's own line. */
+export function noteTerminalAgentPrompt(paneId: string, text: string): void {
+  const w = watchers.get(paneId);
+  const flat = flatText(text);
+  // An answer to a dialog becomes no prompt: kept, it would later pass the
+  // user's own "1" off as the agent's.
+  if (w && (w.state === "blocked" || screenDialogOpen(w))) return;
+  if (w && flat) w.agentPrompts = [...w.agentPrompts, flat].slice(-AGENT_PROMPTS_KEPT);
+}
+
+// Whether a prompt is only text noted above. Matched by its words, not by the
+// newest submit: the user's own message may wait in the same queue, and
+// several queued ones may come as one prompt.
+function takeAgentPrompt(w: PaneWatcher, prompt: string): boolean {
+  const left = [...w.agentPrompts];
+  let rest = flatText(prompt);
+  if (!rest) return false;
+  while (rest) {
+    const index = left.findIndex((text) => rest === text || rest.startsWith(`${text} `));
+    if (index < 0) return false;
+    rest = rest.slice(left[index].length).trim();
+    left.splice(index, 1);
+  }
+  w.agentPrompts = left;
+  return true;
+}
+
+// codara-codex-notify.py cuts each input message to this many characters.
+const CODEX_INPUT_CHARS = 200;
+
+// The same for Codex's notify, whose input messages are the whole
+// conversation's, oldest first: the newest one is the turn's.
+function takeAgentInput(w: PaneWatcher, inputs: unknown[]): boolean {
+  const newest = inputs.filter((m): m is string => typeof m === "string").at(-1) ?? "";
+  if (takeAgentPrompt(w, newest)) return true;
+  if ([...newest].length < CODEX_INPUT_CHARS) return false;
+  const start = flatText(newest);
+  const index = start ? w.agentPrompts.findIndex((text) => text.startsWith(start)) : -1;
+  if (index < 0) return false;
+  w.agentPrompts = w.agentPrompts.filter((_, i) => i !== index);
+  return true;
+}
+
 // User keystrokes / injected input reached this pane's pty. A submit starts a
 // turn; other keys only matter as answers to a prompt or as an interrupt.
-// `data` undefined means an injected prompt that was submitted.
-export function noteTerminalUserInput(paneId: string, data?: string): void {
+// `data` undefined means an injected prompt that was submitted; `agentText`
+// is its text when the user did not write it (noteTerminalAgentPrompt).
+export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string): void {
   // xterm's onData also carries device replies, focus reports and mouse
   // reports. None of them is the user acting on the agent.
   if (data !== undefined && TERMINAL_REPLY_RE.test(data)) return;
@@ -1405,6 +1462,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   clearComposerScreen(w);
   w.composerGap = false;
   if (sentText) w.lastSubmitSource = data === undefined ? "injected" : "typed";
+  if (agentText !== undefined && !answersDialog) noteTerminalAgentPrompt(paneId, agentText);
   if (!answersDialog) codexTurnSeen(w, now, "submit");
   // Enter while a turn runs queues a message or answers a dialog; the turn
   // already exists. A submit that started no work (an empty prompt, a local
@@ -1417,7 +1475,7 @@ export function noteTerminalUserInput(paneId: string, data?: string): void {
   // UserPromptSubmit).
   if (w.runtime === "codex" && sentText && w.turn && !w.replayingTail) {
     w.turn.promptReported = true;
-    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(agentText !== undefined ? { fromAgent: true } : {}) });
   }
 }
 
@@ -1527,8 +1585,12 @@ export function noteTerminalHookEvent(
   const sessionId = stringField(payload, "session_id");
   // A one-shot `claude -p` run inside the pane fires hooks with the same pane
   // id. While the user's turn is open, only its own session counts.
-  const nested = sessionId !== null && turnActive(w) && w.turn?.sessionId != null && sessionId !== w.turn.sessionId;
+  // The lead's own hooks count also when a one-shot's prompt opened the turn.
+  const nested =
+    sessionId !== null && sessionId !== w.leadSessionId && turnActive(w) && w.turn?.sessionId != null && sessionId !== w.turn.sessionId;
   if (nested) return;
+  // The first session seen leads the pane until it ends.
+  if (!agentId && hookName !== "SessionEnd") w.leadSessionId ??= sessionId;
   // Every hook a background agent fires shows it still works.
   if (agentId) w.background.noteTaskSign(agentId, now);
   // Where the agent is now: its Bash tool may have moved since the start.
@@ -1563,7 +1625,10 @@ export function noteTerminalHookEvent(
       w.unpromptedTurn = false;
       const typed = w.lastSubmitSource === "typed";
       w.lastSubmitSource = null;
-      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
+      // Only the session on screen takes keys, so a typed prompt is the lead's.
+      if (typed && sessionId) w.leadSessionId = sessionId;
+      const fromAgent = takeAgentPrompt(w, prompt);
+      emitAgentReport(w, { kind: "prompt", sessionId, message: null, prompt, typed, ...(fromAgent ? { fromAgent } : {}), ...(w.lastInterruptKeyAt ? { interruptAt: w.lastInterruptKeyAt } : {}) });
       noteActivity(w, { prompt: oneLine(prompt, SUMMARY_MAX_CHARS) || null, question: null, tool: null });
       if (turnActive(w) && w.turn?.source === "input" && now - w.turn.startedAt < 10_000) {
         w.turn.source = "prompt";
@@ -1655,6 +1720,9 @@ export function noteTerminalHookEvent(
       const source = stringField(payload, "source") ?? "";
       // compact fires inside a turn.
       if (source === "compact") return;
+      // Only /clear replaces a lead that has not ended. The user's last Enter
+      // says nothing here: `! ./script` may start a `claude -p` run.
+      if (sessionId && source === "clear") w.leadSessionId = sessionId;
       // The Enter that started this session (a command typed in the shell,
       // or /clear) does not make its first prompt typed: a brief given on
       // the command line is not the user's question.
@@ -1687,6 +1755,7 @@ export function noteTerminalHookEvent(
       if (/^(?:prompt_input_exit|clear|logout)$/.test(stringField(payload, "reason") ?? "")) {
         emitAgentReport(w, { kind: "ended", sessionId, message: null });
       }
+      if (sessionId === w.leadSessionId) w.leadSessionId = null;
       closeTurnSilently(w, now, "session end");
       w.pendingToolCalls = 0;
       w.scheduled.clear();
@@ -1784,6 +1853,7 @@ function codexCompleted(
   message: unknown,
   userInput: boolean | null,
   why: string,
+  fromAgent = false,
 ): void {
   if (!rememberCodexTurn(w, turnId)) return;
   w.codexTurnSeen = true;
@@ -1795,7 +1865,9 @@ function codexCompleted(
   // input; the session file names none, and it can report the turn first or
   // be the only source. A turn opened by an Enter in this pane counts too.
   const submitted = userInput === true || (userInput === null && turnActive(w) && w.turn?.source === "input");
-  if (!repeat && submitted && !w.turn?.promptReported) emitAgentReport(w, { kind: "prompt", sessionId: null, message: null });
+  if (!repeat && submitted && !w.turn?.promptReported) {
+    emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent } : {}) });
+  }
   if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
   w.state = "idle";
   w.codexIdleSince = null;
@@ -1846,7 +1918,9 @@ function handleCodexNotify(w: PaneWatcher, now: number, payload: Record<string, 
   }
   const inputs = payload["input-messages"];
   const userInput = Array.isArray(inputs) ? inputs.some((m) => typeof m === "string" && m.trim().length > 0) : null;
-  codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify");
+  // Taken also when the session file reported this turn first.
+  const fromAgent = Array.isArray(inputs) && takeAgentInput(w, inputs);
+  codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent);
 }
 
 function pollCodexRollout(w: PaneWatcher): void {
@@ -2622,6 +2696,8 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   // Not while saved output is replayed: an old shell prompt in it is not the
   // live agent leaving.
   if (!w.disposing && !w.replayingTail) emitAgentReport(w, { kind: "ended", sessionId: null, message: null });
+  w.leadSessionId = null;
+  w.agentPrompts = [];
   // Emit while w.runtime is still set so the payload names the agent, then
   // reset lastEmittedState so a relaunch re-emits "launching".
   emitPaneState(w, "done");
@@ -2956,6 +3032,8 @@ export interface TerminalAgentReport {
   prompt?: string | null;
   /** The prompt was sent with Enter from the keyboard in the pane, not injected or given on the command line. */
   typed?: boolean;
+  /** The prompt is only text the user did not write: another session's message, or a line Studio typed. */
+  fromAgent?: boolean;
   /** The pane's last Esc or Ctrl+C before the prompt (ms), when there was one. */
   interruptAt?: number;
   at: number;
@@ -2970,9 +3048,11 @@ export function onTerminalAgentReport(listener: (event: TerminalAgentReport) => 
 
 function emitAgentReport(
   w: PaneWatcher,
-  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "interruptAt">,
+  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "fromAgent" | "interruptAt">,
 ): void {
   if (reportListeners.size === 0 || w.excluded) return;
+  // A one-shot run beside the pane's own session says nothing for it.
+  if (report.sessionId && w.leadSessionId && report.sessionId !== w.leadSessionId) return;
   const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, ...report, at: Date.now() };
   for (const listener of reportListeners) {
     try {

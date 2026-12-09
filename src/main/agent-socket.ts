@@ -37,6 +37,7 @@ import {
   type PaneIo,
 } from "./agent-terminal-io";
 import {
+  noteTerminalAgentPrompt,
   noteTerminalUserInput,
   onTerminalAgentTurnEnded,
   terminalAgentHibernationEvidence,
@@ -2486,7 +2487,7 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
     if (err instanceof pty.RemotePaneDisconnectedError) return errorResponse(id, ERR_INVALID_PARAMS, err.message);
     throw err;
   }
-  noteTerminalUserInput(paneId);
+  noteTerminalUserInput(paneId, undefined, text);
   sessions.notePrompt(record.id);
   return successResponse(id, sessions.view(record));
 }
@@ -2615,6 +2616,7 @@ async function handleTerminalWrite(
   }
   try {
     pty.inject(paneId, text, { submit });
+    if (submit) noteTerminalAgentPrompt(paneId, text);
   } catch (err) {
     if (err instanceof pty.RemotePaneDisconnectedError) return errorResponse(id, ERR_INVALID_PARAMS, err.message);
     throw err;

@@ -287,6 +287,14 @@ test("a work report with Finished lines keeps its Finished row as it answers", (
   assert.equal(fx.pane().finished.length, 1);
 });
 
+test("an answer that opens with Answered: is on the question's row only", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("Does the export include drafts?");
+  fx.emit({ kind: "report", message: "Answered: yes, it includes drafts." });
+  assert.equal(fx.pane().asked[0].state, "answered");
+  assert.equal(fx.pane().finished.length, 0);
+});
+
 test("Esc before the answer, then a turn the user did not start: the row is stopped, the turn an ordinary report", ({ store: mod, temp }) => {
   const fx = fixture(mod, temp);
   fx.ask("How warm did it get today?");

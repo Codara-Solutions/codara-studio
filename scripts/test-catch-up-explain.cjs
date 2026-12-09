@@ -191,7 +191,7 @@ test("Explain more names the kind and its time: an ask's last asking, a report's
   assert.equal(fx.typed[2].line, 'Explain more, simply, your report from 12:12: "See #12: the seed list now sorts by sowing week."');
 });
 
-test("a refused Explain more marks nothing and leaves the asks to the user's own message", async ({ store, temp }) => {
+test("a refused Explain more marks nothing and leaves the asks to the user's own message", async ({ mod, store, temp }) => {
   const fx = fixture(store, temp, { refuse: "It is waiting on a question in its tab." });
   fx.emit({ kind: "report", message: REPORT });
   const [entry] = fx.store.list("ws-1");
@@ -200,7 +200,7 @@ test("a refused Explain more marks nothing and leaves the asks to the user's own
   assert.equal(fx.store.list("ws-1")[0].questions[0].explainAt, undefined);
   // The user's own message (no text: Codex) right after still answers the asks.
   fx.emit({ kind: "prompt", prompt: null });
-  assert.equal(fx.store.list("ws-1")[0].questions.length, 0);
+  assert.equal(mod.catchUpListedQuestions(fx.store.list("ws-1")[0]).length, 0, "off the panel at once");
 });
 
 test("Explain more's own prompt answers no ask; the mark stays until the next report", async ({ mod, store, temp }) => {
@@ -218,12 +218,12 @@ test("Explain more's own prompt answers no ask; the mark stays until the next re
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[1].key });
   fx.emit({ kind: "prompt", prompt: fx.typed[1].line });
   let [after] = fx.store.list("ws-1");
-  assert.equal(after.questions.length, 2, "both asks stay open");
+  assert.equal(mod.catchUpListedQuestions(after).length, 2, "both asks stay open");
   assert.equal(mod.catchUpExplainPending(after, after.questions[0]), true, "asked to explain");
   // The user's own message answers them, as before.
   fx.emit({ kind: "prompt", prompt: "Use disk B." });
   [after] = fx.store.list("ws-1");
-  assert.equal(after.questions.length, 0);
+  assert.equal(mod.catchUpListedQuestions(after).length, 0);
   // A report's mark goes with the session's next report.
   fx.clock.now += MIN;
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: after.finished[0].key });
@@ -237,7 +237,7 @@ test("Explain more's own prompt answers no ask; the mark stays until the next re
   assert.equal(mod.catchUpExplainPending(after, older), false, "a newer report clears the mark");
 });
 
-test("two Explain more lines queued behind one turn and sent as one prompt answer no ask; the user's words with them do", async ({ store, temp }) => {
+test("two Explain more lines queued behind one turn and sent as one prompt answer no ask; the user's words with them do", async ({ mod, store, temp }) => {
   const fx = fixture(store, temp);
   fx.emit({ kind: "report", message: REPORT });
   const [entry] = fx.store.list("ws-1");
@@ -245,11 +245,11 @@ test("two Explain more lines queued behind one turn and sent as one prompt answe
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[0].key });
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[1].key });
   fx.emit({ kind: "prompt", prompt: `${fx.typed[0].line}\n${fx.typed[1].line}` });
-  assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "both asks stay");
+  assert.equal(mod.catchUpListedQuestions(fx.store.list("ws-1")[0]).length, 2, "both asks stay");
   fx.clock.now += 2 * MIN;
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[0].key });
   fx.emit({ kind: "prompt", prompt: `${fx.typed[2].line}\nUse disk B.` });
-  assert.equal(fx.store.list("ws-1")[0].questions.length, 0, "the user's words answer the asks");
+  assert.equal(mod.catchUpListedQuestions(fx.store.list("ws-1")[0]).length, 0, "the user's words answer the asks");
 });
 
 test("Explain more never types into a question on screen, a sleeping pane or another's draft", ({ notes }) => {
@@ -274,7 +274,7 @@ test("a line Studio could not take back from the mailbox is not blamed on a stop
   assert.match(notes.catchUpExplainUndelivered("That session is asleep; open its tab first.", true), /asleep/, "a refusal that holds now still comes first");
 });
 
-test("codara_catch_up_read: the caller's own notes only, with their state, capped", async ({ notes, store, tool, temp }) => {
+test("codara_catch_up_read: the caller's own notes only, with their state and ids, capped", async ({ mod, notes, store, tool, temp }) => {
   const fx = fixture(store, temp);
   fx.emit({ kind: "report", message: REPORT });
   fx.emit({ kind: "report", paneId: "pane-2", tabId: "tab-2", tabTitle: "Path crew", sessionId: "s-2", message: "**Changed**\n- Raked the east path.\n\n**Need from you**\n1. Gravel or bark?" });
@@ -283,8 +283,12 @@ test("codara_catch_up_read: the caller's own notes only, with their state, cappe
   fx.store.noteGotIt("ws-1", [{ paneId: "pane-1", key: entry.questions[1].key }]);
   await fx.store.explainMore("ws-1", { paneId: "pane-1", key: entry.questions[0].key });
   const view = fx.store.readNotes("pane-1", "s-1");
-  assert.deepEqual(view.openAsks.length, 1);
-  assert.match(view.openAsks[0], /^Approve the move of the seed archive\? \(explain more asked at /);
+  assert.deepEqual(view.openAsks, [
+    { id: mod.catchUpAskId("s-1", entry.questions[0].key), text: "Approve the move of the seed archive?", explainMoreAskedAt: new Date(fx.clock.now).toISOString() },
+  ], "an open ask carries its id");
+  // The user writes: the asks leave the panel, and the agent still reads them, marked, until its next report.
+  fx.emit({ kind: "prompt", prompt: "Use disk B." });
+  assert.deepEqual(fx.store.readNotes("pane-1", "s-1").openAsks.map((ask) => [ask.id, ask.userReplied]), [[view.openAsks[0].id, true]]);
   assert.deepEqual(view.notes.map((note) => [note.kind, note.state]), [["ask", "got it"], ["report", "showing"]]);
   assert.equal(view.notes[0].gotItAt, new Date(fx.clock.now).toISOString());
   assert.doesNotMatch(JSON.stringify(view), /Gravel|Raked/, "nothing of another pane");
@@ -301,6 +305,25 @@ test("codara_catch_up_read: the caller's own notes only, with their state, cappe
   assert.ok(Buffer.byteLength(JSON.stringify(capped)) <= notes.CATCH_UP_READ_MAX_BYTES, `${Buffer.byteLength(JSON.stringify(capped))} bytes`);
   assert.equal(capped.omitted, 45 - capped.openAsks.length - capped.notes.length);
   assert.equal(capped.notes[0].text, "Report 39.", "newest first");
+
+  // Twenty open asks of long words: each keeps its id, shorter, under the cap.
+  const full = {
+    ...many,
+    sessionId: "s-9",
+    questions: Array.from({ length: 20 }, (_, n) => ({ key: `ask ${n}`, text: `Ask number ${n}: ${"which bed gets the frost cloth ".repeat(8)}?`, asked: 1, firstAt: n, lastAt: n, seenAt: null })),
+  };
+  const twenty = notes.catchUpReadView([full], "pane-9");
+  assert.ok(Buffer.byteLength(JSON.stringify(twenty)) <= notes.CATCH_UP_READ_MAX_BYTES, `${Buffer.byteLength(JSON.stringify(twenty))} bytes`);
+  assert.deepEqual(twenty.openAsks.map((ask) => ask.id), full.questions.map((question) => mod.catchUpAskId("s-9", question.key)), "all 20, each with its id");
+  assert.equal(new Set(twenty.openAsks.map((ask) => ask.id)).size, 20, "no two ids alike");
+  assert.ok(twenty.openAsks.every((ask) => /^Ask number \d+: which bed/.test(ask.text)), "each still names its ask");
+  assert.equal(twenty.omitted, 40, "the reports are what is left out");
+
+  // Also in a script of three bytes a character, with the user's reply marked.
+  const wide = { ...full, questions: full.questions.map((question) => ({ ...question, text: "霜よけの布をどの畝に掛けますか".repeat(6), answeredAt: 50 })) };
+  const wideView = notes.catchUpReadView([wide], "pane-9");
+  assert.ok(Buffer.byteLength(JSON.stringify(wideView)) <= notes.CATCH_UP_READ_MAX_BYTES);
+  assert.equal(wideView.openAsks.length, 20);
 
   // The socket method reads the pane the caller runs in, never one the call names.
   const asked = [];

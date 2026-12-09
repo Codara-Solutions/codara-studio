@@ -141,8 +141,8 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   const kept = closedList(clean);
   return {
     ...kept,
-    ...(kept.closed ? { closed: kept.closed.map((question) => time(question, "gotItAt", "explainAt")) } : {}),
-    questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt")),
+    ...(kept.closed ? { closed: kept.closed.map((question) => time(question, "gotItAt", "explainAt", "answeredAt")) } : {}),
+    questions: clean.questions.map((question) => time(question, "gotItAt", "explainAt", "answeredAt")),
     finished: clean.finished.map((item) => doneList(time(item, "explainAt"))),
   };
 }
@@ -461,12 +461,14 @@ export class CatchUpStore {
       this.lastReport.delete(event.paneId);
       if (!before) return;
       const asked = before !== known;
-      // A message the user sent answers what was asked before it, and an
-      // ended session asks nothing any more: either clears the asks at once.
-      // A nested session in the same pane (a `claude -p` run) neither answers
-      // nor ends what its agent asked.
+      // A message the user sent may answer what was asked before it: those
+      // asks leave the panel at once, and the agent's next report keeps only
+      // those it asks again. An ended session asks nothing any more: its
+      // asks go at once. A nested session in the same pane (a `claude -p` run) neither answers
+      // nor ends what its agent asked, and a message from another session or
+      // Studio itself answers nothing.
       const nested = Boolean(event.sessionId && before.sessionId && event.sessionId !== before.sessionId);
-      let next = nested ? before : event.kind === "prompt" ? applyCatchUpPrompt(before) : applyCatchUpAskEnded(applyCatchUpEnded(before), event.at);
+      let next = nested || event.fromAgent ? before : event.kind === "prompt" ? applyCatchUpPrompt(before, event.at) : applyCatchUpAskEnded(applyCatchUpEnded(before), event.at);
       const shown = asked || next !== before;
       // What comes after an end is another session's, for the read tool;
       // an end with nothing reported since the last one changes nothing.
@@ -508,7 +510,7 @@ export class CatchUpStore {
     const report = parseCatchUpReport(event.message);
     const next = applyCatchUpReport(
       { ...answer.pane, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
-      answer.answered && !(report.structured && report.finished.length) ? { ...report, finished: [], md: { ...report.md, finished: [], verified: [] }, body: null } : report,
+      answer.answered && !(report.structured && report.finished.length) ? { ...report, finished: [], md: { ...report.md, finished: [], verified: [] }, body: null, onAnswerRow: true } : report,
       event.at,
     );
     this.panes.set(event.paneId, next);
