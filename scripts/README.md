@@ -506,6 +506,9 @@ the current Firefox and on ESR 153.
 `test-ipc-gate-default`, `test-trusted-sender`, `test-fs-sandbox`,
 `test-navigation-allowlist`, `test-declared-deps` (every module the main and
 preload bundles load at runtime is a declared dependency),
+`test-lockfile-security-floors` (every copy of a package with a fixed
+security advisory, in both lockfiles, is at or above the fixed version, and
+the overrides that hold Pi's pinned copies up are still there),
 `test-bundled-resources`, `test-renderer-chunks.mjs` (size budget of the
 renderer's JavaScript), `test-appimage-launch` (only the process running
 from an AppImage's mount keeps its APPIMAGE, so electron-updater cannot

@@ -160,11 +160,22 @@ function line(id, state, text, since) {
   };
 }
 
-async function openPage(browser, directory, panes) {
+async function openPage(browser, directory, panes, seen = null) {
   const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
   await page.addInitScript((initial) => {
     window.__panes = initial;
   }, panes);
+  // When he last looked at each pane, as the panel saves it.
+  if (seen) await page.addInitScript((value) => localStorage.setItem("codara.catchUp.seen:v1", JSON.stringify(value)), seen);
+  // A terminal for every pane: it records what it is asked to show, and finds it unless told otherwise.
+  await page.addInitScript(() => {
+    window.__reveals = [];
+    window.__revealFound = "shown";
+    window.addEventListener("codara:terminal-reveal", (event) => {
+      window.__reveals.push([event.detail.paneId, event.detail.needles]);
+      event.detail.reply(window.__revealFound);
+    });
+  });
   await page.addInitScript(fakeSpark);
   await page.goto("file://" + path.join(directory, "harness.html"));
   await page.locator('[data-testid="catch-up-panel"]').waitFor({ timeout: 10_000 });
@@ -211,6 +222,25 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   );
   await page.locator('[data-testid="catch-up-running"]', { hasText: "Checking the rollout · 6m" }).waitFor({ timeout: 5_000 });
   assert.deepEqual(await page.locator('[data-testid="catch-up-answer"]').evaluateAll((nodes) => nodes.map((node) => node.dataset.state)), ["done", "working"]);
+  await page.close();
+});
+
+test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
+  const updates = [
+    { at: now - 6 * MIN, line: "The search index is built too." },
+    { at: now - 4 * MIN, line: "The link check failed on two pages." },
+  ];
+  const page = await openPage(browser, directory, [pane("a", [exchange("ask@9", "Deploy the docs site.", "Deployed the docs site; the pages load.", now - 9 * MIN, { updates })])]);
+  await page.addStyleTag({ content: ":root { --ok: rgb(0, 160, 0); --danger: rgb(220, 0, 0); }" });
+  await page.locator('[data-testid="catch-up-new"]').first().waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-answer"]').getAttribute("data-state"), "failed");
+  const colours = await page.locator('[data-testid="catch-up-new"]').evaluateAll((nodes) =>
+    nodes.map((node) => [getComputedStyle(node).borderLeftColor, getComputedStyle(node.querySelector(".catch-up__new-mark")).color]),
+  );
+  assert.deepEqual(colours, [
+    ["rgb(0, 160, 0)", "rgb(0, 160, 0)"],
+    ["rgb(220, 0, 0)", "rgb(220, 0, 0)"],
+  ]);
   await page.close();
 });
 
@@ -282,6 +312,80 @@ test("nothing needs him: the calm card, and the header alone with no agent tab y
   await none.getByText("Nothing new").waitFor({ timeout: 5_000 });
   assert.equal(await none.locator('[data-testid="catch-up-thread"]').count(), 0);
   await none.close();
+});
+
+test("back after 25 minutes: While you were away, then New since you looked before what came after", async (browser, directory) => {
+  const page = await openPage(browser, directory, [pane("a", A, [ASK])], { "pane-a": now - 25 * MIN });
+  const summary = page.locator('[data-testid="catch-up-away"]');
+  await summary.waitFor({ timeout: 5_000 });
+  assert.equal(await summary.locator(".catch-up__away-title").textContent(), "While you were away · 25 min");
+  assert.deepEqual(await summary.locator(".catch-up__away-line").allTextContents(), [
+    "Approve the release of 2.5?",
+    "No, it is shared.",
+    "It's live and healthy: three checks pass.",
+  ]);
+  assert.deepEqual(await summary.locator(".catch-up__dot").evaluateAll((dots) => dots.map((dot) => dot.className.replace("catch-up__dot ", ""))), ["is-asked", "is-answered", "is-done"]);
+  // Inside the release answer, before its + New line: the answer itself is older.
+  const since = page.locator('[data-testid="catch-up-since"]');
+  assert.equal(await since.count(), 1);
+  assert.equal(await since.textContent(), "New since you looked");
+  assert.equal(await page.locator('[data-testid="catch-up-answer"]').first().locator('[data-testid="catch-up-since"]').count(), 1);
+  await page.close();
+  // Back after five minutes: no summary; the line still marks what came.
+  const soon = await openPage(browser, directory, [pane("a", A)], { "pane-a": now - 9 * MIN });
+  await soon.locator('[data-testid="catch-up-since"]').waitFor({ timeout: 5_000 });
+  assert.equal(await soon.locator('[data-testid="catch-up-away"]').count(), 0);
+  assert.equal(await soon.locator('[data-testid="catch-up-exchange"]').nth(1).locator('> [data-testid="catch-up-since"]').count(), 1, "before the cache answer");
+  await soon.close();
+});
+
+test("pressing a prompt, an answer, a + New line or an ask asks that pane's terminal to show it; gone, a quiet hint", async (browser, directory) => {
+  const page = await openPage(browser, directory, [pane("a", A, [ASK]), pane("b", B)]);
+  await page.locator('[data-testid="catch-up-exchange"]').first().waitFor({ timeout: 5_000 });
+  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
+  await page.locator('[data-testid="catch-up-answer"]').nth(1).locator(".catch-up__state").click();
+  await page.locator('[data-testid="catch-up-new"]').click();
+  await page.locator('[data-testid="catch-up-move"]').click();
+  // Enter on a focused line presses it too.
+  await page.locator('[data-testid="catch-up-prompt"]').first().focus();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.__reveals), [
+    ["pane-a", ["Is the cache per user?"]],
+    ["pane-a", ["No, it is shared.", "One cache serves every user of the server."]],
+    ["pane-a", ["It's live and healthy: three checks pass."]],
+    ["pane-a", ["Approve the release of 2.5?"]],
+    ["pane-a", ["Did the release work?"]],
+  ]);
+  assert.equal(await page.locator('[data-testid="catch-up-hint"]').count(), 0);
+  // Scrolled out of the scrollback: only a quiet hint under that line.
+  await page.evaluate(() => (window.__revealFound = "gone"));
+  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
+  const hint = page.locator('[data-testid="catch-up-hint"]');
+  await hint.waitFor({ timeout: 5_000 });
+  assert.equal(await hint.textContent(), "No longer in the terminal");
+  assert.equal(await page.locator('[data-testid="catch-up-exchange"]').nth(1).locator('[data-testid="catch-up-hint"]').count(), 1);
+  await hint.waitFor({ state: "detached", timeout: 6_000 });
+  // A full-screen agent (Claude Code) keeps what scrolled up inside itself: the hint says where to look.
+  await page.evaluate(() => (window.__revealFound = "off-screen"));
+  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
+  assert.equal(await hint.textContent(), "Not on screen: scroll up in the terminal");
+  await hint.waitFor({ state: "detached", timeout: 6_000 });
+  // The other tab: its own pane.
+  await page.evaluate(() => window.__focus("pane-b"));
+  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Rename parseRow" }).click();
+  assert.deepEqual((await page.evaluate(() => window.__reveals)).at(-1), ["pane-b", ["Rename parseRow to readRow."]]);
+  await page.close();
+});
+
+test("a link in an answer opens and does not scroll the terminal", async (browser, directory) => {
+  const linked = [exchange("ask@7", "Where is the release log?", "It is [in the docs](https://example.com/release-log). Read it first.", now - 4 * MIN)];
+  const page = await openPage(browser, directory, [pane("a", linked)]);
+  const link = page.locator('[data-testid="catch-up-answer"] a', { hasText: "in the docs" });
+  await link.waitFor({ timeout: 5_000 });
+  await link.click();
+  await page.waitForTimeout(200);
+  assert.deepEqual(await page.evaluate(() => window.__reveals), []);
+  await page.close();
 });
 
 (async () => {
