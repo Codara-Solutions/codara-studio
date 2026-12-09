@@ -1975,7 +1975,7 @@ export function useTerminalSession({
         }),
         registerSparkOpenHandler(term, (input) => onSparkOpenRef.current?.(input)),
         // The Catch-up panel's press: scroll to where a line was said.
-        registerTerminalReveal(term, sessionId),
+        registerTerminalReveal(term, sessionId, () => readOnlyRef.current),
         // Tells Claude Code it runs in xterm.js, so it leaves the right-click
         // paste to this pane's quick edit instead of pasting a second time.
         // A mirror stays silent (the owning pane answers), and so does

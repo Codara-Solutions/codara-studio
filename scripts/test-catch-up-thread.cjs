@@ -368,6 +368,166 @@ test("a full-screen app's screen does not scroll: the found row is lit where it 
   assert.deepEqual(reveal.revealPlacement({ type: "normal", baseY: 400 }, 420), { scrollTo: 400, screenRow: 20 }, "on the last screen: no scroll past the end");
 });
 
+test("a short prompt is found only on a line of its own, not in the agent's words", ({ reveal }) => {
+  const rows = [
+    { text: "❯ yes", wrapped: false },
+    { text: "● I will say yes to the release once the tests pass.", wrapped: false },
+    { text: "● Yes, all 214 tests are green", wrapped: false },
+  ];
+  assert.deepEqual(reveal.findRevealRow(rows, ["yes"]), { row: 0, rows: 1 }, "his prompt, not the answer that starts with it");
+  const marked = [
+    { text: "> yes", wrapped: false },
+    { text: "● Yes, all 214 tests are green", wrapped: false },
+    { text: "│ > go on                                  │", wrapped: false },
+    { text: "● Go on with the docs too?", wrapped: false },
+  ];
+  assert.deepEqual(reveal.findRevealRow(marked, ["yes"]), { row: 0, rows: 1 }, "drawn after a > prompt");
+  assert.deepEqual(reveal.findRevealRow(marked, ["go on"]), { row: 2, rows: 1 }, "in a box, after a > prompt");
+  assert.equal(reveal.findRevealRow(marked, ["no"]), null, "under three letters: not looked for");
+});
+
+// A terminal whose buffer holds `lines` ([text, isWrapped]) as xterm reads
+// them: translateToString(true) trims the row's end, false keeps it.
+function fakeTerm(lines) {
+  const scrolled = [];
+  const buffer = {
+    type: "normal",
+    length: lines.length,
+    baseY: 0,
+    cursorY: lines.length - 1,
+    getLine: (index) =>
+      lines[index] && { isWrapped: lines[index][1], translateToString: (trim) => (trim ? lines[index][0].trimEnd() : lines[index][0]) },
+  };
+  return { scrolled, term: { buffer: { active: buffer }, cols: 40, scrollToLine: (line) => scrolled.push(line), registerMarker: () => null } };
+}
+
+function withWindow(fn) {
+  const saved = globalThis.window;
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout, getSelection: () => null });
+  try {
+    return fn();
+  } finally {
+    if (saved === undefined) delete globalThis.window;
+    else globalThis.window = saved;
+  }
+}
+
+function press(reveal, needles) {
+  const replies = [];
+  window.dispatchEvent(new CustomEvent(reveal.TERMINAL_REVEAL_EVENT, { detail: { paneId: "pane-1", needles, reply: (value) => replies.push(value) } }));
+  return replies;
+}
+
+test("a read-only mirror of the pane neither moves nor answers: the pane itself does", ({ reveal }) =>
+  withWindow(() => {
+    const mirror = fakeTerm([["> Did the nightly build pass?", false]]);
+    const pane = fakeTerm([["> Did the nightly build pass?", false]]);
+    const offMirror = reveal.registerTerminalReveal(mirror.term, "pane-1", () => true);
+    const offPane = reveal.registerTerminalReveal(pane.term, "pane-1");
+    assert.deepEqual(press(reveal, ["Did the nightly build pass?"]), ["shown"], "one answer, the pane's");
+    assert.deepEqual(mirror.scrolled, [], "the mirror stays where it was");
+    assert.deepEqual(pane.scrolled, [0]);
+    offMirror();
+    offPane();
+  }));
+
+test("a soft wrap on a space keeps the space: the words either side stay apart", ({ reveal }) =>
+  withWindow(() => {
+    const { term } = fakeTerm([
+      ["● Renamed parseRow to readRow by name ", false],
+      ["and the tests pass.", true],
+    ]);
+    const off = reveal.registerTerminalReveal(term, "pane-1");
+    assert.deepEqual(press(reveal, ["Renamed parseRow to readRow by name and the tests pass."]), ["shown"]);
+    off();
+  }));
+
+test("pressing a line with the mouse gives the keyboard back to the terminal he typed in", ({ press: mod }) => {
+  const saved = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
+  class FakeElement {
+    constructor(selector, paneId = null) {
+      this.selector = selector;
+      this.paneId = paneId;
+      this.isConnected = true;
+      this.focused = [];
+    }
+    matches(selector) {
+      return selector === this.selector;
+    }
+    closest(selector) {
+      return selector === "[data-terminal-pane-id]" && this.paneId ? { getAttribute: () => this.paneId } : null;
+    }
+    focus(options) {
+      this.focused.push(options);
+      globalThis.document.activeElement = this;
+    }
+  }
+  const terminal = new FakeElement(".xterm-helper-textarea", "agent");
+  const shell = new FakeElement(".xterm-helper-textarea", "shell");
+  const line = new FakeElement("[role=button]");
+  let selection = "";
+  globalThis.HTMLElement = FakeElement;
+  globalThis.window = { getSelection: () => ({ toString: () => selection }) };
+  globalThis.document = { activeElement: terminal, querySelectorAll: () => [shell, terminal] };
+  try {
+    let pressed = 0;
+    const props = mod.pressable(() => {
+      pressed += 1;
+      return "agent";
+    });
+    const click = (target = { closest: () => null }) => props.onClick({ target, stopPropagation: () => {} });
+    props.onPointerDown();
+    document.activeElement = line;
+    click();
+    assert.equal(pressed, 1);
+    assert.equal(document.activeElement, terminal, "the terminal has the keys again");
+    assert.deepEqual(terminal.focused, [{ preventScroll: true }]);
+
+    // Not in a terminal before: the press leaves focus alone.
+    document.activeElement = line;
+    props.onPointerDown();
+    click();
+    assert.equal(document.activeElement, line);
+
+    // A press that ends a selection keeps the selection, so focus stays.
+    document.activeElement = terminal;
+    props.onPointerDown();
+    document.activeElement = line;
+    selection = "214 tests";
+    click();
+    assert.equal(pressed, 2);
+    assert.equal(document.activeElement, line);
+    selection = "";
+
+    // Typing in the shell beside the agent: the press makes the agent pane the
+    // active one, so the agent's terminal takes the keys, not the shell.
+    document.activeElement = shell;
+    props.onPointerDown();
+    document.activeElement = line;
+    click();
+    assert.equal(pressed, 3);
+    assert.equal(document.activeElement, terminal, "the keys go to the pane the press shows");
+    assert.deepEqual(shell.focused, []);
+
+    // A link opens and keeps nothing for the next press.
+    document.activeElement = terminal;
+    props.onPointerDown();
+    document.activeElement = line;
+    click({ closest: () => ({}) });
+    assert.equal(pressed, 3);
+    terminal.focused = [];
+    props.onKeyDown({ target: 1, currentTarget: 1, key: "Enter", preventDefault: () => {} });
+    click();
+    assert.equal(pressed, 5);
+    assert.deepEqual(terminal.focused, [], "the link's pointer down is spent");
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  }
+});
+
 async function build(dir, entry, name) {
   const outfile = path.join(dir, `${name}.cjs`);
   await esbuild.build({
@@ -391,10 +551,11 @@ async function build(dir, entry, name) {
     const thread = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-thread.ts"), "thread");
     const away = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-away.ts"), "away");
     const reveal = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "Terminal", "terminalReveal.ts"), "reveal");
+    const press = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-press.ts"), "press");
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ store, thread, away, reveal, temp });
+        await fn({ store, thread, away, reveal, press, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;

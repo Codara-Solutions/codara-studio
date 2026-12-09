@@ -52,6 +52,7 @@ import {
 } from "../../lib/useRunExecutionRecord";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { useEarlyListReveal } from "./list-reveal";
+import { pickScrollAnchor, scrollPlaceLocation, useChatPlace, type ChatScrollPlace } from "./chat-place";
 import { ConversationMinimap, createVisibleRangeStore, type ConversationMinimapEntry } from "./ConversationMinimap";
 const DirectTurnWork = React.lazy(() => import("./DirectTurn"));
 
@@ -253,7 +254,67 @@ export default function ChatConversation({
   }, [run.checkpoints, run.humanMessages]);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
-  const [readerAtBottom, setReaderAtBottom] = useState(true);
+  // Where this chat was left when another chat tab replaced it (ChatStack
+  // keeps one chat mounted). Held until the execution record hydrates, which
+  // can add rows above the saved one and move its index.
+  const place = useChatPlace();
+  const [savedPlace] = useState(() => {
+    const saved = place?.read()?.scroll;
+    return saved && !saved.atBottom && saved.runId === run.id ? saved : null;
+  });
+  const restoreRef = useRef(savedPlace);
+  const rowKeys = () => items.map(timelineItemKey);
+  const initialPlace = restoreRef.current ? scrollPlaceLocation(restoreRef.current, run.id, rowKeys()) : null;
+  const [readerAtBottom, setReaderAtBottom] = useState(() => initialPlace === null);
+  const [openedAt] = useState(() => initialPlace?.index ?? null);
+  // Virtuoso reads initialTopMostItemIndex for its opening jump a few frames
+  // after mount, and the restore below clears initialPlace before then, so
+  // the restored row stays the prop's value.
+  const [restoredAt, setRestoredAt] = useState<ReturnType<typeof scrollPlaceLocation>>(null);
+  // A saved row that only shows once the history loads (a Worked for row) is
+  // not in the list yet. Mounted now, the list would open at the end and its
+  // opening jump could land after the restore, so it mounts once the history
+  // is in, opening on that row.
+  const awaitingSavedRow = restoreRef.current !== null && initialPlace === null && !execution.hydrated;
+  const readerAtBottomRef = useRef(readerAtBottom);
+  readerAtBottomRef.current = readerAtBottom;
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+  useEffect(() => {
+    const saved = restoreRef.current;
+    if (!saved || !execution.hydrated) return;
+    restoreRef.current = null;
+    const location = scrollPlaceLocation(saved, run.id, rowKeys());
+    if (location) setRestoredAt(location);
+    if (location && location.index !== openedAt) virtuosoRef.current?.scrollToIndex(location);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [execution.hydrated, items]);
+  const capturePlace = useCallback((): ChatScrollPlace | null => {
+    if (readerAtBottomRef.current) return { runId: run.id, atBottom: true };
+    const scroller = conversationRef.current?.querySelector<HTMLElement>(":scope > [data-virtuoso-scroller]");
+    const list = scroller?.querySelector<HTMLElement>(':scope > [data-viewport-type] > [data-testid="virtuoso-item-list"]');
+    if (!scroller || !list) return null;
+    const rows = Array.from(list.children as HTMLCollectionOf<HTMLElement>, (row) => {
+      const rect = row.getBoundingClientRect();
+      return { index: Number(row.dataset.index), top: rect.top, bottom: rect.bottom };
+    }).filter((row) => Number.isInteger(row.index));
+    const anchor = pickScrollAnchor(rows, scroller.getBoundingClientRect().top, (index) => {
+      const item = itemsRef.current[index];
+      return item ? timelineItemKey(item) : null;
+    });
+    return anchor ? { runId: run.id, atBottom: false, ...anchor } : null;
+  }, [run.id]);
+  // Read at each scroll stop too: a conversation hidden with display:none
+  // (a worker opened over it) measures nothing when it unmounts.
+  const lastPlaceRef = useRef<ChatScrollPlace | null>(null);
+  // A layout cleanup runs while the rows are still in the document.
+  useLayoutEffect(
+    () => () => {
+      const next = restoreRef.current ?? capturePlace() ?? lastPlaceRef.current;
+      if (next) place?.save({ scroll: next });
+    },
+    [place, capturePlace],
+  );
   // Scrolling must not re-render the conversation: both values change on
   // every scroll frame, and as state each change re-rendered this component,
   // the list and every mounted row. data-scrolling (which shows the
@@ -263,8 +324,11 @@ export default function ChatConversation({
     const el = conversationRef.current;
     if (!el) return;
     if (isScrolling) el.dataset.scrolling = "true";
-    else delete el.dataset.scrolling;
-  }, []);
+    else {
+      delete el.dataset.scrolling;
+      lastPlaceRef.current = capturePlace() ?? lastPlaceRef.current;
+    }
+  }, [capturePlace]);
   const [visibleRangeStore] = useState(createVisibleRangeStore);
   const handleMinimapSelect = useCallback((index: number) => {
     virtuosoRef.current?.scrollToIndex({ index, align: "start", behavior: "smooth" });
@@ -407,7 +471,7 @@ export default function ChatConversation({
       >
         {rowCount === 0 ? (
           <div style={{ ...CONVERSATION_COLUMN_STYLE, padding: "24px 18px" }}><ConversationEmpty /></div>
-        ) : (
+        ) : awaitingSavedRow ? null : (
           <Virtuoso<unknown, ConversationRenderContext>
             // A selected run can first arrive as the empty run.created snapshot
             // and gain its first message a moment later. In an occluded Electron
@@ -426,7 +490,7 @@ export default function ChatConversation({
             // and leave the actual final answer absent until a later resize.
             initialItemCount={Math.min(rowCount, 24)}
             defaultItemHeight={96}
-            initialTopMostItemIndex={Math.max(0, rowCount - 1)}
+            initialTopMostItemIndex={restoredAt ?? initialPlace ?? Math.max(0, rowCount - 1)}
             // "auto" (instant) rather than "smooth": while a turn streams, a new
             // frame lands several times a second, and queueing an animated
             // scroll for each one is exactly the compounding jank a pinned

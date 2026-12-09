@@ -28,7 +28,7 @@ import type {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { arrangeWhiteboard } from "@shared/whiteboard-layout";
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isShown, registerFindTarget } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
 import { DocumentFindContext } from "../find/useFindSession";
@@ -63,6 +63,12 @@ interface Props {
   onCommit?: (board: CoraWhiteboard) => void;
   onReady?: () => void;
   onAskCora?: (prompt: string) => void;
+  // Opens on this view instead of fitting the board (a chat tab coming back).
+  initialViewport?: Viewport | null;
+  // Called on unmount with the view the person left, or null when it is the
+  // board's own fit (so the next mount fits whatever the board is then).
+  // Not called when the board was never framed on screen.
+  onLeaveViewport?: (viewport: Viewport | null) => void;
 }
 
 const NODE_KINDS: CoraWhiteboardNodeKind[] = [
@@ -481,14 +487,17 @@ function WhiteboardCanvasInner({
   onCommit,
   onAskCora,
   onReady,
+  initialViewport = null,
+  onLeaveViewport,
 }: Props) {
+  const [openingViewport] = useState(initialViewport);
   const [nodes, setNodes] = useState<BoardFlowNode[]>(() => flowNodes(board, editable));
   const [edges, setEdges] = useState<BoardFlowEdge[]>(() => flowEdges(board));
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [historyState, setHistoryState] = useState({ undo: 0, redo: 0 });
   const [search, setSearch] = useState("");
-  const [zoomBand, setZoomBand] = useState<ZoomBand>("near");
+  const [zoomBand, setZoomBand] = useState<ZoomBand>(() => zoomBandFor(openingViewport?.zoom ?? 1));
   const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -501,7 +510,9 @@ function WhiteboardCanvasInner({
   });
   const { fitView, screenToFlowPosition, getViewport, setViewport, zoomIn, zoomOut } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
-  const initiallyFramed = useRef(false);
+  // A view put back counts as framed and as moved by the person: neither the
+  // first fit nor a later Cora edit may re-frame it.
+  const initiallyFramed = useRef(openingViewport !== null);
   const findDocument = useContext(DocumentFindContext);
   const findDocumentRef = useRef(findDocument);
   findDocumentRef.current = findDocument;
@@ -536,18 +547,40 @@ function WhiteboardCanvasInner({
       }),
     [],
   );
-  const userMovedViewport = useRef(false);
+  const userMovedViewport = useRef(openingViewport !== null);
+  // The view the last automatic fit produced: leaving on it means the person
+  // did not move the board.
+  const fittedViewport = useRef<Viewport | null>(null);
   useEffect(() => {
     if (!visible || !nodesInitialized || !nodes.length || initiallyFramed.current) return;
     // Hidden chat layers can mount before cards exist. Frame the measured
     // draft when shown; Cora may reframe later geometry until the user pans.
     const timer = window.setTimeout(() => {
       void fitView({ padding: 0.18, maxZoom: 1, duration: 0 }).then((fitted) => {
-        if (fitted) initiallyFramed.current = true;
+        if (!fitted) return;
+        initiallyFramed.current = true;
+        fittedViewport.current = getViewport();
       });
     }, 60);
     return () => window.clearTimeout(timer);
-  }, [visible, nodesInitialized, nodes, fitView]);
+  }, [visible, nodesInitialized, nodes, fitView, getViewport]);
+  const onLeaveViewportRef = useRef(onLeaveViewport);
+  onLeaveViewportRef.current = onLeaveViewport;
+  // A layout cleanup runs before the React Flow child below resets its store.
+  useLayoutEffect(
+    () => () => {
+      if (!initiallyFramed.current) return;
+      const now = getViewport();
+      const fitted = fittedViewport.current;
+      const unmoved =
+        fitted !== null &&
+        Math.abs(now.x - fitted.x) < 0.5 &&
+        Math.abs(now.y - fitted.y) < 0.5 &&
+        Math.abs(now.zoom - fitted.zoom) < 0.0005;
+      onLeaveViewportRef.current?.(unmoved ? null : now);
+    },
+    [getViewport],
+  );
 
   useEffect(() => {
     const current = boardRef.current;
@@ -1681,8 +1714,9 @@ function WhiteboardCanvasInner({
           // reserved for hold-to-pan and must not double as a selection key.
           multiSelectionKeyCode="Shift"
           deleteKeyCode={editable ? ["Backspace", "Delete"] : null}
-          fitView
+          fitView={openingViewport === null}
           fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+          defaultViewport={openingViewport ?? undefined}
           proOptions={{ hideAttribution: true }}
           connectionLineStyle={{ stroke: "var(--accent)", strokeWidth: 1.6 }}
         >

@@ -37,6 +37,7 @@ import {
   wakeTab,
 } from "./tabs-memory/browserTabs";
 import type { PointInspection } from "@shared/point-format";
+import type { PreviewTabView } from "../../tabs/types";
 import { formatTabReference } from "@shared/point-format";
 import { useOptionalSelectionRouting } from "../../routing/SelectionRoutingContext";
 
@@ -159,6 +160,11 @@ interface Props {
   onReady?: (webContentsId: number) => void;
   // Where a recording or pick details started from this pane are saved.
   workspaceId?: string | null;
+  // The view saved with the tab, applied when the pane mounts (a restart).
+  savedZoom?: number;
+  savedResponsive?: boolean;
+  // A change of the page zoom or the device view, saved with the tab.
+  onViewChange?: (view: PreviewTabView) => void;
 }
 
 type PointMode = "pick" | "compose" | "comment";
@@ -167,7 +173,18 @@ const BrowserPageFind = lazy(() => import("./BrowserPageFind"));
 const BrowserPageZoom = lazy(() => import("./BrowserPageZoom"));
 
 const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
-  { tabId, url, partition, visible, onUrlChange, onReady, workspaceId = null },
+  {
+    tabId,
+    url,
+    partition,
+    visible,
+    onUrlChange,
+    onReady,
+    workspaceId = null,
+    savedZoom,
+    savedResponsive = false,
+    onViewChange,
+  },
   ref,
 ) {
   const paneRef = useRef<HTMLDivElement | null>(null);
@@ -179,7 +196,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const [canGoForward, setCanGoForward] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentUrl, setCurrentUrl] = useState(url);
-  const [responsive, setResponsive] = useState(false);
+  const [responsive, setResponsive] = useState(savedResponsive);
   const [pointMode, setPointMode] = useState<PointMode | null>(null);
   const [picked, setPicked] = useState<PickedElement[]>([]);
   const [inspection, setInspection] = useState<PointInspection | null>(null);
@@ -227,6 +244,15 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   useEffect(() => {
     onReadyRef.current = onReady;
   }, [onReady]);
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const saveZoom = useCallback((zoom: number) => onViewChangeRef.current?.({ zoom }), []);
+  const savedResponsiveRef = useRef(savedResponsive);
+  useEffect(() => {
+    if (savedResponsiveRef.current === responsive) return;
+    savedResponsiveRef.current = responsive;
+    onViewChangeRef.current?.({ responsive });
+  }, [responsive]);
 
   // The latest url prop, readable from the create-once listeners (which are
   // attached before any navigation and would otherwise capture the initial
@@ -965,6 +991,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
                 webviewRef={webviewRef as unknown as RefObject<Electron.WebviewTag | null>}
                 ready={domReady && !asleep}
                 shown={visible}
+                initialZoom={savedZoom}
+                onZoomChange={saveZoom}
               />
             </Suspense>
           ) : null

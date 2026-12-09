@@ -147,7 +147,7 @@ test("relative times: now, minutes, hours, then a day or a clock time", () => {
 
 test("only unseen open questions are pinned; seen ones stay in their day", () => {
   const seen = question({ read: true });
-  const entries = [row({}), seen, question({}), row({ createdAt: iso(NOW - 30 * HOUR) })];
+  const entries = [row({}), seen, question({}), row({ kind: "terminal.agent.failed", createdAt: iso(NOW - 30 * HOUR) })];
   const sections = build(entries);
   assert.deepEqual(sections.map((s) => s.key), ["needs-you", "d0", "d1"]);
   assert.equal(sections[0].rows, 1);
@@ -168,8 +168,8 @@ test("a settled question or one whose target is gone is not pinned", () => {
   const gone = question({});
   const isGone = (e) => e.id === gone.id;
   const sections = build([settled, gone], { isGone });
-  assert.deepEqual(sections.map((s) => s.key), ["d0"]);
-  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 2 });
+  assert.deepEqual(sections.map((s) => s.key), ["history"]);
+  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 0 });
 });
 
 test("the badge, the Needs you tab and the pinned header always agree", () => {
@@ -287,13 +287,122 @@ test("a folded push names its branches", () => {
   assert.equal(V.foldSummary(row({ count: 3 })), null);
 });
 
-test("rows older than six days start folded under Older", () => {
-  const entries = [row({}), row({ createdAt: iso(NOW - 9 * 24 * HOUR) })];
+test("an unseen failure past six days sits open under Older", () => {
+  const entries = [row({}), row({ kind: "run.failed", createdAt: iso(NOW - 9 * 24 * HOUR) })];
   const sections = build(entries);
-  assert.equal(sections[1].key, "older");
-  assert.equal(sections[1].collapsed, true);
-  const alone = build([entries[1]]);
-  assert.equal(alone[0].collapsed, false);
+  assert.deepEqual(sections.map((s) => [s.key, Boolean(s.collapsed)]), [["d0", false], ["older", false]]);
+});
+
+const sectionIds = (sections) =>
+  sections.map((s) => [s.key, s.items.flatMap((i) => (i.type === "row" ? [i.entry.id] : i.entries.map((e) => e.id)))]);
+
+test("rows that left the main list are in History, folded at the bottom with a count", () => {
+  const q = question({ id: "q" });
+  const failed = row({ id: "failed", kind: "terminal.agent.failed" });
+  const opened = row({ id: "opened", read: true });
+  const answered = question({ id: "answered", read: true, settled: true });
+  const gone = row({ id: "gone" });
+  const aged = row({ id: "aged", createdAt: iso(NOW - 25 * HOUR) });
+  const entries = [q, failed, opened, answered, gone, aged];
+  const isGone = (e) => e.id === "gone";
+  const sections = build(entries, { isGone });
+  assert.deepEqual(sectionIds(sections), [
+    ["needs-you", ["q"]],
+    ["d0", ["failed"]],
+    // The three finished notices stack in History as they would in a day.
+    ["history", ["opened", "gone", "aged", "answered"]],
+  ]);
+  const history = sections.at(-1);
+  assert.equal(history.label, "History");
+  assert.equal(history.collapsed, true);
+  assert.equal(history.rows, 4);
+  assert.equal(history.showCount, true);
+  // Grouped by workspace, History is still last; the other filters leave it out.
+  assert.equal(build(entries, { isGone, grouping: "workspace" }).at(-1).key, "history");
+  for (const filter of ["needs-you", "unread"]) {
+    assert.ok(!build(entries, { isGone, filter }).some((s) => s.key === "history"), filter);
+  }
+  // Only the main list counts.
+  assert.deepEqual(V.filterCounts(entries, { now: NOW, mutes: [], isGone }), { "needs-you": 1, unread: 2 });
+  assert.deepEqual(S.countCenter(entries, [], NOW, isGone), { unread: 2, needsYou: 1, notable: 1 });
+});
+
+test("the read toggle is offered only where it changes what the list shows", () => {
+  const isGone = (e) => e.id === "gone";
+  const toggle = (fields) => V.readToggle(row(fields), NOW, isGone);
+  assert.equal(toggle({}), "read", "an unread row of the main list can go to History");
+  assert.equal(toggle({ read: true }), "unread", "a row that left by being opened comes back");
+  assert.equal(toggle({ read: true, kind: "terminal.agent.failed" }), "unread");
+  // These stay in History whatever the read flag says: no toggle.
+  assert.equal(toggle({ createdAt: iso(NOW - 25 * HOUR) }), null, "left by age, unread");
+  assert.equal(toggle({ read: true, createdAt: iso(NOW - 25 * HOUR) }), null, "left by age, read");
+  assert.equal(toggle({ read: true, settled: true }), null, "settled");
+  assert.equal(toggle({ settled: true }), null, "settled, unread");
+  assert.equal(toggle({ id: "gone", read: true }), null, "target gone");
+  // An open question stays in the list either way; the toggle only moves its dot.
+  assert.equal(V.readToggle(question({}), NOW, isGone), "read");
+  assert.equal(V.readToggle(question({ read: true }), NOW, isGone), "unread");
+  // Whatever it offers really moves the row (or its dot), and back.
+  for (const entry of [row({}), row({ read: true })]) {
+    const before = V.readToggle(entry, NOW, isGone);
+    const after = { ...entry, read: before === "read" };
+    const inHistory = (e) => build([e], { isGone }).at(-1).key === "history";
+    assert.notEqual(inHistory(entry), inHistory(after), entry.read ? "Mark unread" : "Mark read");
+  }
+});
+
+test("before the workspace list arrives, no target is gone and nothing drops into History", () => {
+  const entries = [question({ id: "q" }), row({ id: "done" })];
+  const everythingGone = () => ({ state: "gone", reason: "pane-closed" });
+  const goneWith = (known) => {
+    const statusOf = V.targetStatusOf(everythingGone, known);
+    return (e) => statusOf(e).state === "gone";
+  };
+  assert.deepEqual(sectionIds(build(entries, { isGone: goneWith(false) })), [
+    ["needs-you", ["q"]],
+    ["d0", ["done"]],
+  ]);
+  assert.deepEqual(S.countCenter(entries, [], NOW, goneWith(false)).needsYou, 1);
+  // Once it has arrived, a target that is really gone counts as gone.
+  assert.deepEqual(sectionIds(build(entries, { isGone: goneWith(true) })), [["history", ["q", "done"]]]);
+  assert.deepEqual(V.targetStatusOf(undefined, true)(entries[0]), { state: "live" });
+});
+
+test("the next age-out: the soonest unread notice of the main list turning 24 h old", () => {
+  const older = row({ id: "older", createdAt: iso(NOW - 23 * HOUR) });
+  const newer = row({ id: "newer", createdAt: iso(NOW - 1 * HOUR) });
+  const at = NOW - 23 * HOUR + 24 * HOUR + 1;
+  assert.equal(V.nextAgeOut([newer, older], NOW), at);
+  // At that moment the badge drops it.
+  assert.equal(S.countCenter([newer, older], [], at - 2).unread, 2);
+  assert.equal(S.countCenter([newer, older], [], at).unread, 1);
+  // Rows that never leave by age, or have already left, wake nothing.
+  const never = [
+    question({ createdAt: iso(NOW - 23 * HOUR) }),
+    row({ kind: "terminal.agent.failed", createdAt: iso(NOW - 23 * HOUR) }),
+    row({ read: true, createdAt: iso(NOW - 23 * HOUR) }),
+    row({ createdAt: iso(NOW - 25 * HOUR) }),
+    row({ id: "gone", createdAt: iso(NOW - 23 * HOUR) }),
+  ];
+  assert.equal(V.nextAgeOut(never, NOW, (e) => e.id === "gone"), null);
+  assert.equal(V.nextAgeOut([], NOW), null);
+});
+
+test("the question answered: its row leaves for History and the badge drops", () => {
+  const q = question({ id: "q", sourceKey: "run:rq" });
+  const failed = row({ id: "failed", kind: "run.failed" });
+  assert.equal(S.countCenter([q, failed], [], NOW).needsYou, 1);
+  const after = [{ ...q, read: true, settled: true }, failed];
+  assert.deepEqual(sectionIds(build(after)), [["d0", ["failed"]], ["history", ["q"]]]);
+  assert.equal(S.countCenter(after, [], NOW).needsYou, 0);
+});
+
+test("an empty main list leaves only History, and a long History shows 20 first", () => {
+  const many = Array.from({ length: 25 }, (_, i) => row({ read: true, title: `Agent ${i} finished` }));
+  const sections = build(many);
+  assert.deepEqual(sections.map((s) => s.key), ["history"]);
+  assert.equal(sections[0].limit, 20);
+  assert.deepEqual(build([]), []);
 });
 
 test("grouping by workspace makes one section per workspace with its name", () => {
