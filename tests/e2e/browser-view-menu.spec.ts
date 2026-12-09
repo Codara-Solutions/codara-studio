@@ -289,6 +289,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
     // page has focus once the menu closes, so the next key zooms it too.
     await openMenu();
     await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await expect(chip).toHaveText("110%");
     await menu.getByRole("menuitem", { name: "Zoom in" }).click();
     await expect(menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();
     await expect(chip).toHaveText("125%");
@@ -454,7 +455,9 @@ test("the browser pane's bar and View menu: every old action is a row that works
     // click resets the level the page takes once it is back.
     await openMenu();
     await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await expect(chip).toHaveText("110%");
     await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await expect(chip).toHaveText("125%");
     await page.keyboard.press("Escape");
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.25);
     const onGuest = (action: "crash" | "reload") =>
