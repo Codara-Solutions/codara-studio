@@ -167,3 +167,69 @@ test("the Explorer keeps scroll and selection across a workspace switch, and ope
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Above DIRECT_TREE_RENDER_LIMIT rows the list is virtualized, and a file
+// open in the editor used to pull the list back to its row on every mount.
+test("a long, virtualized Explorer with an open file keeps its scroll across a workspace switch", async () => {
+  test.setTimeout(90_000);
+  const root = await mkdtemp(join(tmpdir(), "codara-explorer-scroll-"));
+  const home = join(root, "home");
+  const big = join(root, "alpha");
+  const other = join(root, "beta");
+  await Promise.all([mkdir(home, { recursive: true }), mkdir(big), mkdir(other)]);
+  const files = Array.from({ length: 300 }, (_, i) => join(big, `item-${String(i).padStart(3, "0")}.txt`));
+  await Promise.all([
+    ...files.map((path) => writeFile(path, "item\n")),
+    writeFile(join(other, "only-beta.txt"), "beta\n"),
+    writeFile(
+      join(home, "spark-state.json"),
+      JSON.stringify({
+        activeWorkspaceId: "ws-alpha",
+        workspaces: [
+          { id: "ws-alpha", name: "alpha", cwd: big, color: "#2AA298", workers: [] },
+          { id: "ws-beta", name: "beta", cwd: other, color: "#78A8FF", workers: [] },
+        ],
+      }),
+    ),
+  ]);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
+  Object.assign(env, {
+    CODARA_HOME_DIR: home,
+    SPARK_HOME_DIR: home,
+    SPARK_USER_DATA_DIR: home,
+    SPARK_SKIP_LEGACY_MIGRATION: "1",
+    SPARK_NO_SHELL_INTEGRATION: "1",
+    SPARK_ALLOW_MULTI: "1",
+  });
+
+  let app: ElectronApplication | null = null;
+  try {
+    let page: Page;
+    ({ app, page } = await launch(env));
+    const row = (path: string) => page.locator(`[data-fs-path="${path}"]`);
+    await expect(row(files[0])).toBeVisible({ timeout: 15_000 });
+    await row(files[1]).click();
+    await expect(page.locator("[data-virtuoso-scroller]")).toBeAttached();
+
+    const list = (await page.locator("[data-fs-row-count]").boundingBox())!;
+    await page.mouse.move(list.x + list.width / 2, list.y + list.height / 2);
+    await page.mouse.wheel(0, 3000);
+    await expect.poll(() => explorerScrollTop(page)).toBeGreaterThan(2000);
+    await page.waitForTimeout(300);
+    const scrolled = (await explorerScrollTop(page))!;
+    await expect(row(files[1])).toHaveCount(0);
+
+    await page.locator('[data-workspace-id="ws-beta"]').first().dispatchEvent("click");
+    await expect(row(join(other, "only-beta.txt"))).toBeVisible();
+    await page.locator('[data-workspace-id="ws-alpha"]').first().dispatchEvent("click");
+    await expect(page.locator("[data-virtuoso-scroller]")).toBeAttached();
+    await page.waitForTimeout(500);
+    await expect
+      .poll(() => explorerScrollTop(page), { message: "the list stays where it was scrolled, not on the open file" })
+      .toBe(scrolled);
+  } finally {
+    await app?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
