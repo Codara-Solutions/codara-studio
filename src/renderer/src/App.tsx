@@ -8179,6 +8179,7 @@ const Workspace = React.memo(function Workspace({
     recolorTabGroup,
     toggleTabGroupCollapsed,
     ungroupTabGroup,
+    setChatTabView,
     setEditorView,
     setTabView,
   } = tabs;
@@ -8996,6 +8997,7 @@ const Workspace = React.memo(function Workspace({
               onCreateBoardRun={handleCreateBoardRun}
               onSelectRun={onSelectRun}
               onRunSnapshot={onRunSnapshot}
+              onSaveChatView={setChatTabView}
             />
           </Suspense>
           </LazyPartBoundary>

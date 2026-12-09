@@ -1850,256 +1850,146 @@ name).
   motion. The surface is `--panel-2` with `--rule-strong`, and the caps are
   the app's `.spark-kbd`, smaller.
 
-## Catch-up panel (2026-11)
+## Catch-up panel (2026-12)
 
-**Chosen:** option F of six drawn on a real window on 2026-11-30, a panel under
-the Explorer's file tree, the way Source Control sits under the workspace list.
-It is a section of the Explorer column with the shared header band: "Catch-up",
-the count of open questions not yet seen, then three groups, Needs you, Finished
-and Running, a **Got it** button and, while held, one "2 newer · show" line.
+**Chosen (9 Dec 2026):** a read-only thread of the tab in focus, under the
+Explorer's file tree in a section of its own. Top to bottom: "While you were
+away" (after more than 10 minutes out of focus), "Your move" (one card per
+open ask), the thread (his prompts on the right, the agent's one answer per
+question on the left, oldest at the top), a "New since you looked" line, and
+one line for what still runs in the tab. Nothing in it is a button: pressing a
+prompt, an answer or an ask scrolls that tab's terminal to where it came from.
 On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
 can use what it records. Only a stored "off" keeps it off.
 
-**Why:** a person running several agents comes back after half an hour to about
-eight new agent messages, and in about a third of those returns the newest
-message is a background wake-up that hides a question still open, so the agent
-asks the same thing three or four times. The panel answers "what did they ask
-and what did they finish while I was away" in one place that does not move.
+**Why:** the owner on 9 Dec 2026, after four drawn options: the panel should
+be "per tab and not shared across tabs per workspace", "a mini chat where I
+can see what I asked in the right side and then just a message of the ai on
+the left", "answered in a simple way", and "the user doesn't really do or
+press anything in the catch-up, just read". He comes back to a tab, reads
+what he asked and what it said, sees what waits on him, and answers in the
+terminal, where the agent is.
 
-**Rejected:** a card over the pane (covers the chat it summarises), a list in
-the Agents tab (that tab is "where is everyone", and the session picker and the
-tab change on other branches), a bar above the input and a slimmer line above
-the input (both change with every turn and sit where the user types), a tab of
-its own (one more tab to open, so it is not seen). A list across all workspaces
-was rejected too: the panel follows the workspace in view.
+**Rejected:**
+
+- The earlier three-group list (Needs you, You asked, Finished, Running, from
+  30 Nov 2026 to 9 Dec 2026): it read as a report about the agents, not as
+  the conversation with this one, and the same answer showed in two groups.
+- Tab chips or a session picker, and a line about asks in other tabs: the
+  panel is the tab in focus, nothing else.
+- Buttons (Got it, Explain more, "N newer · show", Go to session) and a reply
+  box: answering happens in the terminal, and a button beside a line was
+  pressed when the line was meant to be read.
+- Hover explanations: what a line says is on the line.
+- Earlier, on 30 Nov 2026: a card over the pane, a list in the Agents tab, a
+  bar or a line above the input, a tab of its own, and a list across all
+  workspaces.
 
 **Rules:**
 
 - No model call and no tokens: everything comes from the agent's own
-  end-of-turn message (`src/shared/catch-up.ts`). The parser reads bold
-  headings Changed, Verified, Still running and Need from you with numbered or
-  bulleted items, other words for the same blocks (Summary, Open questions, In
-  progress), and single `Still waiting:` lines. A message with no such block
-  gives its first sentence as finished, and a closing question as an ask.
-- The reports change only when an agent turn ends (each lead Stop, wake-ups
-  after background work included) or the user answers or ends the session,
-  never otherwise during a turn, and never while the
-  pointer or the keyboard is in it. What arrived meanwhile waits behind "N
-  newer · show". The ages are drawn with the list and do not tick.
-- While a turn runs, each working agent has one live line under Running: its
-  own rail note (`codara_workspace_status`), else its own newest message, else
-  its tab's title, never the prompt it was sent, with how long it has worked; a prompt it raises mid-turn (a question, a
-  permission) shows under Needs you. Both come from the rail's agent state,
-  never from the screen or a model. One agent's live line changes at most once
-  a minute (`throttleCatchUpLive`), and holds with the rest while the panel is
-  held. A question written in the agent's text mid-turn does not show: Claude's
-  hooks carry only the end-of-turn message, so it would need the session
-  transcript read as it grows.
-- An ask stays open until it is settled (9 Dec 2026: agents reprinted
-  every open ask in every message, 3.4 times per ask, because a report that
-  left one out closed it). A report adds its asks and never closes one by
-  leaving it out; a question asked again is one row, "asked 3 times since 2h
-  ago". An ask closes when the agent writes a line `Withdrawn: <ask>` or
-  `Answered: <ask>` (its words or the ids `codara_catch_up_read` gives; a line
-  that fits two open asks, or names anything the ask does not, closes none
-  and stays as a result line), when
-  the user presses its own Got it, when the session ends (or the agent hands
-  the pane back to its shell), or when the user writes in the pane: then
-  the open asks leave the panel at once, marked, and the agent's next report
-  with a result closes those it does not ask again (a "nothing new" wake-up
-  closes none). Lines Studio types (Explain more, a CI failure) and
-  messages from other sessions are no message of his, and a `claude -p` run
-  in the background takes nothing over. An agent stopped by Codara
-  (hibernation, quitting) keeps them. Only another wording of an ask is that
-  ask: one that adds or changes a word that counts is a second row, since a
-  row too many is dismissed and a lost ask is not seen. At most 20 asks per
-  pane: past that the one asked longest ago is closed, those off the panel
-  already first. The count is the open asks. An agent that leaves an ask behind when it is
-  settled leaves a stale row until the user writes or presses Got it.
-- An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
-  questions" from Catch-up alone). Closed, the row shows the whole ask up to
-  eight lines, then its options one per line (two lines each, at most four,
-  then "+N more") and the agent's own pick ("My pick: (a)", "I'd go with
-  ...") on a line of its own; the rest shows once the row opens. This is
-  read from the ask as written, without a Markdown parser. Eight lines, not
-  four (3 Dec 2026): at a 320 px panel an ask of 280 characters with its
-  subject, what a yes changes and its conditions takes seven, and four cut
-  its last condition; a shorter ask is drawn as before.
-- Catch-up lists only what matters (owner, 3 Dec 2026): outcomes and
-  blockers, what needs his decision, and the answers to what he asked.
-  Routine activity stays in the session's history. A line under Need from
-  you that says nothing is needed ("Nothing right now; the board is the
-  next thing you get.") is no ask, alone, as a list item or in front of the
-  real question, which is then the ask; a question after a blank line that
-  follows it stays in the block. An ask leads with its subject: filler
-  before it ("Still waiting:", "One question when you have a minute:") is
-  cut, and nothing else of the agent's words; a question word left lower
-  case is raised. A real ask opening with a no-word ("Nothing new, but can I
-  merge #41?", "No rush: pick a name") stays. A result line whose first
-  sentence only says work started or goes on ("A builder agent is now
-  building ...", "an agent is collecting ...", "Started a reviewer on #12",
-  "Watching CI") is no Finished line, unless it names an outcome (merged,
-  ready, blocked, found, failed, ...); a message with no blocks that only
-  says so is a no-result wake-up. A watch or monitor under Still running is
-  no Running row unless it found something. Something ready for him to
-  judge is an outcome. Panes stored before this are read the same way when
-  listed; the file is not rewritten.
-- A "Still waiting" line that repeats open asks in fewer words ("Still
-  waiting: your Approve on #182, the bucket name") never replaces them and
-  adds no row: each part of the line (split at commas, "and", "plus") that
-  names the same pull request, or holds every word of an open ask, is that
-  ask asked once more, with its fuller words, options and pick kept. One
-  line naming several asks matches each; a part that names none is an ask
-  of its own. The pane keeps the asks the agent withdrew or the cap pushed
-  out (at most eight, not shown), so the agent's next Still waiting line
-  brings back the fuller ask with its count. The user's message, the
-  session ending or another session in the pane clears them.
-- A message that says nothing came of the turn ("Nothing finished yet since
-  the last report", "The watch is re-armed; nothing new", "Still waiting:
-  ...") is no result: it makes no Finished line, is not counted and takes
-  over no subject. What it says still runs or still waits for goes to
-  Running and Needs you as any report's does, and when it names neither,
-  the asks and Running stay as they were. Only the opening line's first
-  sentence decides it, so "Nothing new on #191 yet. Merged #190." is no
-  result: a later sentence is often a plan ("I'll check again in 30
-  minutes."), and a result goes first or in a Changed block. A "Waiting
-  for your answer." that names no ask is no ask either: the open asks stay.
-- Finished is a summary of what was done (owner's third round, 30 Nov 2026:
-  an hour of one coordinator's work gave seven tall rows, several about the
-  same pull request; and 3 Dec 2026: "this should feel much more like a
-  summary of what was done"). The unit is a result, not a message: each line
-  of a report's Changed block is one result, a report with no blocks is one.
-  A result's subject is the pull request or issue the result itself names
-  (the same number in the same repository), else its bold lead phrase within
-  its session, else its session (`src/shared/catch-up-summary.ts`, plain
-  rules, no model). A pull request named in what a message asks or says
-  still runs sets no subject. The newest result about a subject gives the
-  line, in that result's own words (its first sentence), with a quiet state
-  word when it says merged, approved, failed or waiting, and "N updates"
-  when older results exist. Addresses and brackets holding only links or
-  numbers are left out of a line (the tag shows the number, the opened row
-  the links). Newest subject first, at most five lines, the fifth "and N
-  more" past that; one quiet line above says "7 updates from 1 session,
-  since 17:12", counting the results listed.
-- A line's words, its tag first, wrap to two lines before they end in an
-  ellipsis (3 Dec 2026: cut on one line, "Builder 2 is done: the planting
-  calendar ..." and "Merged th..." read as fragments, not a summary). The
-  state word, "N updates" and the session's name go on one quiet line under
-  the words, as a Needs you row's details do, so at any width they never
-  take the words' room; a closed line is no taller than a Needs you row.
-  The session's name shows only when the lines come from two or more
-  sessions: with one, the count above already says so.
-- A line opens like any row, on the report of its newest result, then
-  "Earlier": the older results as one-line rows (time, their own words),
-  each opening its report. Up and Down move between the lines. Notes stored
-  before results were read this way are read the same way when shown;
-  nothing in the file is rewritten.
-- A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
-  at a time, not saved: the text in full with its lists, bold, code and links
-  (through the terminal's link menu and routing), the Verified lines under a
-  label, where it came from, and the note's own Got it and Explain more.
-  Nothing answers for the user. The text is Markdown drawn with the
-  preview's remark plugins and sanitizer, loaded on the first opened row
-  (plain lines show until then): no raw HTML, no picture fetched, no
-  diagram. A table is a grid while the panel is 420 px or wider and has at
-  most three columns, else one record per row (the first cell as title,
-  then each column name and value). Headlines, summary lines and the
-  Explain more quote stay plain text: no pipes, quote or heading marks.
-- It lists the notes of the session in the focused pane, its name on one
-  quiet line at the top (owner, 1 Dec 2026: the notes of every session at
-  once read as noise). The count is the open asks of what is listed. When
-  other sessions have open asks, one quiet line under the lists says "N asks
-  in other sessions" and opens to list them, each named; pressing one goes
-  to its pane, where it is listed and open. With no agent in the focused
-  pane (a shell, a file, a diff), every session is listed, each row named,
-  and opening a row also goes to its pane. No row has a Go to session button.
-- Every ask and every Finished line (a subject's line, and each report under
-  Earlier) has its own Got it and Explain more, in its open row only, at the
-  end of the note: Enter opens the row, then Tab reaches them after the
-  note's links. A closed row is only a press to open (its text, its mark, its
-  counters), with no button on it, pointed at or focused (owner, 1 Dec 2026:
-  a Got it beside a closed row was pressed when the row was meant to open).
-  Opening a row can bring them under the pointer (the open row above closes,
-  or the list narrows to the session pressed), so a second press within a
-  second at the same point, or any double click, does not press them. Got it
-  takes that note alone (a subject's line takes its results: a report all of
-  whose listed results are among them goes, else only those results are
-  marked done, and its other results keep their lines): a report goes,
-  an ask stays out of the list while it is the same ask. It tells the agent
-  nothing; the panel's state keeps which note and when. Focus goes to the row
-  now in its place. The Got it at the foot is every listed note.
-- Explain more sends one line to the session (mailbox or typed, see docs) that names the note by kind
-  and local time and quotes its headline: `Explain more, simply, your ask
-  from 12:05: "..."`, or `your report from ...` (a subject's line: its newest
-  report). The quote goes past a short or empty first sentence ("Nothing
-  now.") up to 200 characters, cut at a word with an ellipsis; the line has
-  at most 260 characters and no control, bidi or invisible characters, and
-  quotes inside the note stay as written. It goes through the path a session
-  message takes: queued behind a running turn like a typed message, never an
-  interrupt. Not
-  into a question the agent shows on screen, a sleeping pane or a draft Codex
-  would send with it; the row then says why. A second press within a minute
-  sends nothing. The row says "asked to explain" until that session's next
-  report, and the line's own prompt answers none of its asks.
-- An agent reads its own notes when it wants, never pushed:
-  `codara_catch_up_read` (docs/mcp-tools.md).
-- You asked (owner, 1 Dec 2026: "what I asked and the answer appears once the
-  model answers me"): a group under Needs you, newest first, with the
-  questions the user typed to the session himself
-  (`src/shared/catch-up-asked.ts`, plain rules). A question is a prompt he
-  sent with Enter from the keyboard in that pane (no line Studio typed, no
-  session message, no brief on the command line, no mailbox wake) whose text,
-  code and web addresses aside, has a "?" ending a sentence; not a slash
-  command or a shell line. A long message with several questions is one row,
-  its first question the headline. The row says "waiting for the answer"
-  while the turn runs; a prompt sent before the answer joins it, and the
-  turn's final message answers them together, its first sentence on the row
-  (two lines at most), the whole as Markdown when opened under "Your
-  message" and "Answer". What the reply asks back stays under Needs you
-  alone: the answer leaves out its Need from you block, Still waiting lines
-  and closing question, and a reply that only asks back takes the row away.
-  Esc or Ctrl+C before the answer closes it as stopped at the next prompt, or
-  when a turn no prompt started ends (Claude Code reports nothing for a
-  stopped turn); a turn with no message or an ended session closes it with
-  a line saying so. The turn that
-  answers adds no Finished row unless it is a work report with Finished
-  lines. After /clear or a restart, the first typed prompt starts the new
-  session's rows. Only its open row has a Got it, no Explain more; nothing is
-  sent to the agent, and its read tool and Got it record leave the group out.
-  At most 10 per session, kept in `catch-up.json`; a closed one goes after
-  14 days. Codex reports no prompt text, so it has none. The other placement,
-  the top of Finished with a mark, is drawn in pull request 390 for the owner.
-- No tooltip carries a row's content: what a row says is on the row or in it
-  once open.
-- Got it at the foot marks what is listed as read: Finished items go, questions stay,
-  shown as seen, with a grey dot instead of yellow. Nothing that arrived after
-  the screen was drawn is marked.
-- Colour only for what needs the user: the count and the dot of an unseen
-  question in `--warn`, finished ticks in `--ok`, everything else muted ink.
-  Rows reuse the Agents tab's spacing and the rail's badge.
-- Off, nothing listens to the agents' reports and the panel's code is not
-  loaded. On, its state lives in `<codara home>/catch-up.json` and survives a
-  restart; closing a pane removes its entries.
+  end-of-turn message and his prompts (`src/shared/catch-up.ts`,
+  `src/shared/catch-up-asked.ts`, `catch-up-thread.ts` in the panel's folder).
+  The parser reads bold headings Changed, Verified, Still running and Need
+  from you with numbered or bulleted items, other words for the same blocks
+  (Summary, Open questions, In progress) and single `Still waiting:` lines. A
+  message with no such block gives its first sentence as its result, and a
+  closing question as an ask.
+- Scope: the agent session of the pane in focus. A tab with no agent in focus
+  (a shell, a file, a diff, a page) keeps the agent pane focused last in this
+  workspace, its name quiet in the header, so the panel does not empty when he
+  opens a file. With no agent pane focused yet, the panel is its header line,
+  "Nothing new", with no chevron and no divider to drag.
+- The thread: every prompt he typed from the keyboard in that pane opens an
+  exchange (no line Studio typed, no session message, no slash command or
+  shell line). Prompts sent before the answer are one question, drawn as one
+  bubble with their paragraphs kept: Esc or Ctrl+C in between stops nothing
+  in the panel, so there is no "Stopped" row. The turn's final message is the
+  one answer, on the left, with a state label (Done, Answered, Working, Asked
+  you, Failed) and its first sentence in bold as the verdict, then the rest
+  of its opening paragraph and what follows (lists, tables, code) as
+  Markdown, clamped to about six lines. An answer that opens with a section
+  title ("**Changed**", "## Summary") takes its first line under that title
+  as the verdict. Links in it open through the terminal's link menu and
+  routing.
+- A later end-of-turn message no prompt started (a wake-up after background
+  work) adds a "+ New" line to the newest answer (its first sentence), never a
+  second bubble; at most five are kept. One that says nothing new (no result,
+  or only that work started or goes on) only raises the "N quiet updates"
+  count on the bottom line. With no exchange yet, a wake-up starts one with no
+  prompt. Labels: Asked you while an ask from the newest answer is open,
+  Failed when its newest line says something failed (not "no test failed"),
+  Working while the agent works on the newest exchange (a working line that
+  began before the answer came is that answer's turn, held by the rail, and
+  does not count) or its newest line only says work goes on, Done when it
+  says something was done (merged, released, fixed, renamed, ...), else
+  Answered.
+- Your move: one card per open ask, the question first, then the rest of the
+  ask's own words, its options (at most four, then "+N more") and the agent's
+  pick, and "asked 3 times since 2h ago" when asked again. A prompt the agent
+  shows in its pane (a permission, a choice) is a card too. The cards sit
+  above the thread, not in it, so they stay in view while the thread keeps its
+  newest end in view; past 45% of the panel they scroll on their own. With no
+  card, one quiet line says "Nothing needs you in this tab."; with no card and
+  no thread, a calm card says "You're caught up".
+- An ask stays open until it is settled (9 Dec 2026: agents reprinted every
+  open ask in every message, 3.4 times per ask, because a report that left
+  one out closed it). A report adds its asks and never closes one by leaving
+  it out; a question asked again is one card. An ask closes when the agent
+  writes `Withdrawn: <ask>` or `Answered: <ask>`, when the session ends, or
+  when he writes in the pane. Only another wording of an ask is that ask. At
+  most 20 asks per pane. The answer leaves its asks out: they are cards.
+- Only what matters (owner, 3 Dec 2026): filler before an ask ("Still
+  waiting:") is cut; a "Still waiting" line that repeats open asks adds no
+  card; a line under Need from you that says nothing is needed is no ask; a
+  message that says nothing came of the turn is no result.
+- While you were away: when he comes back to the tab after more than 10
+  minutes out of focus (another pane in front, or the window without focus),
+  a box at the top says "While you were away · 14 min" with at most three
+  lines: the headlines the thread and the cards already show (an ask's
+  question, an answer's or a "+ New" line's first sentence), each with its
+  state dot, an ask first, then a failure, then the newest. Only what came
+  while he was away; nothing when nothing came. It stays for that visit.
+- New since you looked: one line, "New since you looked", before the first
+  answer or "+ New" line that came after he last had this tab in front
+  (inside an older answer when only its "+ New" lines are new). His own
+  prompts are not news. It replaces Got it: nothing is marked by hand. When
+  he last looked is saved per pane in localStorage when the pane leaves the
+  front or the window loses focus; never looked, no line. When what came is
+  taller than the thread, it opens at that line instead of the bottom.
+- Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
+  ask scrolls that tab's terminal to where it was said and lights the line
+  for a moment (`terminalReveal.ts`); a tab not in front is brought to
+  the front first. The terminal looks for the words' start in its own
+  scrollback, newest first (Markdown marks, box lines and the TUI's bullets
+  aside, a line read with the next), so nothing is marked while the agent
+  writes. Scrolled out of the scrollback, or never printed: only a quiet "No
+  longer in the terminal" under the line for four seconds. Claude Code draws
+  its own full screen and keeps no scrollback: only what is on its screen
+  can be lit, and the rest says "Not on screen: scroll up in the terminal"
+  (scrolled up inside it, a second press finds it). A link in an answer opens instead; a press that ends a
+  text selection is none. This is the panel's only interaction.
+- The bottom line: what still runs in this tab, the agent's live line with
+  how long it has worked, else the one thing its last report says still
+  runs, else "N things running in this tab", else "Nothing running".
+- The panel never changes while the pointer or the keyboard is in it, and the
+  link menu holds it too: what arrived waits until they leave. One agent's
+  live line changes at most once a minute (`throttleCatchUpLive`).
+- Colour only for state: a warm card for Your move, a red edge for Failed, a
+  green bar for "+ New" (red when that line is what made the answer Failed),
+  muted ink for the rest.
+- At most 20 exchanges per session, kept in `<codara home>/catch-up.json`
+  with the panes' asks and reports; it survives a restart and closing a pane
+  removes its entries. A plain instruction's result is still a Finished
+  report for `codara_catch_up_read` (docs/mcp-tools.md); the panel no longer
+  draws Finished, and the Got it and Explain more paths are unused.
 - On, a finished agent whose last report leaves a question open counts as
-  Needs you in the Agents tab and on the rail, with that question as its line
-  (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep:
-  asleep wins there ("Sleeping agents in the rail"). The tab's design does not change; off,
-  the board is built exactly as before.
+  Needs you in the Agents tab and on the rail, with that question as its
+  line (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep.
 - It is a section of the side panels like Workspaces, Source Control and
-  Explorer, with their header, divider and drop indicator: the header folds
-  it, dragging the header moves it within or across the two panels, and the
-  line above it sets its height (16px per arrow key, 64 with Shift, once
-  focused; the other dividers have no keys yet). Its height is its own, in
-  pixels, not a share of the split, so the sections beside it divide their
-  panel as before. It is at least 96px open, and never leaves an open
-  neighbour under 140px (the strip an attached folder leaves the Explorer).
-  Fold, height and place are saved with the panel layout, for all
-  workspaces, as the other sections' are.
-- With nothing to show it is its header line, "Nothing new", with no
-  chevron and no divider to drag.
-- Got it writes the session's record to
-  `<codara home>/workspace-data/<workspace>/catch-up/<session id>.json`
-  (format in docs/on-your-machine.md), so the agent can see what was read.
+  Explorer: the header folds it, dragging the header moves it, and the line
+  above it sets its height (at least 96px open, never leaving an open
+  neighbour under 140px), saved with the panel layout.
 
 ## Soft depth, edge to edge (2026-11)
 
