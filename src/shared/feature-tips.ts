@@ -315,18 +315,18 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
   {
     id: "catch-up-panel",
     name: "Catch-up panel",
-    used: "A row of the Catch-up panel was opened, or Got it was pressed.",
+    used: "The Catch-up thread, or a question waiting in it, was pressed.",
     signals: {
-      clicks: [".catch-up__open", ".catch-up__ack"],
+      clicks: [".catch-up__thread", ".catch-up__moves"],
     },
     tip: {
-      title: "See what agents asked while you were away",
-      body: "Catch-up, under the file tree, lists the questions agents still wait on and what they finished since you last pressed Got it.",
+      title: "See what your agent answered while you were away",
+      body: "Catch-up, under the file tree, follows the tab you are in: your prompts, one short answer to each, and what the agent still waits on you for.",
       tour: [
         {
           target: '[data-testid="catch-up-panel"]',
           title: "Catch-up",
-          body: "Open a row to go to its agent. Fold it from its header, drag the line above it to resize it, or drag its header to move it.",
+          body: "It only reads: nothing to dismiss. Fold it from its header, drag the line above it to resize it, or drag its header to move it.",
           placement: "top",
         },
       ],

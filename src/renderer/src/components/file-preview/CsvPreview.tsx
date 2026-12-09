@@ -12,6 +12,7 @@ import { useGridFind, type GridSource } from "../find/useGridFind";
 import { isShown } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
 import { wheelPixels } from "../zoom/zoom-math";
+import { useScrollMemory } from "../viewerMemory";
 import "./csv.css";
 
 // Cmd+wheel zooms on macOS only, as in the other viewers (useViewerZoom).
@@ -171,6 +172,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
     },
     label: "Find in table",
   });
+  useScrollMemory({ rootRef: viewRef, scrollerRef, surface: "preview" });
   const mismatch = parsed.rows.some((row) => row.length !== parsed.rows[0]?.length);
 
   useEffect(() => {
