@@ -230,19 +230,26 @@ interface SettingsDialogProps {
   ) => void;
 }
 
+// The page Settings was left on, for the next open that names none. Kept for
+// this run only: the dialog unmounts on close, and a restart opens on General.
+let lastTab: SettingsTab = "general";
+
 export default function SettingsDialog({
   settings,
   shells,
   defaultShell,
   workspaceCwd,
-  initialTab = "general",
+  initialTab,
   initialAnchor,
   onClose,
   onSave,
   onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => initialTab ?? lastTab);
+  useEffect(() => {
+    lastTab = activeTab;
+  }, [activeTab]);
   // Selecting a section should acknowledge the click before a large section
   // (Runs, Sessions, Agents, or the theme gallery) builds its DOM and starts
   // background IPC. The nav follows activeTab immediately while React renders

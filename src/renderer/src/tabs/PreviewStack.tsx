@@ -9,7 +9,7 @@ import {
   updatePreviewTabUrl,
 } from "../components/Preview/registry";
 import { setBrowserFullScreen, useAnyBrowserFullScreen } from "../components/Preview/fullScreen";
-import type { PreviewTab, Tab, TabId } from "./types";
+import type { PreviewTab, PreviewTabView, Tab, TabId } from "./types";
 import type { DockRef } from "./dock";
 import {
   DOCK_CONTENT_Z,
@@ -57,11 +57,22 @@ interface Props {
   // re-parenting one reloads its guest.
   dockIndex: ReadonlyMap<TabId, DockRef>;
   onUrlChange: (id: TabId, url: string) => void;
+  onViewChange: (id: TabId, view: PreviewTabView) => void;
+}
+
+// The saved record is user-editable localStorage: only a zoom the pane can
+// show and a literal true are taken.
+function savedView(view: PreviewTabView | undefined): PreviewTabView {
+  const zoom = view?.zoom;
+  return {
+    zoom: typeof zoom === "number" && Number.isFinite(zoom) && zoom >= 0.25 && zoom <= 5 ? zoom : undefined,
+    responsive: view?.responsive === true,
+  };
 }
 
 // React.memo: the useTabs API object is memoized, so PreviewStack only
 // re-renders when the tab list / active id / callback genuinely change.
-function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, workspaceActive }: Props) {
+function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, onViewChange, workspaceId, workspaceActive }: Props) {
   // One subscription for the whole stack (hooks can't be called per-tab inside
   // the map below). Only flips when a docked cell's shown-state changes —
   // never on a rect write, which goes straight to the element's style.
@@ -86,6 +97,18 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
     if (!cb) {
       cb = (url: string) => urlChangeRef.current(id, url);
       callbacks.current.set(id, cb);
+    }
+    return cb;
+  };
+
+  const viewChangeRef = useRef(onViewChange);
+  viewChangeRef.current = onViewChange;
+  const viewCallbacks = useRef(new Map<TabId, (view: PreviewTabView) => void>());
+  const getViewCallback = (id: TabId) => {
+    let cb = viewCallbacks.current.get(id);
+    if (!cb) {
+      cb = (view: PreviewTabView) => viewChangeRef.current(id, view);
+      viewCallbacks.current.set(id, cb);
     }
     return cb;
   };
@@ -146,6 +169,9 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
     for (const id of callbacks.current.keys()) {
       if (!live.has(id)) callbacks.current.delete(id);
     }
+    for (const id of viewCallbacks.current.keys()) {
+      if (!live.has(id)) viewCallbacks.current.delete(id);
+    }
     for (const id of handles.current.keys()) {
       if (!live.has(id)) {
         handles.current.delete(id);
@@ -197,6 +223,7 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
           ? (peekDockPlacementSnapshot(t.id)?.shown ?? false)
           : t.id === activeId;
         const full = fullScreen.tabId === t.id && visible;
+        const view = savedView(t.view);
         return (
           <div
             key={t.id}
@@ -240,6 +267,9 @@ function PreviewStack({ tabs, activeId, dockIndex, onUrlChange, workspaceId, wor
               visible={visible}
               workspaceId={workspaceId}
               onUrlChange={getUrlCallback(t.id)}
+              savedZoom={view.zoom}
+              savedResponsive={view.responsive}
+              onViewChange={getViewCallback(t.id)}
               onReady={(webContentsId) =>
                 window.spark.previewBridge.announce?.({ tabId: t.id, webContentsId })
               }
