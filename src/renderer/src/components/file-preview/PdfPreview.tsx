@@ -66,7 +66,7 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
   const find = usePdfFind({ doc, hostRef: findHostRef, scrollerRef: containerRef, getTextContent });
   // 1 is the page width fitted to the pane; pdf.js repaints every page on a
   // change, so the wheel moves in steps.
-  const { zoom, apply, focus } = useViewerZoom({
+  const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({
     rootRef,
     scrollerRef: containerRef,
     min: 0.5,
@@ -125,6 +125,7 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     unit: "page",
     ready: doc !== null && containerWidth > 0,
     layout: zoom * containerWidth,
+    stopScrollRestore,
   });
 
   if (error) {

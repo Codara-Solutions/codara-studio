@@ -70,7 +70,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     };
   }, [path, mtimeMs]);
 
-  const { zoom, apply, focus } = useViewerZoom({
+  const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
@@ -89,6 +89,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     unit: "page",
     ready: !loading && error === null,
     layout: zoom,
+    stopScrollRestore,
   });
 
   if (error) {

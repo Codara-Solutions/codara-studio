@@ -54,6 +54,8 @@ export interface ViewerZoom {
   controls: { zoom: number; onZoomOut: () => void; onZoomIn: () => void; onFit: () => void; onReset: () => void };
   /** Gives the viewer focus back when it is elsewhere (a click on a toolbar). */
   focus: () => void;
+  /** Stops a saved-scroll restore still running, for a move made from outside the viewer (a page jump). */
+  stopScrollRestore: () => void;
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -248,5 +250,5 @@ export function useViewerZoom({
     return () => root.removeEventListener("wheel", onWheel);
   }, [enabled, rootRef, scrollerRef, zoomTo]);
 
-  return { zoom, fitted: state.fitted, zoomTo, fit, apply, controls: { zoom, ...controls }, focus };
+  return { zoom, fitted: state.fitted, zoomTo, fit, apply, controls: { zoom, ...controls }, focus, stopScrollRestore };
 }

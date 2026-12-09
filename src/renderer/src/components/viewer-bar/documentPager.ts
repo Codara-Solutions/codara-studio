@@ -57,7 +57,9 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
 /**
  * Hands the document's page field up to the tab's bar while the viewer is
  * mounted. `ready` turns true once every page is in the scroller; `layout`
- * changes whenever the pages change size (the zoom).
+ * changes whenever the pages change size (the zoom). `stopScrollRestore` is
+ * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
+ * must stop a saved-scroll restore that would otherwise write over it.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -65,12 +67,14 @@ export function usePublishDocumentPager({
   unit,
   ready,
   layout,
+  stopScrollRestore,
 }: {
   scrollerRef: RefObject<HTMLElement>;
   selector: string;
   unit: ViewerPagerHandle["unit"];
   ready: boolean;
   layout: unknown;
+  stopScrollRestore: () => void;
 }): void {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
@@ -127,12 +131,13 @@ export function usePublishDocumentPager({
       const pages = measure(scroller, selector);
       const target = clampPage(page, pages.length);
       if (target < 1) return;
+      stopScrollRestore();
       const padding = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
       scroller.scrollTop = Math.max(0, pages[target - 1].top - padding);
       held.current = { page: target, scrollTop: scroller.scrollTop };
       setPlace({ current: target, count: pages.length });
     },
-    [scrollerRef, selector],
+    [scrollerRef, selector, stopScrollRestore],
   );
   const focus = useCallback(() => scrollerRef.current?.focus({ preventScroll: true }), [scrollerRef]);
 

@@ -56,8 +56,12 @@ export default function DocumentBar({
   );
 }
 
-/** Previous, the page being read (type a number and Enter to go there), "of N", next. */
-export function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
+/**
+ * Previous, the page being read (type a number and Enter to go there), "of N",
+ * next. Every move hands focus back to the document, so Escape and the zoom
+ * keys reach it, and a step button that turns disabled does not drop focus.
+ */
+function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
   const [draft, setDraft] = useState<string | null>(null);
   const { unit, current, count } = pager;
   const Unit = unit === "page" ? "Page" : "Slide";
@@ -70,7 +74,10 @@ export function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
         title={`Previous ${unit}`}
         aria-label={`Previous ${unit}`}
         disabled={current <= 1}
-        onClick={() => pager.go(current - 1)}
+        onClick={() => {
+          pager.go(current - 1);
+          pager.focus();
+        }}
       >
         <ChevronRightIcon size={12} />
       </button>
@@ -110,7 +117,10 @@ export function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
         title={`Next ${unit}`}
         aria-label={`Next ${unit}`}
         disabled={current >= count}
-        onClick={() => pager.go(current + 1)}
+        onClick={() => {
+          pager.go(current + 1);
+          pager.focus();
+        }}
       >
         <ChevronRightIcon size={12} />
       </button>

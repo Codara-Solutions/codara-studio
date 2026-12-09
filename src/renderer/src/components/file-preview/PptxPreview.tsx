@@ -125,7 +125,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  const { zoom, apply, focus } = useViewerZoom({
+  const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
@@ -143,6 +143,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     unit: "slide",
     ready: !loading && error === null && slideCount > 0,
     layout: zoom * containerWidth,
+    stopScrollRestore,
   });
 
   if (error) {

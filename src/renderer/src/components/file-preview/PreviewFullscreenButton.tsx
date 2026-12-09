@@ -20,7 +20,7 @@ export function usePreviewFullscreen(enabled: boolean) {
       // in the frame before focus has moved into it.
       if (document.querySelector(".view-menu, .share-pop")) return;
       // A page field drops what was typed in it first.
-      if (event.target instanceof Element && event.target.closest(".viewer-pager")) return;
+      if (event.target instanceof Element && event.target.closest(".viewer-pager__field")) return;
       event.preventDefault();
       event.stopPropagation();
       setFullscreen(false);
