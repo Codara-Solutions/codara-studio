@@ -21,6 +21,8 @@ interface Props {
   // (no hunk staging / discard — history has no working or staged side) and
   // badge the header with the short hash instead of Staged/Working.
   commitHash?: string;
+  /** The element that scrolls the diff, for the tab's scroll memory. */
+  scrollerRef?: React.Ref<HTMLDivElement>;
 }
 
 // Per-line treatment. Adds / deletes get a faint tinted band the full width of
@@ -203,6 +205,7 @@ export default function DiffView({
   untracked,
   onChanged,
   commitHash,
+  scrollerRef,
 }: Props): React.ReactElement {
   const { dir, name } = splitPath(path);
   // The in-flight op id (e.g. `hunk:3:stageHunk`) — disables every action and
@@ -436,7 +439,7 @@ export default function DiffView({
 
       {error && <ApplyError text={error} onDismiss={() => setError(null)} />}
 
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      <div ref={scrollerRef} style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {loading ? (
           <DiffHint>
             <Spinner /> <span style={{ marginLeft: 8 }}>Loading diff…</span>

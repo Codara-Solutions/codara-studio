@@ -50,6 +50,8 @@ interface Props {
   context: ReviewListContext;
   dragging: boolean;
   listRef: React.Ref<GroupedVirtuosoHandle>;
+  /** The list's scrolling element, for the tab's scroll memory. */
+  scrollerRef?: (element: HTMLElement | Window | null) => void;
   onLineDown: (path: string, lineIndex: number, shift: boolean) => void;
   onLineEnter: (path: string, lineIndex: number) => void;
   onLineKey: (path: string, lineIndex: number, shift: boolean) => void;
@@ -62,7 +64,7 @@ function lineTarget(target: EventTarget | null): { path: string; lineIndex: numb
   return { path: row.dataset.path, lineIndex: Number(row.dataset.lineIndex), add: Boolean(target.closest(".rv-add")) };
 }
 
-export default function ReviewDiffList({ groups, rows, keys, context, dragging, listRef, onLineDown, onLineEnter, onLineKey }: Props): React.ReactElement {
+export default function ReviewDiffList({ groups, rows, keys, context, dragging, listRef, scrollerRef, onLineDown, onLineEnter, onLineKey }: Props): React.ReactElement {
   return (
     <div
       className={`rv-list${dragging ? " is-dragging" : ""}`}
@@ -91,6 +93,7 @@ export default function ReviewDiffList({ groups, rows, keys, context, dragging, 
     >
       <GroupedVirtuoso
         ref={listRef}
+        scrollerRef={scrollerRef}
         style={{ height: "100%" }}
         context={context}
         groupCounts={groups.map((group) => group.rows.length)}
