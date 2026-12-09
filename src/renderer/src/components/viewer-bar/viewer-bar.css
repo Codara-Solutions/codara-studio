@@ -22,6 +22,11 @@
 .viewer-bar__view {
   gap: 6px;
 }
+/* Open, View stays tinted under the pointer too (hover would win otherwise). */
+.viewer-bar__view.bp-tool[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
 /* With no room for the word, View is its eye and arrow. */
 @container viewer-bar (max-width: 400px) {
   .viewer-bar__view .bp-tool__label {
