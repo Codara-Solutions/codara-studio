@@ -9,6 +9,7 @@
 
 import type { AgentHibernationRuntime, AgentSleepSummary } from "@shared/agent-hibernation";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
+import type { EditorViewState } from "./editorView";
 import type {
   FsEntry,
   RuntimeState,
@@ -77,6 +78,8 @@ export interface EditorTab extends BaseTab {
   // VS Code-style preview tabs are temporary: opening another file replaces
   // the preview until the tab is pinned by double-clicking or by editing.
   preview?: boolean;
+  // The view set in this tab's viewer (mode, zoom, scroll); see editorView.ts.
+  view?: EditorViewState;
 }
 
 // A sleeping agent pane (see TerminalLeaf.hibernation).

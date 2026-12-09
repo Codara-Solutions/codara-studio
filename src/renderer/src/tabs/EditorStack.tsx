@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import EditorPane from "../components/EditorPane";
 import type { EditorTab, Tab, TabId } from "./types";
 import type { DockRef } from "./dock";
+import type { EditorViewPatch } from "./editorView";
 import { DockSlotTabIdContext, useDockChromeSlot } from "./dockChromeSlot";
 import {
   DOCK_CONTENT_Z,
@@ -31,6 +32,8 @@ interface Props {
   dockIndex: ReadonlyMap<TabId, DockRef>;
   onActivatePane: (hostTabId: TabId, paneId: string) => void;
   onDirtyChange: (id: TabId, dirty: boolean) => void;
+  // Saves what the person set in the tab's viewer on the tab (EditorTab.view).
+  onViewChange?: (id: TabId, path: string, patch: EditorViewPatch) => void;
   onClose: (id: TabId) => void;
   // Fired after every successful save (manual or autosave). App uses it to
   // refresh the shared git status immediately instead of waiting for the
@@ -41,7 +44,7 @@ interface Props {
 // React.memo: with the useTabs API object now memoized, EditorStack's props
 // only change when the tab list / active id / callbacks genuinely change,
 // so an unrelated App re-render no longer walks this whole stack.
-function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange, onClose, onSaved }: Props) {
+function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange, onViewChange, onClose, onSaved }: Props) {
   // One subscription for the whole stack — hooks cannot be called per tab in
   // the map below. Fires only when a docked cell's shown-state changes.
   useSyncExternalStore(subscribeDockChanges, getDockVersion, getDockVersion);
@@ -54,11 +57,15 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
   );
 
   const dirtyRef = useRef(onDirtyChange);
+  const viewRef = useRef(onViewChange);
   const closeRef = useRef(onClose);
   const savedRef = useRef(onSaved);
   useEffect(() => {
     dirtyRef.current = onDirtyChange;
   }, [onDirtyChange]);
+  useEffect(() => {
+    viewRef.current = onViewChange;
+  }, [onViewChange]);
   useEffect(() => {
     closeRef.current = onClose;
   }, [onClose]);
@@ -68,6 +75,7 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
 
   type Bundle = {
     onDirty: (path: string, dirty: boolean) => void;
+    onView: (path: string, patch: EditorViewPatch) => void;
     onClose: (path: string) => void;
     onSaved: (path: string) => void;
   };
@@ -77,6 +85,7 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
     if (!b) {
       b = {
         onDirty: (_path: string, dirty: boolean) => dirtyRef.current(id, dirty),
+        onView: (path: string, patch: EditorViewPatch) => viewRef.current?.(id, path, patch),
         onClose: () => closeRef.current(id),
         onSaved: (path: string) => savedRef.current?.(path),
       };
@@ -168,6 +177,8 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
               <EditorPane
                 file={t.entry}
                 onDirtyChange={bundle.onDirty}
+                view={t.view}
+                onViewChange={bundle.onView}
                 onSaved={bundle.onSaved}
                 onClose={bundle.onClose}
                 active={visible}

@@ -75,6 +75,7 @@ import {
   type StripDrop,
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
+import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
   extractMergedTab,
@@ -698,6 +699,11 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number):
     parsed.tabs = normalizeTabGroups(validateDockLeaves(parsed.tabs));
     for (const tab of parsed.tabs) {
       if (tab.kind === "terminal") cleanupTransientTerminalState(tab.root);
+      if (tab.kind === "editor") {
+        const view = sanitizeEditorView(tab.view);
+        if (view) tab.view = view;
+        else delete tab.view;
+      }
       if (tab.kind === "runs" && (tab.title === "Runs" || tab.title === "Ops")) tab.title = "Runs";
     }
     parsed.tabs = trimTabsScrollback(parsed.tabs, scrollbackLineLimit);
@@ -804,6 +810,25 @@ function persistBackgroundPreviews(workspaceId: string, tabs: Tab[]): void {
     window.localStorage.setItem(key, JSON.stringify({
       ...(saved ?? { v: TAB_VERSION, activeId: null }),
       tabs: [...(saved?.tabs ?? []).filter((tab) => !ids.has(tab.id)), ...previews],
+    }));
+  } catch {
+    // Match normal layout persistence when storage is unavailable or full.
+  }
+}
+
+// The workspace on screen persists on its own; one in the background only
+// through its saved blob, where this tab's view is replaced in place.
+function persistBackgroundEditorView(workspaceId: string, tab: Tab | undefined): void {
+  const key = storageKey(workspaceId);
+  if (!key || tab?.kind !== "editor") return;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return;
+    const saved = migratePersisted(JSON.parse(raw) as PersistedShape);
+    if (!saved?.tabs?.some((t) => t.id === tab.id)) return;
+    window.localStorage.setItem(key, JSON.stringify({
+      ...saved,
+      tabs: saved.tabs.map((t) => (t.id === tab.id && t.kind === "editor" ? { ...t, view: tab.view } : t)),
     }));
   } catch {
     // Match normal layout persistence when storage is unavailable or full.
@@ -1700,6 +1725,10 @@ export interface UseTabsApi {
   pruneDeletedRunTabsFromInactiveWorkspaces: (runId: string) => void;
   openEditorTab: (entry: FsEntry, options?: OpenEditorOptions) => TabId;
   pinEditorTab: (id: TabId) => void;
+  // Records what the person set in an editor tab's viewer (EditorTab.view),
+  // in whichever workspace holds the tab: a viewer saves its last scroll as it
+  // unmounts, after a workspace switch has already swapped the tab list.
+  setEditorView: (id: TabId, path: string, patch: EditorViewPatch) => void;
   // Promote a preview commit-diff tab to persistent (double-click its pill).
   pinDiffTab: (id: TabId) => void;
   setEditorEntry: (oldPath: string, entry: FsEntry) => void;
@@ -4213,6 +4242,7 @@ export function useTabs(
   // quit leaves the in-memory tree consistent with what was persisted.
   const flushScrollbackNow = useCallback(
     (entries: Array<{ tabId: TabId; paneId: string; text: string }>) => {
+      flushHeldEditorViews();
       const limit = terminalScrollbackLineLimitRef.current;
       let scrollbackChanged = false;
       const mappedTabs = tabsRef.current.map((t) => {
@@ -4301,6 +4331,7 @@ export function useTabs(
   );
 
   const flushAgentSessionsNow = useCallback((activePaneIds: string[]) => {
+    flushHeldEditorViews();
     const paneIds = new Set(activePaneIds);
     quitActiveAgentPaneIdsRef.current = paneIds;
     if (persistTimer.current !== null) {
@@ -4528,6 +4559,39 @@ export function useTabs(
     );
   }, []);
 
+  const setEditorView = useCallback((id: TabId, path: string, patch: EditorViewPatch) => {
+    const update = (tabs: Tab[]) => {
+      let changed = false;
+      const next = tabs.map((tab) => {
+        if (tab.id !== id || tab.kind !== "editor" || tab.path !== path) return tab;
+        const view = mergeEditorView(tab.view, path, patch);
+        if (view === tab.view) return tab;
+        changed = true;
+        return { ...tab, view };
+      });
+      return changed ? next : tabs;
+    };
+    // The quit and sleep saves read tabsRef at once, before any render.
+    tabsRef.current = update(tabsRef.current);
+    setTabs(update);
+    for (const [workspaceId, live] of liveWorkspaceTabsRef.current) {
+      if (workspaceId === tabsWorkspaceIdRef.current || !live.tabs.some((tab) => tab.id === id)) continue;
+      const tabs = update(live.tabs);
+      if (tabs === live.tabs) continue;
+      const next = { ...live, tabs };
+      liveWorkspaceTabsRef.current.set(workspaceId, next);
+      preloadedWorkspaceTabsRef.current.delete(workspaceId);
+      // After the switch's own deferred write of the leaving layout, which
+      // still holds the view from before this save.
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          const tab = liveWorkspaceTabsRef.current.get(workspaceId)?.tabs.find((t) => t.id === id);
+          persistBackgroundEditorView(workspaceId, tab);
+        }, 0);
+      });
+    }
+  }, []);
+
   // Promote a preview commit-diff tab to persistent (double-click on its pill).
   const pinDiffTab = useCallback((id: TabId) => {
     setTabs((curr) =>
@@ -4543,7 +4607,14 @@ export function useTabs(
     setTabs((curr) =>
       curr.map((t) =>
         t.kind === "editor" && t.path === oldPath
-          ? { ...t, path: entry.path, entry, title: basename(entry.path) }
+          ? {
+              ...t,
+              path: entry.path,
+              entry,
+              title: basename(entry.path),
+              // A rename keeps the view the person set.
+              ...(t.view?.path === oldPath ? { view: { ...t.view, path: entry.path } } : {}),
+            }
           : t,
       ),
     );
@@ -4740,6 +4811,7 @@ export function useTabs(
       pruneDeletedRunTabsFromInactiveWorkspaces,
       openEditorTab,
       pinEditorTab,
+      setEditorView,
       pinDiffTab,
       setEditorEntry,
       closeEditorByPath,
