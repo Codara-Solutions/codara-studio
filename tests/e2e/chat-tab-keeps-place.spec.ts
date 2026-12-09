@@ -187,12 +187,13 @@ async function settledTransform(page: Page, viewport: ReturnType<Page["locator"]
 async function shot(page: Page, name: string): Promise<void> {
   const dir = process.env.CHAT_PLACE_SHOTS;
   const path = dir ? join(dir, `${name}.png`) : test.info().outputPath(`${name}.png`);
-  // Through the protocol at scale 2: page.screenshot keeps CSS pixels here.
+  // Through the protocol, in device pixels (the window runs at 2x):
+  // page.screenshot keeps CSS pixels here.
   const cdp = await page.context().newCDPSession(page);
   const { width, height } = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
   const { data } = await cdp.send("Page.captureScreenshot", {
     format: "png",
-    clip: { x: 0, y: 0, width, height, scale: 2 },
+    clip: { x: 0, y: 0, width, height, scale: 1 },
   });
   await cdp.detach();
   await writeFile(path, Buffer.from(data, "base64"));
