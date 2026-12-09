@@ -3,6 +3,8 @@ import { pathToFileUrl } from "../../lib/pathToFileUrl";
 import { isRemotePath } from "@shared/remote";
 import FindBar from "../find/FindBar";
 import { useWebviewFind } from "../find/useWebviewFind";
+import { useViewerMemory } from "../viewerMemory";
+import { sanitizeScroll } from "../../tabs/editorView";
 
 const BrowserPageZoom = lazy(() => import("../Preview/BrowserPageZoom"));
 
@@ -22,6 +24,55 @@ const BrowserPageZoom = lazy(() => import("../Preview/BrowserPageZoom"));
 // below are gated on the domReady state.
 type WebviewElement = Electron.WebviewTag;
 
+// The page reports where it is scrolled (the guest's scroll never reaches this
+// document) and can be put back where it was left: this pane is unmounted by a
+// workspace switch or a mode toggle, and every mount loads the file afresh.
+const SCROLL_MARK = "__codara_html_scroll__";
+const SCROLL_SCRIPT = `(() => {
+  if (window.__codaraHtmlScroll) return;
+  window.__codaraHtmlScroll = true;
+  const el = () => document.scrollingElement || document.documentElement;
+  let restoring = false;
+  let queued = false;
+  const report = () => {
+    if (restoring || queued) return;
+    queued = true;
+    setTimeout(() => {
+      queued = false;
+      const s = el();
+      console.debug(${JSON.stringify(SCROLL_MARK)} + JSON.stringify({
+        top: Math.round(s.scrollTop), left: Math.round(s.scrollLeft), height: s.scrollHeight, width: s.scrollWidth,
+      }));
+    }, 150);
+  };
+  addEventListener("scroll", report, { passive: true });
+  // Until the page reaches its saved size (images, late layout), or the
+  // person takes over: then the same proportion of whatever size it has.
+  window.__codaraHtmlRestore = (saved) => {
+    restoring = true;
+    let frames = 0;
+    const stop = () => {
+      restoring = false;
+      removeEventListener("wheel", stop, true);
+      removeEventListener("pointerdown", stop, true);
+      removeEventListener("keydown", stop, true);
+    };
+    addEventListener("wheel", stop, true);
+    addEventListener("pointerdown", stop, true);
+    addEventListener("keydown", stop, true);
+    const step = () => {
+      if (!restoring) return;
+      const s = el();
+      const exact = Math.abs(s.scrollHeight - saved.height) < 2 && Math.abs(s.scrollWidth - saved.width) < 2;
+      s.scrollTop = exact || !saved.height ? saved.top : (saved.top / saved.height) * s.scrollHeight;
+      s.scrollLeft = exact || !saved.width ? saved.left : (saved.left / saved.width) * s.scrollWidth;
+      if (exact || ++frames >= 90) stop();
+      else requestAnimationFrame(step);
+    };
+    step();
+  };
+})();`;
+
 interface Props {
   path: string;
   // mtime from the host's stat — bumps the cache-busting query param when the
@@ -38,6 +89,13 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
   const [error, setError] = useState<string | null>(null);
   const findHostRef = useRef<HTMLDivElement | null>(null);
   const find = useWebviewFind({ hostRef: findHostRef, webviewRef, ready: domReady && !error });
+
+  // In a file tab, the zoom and scroll left there come back (EditorTab.view).
+  const memory = useViewerMemory();
+  const memoryRef = useRef(memory);
+  memoryRef.current = memory;
+  const [saved] = useState(() => memory?.read());
+  const saveZoom = useCallback((zoom: number) => memoryRef.current?.save({ zoom: { zoom, fitted: false } }), []);
 
   const remote = isRemotePath(path);
   const url = `${pathToFileUrl(path)}?t=${Math.round(mtimeMs)}`;
@@ -59,7 +117,28 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
     webview.style.border = "0";
     webview.style.background = "#fff";
 
-    const onDomReady = () => setDomReady(true);
+    // The first load of this mount goes back to the saved place; a reload
+    // keeps its own, as in a browser.
+    let restore = memoryRef.current?.read()?.scroll?.preview;
+    const onDomReady = () => {
+      setDomReady(true);
+      const target = restore && (restore.top > 0 || restore.left > 0) ? restore : null;
+      restore = undefined;
+      void webview
+        .executeJavaScript(`${SCROLL_SCRIPT}${target ? `;window.__codaraHtmlRestore(${JSON.stringify(target)})` : ""}`)
+        .catch(() => undefined);
+    };
+    const onConsole = (event: Electron.ConsoleMessageEvent) => {
+      const message = event.message ?? "";
+      if (!message.startsWith(SCROLL_MARK)) return;
+      try {
+        const at = JSON.parse(message.slice(SCROLL_MARK.length)) as Record<string, unknown>;
+        const scroll = sanitizeScroll(at);
+        if (scroll) memoryRef.current?.save({ scroll: { preview: scroll } });
+      } catch {
+        // Not ours after all: a page may log anything.
+      }
+    };
     const onFailLoad = (e: Electron.DidFailLoadEvent) => {
       if (!e.isMainFrame) return;
       // -3 ABORTED fires when a new load supersedes the previous one.
@@ -68,6 +147,7 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
     };
     const onDidNavigate = () => setError(null);
     webview.addEventListener("dom-ready", onDomReady);
+    webview.addEventListener("console-message", onConsole);
     webview.addEventListener("did-fail-load", onFailLoad);
     webview.addEventListener("did-navigate", onDidNavigate);
 
@@ -77,6 +157,7 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
 
     return () => {
       webview.removeEventListener("dom-ready", onDomReady);
+      webview.removeEventListener("console-message", onConsole);
       webview.removeEventListener("did-fail-load", onFailLoad);
       webview.removeEventListener("did-navigate", onDidNavigate);
       webview.remove();
@@ -159,7 +240,13 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
         }}
       >
         <Suspense fallback={null}>
-          <BrowserPageZoom rootRef={rootRef} webviewRef={webviewRef} ready={domReady && !error} />
+          <BrowserPageZoom
+            rootRef={rootRef}
+            webviewRef={webviewRef}
+            ready={domReady && !error}
+            initialZoom={saved?.zoom?.zoom ?? 1}
+            onZoomChange={saveZoom}
+          />
         </Suspense>
         <button
           type="button"
