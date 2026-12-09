@@ -1,7 +1,10 @@
-// Pure, dependency-free normalizer for the MCP roster handed to a Pi session.
-// pi-runtime-electron.ts wraps it (discovery, disk write, env stamping) exactly
-// as it wraps pi-runtime.ts, so the rules below stay unit-testable without
-// Electron or a filesystem.
+// Normalizer for the MCP roster handed to a Pi session. pi-runtime-electron.ts
+// wraps it (discovery, disk write, env stamping) exactly as it wraps
+// pi-runtime.ts, so the rules below stay unit-testable without Electron. Its one
+// filesystem read, whether a command is an existing file, is replaceable.
+
+import { statSync } from "node:fs";
+import { resolve } from "node:path";
 
 export type PiMcpTransport = "stdio" | "http" | "sse";
 export type PiMcpAudience = "cora" | "worker";
@@ -124,12 +127,58 @@ function isSupportedUrl(url: string): boolean {
   }
 }
 
+/**
+ * Split a command line into words the way cmd.exe did for these entries:
+ * double quotes group words and are removed; apostrophes and backslashes stay
+ * literal (a Windows path holds both).
+ */
+export function splitMcpCommandLine(line: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  let inWord = false;
+  let quoted = false;
+  for (const char of line) {
+    if (char === '"') {
+      quoted = !quoted;
+      inWord = true;
+    } else if (quoted) {
+      word += char;
+    } else if (/\s/.test(char)) {
+      if (inWord) words.push(word);
+      word = "";
+      inWord = false;
+    } else {
+      word += char;
+      inWord = true;
+    }
+  }
+  if (inWord) words.push(word);
+  return words;
+}
+
+function existingFile(path: string, cwd: string | undefined): boolean {
+  try {
+    return statSync(resolve(cwd ?? process.cwd(), path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export type PiMcpDropReason = "turned-off" | "reserved" | "duplicate" | "unsupported" | "over-cap";
 
 export interface PiMcpDroppedServer {
   name: string;
   reason: PiMcpDropReason;
   detail: string;
+}
+
+export interface PiMcpNormalizeOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  maxServers?: number;
+  keepReservedNames?: boolean;
+  /** Whether a command names an existing file; defaults to a stat against cwd. */
+  isFile?: (path: string) => boolean;
 }
 
 /**
@@ -141,7 +190,7 @@ export interface PiMcpDroppedServer {
  */
 export function normalizePiMcpServers(
   raw: readonly RawMcpServer[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; maxServers?: number; keepReservedNames?: boolean } = {},
+  options: PiMcpNormalizeOptions = {},
 ): PiMcpServerConfig[] {
   return normalizePiMcpServersDetailed(raw, options).servers.map(({ rawName: _rawName, ...server }) => server);
 }
@@ -149,9 +198,10 @@ export function normalizePiMcpServers(
 /** The same roster plus every dropped entry and why, for the Capability Center. */
 export function normalizePiMcpServersDetailed(
   raw: readonly RawMcpServer[],
-  options: { cwd?: string; env?: NodeJS.ProcessEnv; maxServers?: number; keepReservedNames?: boolean } = {},
+  options: PiMcpNormalizeOptions = {},
 ): { servers: Array<PiMcpServerConfig & { rawName: string }>; dropped: PiMcpDroppedServer[] } {
   const env = options.env ?? process.env;
+  const isFile = options.isFile ?? ((path: string) => existingFile(path, options.cwd));
   const maxServers = options.maxServers ?? PI_MCP_DEFAULTS.maxServers;
   const seen = new Set<string>();
   const servers: Array<PiMcpServerConfig & { rawName: string }> = [];
@@ -185,15 +235,28 @@ export function normalizePiMcpServersDetailed(
       continue;
     }
     if (transport === "stdio") {
-      const command = expandEnvPlaceholders(entry.command!.trim(), env);
+      const rawCommand = entry.command!.trim();
+      let command = expandEnvPlaceholders(rawCommand, env);
+      let leadingArgs: string[] = [];
+      // A command saved with its arguments ("npx -y server") ran on Windows
+      // until cross-spawn 7.1, which quotes the whole string as one program
+      // name. Splitting keeps those entries working; a path with spaces that
+      // exists, such as C:\Program Files\nodejs\node.exe, stays whole.
+      // Placeholders expand per word so a value with spaces stays one word.
+      if (/[\s"]/.test(rawCommand) && !isFile(command)) {
+        const words = splitMcpCommandLine(rawCommand).map((word) => expandEnvPlaceholders(word, env));
+        command = words[0] ?? "";
+        leadingArgs = words.slice(1);
+      }
       if (!command) {
         drop(rawName, "unsupported", "The command is empty.");
         continue;
       }
-      const args = Array.isArray(entry.args)
+      const entryArgs = Array.isArray(entry.args)
         ? entry.args.filter((arg): arg is string => typeof arg === "string")
           .map((arg) => expandEnvPlaceholders(arg, env))
-        : undefined;
+        : [];
+      const args = [...leadingArgs, ...entryArgs];
       const serverEnv = stringRecord(entry.env, env);
       seen.add(name.toLowerCase());
       servers.push({
@@ -201,7 +264,7 @@ export function normalizePiMcpServersDetailed(
         name,
         transport,
         command,
-        ...(args && args.length > 0 ? { args } : {}),
+        ...(args.length > 0 ? { args } : {}),
         ...(serverEnv ? { env: serverEnv } : {}),
         ...(options.cwd ? { cwd: options.cwd } : {}),
       });

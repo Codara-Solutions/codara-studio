@@ -151,6 +151,53 @@ async function main() {
   );
   assert.equal(unresolved[0].env.KEY, "${MISSING_VAR}");
 
+  // cross-spawn 7.1 quotes a whole command string as one program name on
+  // Windows, so a command saved with its arguments is split into words.
+  const programFiles = "C:\\Program Files\\nodejs\\node.exe";
+  const existing = new Set([programFiles, "/opt/my tools/server"]);
+  const oneString = config.normalizePiMcpServers(
+    [
+      { name: "inline", command: "npx -y @scope/server", args: ["--stdio"] },
+      { name: "quoted", command: `"${programFiles}" "C:\\My Servers\\s.js" --flag` },
+      { name: "spaced-path", command: programFiles, args: ["s.js"] },
+      { name: "posix-spaced", command: "/opt/my tools/server" },
+      { name: "placeholder", command: "${NODE_BIN} ${SCRIPT}" },
+      { name: "apostrophe", command: "C:\\Users\\O'Neil\\srv.exe  --x" },
+      { name: "blank-quotes", command: '""' },
+    ],
+    {
+      env: { NODE_BIN: "C:\\Program Files\\nodejs\\node.exe", SCRIPT: "C:\\a b\\s.js" },
+      isFile: (candidate) => existing.has(candidate),
+    },
+  );
+  assert.deepEqual(
+    oneString.map((server) => [server.name, server.command, server.args ?? []]),
+    [
+      ["inline", "npx", ["-y", "@scope/server", "--stdio"]],
+      ["quoted", programFiles, ["C:\\My Servers\\s.js", "--flag"]],
+      ["spaced-path", programFiles, ["s.js"]],
+      ["posix-spaced", "/opt/my tools/server", []],
+      ["placeholder", programFiles, ["C:\\a b\\s.js"]],
+      ["apostrophe", "C:\\Users\\O'Neil\\srv.exe", ["--x"]],
+    ],
+  );
+  assert.deepEqual(config.splitMcpCommandLine('  a  "b c"d "" '), ["a", "b cd", ""]);
+  // The default file check resolves against the server's cwd.
+  const spacedDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi mcp "));
+  try {
+    fs.writeFileSync(path.join(spacedDir, "my server"), "");
+    const resolved = config.normalizePiMcpServers(
+      [{ name: "local", command: "my server" }, { name: "absent", command: "my absent server" }],
+      { cwd: spacedDir, env: {} },
+    );
+    assert.deepEqual(
+      resolved.map((server) => [server.command, server.args ?? []]),
+      [["my server", []], ["my", ["absent", "server"]]],
+    );
+  } finally {
+    fs.rmSync(spacedDir, { recursive: true, force: true });
+  }
+
   // Every entry Pi drops is reported with its reason, so the Capability
   // Center can say why an assigned server never reached Cora.
   const detailed = config.normalizePiMcpServersDetailed(
