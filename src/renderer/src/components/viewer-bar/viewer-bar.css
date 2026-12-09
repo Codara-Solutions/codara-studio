@@ -6,6 +6,12 @@
   container: viewer-bar / inline-size;
   min-width: 0;
 }
+/* Docked, the controls are portalled into the pane's chrome band without
+   their .viewer-bar row: the band's toolbar slot (its width set by the band,
+   never by what it holds) is then the container the rules below measure. */
+[data-dock-toolbar-slot] {
+  container: viewer-bar / inline-size;
+}
 .viewer-bar__spacer {
   margin-right: auto;
 }
