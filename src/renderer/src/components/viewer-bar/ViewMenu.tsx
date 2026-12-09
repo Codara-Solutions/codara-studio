@@ -64,7 +64,8 @@ export default function ViewMenu({
         className={`spark-menu-item${openSub === row.id ? " is-active" : ""}`}
         data-view-row={row.id}
         // The name is the action; the keys are said as its shortcut.
-        aria-label={[row.label, row.value, row.hint].filter(Boolean).join(", ")}
+        aria-label={row.value ? `${row.label}, ${row.value}` : row.label}
+        aria-description={row.hint}
         aria-keyshortcuts={keys?.aria}
         disabled={row.disabled}
         title={row.title}
