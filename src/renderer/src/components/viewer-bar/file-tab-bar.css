@@ -1,0 +1,60 @@
+/* The left end and the own controls of the bars that data, media and board
+   viewers draw (fileTabBar.tsx). The app's tokens and the browser pane's
+   parts only. */
+
+/* What the file is: rows and columns, size, time. */
+.viewer-bar__facts {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A list on the bar (a workbook's sheets), drawn as a chip. */
+.viewer-bar__pick {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--rule-soft);
+  border-radius: var(--radius-control, 7px);
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: auto;
+}
+.viewer-bar__pick:hover {
+  border-color: var(--rule);
+}
+.viewer-bar__pick:focus-within {
+  box-shadow: var(--focus-ring);
+}
+.viewer-bar__pick select {
+  min-width: 0;
+  max-width: 180px;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.viewer-bar__pick option {
+  background: var(--panel);
+  color: var(--ink);
+}
+.viewer-bar__pick-name {
+  min-width: 0;
+  max-width: 180px;
+  overflow: hidden;
+  color: var(--ink-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

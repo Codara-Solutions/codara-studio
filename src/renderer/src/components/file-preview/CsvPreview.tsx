@@ -1,5 +1,5 @@
 import {
-  forwardRef, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
+  forwardRef, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type KeyboardEvent, type ReactNode,
 } from "react";
 import { TableVirtuoso, type TableComponents, type TableVirtuosoHandle } from "react-virtuoso";
@@ -11,8 +11,10 @@ import FindBar from "../find/FindBar";
 import { useGridFind, type GridSource } from "../find/useGridFind";
 import { isShown } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
-import { wheelPixels } from "../zoom/zoom-math";
+import { wheelPixels, type ZoomAction } from "../zoom/zoom-math";
 import { useScrollMemory } from "../viewerMemory";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { CSV_SEPARATORS, usePublishCsvView, type CsvViewHandle } from "../viewer-bar/dataMenus";
 import "./csv.css";
 
 // Cmd+wheel zooms on macOS only, as in the other viewers (useViewerZoom).
@@ -36,11 +38,7 @@ const defaults: ViewSettings = {
   wrap: false, stripes: true, rowNumbers: true, freeze: false, hidden: [], widths: {},
 };
 const STORAGE_KEY = "spark.csv.views.v1";
-const separators: { value: CsvDelimiter; label: string }[] = [
-  { value: "auto", label: "Auto-detect" }, { value: ",", label: "Comma (,)" },
-  { value: ";", label: "Semicolon (;)" }, { value: "\t", label: "Tab" },
-  { value: "|", label: "Pipe (|)" },
-];
+const separators = CSV_SEPARATORS;
 
 function readSettings(path: string): ViewSettings {
   try {
@@ -87,14 +85,10 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
   onSave: () => Promise<void>;
 }) {
   const [settings, setSettings] = useState(() => readSettings(path));
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const [sort, setSort] = useState<{ column: number; direction: 1 | -1 } | null>(null);
   const { hidden, widths } = settings;
-  const setHidden = (next: number[] | ((current: number[]) => number[])) => {
-    setSettings((current) => ({ ...current, hidden: typeof next === "function" ? next(current.hidden) : next }));
-  };
   const setWidths = (next: Record<number, number> | ((current: Record<number, number>) => Record<number, number>)) => {
     setSettings((current) => ({ ...current, widths: typeof next === "function" ? next(current.widths) : next }));
   };
@@ -109,8 +103,6 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
   const viewRef = useRef<HTMLElement>(null);
   const scrollerRef = useRef<HTMLElement | null>(null);
   const pendingFocus = useRef<Selection | null>(null);
-  const settingsButtonRef = useRef<HTMLButtonElement>(null);
-  const settingsId = useId();
   const parsed = useMemo(() => resolveCsv(text, path, settings.delimiter), [text, path, settings.delimiter]);
   const columnCount = Math.min(parsed.sourceColumns, CSV_COLUMN_LIMIT);
   const columns = useMemo(() => Array.from({ length: columnCount }, (_, index) => ({
@@ -204,11 +196,6 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
     return () => window.clearTimeout(timer);
   }, [copyStatus]);
 
-  const update = <K extends keyof ViewSettings>(key: K, value: ViewSettings[K]) => {
-    setSettings((current) => ({ ...current, [key]: value }));
-  };
-  const closeSettings = () => { setSettingsOpen(false); settingsButtonRef.current?.focus(); };
-
   // A new text size remounts the rows, focused cell included. Focus goes back
   // to the table before the next key, so a second Ctrl+= still reaches it.
   const zoomFocus = useRef(false);
@@ -218,21 +205,34 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
     if (!viewRef.current?.contains(document.activeElement)) gridRef.current?.focus({ preventScroll: true });
   }, [settings.fontSize]);
 
-  // The table's zoom is its Text size setting (11 to 16 px): the zoom keys
-  // while focus is in the table, and Ctrl+wheel or pinch over it, step it.
+  // The table's zoom is its text size (11 to 16 px): the zoom keys while
+  // focus is in the table, Ctrl+wheel or pinch over it, and the tab's bar
+  // step it. The bar shows it against the 12 px it opens at.
+  const setFontSize = useCallback((next: (size: number) => number) => {
+    zoomFocus.current = !!viewRef.current?.contains(document.activeElement);
+    setSettings((current) => ({ ...current, fontSize: Math.min(16, Math.max(11, next(current.fontSize))) }));
+  }, []);
+  const applyZoom = useCallback(
+    (action: ZoomAction) => setFontSize((size) => (action === "reset" ? defaults.fontSize : size + (action === "in" ? 1 : -1))),
+    [setFontSize],
+  );
+  const focusTable = useCallback(() => {
+    if (!viewRef.current?.contains(document.activeElement)) gridRef.current?.focus({ preventScroll: true });
+  }, []);
+  usePublishViewerControl(
+    "zoom",
+    useMemo(() => ({ level: settings.fontSize / defaults.fontSize, apply: applyZoom, focus: focusTable }), [settings.fontSize, applyZoom, focusTable]),
+  );
+
   useEffect(() => {
     const view = viewRef.current;
     const grid = gridRef.current;
     if (!view || !grid) return;
-    const setFontSize = (next: (size: number) => number) => {
-      zoomFocus.current = view.contains(document.activeElement);
-      setSettings((current) => ({ ...current, fontSize: Math.min(16, Math.max(11, next(current.fontSize))) }));
-    };
     const step = (delta: number) => setFontSize((size) => size + delta);
     const off = registerZoomTarget({
       root: () => viewRef.current,
       eligible: () => isShown(viewRef.current),
-      zoom: (action) => (action === "reset" ? setFontSize(() => defaults.fontSize) : step(action === "in" ? 1 : -1)),
+      zoom: applyZoom,
     });
     let carry = 0;
     const onWheel = (event: WheelEvent) => {
@@ -249,7 +249,47 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
       off();
       grid.removeEventListener("wheel", onWheel);
     };
-  }, []);
+  }, [setFontSize, applyZoom]);
+  // The view settings, on the tab's View menu. Saved per file as before.
+  const editing = !!edit;
+  const csvView = useMemo<CsvViewHandle>(() => {
+    const update = (patch: Partial<ViewSettings>) => setSettings((current) => ({ ...current, ...patch }));
+    return {
+      wrap: settings.wrap,
+      rowNumbers: settings.rowNumbers,
+      stripes: settings.stripes,
+      freeze: settings.freeze,
+      header: settings.header,
+      density: settings.density,
+      delimiter: settings.delimiter,
+      detected: parsed.delimiter,
+      columns: columns.map((column) => ({
+        index: column.index,
+        letter: csvColumnLabel(column.index),
+        name: column.name,
+        shown: !settings.hidden.includes(column.index),
+      })),
+      editing,
+      toggle: (flag) => setSettings((current) => ({ ...current, [flag]: !current[flag] })),
+      setDensity: (density) => update({ density }),
+      setDelimiter: (delimiter) => update({ delimiter }),
+      fitColumns: () => update({ widths: {} }),
+      toggleColumn: (index) =>
+        setSettings((current) => {
+          if (current.hidden.includes(index)) return { ...current, hidden: current.hidden.filter((other) => other !== index) };
+          // One column always shows.
+          if (columns.every((column) => column.index === index || current.hidden.includes(column.index))) return current;
+          return { ...current, hidden: [...current.hidden, index] };
+        }),
+      showAllColumns: () => update({ hidden: [] }),
+      reset: () => {
+        setSettings(defaults);
+        setSort(null);
+      },
+    };
+  }, [settings, parsed.delimiter, columns, editing]);
+  usePublishCsvView(csvView);
+
   const cellClass = (column: number) => settings.freeze && column === firstVisible ? " csv-frozen" : "";
   const applyEdit = (): boolean => {
     if (!edit) return true;
@@ -360,9 +400,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
           {query && <button type="button" className="csv-icon-button" aria-label="Clear search" onClick={() => setQuery("")}><CsvIcon name="close" size={13} /></button>}
         </label>
         {sort && <button className="csv-button csv-sort-reset" onClick={() => setSort(null)} title="Restore original row order"><CsvIcon name="sort" />Clear sort</button>}
-        <button className="csv-button csv-fit" onClick={() => setWidths({})} title="Fit columns to their contents"><CsvIcon name="fit" />Fit columns</button>
         {(dirty || edit || saving || saveError) && <button className="csv-button is-active" disabled={saving} onClick={() => void saveChanges()}>{saving ? "Saving…" : "Save file"}</button>}
-        <button ref={settingsButtonRef} className={`csv-button${settingsOpen ? " is-active" : ""}`} aria-expanded={settingsOpen} aria-controls={settingsId} onClick={() => setSettingsOpen(!settingsOpen)}><CsvIcon name="settings" />View settings</button>
       </div>
       {saveError && <div className="csv-notice" role="alert">{saveError}</div>}
       {(parsed.malformed || truncated || mismatch) && <div className="csv-notice" role="status">
@@ -434,30 +472,6 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
           </div>
           {find.bar && <FindBar {...find.bar} />}
         </div>
-        {settingsOpen && <aside id={settingsId} className="csv-settings" aria-label="CSV view settings" onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeSettings(); } }}>
-          <div className="csv-settings-heading"><div><h3>Make it your view</h3><p>Saved for this file</p></div><button className="csv-icon-button" aria-label="Close view settings" onClick={closeSettings}><CsvIcon name="close" /></button></div>
-          <div className="csv-settings-scroll">
-            <fieldset><legend>APPEARANCE</legend>
-              <span className="csv-setting-label">Row density</span>
-              <div className="csv-density" role="group" aria-label="Row density">{(["compact", "comfortable", "spacious"] as const).map((density) => <button key={density} aria-pressed={settings.density === density} title={density} onClick={() => update("density", density)}>{density === "comfortable" ? "Regular" : density === "compact" ? "Compact" : "Roomy"}</button>)}</div>
-              <label className="csv-font-label">Text size <output>{settings.fontSize} px</output><input aria-label="Text size" type="range" min={11} max={16} value={settings.fontSize} onChange={(event) => update("fontSize", Number(event.target.value))} /></label>
-              <Toggle label="Wrap cell text" checked={settings.wrap} onChange={(value) => update("wrap", value)} />
-              <Toggle label="Alternating row colors" checked={settings.stripes} onChange={(value) => update("stripes", value)} />
-              <Toggle label="Row numbers" checked={settings.rowNumbers} onChange={(value) => update("rowNumbers", value)} />
-              <Toggle label="Freeze first visible column" checked={settings.freeze} onChange={(value) => update("freeze", value)} />
-            </fieldset>
-            <fieldset disabled={!!edit}><legend>FILE INTERPRETATION</legend>
-              <label className="csv-separator-label">Separator<select aria-label="CSV separator" value={settings.delimiter} onChange={(event) => update("delimiter", event.target.value as CsvDelimiter)}>{separators.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
-              <Toggle label="First row is a header" checked={settings.header} onChange={(value) => update("header", value)} />
-              <p className="csv-help">Display settings do not change your file.</p>
-            </fieldset>
-            {columns.length > 0 && <fieldset disabled={!!edit}><legend>COLUMNS <span>{visibleColumns.length}/{columns.length}</span></legend>
-              {hidden.length > 0 && <button className="csv-text-button" onClick={() => setHidden([])}>Show all columns</button>}
-              {columns.map((column) => <label className="csv-column-toggle" key={column.index}><input type="checkbox" checked={!hidden.includes(column.index)} disabled={visibleColumns.length === 1 && !hidden.includes(column.index)} onChange={(event) => setHidden((current) => event.target.checked ? current.filter((index) => index !== column.index) : [...current, column.index])} /><span className="csv-column-letter">{csvColumnLabel(column.index)}</span><span title={column.name}>{column.name}</span></label>)}
-            </fieldset>}
-            <button className="csv-button csv-reset" disabled={!!edit} onClick={() => { setSettings(defaults); setHidden([]); setWidths({}); setSort(null); }}>Reset view settings</button>
-          </div>
-        </aside>}
       </div>
       {hasSelection && selection && <div className={`csv-inspector${edit ? " csv-inspector-editing" : ""}`}>
         <div className="csv-inspector-heading">
@@ -508,22 +522,16 @@ function HighlightedValue({ value, query }: { value: string; query: string }) {
   return <>{value.slice(0, index)}<mark>{value.slice(index, index + needle.length)}</mark>{value.slice(index + needle.length)}</>;
 }
 
-function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
-  return <label className="csv-toggle"><span>{label}</span><input type="checkbox" role="switch" checked={checked} onChange={(event) => onChange(event.target.checked)} /><span className="csv-switch" aria-hidden="true" /></label>;
-}
-
 function EmptyState({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
   return <div className="csv-empty-state"><div className="csv-empty-icon"><CsvIcon name="table" size={28} /></div><h3>{title}</h3><p>{detail}</p>{action}</div>;
 }
 
-function CsvIcon({ name, size = 15 }: { name: "table" | "search" | "close" | "settings" | "sort" | "fit"; size?: number }) {
+function CsvIcon({ name, size = 15 }: { name: "table" | "search" | "close" | "sort"; size?: number }) {
   const paths: Record<typeof name, ReactNode> = {
     table: <><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 10h18M9 10v10M15 10v10" /></>,
     search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
     close: <path d="m6 6 12 12M6 18 18 6" />,
-    settings: <><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10" /><circle cx="12" cy="6" r="2" /><circle cx="16" cy="12" r="2" /><circle cx="8" cy="18" r="2" /></>,
     sort: <path d="M8 4v16m-4-4 4 4 4-4M16 20V4m-4 4 4-4 4 4" />,
-    fit: <path d="M3 4v16M21 4v16M5 12h14M8 9l-3 3 3 3m8-6 3 3-3 3" />,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
 }

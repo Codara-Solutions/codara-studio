@@ -119,4 +119,7 @@
   position: absolute;
   z-index: 1;
   min-width: 200px;
+  /* A long list (a wide table's columns) scrolls. */
+  max-height: min(420px, 70vh);
+  overflow-y: auto;
 }

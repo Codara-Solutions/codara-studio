@@ -18,7 +18,7 @@ import {
 // words, then values and keys, then one end column that holds the check of a
 // toggle or the arrow of a sub-menu, so every row ends on one line.
 
-const SUB_ROWS = '[role="menuitemradio"]:not([disabled])';
+const SUB_ROWS = '[role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])';
 
 export default function ViewMenu({
   spec,
@@ -114,7 +114,7 @@ export default function ViewMenu({
           row={subRow}
           boundsRef={boundsRef}
           onPick={(pick) => {
-            onDone();
+            if (!subRow.multiple) onDone();
             pick();
           }}
           onBack={closeSub}
@@ -251,9 +251,10 @@ export function Submenu({
         <button
           key={option.id}
           type="button"
-          role="menuitemradio"
+          role={row.multiple ? "menuitemcheckbox" : "menuitemradio"}
           aria-checked={Boolean(option.selected)}
           className="spark-menu-item"
+          disabled={option.disabled}
           onClick={() => onPick(option.onSelect)}
         >
           <span className="bp-menu__label">{option.label}</span>

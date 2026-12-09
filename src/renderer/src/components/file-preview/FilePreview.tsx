@@ -305,13 +305,7 @@ export default function FilePreview({
             </div>
           }
         >
-          <SpreadsheetPreview
-            key={path}
-            path={path}
-            mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
-          />
+          <SpreadsheetPreview key={path} path={path} mtimeMs={stat?.mtimeMs ?? 0} />
         </Suspense>
       </div>
     );
