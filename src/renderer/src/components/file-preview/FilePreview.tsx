@@ -211,8 +211,6 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
           />
         </Suspense>
       </div>
@@ -263,8 +261,6 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
           />
         </Suspense>
       </div>
@@ -287,8 +283,6 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
           />
         </Suspense>
       </div>

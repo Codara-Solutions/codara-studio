@@ -1,0 +1,170 @@
+// The PDF, Word and slides bar: the View menu holds what these tabs had
+// before (zoom, full screen, copy path, reveal, find) and nothing new, and
+// the page field reads the page being read from the scroll and keeps a
+// typed page inside the document.
+//
+//   node scripts/test-viewer-menu-documents.cjs
+//
+// These parts are pure, so they run here as bundled TypeScript. The bar on
+// screen is tests/e2e/viewer-bar-documents.spec.ts.
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const BAR = path.join(ROOT, "src", "renderer", "src", "components", "viewer-bar");
+
+async function load() {
+  const out = await esbuild.build({
+    stdin: {
+      contents: [
+        'export * from "./menuModel";',
+        'export * from "./documentMenus";',
+        'export { pageAt, clampPage, parsePage } from "./documentPager";',
+        'export { ctrl } from "../../shortcuts/chord";',
+      ].join("\n"),
+      resolveDir: BAR,
+      loader: "ts",
+    },
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react/jsx-runtime"],
+    loader: { ".css": "empty" },
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    write: false,
+    logLevel: "silent",
+  });
+  const mod = { exports: {} };
+  // eslint-disable-next-line no-new-func
+  new Function("module", "exports", "require", out.outputFiles[0].text)(mod, mod.exports, require);
+  return mod.exports;
+}
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  PASS ${name}`);
+}
+
+const noop = () => {};
+
+async function main() {
+  const M = await load();
+  const zoom = { level: 1.1, apply: noop, focus: noop };
+  const input = (over) => ({
+    zoom,
+    fullscreen: false,
+    findChord: M.ctrl("f"),
+    platform: "Linux x86_64",
+    run: { toggleFullscreen: noop, copyPath: noop, reveal: noop, find: noop },
+    ...over,
+  });
+  const ids = (spec) => ({
+    zoom: spec.zoom ? spec.zoom.text : null,
+    view: (spec.view ?? []).map((r) => r.id),
+    extra: spec.extra ? spec.extra.rows.map((r) => r.id) : [],
+    share: (spec.share ?? []).map((r) => r.id),
+    tools: (spec.tools ?? []).map((r) => r.id),
+  });
+
+  test("documentKind picks PDF, Word and slides, and nothing else", () => {
+    assert.equal(M.documentKind("pdf"), "pdf");
+    assert.equal(M.documentKind("docx"), "docx");
+    assert.equal(M.documentKind("pptx"), "pptx");
+    for (const other of ["html", "image", "svg", "video", "audio", "spreadsheet", "whiteboard", null]) {
+      assert.equal(M.documentKind(other), null, String(other));
+    }
+  });
+
+  test("the menu: zoom, full screen, copy path, reveal, find; no Fit and no new row", () => {
+    assert.deepEqual(ids(M.documentViewMenu(input({}))), {
+      zoom: "110%",
+      view: ["fullscreen"],
+      extra: [],
+      share: ["copy-path", "reveal"],
+      tools: ["find"],
+    });
+    const words = M.menuSections(M.documentViewMenu(input({})))
+      .flatMap((s) => (s.rows ?? []).map((r) => r.label));
+    assert.deepEqual(words, ["Full screen", "Copy path", "Reveal in File Manager", "Find"]);
+  });
+
+  test("the zoom row waits for the document; the chip's reset is the zoom's own", () => {
+    assert.equal(M.documentViewMenu(input({ zoom: null })).zoom, null);
+    const calls = [];
+    const spec = M.documentViewMenu(input({ zoom: { level: 1, apply: (a) => calls.push(a), focus: noop } }));
+    assert.equal(spec.zoom.text, "100%");
+    spec.zoom.onZoomIn();
+    spec.zoom.onZoomOut();
+    spec.zoom.onReset();
+    assert.deepEqual(calls, ["in", "out", "reset"]);
+  });
+
+  test("full screen shows no key to enter and Esc to leave, as on the other files", () => {
+    assert.equal(M.documentViewMenu(input({})).view[0].chord, undefined);
+    const leaving = M.documentViewMenu(input({ fullscreen: true })).view[0];
+    assert.equal(leaving.label, "Leave full screen");
+    assert.equal(leaving.chord.key, "Escape");
+  });
+
+  test("Find carries its bound keys, and none once unbound", () => {
+    assert.equal(M.documentViewMenu(input({})).tools[0].chord.key, "f");
+    assert.equal(M.documentViewMenu(input({ findChord: undefined })).tools[0].chord, undefined);
+  });
+
+  test("each row runs its own action", () => {
+    const ran = [];
+    const run = {
+      toggleFullscreen: () => ran.push("fullscreen"),
+      copyPath: () => ran.push("copy-path"),
+      reveal: () => ran.push("reveal"),
+      find: () => ran.push("find"),
+    };
+    const spec = M.documentViewMenu(input({ run }));
+    for (const row of [...spec.view, ...spec.share, ...spec.tools]) row.onSelect();
+    assert.deepEqual(ran, ["fullscreen", "copy-path", "reveal", "find"]);
+  });
+
+  // Pages of 1000 px from 16 px down, 16 px apart, in a 600 px pane.
+  const pages = [16, 1032, 2048, 3064].map((top) => ({ top, bottom: top + 1000 }));
+  test("the page being read is the one that fills the most of the pane", () => {
+    assert.equal(M.pageAt(pages, 0, 600), 1);
+    assert.equal(M.pageAt(pages, 700, 600), 1);
+    assert.equal(M.pageAt(pages, 800, 600), 2);
+    assert.equal(M.pageAt(pages, 1032 - 16, 600), 2);
+    assert.equal(M.pageAt(pages, 9999, 600), 4);
+  });
+
+  test("short slides all in view: the top one, not the one past a line; no pages is page 0", () => {
+    // Slides of 240 px, 5 apart, all in a 760 px pane at the top of the deck.
+    const slides = [16, 261, 506, 751, 996].map((top) => ({ top, bottom: top + 240 }));
+    assert.equal(M.pageAt(slides, 0, 760), 1);
+    // Scrolled so slide 4 sits at the top (a jump to it): slide 4, not 5.
+    assert.equal(M.pageAt(slides, 751 - 16, 760), 4);
+    assert.equal(M.pageAt([], 0, 600), 0);
+  });
+
+  test("a stepped or typed page stays inside the document", () => {
+    assert.equal(M.clampPage(0, 6), 1);
+    assert.equal(M.clampPage(7, 6), 6);
+    assert.equal(M.clampPage(3, 6), 3);
+    assert.equal(M.clampPage(3, 0), 0);
+    assert.equal(M.parsePage(" 4 ", 6), 4);
+    assert.equal(M.parsePage("40", 6), 6);
+    assert.equal(M.parsePage("0", 6), 1);
+    assert.equal(M.parsePage("", 6), null);
+    assert.equal(M.parsePage("2a", 6), null);
+    assert.equal(M.parsePage("-1", 6), null);
+  });
+
+  console.log(`\n${passed} passed`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -75,7 +75,7 @@ test("pptx files open in the slide viewer instead of the binary banner", async (
     // Every slide rendered, not just the first.
     const slides = page.locator(".pptx-preview-slide-wrapper");
     await expect(slides).toHaveCount(5, { timeout: 30_000 });
-    await expect(page.getByText("5 slides")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Slides" })).toContainText("of 5");
 
     // Text made it through the OOXML parse as real, selectable DOM.
     await expect(page.getByText("Chasqui Deck")).toBeVisible();
@@ -93,9 +93,11 @@ test("pptx files open in the slide viewer instead of the binary banner", async (
     const widthAt = async () =>
       await slides.first().evaluate((el) => el.getBoundingClientRect().width);
     const fitWidth = await widthAt();
-    await page.locator('button[title="Zoom in"]').dispatchEvent("click");
+    await page.locator(".viewer-bar__view:visible").click();
+    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom in" }).click();
     await expect.poll(widthAt, { timeout: 5_000 }).toBeGreaterThan(fitWidth);
     await expect(slides).toHaveCount(5);
+    await page.keyboard.press("Escape");
 
     // Ctrl+wheel over the slides zooms them too (the shared viewer zoom).
     const level = page.getByTestId("viewer-zoom-level").filter({ visible: true });
@@ -111,7 +113,8 @@ test("pptx files open in the slide viewer instead of the binary banner", async (
     await expect(level).not.toHaveText(before ?? "");
     // A pinch too small to show (it snaps back to fit) must not pull the view
     // back to where it happened on the next zoom, after a scroll.
-    await page.getByTitle("Fit to width").filter({ visible: true }).click();
+    // The chip goes back to the width the deck opened at (the old Fit).
+    await level.click();
     await expect(level).toHaveText("100%");
     await ctrlWheel(-0.5);
     await expect(level).toHaveText("100%");
