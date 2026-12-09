@@ -1360,6 +1360,64 @@ setting in codara studio is".
 - Opening the page reads the row and closes the panel; Copy link leaves
   both. Escape closes only the menu and gives the row its focus back.
 
+## Notification center clears itself (2026-12)
+
+**Chosen:** the list the bell opens holds only what still matters now. A row
+that has done its job leaves on its own, without a click, for a **History**
+section folded at the bottom of All ("History 12", Show). Nothing is deleted
+there: History keeps rows as long as the age limits always did (a week once
+read, a month at most), so a mis-click can be found again. Mark unread
+brings back a row that left only because it was opened or marked read; a row
+that left by age, was answered or settled, or lost its target offers no read
+toggle, since it would change nothing.
+
+**Why:** the owner (2026-12-09): "things dont disappear on their own once they
+have passed or the user open and accepted something ... it should be like
+smart". The center was a log: a row opened or answered was only marked read
+and stayed in its day for a week.
+
+**Rejected:** deleting a row the moment it is read (no way back from a
+mis-click); a model call to judge relevance (the events already say when a
+row is over); a stored "left" flag (the rule is derived on every read, so a
+file written by an older build reads the same and nothing new is persisted).
+
+**Leave rules** (`isCurrent` in `src/shared/notify-center.ts`). A row leaves
+the main list when:
+
+- **(a) it was opened:** the row was pressed, its page opened, or its pane,
+  run or automation page came into view (`isTargetViewed`).
+- **(b) it was answered, or its source moved on:** a reply, an approval given
+  or refused, a setup run or stopped, an agent or run that resumed
+  (`settleSource`, `settleJob`).
+- **(c) a newer event from the same source replaced it:** it folds into the
+  newer row (`insertEntry`).
+- **(d) what it points at is gone:** pane closed, run deleted, workspace or
+  worktree removed (its rows end, `endWorkspaces`), pull request merged or
+  closed (its CI and "opened" rows end, `endSource`).
+- **(e) it is a notice a day old:** finished work, a push, a pull request
+  opened, green checks, a loom's own message or a phone answer that nobody
+  opened, 24 hours after it arrived (`NOTICE_MAX_AGE_MS`).
+
+**Rules it implies:**
+
+- An open question stays until (b), (c) or (d), seen or not, however old: it
+  is still waiting, and a row that vanished would make it look handled. Seen,
+  it sits in its day with the Waiting tag, as before.
+- A failure nobody opened never leaves by age. Past a week it sits under an
+  open Older, not a folded one.
+- The badge, the quiet dot and the Unread count look at the main list only.
+- History is in All only, stacked like a day, 20 rows before "Show N more",
+  and folds again each time the panel opens. Its rows keep their tags
+  (Resolved, Pane closed).
+- An empty main list is one calm line, "Nothing needs you", with History
+  folded under it. With no rows at all, the first-run empty state stays.
+- Mark read on a row in the main list moves it to History; focus goes to the
+  row that took its place. Clear all and Dismiss still delete, with Undo.
+- Until the workspace list has arrived at startup, no target counts as gone,
+  so the list does not drop into History for a moment.
+- With the panel closed, the bell wakes once (never sooner than a minute)
+  when the next unread notice turns 24 h old, so its dot drops on time.
+
 ## Feedback (2026-11)
 
 **Chosen:** Send feedback sits top centered over the light palette scrim on
