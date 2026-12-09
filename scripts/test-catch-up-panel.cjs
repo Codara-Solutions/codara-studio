@@ -43,10 +43,19 @@ async function launchBrowser() {
   }
 }
 
-// The rail's agent lines come from window.__setLines.
+// The rail's agent lines come from window.__setLines, and each draw of an
+// answer's Markdown (a parse by react-markdown) counts on window.__parses.
 const seams = {
   name: "catch-up-seams",
   setup(build) {
+    build.onResolve({ filter: /\/CatchUpMarkdown$/ }, () => ({ path: "catch-up-markdown", namespace: "counted" }));
+    build.onLoad({ filter: /.*/, namespace: "counted" }, () => ({
+      contents: `import { jsx } from "react/jsx-runtime";
+        import Real from ${JSON.stringify(path.join(ROOT, "src/renderer/src/components/catch-up/CatchUpMarkdown.tsx"))};
+        export default function Counted(props) { window.__parses = (window.__parses ?? 0) + 1; return jsx(Real, props); }`,
+      loader: "js",
+      resolveDir: ROOT,
+    }));
     build.onResolve({ filter: /\/agentLinesStore$/ }, () => ({ path: "agent-lines", namespace: "fake" }));
     build.onLoad({ filter: /.*/, namespace: "fake" }, () => ({
       contents: `import { useSyncExternalStore } from "react";
@@ -242,6 +251,32 @@ test("nothing on it changes while the pointer is in it; it catches up once the p
   await page.mouse.move(800, 700);
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Ship it" }).waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-exchange"]').count(), 3);
+  await page.close();
+});
+
+test("a live line changing does not parse the answers again", async (browser, directory) => {
+  const long = [
+    exchange("ask@4", "What changed?", "Three files changed.\n\n- `a.ts` reads the rows\n- `b.ts` writes them", now - 20 * MIN),
+    exchange("ask@5", "And the tests?", "They pass.\n\n| Suite | Result |\n| --- | --- |\n| rows | green |", now - 10 * MIN),
+  ];
+  const page = await openPage(browser, directory, [pane("a", long), pane("b", B)]);
+  await page.locator('[data-testid="catch-up-markdown"]').nth(1).waitFor({ timeout: 5_000 });
+  const parses = await page.evaluate(() => window.__parses);
+  assert.ok(parses >= 2, "the seam sees both answers drawn");
+  // Its own agent starts working: the strip and the newest label change, the answers do not.
+  await page.evaluate(([entry]) => window.__setLines([entry]), [line("a", "working", "Checking the rollout", now - 6 * MIN)]);
+  await page.locator('[data-testid="catch-up-running"]', { hasText: "Checking the rollout" }).waitFor({ timeout: 5_000 });
+  // Another agent's steps tick.
+  for (const text of ["Reading b.ts", "Editing b.ts", "Running the tests"]) {
+    await page.evaluate(([a, b]) => window.__setLines([a, b]), [line("a", "working", "Checking the rollout", now - 6 * MIN), { ...line("b", "working", text, now - MIN), step: text }]);
+    await page.waitForTimeout(50);
+  }
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.__parses), parses, "no answer is parsed again");
+  // A new answer is parsed, once.
+  await page.evaluate((panes) => window.__push(panes), [pane("a", [...long, exchange("ask@6", "Ship it", "Shipped.\n\n- 2.5 is live", now)]), pane("b", B)]);
+  await page.locator('[data-testid="catch-up-markdown"]').nth(2).waitFor({ timeout: 5_000 });
+  assert.equal(await page.evaluate(() => window.__parses), parses + 1);
   await page.close();
 });
 

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type MouseEvent } from "react";
+import { lazy, memo, Suspense, useCallback, useState, type MouseEvent } from "react";
 import { catchUpPlainText } from "@shared/catch-up";
 import type { CatchUpInline } from "@shared/catch-up-body";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "../Terminal/TerminalLinkMenu";
@@ -47,7 +47,8 @@ export function CatchUpInlineText({ parts, onLink }: { parts: readonly CatchUpIn
 
 export function useCatchUpLinks() {
   const [menu, setMenu] = useState<TerminalLinkMenuRequest | null>(null);
-  const onLink = (event: MouseEvent, href: string) => {
+  // One handler for the panel's life, so a drawn answer is not drawn anew for it (CatchUpBody's memo).
+  const onLink = useCallback((event: MouseEvent, href: string) => {
     event.preventDefault();
     event.stopPropagation();
     const target = event.currentTarget.getBoundingClientRect();
@@ -62,7 +63,7 @@ export function useCatchUpLinks() {
     });
     if (click === "open") void window.spark.openExternal?.(href);
     else if (click === "menu") setMenu({ url: href, ...at });
-  };
+  }, []);
   const menuNode = menu ? <TerminalLinkMenu request={menu} onClose={() => setMenu(null)} /> : null;
   return { onLink, menuNode, menuOpen: menu !== null };
 }
@@ -109,11 +110,16 @@ function PlainBody({ markdown }: { markdown: string }) {
   );
 }
 
-export function CatchUpBody({ markdown, onLink }: { markdown: string; onLink: (event: MouseEvent, href: string) => void }) {
+/**
+ * An answer's Markdown. Memoized: the panel draws again whenever an agent's
+ * live line moves, and parsing every answer each time would load the
+ * renderer that also draws the terminals.
+ */
+export const CatchUpBody = memo(function CatchUpBody({ markdown, onLink }: { markdown: string; onLink: (event: MouseEvent, href: string) => void }) {
   if (!markdown.trim()) return null;
   return (
     <Suspense fallback={<PlainBody markdown={markdown} />}>
       <CatchUpMarkdown markdown={markdown} onLink={onLink} />
     </Suspense>
   );
-}
+});

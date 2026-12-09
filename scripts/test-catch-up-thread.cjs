@@ -105,6 +105,22 @@ test("a quiet wake-up only raises the count", ({ store, thread, temp }) => {
   assert.equal(view.quiet, 2);
 });
 
+test("a turn that ended with no message still shows the wake-up that came after it", ({ store, thread, temp }) => {
+  const fx = fixture(store, temp);
+  fx.ask("Ship version 2.5.");
+  fx.say(null);
+  assert.equal(fx.pane().asked[0].state, "silent");
+  assert.equal(thread.catchUpThread(fx.pane(), [], fx.now.at).items[0].answer, null, "nothing said yet: no bubble");
+  fx.now.at += 6 * MIN;
+  fx.say("Version 2.5 is live and healthy.");
+  const view = thread.catchUpThread(fx.pane(), [], fx.now.at);
+  assert.equal(view.items.length, 1, "no second exchange");
+  const { answer } = view.items[0];
+  assert.ok(answer, "the wake-up gives the exchange its bubble");
+  assert.equal(answer.state, "done");
+  assert.deepEqual(answer.updates.map((update) => update.line), ["Version 2.5 is live and healthy."]);
+});
+
 test("the labels: Done, Answered, Asked you, Failed", ({ thread }) => {
   assert.equal(thread.catchUpAnswerState("Merged #41 and released it.", false), "done");
   assert.equal(thread.catchUpAnswerState("No, the cache is per user.", false), "answered");

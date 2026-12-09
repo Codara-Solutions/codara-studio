@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
@@ -55,6 +55,11 @@ export default function CatchUpPanel({
   const heldRef = useRef(held);
   heldRef.current = held;
   const rootRef = useRef<HTMLDivElement>(null);
+  // A focused link that goes with the thread it sat in sends no blur, so
+  // after each render the hold lets go if focus is no longer inside.
+  useEffect(() => {
+    if (focusIn && !rootRef.current?.contains(document.activeElement)) setFocusIn(false);
+  });
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -98,11 +103,19 @@ export default function CatchUpPanel({
   }, [held, liveLatest]);
 
   const focusPane = useActivePaneOf(workspaceId);
+  // Keyed on its contents: the lines change with every agent's step, the names seldom.
+  const namesKey = lines
+    .filter((line) => line.key.startsWith("pane:"))
+    .map((line) => `${line.key.slice(5)}\u0000${line.name}`)
+    .join("\u0001");
   const names = useMemo(() => {
     const map = new Map<string, string>();
-    for (const line of lines) if (line.key.startsWith("pane:")) map.set(line.key.slice(5), line.name);
+    for (const entry of namesKey ? namesKey.split("\u0001") : []) {
+      const [paneId, name] = entry.split("\u0000");
+      map.set(paneId, name);
+    }
     return map;
-  }, [lines]);
+  }, [namesKey]);
   const remembered = lastAgentPane.get(workspaceId) ?? null;
   const scope = useMemo(() => catchUpScope(shown, liveShown, focusPane, remembered, names), [shown, liveShown, focusPane, remembered, names]);
   const focusedAgent = scope.session && !scope.session.fallback ? scope.session.paneId : null;
@@ -110,8 +123,11 @@ export default function CatchUpPanel({
     if (focusedAgent) lastAgentPane.set(workspaceId, focusedAgent);
   }, [focusedAgent, workspaceId]);
 
-  // `now` is read when what is shown changes; the ages do not tick on their own.
-  const thread = useMemo(() => catchUpThread(scope.pane, scope.live, Date.now()), [scope]);
+  // `now` is read when what is shown changes; the ages do not tick on their
+  // own, and while the panel is held they do not move at all.
+  const nowRef = useRef(Date.now());
+  if (!held) nowRef.current = Date.now();
+  const thread = useMemo(() => catchUpThread(scope.pane, scope.live, nowRef.current), [scope]);
   const asks = thread.moves.length;
 
   // When he last looked at this tab: held with the rest while he is in the panel.
@@ -256,7 +272,7 @@ export default function CatchUpPanel({
             <span className={`catch-up__dot ${thread.running ? "is-working" : "is-idle"}`} aria-hidden />
             <span className="catch-up__strip-text">
               {thread.running
-                ? `${thread.running.text}${thread.running.since !== null ? ` · ${formatAgentSpan(Date.now() - thread.running.since)}` : ""}`
+                ? `${thread.running.text}${thread.running.since !== null ? ` · ${formatAgentSpan(nowRef.current - thread.running.since)}` : ""}`
                 : "Nothing running"}
             </span>
             {thread.quiet > 0 && (
@@ -271,7 +287,7 @@ export default function CatchUpPanel({
   );
 }
 
-type OnLink = Parameters<typeof CatchUpBody>[0]["onLink"];
+type OnLink = ComponentProps<typeof CatchUpBody>["onLink"];
 
 /**
  * A line he can press to see it in the terminal, with Enter or Space too. A
