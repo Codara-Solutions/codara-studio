@@ -79,7 +79,9 @@ export function useTabViewMemory<V extends ScopedTabView>({
         const current = scopeRef.current;
         const saved = viewRef.current?.scope === current ? viewRef.current : undefined;
         const held = pending.current?.scope === current ? pending.current.patch : undefined;
-        return held ? mergeTabView(saved, current, held) : saved;
+        // A plain spread: this runs on every scroll event, and mergeTabView
+        // compares whole records (a review tab holds up to 2000 folded paths).
+        return held ? ({ ...saved, ...held, scope: current } as V) : saved;
       },
       hold,
       write: (patch) => {
