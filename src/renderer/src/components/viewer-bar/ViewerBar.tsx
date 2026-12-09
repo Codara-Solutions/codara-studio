@@ -44,6 +44,44 @@ export default function ViewerBar({
    */
   shown: boolean;
 }) {
+  return (
+    <DockablePaneBar className="viewer-bar" style={{ gap: 6, padding: "0 6px 0 10px" }} forceLocal={forceLocal}>
+      {left}
+      <span className="viewer-bar__spacer" />
+      {control}
+      {chip}
+      <ViewMenuButton
+        menu={menu}
+        viewButtonRef={viewButtonRef}
+        boundsRef={boundsRef}
+        notice={notice}
+        menuZIndex={menuZIndex}
+        shown={shown}
+      />
+    </DockablePaneBar>
+  );
+}
+
+/**
+ * View and the View menu it opens. The viewer bar ends with it; the browser
+ * pane, which keeps its own address bar, puts it among its tools.
+ */
+export function ViewMenuButton({
+  menu,
+  viewButtonRef,
+  boundsRef,
+  notice,
+  menuZIndex,
+  shown,
+}: {
+  menu: ViewMenuSpec;
+  viewButtonRef?: RefObject<HTMLButtonElement>;
+  boundsRef?: RefObject<HTMLElement | null>;
+  notice?: string | null;
+  menuZIndex?: number;
+  /** Whether its tab is on screen: the menu closes as the tab hides. */
+  shown: boolean;
+}) {
   const ownRef = useRef<HTMLButtonElement>(null);
   const anchorRef = viewButtonRef ?? ownRef;
   const menuRef = useRef<HTMLDivElement>(null);
@@ -79,11 +117,7 @@ export default function ViewerBar({
     target?.focus({ preventScroll: true });
   };
   return (
-    <DockablePaneBar className="viewer-bar" style={{ gap: 6, padding: "0 6px 0 10px" }} forceLocal={forceLocal}>
-      {left}
-      <span className="viewer-bar__spacer" />
-      {control}
-      {chip}
+    <>
       <button
         ref={anchorRef}
         type="button"
@@ -133,7 +167,7 @@ export default function ViewerBar({
           <ViewMenu spec={spec} boundsRef={boundsRef} onDone={done} />
         </div>
       </AnchoredMenu>
-    </DockablePaneBar>
+    </>
   );
 }
 

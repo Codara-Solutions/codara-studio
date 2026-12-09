@@ -698,6 +698,9 @@ saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
 runs the bar and menu on Markdown, HTML and code tabs in the built app),
+`test-browser-view-menu` (the browser pane's View menu: every action of its
+old More menu, bar and keys as a row, rows that wait for a page, bound keys
+only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
