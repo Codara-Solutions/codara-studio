@@ -41,6 +41,15 @@ export default function ViewerBar({
   const anchorRef = viewButtonRef ?? ownRef;
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  // Where focus was before View took it: the editor or the page. A row that
+  // ran gives it back there, so typing and the zoom keys still land.
+  const returnRef = useRef<Element | null>(null);
+  const done = () => {
+    setOpen(false);
+    const back = returnRef.current;
+    const target = back instanceof HTMLElement && back.isConnected && back !== document.body ? back : anchorRef.current;
+    target?.focus({ preventScroll: true });
+  };
   return (
     <DockablePaneBar className="viewer-bar" style={{ gap: 6, padding: "0 6px 0 10px" }} forceLocal={forceLocal}>
       {left}
@@ -55,6 +64,12 @@ export default function ViewerBar({
         aria-expanded={open}
         aria-label="View"
         title="Zoom, view, share and tools"
+        onMouseDown={() => {
+          if (!open) returnRef.current = document.activeElement;
+        }}
+        onKeyDown={(event) => {
+          if (!open && (event.key === "Enter" || event.key === " ")) returnRef.current = event.currentTarget;
+        }}
         onClick={() => setOpen((value) => !value)}
       >
         {notice ? <CheckIcon size={13} /> : <ViewIcon size={13} />}
@@ -82,7 +97,7 @@ export default function ViewerBar({
         menuItems
       >
         <div ref={menuRef}>
-          <ViewMenu spec={menu} boundsRef={boundsRef} onDone={() => setOpen(false)} />
+          <ViewMenu spec={menu} boundsRef={boundsRef} onDone={done} />
         </div>
       </AnchoredMenu>
     </DockablePaneBar>
