@@ -7,7 +7,8 @@ import { createPageZoomPeers, type PageZoomPeer } from "./page-zoom-peers";
 // A browser tab's own zoom, as in a browser: Ctrl+wheel and pinch in the page,
 // Ctrl+= / Ctrl+- / Ctrl+0 with focus anywhere in the tab (the page, the
 // address bar, the toolbar), and a chip with the level, which resets it, while
-// the tab is not at 100%. The level belongs to the tab and stays across its navigations.
+// the tab is not at 100%. The level belongs to the tab and stays across its navigations;
+// a browser tab saves it with its record, so it comes back after a restart.
 //
 // Chromium keeps one zoom per site (all file:// pages count as one) for every
 // tab in a session, and Electron sets every guest to the window's zoom when
@@ -43,17 +44,32 @@ export default function BrowserPageZoom({
   webviewRef,
   ready,
   shown = true,
+  initialZoom = 1,
+  onZoomChange,
 }: {
   rootRef: RefObject<HTMLElement>;
   webviewRef: RefObject<Electron.WebviewTag | null>;
   ready: boolean;
   /** The tab is on screen. */
   shown?: boolean;
+  /** The level the tab was left at (a restart), applied once the page is ready. */
+  initialZoom?: number;
+  /** Every change of the level, to save it with the tab. */
+  onZoomChange?: (zoom: number) => void;
 }) {
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(() => Math.min(MAX, Math.max(MIN, initialZoom)));
   const latest = useRef({ zoom, ready, shown });
   const self = useRef<PageZoomPeer | null>(null);
   latest.current = { zoom, ready, shown };
+
+  const onZoomChangeRef = useRef(onZoomChange);
+  onZoomChangeRef.current = onZoomChange;
+  const reported = useRef(zoom);
+  useEffect(() => {
+    if (Math.abs(reported.current - zoom) < 1e-4) return;
+    reported.current = zoom;
+    onZoomChangeRef.current?.(zoom);
+  }, [zoom]);
 
   const visible = useCallback(
     () => latest.current.ready && latest.current.shown && isShown(rootRef.current),

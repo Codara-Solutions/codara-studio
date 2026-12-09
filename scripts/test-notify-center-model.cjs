@@ -419,10 +419,105 @@ test("questions from deleted workspaces are settled, others kept", () => {
   assert.equal(list[1].settled, undefined);
 });
 
-test("removing a deleted workspace drops its rows", () => {
+test("a deleted workspace ends its rows: they move to History, not out of the file", () => {
   const list = [row({ id: "a" }), row({ id: "b", target: { type: "workspace", workspaceId: "w2" } })];
-  assert.equal(M.removeWorkspaces(list, new Set(["w1"])), true);
-  assert.deepEqual(list.map((e) => e.id), ["b"]);
+  assert.equal(M.endWorkspaces(list, new Set(["w1"])), true);
+  assert.deepEqual(list.map((e) => [e.id, S.isCurrent(e, NOW)]), [["a", false], ["b", true]]);
+  assert.equal(M.endWorkspaces(list, new Set(["w1"])), false, "a second pass changes nothing");
+});
+
+// The leave rules (a) to (e): a row leaves the main list (isCurrent) and
+// stays in the list as History.
+const current = (list) => list.filter((e) => S.isCurrent(e, NOW)).map((e) => e.id);
+const ids = (list) => list.map((e) => e.id);
+
+test("leave rule (a): a row opened or whose target came into view leaves", () => {
+  const list = [
+    row({ id: "pressed", kind: "git.pull-request", target: { type: "workspace", workspaceId: "w1" } }),
+    row({ id: "viewed" }),
+    row({ id: "failed", kind: "terminal.agent.failed", target: { type: "terminal", workspaceId: "w1", tabId: "t1", paneId: "p9" } }),
+  ];
+  assert.deepEqual(current(list), ["pressed", "viewed", "failed"]);
+  M.setRead(list, ["pressed"], true);
+  M.markViewed(list, { workspaceId: "w1", visibleRunId: null, terminal: { workspaceId: "w1", tabId: "t1", paneId: "p1" }, automation: null });
+  assert.deepEqual(current(list), ["failed"]);
+  assert.deepEqual(ids(list), ["pressed", "viewed", "failed"], "History keeps them");
+  M.setRead(list, ["pressed"], false);
+  assert.deepEqual(current(list), ["pressed", "failed"], "Mark unread brings a row back");
+});
+
+test("leave rule (b): an answered question, or a source that moved on, leaves", () => {
+  const list = [
+    row({ id: "q", kind: "run.blocked", sourceKey: "run:r1", target: { type: "run", runId: "r1", workspaceId: "w1" } }),
+    row({ id: "loop", kind: "automation.blocked", sourceKey: "run:r2", target: { type: "automation", jobId: "j1", runId: "r2" } }),
+    row({ id: "relay", kind: "session.relay", sourceKey: "relay:x" }),
+  ];
+  M.setRead(list, ["q"], true);
+  assert.deepEqual(current(list), ["q", "loop", "relay"], "a question seen but unanswered stays");
+  M.settleSource(list, "run:r1");
+  M.settleJob(list, "j1");
+  M.settleSource(list, "relay:x");
+  assert.deepEqual(current(list), []);
+  assert.equal(list.length, 3);
+});
+
+test("leave rule (c): a newer event from the same source replaces the row", () => {
+  const list = [];
+  M.insertEntry(list, event({ id: "ask", kind: "terminal.agent.needs-input", createdAt: iso(NOW - 5 * MIN) }), { read: false }, NOW);
+  M.insertEntry(list, event({ id: "done" }), { read: false }, NOW);
+  assert.deepEqual(ids(list), ["done"]);
+  assert.deepEqual(current(list), ["done"]);
+});
+
+test("leave rule (d): a row whose target is gone or whose pull request ended leaves", () => {
+  const ci = row({ id: "ci", kind: "git.ci-failed", sourceKey: "github-ci:acme/api#7", target: { type: "workspace", workspaceId: "w1" } });
+  const pr = row({ id: "pr", kind: "git.pull-request", sourceKey: "github-pr:acme/api#7", target: { type: "workspace", workspaceId: "w1" } });
+  const other = row({ id: "other", kind: "git.ci-failed", sourceKey: "github-ci:acme/api#8", target: { type: "workspace", workspaceId: "w1" } });
+  const pane = row({ id: "pane", kind: "terminal.agent.failed" });
+  const list = [ci, pr, other, pane];
+  assert.equal(M.endSource(list, "github-ci:acme/api#7"), true);
+  assert.equal(M.endSource(list, "github-pr:acme/api#7"), true);
+  assert.equal(M.endSource(list, "github-pr:acme/api#7"), false);
+  const isGone = (e) => e.id === "pane";
+  assert.deepEqual(list.filter((e) => S.isCurrent(e, NOW, isGone)).map((e) => e.id), ["other"]);
+  // A question whose pane closed leaves too, even before main settles it.
+  const q = row({ kind: "terminal.agent.needs-input" });
+  assert.equal(S.isCurrent(q, NOW, () => true), false);
+  assert.equal(list.length, 4);
+});
+
+test("leave rule (e): a notice nobody opened leaves after a day; a failure and an open question never by age", () => {
+  const at = (h) => iso(NOW - h * HOUR);
+  const list = [
+    row({ id: "done-23h", createdAt: at(23) }),
+    row({ id: "done-25h", createdAt: at(25) }),
+    row({ id: "push-25h", kind: "git.teammate-push", createdAt: at(25) }),
+    row({ id: "failed-10d", kind: "run.failed", createdAt: at(240) }),
+    row({ id: "ci-10d", kind: "git.ci-failed", createdAt: at(240) }),
+    row({ id: "q-20d", kind: "run.blocked", createdAt: at(480) }),
+    row({ id: "seen-q-20d", kind: "worktree.setup-approval", read: true, createdAt: at(480) }),
+  ];
+  assert.deepEqual(current(list), ["done-23h", "failed-10d", "ci-10d", "q-20d", "seen-q-20d"]);
+  // The age limits that delete rows are unchanged: a notice that left by age
+  // stays in History until the month is up.
+  assert.equal(M.pruneByAge(list, NOW), false);
+  assert.equal(list.length, 7);
+});
+
+test("the badge and the quiet dot count only the main list", () => {
+  const list = [
+    row({ id: "q", kind: "run.blocked" }),
+    row({ id: "fresh" }),
+    row({ id: "old", createdAt: iso(NOW - 2 * DAY) }),
+    row({ id: "ended", kind: "git.ci-failed", settled: true }),
+    row({ id: "gone", kind: "terminal.agent.failed" }),
+  ];
+  const isGone = (e) => e.id === "gone";
+  assert.deepEqual(S.countCenter(list, [], NOW, isGone), { unread: 2, needsYou: 1, notable: 1 });
+  const historyOnly = list.slice(2);
+  assert.deepEqual(S.countCenter(historyOnly, [], NOW, isGone), { unread: 0, needsYou: 0, notable: 0 });
+  // Main has no view of panes: without isGone the failure still counts.
+  assert.equal(S.summarizeCenter(historyOnly, [], NOW).notable, 1);
 });
 
 test("viewing marks exact targets read and keeps them", () => {
@@ -489,8 +584,9 @@ test("the badge counts unread open questions that are not muted", () => {
     row({ id: "push", kind: "git.teammate-push", sourceKey: "github-push:x" }),
     row({ id: "fail", kind: "run.failed", sourceKey: "run:r5" }),
   ];
-  // The failure is notable (the bell's dot); the teammate push is not.
-  assert.deepEqual(M.summarize(list, [], NOW), { unread: 5, needsYou: 2, notable: 2, mutes: [] });
+  // The failure is notable (the bell's dot); the teammate push is not, and
+  // the settled question is History, out of every count.
+  assert.deepEqual(M.summarize(list, [], NOW), { unread: 4, needsYou: 2, notable: 1, mutes: [] });
   const mutes = [
     { key: S.workspaceMuteKey("w2"), label: "w2", until: NOW + HOUR },
     { key: S.sourceMuteKey("run:r1"), label: "lapsed", until: NOW - 1 },

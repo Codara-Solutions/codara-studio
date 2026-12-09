@@ -9,6 +9,7 @@
 
 import type { AgentHibernationRuntime, AgentSleepSummary } from "@shared/agent-hibernation";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
+import type { EditorViewState } from "./editorView";
 import type {
   FsEntry,
   RuntimeState,
@@ -64,6 +65,8 @@ export interface EditorTab extends BaseTab {
   // VS Code-style preview tabs are temporary: opening another file replaces
   // the preview until the tab is pinned by double-clicking or by editing.
   preview?: boolean;
+  // The view set in this tab's viewer (mode, zoom, scroll); see editorView.ts.
+  view?: EditorViewState;
 }
 
 // A sleeping agent pane (see TerminalLeaf.hibernation).
@@ -337,6 +340,14 @@ export interface PreviewTab extends BaseTab {
   // fixed when the webview is created; after a restart the same name is an
   // empty partition again, so the tab comes back logged out.
   partition?: string;
+  // How the person left the tab's view, restored after a restart: its own
+  // page zoom (absent at 100%) and the Phone, tablet and desktop view.
+  view?: PreviewTabView;
+}
+
+export interface PreviewTabView {
+  zoom?: number;
+  responsive?: boolean;
 }
 
 // Runs tabs are derived from the selected chat. `runId === null` is kept only

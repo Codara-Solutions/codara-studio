@@ -27,6 +27,7 @@ async function loadModule() {
     "./notify": `
       export function publish() { throw new Error("production stub"); }
       export function rearm() {}
+      export async function endCenterSource() {}
     `,
     "./preferences-store": `export function getPreferenceCached() { return undefined; }`,
     "./github-work-queue": `
@@ -151,6 +152,7 @@ async function makeHarness(mod, { workspaces, http, remotes = {}, prefs = {}, to
     online: true,
     published: [],
     rearmed: [],
+    ended: [],
     logs: [],
     timers: [],
     stateListeners: [],
@@ -177,6 +179,7 @@ async function makeHarness(mod, { workspaces, http, remotes = {}, prefs = {}, to
     httpGet: http.get,
     publish: (e) => h.published.push(e),
     rearm: (k) => h.rearmed.push(k),
+    endSource: (k) => h.ended.push(k),
     getPreference: (k) => h.prefs[k],
     pathExists: async (p) => !p.includes("missing"),
     isOnline: () => h.online,
@@ -329,11 +332,14 @@ test("a teammate's pull request alerts once per PR with a chime; drafts and my o
   assert.equal(event.url, "https://github.com/o/n/pull/18", "the alert links to the pull request");
   assert.deepEqual(event.target, { type: "workspace", workspaceId: "w2", panel: "git" });
   assert.deepEqual(h.rearmed, ["github-pr:codara-solutions/studio#18"]);
+  // A closed pull request ends its "opened" alert in the center.
+  assert.deepEqual(h.ended, ["github-pr:codara-solutions/studio#19"]);
 
   // The same events again: already seen, nothing new.
   h.advance(3 * 60_000);
   await h.pass();
   assert.equal(h.published.length, 1);
+  assert.equal(h.ended.length, 1);
 
   // The draft becoming ready is the moment it asks for attention.
   http.setEvents("Codara-Solutions/studio", [
@@ -345,12 +351,33 @@ test("a teammate's pull request alerts once per PR with a chime; drafts and my o
   assert.equal(h.published.length, 2);
   assert.equal(h.published[1].title, "Ed3scomb3s marked ready PR #21 in codara-studio");
 
+  // Opened and closed between two polls: no alert for a closed pull request.
+  http.setEvents("Codara-Solutions/studio", [
+    prEvent("Ed3scomb3s", "closed", 23, { id: "p8" }),
+    prEvent("Ed3scomb3s", "opened", 23, { id: "p7", title: "Short-lived" }),
+  ]);
+  h.advance(3 * 60_000);
+  await h.pass();
+  assert.equal(h.published.length, 2, "opened then closed in one batch publishes nothing");
+  assert.ok(h.ended.includes("github-pr:codara-solutions/studio#23"));
+
+  // Closed then reopened in one batch: the reopen still alerts.
+  http.setEvents("Codara-Solutions/studio", [
+    prEvent(VIEWER, "opened", 25, { id: "p11", title: "Mine" }),
+    prEvent("Ed3scomb3s", "reopened", 24, { id: "p10", title: "Back again" }),
+    prEvent("Ed3scomb3s", "closed", 24, { id: "p9" }),
+  ]);
+  h.advance(3 * 60_000);
+  await h.pass();
+  assert.equal(h.published.length, 3);
+  assert.equal(h.published[2].title, "Ed3scomb3s reopened PR #24 in codara-studio");
+
   // PR alerts off, pushes on: PR events are ignored but the poll continues.
   h.prefs.notifyPullRequests = false;
   http.setEvents("Codara-Solutions/studio", [prEvent("Ed3scomb3s", "opened", 22, { id: "p6" })]);
   h.advance(3 * 60_000);
   await h.pass();
-  assert.equal(h.published.length, 2);
+  assert.equal(h.published.length, 3);
   mod.stopGitHubPushWatch();
 });
 
