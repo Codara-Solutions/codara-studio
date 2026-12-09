@@ -32,6 +32,7 @@
 import {
   catchUpAnswerMarkdown,
   catchUpHeadline,
+  catchUpLeadSentence,
   catchUpPlainText,
   catchUpRoutine,
   parseCatchUpReport,
@@ -195,12 +196,16 @@ export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): C
   return same ? pane : withAsked(pane, asked);
 }
 
-/** What a final message says to the user: its answer, else the ask it only asked back. */
+/**
+ * What a final message says to the user: its answer (its asks left out, they
+ * are Your move cards), else the ask it only asked back. `askedBack` when it
+ * asks him anything.
+ */
 function answerOf(message: string): { answer: string; line: string; askedBack: boolean } | null {
   const answer = catchUpAnswerMarkdown(message);
-  if (answer) return { answer: bounded(answer, ANSWER_MAX_CHARS), line: catchUpHeadline(answer), askedBack: false };
   const report = parseCatchUpReport(message);
   const ask = report.md.needs[0] ?? report.md.asks[0] ?? (report.needs?.[0] || report.asks[0]);
+  if (answer) return { answer: bounded(answer, ANSWER_MAX_CHARS), line: catchUpLeadSentence(answer), askedBack: Boolean(ask) };
   if (!ask) return null;
   return { answer: bounded(ask, ANSWER_MAX_CHARS), line: catchUpHeadline(ask), askedBack: true };
 }
@@ -209,7 +214,7 @@ function answerOf(message: string): { answer: string; line: string; askedBack: b
 function quietMessage(message: string): boolean {
   if (parseCatchUpReport(message).noResult) return true;
   const answer = catchUpAnswerMarkdown(message);
-  return Boolean(answer) && catchUpRoutine(catchUpHeadline(answer));
+  return Boolean(answer) && catchUpRoutine(catchUpLeadSentence(answer));
 }
 
 /**

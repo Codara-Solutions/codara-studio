@@ -185,10 +185,11 @@ test("an answer that asks back: the ask is open, and the answer leaves it out or
   assert.equal(pane.asked[0].answer, "Nights are still under 10 degrees, so not yet.");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Should I set a reminder for next Monday?"]);
   // A reply that only asks back: the ask is open, and the exchange keeps it as its answer ("Asked you").
+  // Both asked him something.
   fx.ask("Which tray is the basil in?");
   fx.emit({ kind: "report", message: "Do you mean the tray by the door or the one on the shelf?" });
   pane = fx.pane();
-  assert.deepEqual(pane.asked.map((entry) => [entry.headline, entry.askedBack ?? false]), [["Can the basil go outside yet?", false], ["Which tray is the basil in?", true]]);
+  assert.deepEqual(pane.asked.map((entry) => [entry.headline, entry.askedBack ?? false]), [["Can the basil go outside yet?", true], ["Which tray is the basil in?", true]]);
   assert.equal(pane.asked[1].answerLine, "Do you mean the tray by the door or the one on the shelf?");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Do you mean the tray by the door or the one on the shelf?"]);
   // A structured report: its Need from you block is not in the answer.
@@ -196,6 +197,7 @@ test("an answer that asks back: the ask is open, and the answer leaves it out or
   fx.emit({ kind: "report", message: "**Changed**\n- Beds 1 to 3 water at six\n\n**Need from you**\n1. Keep bed 4 on the old plan?" });
   pane = fx.pane();
   assert.equal(pane.asked.at(-1).answer, "**Changed**\n- Beds 1 to 3 water at six");
+  assert.equal(pane.asked.at(-1).answerLine, "Beds 1 to 3 water at six", "the first line under its title, never the title");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Keep bed 4 on the old plan?"]);
   // A work report with result lines keeps its Finished row as well.
   assert.equal(pane.finished.length, 1);

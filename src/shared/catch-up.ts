@@ -185,7 +185,10 @@ export interface CatchUpAsked {
   lastAt: number;
   /** How many prompts it holds. */
   prompts: number;
-  /** The answer only asked the user something back: `answer` is that ask. */
+  /**
+   * The answer asked the user something: its asks are Your move cards, left
+   * out of `answer`. When it only asked, `answer` is that ask.
+   */
   askedBack?: true;
   /** Wake-ups with something new, oldest first, at most CATCH_UP_UPDATES_MAX. */
   updates?: CatchUpAskedUpdate[];
@@ -925,6 +928,30 @@ function parseReportBlocks(written: string): CatchUpReport {
 /** A message's first sentence as one plain line: the headline a row shows. */
 export function catchUpHeadline(message: string): string {
   return firstSentence(message);
+}
+
+/** A line that is only a section's title ("**Changed**", "## Summary"): no sentence of its own. */
+export function catchUpIsTitle(line: string): boolean {
+  const head = heading(line);
+  return head !== null && head.strong && !head.label && !head.rest.trim();
+}
+
+const LIST_MARK_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
+
+/**
+ * An answer's first sentence of substance: under an opening title, its first
+ * list item or paragraph ("**Changed**\n- Built 2.5" gives "Built 2.5"), else
+ * its headline.
+ */
+export function catchUpLeadSentence(markdown: string): string {
+  const lines = markdown.split(/\r?\n/);
+  let index = 0;
+  while (index < lines.length && (!lines[index].trim() || catchUpIsTitle(lines[index]))) index += 1;
+  if (index === 0 || index >= lines.length) return catchUpHeadline(markdown);
+  if (LIST_MARK_RE.test(lines[index])) return catchUpHeadline(lines[index].replace(LIST_MARK_RE, ""));
+  let end = index;
+  while (end < lines.length && lines[end].trim() && !LIST_MARK_RE.test(lines[end])) end += 1;
+  return catchUpHeadline(lines.slice(index, end).join("\n"));
 }
 
 /**

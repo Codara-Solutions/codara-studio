@@ -1,0 +1,285 @@
+import { test, expect, type Page } from "@playwright/test";
+import { _electron as electron, type ElectronApplication } from "playwright";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { rpcRaw } = require("../../cli/lib/rpc.cjs");
+
+// The Catch-up panel as a thread of the focused tab, against the real app and
+// a stand-in Claude Code that reports its turns through hook files and prints
+// them in its terminal. Every text is invented. His prompts show on the
+// right, one answer per exchange on the left with its label and verdict; two
+// prompts before the answer are one question; a wake-up after background work
+// is a "+ New" line on the same answer, a quiet one only counted; an ask is a
+// Your move card until he answers it in the terminal; a failed answer is red.
+// Nothing in the panel is a button.
+//
+// CATCH_UP_SHOTS=<dir> saves the pictures at 2x, CATCH_UP_THEME=<theme id> picks the theme.
+
+const SHOTS = process.env.CATCH_UP_SHOTS;
+const THEME = process.env.CATCH_UP_THEME;
+const SET = THEME ?? "default";
+
+const BRIEF = "Read the release checklist.";
+
+// The brief's turn reports at once. A typed line waits for the test to write
+// its answer into the release file; a message written into the wake file is a
+// turn no prompt started (a background task finishing). What reaches the
+// agent's input is kept in the heard file.
+const FAKE_CLAUDE = String.raw`#!/usr/bin/env node
+const fs = require("fs");
+const path = require("path");
+const HOOKS = __HOOKS__;
+const RELEASE = path.join(path.dirname(HOOKS), "release");
+const WAKE = path.join(path.dirname(HOOKS), "wake");
+const HEARD = path.join(path.dirname(HOOKS), "heard.log");
+const hook = (hookName, payload) => {
+  const file = path.join(HOOKS, require("crypto").randomUUID() + ".json");
+  const body = JSON.stringify({ hookName, timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID || "", payload: { session_id: "fake-" + process.pid, ...payload } });
+  fs.mkdirSync(HOOKS, { recursive: true });
+  fs.writeFileSync(file + ".tmp", body);
+  fs.renameSync(file + ".tmp", file);
+};
+const out = (text) => process.stdout.write(text);
+const status = (fields) => out("\x1b]7501;app=claude:" + fields + "\x07");
+const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
+const stop = (message) => {
+  out("\r\n● " + message.replace(/\n/g, "\r\n  ") + "\r\n\r\n> ");
+  status("state=done:msg=" + b64(message));
+  hook("Stop", { last_assistant_message: message });
+};
+const take = (file) => {
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    fs.rmSync(file);
+    return text;
+  } catch {
+    return null;
+  }
+};
+out("Claude Code v2.1.300\r\n> ");
+status("state=idle");
+process.stdin.setRawMode(true);
+process.stdin.resume();
+setTimeout(() => {
+  hook("UserPromptSubmit", { prompt: process.argv[process.argv.length - 1] });
+  status("state=working");
+  setTimeout(() => stop("Read the checklist: the release has four steps."), 600);
+}, 400);
+let line = "";
+let waiting = 0;
+process.stdin.on("data", (data) => {
+  const text = data.toString();
+  if (text.includes("\x03")) process.exit(0);
+  line += text.replace(/\x1b\[20[01]~/g, "");
+  if (!line.includes("\r")) return;
+  const sent = line.replace(/[\x00-\x1f\x7f]/g, "");
+  line = "";
+  out(sent + "\r\n");
+  fs.appendFileSync(HEARD, sent + "\n");
+  hook("UserPromptSubmit", { prompt: sent });
+  status("state=working");
+  waiting += 1;
+});
+setInterval(() => {
+  if (waiting > 0) {
+    const answer = take(RELEASE);
+    if (answer !== null) {
+      waiting = 0;
+      stop(answer);
+      return;
+    }
+  }
+  const wake = take(WAKE);
+  if (wake !== null) stop(wake);
+}, 100);
+setTimeout(() => process.exit(0), 230000);
+`;
+
+async function setup() {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "codara-catch-up-thread-")));
+  const home = join(root, "home");
+  const userHome = join(root, "user-home");
+  const project = join(root, "project");
+  const bin = join(root, "bin");
+  await Promise.all([home, userHome, project, bin].map((dir) => mkdir(dir)));
+  await writeFile(join(project, "README.md"), "# Release\n");
+  await writeFile(join(bin, "claude"), FAKE_CLAUDE.replace("__HOOKS__", JSON.stringify(join(home, "hooks"))));
+  await chmod(join(bin, "claude"), 0o755);
+  const shell = join(bin, "bash");
+  await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n');
+  await chmod(shell, 0o755);
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !/^(SPARK|CODARA)_/.test(key)) env[key] = value;
+  }
+  for (const key of ["SPARK_E2E_BACKGROUND", "CODARA_CHROME_LINK", "CODARA_DISABLE_KEYCHAIN"]) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  Object.assign(env, {
+    PATH: `${bin}:${process.env.PATH}`,
+    HOME: userHome,
+    USERPROFILE: userHome,
+    SHELL: shell,
+    CLAUDE_CONFIG_DIR: join(userHome, ".claude"),
+    CODARA_HOME_DIR: home,
+    SPARK_HOME_DIR: home,
+    SPARK_USER_DATA_DIR: home,
+    SPARK_SKIP_LEGACY_MIGRATION: "1",
+    SPARK_ALLOW_MULTI: "1",
+  });
+  await writeFile(
+    join(home, "spark-state.json"),
+    JSON.stringify({ activeWorkspaceId: "ws-release", workspaces: [{ id: "ws-release", name: "Release", cwd: project, color: "#7FB069", workers: [] }] }),
+  );
+  if (THEME) await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: THEME }));
+  return { root, home, project, env };
+}
+
+async function launch(env: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
+  const app = await electron.launch({ args: [".", ...(SHOTS ? ["--force-device-scale-factor=2"] : [])], env });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await page.waitForLoadState("domcontentloaded");
+  await expect(page.locator('[data-workspace-id="ws-release"]')).toBeVisible({ timeout: 30_000 });
+  // The section grown so the thread shows whole.
+  await page.evaluate(() => {
+    const saved = JSON.parse(localStorage.getItem("spark.panels:v1") ?? "{}");
+    localStorage.setItem("spark.panels:v1", JSON.stringify({ ...saved, catchUpHeight: 620 }));
+  });
+  await page.reload();
+  await expect(page.locator('[data-workspace-id="ws-release"]')).toBeVisible({ timeout: 30_000 });
+  return { app, page };
+}
+
+// The pointer and the keyboard leave the panel, so it takes what came in.
+async function letGo(page: Page): Promise<void> {
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.mouse.move(700, 450);
+}
+
+/** The Catch-up section at 2x. */
+async function shot(page: Page, name: string): Promise<void> {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  await page.mouse.move(700, 6);
+  await page.waitForTimeout(400);
+  const cdp = await page.context().newCDPSession(page);
+  const panel = (await page.locator('[data-panel-section="catchUp"]').boundingBox())!;
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...panel, scale: 1 } });
+  await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
+  await cdp.detach();
+}
+
+test("the focused tab's thread: one answer per question, + New for a wake-up, Your move, a failed answer", async () => {
+  test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");
+  test.setTimeout(240_000);
+  const { root, home, project, env } = await setup();
+  const request = async (method: string, params: Record<string, unknown> = {}) => {
+    const response = (await rpcRaw({ home }, method, params, { timeoutMs: 60_000 })) as { result?: any; error?: { message: string } };
+    if (response.error) throw new Error(response.error.message);
+    return response.result;
+  };
+  const heard = () => readFile(join(home, "heard.log"), "utf8").catch(() => "");
+  // Written whole, then moved in: the stand-in never reads half a file.
+  const drop = async (name: string, text: string) => {
+    await writeFile(join(home, `${name}.tmp`), text);
+    await rename(join(home, `${name}.tmp`), join(home, name));
+  };
+  const answer = (text: string) => drop("release", text);
+  const wake = async (text: string) => {
+    await drop("wake", text);
+    await expect.poll(() => readFile(join(home, "wake"), "utf8").then(() => "pending", () => "taken"), { timeout: 10_000 }).toBe("taken");
+  };
+  const { app, page } = await launch(env);
+  const panel = page.locator('[data-testid="catch-up-panel"]');
+  const answers = panel.getByTestId("catch-up-answer");
+  const type = async (text: string) => {
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.focus();
+    await input.pressSequentially(text, { delay: 5 });
+    await input.press("Enter");
+    await expect.poll(heard, { timeout: 20_000 }).toContain(`${text}\n`);
+  };
+  try {
+    const pidFile = join(root, "starter.pid");
+    await request("terminal.create", { cwd: project, title: "starter", command: `sh -c 'echo $$ > "${pidFile}"; exec sleep 600'` });
+    await expect.poll(async () => (await readFile(pidFile, "utf8").catch(() => "")).trim(), { timeout: 20_000 }).not.toBe("");
+    const starter = { callerRole: "studio", callerClient: "claude-code", callerPid: Number((await readFile(pidFile, "utf8")).trim()) };
+    await request("session.start", { ...starter, brief: BRIEF, runtime: "claude", title: "Release helper" });
+
+    await test.step("the brief's answer starts the thread, with no prompt of his", async () => {
+      await page.getByRole("tab", { name: /Release helper/ }).click();
+      await letGo(page);
+      await expect(answers).toHaveCount(1, { timeout: 30_000 });
+      await expect(panel.getByTestId("catch-up-prompt")).toHaveCount(0);
+      await expect(answers.first().locator(".catch-up__verdict strong")).toHaveText("Read the checklist: the release has four steps.");
+    });
+
+    await test.step("a question, its answer with the verdict in bold", async () => {
+      await type("Did the nightly build pass?");
+      await letGo(page);
+      await answer("**Yes, it passed.** All 214 tests are green on the nightly build.");
+      await expect(answers).toHaveCount(2, { timeout: 20_000 });
+      await expect(answers.nth(1)).toHaveAttribute("data-state", "done");
+      await expect(answers.nth(1).locator(".catch-up__verdict strong")).toHaveText("Yes, it passed.");
+    });
+
+    await test.step("two prompts before the answer are one question; a wake-up is a + New line, a quiet one a count", async () => {
+      await type("Rename parseRow to readRow.");
+      await type("and update the docs too");
+      await letGo(page);
+      await answer("Started a builder agent on the rename.");
+      await expect(answers).toHaveCount(3, { timeout: 20_000 });
+      await expect(panel.getByTestId("catch-up-prompt").last()).toHaveText("Rename parseRow to readRow.\n\nand update the docs too");
+      await expect(answers.last()).toHaveAttribute("data-state", "working");
+      await wake("Renamed parseRow to readRow in four files; the docs follow the new name.");
+      await wake("Nothing new since the last report.");
+      await letGo(page);
+      await expect(answers.last().getByTestId("catch-up-new")).toHaveText("+ NewRenamed parseRow to readRow in four files; the docs follow the new name.", { timeout: 20_000 });
+      await expect(answers).toHaveCount(3);
+      await expect(answers.last()).toHaveAttribute("data-state", "done");
+      await expect(panel.getByTestId("catch-up-quiet")).toHaveText("1 quiet update");
+    });
+    await shot(page, "1-plus-new");
+
+    await test.step("an ask is a Your move card; nothing in the panel is a button", async () => {
+      await type("Can version 2.5 go out today?");
+      await letGo(page);
+      await answer("**Changed**\n- Built version 2.5 and ran the checks\n\n**Need from you**\n1. Approve the release of 2.5? It restarts the service once, about a minute.");
+      await expect(panel.getByTestId("catch-up-move")).toHaveCount(1, { timeout: 20_000 });
+      await expect(panel.getByTestId("catch-up-move").locator(".catch-up__move-title")).toHaveText("Approve the release of 2.5?");
+      await expect(panel.getByTestId("catch-up-count")).toHaveText("1");
+      await expect(answers.last()).toHaveAttribute("data-state", "asked");
+      await expect(answers.last().locator(".catch-up__verdict strong")).toHaveText("Built version 2.5 and ran the checks");
+      await expect(panel.locator(".catch-up__body button, .catch-up__body textarea, .catch-up__body input")).toHaveCount(0);
+    });
+    await shot(page, "2-open-ask");
+
+    await test.step("he answers in the terminal: the card goes; a failed release is red", async () => {
+      await type("1 yes");
+      await letGo(page);
+      await expect(panel.getByTestId("catch-up-move")).toHaveCount(0, { timeout: 20_000 });
+      await answer("Releasing 2.5 now.");
+      await expect(answers).toHaveCount(5, { timeout: 20_000 });
+      await wake("The release failed: the upload timed out. Nothing is down, version 2.4 still runs, and I am retrying.");
+      await letGo(page);
+      await expect(answers.last()).toHaveAttribute("data-state", "failed", { timeout: 20_000 });
+    });
+    await shot(page, "3-failed");
+
+    await test.step("the retry works: the same answer gains a line and nothing needs him", async () => {
+      await wake("Version 2.5 is live; three checks pass.");
+      await letGo(page);
+      await expect(answers.last()).toHaveAttribute("data-state", "done", { timeout: 20_000 });
+      await expect(answers).toHaveCount(5);
+      await expect(panel.getByTestId("catch-up-calm")).toContainText("Nothing needs you in this tab.");
+    });
+    await shot(page, "4-nothing-needs-you");
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

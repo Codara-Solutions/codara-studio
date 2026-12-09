@@ -126,14 +126,29 @@ test("Your move: one card per open ask, its question and the rest of its own wor
   assert.deepEqual(card.lines, ["It restarts the service once, about a minute.", "(a) release now", "(b) wait for tonight"]);
   assert.equal(card.pick, "My pick: (a).");
   assert.equal(card.meta, "asked just now");
-  // The answer leaves the ask out: it is on the card.
-  assert.equal(view.items[0].answer.state, "done");
-  // He answers in the terminal: the card goes, the exchange stays.
+  // The answer leaves the ask out: it is on the card. Under its title, its first line is the verdict.
+  const [first] = view.items;
+  assert.equal(first.answer.state, "asked");
+  assert.equal(first.answer.label, "Asked you");
+  assert.equal(first.answer.verdict, "Built version 2.4");
+  assert.equal(first.answer.body, "");
+  // He answers in the terminal: the card goes, the exchange stays and no longer says it asks.
   fx.ask("1 yes");
   fx.say("Released 2.4, and the service is back up.");
   const after = thread.catchUpThread(fx.pane(), [], fx.now.at);
   assert.equal(after.moves.length, 0);
   assert.deepEqual(after.items.map((item) => item.prompt), ["Can the release go out today?", "1 yes"]);
+  assert.equal(after.items[0].answer.state, "done");
+});
+
+test("an answer that opens with a section title: its first line under it is the verdict, the rest stays", ({ thread }) => {
+  assert.deepEqual(thread.catchUpTitledOpening("**Changed**\n- Renamed parseRow to readRow\n- Updated the docs"), { lead: "Renamed parseRow to readRow", after: "- Updated the docs" });
+  assert.deepEqual(thread.catchUpTitledOpening("## Summary\nThe build is green. The docs are updated.\n\n## Next\n- Tag the release"), {
+    lead: "The build is green. The docs are updated.",
+    after: "## Next\n- Tag the release",
+  });
+  assert.equal(thread.catchUpTitledOpening("**Yes.** It passed."), null, "bold that opens a sentence is no title");
+  assert.equal(thread.catchUpTitledOpening("Merged it.\n\n## Next\n- Tag"), null);
 });
 
 test("what still runs in this tab: the live line, else the last report's Still running", ({ store, thread, temp }) => {
@@ -145,6 +160,25 @@ test("what still runs in this tab: the live line, else the last report's Still r
   fx.say("**Changed**\n- The nightly build passed");
   assert.equal(thread.catchUpThread(fx.pane(), [], fx.now.at).running, null);
   assert.deepEqual(thread.catchUpThread(null, [], fx.now.at), { moves: [], items: [], running: null, quiet: 0 });
+});
+
+test("a working line the answer already ended is not Working; an unknown start shows no age", ({ store, thread, temp }) => {
+  const fx = fixture(store, temp);
+  fx.ask("Did the nightly build pass?");
+  const started = fx.now.at;
+  fx.now.at += MIN;
+  fx.say("**Yes, it passed.** All 214 tests are green.");
+  // The rail holds the turn's working line for up to a minute after it ends.
+  let view = thread.catchUpThread(fx.pane(), [working(started, "Checking the build")], fx.now.at);
+  assert.equal(view.items[0].answer.state, "done");
+  assert.equal(view.running, null);
+  // A stretch that began after the answer is real work.
+  view = thread.catchUpThread(fx.pane(), [working(fx.now.at + 1_000, "Checking the build")], fx.now.at + 2_000);
+  assert.equal(view.items[0].answer.state, "working");
+  fx.ask("And the docs build?");
+  view = thread.catchUpThread(fx.pane(), [working(0)], fx.now.at);
+  assert.equal(view.items[1].answer.label, "Working");
+  assert.deepEqual(view.running, { text: "Running the test suite", since: null, count: 1 });
 });
 
 async function build(dir, entry, name) {

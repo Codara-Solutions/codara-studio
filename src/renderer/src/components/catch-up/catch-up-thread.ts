@@ -7,7 +7,7 @@
 // Kept apart from React so scripts/test-catch-up-thread.cjs runs it without
 // the app.
 
-import { catchUpListedQuestions, catchUpPlainText, catchUpRoutine, catchUpRoutineRunning, type CatchUpAsked, type CatchUpAskedUpdate, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
+import { catchUpIsTitle, catchUpListedQuestions, catchUpPlainText, catchUpRoutine, catchUpRoutineRunning, type CatchUpAsked, type CatchUpAskedUpdate, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
 import { catchUpSubjectState } from "@shared/catch-up-summary";
 import { splitCatchUpMarkdown } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
@@ -102,36 +102,82 @@ function ago(at: number, now: number): string {
   return span === "<1m" ? "just now" : `${span} ago`;
 }
 
-function answerOf(entry: CatchUpAsked, newest: boolean, working: CatchUpLive | null, now: number): CatchUpThreadAnswer | null {
+const LIST_MARK_RE = /^\s*(?:[-*+]|\d+[.)])\s+/;
+
+/**
+ * An answer that opens with section titles ("**Changed**", "## Summary"):
+ * its first list item or paragraph under them, and what follows that.
+ * Null when it opens with a sentence.
+ */
+export function catchUpTitledOpening(markdown: string): { lead: string; after: string } | null {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  let index = 0;
+  while (index < lines.length && (!lines[index].trim() || catchUpIsTitle(lines[index]))) index += 1;
+  if (index >= lines.length || !lines.slice(0, index).some((line) => line.trim())) return null;
+  let end = index + 1;
+  if (!LIST_MARK_RE.test(lines[index])) while (end < lines.length && lines[end].trim() && !LIST_MARK_RE.test(lines[end])) end += 1;
+  return {
+    lead: lines.slice(index, end).map((line) => line.trim()).join(" ").replace(LIST_MARK_RE, ""),
+    after: lines.slice(end).join("\n").replace(/^(?:[ \t]*\n)+/, "").trimEnd(),
+  };
+}
+
+function answerOf(entry: CatchUpAsked, newest: boolean, asksOpen: boolean, working: CatchUpLive | null, now: number): CatchUpThreadAnswer | null {
   const updates = entry.updates ?? [];
   const waiting = entry.state === "waiting";
   const markdown = entry.answer ?? entry.answerLine ?? "";
   if (waiting || !markdown.trim()) {
     // No answer yet: a bubble only while the agent works on it.
     if (!(waiting && newest && working)) return null;
-    return { state: "working", label: `Working · ${formatAgentSpan(now - working.since)}`, verdict: "", more: "", body: "", updates: [], at: null };
+    return { state: "working", label: workingLabel(working.since, now), verdict: "", more: "", body: "", updates: [], at: null };
   }
-  const { head, rest } = splitCatchUpMarkdown(markdown);
+  const opening = catchUpTitledOpening(markdown);
+  const { head, rest } = opening ? { head: opening.lead, rest: opening.after } : splitCatchUpMarkdown(markdown);
   const { verdict, more } = catchUpVerdict(head ?? entry.answerLine ?? "");
   const last = updates[updates.length - 1];
   const line = last?.line ?? entry.answerLine ?? catchUpPlainText(verdict);
-  let state: CatchUpAnswerState = catchUpAnswerState(line, last ? last.asks === true : entry.askedBack === true);
+  // "Asked you" while its ask is open: once he answered, it reads as what it said.
+  const asks = newest && asksOpen && (last ? last.asks === true : entry.askedBack === true);
+  let state: CatchUpAnswerState = catchUpAnswerState(line, asks);
   // The newest exchange still runs: its agent works, or its newest word is that work started or goes on.
   if (newest && state !== "asked" && state !== "failed" && (working || catchUpRoutine(line))) state = "working";
   const since = working?.since ?? last?.at ?? entry.doneAt ?? entry.at;
-  const label = state === "working" ? `Working · ${formatAgentSpan(now - since)}` : CATCH_UP_STATE_LABELS[state];
-  return { state, label, verdict, more, body: rest, updates, at: last?.at ?? entry.doneAt ?? entry.at };
+  const label = state === "working" ? workingLabel(since, now) : CATCH_UP_STATE_LABELS[state];
+  return { state, label, verdict, more, body: rest, updates, at: settledAt(entry) };
+}
+
+/** An unknown start (0) shows no age rather than one counted from 1970. */
+function workingLabel(since: number, now: number): string {
+  return since > 0 ? `Working · ${formatAgentSpan(now - since)}` : "Working";
+}
+
+/** When an exchange's newest word arrived. */
+function settledAt(entry: CatchUpAsked): number {
+  const updates = entry.updates ?? [];
+  return updates[updates.length - 1]?.at ?? entry.doneAt ?? entry.at;
+}
+
+/**
+ * The agent's working line, unless it began before the newest answer came:
+ * that is the turn the answer ended, its line held on screen for a minute
+ * by throttleCatchUpLive.
+ */
+function workingNow(live: readonly CatchUpLive[], exchanges: readonly CatchUpAsked[]): CatchUpLive | null {
+  const working = live.find((entry) => entry.kind === "running") ?? null;
+  const newest = exchanges[exchanges.length - 1];
+  if (!working || !newest || newest.state === "waiting") return working;
+  return working.since > settledAt(newest) ? working : null;
 }
 
 /** The tab's thread: its asks, its exchanges oldest first, what still runs and the quiet updates. */
 export function catchUpThread(pane: CatchUpPane | null, live: readonly CatchUpLive[], now: number): CatchUpThread {
-  const working = live.find((entry) => entry.kind === "running") ?? null;
+  const exchanges = pane?.asked ?? [];
+  const working = workingNow(live, exchanges);
   const moves: CatchUpMove[] = [];
   for (const entry of live) {
     if (entry.kind !== "asking") continue;
     moves.push({ key: `live:${entry.key}`, title: entry.text, lines: [], pick: null, meta: "waiting now" });
   }
-  const exchanges = pane?.asked ?? [];
   if (pane) {
     for (const question of catchUpListedQuestions(pane)) {
       const ask = catchUpAskLines(question);
@@ -150,12 +196,12 @@ export function catchUpThread(pane: CatchUpPane | null, live: readonly CatchUpLi
     key: entry.key,
     prompt: entry.prompts > 0 && entry.text.trim() ? entry.text : null,
     at: entry.at,
-    answer: answerOf(entry, index === exchanges.length - 1, working, now),
+    answer: answerOf(entry, index === exchanges.length - 1, moves.length > 0, working, now),
   }));
   const quiet = exchanges.reduce((sum, entry) => sum + (entry.quiet ?? 0), 0);
   const listed = (pane?.running ?? []).filter((item) => !catchUpRoutineRunning(item.text));
   const running = working
-    ? { text: working.text, since: working.since, count: 1 }
+    ? { text: working.text, since: working.since > 0 ? working.since : null, count: 1 }
     : listed.length === 1
       ? { text: catchUpPlainText(listed[0].text), since: null, count: 1 }
       : listed.length > 1

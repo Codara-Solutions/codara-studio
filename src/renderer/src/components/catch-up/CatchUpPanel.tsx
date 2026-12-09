@@ -165,14 +165,21 @@ export default function CatchUpPanel({
       />
       {!folded && (
         <div className="catch-up__body">
+          {/* Above the thread, not in it: the thread keeps its newest end in view, and an ask must stay seen. */}
+          {thread.moves.length > 0 ? (
+            <section className="catch-up__moves" aria-label="Your move">
+              {thread.moves.map((move) => (
+                <MoveCard key={move.key} move={move} />
+              ))}
+            </section>
+          ) : (
+            thread.items.length > 0 && (
+              <p className="catch-up__none-needed" data-testid="catch-up-calm">
+                <span aria-hidden>✓</span> Nothing needs you in this tab.
+              </p>
+            )
+          )}
           <div className="catch-up__scroll" ref={scrollRef} data-testid="catch-up-thread">
-            {thread.moves.length > 0 && (
-              <section className="catch-up__moves" aria-label="Your move">
-                {thread.moves.map((move) => (
-                  <MoveCard key={move.key} move={move} />
-                ))}
-              </section>
-            )}
             {thread.items.length === 0 && thread.moves.length === 0 ? (
               <div className="catch-up__calm" data-testid="catch-up-calm">
                 <span className="catch-up__calm-mark" aria-hidden>
@@ -182,18 +189,11 @@ export default function CatchUpPanel({
                 <span>Nothing needs you in this tab.</span>
               </div>
             ) : (
-              <>
-                {thread.moves.length === 0 && (
-                  <p className="catch-up__none-needed" data-testid="catch-up-calm">
-                    <span aria-hidden>✓</span> Nothing needs you in this tab.
-                  </p>
-                )}
-                <ol className="catch-up__thread" aria-label="Thread">
-                  {thread.items.map((item) => (
-                    <Exchange key={item.key} item={item} onLink={links.onLink} />
-                  ))}
-                </ol>
-              </>
+              <ol className="catch-up__thread" aria-label="Thread">
+                {thread.items.map((item) => (
+                  <Exchange key={item.key} item={item} onLink={links.onLink} />
+                ))}
+              </ol>
             )}
           </div>
           {links.menuNode}
