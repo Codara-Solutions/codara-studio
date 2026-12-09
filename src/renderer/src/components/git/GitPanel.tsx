@@ -196,12 +196,26 @@ export default function GitPanel({
   const changesScrollRef = useRef<number | null>(null);
   // The next scroll restore is for a repository opened again (see the restore).
   const repoRestoreRef = useRef(false);
-  // While a restore runs, the scroll events it causes are not the person's.
-  const restoringRef = useRef(false);
-  const tabRef = useRef(tab);
-  tabRef.current = tab;
-  const detailOpenRef = useRef(false);
-  detailOpenRef.current = detailHash !== null;
+  // Until then a repository's restored scroll may still be landing, so the
+  // list is not where the person left it. A wheel or a press ends it early.
+  const repoRestoreUntilRef = useRef(0);
+  // The repository whose state the panel holds, and where its list was left.
+  const shownRepoRef = useRef<string | null>(null);
+  const leftScrollRef = useRef<number | null>(null);
+  // Read while rendering the next repository: the page still shows the one
+  // being left until this render commits, after which scroll anchoring moves
+  // the offset. A scroll event cannot stand in: one just before the switch
+  // fires after it.
+  if (shownRepoRef.current !== null && shownRepoRef.current !== cwd) {
+    const restoring = performance.now() < repoRestoreUntilRef.current;
+    leftScrollRef.current = restoring
+      ? null
+      : detailHash !== null
+        ? savedScrollRef.current
+        : tab === "changes"
+          ? (bodyRef.current?.scrollTop ?? null)
+          : changesScrollRef.current;
+  }
   // A commit that failed after the panel moved to another repository waits
   // here, by the repository it ran in, and is shown with its message on return.
   const parkedCommitFailuresRef = useRef(
@@ -212,6 +226,12 @@ export default function GitPanel({
   // folds, view and scroll) and drop what only belonged to the last one.
   // Before paint, so the last repository's message never shows in this one.
   useLayoutEffect(() => {
+    const left = shownRepoRef.current;
+    if (left !== null && left !== cwd && leftScrollRef.current !== null) {
+      rememberRepo(left, { scrollTop: leftScrollRef.current });
+    }
+    leftScrollRef.current = null;
+    shownRepoRef.current = cwd;
     setOpError(null);
     setCommitFailure(null);
     setDetailHash(null);
@@ -230,10 +250,11 @@ export default function GitPanel({
     );
     const view = cwd ? readView(cwd) : "changes";
     setTab(view);
-    // A repository seen for the first time starts at the top.
-    const scroll = kept.scrollTop ?? 0;
+    // A repository seen for the first time starts at the top. The panel's
+    // first one has nothing to undo.
+    const scroll = kept.scrollTop ?? (left ? 0 : null);
     savedScrollRef.current = view === "changes" ? scroll : null;
-    repoRestoreRef.current = view === "changes";
+    repoRestoreRef.current = view === "changes" && scroll !== null;
     changesScrollRef.current = view === "changes" ? null : scroll;
     setSplitFor(null);
     const parked = cwd ? parkedCommitFailuresRef.current.get(cwd) : undefined;
@@ -288,15 +309,6 @@ export default function GitPanel({
     },
     [sections, cwd],
   );
-
-  // The Changes list's scroll, kept per repository for the trip back. Only
-  // the person's scrolling counts: not a restore, not the list hidden.
-  const rememberScroll = useCallback(() => {
-    const body = bodyRef.current;
-    const repo = cwdRef.current;
-    if (!body || !repo || restoringRef.current || tabRef.current !== "changes" || detailOpenRef.current) return;
-    rememberRepo(repo, { scrollTop: body.scrollTop });
-  }, []);
 
   useLayoutEffect(() => {
     if (tab !== "changes") return;
@@ -641,22 +653,26 @@ export default function GitPanel({
         window.clearTimeout(timer);
         timer = 0;
       }
-      body.removeEventListener("wheel", finish);
-      body.removeEventListener("pointerdown", finish);
-      restoringRef.current = false;
+      body.removeEventListener("wheel", byPerson);
+      body.removeEventListener("pointerdown", byPerson);
+    };
+    const byPerson = (): void => {
+      repoRestoreUntilRef.current = 0;
+      finish();
     };
 
     if ((apply() && !untilDeadline) || !list) return;
-    restoringRef.current = true;
+    const settleMs = untilDeadline ? REPO_RESTORE_SETTLE_MS : RESTORE_SETTLE_MS;
+    if (untilDeadline) repoRestoreUntilRef.current = performance.now() + settleMs;
     // The scroll container's own box never changes, so the content wrapper is
     // what has to be watched for the sections above History settling.
     observer = new ResizeObserver(() => {
       if (apply() && !untilDeadline) finish();
     });
     observer.observe(list);
-    timer = window.setTimeout(finish, untilDeadline ? REPO_RESTORE_SETTLE_MS : RESTORE_SETTLE_MS);
-    body.addEventListener("wheel", finish, { passive: true });
-    body.addEventListener("pointerdown", finish);
+    timer = window.setTimeout(finish, settleMs);
+    body.addEventListener("wheel", byPerson, { passive: true });
+    body.addEventListener("pointerdown", byPerson);
     return finish;
   }, [detailHash, returnHighlightHash, cwd, tab]);
 
@@ -845,7 +861,6 @@ export default function GitPanel({
       {!collapsed && (
         <div
           ref={bodyRef}
-          onScroll={rememberScroll}
           {...(showTabs ? tabPanelProps(["changes"], tab) : {})}
           style={{
             flex: 1,
