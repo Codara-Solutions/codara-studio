@@ -206,6 +206,15 @@ const needsYouTab = (page: Page) => panel(page).getByRole("tab", { name: /^Needs
 const pinnedCount = (page: Page) =>
   panel(page).locator('section[data-tone="needs-you"] .nc-section-count');
 
+const history = (page: Page) => panel(page).locator('section[data-section="history"]');
+const historyToggle = (page: Page) => history(page).locator(".nc-section-toggle");
+
+async function showHistory(page: Page): Promise<void> {
+  await expect(historyToggle(page)).toHaveAttribute("aria-expanded", "false");
+  await historyToggle(page).click();
+  await expect(historyToggle(page)).toHaveAttribute("aria-expanded", "true");
+}
+
 async function openPanel(page: Page): Promise<void> {
   if (await panel(page).isVisible()) return;
   await bell(page).click();
@@ -228,10 +237,14 @@ test("notification center counts, keyboard, undo and closed panes", async () => 
   test.setTimeout(180_000);
   const { app, page, root } = await launch();
   try {
-    await test.step("a question whose pane is gone never counts", async () => {
+    await test.step("a question whose pane is gone never counts and waits in History", async () => {
       await expectCounts(page, 2);
+      await expect(row(page, "q-gone")).toHaveCount(0);
+      await showHistory(page);
       await expect(row(page, "q-gone")).toContainText("Pane closed");
       await expect(row(page, "q-gone")).not.toHaveAttribute("data-waiting", /.+/);
+      await historyToggle(page).click();
+      await expect(row(page, "q-gone")).toHaveCount(0);
     });
 
     await test.step("pinned rows keep their workspace when grouped by workspace", async () => {
@@ -309,7 +322,9 @@ test("notification center counts, keyboard, undo and closed panes", async () => 
       await tab.getByRole("button", { name: "Close tab" }).click();
       await expect(page.locator(".spark-tab", { hasText: "agent" })).toHaveCount(0);
       await expectCounts(page, 1);
-      await expect(row(page, "q-api")).toContainText("Pane closed");
+      await expect(row(page, "q-api")).toHaveCount(0);
+      await showHistory(page);
+      await expect(history(page).locator('[data-entry-id="q-api"]')).toContainText("Pane closed");
     });
   } finally {
     await app.close();
@@ -365,13 +380,91 @@ test("answering a pinned question in place keeps the card and the focus", async 
       await expect(card).toContainText("Answer sent");
     });
 
-    await test.step("reopened, it sits in its day as resolved", async () => {
+    await test.step("reopened, it has left for History, marked resolved", async () => {
       await page.keyboard.press("Escape");
       await expect(panel(page)).toBeHidden();
       await openPanel(page);
       await expect(pinned).toHaveCount(0);
-      await expect(card).toContainText("Resolved");
+      await expect(panel(page).locator(".nc-calm")).toHaveText("Nothing needs you");
+      await expect(card).toHaveCount(0);
+      await showHistory(page);
+      await expect(history(page).locator('[data-entry-id="q-run"]')).toContainText("Resolved");
       await expect(card).not.toHaveAttribute("data-waiting", /.+/);
+    });
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// The list clears itself: what still matters stays, the rest moves on its
+// own to History, folded at the bottom. SPARK_NC_SHOTS keeps the screenshots
+// somewhere else than the test's output folder.
+test("a row that has done its job leaves for History on its own", async ({}, testInfo) => {
+  test.setTimeout(120_000);
+  const shots = process.env.SPARK_NC_SHOTS || testInfo.outputPath("shots");
+  await mkdir(shots, { recursive: true });
+  const question = prompt("q-shot", 2, "ws-web", "term-web-agent", "pane-web-agent", "Codex");
+  const failure = entry("fail-shot", 6, {
+    kind: "terminal.agent.failed",
+    sourceKey: "pane:pane-api-agent",
+    tone: "danger",
+    soundKind: "failed",
+    title: "Claude Code failed · agent",
+    workspaceName: "api-server",
+    body: "The test run exited with code 1",
+    target: { type: "terminal", workspaceId: "ws-api", tabId: "term-api-agent", paneId: "pane-api-agent" },
+  });
+  const disk: Entry[] = [
+    { ...DISK_ROWS[0], id: "seen-done", read: true },
+    // A day and a half old and never opened: a notice that has passed.
+    { ...DISK_ROWS[1], id: "old-push", createdAt: new Date(Date.now() - 36 * 60 * MINUTE).toISOString() },
+  ];
+  const { app, page, root } = await launch({ disk, live: [question, failure] });
+  const shot = (name: string) => panel(page).screenshot({ path: join(shots, name), animations: "disabled" });
+  const historyCount = () => history(page).locator(".nc-section-count");
+  try {
+    await test.step("the main list holds the open question and the failure; the rest is in History", async () => {
+      await expectCounts(page, 1);
+      await expect(row(page, "q-shot")).toHaveAttribute("data-waiting", "pinned");
+      await expect(row(page, "fail-shot")).toBeVisible();
+      await expect(historyCount()).toHaveText("2");
+      await expect(row(page, "seen-done")).toHaveCount(0);
+      await expect(row(page, "old-push")).toHaveCount(0);
+      await shot("1-question-and-failure.png");
+    });
+
+    await test.step("once the question is answered its row leaves for History without a click", async () => {
+      // What main does when the agent takes the reply and resumes.
+      await page.evaluate(() => window.spark.notifications.settle(["q-shot"]));
+      await expect(row(page, "q-shot")).toHaveCount(0);
+      await expect(historyCount()).toHaveText("3");
+      await expect(badge(page)).toHaveCount(0);
+      await expect(row(page, "fail-shot")).toBeVisible();
+      await shot("2-question-answered.png");
+    });
+
+    await test.step("History unfolds with every row that left, nothing deleted", async () => {
+      await showHistory(page);
+      for (const id of ["q-shot", "seen-done", "old-push"]) {
+        await expect(history(page).locator(`[data-entry-id="${id}"]`)).toHaveCount(1);
+      }
+      await shot("3-history-open.png");
+    });
+
+    await test.step("with nothing left, one calm line and History folded under it", async () => {
+      const failed = row(page, "fail-shot");
+      await failed.hover();
+      await failed.getByRole("button", { name: "Mark read" }).click();
+      await expect(panel(page).locator(`section:not([data-section="history"]) [data-entry-id="fail-shot"]`)).toHaveCount(0);
+      await expect(history(page).locator('[data-entry-id="fail-shot"]')).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(panel(page)).toBeHidden();
+      await openPanel(page);
+      await expect(panel(page).locator(".nc-calm")).toHaveText("Nothing needs you");
+      await expect(historyToggle(page)).toHaveAttribute("aria-expanded", "false");
+      await expect(historyCount()).toHaveText("4");
+      await shot("4-nothing-needs-you.png");
     });
   } finally {
     await app.close();

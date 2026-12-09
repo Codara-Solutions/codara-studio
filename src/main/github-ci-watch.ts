@@ -136,6 +136,8 @@ export interface GitHubCiWatchDeps {
   readPullRequest(cwd: string, refs: CiLocalRefs): Promise<CiPullRequestSnapshot | null>;
   publish(input: CiNotifyInput): void;
   rearm(sourceKey: string): void;
+  /** Moves every notification of a source to History: what it is about is over. */
+  endSource?(sourceKey: string): void;
   /** A workspace's row changed; null when it has nothing to show. */
   onEntry?(workspaceId: string, entry: PullRequestWatchEntry | null): void;
   nudger?: Pick<CiAgentNudger, "failing" | "settled" | "retain">;
@@ -509,7 +511,13 @@ export function createGitHubCiWatch(deps: GitHubCiWatchDeps): GitHubCiWatch {
       return;
     }
     if (open && observe(group[0], pr, refs.branch, repositoryOn)) next.nudging = { repository: pr.repository, number: pr.number };
-    else if (!open) deps.nudger?.settled(pr.repository, pr.number);
+    else if (!open) {
+      deps.nudger?.settled(pr.repository, pr.number);
+      // Merged or closed: its failing checks and its "opened" alert are over.
+      const key = `${pr.repository.toLowerCase()}#${pr.number}`;
+      deps.endSource?.(`github-ci:${key}`);
+      deps.endSource?.(`github-pr:${key}`);
+    }
     if (!repositoryOn) {
       show(ids, switchedOff);
       return;
@@ -1146,6 +1154,7 @@ async function productionDeps(): Promise<{ deps: GitHubCiWatchDeps; stop: () => 
     },
     publish: (input) => notify.publish(input),
     rearm: notify.rearm,
+    endSource: (sourceKey) => void notify.endCenterSource(sourceKey).catch(() => undefined),
     onEntry(workspaceId, entry) {
       for (const contents of webContents.getAllWebContents()) {
         if (contents.isDestroyed()) continue;
