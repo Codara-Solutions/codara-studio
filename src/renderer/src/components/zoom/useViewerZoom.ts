@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { isShown } from "../find/find-router";
+import { useScrollMemory, useViewerMemory } from "../viewerMemory";
 import { registerZoomTarget } from "./zoom-router";
 import { clampZoom, stepZoom, wheelPixels, wheelStep, wheelZoomFactor, type ZoomAction } from "./zoom-math";
 
@@ -8,7 +9,8 @@ import { clampZoom, stepZoom, wheelPixels, wheelStep, wheelZoomFactor, type Zoom
 // by zoom-router.ts), and the toolbar's minus, percent, plus and fit. The
 // viewer turns `zoom` into pixels its own way (CSS zoom, a pdf.js scale, an
 // image's size); this hook keeps the number, and the scroll position so the
-// point under the pointer stays put.
+// point under the pointer stays put. In a file tab both are saved on the tab
+// (viewerMemory.ts), so they come back when the viewer mounts again.
 
 export interface ViewerZoomOptions {
   /** Focus anywhere inside it sends the zoom keys to this viewer. */
@@ -65,8 +67,20 @@ export function useViewerZoom({
   enabled = true,
   keepPoint = true,
 }: ViewerZoomOptions): ViewerZoom {
-  const [state, setState] = useState({ zoom: fitZoom, fitted: true });
+  // In a file tab, the zoom the person last set there comes back with it.
+  const memory = useViewerMemory();
+  const [state, setState] = useState(() => {
+    const saved = memory?.read()?.zoom;
+    return saved ? { zoom: clampZoom(saved.zoom, min, max), fitted: saved.fitted } : { zoom: fitZoom, fitted: true };
+  });
   const zoom = state.fitted ? fitZoom : state.zoom;
+  const savedState = useRef(state);
+  useEffect(() => {
+    if (savedState.current === state) return;
+    savedState.current = state;
+    memory?.save({ zoom: { zoom: state.zoom, fitted: state.fitted } });
+  }, [memory, state]);
+  useScrollMemory({ rootRef, scrollerRef, surface: "preview", enabled });
 
   // Several wheel events can land before React renders; each must build on
   // the one before, not on the last rendered zoom.

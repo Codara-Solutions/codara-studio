@@ -8174,6 +8174,7 @@ const Workspace = React.memo(function Workspace({
     recolorTabGroup,
     toggleTabGroupCollapsed,
     ungroupTabGroup,
+    setEditorView,
   } = tabs;
   // During a workspace switch, the tab snapshot and the run selection arrive
   // in separate commits. Do not "repair" the entering workspace's active tab
@@ -9001,6 +9002,7 @@ const Workspace = React.memo(function Workspace({
               dockIndex={dockIndex}
               onActivatePane={setActiveTerminalPane}
               onDirtyChange={handleEditorDirty}
+              onViewChange={setEditorView}
               onClose={handleTabClose}
               onSaved={onFileSaved}
             />
