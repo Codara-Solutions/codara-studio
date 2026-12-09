@@ -8174,6 +8174,7 @@ const Workspace = React.memo(function Workspace({
     recolorTabGroup,
     toggleTabGroupCollapsed,
     ungroupTabGroup,
+    setChatTabView,
   } = tabs;
   // During a workspace switch, the tab snapshot and the run selection arrive
   // in separate commits. Do not "repair" the entering workspace's active tab
@@ -8989,6 +8990,7 @@ const Workspace = React.memo(function Workspace({
               onCreateBoardRun={handleCreateBoardRun}
               onSelectRun={onSelectRun}
               onRunSnapshot={onRunSnapshot}
+              onSaveChatView={setChatTabView}
             />
           </Suspense>
           </LazyPartBoundary>

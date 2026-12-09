@@ -28,6 +28,7 @@ import {
 import type {
   AutomationsTab,
   ChatTab,
+  ChatTabView,
   DiffTab,
   DockableTabKind,
   EditorTab,
@@ -50,6 +51,7 @@ import type {
   WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
+import { mergeChatTabView } from "../components/chat/chat-place";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
@@ -1646,6 +1648,9 @@ export interface UseTabsApi {
   // gives an immediate visual update without waiting for the run snapshot
   // to round-trip back.
   renameChatTab: (id: TabId, title: string) => void;
+  // Record where a chat tab was left (ChatTab.view). Ignored when `workspaceId`
+  // no longer owns the store or the tab is gone.
+  setChatTabView: (workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => void;
   // Open a preview tab. `focus` defaults to true so explicit user opens
   // ("+ New preview", openInSparkBrowser) select the new tab. Automated
   // openers (dev-server URL auto-detect, the MCP preview bridge) pass
@@ -3905,6 +3910,20 @@ export function useTabs(
     });
   }, []);
 
+  const setChatTabView = useCallback((workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => {
+    if (tabsWorkspaceIdRef.current !== workspaceId) return;
+    setTabs((curr) => {
+      const index = curr.findIndex((t) => t.id === id && t.kind === "chat");
+      if (index < 0) return curr;
+      const target = curr[index] as ChatTab;
+      const view = mergeChatTabView(target.view, patch);
+      if (view === target.view) return curr;
+      const next = curr.slice();
+      next[index] = { ...target, view };
+      return next;
+    });
+  }, []);
+
   const newPreviewTab = useCallback(
     (url: string, options?: { runId?: string | null; workspaceId?: string | null; focus?: boolean; partition?: string; group?: string }): TabId => {
       const id = makeId("preview");
@@ -4677,6 +4696,7 @@ export function useTabs(
       promoteDraftChatTab,
       closeChatTabForRun,
       renameChatTab,
+      setChatTabView,
       newPreviewTab,
       openRunsTab,
       hideRunsTabs,

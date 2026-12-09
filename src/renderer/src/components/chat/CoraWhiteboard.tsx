@@ -3,6 +3,8 @@ import type { CoraWhiteboard, RunState } from "@shared/types";
 import { whiteboardFileName } from "@shared/cora-whiteboard-file";
 import CoraWhiteboardCanvas from "../whiteboard/CoraWhiteboardCanvas";
 import { renderBoardSvg, svgToPngDataUrl } from "../whiteboard/board-image";
+import type { Viewport } from "@xyflow/react";
+import { useChatPlace, whiteboardPlace } from "./chat-place";
 
 interface Props {
   run: RunState;
@@ -43,6 +45,13 @@ export default function CoraWhiteboardSurface({
   const pendingSavesRef = useRef(0);
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [notice, setNotice] = useState<string | null>(null);
+  const place = useChatPlace();
+  const [openingViewport] = useState(() => whiteboardPlace(place?.read(), run.id));
+  const leaveViewport = useCallback(
+    (viewport: Viewport | null) =>
+      place?.save({ whiteboard: viewport ? { runId: run.id, ...viewport } : undefined }),
+    [place, run.id],
+  );
 
   useEffect(() => {
     boardRef.current = board;
@@ -248,6 +257,8 @@ export default function CoraWhiteboardSurface({
           editable
           onCommit={persist}
           onAskCora={onAskCora}
+          initialViewport={openingViewport}
+          onLeaveViewport={leaveViewport}
         />
       </div>
       {notice && (
