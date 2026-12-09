@@ -1,0 +1,387 @@
+import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
+import { _electron as electron } from "playwright";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// The viewer bar and its View menu on Markdown, HTML and code files: every
+// action these tabs had before is still on screen and still works. The mode
+// switch, the zoom chip (a click resets) and the zoom steps in the menu, word
+// wrap, full screen, copy source and path, find, and on an HTML page reload,
+// developer tools and open in browser. With VIEWER_BAR_SHOTS set to a folder,
+// it also saves the bar and the open menu in dark and light, at the default
+// width and with a 480 px pane.
+
+const SHOTS = process.env.VIEWER_BAR_SHOTS;
+
+const MARKDOWN = [
+  "# Field guide",
+  "",
+  "A short page with a needle in it.",
+  "",
+  ...Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1} is here to give the page some length.\n`),
+].join("\n");
+const HTML = `<!doctype html><html><head><title>Sample page</title></head>
+<body style="font: 16px sans-serif"><h1>Sample page</h1><p>Find the needle here.</p></body></html>`;
+const CODE = Array.from(
+  { length: 30 },
+  (_, i) => `export const line${i} = "${"a long string that runs past the edge of the pane ".repeat(4)}";`,
+).join("\n");
+
+async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
+  const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
+  const home = join(root, "home");
+  const cwd = join(root, "files");
+  await mkdir(home, { recursive: true });
+  await mkdir(cwd, { recursive: true });
+  await writeFile(join(cwd, "guide.md"), MARKDOWN);
+  await writeFile(join(cwd, "page.html"), HTML);
+  await writeFile(join(cwd, "lines.ts"), CODE);
+  await writeFile(
+    join(home, "spark-state.json"),
+    JSON.stringify({
+      activeWorkspaceId: "ws-bar",
+      workspaces: [{ id: "ws-bar", name: "Bar", cwd, color: "#42D6C7", workers: [] }],
+    }),
+  );
+  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
+  const app = await electron.launch({
+    args: ["."],
+    env: {
+      ...process.env,
+      CODARA_HOME_DIR: home,
+      SPARK_HOME_DIR: home,
+      SPARK_USER_DATA_DIR: home,
+      SPARK_SKIP_LEGACY_MIGRATION: "1",
+      SPARK_NO_SHELL_INTEGRATION: "1",
+      SPARK_ALLOW_MULTI: "1",
+      CODARA_E2E_SEED_TERMINAL: "0",
+    },
+  });
+  const page = await app.firstWindow();
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await expect(page.locator('[data-workspace-id="ws-bar"]')).toBeVisible({ timeout: 30_000 });
+  const open = async (name: string) => {
+    const row = page.locator(`[data-fs-path="${join(cwd, name).replace(/\\/g, "\\\\")}"]`);
+    await expect(row).toBeVisible({ timeout: 15_000 });
+    await row.dispatchEvent("click");
+    await expect(page.getByRole("tab", { name })).toBeVisible();
+    await page.getByRole("tab", { name }).dblclick();
+  };
+  return { app, page, cwd, open };
+}
+
+const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
+
+function bar(page: Page) {
+  const view = page.locator(".viewer-bar__view:visible");
+  const menu = page.getByRole("menu", { name: "View" });
+  return {
+    view,
+    menu,
+    chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
+    row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
+    toggle: (name: string) => menu.getByRole("menuitemcheckbox", { name }),
+    async open() {
+      await view.click();
+      await expect(menu).toBeVisible();
+      // Focus moves to the first row a frame after the menu opens.
+      await expect(menu.locator(":focus")).toHaveCount(1);
+    },
+    /** The row names in order, as a screen reader walks them. */
+    async rows() {
+      return menu.locator('[role="menuitem"], [role="menuitemcheckbox"]').evaluateAll((els) =>
+        els.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? ""),
+      );
+    },
+  };
+}
+
+// As preview-zoom.spec.ts sets it: the theme classes on the root.
+async function setTheme(page: Page, mode: "dark" | "light") {
+  const id = mode === "light" ? "codara-daylight" : "codara-classic";
+  await page.evaluate(
+    ([themeMode, themeId]) => {
+      const root = document.documentElement;
+      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
+      root.classList.add(themeMode, `theme-${themeId}`);
+      root.dataset.theme = themeId;
+      root.dataset.themeMode = themeMode;
+      root.style.setProperty("color-scheme", themeMode);
+    },
+    [mode, id] as const,
+  );
+}
+
+/** Saves the bar and the open View menu, dark and light, wide and at a 480 px pane. */
+async function shots(page: Page, name: string) {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  const b = bar(page);
+  for (const mode of ["dark", "light"] as const) {
+    await setTheme(page, mode);
+    for (const width of ["default", "480"] as const) {
+      await page.setViewportSize({ width: 1400, height: 900 });
+      if (width === "480") {
+        const pane = (await b.view.evaluate((el) => el.closest(".viewer-bar")?.getBoundingClientRect().width ?? 0)) || 0;
+        await page.setViewportSize({ width: Math.round(1400 - (pane - 480)), height: 900 });
+      }
+      await page.waitForTimeout(300);
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-bar.png`) });
+      await b.open();
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-menu.png`) });
+      await page.keyboard.press("Escape");
+      await expect(b.menu).toHaveCount(0);
+    }
+  }
+  await page.setViewportSize({ width: 1400, height: 900 });
+  await setTheme(page, "dark");
+}
+
+test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find", async () => {
+  test.setTimeout(180_000);
+  const { app, page, cwd, open } = await studio();
+  try {
+    const b = bar(page);
+    await open("guide.md");
+    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
+    // In Edit: no zoom; word wrap, share and find.
+    await expect(b.chip).toHaveCount(0);
+    await b.open();
+    await expect(b.menu.getByRole("group", { name: "Zoom" })).toHaveCount(0);
+    expect(await b.rows()).toEqual(["Word wrap", "Copy source", "Copy path", expect.stringMatching(/^Reveal in /), "Find"]);
+    const wrap = b.toggle("Word wrap");
+    const wrapped = await wrap.getAttribute("aria-checked");
+    await wrap.click();
+    await expect(b.menu).toHaveCount(0);
+    await b.open();
+    await expect(b.toggle("Word wrap")).toHaveAttribute("aria-checked", wrapped === "true" ? "false" : "true");
+    await b.toggle("Word wrap").click();
+    if (SHOTS) await shots(page, "markdown-edit");
+
+    // Preview: the chip, at 100% too, and the zoom steps in the menu.
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveAttribute("aria-pressed", "true");
+    const preview = page.locator(".spark-markdown:visible");
+    await expect(preview).toBeVisible({ timeout: 15_000 });
+    await expect(b.chip).toHaveText("100%");
+    await b.open();
+    expect(await b.rows()).toEqual([
+      "Zoom out",
+      "Zoom 100%, reset",
+      "Zoom in",
+      "Full screen",
+      "Copy source",
+      "Copy path",
+      expect.stringMatching(/^Reveal in /),
+      "Find",
+    ]);
+    await b.row("Zoom in").click();
+    await expect(b.chip).toHaveText("110%");
+    // A zoom step keeps the menu open.
+    await b.row("Zoom in").click();
+    await expect(b.chip).toHaveText("125%");
+    await b.row("Zoom out").click();
+    await expect(b.chip).toHaveText("110%");
+    await b.row(/^Zoom 110%/).click();
+    await expect(b.chip).toHaveText("100%");
+    await page.keyboard.press("Escape");
+    await expect(b.menu).toHaveCount(0);
+    await expect(b.view).toBeFocused();
+    // The keys still zoom, and the chip resets.
+    await preview.click({ position: { x: 20, y: 20 } });
+    await page.keyboard.press("Control+=");
+    await expect(b.chip).toHaveText("110%");
+    await b.chip.click();
+    await expect(b.chip).toHaveText("100%");
+    if (SHOTS) {
+      await page.keyboard.press("Control+=");
+      await page.keyboard.press("Control+=");
+      await shots(page, "markdown-preview");
+      await b.chip.click();
+    }
+
+    // Full screen, and back from the menu and with Escape. Full screen, the
+    // bar spans the window: View sits at its right edge.
+    const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
+    expect(await fullscreenOn()).toBe(false);
+    await b.open();
+    await b.row("Full screen").click();
+    await expect.poll(fullscreenOn).toBe(true);
+    await b.open();
+    await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
+    // Escape with the menu open closes the menu, not full screen.
+    await page.keyboard.press("Escape");
+    await expect(b.menu).toHaveCount(0);
+    await expect.poll(fullscreenOn).toBe(true);
+    await b.open();
+    await b.row("Leave full screen").click();
+    await expect.poll(fullscreenOn).toBe(false);
+    await b.open();
+    await b.row("Full screen").click();
+    await expect.poll(fullscreenOn).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(fullscreenOn).toBe(false);
+
+    // Copy source and path, each confirmed on the View button.
+    await b.open();
+    await b.row("Copy source").click();
+    await expect.poll(() => clipboardText(app)).toBe(MARKDOWN);
+    await expect(b.view).toContainText("Copied");
+    await b.open();
+    await b.row("Copy path").click();
+    await expect.poll(() => clipboardText(app)).toBe(join(cwd, "guide.md"));
+
+    // Find opens the preview's find bar.
+    await b.open();
+    await b.row("Find").click();
+    const find = page.locator(".codara-find:visible");
+    await expect(find).toHaveAttribute("aria-label", "Find in Markdown preview");
+    await find.getByRole("textbox", { name: "Find", exact: true }).fill("needle");
+    await expect(find.getByRole("status")).toHaveText(/ of 1$/);
+    await page.keyboard.press("Escape");
+
+    // Back to Edit with the switch.
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.locator(".cm-content:visible")).toBeVisible();
+    await expect(b.chip).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("HTML file: chip and menu zoom, reload, developer tools, open in browser, copy and find", async () => {
+  test.setTimeout(180_000);
+  const { app, page, open } = await studio();
+  try {
+    const b = bar(page);
+    await open("page.html");
+    await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // The old footer (zoom, Reload, DevTools) is gone: its actions are here.
+    await expect(page.getByRole("button", { name: "DevTools", exact: true })).toHaveCount(0);
+    await b.open();
+    await expect(b.row("Reload")).toBeVisible({ timeout: 15_000 });
+    expect(await b.rows()).toEqual([
+      "Zoom out",
+      "Zoom 100%, reset",
+      "Zoom in",
+      "Full screen",
+      "Copy source",
+      "Copy path",
+      "Open in browser",
+      expect.stringMatching(/^Reveal in /),
+      "Find",
+      "Reload",
+      "Developer tools",
+    ]);
+    const zoomFactor = () =>
+      app.evaluate(({ webContents }) =>
+        webContents.getAllWebContents().find((w) => w.getType() === "webview" && w.getURL().includes("/page.html"))?.getZoomFactor(),
+      );
+    await b.row("Zoom in").click();
+    await expect(b.chip).toHaveText("110%");
+    await expect.poll(zoomFactor).toBeCloseTo(1.1, 2);
+    await b.row("Zoom out").click();
+    await b.row("Zoom out").click();
+    await expect(b.chip).toHaveText("90%");
+    await page.keyboard.press("Escape");
+    await b.chip.click();
+    await expect(b.chip).toHaveText("100%");
+    await expect.poll(zoomFactor).toBeCloseTo(1, 2);
+    if (SHOTS) await shots(page, "html-preview");
+
+    // Reload: a mark left in the page is gone after it.
+    const webview = page.locator("webview:visible");
+    await webview.evaluate((el: Electron.WebviewTag) => el.executeJavaScript("window.__mark = 7"));
+    await b.open();
+    await b.row("Reload").click();
+    await expect
+      .poll(() => webview.evaluate((el: Electron.WebviewTag) => el.executeJavaScript("window.__mark ?? null").catch(() => 7)))
+      .toBeNull();
+
+    // Developer tools for the page.
+    await b.open();
+    await b.row("Developer tools").click();
+    await expect
+      .poll(() =>
+        app.evaluate(({ webContents }) =>
+          webContents.getAllWebContents().some((w) => w.getType() === "webview" && w.isDevToolsOpened()),
+        ),
+      )
+      .toBe(true);
+    await app.evaluate(({ webContents }) => {
+      for (const w of webContents.getAllWebContents()) if (w.isDevToolsOpened()) w.closeDevTools();
+    });
+
+    // Copy source, then find in the page.
+    await b.open();
+    await b.row("Copy source").click();
+    await expect.poll(() => clipboardText(app)).toBe(HTML);
+    await b.open();
+    await b.row("Find").click();
+    await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in page");
+    await page.keyboard.press("Escape");
+
+    // Edit shows the source, with word wrap and no zoom.
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(page.locator(".cm-content:visible")).toContainText("Sample page", { timeout: 15_000 });
+    await expect(b.chip).toHaveCount(0);
+    await b.open();
+    await expect(b.toggle("Word wrap")).toBeVisible();
+    await expect(b.row("Reload")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+
+    // Open in browser: the page in a browser tab of Codara.
+    await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
+    await b.open();
+    await b.row("Open in browser").click();
+    await expect(page.getByRole("tab").filter({ hasText: "file://" })).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await app.close();
+  }
+});
+
+test("code file: word wrap, copy path, find, and the menu by keyboard", async () => {
+  test.setTimeout(120_000);
+  const { app, page, cwd, open } = await studio();
+  try {
+    const b = bar(page);
+    await open("lines.ts");
+    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
+    // No mode switch and no zoom: code has none today.
+    await expect(page.getByRole("group", { name: "File view mode" })).toHaveCount(0);
+    await expect(b.chip).toHaveCount(0);
+    // The old status-line Wrap button moved into the menu.
+    await expect(page.getByRole("button", { name: "Word wrap" })).toHaveCount(0);
+    if (SHOTS) await shots(page, "code");
+
+    // By keyboard: Enter opens, the arrows walk, Enter runs, focus returns.
+    await b.view.focus();
+    await page.keyboard.press("Enter");
+    await expect(b.menu).toBeVisible();
+    expect(await b.rows()).toEqual(["Word wrap", "Copy path", expect.stringMatching(/^Reveal in /), "Find"]);
+    const wrap = b.toggle("Word wrap");
+    await expect(wrap).toBeFocused();
+    const wrapped = await wrap.getAttribute("aria-checked");
+    const lines = () => page.locator(".cm-content:visible").evaluate((el) => el.classList.contains("cm-lineWrapping"));
+    expect(await lines()).toBe(wrapped === "true");
+    await page.keyboard.press("Enter");
+    await expect(b.menu).toHaveCount(0);
+    await expect.poll(lines).toBe(wrapped !== "true");
+    await b.open();
+    await page.keyboard.press("ArrowDown");
+    await expect(b.row("Copy path")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => clipboardText(app)).toBe(join(cwd, "lines.ts"));
+    await b.open();
+    await expect(b.row("Find")).toHaveAttribute("aria-keyshortcuts", /F$/);
+    await b.row("Find").click();
+    await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in file");
+  } finally {
+    await app.close();
+  }
+});

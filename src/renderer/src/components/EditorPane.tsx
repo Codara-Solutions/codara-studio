@@ -618,7 +618,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [],
   );
 
-  const sharePrompt = useSharePrompt(path);
+  const sharePrompt = useSharePrompt(path, shareReady);
 
   // Copy to the system clipboard. The 1200ms "Copied" is long enough to
   // confirm but short enough not to linger if the user immediately switches

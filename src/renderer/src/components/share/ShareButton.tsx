@@ -10,11 +10,13 @@ import { useShareStatus } from "./status";
 
 const SharePopover = lazy(() => import("./SharePopover"));
 
-export function useSharePrompt(path: string) {
+/** `shareable`: the file is a kind Share as link takes; else nothing is asked. */
+export function useSharePrompt(path: string, shareable: boolean) {
   const [open, setOpen] = useState(false);
-  const status = useShareStatus();
+  const status = useShareStatus(shareable);
 
   useEffect(() => {
+    if (!shareable) return;
     setOpen(pendingShareOffer(path));
     const onOffer = (event: Event) => {
       const offered = (event as CustomEvent<{ path?: string }>).detail?.path;
@@ -22,7 +24,7 @@ export function useSharePrompt(path: string) {
     };
     window.addEventListener(SHARE_OFFER_EVENT, onOffer);
     return () => window.removeEventListener(SHARE_OFFER_EVENT, onOffer);
-  }, [path]);
+  }, [path, shareable]);
 
   const close = useCallback(() => {
     clearShareOffer(path);

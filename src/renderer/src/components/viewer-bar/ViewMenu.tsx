@@ -58,6 +58,9 @@ export default function ViewMenu({
         aria-expanded={row.options ? openSub === row.id : undefined}
         className={`spark-menu-item${openSub === row.id ? " is-active" : ""}`}
         data-view-row={row.id}
+        // The name is the action; the keys are said as its shortcut.
+        aria-label={row.value ? `${row.label}, ${row.value}` : row.label}
+        aria-keyshortcuts={row.keys?.length ? keyShortcuts(row.keys) : undefined}
         disabled={row.disabled}
         title={row.title}
         onClick={() => run(row)}
@@ -122,6 +125,13 @@ function findRow(spec: ViewMenuSpec, id: string): MenuItemRow | null {
     for (const row of section.rows) if (row.kind !== "custom" && row.id === id) return row;
   }
   return null;
+}
+
+const KEY_NAMES: Record<string, string> = { Ctrl: "Control", "⌃": "Control", "⌘": "Meta", Win: "Meta", "⇧": "Shift", "⌥": "Alt", Esc: "Escape" };
+
+/** The caps as aria-keyshortcuts wants them: "Control+F". */
+export function keyShortcuts(keys: string[]): string {
+  return keys.map((key) => KEY_NAMES[key] ?? key).join("+");
 }
 
 export function Keys({ keys }: { keys: string[] }) {
