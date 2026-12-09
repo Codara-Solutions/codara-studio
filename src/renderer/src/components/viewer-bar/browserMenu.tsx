@@ -1,4 +1,4 @@
-import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
+import { DevToolsIcon, ExternalLinkIcon, ReloadIcon, SunIcon } from "../icons";
 import { DevicesIcon } from "../Preview/capture/icons";
 import { SCHEME_CHOICES, type SchemeChoice } from "../Preview/capture/responsiveScheme";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
@@ -40,6 +40,9 @@ export interface BrowserMenuInput {
   };
 }
 
+/** A browser tab's zoom always resets to 100%: there is no file it opened at. */
+export const BROWSER_RESET_HINT = "Click to reset to 100%";
+
 export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
   const { run, hasPage } = input;
   const noPage = !hasPage;
@@ -58,7 +61,7 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
     const current = SCHEME_CHOICES.find((choice) => choice.id === input.scheme) ?? SCHEME_CHOICES[0];
     view.push({
       id: "scheme",
-      icon: <SchemeIcon />,
+      icon: <SunIcon size={13} />,
       label: "Color scheme",
       value: current.label,
       options: SCHEME_CHOICES.map((choice) => ({
@@ -84,6 +87,7 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
         id: "copy-tab-id",
         icon: <CopyIcon size={13} />,
         label: "Copy tab id for an agent",
+        hint: input.tabId,
         title: `Copies ${input.tabId}, which agents pass as tabId`,
         onSelect: () => run.copyTabId("id"),
       },
@@ -130,6 +134,7 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
           onZoomOut: () => zoom.apply("out"),
           onZoomIn: () => zoom.apply("in"),
           onReset: () => zoom.apply("reset"),
+          resetHint: BROWSER_RESET_HINT,
           focus: zoom.focus,
         }
       : null,
@@ -137,23 +142,4 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
     share,
     tools,
   };
-}
-
-// The sun of the agent sleep controls, on the 14px grid.
-function SchemeIcon() {
-  return (
-    <svg
-      width={13}
-      height={13}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.2"
-      strokeLinecap="round"
-      aria-hidden
-    >
-      <circle cx="7" cy="7" r="2.4" />
-      <path d="M7 1.4 V2.6 M7 11.4 V12.6 M1.4 7 H2.6 M11.4 7 H12.6 M3 3 L3.8 3.8 M10.2 10.2 L11 11 M11 3 L10.2 3.8 M3.8 10.2 L3 11" />
-    </svg>
-  );
 }

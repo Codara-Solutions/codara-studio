@@ -700,7 +700,7 @@ gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.s
 runs the bar and menu on Markdown, HTML and code tabs in the built app),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
-only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
+only),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage

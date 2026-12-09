@@ -115,6 +115,9 @@ async function main() {
     row.onReset();
     row.focus();
     assert.deepEqual(calls, ["zoom:in", "zoom:out", "zoom:reset", "focus"]);
+    // No file to go back to: the level's tooltip says where a click goes.
+    assert.equal(row.resetHint, "Click to reset to 100%");
+    assert.equal(M.BROWSER_RESET_HINT, "Click to reset to 100%");
     assert.equal(M.browserViewMenu(input({ zoom: null })).zoom, null);
   });
 
@@ -126,8 +129,10 @@ async function main() {
     assert.equal(rowOf(spec, "scheme"), undefined);
   });
 
-  test("the tab id rows need a registered tab; the tooltip names the id", () => {
+  test("the tab id rows need a registered tab; the row shows the id, the tooltip names it", () => {
     const spec = M.browserViewMenu(input());
+    assert.equal(rowOf(spec, "copy-tab-id").hint, "preview-abc");
+    assert.equal(rowOf(spec, "copy-tab-reference").hint, undefined);
     assert.equal(rowOf(spec, "copy-tab-id").title, "Copies preview-abc, which agents pass as tabId");
     assert.deepEqual(M.browserViewMenu(input({ tabId: null })).share.map((r) => r.id), ["open-external"]);
   });

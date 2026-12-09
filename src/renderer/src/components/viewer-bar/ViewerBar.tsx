@@ -4,7 +4,7 @@ import { CheckIcon, ChevronDownIcon } from "../Preview/toolbar/icons";
 import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import { ViewIcon, ZoomIcon } from "./icons";
 import ViewMenu from "./ViewMenu";
-import { focusToReturn, type ViewMenuSpec } from "./menuModel";
+import { focusToReturn, RESET_TO_OPENED, type ViewMenuSpec } from "./menuModel";
 import "../Preview/browser-pane.css";
 import "./viewer-bar.css";
 
@@ -126,8 +126,13 @@ export function ViewMenuButton({
         aria-expanded={open}
         aria-label="View"
         title="Zoom, view, share and tools"
-        onMouseDown={() => {
-          if (!open) returnRef.current = focusToReturn(document.activeElement);
+        onMouseDown={(event) => {
+          if (open) return;
+          returnRef.current = focusToReturn(document.activeElement);
+          // Given focus by the keyboard (Escape hands it back), View keeps that
+          // focus through a click, and the first row would take its focus ring
+          // as the menu opens. Blurred here, the click focuses it as a mouse does.
+          if (document.activeElement === event.currentTarget) event.currentTarget.blur();
         }}
         onKeyDown={(event) => {
           if (!open && (event.key === "Enter" || event.key === " ")) returnRef.current = event.currentTarget;
@@ -175,13 +180,22 @@ export function ViewMenuButton({
  * The zoom level, always shown, 100% too. A click goes back to how the file
  * opened; minus and plus are in the View menu and on the keys.
  */
-export function ZoomChip({ text, onReset }: { text: string; onReset: () => void }) {
+export function ZoomChip({
+  text,
+  onReset,
+  resetHint = RESET_TO_OPENED,
+}: {
+  text: string;
+  onReset: () => void;
+  /** What the click does, for the tooltip; a browser tab says "Click to reset to 100%". */
+  resetHint?: string;
+}) {
   return (
     <button
       type="button"
       className="bp-chip viewer-bar__chip"
       data-testid="viewer-zoom-level"
-      title="Zoom. Ctrl + wheel, Ctrl + and Ctrl −. Click to go back to how the file opened"
+      title={`Zoom. Ctrl + wheel, Ctrl + and Ctrl −. ${resetHint}`}
       aria-label={`Zoom ${text}, reset`}
       onClick={onReset}
     >
