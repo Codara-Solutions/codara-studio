@@ -23,7 +23,7 @@ export default function ViewerBar({
   notice,
   forceLocal,
   menuZIndex,
-  shown = true,
+  shown,
 }: {
   left?: ReactNode;
   /** The type's own control: Preview / Edit, Table / Source, the sheet. */
@@ -40,9 +40,9 @@ export default function ViewerBar({
   /**
    * Whether the bar's tab is on screen. A hidden tab stays mounted, and its
    * menu, drawn on the page body, would float over the next tab and keep
-   * its keys: it closes as the tab hides.
+   * its keys: it closes as the tab hides. Required, so no viewer forgets it.
    */
-  shown?: boolean;
+  shown: boolean;
 }) {
   const ownRef = useRef<HTMLButtonElement>(null);
   const anchorRef = viewButtonRef ?? ownRef;

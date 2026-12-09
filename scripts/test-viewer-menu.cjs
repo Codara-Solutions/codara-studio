@@ -25,6 +25,7 @@ async function load() {
         'export { Submenu } from "./ViewMenu";',
         'export { ctrl } from "../../shortcuts/chord";',
         'export { openFindIn, registerFindTarget } from "../find/find-router";',
+        'export { DockablePaneBar, DockSlotTabIdContext, registerDockChromeSlot } from "../../tabs/dockChromeSlot";',
       ].join("\n"),
       resolveDir: BAR,
       loader: "ts",
@@ -232,12 +233,46 @@ async function main() {
   test("the bar's menu closes when its tab hides, and gives focus back to View only after Escape", () => {
     const fs = require("node:fs");
     const bar = fs.readFileSync(path.join(BAR, "ViewerBar.tsx"), "utf8");
+    // Required, so the typecheck makes every viewer pass its tab's visibility.
+    assert.match(bar, /^\s*shown: boolean;$/m);
     assert.match(bar, /open=\{open && shown\}/);
     assert.match(bar, /if \(!shown\) setOpen\(false\)/);
     assert.match(bar, /reason === "escape"/);
     const anchored = fs.readFileSync(path.join(BAR, "..", "chat", "composer", "AnchoredMenu.tsx"), "utf8");
     assert.match(anchored, /onClose\("escape"\)/);
     assert.match(anchored, /onClose\("outside"\)/);
+  });
+
+  test("docked, the bar's controls keep their .viewer-bar size container, so a narrow docked pane drops View's word too", () => {
+    const { renderToStaticMarkup } = require("react-dom/server");
+    const { createElement } = require("react");
+    const reactDom = require("react-dom");
+    const realPortal = reactDom.createPortal;
+    // The server renderer has no portals: draw what would cross into the band in place.
+    reactDom.createPortal = (node) => node;
+    let docked, local, plain;
+    try {
+      M.registerDockChromeSlot("tab-1", {});
+      const bar = (tabId, className) =>
+        renderToStaticMarkup(
+          createElement(
+            M.DockSlotTabIdContext.Provider,
+            { value: tabId },
+            createElement(M.DockablePaneBar, { className, style: { gap: 6, padding: "0 6px" } }, createElement("button", null, "View")),
+          ),
+        );
+      docked = bar("tab-1", "viewer-bar");
+      local = bar(null, "viewer-bar");
+      plain = bar("tab-1", undefined);
+    } finally {
+      reactDom.createPortal = realPortal;
+    }
+    assert.match(docked, /^<div class="viewer-bar" style="[^"]*flex:1[^"]*pointer-events:none[^"]*"><button>View<\/button><\/div>$/);
+    // Docked, the band's own padding stands; the bar's does not come along.
+    assert.doesNotMatch(docked, /padding/);
+    assert.match(local, /^<div class="viewer-bar" style="[^"]*height:32px/);
+    // A bar without a class crosses bare, as before.
+    assert.equal(plain, "<button>View</button>");
   });
 
   test("Find from the menu opens the innermost live document inside the pane", () => {
