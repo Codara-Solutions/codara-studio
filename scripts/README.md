@@ -506,6 +506,9 @@ the current Firefox and on ESR 153.
 `test-ipc-gate-default`, `test-trusted-sender`, `test-fs-sandbox`,
 `test-navigation-allowlist`, `test-declared-deps` (every module the main and
 preload bundles load at runtime is a declared dependency),
+`test-lockfile-security-floors` (every copy of a package with a fixed
+security advisory, in both lockfiles, is at or above the fixed version, and
+the overrides that hold Pi's pinned copies up are still there),
 `test-bundled-resources`, `test-renderer-chunks.mjs` (size budget of the
 renderer's JavaScript), `test-appimage-launch` (only the process running
 from an AppImage's mount keeps its APPIMAGE, so electron-updater cannot
@@ -694,6 +697,9 @@ in Codara's own folder, which a failed read never lets a save wipe),
 saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-tabs`,
 `test-workspace-colors`, `test-explorer-clipboard`, `test-file-tree-marquee`,
 `test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`,
+`test-viewer-menu` (the viewer bar's View menu: its fixed section order,
+where a sub-menu opens in a wide and a 480 px pane, the rows each file type
+gets, and Find reaching the document inside a pane),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage

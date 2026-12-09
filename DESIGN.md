@@ -1859,8 +1859,6 @@ open ask), the thread (his prompts on the right, the agent's one answer per
 question on the left, oldest at the top), a "New since you looked" line, and
 one line for what still runs in the tab. Nothing in it is a button: pressing a
 prompt, an answer or an ask scrolls that tab's terminal to where it came from.
-(Built in two steps: the away summary, the "New since you looked" line and
-the press to scroll come with the second.)
 On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
 can use what it records. Only a stored "off" keeps it off.
 
@@ -1950,6 +1948,32 @@ terminal, where the agent is.
   waiting:") is cut; a "Still waiting" line that repeats open asks adds no
   card; a line under Need from you that says nothing is needed is no ask; a
   message that says nothing came of the turn is no result.
+- While you were away: when he comes back to the tab after more than 10
+  minutes out of focus (another pane in front, or the window without focus),
+  a box at the top says "While you were away · 14 min" with at most three
+  lines: the headlines the thread and the cards already show (an ask's
+  question, an answer's or a "+ New" line's first sentence), each with its
+  state dot, an ask first, then a failure, then the newest. Only what came
+  while he was away; nothing when nothing came. It stays for that visit.
+- New since you looked: one line, "New since you looked", before the first
+  answer or "+ New" line that came after he last had this tab in front
+  (inside an older answer when only its "+ New" lines are new). His own
+  prompts are not news. It replaces Got it: nothing is marked by hand. When
+  he last looked is saved per pane in localStorage when the pane leaves the
+  front or the window loses focus; never looked, no line. When what came is
+  taller than the thread, it opens at that line instead of the bottom.
+- Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
+  ask scrolls that tab's terminal to where it was said and lights the line
+  for a moment (`terminalReveal.ts`); a tab not in front is brought to
+  the front first. The terminal looks for the words' start in its own
+  scrollback, newest first (Markdown marks, box lines and the TUI's bullets
+  aside, a line read with the next), so nothing is marked while the agent
+  writes. Scrolled out of the scrollback, or never printed: only a quiet "No
+  longer in the terminal" under the line for four seconds. Claude Code draws
+  its own full screen and keeps no scrollback: only what is on its screen
+  can be lit, and the rest says "Not on screen: scroll up in the terminal"
+  (scrolled up inside it, a second press finds it). A link in an answer opens instead; a press that ends a
+  text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
   runs, else "N things running in this tab", else "Nothing running".
@@ -1958,7 +1982,8 @@ terminal, where the agent is.
   live line changes at most once a minute (`throttleCatchUpLive`); a prompt
   in its pane shows and goes at once.
 - Colour only for state: a warm card for Your move, a red edge for Failed, a
-  green bar for "+ New", muted ink for the rest.
+  green bar for "+ New" (red when that line is what made the answer Failed),
+  muted ink for the rest.
 - At most 20 exchanges per session, kept in `<codara home>/catch-up.json`
   with the panes' asks and reports; it survives a restart and closing a pane
   removes its entries. A plain instruction's result is still a Finished
@@ -2094,3 +2119,68 @@ or more. Only the lanes fell under them.
   Workspace rail while other branches rework them, and the step digits) are
   the `ALLOWED` list at the top of the spec, each with its reason.
   `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
+
+## Viewer bar and View menu (2026-12)
+
+**Chosen:** every file viewer gets one short bar and one menu (variant B of
+the menus design round). On the bar's right end, in this order: the type's
+own control (Preview / Edit, Table / Source), a **zoom chip** ("100%", always
+shown, a click goes back to how the file opened) and a **View** button (eye,
+the word "View", a small arrow). View opens the **View menu**, which holds
+everything else the tab can do, in sections that keep one order in every
+type: **Zoom**, **View**, the type's own section, **Share**, **Tools**. The
+parts live in `src/renderer/src/components/viewer-bar/` (`ViewerBar`,
+`ZoomChip`, `ViewMenu`, `menuModel`); a viewer hands its zoom and tools up
+through `viewerControls` and the tab builds the menu (`fileMenus` for
+Markdown, HTML and code or text, the first three types to move, wired in
+the next pull request of the stack).
+
+**Why:** the owner (2026-12-09) found a "100%" button beside the minus and
+plus he already had, and asked to rethink the sub-menus of every file type
+and the browser so they look good. Each viewer had grown its own toolbar,
+footer and words; the same action sat in different places and names. He
+picked B and its chip and word variants ("B is also my favourite", "yes
+looks good").
+
+**Rejected:** a Fit button on the bar (a viewer that fits does it on open,
+and the chip resets to that); minus and plus on the bar (the menu and the
+keys have them, the chip shows the level); an icon-only View (the word
+is shown while there is room).
+
+**Rules it implies:**
+
+- Section order is fixed: Zoom (or, for video and audio, the playback
+  sliders), View, the type's section, Share, Tools. An empty section is not
+  drawn. A type never reorders them.
+- The same action has the same words and icon in every type (Word wrap,
+  Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
+  Explorer / File Manager, Find, Reload, Developer tools).
+- A row shows its keys right-aligned, one cap per key, only where those keys
+  work in that tab today (no F11 or F12 for a file, no Ctrl R for an HTML
+  file's page). A row carries its binding's chord, and the shortcuts
+  table's helpers (`chordToDisplay`, `chordToAria`) give both the caps and
+  the `aria-keyshortcuts` screen readers hear.
+- A right end column holds a toggle's check mark and a sub-menu's arrow, so
+  labels and keys line up across rows.
+- A sub-menu opens to the left of the menu, level with its row (View sits at
+  the pane's right end). When the pane leaves no room (480 px), it drops under
+  its row, inside the menu. It stays inside the pane (`placeSubmenu`).
+- The chip is always shown, 100% too, and a click resets. Its name says so
+  ("Zoom 110%, reset"). Minus and plus are in the menu's Zoom row, which
+  keeps the menu open so the level can be stepped and read.
+- View shows its word, and only its eye and arrow when the bar is under
+  400 px wide. A row that copies says "Copied" on the View button for a
+  moment and to screen readers.
+- A row that ran gives focus back to where it was before the menu opened
+  (the editor, the page), so typing and the zoom keys keep landing there.
+  Escape closes the menu (not full screen) and returns to View; a click
+  elsewhere, another pane's View too, leaves focus where it lands. The
+  menu closes when its tab is hidden (`shown`).
+- Menus are solid surfaces from the existing tokens and menu parts
+  (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
+- Rows are only actions the tab already has; a new action is its own
+  decision, added to the type's section or Tools in this order.
+- `scripts/test-viewer-menu.cjs` checks the order, the placement and the
+  rows of each type; the pull request that wires the bar into the file tabs
+  adds `tests/e2e/viewer-bar-menu.spec.ts`, proving every old action on
+  Markdown, HTML and code tabs is in the bar or menu and works.

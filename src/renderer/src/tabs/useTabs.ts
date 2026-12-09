@@ -76,6 +76,7 @@ import {
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
 import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
+import { mergeTabView, sanitizeDiffTabView, savesTabView, withoutRunOnlyTabViews, type ScopedTabView } from "./tabView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
   extractMergedTab,
@@ -704,6 +705,11 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number):
         if (view) tab.view = view;
         else delete tab.view;
       }
+      if (tab.kind === "diff") {
+        const view = sanitizeDiffTabView(tab.view);
+        if (view) tab.view = view;
+        else delete tab.view;
+      }
       if (tab.kind === "runs" && (tab.title === "Runs" || tab.title === "Ops")) tab.title = "Runs";
     }
     parsed.tabs = trimTabsScrollback(parsed.tabs, scrollbackLineLimit);
@@ -781,7 +787,7 @@ function persist(
       v: TAB_VERSION,
       tabs: trimTabsScrollback(
         stripTransientTerminalState(
-          normalizeTerminalTitles(normalizeTabGroups(tabs)),
+          withoutRunOnlyTabViews(normalizeTerminalTitles(normalizeTabGroups(tabs))),
           persistAgentState,
         ),
         scrollbackLineLimit,
@@ -818,9 +824,9 @@ function persistBackgroundPreviews(workspaceId: string, tabs: Tab[]): void {
 
 // The workspace on screen persists on its own; one in the background only
 // through its saved blob, where this tab's view is replaced in place.
-function persistBackgroundEditorView(workspaceId: string, tab: Tab | undefined): void {
+function persistBackgroundTabView(workspaceId: string, tab: Tab | undefined): void {
   const key = storageKey(workspaceId);
-  if (!key || tab?.kind !== "editor") return;
+  if (!key || !tab || !("view" in tab) || !savesTabView(tab.kind)) return;
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return;
@@ -828,7 +834,7 @@ function persistBackgroundEditorView(workspaceId: string, tab: Tab | undefined):
     if (!saved?.tabs?.some((t) => t.id === tab.id)) return;
     window.localStorage.setItem(key, JSON.stringify({
       ...saved,
-      tabs: saved.tabs.map((t) => (t.id === tab.id && t.kind === "editor" ? { ...t, view: tab.view } : t)),
+      tabs: saved.tabs.map((t) => (t.id === tab.id && t.kind === tab.kind ? { ...t, view: tab.view } : t)),
     }));
   } catch {
     // Match normal layout persistence when storage is unavailable or full.
@@ -1729,6 +1735,8 @@ export interface UseTabsApi {
   // in whichever workspace holds the tab: a viewer saves its last scroll as it
   // unmounts, after a workspace switch has already swapped the tab list.
   setEditorView: (id: TabId, path: string, patch: EditorViewPatch) => void;
+  // The same for a diff, review, Automations or Usage tab (tabView.ts).
+  setTabView: (id: TabId, scope: string, patch: Record<string, unknown>) => void;
   // Promote a preview commit-diff tab to persistent (double-click its pill).
   pinDiffTab: (id: TabId) => void;
   setEditorEntry: (oldPath: string, entry: FsEntry) => void;
@@ -4559,15 +4567,18 @@ export function useTabs(
     );
   }, []);
 
-  const setEditorView = useCallback((id: TabId, path: string, patch: EditorViewPatch) => {
+  // Replaces one tab's view record, in whichever workspace holds the tab: a
+  // surface saves what still waits in it as it unmounts, after a workspace
+  // switch has already swapped the tab list.
+  const updateTabView = useCallback((id: TabId, change: (tab: Tab) => Tab) => {
     const update = (tabs: Tab[]) => {
       let changed = false;
       const next = tabs.map((tab) => {
-        if (tab.id !== id || tab.kind !== "editor" || tab.path !== path) return tab;
-        const view = mergeEditorView(tab.view, path, patch);
-        if (view === tab.view) return tab;
+        if (tab.id !== id) return tab;
+        const updated = change(tab);
+        if (updated === tab) return tab;
         changed = true;
-        return { ...tab, view };
+        return updated;
       });
       return changed ? next : tabs;
     };
@@ -4586,11 +4597,31 @@ export function useTabs(
       window.requestAnimationFrame(() => {
         window.setTimeout(() => {
           const tab = liveWorkspaceTabsRef.current.get(workspaceId)?.tabs.find((t) => t.id === id);
-          persistBackgroundEditorView(workspaceId, tab);
+          persistBackgroundTabView(workspaceId, tab);
         }, 0);
       });
     }
   }, []);
+
+  const setEditorView = useCallback(
+    (id: TabId, path: string, patch: EditorViewPatch) =>
+      updateTabView(id, (tab) => {
+        if (tab.kind !== "editor" || tab.path !== path) return tab;
+        const view = mergeEditorView(tab.view, path, patch);
+        return view === tab.view ? tab : { ...tab, view };
+      }),
+    [updateTabView],
+  );
+
+  const setTabView = useCallback(
+    (id: TabId, scope: string, patch: Record<string, unknown>) =>
+      updateTabView(id, (tab) => {
+        if (tab.kind !== "diff" && tab.kind !== "automations" && tab.kind !== "usage") return tab;
+        const view = mergeTabView<ScopedTabView>(tab.view, scope, patch);
+        return view === tab.view ? tab : ({ ...tab, view } as Tab);
+      }),
+    [updateTabView],
+  );
 
   // Promote a preview commit-diff tab to persistent (double-click on its pill).
   const pinDiffTab = useCallback((id: TabId) => {
@@ -4812,6 +4843,7 @@ export function useTabs(
       openEditorTab,
       pinEditorTab,
       setEditorView,
+      setTabView,
       pinDiffTab,
       setEditorEntry,
       closeEditorByPath,
