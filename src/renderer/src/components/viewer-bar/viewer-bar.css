@@ -1,0 +1,116 @@
+/* The viewer bar and its View menu (DESIGN.md, "Viewer bar and View menu").
+   Built on the browser pane's parts (bp-tool, bp-chip, bp-menu) and the
+   app's tokens; nothing here adds a colour. */
+
+.viewer-bar {
+  container: viewer-bar / inline-size;
+  min-width: 0;
+}
+.viewer-bar__spacer {
+  margin-right: auto;
+}
+/* Docked, the bar's controls sit in the chrome band's pointer-none slot. */
+.viewer-bar__chip,
+.viewer-bar__view {
+  pointer-events: auto;
+}
+.viewer-bar__chip {
+  height: 24px;
+  gap: 5px;
+  padding: 0 7px;
+}
+.viewer-bar__view {
+  gap: 6px;
+}
+/* Open, View stays tinted under the pointer too (hover would win otherwise). */
+.viewer-bar__view.bp-tool[aria-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+/* With no room for the word, View is its eye and arrow. */
+@container viewer-bar (max-width: 400px) {
+  .viewer-bar__view .bp-tool__label {
+    display: none;
+  }
+  .viewer-bar__view {
+    gap: 2px;
+    padding: 0 6px;
+  }
+}
+
+.view-menu {
+  width: 310px;
+}
+.view-menu__value {
+  flex: 0 0 auto;
+  color: var(--ink-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.view-menu__value.is-mono {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.view-menu__keys {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 3px;
+}
+.view-menu__end {
+  color: var(--accent-text);
+}
+
+.view-menu__zoom {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 8px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.view-menu__zoom-label {
+  flex: 1 0 auto;
+}
+.view-menu__zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.view-menu__step {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+.view-menu__level {
+  min-width: 48px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: default;
+}
+.view-menu__level:hover {
+  background: var(--hover);
+}
+.view-menu__step:focus-visible,
+.view-menu__level:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* A list's choices, beside the menu or dropped under its row. */
+.view-menu__sub {
+  position: absolute;
+  z-index: 1;
+  min-width: 200px;
+}

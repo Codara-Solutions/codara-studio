@@ -1,0 +1,64 @@
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import type { ZoomAction } from "../zoom/zoom-math";
+
+// What a viewer inside a file tab hands up to the tab's bar: its zoom, and the
+// tools only it can run (an HTML page's reload and developer tools). The tab
+// owns one store; the viewer writes into it and only the bar reads it, so a
+// zoom step re-renders the bar and not the whole editor pane.
+
+export interface ViewerZoomHandle {
+  level: number;
+  apply: (action: ZoomAction) => void;
+  /** Gives the viewer focus back, so the zoom keys reach it after a click on the bar. */
+  focus: () => void;
+}
+
+export interface ViewerControls {
+  zoom?: ViewerZoomHandle;
+  reload?: () => void;
+  devTools?: () => void;
+}
+
+export interface ViewerControlsStore {
+  get: () => ViewerControls;
+  set: (patch: Partial<ViewerControls>) => void;
+  subscribe: (listener: () => void) => () => void;
+}
+
+export function createViewerControlsStore(): ViewerControlsStore {
+  let state: ViewerControls = {};
+  const listeners = new Set<() => void>();
+  return {
+    get: () => state,
+    set: (patch) => {
+      const next = { ...state, ...patch };
+      if ((Object.keys(next) as Array<keyof ViewerControls>).every((key) => next[key] === state[key])) return;
+      state = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+export const ViewerControlsContext = createContext<ViewerControlsStore | null>(null);
+
+const EMPTY: ViewerControls = {};
+const noSubscribe = () => () => undefined;
+
+export function useViewerControls(store: ViewerControlsStore | null): ViewerControls {
+  return useSyncExternalStore(store?.subscribe ?? noSubscribe, store?.get ?? (() => EMPTY));
+}
+
+/** Puts one control on the tab's bar while this viewer is mounted. */
+export function usePublishViewerControl<K extends keyof ViewerControls>(key: K, value: ViewerControls[K]): void {
+  const store = useContext(ViewerControlsContext);
+  useEffect(() => {
+    store?.set({ [key]: value } as Partial<ViewerControls>);
+  }, [store, key, value]);
+  useEffect(() => () => store?.set({ [key]: undefined } as Partial<ViewerControls>), [store, key]);
+}
