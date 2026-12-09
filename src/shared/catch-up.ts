@@ -1583,9 +1583,12 @@ export type CatchUpLiveMemo = Readonly<Record<string, CatchUpLiveShown>>;
 export function catchUpLiveLines(lines: readonly AgentLine[]): CatchUpLive[] {
   const wanted: CatchUpLive[] = [];
   for (const line of lines) {
-    if ((line.state !== "working" && line.state !== "needs-you") || !line.target) continue;
-    if (line.state === "needs-you" && line.fromOpenQuestion) continue;
-    if (line.state === "working") {
+    // A prompt it raised and the user has not looked at keeps the rail's line
+    // on needs you; the panel shows what the agent does now.
+    const state = line.ownState ?? line.state;
+    if ((state !== "working" && state !== "needs-you") || !line.target) continue;
+    if (state === "needs-you" && line.fromOpenQuestion) continue;
+    if (state === "working") {
       const note = catchUpRunningNote(line);
       wanted.push({
         key: line.key,
@@ -1666,6 +1669,11 @@ export function throttleCatchUpLive(
       // A step says what the agent is doing in this stretch of work: once
       // its turn is over, its step cleared or a new stretch began, it is not
       // held for the minute. What comes after it waits for the minute again.
+      out[key] = { entry: want, at: now };
+    } else if (before.entry?.kind === "asking") {
+      // A prompt in the pane says the user must act. Once the agent took its
+      // answer, went back to work, ended its turn or its pane closed, a card
+      // held for the minute would ask for what nothing waits on.
       out[key] = { entry: want, at: now };
     } else if (now - before.at >= minMs) {
       out[key] = { entry: want, at: now };

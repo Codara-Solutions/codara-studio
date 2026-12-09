@@ -1929,7 +1929,12 @@ terminal, where the agent is.
 - Your move: one card per open ask, the question first, then the rest of the
   ask's own words, its options (at most four, then "+N more") and the agent's
   pick, and "asked 3 times since 2h ago" when asked again. A prompt the agent
-  shows in its pane (a permission, a choice) is a card too. The cards sit
+  shows in its pane (a permission, a choice, trusting a folder) is a card
+  too, for as long as it is up: it goes the moment the agent takes the
+  answer and works again, ends its turn or its pane closes, not a minute
+  later, and an alert for it he has not seen keeps the rail's needs you but
+  not the card (9 Dec 2026: a trust question answered at once stayed a card,
+  counted in the header, while the agent answered prompts). The cards sit
   above the thread, not in it, so they stay in view while the thread keeps its
   newest end in view; past 45% of the panel they scroll on their own. With no
   card, one quiet line says "Nothing needs you in this tab."; with no card and

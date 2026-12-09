@@ -651,6 +651,29 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   assert.equal(mod.newerCatchUpLiveCount([live("Back at it")], step.shown), 1);
 });
 
+test("a prompt in the pane goes at once when the agent takes its answer; a report's ask stays open", ({ mod }) => {
+  const live = (text, kind, since = 0) => ({ key: "pane:p1", kind, name: "Claude Code", text, since });
+  const asked = live("trust this folder", "asking");
+  const first = mod.throttleCatchUpLive({}, [asked], 0);
+  assert.deepEqual(first.shown.map((e) => e.kind), ["asking"], "the prompt shows at once");
+  // Answered 3 seconds later: the agent works, its turn ends, its pane closes.
+  const working = mod.throttleCatchUpLive(first.memo, [live("Reading README.md", "running", 3_000)], 3_000);
+  assert.deepEqual(working.shown.map((e) => e.kind), ["running"], "working again: the card goes at once");
+  assert.equal(working.wakeAt, null);
+  assert.deepEqual(mod.throttleCatchUpLive(first.memo, [], 3_000).shown, [], "its turn ended or its pane closed: the card goes at once");
+  const other = mod.throttleCatchUpLive(first.memo, [live("Allow npm test?", "asking")], 3_000);
+  assert.deepEqual(other.shown.map((e) => e.text), ["Allow npm test?"], "another prompt replaces it, not held behind it");
+  // What comes after the card still changes at most once a minute.
+  const after = mod.throttleCatchUpLive(working.memo, [live("Editing README.md", "running", 3_000)], 10_000);
+  assert.deepEqual(after.shown.map((e) => e.text), ["Reading README.md"]);
+
+  // An ask the agent wrote in its report is no live line: the agent going on
+  // with other work, and a later report that leaves it out, keep it open.
+  let reported = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Keep the old importer?"])), MIN);
+  reported = mod.applyCatchUpReport(reported, mod.parseCatchUpReport("**Changed**: renamed the export job"), 2 * MIN);
+  assert.deepEqual(mod.catchUpListedQuestions(reported).map((q) => q.text), ["Keep the old importer?"]);
+});
+
 test("a step changing with every tool call still changes on screen at most once a minute", ({ mod }) => {
   const target = { type: "terminal", workspaceId: "ws-1", tabId: "t", paneId: "p" };
   const line = (step, note) => ({
