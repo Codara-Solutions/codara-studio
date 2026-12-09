@@ -157,9 +157,19 @@ export function splitMcpCommandLine(line: string): string[] {
 }
 
 /**
+ * A UNC or device path (\\host\share, //host/share, \\?\, \\.\). A stat on
+ * one makes Windows open an SMB connection, sending the user's NTLM hash to
+ * that host, and blocks the main thread while it is unreachable.
+ */
+function isNetworkPath(path: string): boolean {
+  return /^[\\/]{2}/.test(path);
+}
+
+/**
  * Whether a command string is one existing program. Windows starts
  * "C:\Program Files\nodejs\node" as node.exe, so a path written without its
- * extension still counts there.
+ * extension still counts there. A network path is never checked; such a
+ * command is split like any other, and quotes keep it whole.
  */
 export function mcpCommandIsFile(
   path: string,
@@ -167,7 +177,9 @@ export function mcpCommandIsFile(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
+  if (isNetworkPath(path)) return false;
   const base = resolve(cwd ?? process.cwd(), path);
+  if (isNetworkPath(base)) return false;
   const extensions = platform === "win32"
     ? ["", ...(env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)]
     : [""];
@@ -195,6 +207,7 @@ export interface PiMcpNormalizeOptions {
   keepReservedNames?: boolean;
   /** Whether a command names an existing file; defaults to a stat against cwd. */
   isFile?: (path: string) => boolean;
+  platform?: NodeJS.Platform;
 }
 
 /**
@@ -217,7 +230,8 @@ export function normalizePiMcpServersDetailed(
   options: PiMcpNormalizeOptions = {},
 ): { servers: Array<PiMcpServerConfig & { rawName: string }>; dropped: PiMcpDroppedServer[] } {
   const env = options.env ?? process.env;
-  const isFile = options.isFile ?? ((path: string) => mcpCommandIsFile(path, options.cwd, env));
+  const platform = options.platform ?? process.platform;
+  const isFile = options.isFile ?? ((path: string) => mcpCommandIsFile(path, options.cwd, env, platform));
   const maxServers = options.maxServers ?? PI_MCP_DEFAULTS.maxServers;
   const seen = new Set<string>();
   const servers: Array<PiMcpServerConfig & { rawName: string }> = [];
@@ -259,7 +273,13 @@ export function normalizePiMcpServersDetailed(
       // name. Splitting keeps those entries working; a path with spaces that
       // exists, such as C:\Program Files\nodejs\node.exe, stays whole.
       // Placeholders expand per word so a value with spaces stays one word.
-      if (/[\s"]/.test(rawCommand) && !isFile(command)) {
+      // Elsewhere spawn still takes the string as one program name, as before.
+      // A Windows file name cannot hold a double quote, so a quoted string is
+      // split without a stat.
+      if (
+        platform === "win32" && /[\s"]/.test(rawCommand)
+        && (command.includes('"') || isNetworkPath(command) || !isFile(command))
+      ) {
         const words = splitMcpCommandLine(rawCommand).map((word) => expandEnvPlaceholders(word, env));
         command = words[0] ?? "";
         leadingArgs = words.slice(1);

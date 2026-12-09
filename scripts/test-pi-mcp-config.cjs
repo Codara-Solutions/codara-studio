@@ -168,6 +168,7 @@ async function main() {
     {
       env: { NODE_BIN: "C:\\Program Files\\nodejs\\node.exe", SCRIPT: "C:\\a b\\s.js" },
       isFile: (candidate) => existing.has(candidate),
+      platform: "win32",
     },
   );
   assert.deepEqual(
@@ -182,13 +183,51 @@ async function main() {
     ],
   );
   assert.deepEqual(config.splitMcpCommandLine('  a  "b c"d "" '), ["a", "b cd", ""]);
+  // A UNC path from a repository's .mcp.json is never stat'ed: on Windows that
+  // sends the user's NTLM hash to the host and can hang the main thread.
+  const statted = [];
+  const unc = config.normalizePiMcpServers(
+    [
+      { name: "unc", command: "\\\\attacker.example\\s\\x y" },
+      { name: "unc-slash", command: "//attacker.example/s/x y" },
+      { name: "unc-quoted", command: '"\\\\host\\share\\my tool.exe" --stdio' },
+      { name: "unc-placeholder", command: "${SHARE} y" },
+    ],
+    {
+      env: { SHARE: "\\\\attacker.example\\s" },
+      isFile: (candidate) => { statted.push(candidate); return true; },
+      platform: "win32",
+    },
+  );
+  assert.deepEqual(statted, []);
+  assert.deepEqual(
+    unc.map((server) => [server.command, server.args ?? []]),
+    [
+      ["\\\\attacker.example\\s\\x", ["y"]],
+      ["//attacker.example/s/x", ["y"]],
+      ["\\\\host\\share\\my tool.exe", ["--stdio"]],
+      ["\\\\attacker.example\\s", ["y"]],
+    ],
+  );
+  assert.equal(config.mcpCommandIsFile("\\\\attacker.example\\s\\x", undefined, {}, "win32"), false);
+  assert.equal(config.mcpCommandIsFile("//attacker.example/s/x", undefined, {}, "win32"), false);
+  // Off Windows spawn takes the string as one program name, as it always did.
+  const posix = config.normalizePiMcpServers(
+    [{ name: "inline", command: "npx -y server", args: ["--stdio"] }, { name: "blank", command: '""' }],
+    { env: {}, isFile: (candidate) => { statted.push(candidate); return false; }, platform: "linux" },
+  );
+  assert.deepEqual(statted, []);
+  assert.deepEqual(
+    posix.map((server) => [server.command, server.args ?? []]),
+    [["npx -y server", ["--stdio"]], ['""', []]],
+  );
   // The default file check resolves against the server's cwd.
   const spacedDir = fs.mkdtempSync(path.join(os.tmpdir(), "pi mcp "));
   try {
     fs.writeFileSync(path.join(spacedDir, "my server"), "");
     const resolved = config.normalizePiMcpServers(
       [{ name: "local", command: "my server" }, { name: "absent", command: "my absent server" }],
-      { cwd: spacedDir, env: {} },
+      { cwd: spacedDir, env: {}, platform: "win32" },
     );
     assert.deepEqual(
       resolved.map((server) => [server.command, server.args ?? []]),
