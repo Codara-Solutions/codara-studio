@@ -126,7 +126,8 @@ function answerOf(entry: CatchUpAsked, newest: boolean, asksOpen: boolean, worki
   const updates = entry.updates ?? [];
   const waiting = entry.state === "waiting";
   const markdown = entry.answer ?? entry.answerLine ?? "";
-  if (waiting || !markdown.trim()) {
+  // A turn that ended with no message (silent, ended) still shows the wake-ups that came after it.
+  if (waiting || (!markdown.trim() && updates.length === 0)) {
     // No answer yet: a bubble only while the agent works on it.
     if (!(waiting && newest && working)) return null;
     return { state: "working", label: workingLabel(working.since, now), verdict: "", more: "", body: "", updates: [], at: null };
