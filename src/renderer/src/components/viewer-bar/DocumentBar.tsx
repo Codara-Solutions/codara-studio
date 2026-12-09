@@ -58,8 +58,10 @@ export default function DocumentBar({
 
 /**
  * Previous, the page being read (type a number and Enter to go there), "of N",
- * next. Every move hands focus back to the document, so Escape and the zoom
- * keys reach it, and a step button that turns disabled does not drop focus.
+ * next. A move hands focus back to the document, so Escape and the zoom keys
+ * reach it, and a step button that turns disabled does not drop focus. A step
+ * button pressed from the keyboard keeps focus until it reaches the end, so
+ * Enter or Space pages on.
  */
 function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -74,9 +76,9 @@ function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
         title={`Previous ${unit}`}
         aria-label={`Previous ${unit}`}
         disabled={current <= 1}
-        onClick={() => {
+        onClick={(event) => {
           pager.go(current - 1);
-          pager.focus();
+          if (event.detail > 0 || current - 1 <= 1) pager.focus();
         }}
       >
         <ChevronRightIcon size={12} />
@@ -117,9 +119,9 @@ function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
         title={`Next ${unit}`}
         aria-label={`Next ${unit}`}
         disabled={current >= count}
-        onClick={() => {
+        onClick={(event) => {
           pager.go(current + 1);
-          pager.focus();
+          if (event.detail > 0 || current + 1 >= count) pager.focus();
         }}
       >
         <ChevronRightIcon size={12} />

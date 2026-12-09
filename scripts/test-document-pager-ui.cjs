@@ -178,6 +178,19 @@ async function main() {
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "false");
     });
 
+    await test("Next pressed from the keyboard keeps focus, so Enter pages on", async () => {
+      await page.goto(url(false));
+      await expect(field).toHaveValue("1");
+      const next = page.getByRole("button", { name: "Next page" });
+      await next.focus();
+      await page.keyboard.press("Enter");
+      await expect(field).toHaveValue("2");
+      await expect(next).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(field).toHaveValue("3");
+      await expect(next).toBeFocused();
+    });
+
     await test("Escape in the page field drops the typing and keeps full screen", async () => {
       await page.goto(url(false));
       await expect(field).toHaveValue("1");
