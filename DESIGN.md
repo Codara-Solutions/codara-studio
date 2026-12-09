@@ -1366,8 +1366,10 @@ setting in codara studio is".
 that has done its job leaves on its own, without a click, for a **History**
 section folded at the bottom of All ("History 12", Show). Nothing is deleted
 there: History keeps rows as long as the age limits always did (a week once
-read, a month at most), so a mis-click can be found again, and Mark unread
-brings a row back.
+read, a month at most), so a mis-click can be found again. Mark unread
+brings back a row that left only because it was opened or marked read; a row
+that left by age, was answered or settled, or lost its target offers no read
+toggle, since it would change nothing.
 
 **Why:** the owner (2026-12-09): "things dont disappear on their own once they
 have passed or the user open and accepted something ... it should be like
@@ -1411,6 +1413,10 @@ the main list when:
   folded under it. With no rows at all, the first-run empty state stays.
 - Mark read on a row in the main list moves it to History; focus goes to the
   row that took its place. Clear all and Dismiss still delete, with Undo.
+- Until the workspace list has arrived at startup, no target counts as gone,
+  so the list does not drop into History for a moment.
+- With the panel closed, the bell wakes once (never sooner than a minute)
+  when the next unread notice turns 24 h old, so its dot drops on time.
 
 ## Feedback (2026-11)
 

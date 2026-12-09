@@ -327,6 +327,67 @@ test("rows that left the main list are in History, folded at the bottom with a c
   assert.deepEqual(S.countCenter(entries, [], NOW, isGone), { unread: 2, needsYou: 1, notable: 1 });
 });
 
+test("the read toggle is offered only where it changes what the list shows", () => {
+  const isGone = (e) => e.id === "gone";
+  const toggle = (fields) => V.readToggle(row(fields), NOW, isGone);
+  assert.equal(toggle({}), "read", "an unread row of the main list can go to History");
+  assert.equal(toggle({ read: true }), "unread", "a row that left by being opened comes back");
+  assert.equal(toggle({ read: true, kind: "terminal.agent.failed" }), "unread");
+  // These stay in History whatever the read flag says: no toggle.
+  assert.equal(toggle({ createdAt: iso(NOW - 25 * HOUR) }), null, "left by age, unread");
+  assert.equal(toggle({ read: true, createdAt: iso(NOW - 25 * HOUR) }), null, "left by age, read");
+  assert.equal(toggle({ read: true, settled: true }), null, "settled");
+  assert.equal(toggle({ settled: true }), null, "settled, unread");
+  assert.equal(toggle({ id: "gone", read: true }), null, "target gone");
+  // An open question stays in the list either way; the toggle only moves its dot.
+  assert.equal(V.readToggle(question({}), NOW, isGone), "read");
+  assert.equal(V.readToggle(question({ read: true }), NOW, isGone), "unread");
+  // Whatever it offers really moves the row (or its dot), and back.
+  for (const entry of [row({}), row({ read: true })]) {
+    const before = V.readToggle(entry, NOW, isGone);
+    const after = { ...entry, read: before === "read" };
+    const inHistory = (e) => build([e], { isGone }).at(-1).key === "history";
+    assert.notEqual(inHistory(entry), inHistory(after), entry.read ? "Mark unread" : "Mark read");
+  }
+});
+
+test("before the workspace list arrives, no target is gone and nothing drops into History", () => {
+  const entries = [question({ id: "q" }), row({ id: "done" })];
+  const everythingGone = () => ({ state: "gone", reason: "pane-closed" });
+  const goneWith = (known) => {
+    const statusOf = V.targetStatusOf(everythingGone, known);
+    return (e) => statusOf(e).state === "gone";
+  };
+  assert.deepEqual(sectionIds(build(entries, { isGone: goneWith(false) })), [
+    ["needs-you", ["q"]],
+    ["d0", ["done"]],
+  ]);
+  assert.deepEqual(S.countCenter(entries, [], NOW, goneWith(false)).needsYou, 1);
+  // Once it has arrived, a target that is really gone counts as gone.
+  assert.deepEqual(sectionIds(build(entries, { isGone: goneWith(true) })), [["history", ["q", "done"]]]);
+  assert.deepEqual(V.targetStatusOf(undefined, true)(entries[0]), { state: "live" });
+});
+
+test("the next age-out: the soonest unread notice of the main list turning 24 h old", () => {
+  const older = row({ id: "older", createdAt: iso(NOW - 23 * HOUR) });
+  const newer = row({ id: "newer", createdAt: iso(NOW - 1 * HOUR) });
+  const at = NOW - 23 * HOUR + 24 * HOUR + 1;
+  assert.equal(V.nextAgeOut([newer, older], NOW), at);
+  // At that moment the badge drops it.
+  assert.equal(S.countCenter([newer, older], [], at - 2).unread, 2);
+  assert.equal(S.countCenter([newer, older], [], at).unread, 1);
+  // Rows that never leave by age, or have already left, wake nothing.
+  const never = [
+    question({ createdAt: iso(NOW - 23 * HOUR) }),
+    row({ kind: "terminal.agent.failed", createdAt: iso(NOW - 23 * HOUR) }),
+    row({ read: true, createdAt: iso(NOW - 23 * HOUR) }),
+    row({ createdAt: iso(NOW - 25 * HOUR) }),
+    row({ id: "gone", createdAt: iso(NOW - 23 * HOUR) }),
+  ];
+  assert.equal(V.nextAgeOut(never, NOW, (e) => e.id === "gone"), null);
+  assert.equal(V.nextAgeOut([], NOW), null);
+});
+
 test("the question answered: its row leaves for History and the badge drops", () => {
   const q = question({ id: "q", sourceKey: "run:rq" });
   const failed = row({ id: "failed", kind: "run.failed" });

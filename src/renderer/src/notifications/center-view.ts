@@ -1,5 +1,6 @@
-import type { NotificationCenterEntry, NotificationMute } from "@shared/types";
+import type { NavigationTarget, NotificationCenterEntry, NotificationMute } from "@shared/types";
 import {
+  NOTICE_MAX_AGE_MS,
   agentMuteKey,
   agentOf,
   countsAsNeedsYou,
@@ -14,6 +15,7 @@ import {
   type IsGone,
 } from "@shared/notify-center";
 import { kindMeta } from "./kinds";
+import type { NotifyTargetStatus } from "./routing";
 
 // Pure view model for the notification-center panel: filtering, the pinned
 // "Needs you" section, day or workspace sections, the folded History of
@@ -369,6 +371,48 @@ export interface CenterContext {
   // A row whose pane, run or workspace no longer exists. Such a question can
   // no longer be answered, so it is neither pinned nor counted.
   isGone?: IsGone;
+}
+
+// A target's status, read only once the workspace list has arrived: before
+// that every pane and run would read as gone, and the whole list, open
+// questions included, would drop into History.
+export function targetStatusOf(
+  describe: ((target: NavigationTarget) => NotifyTargetStatus) | undefined,
+  workspacesKnown: boolean,
+): (entry: NotificationCenterEntry) => NotifyTargetStatus {
+  return (entry) => (describe && workspacesKnown ? describe(entry.target) : LIVE_TARGET);
+}
+
+const LIVE_TARGET: NotifyTargetStatus = { state: "live" };
+
+// What the read toggle does to a row: "read" sends an unread row of the main
+// list to History, "unread" brings a read row back. Null when it would change
+// nothing visible: a row that left by age, was settled or lost its target
+// stays in History either way, so the toggle is not offered.
+export function readToggle(
+  entry: NotificationCenterEntry,
+  now: number,
+  isGone?: IsGone,
+): "read" | "unread" | null {
+  if (!entry.read) return isCurrent(entry, now, isGone) ? "read" : null;
+  return isCurrent({ ...entry, read: false }, now, isGone) ? "unread" : null;
+}
+
+// When the next row of the main list leaves by age (an unread notice turning
+// 24 h old), so the bell can drop its dot while the panel is closed. Null when
+// no row will: questions and failures never leave by age.
+export function nextAgeOut(
+  entries: readonly NotificationCenterEntry[],
+  now: number,
+  isGone?: IsGone,
+): number | null {
+  let next = Infinity;
+  for (const entry of entries) {
+    if (!isCurrent(entry, now, isGone)) continue;
+    const at = Date.parse(entry.createdAt) + NOTICE_MAX_AGE_MS + 1;
+    if (Number.isFinite(at) && at < next && !isCurrent(entry, at, isGone)) next = at;
+  }
+  return Number.isFinite(next) ? next : null;
 }
 
 function heldIn(held: ReadonlySet<string> | undefined): (entry: NotificationCenterEntry) => boolean {

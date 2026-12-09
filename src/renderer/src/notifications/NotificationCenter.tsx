@@ -5,7 +5,7 @@ import type {
   NavigationTarget,
   ResolvedRunQuestion,
 } from "@shared/types";
-import { countCenter, countsAsNeedsYou, isCurrent, mutedBy } from "@shared/notify-center";
+import { countCenter, countsAsNeedsYou, mutedBy } from "@shared/notify-center";
 import { NotifyGlyphSvg } from "../components/Toast";
 import { accentVar, kindMeta } from "./kinds";
 import { GONE_LABEL, type NavigateTo, type NotifyTargetStatus } from "./routing";
@@ -21,10 +21,13 @@ import {
   fullTime,
   isWaiting,
   muteChoices,
+  nextAgeOut,
+  readToggle,
   remainingLabel,
   rowTime,
   stackMoreLabel,
   stackTitle,
+  targetStatusOf,
   untilMorningMs,
   workspaceOf,
   type CenterFilter,
@@ -64,7 +67,6 @@ type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
 };
 
-const LIVE: NotifyTargetStatus = { state: "live" };
 const HOUR_MS = 60 * 60_000;
 // A renderer that has just booted, or just closed a tab, can briefly hold a
 // layout that does not yet list every pane. A question has to stay gone this
@@ -168,9 +170,10 @@ interface RowView {
   stackTitle: string | null;
   // A message waiting for Send or Dismiss (session.relay), or how it ended.
   relay: RelayRowState;
-  // Unread and still in the main list. A notice that left by age is in
-  // History and reads as seen there.
-  unread: boolean;
+  // What Mark read / Mark unread would do (readToggle): "read" means unread
+  // and still in the main list. A notice that left by age is in History,
+  // reads as seen there and offers no toggle, since it would change nothing.
+  toggle: "read" | "unread" | null;
 }
 
 interface RowProps {
@@ -342,10 +345,12 @@ export default function NotificationCenter({
     () => new Map((workspaces ?? []).map((w) => [w.id, w] as const)),
     [workspaces],
   );
-  const statusOf = useCallback(
-    (entry: NotificationCenterEntry): NotifyTargetStatus =>
-      describeTarget ? describeTarget(entry.target) : LIVE,
-    [describeTarget],
+  // Until the workspace list arrives every target would look gone, so no
+  // target counts as gone before then.
+  const knowsWorkspaces = (workspaces?.length ?? 0) > 0;
+  const statusOf = useMemo(
+    () => targetStatusOf(describeTarget, knowsWorkspaces),
+    [describeTarget, knowsWorkspaces],
   );
   const isGone = useCallback(
     (entry: NotificationCenterEntry) => statusOf(entry).state === "gone",
@@ -356,11 +361,9 @@ export default function NotificationCenter({
 
   // A question whose pane, run or workspace is gone can never be answered.
   // Only main can settle it, and only this window can see that it is gone,
-  // so the window says so once the target has stayed gone a moment. Until
-  // the workspace list arrives every target would look gone.
+  // so the window says so once the target has stayed gone a moment.
   // Rows arrive all the time in a busy session, so each question keeps the
   // moment it was first seen gone rather than restarting a debounce.
-  const knowsWorkspaces = (workspaces?.length ?? 0) > 0;
   const goneSince = useRef(new Map<string, number>());
   useEffect(() => {
     if (!center.loaded || !knowsWorkspaces) return;
@@ -395,6 +398,17 @@ export default function NotificationCenter({
     return { ...total, ...filterCounts(center.entries, { now: at, mutes: center.mutes, isGone }) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [center.loaded, center.summary, center.entries, center.mutes, center.muteClock, isGone, now]);
+
+  // With the panel closed `now` stands still, and main sends nothing when a
+  // notice turns 24 h old. One wake-up then (never sooner than a minute)
+  // lets the badge and the quiet dot drop it on time.
+  useEffect(() => {
+    if (open || !center.loaded) return;
+    const at = nextAgeOut(center.entries, Date.now(), isGone);
+    if (at === null) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(at - Date.now(), 60_000));
+    return () => window.clearTimeout(timer);
+  }, [open, center.loaded, center.entries, isGone, now]);
 
   const nowMinute = Math.floor(now / 60_000);
   const held = useMemo(() => new Set(answers.keys()), [answers]);
@@ -506,7 +520,7 @@ export default function NotificationCenter({
       return next;
     });
 
-  const unreadNow = (entry: NotificationCenterEntry) => !entry.read && isCurrent(entry, now, isGone);
+  const unreadNow = (entry: NotificationCenterEntry) => readToggle(entry, now, isGone) === "read";
 
   const viewOf = (entry: NotificationCenterEntry, withDay: boolean, stack: string | null): RowView => {
     const status = statusOf(entry);
@@ -524,7 +538,7 @@ export default function NotificationCenter({
       answer,
       stackTitle: stack,
       relay: relayOf(entry.kind === "session.relay" ? relayIdOfSource(entry.sourceKey) : null, Date.parse(entry.createdAt)),
-      unread: unreadNow(entry),
+      toggle: readToggle(entry, now, isGone),
     };
   };
 
@@ -568,8 +582,13 @@ export default function NotificationCenter({
       e.preventDefault();
       // Read moves a row to History or back, Delete removes it: either way
       // the row can leave, and focus goes to whatever took its place.
-      if (key === "r" || key === "R") actions.setRead(entry, !entry.read);
-      else actions.dismiss(entry);
+      if (key === "r" || key === "R") {
+        // A row that left by age, was settled or lost its target stays in
+        // History either way: R does nothing there, like the hidden button.
+        const toggle = readToggle(entry, Date.now(), isGone);
+        if (!toggle) return;
+        actions.setRead(entry, toggle === "read");
+      } else actions.dismiss(entry);
       window.requestAnimationFrame(() => {
         if (list.contains(document.activeElement) && document.activeElement !== list) return;
         const after = Array.from(list.querySelectorAll<HTMLElement>("[data-nc-nav]"));
@@ -1037,14 +1056,14 @@ const CenterRow = memo(function CenterRow({
       role="article"
       data-nc-nav
       data-entry-id={entry.id}
-      data-unread={view.unread}
+      data-unread={view.toggle === "read"}
       data-waiting={view.waiting ?? undefined}
       data-answer={answer.phase === "idle" ? undefined : answer.phase}
       data-gone={Boolean(gone)}
       data-menu={menuOpen}
       data-link={link !== null}
       tabIndex={-1}
-      aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${view.unread ? ", unread" : ""}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
+      aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${view.toggle === "read" ? ", unread" : ""}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
       style={{ ["--nc-tone" as string]: tone }}
       onClick={(e) => {
         if (!openable || (e.target as Element).closest("button, input, pre, .nc-answer, .nc-menu, .nc-earlier-list")) return;
@@ -1093,7 +1112,7 @@ const CenterRow = memo(function CenterRow({
           <span className="nc-time" title={fullTime(entry.createdAt)}>
             {view.time}
           </span>
-          {view.unread && <span className="nc-unread-dot" aria-hidden />}
+          {view.toggle === "read" && <span className="nc-unread-dot" aria-hidden />}
         </div>
         {showMeta && (
           <div className="nc-meta">
@@ -1251,16 +1270,18 @@ const CenterRow = memo(function CenterRow({
             <ExternalLinkIcon size={12} />
           </button>
         )}
-        <button
-          type="button"
-          className="nc-action"
-          tabIndex={-1}
-          title={entry.read ? "Mark unread (R)" : "Mark read (R)"}
-          aria-label={entry.read ? "Mark unread" : "Mark read"}
-          onClick={() => actions.setRead(entry, !entry.read)}
-        >
-          {entry.read ? <DotIcon /> : <CheckIcon />}
-        </button>
+        {view.toggle && (
+          <button
+            type="button"
+            className="nc-action"
+            tabIndex={-1}
+            title={view.toggle === "unread" ? "Mark unread (R)" : "Mark read (R)"}
+            aria-label={view.toggle === "unread" ? "Mark unread" : "Mark read"}
+            onClick={() => actions.setRead(entry, view.toggle === "read")}
+          >
+            {view.toggle === "unread" ? <DotIcon /> : <CheckIcon />}
+          </button>
+        )}
         <button
           type="button"
           className="nc-action"
@@ -1371,7 +1392,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
     a.view.time === b.view.time &&
     a.view.waiting === b.view.waiting &&
     a.view.stackTitle === b.view.stackTitle &&
-    a.view.unread === b.view.unread &&
+    a.view.toggle === b.view.toggle &&
     a.view.answer === b.view.answer &&
     a.view.relay.pending === b.view.relay.pending &&
     a.view.relay.outcome === b.view.relay.outcome &&
