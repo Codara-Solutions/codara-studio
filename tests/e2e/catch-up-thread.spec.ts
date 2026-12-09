@@ -276,6 +276,8 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await wake("The release failed: the upload timed out. Nothing is down, version 2.4 still runs, and I am retrying.");
       await letGo(page);
       await expect(answers.last()).toHaveAttribute("data-state", "failed", { timeout: 20_000 });
+      // The line that failed it is red, not the green of good news.
+      await expect(answers.last().getByTestId("catch-up-new")).toHaveClass(/\bis-failed\b/);
     });
     await shot(page, "3-failed");
 
