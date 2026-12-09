@@ -252,7 +252,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   onViewChangeRef.current = onViewChange;
   const saveZoom = useCallback((zoom: number) => onViewChangeRef.current?.({ zoom }), []);
   // The page's zoom as BrowserPageZoom hands it up, for the chip and the
-  // View menu; null while no page is ready.
+  // View menu: while the tab has an address, ready page or not, so the bar
+  // does not shift as the page loads.
   const [pageZoom, setPageZoom] = useState<{ level: number; apply: (action: ZoomAction) => void } | null>(null);
   const focusPage = useCallback(() => {
     try {
@@ -261,10 +262,12 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
       /* not attached */
     }
   }, []);
-  const zoomHandle = useMemo<ViewerZoomHandle | null>(
-    () => (pageZoom ? { ...pageZoom, focus: focusPage } : null),
-    [pageZoom, focusPage],
-  );
+  const hasUrl = Boolean(url);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(() => {
+    if (pageZoom) return { ...pageZoom, focus: focusPage };
+    // BrowserPageZoom is still loading: the saved level, which it starts at.
+    return hasUrl ? { level: savedZoom ?? 1, apply: () => undefined, focus: focusPage } : null;
+  }, [pageZoom, focusPage, hasUrl, savedZoom]);
   const savedResponsiveRef = useRef(savedResponsive);
   useEffect(() => {
     if (savedResponsiveRef.current === responsive) return;
@@ -314,8 +317,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   // must NOT re-run on every url change or unrelated parent re-render —
   // navigation and readiness are handled by the separate effects below.
   // Reacting to the empty -> non-empty flip lets a pane that mounted with
-  // no url still get its webview created when one finally arrives.
-  const hasUrl = Boolean(url);
+  // no url still get its webview created when one finally arrives (hasUrl).
   // Wait for the inspector preload URL to resolve before creating the
   // webview. The IPC roundtrip is sub-millisecond after main is ready, and
   // gating here means we never end up with a webview that silently lacks
@@ -1016,6 +1018,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
                 initialZoom={savedZoom}
                 onZoomChange={saveZoom}
                 onLevel={setPageZoom}
+                levelBeforeReady
               />
             </Suspense>
           ) : null

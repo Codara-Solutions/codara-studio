@@ -13,7 +13,10 @@ import { join } from "node:path";
 // full screen, both tab id copies, the system browser, find, reload without
 // cache and developer tools. The menu by keyboard, focus back on View after
 // Escape and on the page after a zoom step, the menu going with its hidden
-// tab, and the narrow pane where View is its eye and arrow. With
+// tab, and the narrow pane where View is its eye and arrow. The tab id shows
+// on its row; the chip and the zoom row say a click resets to 100%, and show
+// while the page loads and after it crashed; a mouse open after Escape draws
+// no focus ring on the first row. With
 // BROWSER_MENU_SHOTS set to a folder it saves the bar and the open menu,
 // dark and light, at the default width and in a 480 px pane.
 
@@ -35,6 +38,10 @@ interface Fixture {
   url: string;
   /** The Cache-Control of each request for the page, in order. */
   loads: string[];
+  /** Requests for /held waiting for an answer. */
+  waiting: () => number;
+  /** Answers the requests for /held, which wait until this is called. */
+  release: () => void;
   close: () => Promise<void>;
 }
 
@@ -52,8 +59,13 @@ async function launch(): Promise<Fixture> {
     }),
   );
   const loads: string[] = [];
+  const held: Array<() => void> = [];
   const server: Server = createServer((req, res) => {
     if (req.url === "/favicon.ico") return void res.writeHead(404).end();
+    if (req.url === "/held") {
+      held.push(() => res.writeHead(200, { "content-type": "text/html" }).end(html("Held page")));
+      return;
+    }
     loads.push(String(req.headers["cache-control"] ?? ""));
     res.writeHead(200, { "content-type": "text/html", "cache-control": "max-age=3600" });
     res.end(html(req.url === "/other" ? "Other page" : TITLE));
@@ -79,8 +91,11 @@ async function launch(): Promise<Fixture> {
     page,
     url,
     loads,
+    waiting: () => held.length,
+    release: () => held.splice(0).forEach((answer) => answer()),
     close: async () => {
       await app.close();
+      held.splice(0);
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
       await rm(root, { recursive: true, force: true });
@@ -100,7 +115,7 @@ async function sizeWindow(fixture: Pick<Fixture, "app" | "page">, width: number,
   await expect.poll(() => fixture.page.evaluate(() => window.innerWidth)).toBe(width);
 }
 
-async function openBrowserTab(fixture: Fixture, path: string, title: string): Promise<string> {
+async function openBrowserTab(fixture: Fixture, path: string, title: string | null): Promise<string> {
   const { page } = fixture;
   await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
   await page.getByText("Browser", { exact: true }).dispatchEvent("click");
@@ -109,7 +124,7 @@ async function openBrowserTab(fixture: Fixture, path: string, title: string): Pr
   await expect(address).toBeVisible({ timeout: 10_000 });
   await address.fill(fixture.url + path);
   await address.press("Enter");
-  await expect.poll(() => guestZoom(fixture.app, title), { timeout: 20_000 }).not.toBeNull();
+  if (title) await expect.poll(() => guestZoom(fixture.app, title), { timeout: 20_000 }).not.toBeNull();
   return tabId;
 }
 
@@ -141,13 +156,35 @@ test("the browser pane's bar and View menu: every old action is a row that works
   const fixture = await launch();
   const { app, page } = fixture;
   try {
+    const menu = page.getByRole("menu", { name: "View" });
+
+    // A new tab's page is not ready yet (the server holds it): the chip and
+    // the zoom row show already, at 100%, and nothing on the bar moves when
+    // the page comes.
+    const heldTab = await openBrowserTab(fixture, "held", null);
+    await expect.poll(fixture.waiting, { timeout: 20_000 }).toBe(1);
+    const heldBar = page.locator(`[data-tab-content="${heldTab}"]`).getByTestId("preview-toolbar");
+    const heldChip = heldBar.getByTestId("viewer-zoom-level");
+    const heldView = heldBar.locator(".viewer-bar__view");
+    const heldTabsChip = heldBar.getByTestId("preview-tabs-chip");
+    await expect(heldChip).toHaveText("100%");
+    expect(await guestZoom(app, "Held page")).toBeNull();
+    const barBefore = [(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x];
+    await heldView.click();
+    await expect(menu.getByRole("menuitem", { name: "Zoom 100%, reset" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    fixture.release();
+    await expect.poll(() => guestZoom(app, "Held page"), { timeout: 20_000 }).toBe(1);
+    await expect(heldChip).toHaveText("100%");
+    expect([(await heldView.boundingBox())!.x, (await heldTabsChip.boundingBox())!.x]).toEqual(barBefore);
+
     const other = await openBrowserTab(fixture, "other", "Other page");
     const tabId = await openBrowserTab(fixture, "", TITLE);
     const pane = page.locator(`[data-tab-content="${tabId}"]`);
     const toolbar = pane.getByTestId("preview-toolbar");
     const view = toolbar.locator(".viewer-bar__view");
     const chip = toolbar.getByTestId("viewer-zoom-level");
-    const menu = page.getByRole("menu", { name: "View" });
     const row = (name: string | RegExp) => menu.getByRole("menuitem", { name });
     const openMenu = async () => {
       await view.click();
@@ -164,6 +201,8 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await expect(toolbar.locator(".bp-tool__label", { hasText: "More" })).toHaveCount(0);
     await expect(toolbar.getByTestId("preview-fullscreen")).toHaveCount(0);
     await expect(chip).toHaveText("100%");
+    // A browser tab has no file to go back to: a click resets to 100%.
+    await expect(chip).toHaveAttribute("title", "Zoom. Ctrl + wheel, Ctrl + and Ctrl −. Click to reset to 100%");
     // Order on the bar: Record, the chip, View, then the tabs chip.
     const xs: number[] = [];
     for (const part of [toolbar.getByTestId("preview-record"), chip, view, toolbar.getByTestId("preview-tabs-chip")]) {
@@ -202,6 +241,23 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await expect(row("Find")).toHaveAttribute("aria-keyshortcuts", /^(Control|Meta)\+F$/);
     await expect(row("Reload without cache")).not.toHaveAttribute("aria-keyshortcuts", /.+/);
     await expect(row("Copy tab id for an agent")).toHaveAttribute("title", `Copies ${tabId}, which agents pass as tabId`);
+    // The id is on its row, readable without the pointer: muted, monospace,
+    // cut with an ellipsis rather than pushing the row wider.
+    const idValue = row("Copy tab id for an agent").locator(".view-menu__value");
+    await expect(idValue).toHaveText(tabId);
+    await expect(row("Copy tab id for an agent")).toHaveAccessibleDescription(tabId);
+    expect(
+      await idValue.evaluate((el) => {
+        const style = getComputedStyle(el);
+        const rowBox = el.parentElement!.getBoundingClientRect();
+        return {
+          mono: style.fontFamily.includes("monospace"),
+          ellipsis: style.textOverflow === "ellipsis" && style.overflow === "hidden",
+          inside: el.getBoundingClientRect().right <= rowBox.right,
+        };
+      }),
+    ).toEqual({ mono: true, ellipsis: true, inside: true });
+    await expect(menu.getByRole("menuitem", { name: "Zoom 100%, reset" })).toHaveAttribute("title", "Zoom level. Click to reset to 100%");
     // Solid over the page, whatever the glass setting.
     expect(await menu.evaluate((el) => getComputedStyle(el).backdropFilter)).toBe("none");
 
@@ -210,9 +266,18 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect(view).toBeFocused();
+    // A mouse open from there draws no keyboard focus ring on the first row.
+    const ringed = () => menu.evaluate((el) => el.querySelectorAll(":focus-visible").length);
+    await view.click();
+    await expect(menu.getByRole("menuitem", { name: "Zoom out" })).toBeFocused();
+    expect(await ringed()).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(view).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(menu).toBeVisible();
     await expect(menu.getByRole("menuitem", { name: "Zoom out" })).toBeFocused();
+    // A keyboard open keeps it.
+    expect(await ringed()).toBe(1);
     for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
     await expect(menu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
@@ -384,6 +449,34 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await page.keyboard.press("Escape");
     await narrow(null);
     await expect(toolbar.locator(".bp-tool__label").first()).toBeVisible();
+
+    // A crashed page keeps the chip and the zoom row at the tab's level; a
+    // click resets the level the page takes once it is back.
+    await openMenu();
+    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await page.keyboard.press("Escape");
+    await expect.poll(() => guestZoom(app, TITLE)).toBe(1.25);
+    const onGuest = (action: "crash" | "reload") =>
+      app.evaluate(
+        ({ webContents }, [wanted, what]) => {
+          const guest = webContents.getAllWebContents().find((wc) => wc.getType() === "webview" && wc.getTitle() === wanted);
+          if (what === "crash") guest?.forcefullyCrashRenderer();
+          else guest?.reload();
+          return Boolean(guest);
+        },
+        [TITLE, action] as const,
+      );
+    expect(await onGuest("crash")).toBe(true);
+    await expect(pane.getByText("Preview renderer exited", { exact: false })).toBeVisible();
+    await expect(chip).toHaveText("125%");
+    await openMenu();
+    await expect(menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await chip.click();
+    await expect(chip).toHaveText("100%");
+    expect(await onGuest("reload")).toBe(true);
+    await expect.poll(() => guestZoom(app, TITLE), { timeout: 20_000 }).toBe(1);
 
     if (SHOTS) {
       await mkdir(SHOTS, { recursive: true });

@@ -202,11 +202,6 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-.bp-menu__rule {
-  height: 1px;
-  margin: 4px 6px;
-  background: var(--rule-soft);
-}
 .bp-menu .spark-menu-item {
   min-height: 28px;
   gap: 10px;

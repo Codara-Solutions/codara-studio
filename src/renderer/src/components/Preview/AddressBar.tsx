@@ -21,7 +21,7 @@ import { buildBindingTable } from "../../shortcuts/bindings";
 import { usePreferences } from "../../preferences/usePreferences";
 import { FIND_CHORD } from "../find/find-router";
 import { ViewMenuButton, ZoomChip } from "../viewer-bar/ViewerBar";
-import { browserViewMenu } from "../viewer-bar/browserMenu";
+import { BROWSER_RESET_HINT, browserViewMenu } from "../viewer-bar/browserMenu";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { zoomPercent } from "../zoom/zoom-math";
 import ServerChip from "./toolbar/ServerChip";
@@ -96,7 +96,7 @@ interface Props {
   recordTool?: React.ReactNode;
   /** What keeps the page's zoom (it draws nothing on the bar). */
   zoomTool?: React.ReactNode;
-  /** The page's zoom, once its page is ready: the chip and the menu's zoom row. */
+  /** The tab's zoom while it has an address, ready page or not: the chip and the menu's zoom row. */
   zoom: ViewerZoomHandle | null;
   /** The tab is on screen; its View menu closes as it hides. */
   shown: boolean;
@@ -415,6 +415,7 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
         {zoom ? (
           <ZoomChip
             text={zoomPercent(zoom.level)}
+            resetHint={BROWSER_RESET_HINT}
             onReset={() => {
               zoom.apply("reset");
               // Back to the page, so the zoom keys still reach this tab.

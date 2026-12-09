@@ -47,6 +47,7 @@ export default function BrowserPageZoom({
   initialZoom = 1,
   onZoomChange,
   onLevel,
+  levelBeforeReady = false,
 }: {
   rootRef: RefObject<HTMLElement>;
   webviewRef: RefObject<Electron.WebviewTag | null>;
@@ -62,6 +63,12 @@ export default function BrowserPageZoom({
    * pane's, an HTML file tab's); null while no page is ready.
    */
   onLevel: (zoom: { level: number; apply: (action: ZoomAction) => void } | null) => void;
+  /**
+   * Hands the level up before the page is ready and after it crashed too:
+   * the browser pane's chip shows the tab's level all along, and a reset
+   * there resets the saved level for the next load.
+   */
+  levelBeforeReady?: boolean;
 }) {
   const [zoom, setZoom] = useState(() => Math.min(MAX, Math.max(MIN, initialZoom)));
   const latest = useRef({ zoom, ready, shown });
@@ -193,8 +200,8 @@ export default function BrowserPageZoom({
   const onLevelRef = useRef(onLevel);
   onLevelRef.current = onLevel;
   useEffect(() => {
-    onLevelRef.current(ready ? { level: zoom, apply: act } : null);
-  }, [ready, zoom, act]);
+    onLevelRef.current(ready || levelBeforeReady ? { level: zoom, apply: act } : null);
+  }, [ready, levelBeforeReady, zoom, act]);
   useEffect(() => () => onLevelRef.current(null), []);
 
   // Screen readers hear the level when it changes.
