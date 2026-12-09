@@ -29,6 +29,8 @@ export interface FileMenuInput {
   canShare: boolean;
   /** The file's text is loaded. */
   canCopySource: boolean;
+  /** The file lives on an SSH host, which a browser tab cannot load. */
+  remote?: boolean;
   /** An HTML page's own tools, once its page is ready. */
   reload?: () => void;
   devTools?: () => void;
@@ -50,6 +52,16 @@ export function revealLabel(platform: string): string {
   if (platform.startsWith("Mac")) return "Reveal in Finder";
   if (platform.startsWith("Win")) return "Reveal in File Explorer";
   return "Reveal in File Manager";
+}
+
+/**
+ * Whether a file tab draws its bar. Markdown and code need their text, but an
+ * HTML page loads in its own webview even when the editor cannot read the file
+ * (over the text limit, unreadable, not UTF-8), and the bar is then the only
+ * place its zoom, Reload and Developer tools live.
+ */
+export function fileBarShown(kind: FileMenuKind, docStatus: string, preview: boolean): boolean {
+  return docStatus === "ready" || (kind === "html" && preview);
 }
 
 export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
@@ -83,7 +95,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
     share.push({ id: "copy-source", icon: <CopyIcon size={13} />, label: "Copy source", onSelect: run.copySource });
   }
   share.push({ id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath });
-  if (kind === "html") {
+  if (kind === "html" && !input.remote) {
     share.push({ id: "open-browser", icon: <ExternalLinkIcon size={13} />, label: "Open in browser", onSelect: run.openInBrowser });
   }
   share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
@@ -106,6 +118,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
           onZoomOut: () => zoom.apply("out"),
           onZoomIn: () => zoom.apply("in"),
           onReset: () => zoom.apply("reset"),
+          focus: zoom.focus,
         }
       : null,
     view,

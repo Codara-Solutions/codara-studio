@@ -31,7 +31,7 @@ import {
 } from "./editor-cm/extensions";
 import { EDITOR_THEME_EXT } from "./editor-cm/themes";
 import { resolveWordWrap } from "./editor-cm/wordWrap";
-import { commandHint } from "../shortcuts/bindings";
+import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
 import { languageLabel, resolveLanguage } from "./editor-cm/languageResolver";
 import { useDocument } from "./editor-cm/useDocument";
@@ -44,6 +44,7 @@ import { useEditorFind } from "./editor-cm/find";
 import FindBar from "./find/FindBar";
 import { seedFromSelection } from "./find/find-engine";
 import { DocumentFindContext, useFindSession } from "./find/useFindSession";
+import { FIND_CHORD, openFindIn } from "./find/find-router";
 import { usePreferences } from "../preferences/usePreferences";
 const MarkdownPreview = lazy(() => import("./markdown-preview/MarkdownPreview"));
 const CsvPreview = lazy(() => import("./file-preview/CsvPreview"));
@@ -55,9 +56,20 @@ import {
   PreviewFullscreenButton,
   usePreviewFullscreen,
 } from "./file-preview/PreviewFullscreenButton";
+import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
-import ShareButton from "./share/ShareButton";
+import { SharePrompt, useSharePrompt } from "./share/ShareButton";
+import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
+import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
+import {
+  createViewerControlsStore,
+  useViewerControls,
+  ViewerControlsContext,
+  type ViewerControlsStore,
+} from "./viewer-bar/viewerControls";
+import { zoomPercent } from "./zoom/zoom-math";
+import { pathToFileUrl } from "../lib/pathToFileUrl";
 import { useScrollMemory, ViewerMemoryContext, type ViewerMemory } from "./viewerMemory";
 import {
   editorViewFor,
@@ -110,6 +122,11 @@ interface Props {
 }
 
 const VIEW_SAVE_DELAY_MS = 250;
+
+// Full screen, the preview is a fixed layer over the whole renderer; the menus
+// it opens (View, the Share prompt) are drawn on the page body and go above it.
+const FULLSCREEN_Z = 10_000;
+const FULLSCREEN_MENU_Z = FULLSCREEN_Z + 1;
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -245,8 +262,18 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     },
     [viewMemory, flushView],
   );
-  // The Markdown preview puts its zoom row here, in the toolbar above it.
-  const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
+  // Markdown, HTML and code or text files carry the viewer bar and its View
+  // menu; the viewer inside hands its zoom and tools up through this store.
+  const barKind: FileMenuKind | null = isMarkdown
+    ? "markdown"
+    : previewKind === "html"
+      ? "html"
+      : previewKind === null && !isCsv
+        ? "code"
+        : null;
+  const controlsStore = useMemo(() => createViewerControlsStore(), []);
+  const paneRef = useRef<HTMLDivElement>(null);
+  const viewButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     setViewModeState(viewMemory.read()?.mode ?? defaultMode);
   }, [path, defaultMode, viewMemory]);
@@ -259,6 +286,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const wrapOnRef = useRef(wrapOn);
   wrapOnRef.current = wrapOn;
   const wrapShortcutLabel = commandHint(preferences.keybindings, "editor.toggleWordWrap");
+  const wrapChord = useMemo(
+    () => buildBindingTable(preferences.keybindings).find((b) => b.command.id === "editor.toggleWordWrap")?.chords[0],
+    [preferences.keybindings],
+  );
   const previewVisible = secretKnown && (previewOnly || (hasViewToggle && viewMode === "preview"));
   const { fullscreen, toggleFullscreen } = usePreviewFullscreen(active && previewVisible);
   const fullscreenAction = previewVisible ? (
@@ -592,13 +623,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [],
   );
 
-  // Copy raw markdown source to the system clipboard. The 1200ms badge is
-  // long enough to confirm but short enough not to linger if the user
-  // immediately switches modes.
-  const handleCopy = useCallback(async () => {
-    if (doc.status !== "ready") return;
+  const sharePrompt = useSharePrompt(path, shareReady);
+
+  // Copy to the system clipboard. The 1200ms "Copied" is long enough to
+  // confirm but short enough not to linger if the user immediately switches
+  // modes.
+  const copyText = useCallback(async (text: string) => {
     try {
-      await navigator.clipboard.writeText(doc.content);
+      await navigator.clipboard.writeText(text);
       setCopiedAt(Date.now());
       window.setTimeout(() => {
         setCopiedAt((prev) => (prev && Date.now() - prev >= 1200 ? null : prev));
@@ -607,7 +639,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       // Clipboard may be unavailable in some Electron contexts; fail quietly
       // rather than throwing into the React tree.
     }
-  }, [doc]);
+  }, []);
+  const handleCopy = useCallback(async () => {
+    if (doc.status === "ready") await copyText(doc.content);
+  }, [doc, copyText]);
 
   const focusEditor = useCallback(() => {
     cmRef.current?.view?.focus();
@@ -654,8 +689,31 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [path, focusEditor],
   );
 
+  const menuInput: Omit<FileMenuInput, "zoom" | "reload" | "devTools"> | null = barKind && {
+    kind: barKind,
+    preview: previewVisible,
+    fullscreen: previewVisible ? fullscreen : null,
+    wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
+    findChord: FIND_CHORD,
+    canShare: shareReady && sharePrompt.available,
+    canCopySource: doc.status === "ready",
+    remote: isRemotePath(path),
+    platform: navigator.platform,
+    run: {
+      toggleFullscreen,
+      toggleWrap,
+      share: sharePrompt.show,
+      copySource: () => void handleCopy(),
+      copyPath: () => void copyText(path),
+      reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
+      openInBrowser: () => void window.spark.openInNewPreview(pathToFileUrl(path)).catch(() => {}),
+      find: () => openFindIn(paneRef.current),
+    },
+  };
+
   const pane = (
     <div
+      ref={paneRef}
       style={{
         background: "var(--bg)",
         display: "flex",
@@ -676,27 +734,48 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           background: "var(--bg)",
           position: fullscreen ? "fixed" : "relative",
           inset: fullscreen ? 0 : undefined,
-          zIndex: fullscreen ? 10_000 : undefined,
+          zIndex: fullscreen ? FULLSCREEN_Z : undefined,
           boxShadow: fullscreen
             ? "0 0 0 1px var(--rule), 0 24px 80px rgba(0,0,0,0.42)"
             : undefined,
         }}
       >
-        {hasViewToggle && doc.status === "ready" && (
+        {menuInput && fileBarShown(menuInput.kind, doc.status, previewVisible) && (
+          <FileBar
+            store={controlsStore}
+            menu={menuInput}
+            // Edit has nothing to show for a page the editor cannot read.
+            control={
+              hasViewToggle && (doc.status === "ready" || doc.status === "loading") ? (
+                <ModeSwitch mode={viewMode} onSetMode={setViewMode} />
+              ) : null
+            }
+            viewButtonRef={viewButtonRef}
+            boundsRef={paneRef}
+            notice={copiedAt !== null ? "Copied" : null}
+            fullscreen={fullscreen}
+            shown={active}
+          />
+        )}
+        {shareReady && sharePrompt.available && sharePrompt.open && (
+          <SharePrompt
+            key={path}
+            anchorRef={viewButtonRef}
+            path={path}
+            getText={getShareText}
+            onClose={sharePrompt.close}
+            zIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
+          />
+        )}
+        {!menuInput && hasViewToggle && doc.status === "ready" && (
           <MarkdownToolbar
             mode={viewMode}
             copied={copiedAt !== null}
             onCopy={handleCopy}
             onSetMode={setViewMode}
             fullscreenAction={viewMode === "preview" ? fullscreenAction : null}
-            shareAction={
-              shareReady ? (
-                <ShareButton key={path} path={path} getText={getShareText} style={toolbarIconButton} />
-              ) : null
-            }
             forceLocalToolbar={fullscreen}
             table={isCsv}
-            zoomSlotRef={isMarkdown && viewMode === "preview" ? setZoomSlot : undefined}
           />
         )}
         {previewOnly && secretKnown && (
@@ -767,7 +846,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} zoomSlot={zoomSlot} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (
@@ -850,7 +929,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           </span>
         )}
         <span style={{ flex: 1 }} />
-        {doc.status === "ready" && codeVisible && (
+        {doc.status === "ready" && codeVisible && !menuInput && (
           <button
             type="button"
             // Keep the editor focused: a click must not steal typing, and
@@ -917,7 +996,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // which decides where Ctrl+F goes when focus is outside every document.
   return (
     <DocumentFindContext.Provider value={findContext}>
-      <ViewerMemoryContext.Provider value={viewMemory}>{pane}</ViewerMemoryContext.Provider>
+      <ViewerMemoryContext.Provider value={viewMemory}>
+        <ViewerControlsContext.Provider value={controlsStore}>{pane}</ViewerControlsContext.Provider>
+      </ViewerMemoryContext.Provider>
     </DocumentFindContext.Provider>
   );
 });
@@ -1029,36 +1110,75 @@ function AIStatusBadge({
   );
 }
 
-// Slim top bar shown above the markdown editor / preview area. Layout mirrors
-// the Conductor reference: copy icon + a Preview/Edit segmented control where
-// both options are visible at once and the active one is filled. Clicking an
-// already-active segment is a no-op (vs the old single-button toggle which
-// flipped on every press) — the segmented affordance signals "switch to that
-// view", not "toggle".
+// The viewer bar of a Markdown, HTML or code file. Only it reads the zoom and
+// tools the viewer hands up, so a zoom step does not re-render the editor.
+function FileBar({
+  store,
+  menu,
+  control,
+  viewButtonRef,
+  boundsRef,
+  notice,
+  fullscreen,
+  shown,
+}: {
+  store: ViewerControlsStore;
+  menu: Omit<FileMenuInput, "zoom" | "reload" | "devTools">;
+  control: React.ReactNode;
+  viewButtonRef: React.RefObject<HTMLButtonElement>;
+  boundsRef: React.RefObject<HTMLElement | null>;
+  notice: string | null;
+  fullscreen: boolean;
+  shown: boolean;
+}) {
+  const controls = useViewerControls(store);
+  const zoom = menu.preview ? controls.zoom : undefined;
+  return (
+    <ViewerBar
+      control={control}
+      chip={
+        zoom ? (
+          <ZoomChip
+            text={zoomPercent(zoom.level)}
+            onReset={() => {
+              zoom.apply("reset");
+              zoom.focus();
+            }}
+          />
+        ) : null
+      }
+      menu={fileViewMenu({ ...menu, zoom: zoom ?? null, reload: controls.reload, devTools: controls.devTools })}
+      viewButtonRef={viewButtonRef}
+      boundsRef={boundsRef}
+      notice={notice}
+      forceLocal={fullscreen}
+      shown={shown}
+      menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
+    />
+  );
+}
+
+// Slim top bar of the CSV and SVG files, which keep it until their own turn
+// in the viewer bar: copy icon + a Preview/Edit segmented control.
 function MarkdownToolbar({
   mode,
   copied,
   onCopy,
   onSetMode,
   fullscreenAction,
-  shareAction,
   forceLocalToolbar,
   table = false,
-  zoomSlotRef,
 }: {
   mode: ViewMode;
   copied: boolean;
   onCopy: () => void;
   onSetMode: (next: ViewMode) => void;
   fullscreenAction?: React.ReactNode;
-  shareAction?: React.ReactNode;
   forceLocalToolbar?: boolean;
   table?: boolean;
-  zoomSlotRef?: (el: HTMLElement | null) => void;
 }) {
   return (
     <DockablePaneBar style={{ gap: 8 }} forceLocal={forceLocalToolbar}>
-      {zoomSlotRef && <span ref={zoomSlotRef} style={{ display: "inline-flex", alignItems: "center", gap: 6 }} />}
       {!table && (
         <button
           type="button"
@@ -1070,6 +1190,24 @@ function MarkdownToolbar({
           {copied ? <CheckIcon /> : <CopyIcon />}
         </button>
       )}
+      <ModeSwitch mode={mode} onSetMode={onSetMode} table={table} />
+      {fullscreenAction}
+    </DockablePaneBar>
+  );
+}
+
+// Both options visible at once, the active one filled. Clicking the active
+// segment is a no-op: the control says "switch to that view", not "toggle".
+function ModeSwitch({
+  mode,
+  onSetMode,
+  table = false,
+}: {
+  mode: ViewMode;
+  onSetMode: (next: ViewMode) => void;
+  table?: boolean;
+}) {
+  return (
       <div
         role="group"
         aria-label="File view mode"
@@ -1090,9 +1228,6 @@ function MarkdownToolbar({
           {table ? "Source" : "Edit"}
         </SegmentedButton>
       </div>
-      {shareAction}
-      {fullscreenAction}
-    </DockablePaneBar>
   );
 }
 

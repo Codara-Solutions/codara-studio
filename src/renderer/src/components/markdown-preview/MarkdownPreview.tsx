@@ -1,5 +1,4 @@
 import { memo, useMemo, useRef, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import {
   getHighlightLanguageVersion,
@@ -10,7 +9,7 @@ import MarkdownReviewLayer from "../review/MarkdownReviewLayer";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { markdownRemarkPlugins } from "./pipeline";
 import { markdownRehypePipeline } from "./pipeline-rehype";
 import "./markdown.css";
@@ -57,8 +56,6 @@ const previewRehypePlugins = markdownRehypePipeline([rehypeSourceLines]);
 interface Props {
   text: string;
   basePath: string;
-  /** Where the zoom row goes: a slot in the editor's toolbar. */
-  zoomSlot?: HTMLElement | null;
 }
 
 function dirnameOf(p: string): string {
@@ -82,13 +79,15 @@ function resolveResource(href: string, baseDir: string): string {
   return `file://${baseDir}/${trimmed}`;
 }
 
-function MarkdownPreview({ text, basePath, zoomSlot }: Props) {
+function MarkdownPreview({ text, basePath }: Props) {
   useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion);
   const baseDir = useMemo(() => dirnameOf(basePath), [basePath]);
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef<HTMLDivElement>(null);
-  const { zoom, controls } = useViewerZoom({ rootRef: hostRef, scrollerRef: rootRef, contentRef: zoomRef, min: 0.5, max: 3 });
+  const { zoom, apply, focus } = useViewerZoom({ rootRef: hostRef, scrollerRef: rootRef, contentRef: zoomRef, min: 0.5, max: 3 });
+  // The level and its steps go to the tab's bar (its chip and View menu).
+  usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
   const find = useDomFind({
     hostRef,
     contentRef: rootRef,
@@ -179,12 +178,6 @@ function MarkdownPreview({ text, basePath, zoomSlot }: Props) {
         </div>
       </div>
       {find.bar && <FindBar {...find.bar} />}
-      {zoomSlot &&
-        createPortal(
-          // Fit is 100% here: the percent alone resets.
-          <ZoomControl {...controls} onFit={undefined} />,
-          zoomSlot,
-        )}
     </div>
   );
 }

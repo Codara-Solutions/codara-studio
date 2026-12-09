@@ -54,8 +54,26 @@ export default function ViewerBar({
   // Where focus was before View took it: the editor or the page. A row that
   // ran gives it back there, so typing and the zoom keys still land.
   const returnRef = useRef<Element | null>(null);
+  // A zoom step from the menu ran while it was open. As it closes, focus goes
+  // to the zoomed viewer, so the next zoom key zooms the document and not the
+  // window (the old toolbar's steps did the same).
+  const zoomedRef = useRef(false);
+  const zoom = menu.zoom;
+  const step = (run: () => void) => () => {
+    zoomedRef.current = true;
+    run();
+  };
+  const spec: ViewMenuSpec = zoom
+    ? { ...menu, zoom: { ...zoom, onZoomOut: step(zoom.onZoomOut), onZoomIn: step(zoom.onZoomIn), onReset: step(zoom.onReset) } }
+    : menu;
+  const focusZoomed = () => {
+    if (!zoomedRef.current || !zoom?.focus) return false;
+    zoom.focus();
+    return true;
+  };
   const done = () => {
     setOpen(false);
+    if (focusZoomed()) return;
     const back = returnRef.current;
     const target = back instanceof HTMLElement && back.isConnected && back !== document.body ? back : anchorRef.current;
     target?.focus({ preventScroll: true });
@@ -80,7 +98,10 @@ export default function ViewerBar({
         onKeyDown={(event) => {
           if (!open && (event.key === "Enter" || event.key === " ")) returnRef.current = event.currentTarget;
         }}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => {
+          if (!open) zoomedRef.current = false;
+          setOpen(!open);
+        }}
       >
         {notice ? <CheckIcon size={13} /> : <ViewIcon size={13} />}
         <span className="bp-tool__label">{notice ?? "View"}</span>
@@ -93,11 +114,12 @@ export default function ViewerBar({
         anchorRef={anchorRef}
         open={open && shown}
         onClose={(reason) => {
-          // Escape: a keyboard user lands back on View. A click elsewhere
-          // (another pane's View too) leaves focus where that click puts it.
+          // Escape: a keyboard user lands back on View, or on the viewer after
+          // a zoom step. A click elsewhere (another pane's View too) leaves
+          // focus where that click puts it.
           const inside = menuRef.current?.contains(document.activeElement) ?? false;
           setOpen(false);
-          if (inside && reason === "escape") anchorRef.current?.focus();
+          if (inside && reason === "escape" && !focusZoomed()) anchorRef.current?.focus();
         }}
         className="spark-menu bp-menu"
         role="menu"
@@ -108,7 +130,7 @@ export default function ViewerBar({
         menuItems
       >
         <div ref={menuRef}>
-          <ViewMenu spec={menu} boundsRef={boundsRef} onDone={done} />
+          <ViewMenu spec={spec} boundsRef={boundsRef} onDone={done} />
         </div>
       </AnchoredMenu>
     </DockablePaneBar>

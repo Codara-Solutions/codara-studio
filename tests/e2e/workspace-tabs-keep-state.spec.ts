@@ -291,10 +291,13 @@ test("an HTML file in Preview keeps its zoom and scroll across a workspace switc
     await page.getByRole("tab", { name: "guide.html" }).dblclick();
     await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect.poll(() => guest(app, "document.readyState"), { timeout: 15_000 }).toBe("complete");
-    // Focus in the pane's footer: the zoom keys go to the pane's page.
-    await page.getByRole("button", { name: "Reload" }).focus();
-    await page.keyboard.press("Control+=");
-    await page.keyboard.press("Control+=");
+    // The page's zoom is stepped from the tab's View menu, which stays open
+    // across steps.
+    await page.getByRole("button", { name: "View", exact: true }).filter({ visible: true }).click();
+    const zoomIn = page.getByRole("menuitem", { name: "Zoom in" });
+    await zoomIn.click();
+    await zoomIn.click();
+    await page.keyboard.press("Escape");
     const level = page.getByTestId("viewer-zoom-level").filter({ visible: true });
     await expect(level).toHaveText("125%");
     await expect

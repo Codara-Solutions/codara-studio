@@ -41,9 +41,11 @@ interface Props {
   path: string;
   getText: () => string;
   onClose: () => void;
+  /** Above a full-screen preview, which would cover the prompt. */
+  zIndex?: number;
 }
 
-export default function SharePopover({ anchorRef, path, getText, onClose }: Props) {
+export default function SharePopover({ anchorRef, path, getText, onClose, zIndex }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: "preparing" });
   const [ttlDays, setTtlDays] = useState<ShareExpiryDays>(SHARE_DEFAULT_EXPIRY_DAYS);
   // The text as it was when the prompt opened: the page the user is looking
@@ -111,6 +113,7 @@ export default function SharePopover({ anchorRef, path, getText, onClose }: Prop
       placement="below"
       align="end"
       focusSignal={stage.kind}
+      zIndex={zIndex}
     >
       <div className="share-pop__head">
         <span className="share-pop__title">Share as link</span>

@@ -2132,8 +2132,7 @@ type: **Zoom**, **View**, the type's own section, **Share**, **Tools**. The
 parts live in `src/renderer/src/components/viewer-bar/` (`ViewerBar`,
 `ZoomChip`, `ViewMenu`, `menuModel`); a viewer hands its zoom and tools up
 through `viewerControls` and the tab builds the menu (`fileMenus` for
-Markdown, HTML and code or text, the first three types to move, wired in
-the next pull request of the stack).
+Markdown, HTML and code or text, the first three types to move).
 
 **Why:** the owner (2026-12-09) found a "100%" button beside the minus and
 plus he already had, and asked to rethink the sub-menus of every file type
@@ -2173,14 +2172,16 @@ is shown while there is room).
   moment and to screen readers.
 - A row that ran gives focus back to where it was before the menu opened
   (the editor, the page), so typing and the zoom keys keep landing there.
-  Escape closes the menu (not full screen) and returns to View; a click
-  elsewhere, another pane's View too, leaves focus where it lands. The
-  menu closes when its tab is hidden (`shown`).
+  Escape closes the menu (not full screen) and returns to View, or to the
+  viewer when a zoom step ran from the menu, so the next zoom key zooms
+  the document and not the window; a click elsewhere, another pane's View
+  too, leaves focus where it lands. The menu closes when its tab is hidden
+  (`shown`, which every viewer must pass).
 - Menus are solid surfaces from the existing tokens and menu parts
   (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
 - Rows are only actions the tab already has; a new action is its own
   decision, added to the type's section or Tools in this order.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
-  rows of each type; the pull request that wires the bar into the file tabs
-  adds `tests/e2e/viewer-bar-menu.spec.ts`, proving every old action on
-  Markdown, HTML and code tabs is in the bar or menu and works.
+  rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
+  action on Markdown, HTML and code tabs is in the bar or menu and works,
+  and where focus lands, in one pane and in two.
