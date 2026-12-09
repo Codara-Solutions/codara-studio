@@ -156,12 +156,12 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       await page.setViewportSize(size);
       await setTheme(page, "dark");
     }
-    // One zoom row: minus, percent, plus, and no second 100% button beside it.
+    // One zoom chip on the bar; minus and plus are in the View menu.
     const toolbar = page.locator('[aria-label="File view mode"]:visible').locator("..");
     if (SHOTS) {
       await page.mouse.move(0, 0);
       const row = (await toolbar.boundingBox())!;
-      const from = (await toolbar.getByRole("button", { name: "Zoom out" }).boundingBox())!.x - 16;
+      const from = (await level.boundingBox())!.x - 16;
       // Drawn again at 2x, as on a Retina screen.
       const cdp = await page.context().newCDPSession(page);
       const capture = async (name: string) => {
@@ -177,8 +177,12 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       await page.mouse.move(0, 0);
     }
     await expect(toolbar.getByRole("button", { name: "100%", exact: true })).toHaveCount(0);
-    await expect(toolbar.getByRole("button", { name: /^Zoom (in|out)$/ })).toHaveCount(2);
-    await expect(level).toHaveAttribute("title", "Reset zoom to 100%");
+    await expect(toolbar.getByRole("button", { name: /^Zoom (in|out)$/ })).toHaveCount(0);
+    await expect(level).toHaveAccessibleName(/^Zoom \d+%, reset$/);
+    await toolbar.getByRole("button", { name: "View", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "View" });
+    await expect(menu.getByRole("menuitem", { name: /^Zoom (in|out)$/ })).toHaveCount(2);
+    await page.keyboard.press("Escape");
     // Ctrl+F still finds in the zoomed preview.
     await preview.click({ position: { x: 20, y: 20 } });
     await page.keyboard.press("Control+f");

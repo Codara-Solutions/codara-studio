@@ -16,6 +16,9 @@ export function usePreviewFullscreen(enabled: boolean) {
     if (!fullscreen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
+      // An open View menu or Share prompt takes this Escape for itself, even
+      // in the frame before focus has moved into it.
+      if (document.querySelector(".view-menu, .share-pop")) return;
       event.preventDefault();
       event.stopPropagation();
       setFullscreen(false);

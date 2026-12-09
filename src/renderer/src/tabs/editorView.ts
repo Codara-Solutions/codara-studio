@@ -35,7 +35,7 @@ export type EditorViewPatch = Partial<Omit<EditorViewState, "path" | "scroll">> 
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
-function sanitizeScroll(value: unknown): EditorViewScroll | undefined {
+export function sanitizeScroll(value: unknown): EditorViewScroll | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { top, left, height, width } = value as Record<string, unknown>;
   if (![top, left, height, width].every((n) => finite(n) && n >= 0)) return undefined;

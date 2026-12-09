@@ -2113,3 +2113,69 @@ or more. Only the lanes fell under them.
   Workspace rail while other branches rework them, and the step digits) are
   the `ALLOWED` list at the top of the spec, each with its reason.
   `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
+
+## Viewer bar and View menu (2026-12)
+
+**Chosen:** every file viewer gets one short bar and one menu (variant B of
+the menus design round). On the bar's right end, in this order: the type's
+own control (Preview / Edit, Table / Source), a **zoom chip** ("100%", always
+shown, a click goes back to how the file opened) and a **View** button (eye,
+the word "View", a small arrow). View opens the **View menu**, which holds
+everything else the tab can do, in sections that keep one order in every
+type: **Zoom**, **View**, the type's own section, **Share**, **Tools**. The
+parts live in `src/renderer/src/components/viewer-bar/` (`ViewerBar`,
+`ZoomChip`, `ViewMenu`, `menuModel`); a viewer hands its zoom and tools up
+through `viewerControls` and the tab builds the menu (`fileMenus` for
+Markdown, HTML and code or text, the first three types to move).
+
+**Why:** the owner (2026-12-09) found a "100%" button beside the minus and
+plus he already had, and asked to rethink the sub-menus of every file type
+and the browser so they look good. Each viewer had grown its own toolbar,
+footer and words; the same action sat in different places and names. He
+picked B and its chip and word variants ("B is also my favourite", "yes
+looks good").
+
+**Rejected:** a Fit button on the bar (a viewer that fits does it on open,
+and the chip resets to that); minus and plus on the bar (the menu and the
+keys have them, the chip shows the level); an icon-only View (the word
+is shown while there is room).
+
+**Rules it implies:**
+
+- Section order is fixed: Zoom (or, for video and audio, the playback
+  sliders), View, the type's section, Share, Tools. An empty section is not
+  drawn. A type never reorders them.
+- The same action has the same words and icon in every type (Word wrap,
+  Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
+  Explorer / File Manager, Find, Reload, Developer tools).
+- A row shows its keys right-aligned, one cap per key, only where those keys
+  work in that tab today (no F11 or F12 for a file, no Ctrl R for an HTML
+  file's page). A row carries its binding's chord, and the shortcuts
+  table's helpers (`chordToDisplay`, `chordToAria`) give both the caps and
+  the `aria-keyshortcuts` screen readers hear.
+- A right end column holds a toggle's check mark and a sub-menu's arrow, so
+  labels and keys line up across rows.
+- A sub-menu opens to the left of the menu, level with its row (View sits at
+  the pane's right end). When the pane leaves no room (480 px), it drops under
+  its row, inside the menu. It stays inside the pane (`placeSubmenu`).
+- The chip is always shown, 100% too, and a click resets. Its name says so
+  ("Zoom 110%, reset"). Minus and plus are in the menu's Zoom row, which
+  keeps the menu open so the level can be stepped and read.
+- View shows its word, and only its eye and arrow when the bar is under
+  400 px wide. A row that copies says "Copied" on the View button for a
+  moment and to screen readers.
+- A row that ran gives focus back to where it was before the menu opened
+  (the editor, the page), so typing and the zoom keys keep landing there.
+  Escape closes the menu (not full screen) and returns to View, or to the
+  viewer when a zoom step ran from the menu, so the next zoom key zooms
+  the document and not the window; a click elsewhere, another pane's View
+  too, leaves focus where it lands. The menu closes when its tab is hidden
+  (`shown`, which every viewer must pass).
+- Menus are solid surfaces from the existing tokens and menu parts
+  (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
+- Rows are only actions the tab already has; a new action is its own
+  decision, added to the type's section or Tools in this order.
+- `scripts/test-viewer-menu.cjs` checks the order, the placement and the
+  rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
+  action on Markdown, HTML and code tabs is in the bar or menu and works,
+  and where focus lands, in one pane and in two.

@@ -108,6 +108,25 @@ function install(): void {
   window.addEventListener("focusin", onTouch, true);
 }
 
+/**
+ * Opens find in the document shown inside `container`, as Ctrl+F would with
+ * focus in it: a viewer's View menu sits outside its document. False when
+ * nothing there can search right now.
+ */
+export function openFindIn(container: Element | null): boolean {
+  if (!container) return false;
+  const live = [...entries].filter((entry) => {
+    const root = entry.target.root();
+    return entry.target.eligible() && !!root && container.contains(root);
+  });
+  const innermost = live.reduce<Entry | null>((best, entry) => {
+    const root = entry.target.root();
+    return !best || (root && best.target.root()?.contains(root)) ? entry : best;
+  }, null);
+  innermost?.target.open();
+  return innermost !== null;
+}
+
 export function registerFindTarget(target: FindTarget): () => void {
   install();
   const entry: Entry = { target, touched: 0 };

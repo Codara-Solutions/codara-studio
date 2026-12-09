@@ -78,13 +78,19 @@ const barStyle: React.CSSProperties = {
 export function DockablePaneBar({
   children,
   style,
+  className,
   forceLocal = false,
 }: {
   children: React.ReactNode;
   style?: React.CSSProperties;
+  className?: string;
   forceLocal?: boolean;
 }) {
   const slot = useDockChromeSlot();
   if (slot && !forceLocal) return createPortal(children, slot);
-  return <div style={style ? { ...barStyle, ...style } : barStyle}>{children}</div>;
+  return (
+    <div className={className} style={style ? { ...barStyle, ...style } : barStyle}>
+      {children}
+    </div>
+  );
 }

@@ -29,11 +29,14 @@ import { createPortal } from "react-dom";
  * column instead. Portalling is the fix for that class of bug, so new
  * dropdowns should come here instead of hand-rolling `position: absolute`.
  */
+/** Why a menu closed: a menu that hands focus back does it only after Escape. */
+export type MenuCloseReason = "escape" | "outside" | "scroll" | "replaced" | "hidden";
+
 interface Props {
   /** The trigger element the menu is anchored to. */
   anchorRef: React.RefObject<HTMLElement | null>;
   open: boolean;
-  onClose: () => void;
+  onClose: (reason: MenuCloseReason) => void;
   /** Menu surface classes — keep `spark-menu` for the glass material. */
   className?: string;
   role?: string;
@@ -163,7 +166,7 @@ export default function AnchoredMenu({
     // the boundary it passes.
     const boundaryRect = boundaryRef?.current?.getBoundingClientRect() ?? null;
     if (boundaryRect && rect.top >= boundaryRect.bottom) {
-      onCloseRef.current();
+      onCloseRef.current("hidden");
       return;
     }
     if (matchAnchorWidth) {
@@ -255,7 +258,7 @@ export default function AnchoredMenu({
     if (!open) return;
     const id = menuIdRef.current!;
     if (activeMenu !== null && activeMenu.id !== id) activeMenu.close();
-    activeMenu = { id, close: () => onCloseRef.current() };
+    activeMenu = { id, close: () => onCloseRef.current("replaced") };
     return () => {
       if (activeMenu?.id === id) activeMenu = null;
     };
@@ -292,7 +295,7 @@ export default function AnchoredMenu({
       // register as "outside" and immediately reopen it.
       if (anchorRef.current?.contains(target)) return;
       if (menuRef.current?.contains(target)) return;
-      onClose();
+      onClose("outside");
     };
     // Escape closes; the arrows walk the option rows. Roving focus (rather
     // than an aria-activedescendant index) keeps this generic: every consumer
@@ -306,7 +309,7 @@ export default function AnchoredMenu({
         // Capability Center) leaves its own Escape alone: one press closes
         // the menu, the next one the dialog.
         event.preventDefault();
-        onClose();
+        onClose("escape");
         return;
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -373,7 +376,7 @@ export default function AnchoredMenu({
       ) {
         return;
       }
-      onClose();
+      onClose("scroll");
     };
     // The anchor can change size while the menu is open, and the old absolute
     // positioning tracked that for free. The @-mention popover is anchored to
