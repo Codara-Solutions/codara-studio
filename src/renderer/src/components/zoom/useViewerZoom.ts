@@ -49,7 +49,7 @@ export interface ViewerZoom {
   fit: () => void;
   apply: (action: ZoomAction) => void;
   /** Handlers for ZoomControl; each leaves focus in the viewer. */
-  controls: { zoom: number; onZoomOut: () => void; onZoomIn: () => void; onFit: () => void };
+  controls: { zoom: number; onZoomOut: () => void; onZoomIn: () => void; onFit: () => void; onReset: () => void };
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -170,13 +170,21 @@ export function useViewerZoom({
   // A docked toolbar sits outside the viewer, and a click on it would take
   // focus there, so the next zoom key would zoom the window instead.
   const controls = useMemo(() => {
-    const thenFocus = (action: ZoomAction) => () => {
-      apply(action);
+    const thenFocus = (run: () => void) => () => {
+      run();
       const root = rootRef.current;
       if (root && !root.contains(document.activeElement)) scrollerRef.current?.focus({ preventScroll: true });
     };
-    return { onZoomOut: thenFocus("out"), onZoomIn: thenFocus("in"), onFit: thenFocus("reset") };
-  }, [apply, rootRef, scrollerRef]);
+    return {
+      onZoomOut: thenFocus(() => apply("out")),
+      onZoomIn: thenFocus(() => apply("in")),
+      onFit: thenFocus(() => apply("reset")),
+      onReset: thenFocus(() => {
+        wheelCarry.current = 0;
+        zoomTo(1);
+      }),
+    };
+  }, [apply, zoomTo, rootRef, scrollerRef]);
 
   useEffect(
     () =>
