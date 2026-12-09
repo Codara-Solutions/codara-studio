@@ -241,6 +241,41 @@ test("the browser pane's bar and View menu: every old action is a row that works
       await expect(menu.locator(":focus")).toHaveCount(1);
     };
     const webviewFocused = () => page.evaluate(() => document.activeElement?.tagName === "WEBVIEW");
+    // One click on a zoom step was lost on a cold run and never explained. The
+    // page keeps its last pointer events, so a step that does not show on the
+    // chip fails with where the click went.
+    await page.evaluate(() => {
+      const seen: string[] = [];
+      (window as unknown as { __pointerLog: string[] }).__pointerLog = seen;
+      for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
+        document.addEventListener(
+          type,
+          (event) => {
+            const target = event.target instanceof Element ? event.target : null;
+            const named = target?.closest("[aria-label]");
+            seen.push(`${type} ${named?.getAttribute("aria-label") ?? target?.tagName ?? "?"}`);
+            if (seen.length > 16) seen.shift();
+          },
+          true,
+        );
+      }
+    });
+    const zoomStep = async (name: string, level: string) => {
+      await menu.getByRole("menuitem", { name }).click();
+      try {
+        await expect(chip).toHaveText(level);
+      } catch (error) {
+        const state = await page.evaluate(() => ({
+          pointer: (window as unknown as { __pointerLog: string[] }).__pointerLog,
+          focus: document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.tagName ?? null,
+          menuLevel: document.querySelector(".view-menu__level")?.textContent ?? "no menu",
+        }));
+        const pageZoom = await guestZoom(app, TITLE);
+        throw new Error(
+          `${(error as Error).message}\nThe zoom step "${name}" did not show. Page zoom ${pageZoom}. ${JSON.stringify(state)}`,
+        );
+      }
+    };
 
     // The bar: the tools stay with their words, More and the full screen
     // button are gone, the chip shows 100% and View has its word.
@@ -337,14 +372,11 @@ test("the browser pane's bar and View menu: every old action is a row that works
     // Zoom: the steps stay open, the page zooms (not the window), and the
     // page has focus once the menu closes, so the next key zooms it too.
     await openMenu();
-    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
-    await expect(chip).toHaveText("110%");
-    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    await zoomStep("Zoom in", "110%");
+    await zoomStep("Zoom in", "125%");
     await expect(menu.getByRole("menuitem", { name: "Zoom 125%, reset" })).toBeVisible();
-    await expect(chip).toHaveText("125%");
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.25);
-    await menu.getByRole("menuitem", { name: "Zoom out" }).click();
-    await expect(chip).toHaveText("110%");
+    await zoomStep("Zoom out", "110%");
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
     await expect.poll(webviewFocused).toBe(true);
@@ -355,8 +387,7 @@ test("the browser pane's bar and View menu: every old action is a row that works
     await expect.poll(webviewFocused).toBe(true);
     // The level in the menu resets too.
     await openMenu();
-    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
-    await expect(chip).toHaveText("110%");
+    await zoomStep("Zoom in", "110%");
     await menu.getByRole("menuitem", { name: "Zoom 110%, reset" }).click();
     await expect(chip).toHaveText("100%");
     await page.keyboard.press("Escape");
@@ -503,10 +534,8 @@ test("the browser pane's bar and View menu: every old action is a row that works
     // A crashed page keeps the chip and the zoom row at the tab's level; a
     // click resets the level the page takes once it is back.
     await openMenu();
-    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
-    await expect(chip).toHaveText("110%");
-    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
-    await expect(chip).toHaveText("125%");
+    await zoomStep("Zoom in", "110%");
+    await zoomStep("Zoom in", "125%");
     await page.keyboard.press("Escape");
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.25);
     const onGuest = (action: "crash" | "reload") =>
