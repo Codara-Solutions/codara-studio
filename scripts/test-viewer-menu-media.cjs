@@ -1,0 +1,178 @@
+// The View menus of the media viewers and the board: an image, a video, a
+// sound and a .coraboard. What their bars say (size and type, a player's time,
+// its speed), the rows each one gets and only those (a sound has no full
+// screen; a board has its zoom and Find), and the volume row's steps.
+//
+//   node scripts/test-viewer-menu-media.cjs
+//
+// These parts are pure, so they run here as bundled TypeScript. The bars and
+// menus on screen are tests/e2e/viewer-bar-media.spec.ts.
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const BAR = path.join(ROOT, "src", "renderer", "src", "components", "viewer-bar");
+
+async function load() {
+  const out = await esbuild.build({
+    stdin: {
+      contents: ['export * from "./mediaMenus";', 'export { menuSections } from "./menuModel";'].join("\n"),
+      resolveDir: BAR,
+      loader: "ts",
+    },
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react/jsx-runtime"],
+    loader: { ".css": "empty" },
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    write: false,
+    logLevel: "silent",
+  });
+  const mod = { exports: {} };
+  // eslint-disable-next-line no-new-func
+  new Function("module", "exports", "require", out.outputFiles[0].text)(mod, mod.exports, require);
+  return mod.exports;
+}
+
+let passed = 0;
+function test(name, fn) {
+  fn();
+  passed += 1;
+  console.log(`  PASS ${name}`);
+}
+
+const noop = () => {};
+
+function tab(calls, patch = {}) {
+  const run = (name) => () => calls.push(name);
+  return {
+    path: "/work/clip.webm",
+    platform: "Linux x86_64",
+    shown: true,
+    fullscreen: false,
+    toggleFullscreen: run("fullscreen"),
+    boundsRef: { current: null },
+    notice: null,
+    copyPath: run("copy-path"),
+    reveal: run("reveal"),
+    find: run("find"),
+    ...patch,
+  };
+}
+
+const ids = (rows) => rows.map((row) => row.id);
+const titles = (M, spec) => M.menuSections(spec).map((section) => section.title ?? section.id);
+
+async function main() {
+  const M = await load();
+
+  test("sizes, types, times and speeds read as the bar says them", () => {
+    assert.equal(M.formatSize(512), "512 B");
+    assert.equal(M.formatSize(1536), "1.5 KB");
+    assert.equal(M.formatSize(32044), "31 KB");
+    assert.equal(M.formatSize(1024 * 1024 * 3.25), "3.3 MB");
+    assert.equal(M.typeAndSize("/work/tone.wav", 32044), "WAV · 31 KB");
+    assert.equal(M.typeAndSize("C:\\work\\photo.jpeg", null), "JPEG");
+    assert.equal(M.typeAndSize("/work/Makefile", 10), "10 B");
+    assert.equal(M.formatTime(0), "0:00");
+    assert.equal(M.formatTime(8.9), "0:08");
+    assert.equal(M.formatTime(62), "1:02");
+    assert.equal(M.formatTime(3723), "1:02:03");
+    assert.equal(M.formatTime(Infinity), "0:00");
+    assert.equal(M.formatSpeed(1), "1×");
+    assert.equal(M.formatSpeed(1.5), "1.5×");
+    assert.equal(M.formatSpeed(0.25), "0.25×");
+  });
+
+  test("an image: Zoom, Actual pixels and Full screen, Share", () => {
+    const calls = [];
+    const spec = M.imageViewMenu({
+      zoom: { level: 0.5, apply: noop, focus: noop },
+      actualPixels: () => calls.push("actual"),
+      tab: tab(calls),
+    });
+    assert.deepEqual(titles(M, spec), ["zoom", "View", "Share"]);
+    assert.equal(spec.zoom.text, "50%");
+    assert.deepEqual(ids(spec.view), ["actual-pixels", "fullscreen"]);
+    assert.deepEqual(ids(spec.share), ["copy-path", "reveal"]);
+    spec.view[0].onSelect();
+    spec.view[1].onSelect();
+    assert.deepEqual(calls, ["actual", "fullscreen"]);
+  });
+
+  test("a video: Playback (the volume) in place of Zoom, picture in picture and full screen", () => {
+    const calls = [];
+    const volume = M.volumeRow(1, noop);
+    const spec = M.playerViewMenu({ video: true, tab: tab(calls), volume, pip: { on: true, toggle: () => calls.push("pip") } });
+    assert.deepEqual(titles(M, spec), ["Playback", "View", "Share"]);
+    assert.equal(spec.zoom, undefined);
+    assert.deepEqual(ids(spec.playback), ["volume"]);
+    assert.deepEqual(ids(spec.view), ["pip", "fullscreen"]);
+    assert.equal(spec.view[0].checked, true);
+    spec.view[0].onSelect();
+    assert.deepEqual(calls, ["pip"]);
+  });
+
+  test("a sound: no full screen and no picture in picture", () => {
+    const spec = M.playerViewMenu({ video: false, tab: tab([]), volume: M.volumeRow(1, noop), pip: null });
+    assert.deepEqual(titles(M, spec), ["Playback", "Share"]);
+    assert.deepEqual(spec.view, []);
+  });
+
+  test("a video where picture in picture is off: no row for it", () => {
+    const spec = M.playerViewMenu({ video: true, tab: tab([]), volume: M.volumeRow(1, noop), pip: null });
+    assert.deepEqual(ids(spec.view), ["fullscreen"]);
+  });
+
+  test("a board: Zoom, Full screen, Share and Find", () => {
+    const calls = [];
+    const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls) });
+    assert.deepEqual(titles(M, spec), ["zoom", "View", "Share", "Tools"]);
+    assert.equal(spec.zoom.text, "100%");
+    assert.deepEqual(ids(spec.view), ["fullscreen"]);
+    assert.deepEqual(ids(spec.tools), ["find"]);
+    spec.tools[0].onSelect();
+    assert.deepEqual(calls, ["find"]);
+  });
+
+  test("full screen on: the row leaves it, with Escape on it", () => {
+    const spec = M.boardViewMenu({ zoom: null, tab: tab([], { fullscreen: true }) });
+    assert.equal(spec.view[0].label, "Leave full screen");
+    assert.ok(spec.view[0].chord, "Escape is shown on the row");
+    assert.equal(M.boardViewMenu({ zoom: null, tab: tab([]) }).view[0].chord, undefined);
+  });
+
+  test("the volume row steps by 5% from the player's volume now, and stays within 0 and 100%", () => {
+    let volume = 0.9;
+    const set = (next) => {
+      volume = next(volume);
+    };
+    const row = M.volumeRow(1, set);
+    const element = row.render();
+    assert.equal(element.props["aria-label"], "Volume, 100%");
+    const press = (key) => element.props.onKeyDown({ key, preventDefault: noop, stopPropagation: noop });
+    // Two presses before the row redraws are two steps, from 90%.
+    press("ArrowLeft");
+    press("ArrowLeft");
+    assert.equal(volume, 0.8);
+    volume = 0.98;
+    press("ArrowRight");
+    assert.equal(volume, 1);
+    volume = 0.02;
+    press("ArrowLeft");
+    assert.equal(volume, 0);
+    press("Enter");
+    assert.equal(volume, 0);
+  });
+
+  console.log(`\n${passed} passed`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
