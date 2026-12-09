@@ -62,7 +62,7 @@ check("a search keeps Escape for itself while it has text", () => {
 
 check("an Escape a menu already took never closes the dialog behind it", () => {
   const menu = read(...components, "chat", "composer", "AnchoredMenu.tsx");
-  assert.match(menu, /if \(event\.key === "Escape"\) \{\s*(?:\/\/[^\n]*\n\s*)*event\.preventDefault\(\);\s*onClose\(\);/);
+  assert.match(menu, /if \(event\.key === "Escape"\) \{\s*(?:\/\/[^\n]*\n\s*)*event\.preventDefault\(\);\s*onClose\("escape"\);/);
   assert.match(capabilities, /if \(event\.defaultPrevented\) return;/);
   assert.match(capabilities, /window\.addEventListener\("keydown", onKey\);/);
 });
@@ -72,7 +72,7 @@ check("a scroll delivered after a menu opened closes it only when the anchor mov
   assert.match(menu, /placedAnchorRef\.current = \{ top: rect\.top, left: rect\.left \};/);
   assert.match(
     menu,
-    /if \(!target\.contains\(anchor\)\) return;\s*const placed = placedAnchorRef\.current;[\s\S]*?Math\.abs\(rect\.top - placed\.top\) < 1[\s\S]*?return;\s*\}\s*onClose\(\);/,
+    /if \(!target\.contains\(anchor\)\) return;\s*const placed = placedAnchorRef\.current;[\s\S]*?Math\.abs\(rect\.top - placed\.top\) < 1[\s\S]*?return;\s*\}\s*onClose\("scroll"\);/,
   );
 });
 

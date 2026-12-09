@@ -697,6 +697,9 @@ in Codara's own folder, which a failed read never lets a save wipe),
 saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-tabs`,
 `test-workspace-colors`, `test-explorer-clipboard`, `test-file-tree-marquee`,
 `test-file-preview-capabilities`, `test-csv-preview`, `test-csv-preview-ui`,
+`test-viewer-menu` (the viewer bar's View menu: its fixed section order,
+where a sub-menu opens in a wide and a 480 px pane, the rows each file type
+gets, and Find reaching the document inside a pane),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
