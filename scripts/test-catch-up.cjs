@@ -635,10 +635,8 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   assert.deepEqual(step.shown.map((e) => e.text), ["Running the migration"]);
   step = mod.throttleCatchUpLive(step.memo, [live("Checking the totals")], MIN);
   assert.deepEqual(step.shown.map((e) => e.text), ["Checking the totals"], "a minute on, the newest shows");
-  step = mod.throttleCatchUpLive(step.memo, [live("Which table first?", "asking")], MIN + 1_000);
-  assert.equal(step.shown[0].kind, "running", "a prompt raised within the minute waits too");
   step = mod.throttleCatchUpLive(step.memo, [], MIN + 2_000);
-  assert.equal(step.shown.length, 1, "so does the line going");
+  assert.equal(step.shown.length, 1, "the line going within the minute waits too");
   step = mod.throttleCatchUpLive(step.memo, [], 2 * MIN);
   assert.deepEqual(step.shown, []);
   step = mod.throttleCatchUpLive(step.memo, [], 3 * MIN);
@@ -649,6 +647,41 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   step = mod.throttleCatchUpLive(step.memo, [live("Back at it"), other], 3 * MIN + 2);
   assert.equal(step.shown.length, 2, "each agent has its own minute");
   assert.equal(mod.newerCatchUpLiveCount([live("Back at it")], step.shown), 1);
+});
+
+test("a prompt in the pane goes at once when the agent takes its answer; a report's ask stays open", ({ mod }) => {
+  const live = (text, kind, since = 0) => ({ key: "pane:p1", kind, name: "Claude Code", text, since });
+  const asked = live("trust this folder", "asking");
+  const first = mod.throttleCatchUpLive({}, [asked], 0);
+  assert.deepEqual(first.shown.map((e) => e.kind), ["asking"], "the prompt shows at once");
+  // Answered 3 seconds later: the agent works, its turn ends, its pane closes.
+  const working = mod.throttleCatchUpLive(first.memo, [live("Reading README.md", "running", 3_000)], 3_000);
+  assert.deepEqual(working.shown.map((e) => e.kind), ["running"], "working again: the card goes at once");
+  assert.equal(working.wakeAt, null);
+  assert.deepEqual(mod.throttleCatchUpLive(first.memo, [], 3_000).shown, [], "its turn ended or its pane closed: the card goes at once");
+  const other = mod.throttleCatchUpLive(first.memo, [live("Allow npm test?", "asking")], 3_000);
+  assert.deepEqual(other.shown.map((e) => e.text), ["Allow npm test?"], "another prompt replaces it, not held behind it");
+  // What comes after the card still changes at most once a minute.
+  const after = mod.throttleCatchUpLive(working.memo, [live("Editing README.md", "running", 3_000)], 10_000);
+  assert.deepEqual(after.shown.map((e) => e.text), ["Reading README.md"]);
+  // A new prompt within the minute after the answer is never held unseen:
+  // not behind the working line, nor behind the line that went.
+  const again = mod.throttleCatchUpLive(working.memo, [live("Allow npm test?", "asking", 3_000)], 23_000);
+  assert.deepEqual(again.shown.map((e) => e.kind), ["asking"], "asking, working, asking: the second prompt shows at once");
+  assert.equal(again.wakeAt, null);
+  const idle = mod.throttleCatchUpLive(first.memo, [], 3_000);
+  const afterIdle = mod.throttleCatchUpLive(idle.memo, [live("Allow npm test?", "asking", 20_000)], 20_000);
+  assert.deepEqual(afterIdle.shown.map((e) => e.kind), ["asking"], "asking, nothing, asking: the second prompt shows at once");
+  // A running line that is no step, raised mid-minute: a prompt still shows at once.
+  const plain = mod.throttleCatchUpLive({}, [live("Working", "running")], 0);
+  const raised = mod.throttleCatchUpLive(plain.memo, [live("Which table first?", "asking")], 10_000);
+  assert.deepEqual(raised.shown.map((e) => e.kind), ["asking"], "a prompt raised within the minute shows at once");
+
+  // An ask the agent wrote in its report is no live line: the agent going on
+  // with other work, and a later report that leaves it out, keep it open.
+  let reported = mod.applyCatchUpReport(pane(mod), mod.parseCatchUpReport(report(["Keep the old importer?"])), MIN);
+  reported = mod.applyCatchUpReport(reported, mod.parseCatchUpReport("**Changed**: renamed the export job"), 2 * MIN);
+  assert.deepEqual(mod.catchUpListedQuestions(reported).map((q) => q.text), ["Keep the old importer?"]);
 });
 
 test("a step changing with every tool call still changes on screen at most once a minute", ({ mod }) => {
