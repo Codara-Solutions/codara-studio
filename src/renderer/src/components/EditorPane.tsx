@@ -170,8 +170,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
 
   // What the person set here (mode, zoom, scroll) is saved on the tab, so it
   // is back when this pane mounts again: a workspace switch unmounts it.
-  // Zoom and scroll arrive in bursts, so they are written once they settle;
-  // whatever is still waiting goes out as the pane unmounts.
+  // Mode is written at once and zoom once its burst settles. Scroll is not
+  // written while someone reads: each write re-renders the app and rewrites
+  // the saved layout. It waits here (read() sees it) until the pane is hidden
+  // or unmounts, the window loses focus or is hidden, or Studio quits.
   const pathRef = useRef(path);
   pathRef.current = path;
   const viewRef = useRef(view);
@@ -204,10 +206,29 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         path: current,
         patch: { ...before, ...patch, ...(before?.scroll || patch.scroll ? { scroll: { ...before?.scroll, ...patch.scroll } } : {}) },
       };
+      if (Object.keys(patch).every((key) => key === "scroll")) return;
       if (pendingViewTimer.current !== null) window.clearTimeout(pendingViewTimer.current);
       pendingViewTimer.current = window.setTimeout(flushView, VIEW_SAVE_DELAY_MS);
     };
     return { read, save };
+  }, [flushView]);
+  useEffect(() => {
+    if (!active) flushView();
+  }, [active, flushView]);
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flushView();
+    };
+    window.addEventListener("blur", flushView);
+    document.addEventListener("visibilitychange", onHidden);
+    const offBeforeQuit = window.spark?.app?.onBeforeQuit?.(flushView);
+    const offCheckpoint = window.spark?.app?.onCheckpoint?.(flushView);
+    return () => {
+      window.removeEventListener("blur", flushView);
+      document.removeEventListener("visibilitychange", onHidden);
+      offBeforeQuit?.();
+      offCheckpoint?.();
+    };
   }, [flushView]);
 
   // Data and visual documents open in preview; markdown opens in the editor,
@@ -420,7 +441,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // The editor's own scroll, beside the preview's.
   const cmScrollerRef = useRef<HTMLElement | null>(null);
   const [cmViews, setCmViews] = useState(0);
-  useScrollMemory({
+  const stopEditScrollRestore = useScrollMemory({
     rootRef: editorHostRef,
     scrollerRef: cmScrollerRef,
     surface: "edit",
@@ -520,11 +541,13 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         selection: { anchor: offset },
         effects: EditorView.scrollIntoView(offset, { y: "center" }),
       });
+      // The linked line wins over the place saved on the tab.
+      stopEditScrollRestore();
       view.focus();
     };
     reveal();
     return () => cancelAnimationFrame(frame);
-  }, [path, codeVisible, revealRequest]);
+  }, [path, codeVisible, revealRequest, stopEditScrollRestore]);
 
   // Autosave flush points: a pending debounce fires immediately when the
   // window loses focus or this pane goes inactive (tab switch), so edits

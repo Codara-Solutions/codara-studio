@@ -205,6 +205,38 @@ test("Markdown keeps Preview, its zoom and its scroll across a workspace switch 
   }
 });
 
+// What the saved layout of Alpha holds for a file tab's view.
+const savedView = (page: Page, name: string) =>
+  page.evaluate((file) => {
+    const layout = JSON.parse(window.localStorage.getItem("spark.tabs:ws-alpha") ?? "{}") as {
+      tabs?: Array<{ kind?: string; path?: string; view?: { scroll?: Record<string, { top: number }> } }>;
+    };
+    const tab = layout.tabs?.find((t) => t.kind === "editor" && t.path?.endsWith(`/${file}`));
+    return tab?.view?.scroll ?? null;
+  }, name);
+
+test("a scroll alone is not written into the tab layout until the tab is left", async () => {
+  test.setTimeout(120_000);
+  const s = await studio();
+  try {
+    await s.open("people.csv");
+    await s.open("guide.md");
+    await s.showTab("people.csv");
+    const scroller = () => s.page.locator(".csv-grid:visible [data-virtuoso-scroller]");
+    await expect(scroller()).toBeVisible({ timeout: 15_000 });
+    await scrollTo(scroller(), 4000);
+    // Each write would re-render the app and save the layout again; while the
+    // person reads, nothing goes out.
+    await s.page.waitForTimeout(1_200);
+    expect((await savedView(s.page, "people.csv"))?.preview?.top ?? 0).not.toBe(4000);
+
+    await s.showTab("guide.md");
+    await expect.poll(async () => (await savedView(s.page, "people.csv"))?.preview?.top, { timeout: 5_000 }).toBe(4000);
+  } finally {
+    await s.app.close();
+  }
+});
+
 test("a PDF keeps its zoom and the page it was scrolled to across a workspace switch", async () => {
   test.setTimeout(120_000);
   const s = await studio();

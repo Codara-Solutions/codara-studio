@@ -74,13 +74,16 @@ export function useViewerZoom({
     return saved ? { zoom: clampZoom(saved.zoom, min, max), fitted: saved.fitted } : { zoom: fitZoom, fitted: true };
   });
   const zoom = state.fitted ? fitZoom : state.zoom;
+  const stopScrollRestore = useScrollMemory({ rootRef, scrollerRef, surface: "preview", enabled });
   const savedState = useRef(state);
   useEffect(() => {
     if (savedState.current === state) return;
     savedState.current = state;
+    // A zoom from a toolbar outside the viewer keeps its own point; the
+    // restore must not write over it.
+    stopScrollRestore();
     memory?.save({ zoom: { zoom: state.zoom, fitted: state.fitted } });
-  }, [memory, state]);
-  useScrollMemory({ rootRef, scrollerRef, surface: "preview", enabled });
+  }, [memory, state, stopScrollRestore]);
 
   // Several wheel events can land before React renders; each must build on
   // the one before, not on the last rendered zoom.

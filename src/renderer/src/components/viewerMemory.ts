@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, type RefObject } from "react";
 import type { EditorViewPatch, EditorViewState, EditorViewSurface } from "../tabs/editorView";
 
 // The way a viewer inside an editor tab reads and saves what the person set
@@ -26,6 +26,8 @@ const RESTORE_FRAMES = 90;
  * saves where it is after every scroll. The scroll listener sits on `rootRef`
  * (capturing), which outlives a scroller that remounts (a virtual list).
  * `instance` restarts it for a new scroller (an editor view built again).
+ * Returns a stop for a restore still running, for moves the person makes
+ * outside `rootRef` (a toolbar zoom, a link to a line).
  */
 export function useScrollMemory({
   rootRef,
@@ -42,9 +44,10 @@ export function useScrollMemory({
   instance?: unknown;
   /** For the component that provides the memory, which cannot read it from context. */
   memory?: ViewerMemory;
-}): void {
+}): () => void {
   const provided = useViewerMemory();
   const memory = own ?? provided;
+  const stopRef = useRef<() => void>(() => {});
   useEffect(() => {
     const root = rootRef.current;
     if (!memory || !enabled || !root) return;
@@ -59,6 +62,7 @@ export function useScrollMemory({
       observer?.disconnect();
       observer = null;
     };
+    stopRef.current = stop;
     const restore = () => {
       const scroller = scrollerRef.current;
       if (!restoring || !saved) return;
@@ -114,10 +118,12 @@ export function useScrollMemory({
     root.addEventListener("scroll", onScroll, true);
     return () => {
       stop();
+      stopRef.current = () => {};
       root.removeEventListener("wheel", takeOver, true);
       root.removeEventListener("pointerdown", takeOver, true);
       root.removeEventListener("keydown", takeOver, true);
       root.removeEventListener("scroll", onScroll, true);
     };
   }, [memory, enabled, rootRef, scrollerRef, surface, instance]);
+  return useCallback(() => stopRef.current(), []);
 }
