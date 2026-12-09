@@ -58,6 +58,14 @@ import {
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
 import ShareButton from "./share/ShareButton";
+import { useScrollMemory, ViewerMemoryContext, type ViewerMemory } from "./viewerMemory";
+import {
+  editorViewFor,
+  holdEditorView,
+  mergeEditorView,
+  type EditorViewPatch,
+  type EditorViewState,
+} from "../tabs/editorView";
 
 // Path-based detection used to decide whether to expose the "Preview" toggle
 // and listen for the markdown.togglePreview shortcut. Keeping this co-located
@@ -96,7 +104,12 @@ interface Props {
   // several editors, but only its focused pane receives global shortcuts.
   active?: boolean;
   focused?: boolean;
+  // The view set in this tab before (EditorTab.view), and where changes go.
+  view?: EditorViewState;
+  onViewChange?: (path: string, patch: EditorViewPatch) => void;
 }
+
+const VIEW_SAVE_DELAY_MS = 250;
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -105,7 +118,7 @@ function formatBytes(n: number): string {
 }
 
 const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
-  { file, onDirtyChange, onSaved, onClose, active = true, focused = active },
+  { file, onDirtyChange, onSaved, onClose, active = true, focused = active, view, onViewChange },
   ref,
 ) {
   const path = file.path;
@@ -156,14 +169,87 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const previewOnly = previewKind !== null && !toggleKind;
   const hasViewToggle = isMarkdown || toggleKind || isCsv;
 
-  // Data and visual documents open in preview; markdown opens in the editor.
-  // Mode is intentionally not persisted, so reopening restores that default.
-  const [viewMode, setViewMode] = useState<ViewMode>(toggleKind || isCsv ? "preview" : "edit");
+  // What the person set here (mode, zoom, scroll) is saved on the tab, so it
+  // is back when this pane mounts again: a workspace switch unmounts it.
+  // Mode is written at once and zoom once its burst settles. Scroll is not
+  // written while someone reads: each write re-renders the app and rewrites
+  // the saved layout. It waits here (read() sees it) until the pane is hidden
+  // or unmounts, the window loses focus or is hidden, or the quit or sleep
+  // save takes it (holdEditorView).
+  const pathRef = useRef(path);
+  pathRef.current = path;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const pendingView = useRef<{ path: string; patch: EditorViewPatch } | null>(null);
+  const pendingViewTimer = useRef<number | null>(null);
+  const flushView = useCallback(() => {
+    if (pendingViewTimer.current !== null) window.clearTimeout(pendingViewTimer.current);
+    pendingViewTimer.current = null;
+    const pending = pendingView.current;
+    pendingView.current = null;
+    if (pending) onViewChangeRef.current?.(pending.path, pending.patch);
+  }, []);
+  useEffect(() => flushView, [flushView]);
+  const viewMemory = useMemo<ViewerMemory>(() => {
+    const read = () => {
+      const current = pathRef.current;
+      const pending = pendingView.current;
+      return pending && pending.path === current
+        ? mergeEditorView(viewRef.current, current, pending.patch)
+        : editorViewFor(viewRef.current, current);
+    };
+    const save = (patch: EditorViewPatch) => {
+      const current = pathRef.current;
+      if (pendingView.current && pendingView.current.path !== current) flushView();
+      const before = pendingView.current?.patch;
+      pendingView.current = {
+        path: current,
+        patch: { ...before, ...patch, ...(before?.scroll || patch.scroll ? { scroll: { ...before?.scroll, ...patch.scroll } } : {}) },
+      };
+      if (Object.keys(patch).every((key) => key === "scroll")) return;
+      if (pendingViewTimer.current !== null) window.clearTimeout(pendingViewTimer.current);
+      pendingViewTimer.current = window.setTimeout(flushView, VIEW_SAVE_DELAY_MS);
+    };
+    return { read, save };
+  }, [flushView]);
+  useEffect(() => {
+    if (!active) flushView();
+  }, [active, flushView]);
+  useEffect(() => {
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flushView();
+    };
+    window.addEventListener("blur", flushView);
+    document.addEventListener("visibilitychange", onHidden);
+    const release = holdEditorView(flushView);
+    return () => {
+      window.removeEventListener("blur", flushView);
+      document.removeEventListener("visibilitychange", onHidden);
+      release();
+    };
+  }, [flushView]);
+
+  // Data and visual documents open in preview; markdown opens in the editor,
+  // unless the person chose otherwise in this tab.
+  const defaultMode: ViewMode = toggleKind || isCsv ? "preview" : "edit";
+  const [viewMode, setViewModeState] = useState<ViewMode>(() => viewMemory.read()?.mode ?? defaultMode);
+  const viewModeRef = useRef(viewMode);
+  viewModeRef.current = viewMode;
+  const setViewMode = useCallback(
+    (next: ViewMode) => {
+      setViewModeState(next);
+      viewMemory.save({ mode: next });
+      flushView();
+    },
+    [viewMemory, flushView],
+  );
   // The Markdown preview puts its zoom row here, in the toolbar above it.
   const [zoomSlot, setZoomSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
-    setViewMode(toggleKind || isCsv ? "preview" : "edit");
-  }, [path, toggleKind, isCsv]);
+    setViewModeState(viewMemory.read()?.mode ?? defaultMode);
+  }, [path, defaultMode, viewMemory]);
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
@@ -243,8 +329,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   onSavedRef.current = onSaved;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const pathRef = useRef(path);
-  pathRef.current = path;
   const maySecretRef = useRef(true);
   maySecretRef.current = secret || !secretKnown || secretRechecking;
 
@@ -349,9 +433,22 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         effects: wrapCompartment.reconfigure(wrapOnRef.current ? EditorView.lineWrapping : []),
       });
       editorFind.onViewCreated();
+      cmScrollerRef.current = view.scrollDOM;
+      setCmViews((count) => count + 1);
     },
     [editorFind.onViewCreated],
   );
+  // The editor's own scroll, beside the preview's.
+  const cmScrollerRef = useRef<HTMLElement | null>(null);
+  const [cmViews, setCmViews] = useState(0);
+  const stopEditScrollRestore = useScrollMemory({
+    rootRef: editorHostRef,
+    scrollerRef: cmScrollerRef,
+    surface: "edit",
+    enabled: codeVisible && cmViews > 0,
+    instance: cmViews,
+    memory: viewMemory,
+  });
 
   // Word wrap follows the preference, or the file type while it is "auto".
   useEffect(() => {
@@ -427,8 +524,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     window.addEventListener(EDITOR_REVEAL_EVENT, onReveal);
     return () => window.removeEventListener(EDITOR_REVEAL_EVENT, onReveal);
   }, [path]);
+  // It also waits for the restore of the saved scroll to start (cmViews; the
+  // restore's effect runs before this one), so the stop below always ends it
+  // and the linked line wins over the place saved on the tab.
   useEffect(() => {
-    if (!codeVisible) return;
+    if (!codeVisible || cmViews === 0) return;
     let frame = 0;
     let attempts = 0;
     const reveal = () => {
@@ -444,11 +544,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         selection: { anchor: offset },
         effects: EditorView.scrollIntoView(offset, { y: "center" }),
       });
+      stopEditScrollRestore();
       view.focus();
     };
     reveal();
     return () => cancelAnimationFrame(frame);
-  }, [path, codeVisible, revealRequest]);
+  }, [path, codeVisible, cmViews, revealRequest, stopEditScrollRestore]);
 
   // Autosave flush points: a pending debounce fires immediately when the
   // window loses focus or this pane goes inactive (tab switch), so edits
@@ -467,12 +568,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     if (!hasViewToggle) return;
     const onToggle = () => {
       if (!focused) return;
-      setViewMode((m) => (m === "edit" ? "preview" : "edit"));
+      setViewMode(viewModeRef.current === "edit" ? "preview" : "edit");
     };
     window.addEventListener("spark:markdown.togglePreview", onToggle);
     return () =>
       window.removeEventListener("spark:markdown.togglePreview", onToggle);
-  }, [hasViewToggle, focused]);
+  }, [hasViewToggle, focused, setViewMode]);
 
   // The Share prompt reads the buffer when it opens, so it shares what is on
   // screen, unsaved edits included. useDocument resets `doc` in an effect, so
@@ -814,7 +915,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   );
   // Tells the previews inside whether this pane is on screen and focused,
   // which decides where Ctrl+F goes when focus is outside every document.
-  return <DocumentFindContext.Provider value={findContext}>{pane}</DocumentFindContext.Provider>;
+  return (
+    <DocumentFindContext.Provider value={findContext}>
+      <ViewerMemoryContext.Provider value={viewMemory}>{pane}</ViewerMemoryContext.Provider>
+    </DocumentFindContext.Provider>
+  );
 });
 
 export default EditorPane;
