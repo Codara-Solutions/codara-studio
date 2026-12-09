@@ -326,7 +326,7 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
         {
           target: '[data-testid="catch-up-panel"]',
           title: "Catch-up",
-          body: "It only reads: nothing to dismiss. Fold it from its header, drag the line above it to resize it, or drag its header to move it.",
+          body: "It only reads: nothing to dismiss. Press a line to see it in the terminal. Fold it from its header, drag the line above it to resize it, or drag its header to move it.",
           placement: "top",
         },
       ],
