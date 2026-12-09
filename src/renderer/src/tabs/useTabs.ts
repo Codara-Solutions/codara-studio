@@ -51,7 +51,7 @@ import type {
   WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
-import { mergeChatTabView } from "../components/chat/chat-place";
+import { mergeChatTabView } from "./chatTabView";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";

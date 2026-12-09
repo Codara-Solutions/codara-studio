@@ -267,6 +267,10 @@ export default function ChatConversation({
   const initialPlace = restoreRef.current ? scrollPlaceLocation(restoreRef.current, run.id, rowKeys()) : null;
   const [readerAtBottom, setReaderAtBottom] = useState(() => initialPlace === null);
   const [openedAt] = useState(() => initialPlace?.index ?? null);
+  // While the saved row is not back yet the list opens at its end, and rows
+  // the hydration adds would make Virtuoso follow them there after the
+  // restore below scrolled away. State, so following resumes once resolved.
+  const [restorePending, setRestorePending] = useState(savedPlace !== null);
   const readerAtBottomRef = useRef(readerAtBottom);
   readerAtBottomRef.current = readerAtBottom;
   const itemsRef = useRef(items);
@@ -275,6 +279,7 @@ export default function ChatConversation({
     const saved = restoreRef.current;
     if (!saved || !execution.hydrated) return;
     restoreRef.current = null;
+    setRestorePending(false);
     const location = scrollPlaceLocation(saved, run.id, rowKeys());
     if (location && location.index !== openedAt) virtuosoRef.current?.scrollToIndex(location);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -486,7 +491,7 @@ export default function ChatConversation({
             // scroll for each one is exactly the compounding jank a pinned
             // reader feels as lag. An instant follow is imperceptible at the
             // bottom edge and never falls behind.
-            followOutput={readerAtBottom ? "auto" : false}
+            followOutput={readerAtBottom && !restorePending ? "auto" : false}
             atBottomStateChange={setReaderAtBottom}
             isScrolling={handleIsScrolling}
             rangeChanged={visibleRangeStore.set}

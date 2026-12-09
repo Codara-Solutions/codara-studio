@@ -48,11 +48,11 @@ export interface BaseTab {
 
 export interface ChatTab extends BaseTab {
   kind: "chat";
-  // Hover text naming the chat; every chat tab's label is the same "Cora".
-  tooltip?: string;
   // Where the person left this chat. ChatStack keeps only the chat on screen
   // mounted, so a chat built again after another chat tab reads it back.
   view?: ChatTabView;
+  // Hover text naming the chat; every chat tab's label is the same "Cora".
+  tooltip?: string;
 }
 
 // Each part names the run it was read from: a tab whose run changes (a draft

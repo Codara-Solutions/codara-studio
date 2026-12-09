@@ -15,6 +15,8 @@
 //     does not re-render; saving `undefined` forgets that part.
 //   - ChatStack provides the memory, and the conversation and whiteboard
 //     read it once and save it when they unmount.
+//   - The list stops following new output until a saved place is resolved,
+//     so rows the history load adds cannot carry it to the end.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -25,9 +27,9 @@ const ROOT = path.resolve(__dirname, "..");
 const SRC = path.join(ROOT, "src", "renderer", "src");
 const read = (...segments) => fs.readFileSync(path.join(SRC, ...segments), "utf8");
 
-async function loadPlace() {
+async function load(...segments) {
   const out = await esbuild.build({
-    entryPoints: [path.join(SRC, "components", "chat", "chat-place.ts")],
+    entryPoints: [path.join(SRC, ...segments)],
     bundle: true,
     format: "cjs",
     platform: "node",
@@ -50,7 +52,8 @@ function test(name, fn) {
 }
 
 (async () => {
-  const place = await loadPlace();
+  const place = await load("components", "chat", "chat-place.ts");
+  const tabView = await load("tabs", "chatTabView.ts");
   const keyAt = (index) => `message:m${index}`;
 
   test("the anchor is the first row reaching below the top edge", () => {
@@ -110,15 +113,15 @@ function test(name, fn) {
     const scroll = { runId: "run-1", atBottom: false, rowKey: "message:b", offset: 4 };
     const whiteboard = { runId: "run-1", x: 1, y: 2, zoom: 1 };
     const current = { scroll, whiteboard };
-    assert.equal(place.mergeChatTabView(current, { scroll: { ...scroll } }), current);
-    assert.equal(place.mergeChatTabView(current, { whiteboard: undefined }).whiteboard, undefined);
-    assert.equal(place.mergeChatTabView(current, { whiteboard: undefined }).scroll, scroll);
-    const moved = place.mergeChatTabView(current, { scroll: { ...scroll, offset: 9 } });
+    assert.equal(tabView.mergeChatTabView(current, { scroll: { ...scroll } }), current);
+    assert.equal(tabView.mergeChatTabView(current, { whiteboard: undefined }).whiteboard, undefined);
+    assert.equal(tabView.mergeChatTabView(current, { whiteboard: undefined }).scroll, scroll);
+    const moved = tabView.mergeChatTabView(current, { scroll: { ...scroll, offset: 9 } });
     assert.notEqual(moved, current);
     assert.equal(moved.scroll.offset, 9);
     assert.equal(moved.whiteboard, whiteboard);
-    assert.deepEqual(place.mergeChatTabView(undefined, { scroll }), { scroll });
-    assert.equal(place.mergeChatTabView(undefined, { whiteboard: undefined }), undefined);
+    assert.deepEqual(tabView.mergeChatTabView(undefined, { scroll }), { scroll });
+    assert.equal(tabView.mergeChatTabView(undefined, { whiteboard: undefined }), undefined);
   });
 
   test("ChatStack provides the memory and the surfaces read and save it", () => {
@@ -133,6 +136,19 @@ function test(name, fn) {
     const canvas = read("components", "whiteboard", "CoraWhiteboardCanvas.tsx");
     assert.match(canvas, /fitView=\{openingViewport === null\}/);
     assert.match(canvas, /defaultViewport=\{openingViewport \?\? undefined\}/);
+  });
+
+  // A saved row that only shows once the history loads (a Worked for row)
+  // opens the list at its end; if it followed the rows the load adds, that
+  // follow would land after the restore and win.
+  test("the list does not follow new rows while a saved place is still pending", () => {
+    const conversation = read("components", "chat", "ChatConversation.tsx");
+    assert.match(conversation, /const \[restorePending, setRestorePending\] = useState\(savedPlace !== null\);/);
+    assert.match(conversation, /followOutput=\{readerAtBottom && !restorePending \? "auto" : false\}/);
+    assert.match(
+      conversation,
+      /if \(!saved \|\| !execution\.hydrated\) return;\s*restoreRef\.current = null;\s*setRestorePending\(false\);/,
+    );
   });
 
   console.log(`chat place: ${passed} passed`);

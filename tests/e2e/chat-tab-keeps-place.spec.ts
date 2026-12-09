@@ -109,6 +109,70 @@ test("a chat tab keeps its scroll and whiteboard view across a switch to another
   }
 });
 
+// A completed tool turn's "Worked for" row is only shown once the run's
+// history has loaded, so a chat left with that row at the top opens without
+// it. The list must not follow the rows the load adds down to the end.
+test("a chat tab left on a Worked for row comes back to it after the history loads", async () => {
+  test.setTimeout(120_000);
+  const fixture = await prepareFixture();
+  const toolRun = "run-chat-place-tools";
+  const shortRun = "run-chat-place-short";
+  await seedToolRun(fixture.userDataDir, fixture.workspaceDir, toolRun, 10);
+  await seedShortRun(fixture.userDataDir, fixture.workspaceDir, shortRun);
+  let app: ElectronApplication | null = null;
+  try {
+    app = await electron.launch({
+      args: ["."],
+      env: {
+        ...process.env,
+        SPARK_USER_DATA_DIR: fixture.userDataDir,
+        CODARA_HOME_DIR: fixture.userDataDir,
+        SPARK_HOME_DIR: fixture.userDataDir,
+        SPARK_SKIP_LEGACY_MIGRATION: "1",
+        SPARK_NO_SHELL_INTEGRATION: "1",
+      },
+    });
+    const page = await app.firstWindow();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForLoadState("domcontentloaded");
+    const toolTab = page.locator(`[data-tab-id="${toolRun}"]`);
+    const shortTab = page.locator(`[data-tab-id="${shortRun}"]`);
+    await expect(toolTab).toBeAttached({ timeout: 15_000 });
+    await expect(shortTab).toBeAttached({ timeout: 15_000 });
+
+    await toolTab.dispatchEvent("click");
+    const worked = page.locator('[data-testid="cora-conversation"]:visible .cora-settled-turn[data-manager-call-id="spark-4"]');
+    await expect(worked).toBeAttached({ timeout: 20_000 });
+    await expect.poll(() => distanceToEnd(page), { timeout: 10_000 }).toBeLessThanOrEqual(4);
+    // Put turn 4's Worked for row at the top, a few pixels scrolled past.
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const delta = await worked.evaluate((element) => {
+        const scroller = element.closest<HTMLElement>("[data-virtuoso-scroller]")!;
+        const row = element.closest<HTMLElement>("[data-index]")!;
+        const off = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 6;
+        scroller.scrollTop += off;
+        return Math.round(off);
+      });
+      if (delta === 0) break;
+      await page.waitForTimeout(300);
+    }
+    const before = await settledRow(page);
+    expect(before.call).toBe("spark-4");
+    expect(before.fromBottom).toBeGreaterThan(1000);
+
+    await shortTab.dispatchEvent("click");
+    await expect(visibleMessage(page, "Short answer.")).toBeVisible({ timeout: 15_000 });
+    await toolTab.dispatchEvent("click");
+    await expect(worked).toBeAttached({ timeout: 15_000 });
+    const after = await settledRow(page);
+    expect(after.call).toBe("spark-4");
+    expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(4);
+    expect(after.fromBottom).toBeGreaterThan(1000);
+  } finally {
+    await app?.close();
+  }
+});
+
 function visibleMessage(page: Page, text: string) {
   return page
     .locator('[data-testid="cora-conversation"]:visible [data-message-author]')
@@ -157,6 +221,50 @@ async function settledPlace(page: Page): Promise<Place> {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     await page.waitForTimeout(300);
     const now = await conversationPlace(page);
+    if (now && last && JSON.stringify(now) === JSON.stringify(last)) return now;
+    last = now;
+  }
+  throw new Error(`the conversation never settled: ${JSON.stringify(last)}`);
+}
+
+interface RowPlace {
+  call: string | null;
+  offset: number;
+  fromBottom: number;
+}
+
+// The first list row reaching into the visible conversation: the manager
+// call its Worked for row belongs to (null for a message row), how far its
+// top sits from the scroller's top edge, and the distance to the end.
+async function rowPlace(page: Page): Promise<RowPlace | null> {
+  return page.evaluate(() => {
+    const root = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="cora-conversation"]')).find(
+      (element) => getComputedStyle(element).visibility !== "hidden" && element.getBoundingClientRect().width > 0,
+    );
+    const scroller = root?.querySelector<HTMLElement>("[data-virtuoso-scroller]");
+    if (!scroller) return null;
+    const top = scroller.getBoundingClientRect().top;
+    const rows = Array.from(scroller.querySelectorAll<HTMLElement>("[data-index]")).sort(
+      (a, b) => Number(a.dataset.index) - Number(b.dataset.index),
+    );
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.height <= 0 || rect.bottom <= top + 1) continue;
+      return {
+        call: row.querySelector<HTMLElement>(".cora-settled-turn")?.dataset.managerCallId ?? null,
+        offset: Math.round(rect.top - top),
+        fromBottom: Math.max(0, Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop)),
+      };
+    }
+    return null;
+  });
+}
+
+async function settledRow(page: Page): Promise<RowPlace> {
+  let last: RowPlace | null = null;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    await page.waitForTimeout(300);
+    const now = await rowPlace(page);
     if (now && last && JSON.stringify(now) === JSON.stringify(last)) return now;
     last = now;
   }
@@ -255,4 +363,79 @@ async function seedRuns(page: Page, cwd: string): Promise<{ longRun: string; sho
     },
     { workspaceCwd: cwd, workspaceId: WORKSPACE_ID },
   );
+}
+
+function runRecord(
+  runId: string,
+  workspaceDir: string,
+  title: string,
+  runDir: string,
+  sparkCalls: unknown[],
+  humanMessages: unknown[],
+): string {
+  return JSON.stringify({
+    id: runId,
+    workspaceId: WORKSPACE_ID,
+    title,
+    status: "complete",
+    settingsSnapshot: { workspaceCwd: workspaceDir },
+    artifactDir: runDir,
+    createdAt: "2026-07-13T09:00:00.000Z",
+    updatedAt: "2026-07-13T09:30:00.000Z",
+    completedAt: "2026-07-13T09:30:00.000Z",
+    conversationEpoch: 0,
+    plans: [], steps: [], workerTasks: [], workerAttempts: [], checkpoints: [], assumptions: [],
+    sparkCalls,
+    humanMessages,
+    autopilot: { status: "complete", updatedAt: "2026-07-13T09:30:00.000Z" },
+    chatBackend: "pi",
+    chatMode: "auto",
+  });
+}
+
+// A finished chat whose every turn read a file, so each has a Worked for row
+// that only shows once the run's events have loaded.
+async function seedToolRun(userDataDir: string, workspaceDir: string, runId: string, turns: number): Promise<void> {
+  const runDir = join(userDataDir, "runs", runId);
+  await mkdir(runDir, { recursive: true });
+  const at = (minute: number, second: number) =>
+    `2026-07-13T09:${String(minute).padStart(2, "0")}:${String(second).padStart(2, "0")}.000Z`;
+  const sparkCalls: unknown[] = [];
+  const humanMessages: unknown[] = [];
+  const events: string[] = [];
+  let sequence = 0;
+  for (let turn = 1; turn <= turns; turn += 1) {
+    const call = `spark-${turn}`;
+    sparkCalls.push({
+      id: call, runId, mode: "chat", model: "claude-opus-4-8", status: "completed",
+      inputMessageIds: [`msg-user-${turn}`], conversationEpoch: 0,
+      createdAt: at(turn, 1), completedAt: at(turn, 5), durationMs: 4_000,
+    });
+    humanMessages.push(
+      { id: `msg-user-${turn}`, runId, author: "user", kind: "note", intent: "turn", deliveryState: "acknowledged", backendTurnId: call, conversationEpoch: 0, message: `Question ${turn}: what does this file do?`, attachments: [], createdAt: at(turn, 0) },
+      { id: `msg-answer-${turn}`, runId, author: "spark", kind: "note", intent: "answer", deliveryState: "acknowledged", backendTurnId: call, conversationEpoch: 0, message: `Answer ${turn}.\n\n` + "- a point that takes a line of text to read through\n".repeat(8), attachments: [], createdAt: at(turn, 4) },
+    );
+    const event = (second: number, type: string, payload: Record<string, unknown>) => {
+      sequence += 1;
+      events.push(JSON.stringify({
+        id: `evt-${sequence}`, timestamp: at(turn, second), eventVersion: 1, sequence,
+        workspaceId: WORKSPACE_ID, runId, sparkCallId: call, type, payload: { ...payload, conversationEpoch: 0 },
+      }));
+    };
+    event(2, "chat.tool_use", { kind: "tool_use", toolUseId: `tool-${turn}`, toolName: "Read", input: { file_path: "README.md" } });
+    event(3, "chat.tool_result", { kind: "tool_result", toolUseId: `tool-${turn}`, output: "# Project" });
+    event(4, "chat.assistant_block", { kind: "assistant_block", messageId: `provider-${turn}`, text: `Answer ${turn}.` });
+  }
+  await writeFile(join(runDir, "run.json"), runRecord(runId, workspaceDir, "Tool chat", runDir, sparkCalls, humanMessages), "utf8");
+  await writeFile(join(runDir, "events.jsonl"), events.join("\n") + "\n", "utf8");
+}
+
+async function seedShortRun(userDataDir: string, workspaceDir: string, runId: string): Promise<void> {
+  const runDir = join(userDataDir, "runs", runId);
+  await mkdir(runDir, { recursive: true });
+  const humanMessages = [
+    { id: "msg-short-q", runId, author: "user", kind: "note", conversationEpoch: 0, message: "Short question.", attachments: [], createdAt: "2026-07-13T09:00:00.000Z" },
+    { id: "msg-short-a", runId, author: "spark", kind: "note", conversationEpoch: 0, message: "Short answer.", attachments: [], createdAt: "2026-07-13T09:00:01.000Z" },
+  ];
+  await writeFile(join(runDir, "run.json"), runRecord(runId, workspaceDir, "Short chat", runDir, [], humanMessages), "utf8");
 }
