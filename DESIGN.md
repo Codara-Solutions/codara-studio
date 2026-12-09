@@ -1955,7 +1955,8 @@ terminal, where the agent is.
   runs, else "N things running in this tab", else "Nothing running".
 - The panel never changes while the pointer or the keyboard is in it, and the
   link menu holds it too: what arrived waits until they leave. One agent's
-  live line changes at most once a minute (`throttleCatchUpLive`).
+  live line changes at most once a minute (`throttleCatchUpLive`); a prompt
+  in its pane shows and goes at once.
 - Colour only for state: a warm card for Your move, a red edge for Failed, a
   green bar for "+ New", muted ink for the rest.
 - At most 20 exchanges per session, kept in `<codara home>/catch-up.json`

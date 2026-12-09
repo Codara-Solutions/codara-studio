@@ -635,10 +635,8 @@ test("a live line shows at once, then changes at most once a minute", ({ mod }) 
   assert.deepEqual(step.shown.map((e) => e.text), ["Running the migration"]);
   step = mod.throttleCatchUpLive(step.memo, [live("Checking the totals")], MIN);
   assert.deepEqual(step.shown.map((e) => e.text), ["Checking the totals"], "a minute on, the newest shows");
-  step = mod.throttleCatchUpLive(step.memo, [live("Which table first?", "asking")], MIN + 1_000);
-  assert.equal(step.shown[0].kind, "running", "a prompt raised within the minute waits too");
   step = mod.throttleCatchUpLive(step.memo, [], MIN + 2_000);
-  assert.equal(step.shown.length, 1, "so does the line going");
+  assert.equal(step.shown.length, 1, "the line going within the minute waits too");
   step = mod.throttleCatchUpLive(step.memo, [], 2 * MIN);
   assert.deepEqual(step.shown, []);
   step = mod.throttleCatchUpLive(step.memo, [], 3 * MIN);
@@ -666,6 +664,18 @@ test("a prompt in the pane goes at once when the agent takes its answer; a repor
   // What comes after the card still changes at most once a minute.
   const after = mod.throttleCatchUpLive(working.memo, [live("Editing README.md", "running", 3_000)], 10_000);
   assert.deepEqual(after.shown.map((e) => e.text), ["Reading README.md"]);
+  // A new prompt within the minute after the answer is never held unseen:
+  // not behind the working line, nor behind the line that went.
+  const again = mod.throttleCatchUpLive(working.memo, [live("Allow npm test?", "asking", 3_000)], 23_000);
+  assert.deepEqual(again.shown.map((e) => e.kind), ["asking"], "asking, working, asking: the second prompt shows at once");
+  assert.equal(again.wakeAt, null);
+  const idle = mod.throttleCatchUpLive(first.memo, [], 3_000);
+  const afterIdle = mod.throttleCatchUpLive(idle.memo, [live("Allow npm test?", "asking", 20_000)], 20_000);
+  assert.deepEqual(afterIdle.shown.map((e) => e.kind), ["asking"], "asking, nothing, asking: the second prompt shows at once");
+  // A running line that is no step, raised mid-minute: a prompt still shows at once.
+  const plain = mod.throttleCatchUpLive({}, [live("Working", "running")], 0);
+  const raised = mod.throttleCatchUpLive(plain.memo, [live("Which table first?", "asking")], 10_000);
+  assert.deepEqual(raised.shown.map((e) => e.kind), ["asking"], "a prompt raised within the minute shows at once");
 
   // An ask the agent wrote in its report is no live line: the agent going on
   // with other work, and a later report that leaves it out, keep it open.

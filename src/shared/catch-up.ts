@@ -1643,7 +1643,8 @@ function sameLive(a: CatchUpLive | null, b: CatchUpLive | null): boolean {
  * The live lines to show, each agent's changing at most once a minute: an
  * agent's first line shows at once, a later change (new text, a new kind,
  * or the line going) waits until a minute after the last one, except that a
- * step goes at once with its turn or its working stretch. `wakeAt` is
+ * step goes at once with its turn or its working stretch, and a prompt in
+ * the pane shows and goes at once. `wakeAt` is
  * when a held change may show, or null when nothing waits.
  */
 export function throttleCatchUpLive(
@@ -1670,10 +1671,11 @@ export function throttleCatchUpLive(
       // its turn is over, its step cleared or a new stretch began, it is not
       // held for the minute. What comes after it waits for the minute again.
       out[key] = { entry: want, at: now };
-    } else if (before.entry?.kind === "asking") {
+    } else if (before.entry?.kind === "asking" || want?.kind === "asking") {
       // A prompt in the pane says the user must act. Once the agent took its
       // answer, went back to work, ended its turn or its pane closed, a card
-      // held for the minute would ask for what nothing waits on.
+      // held for the minute would ask for what nothing waits on; a prompt
+      // raised within the minute would wait unseen, with no card or count.
       out[key] = { entry: want, at: now };
     } else if (now - before.at >= minMs) {
       out[key] = { entry: want, at: now };
