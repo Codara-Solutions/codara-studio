@@ -284,6 +284,20 @@
   font-weight: 600;
 }
 
+/* The line that turned the answer to Failed is never green. */
+.catch-up__new.is-failed {
+  border-left-color: var(--danger);
+  background: color-mix(in oklab, var(--danger) 12%, transparent);
+}
+
+.catch-up__new.is-failed .catch-up__new-mark {
+  color: var(--danger);
+}
+
+.catch-up__new.is-failed[role="button"]:hover {
+  background: color-mix(in oklab, var(--danger) 20%, transparent);
+}
+
 /* What still runs in this tab, and the wake-ups that said nothing new. */
 .catch-up__strip {
   flex: none;

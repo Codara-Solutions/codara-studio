@@ -407,7 +407,7 @@ function Exchange({
             <Fragment key={update.at}>
               {mark?.update === index && <NewSince />}
               <p
-                className="catch-up__new"
+                className={`catch-up__new${answer.failedBy === index ? " is-failed" : ""}`}
                 data-testid="catch-up-new"
                 // The "+ New" line shows its own place, not its answer's.
                 {...pressable(() => onReveal(`${item.key}:u${update.at}`, [update.line]))}

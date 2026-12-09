@@ -92,6 +92,34 @@ test("a wake-up adds a + New line to the same answer, and the label flips from W
   assert.equal(view.quiet, 0);
 });
 
+test("the + New line that turned the answer to Failed is marked, the green ones before it are not", ({ store, thread, temp }) => {
+  const fx = fixture(store, temp);
+  fx.ask("Deploy the docs site.");
+  fx.say("Deployed the docs site; the pages load.");
+  fx.now.at += 2 * MIN;
+  fx.say("The search index is built too.");
+  let answer = thread.catchUpThread(fx.pane(), [], fx.now.at).items[0].answer;
+  assert.equal(answer.state, "done");
+  assert.equal(answer.failedBy, null, "a done answer has no failed line");
+  fx.now.at += 2 * MIN;
+  fx.say("The link check failed on two pages.");
+  answer = thread.catchUpThread(fx.pane(), [], fx.now.at).items[0].answer;
+  assert.equal(answer.state, "failed");
+  assert.equal(answer.updates.length, 2);
+  assert.equal(answer.failedBy, 1, "the newest + New line is what failed");
+  fx.now.at += 2 * MIN;
+  fx.say("Fixed both links and deployed again.");
+  answer = thread.catchUpThread(fx.pane(), [], fx.now.at).items[0].answer;
+  assert.equal(answer.state, "done");
+  assert.equal(answer.failedBy, null, "once fixed, no line is red");
+  // An answer that failed by itself, with no + New line, marks none.
+  fx.ask("Run the backup.");
+  fx.say("The backup failed: the disk is full.");
+  answer = thread.catchUpThread(fx.pane(), [], fx.now.at).items[1].answer;
+  assert.equal(answer.state, "failed");
+  assert.equal(answer.failedBy, null);
+});
+
 test("a quiet wake-up only raises the count", ({ store, thread, temp }) => {
   const fx = fixture(store, temp);
   fx.ask("Rename parseRow to readRow everywhere.");

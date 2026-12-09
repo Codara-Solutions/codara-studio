@@ -225,6 +225,25 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   await page.close();
 });
 
+test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
+  const updates = [
+    { at: now - 6 * MIN, line: "The search index is built too." },
+    { at: now - 4 * MIN, line: "The link check failed on two pages." },
+  ];
+  const page = await openPage(browser, directory, [pane("a", [exchange("ask@9", "Deploy the docs site.", "Deployed the docs site; the pages load.", now - 9 * MIN, { updates })])]);
+  await page.addStyleTag({ content: ":root { --ok: rgb(0, 160, 0); --danger: rgb(220, 0, 0); }" });
+  await page.locator('[data-testid="catch-up-new"]').first().waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-answer"]').getAttribute("data-state"), "failed");
+  const colours = await page.locator('[data-testid="catch-up-new"]').evaluateAll((nodes) =>
+    nodes.map((node) => [getComputedStyle(node).borderLeftColor, getComputedStyle(node.querySelector(".catch-up__new-mark")).color]),
+  );
+  assert.deepEqual(colours, [
+    ["rgb(0, 160, 0)", "rgb(0, 160, 0)"],
+    ["rgb(220, 0, 0)", "rgb(220, 0, 0)"],
+  ]);
+  await page.close();
+});
+
 test("switching tab switches the panel; a tab with no agent keeps the last agent tab, named", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A), pane("b", B)]);
   await page.evaluate(([a, b]) => window.__setLines([a, b]), [line("a", "done", "", now), line("b", "done", "", now)]);

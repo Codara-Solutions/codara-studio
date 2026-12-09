@@ -35,6 +35,8 @@ export interface CatchUpThreadAnswer {
   body: string;
   /** Later wake-ups that said something new: one "+ New" line each. */
   updates: CatchUpAskedUpdate[];
+  /** The "+ New" line that turned the answer to Failed (drawn in the danger colour), else null. */
+  failedBy: number | null;
   /** When its newest message came; null while the turn runs. */
   at: number | null;
   /** When its first message came (the answer, before any "+ New" line); null while the turn runs. */
@@ -141,7 +143,7 @@ function answerOf(entry: CatchUpAsked, newest: boolean, asksOpen: boolean, worki
   if (waiting || (!markdown.trim() && updates.length === 0)) {
     // No answer yet: a bubble only while the agent works on it.
     if (!(waiting && newest && working)) return null;
-    return { state: "working", label: workingLabel(working.since, now), verdict: "", more: "", body: "", updates: [], at: null, answeredAt: null };
+    return { state: "working", label: workingLabel(working.since, now), verdict: "", more: "", body: "", updates: [], failedBy: null, at: null, answeredAt: null };
   }
   const opening = catchUpTitledOpening(markdown);
   const { head, rest } = opening ? { head: opening.lead, rest: opening.after } : splitCatchUpMarkdown(markdown);
@@ -155,7 +157,9 @@ function answerOf(entry: CatchUpAsked, newest: boolean, asksOpen: boolean, worki
   if (newest && state !== "asked" && state !== "failed" && (working || catchUpRoutine(line))) state = "working";
   const since = working?.since ?? last?.at ?? entry.doneAt ?? entry.at;
   const label = state === "working" ? workingLabel(since, now) : CATCH_UP_STATE_LABELS[state];
-  return { state, label, verdict, more, body: rest, updates, at: settledAt(entry), answeredAt: entry.doneAt ?? entry.at };
+  // The state is read from the newest line: when that is a "+ New" line, it is what failed.
+  const failedBy = state === "failed" && last ? updates.length - 1 : null;
+  return { state, label, verdict, more, body: rest, updates, failedBy, at: settledAt(entry), answeredAt: entry.doneAt ?? entry.at };
 }
 
 /** An unknown start (0) shows no age rather than one counted from 1970. */
