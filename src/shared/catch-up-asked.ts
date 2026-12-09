@@ -1,42 +1,51 @@
-// The user's own questions to an agent session, and its answers, for the
-// Catch-up panel (DESIGN.md, "Catch-up panel", "You asked"). Studio-side
-// only: nothing is typed or sent for it, and no agent reads it. Plain rules,
-// no model call. Pure, so scripts/test-catch-up-asked.cjs runs it without
-// the app.
+// The thread of an agent session for the Catch-up panel (DESIGN.md,
+// "Catch-up panel"): what the user typed to it and what it answered.
+// Studio-side only: nothing is typed or sent for it, and no agent reads it.
+// Plain rules, no model call. Pure, so scripts/test-catch-up-asked.cjs runs
+// it without the app.
 //
 // The rules, in order:
-// - A prompt is a question when the user typed and sent it from the keyboard
-//   in that pane (Studio's own lines, another agent's session message, a
-//   brief on the command line and a mailbox wake are not) and its text, code
-//   and web addresses aside, has a question mark that ends a sentence. A
-//   slash command or a shell line ("/", "!") is none. A long message with
-//   several questions is one row: its first question is the headline, the
-//   whole message is what opens.
-// - One turn, one answer: a prompt that comes while a question waits (typed
-//   during the turn, or after one the user stopped without Esc) joins that
-//   row, and the next final message answers both.
-// - Esc or Ctrl+C in the pane after the question's last prompt and before an
-//   answer: Claude Code reports nothing for a stopped turn, so the row says it
-//   was stopped when the next prompt comes (that prompt starts afresh) or a
-//   turn no prompt started ends (its message is an ordinary report).
+// - A prompt opens an exchange when the user typed and sent it from the
+//   keyboard in that pane (Studio's own lines, another agent's session
+//   message, a brief on the command line and a mailbox wake are not). A
+//   slash command or a shell line ("/", "!") is none. Its headline is its
+//   first question, else its first sentence.
+// - One answer per exchange: a prompt that comes before the answer (typed
+//   during the turn, or after Esc or Ctrl+C stopped it) joins that exchange,
+//   and the next final message answers both. Claude Code reports nothing for
+//   a stopped turn, so no "stopped" row is made.
 // - A prompt of a later session in the pane (after /clear, a restart, a
-//   crash) closes a question an earlier one left waiting, as ended.
-// - The final message is the answer, without what it asks back (Needs you
-//   lists that). A message that only asks back leaves no answer: the row
-//   goes, and the ask under Needs you is the reply. A turn that answered a
-//   question adds no Finished row, unless its message is a work report with
+//   crash) closes an exchange an earlier one left waiting, as ended.
+// - The final message is the answer, without what it asks back (the panel's
+//   Your move lists that). A message that only asks back is kept as the ask
+//   ("Asked you"). A turn that answered a question of his (a "?" ending a
+//   sentence) adds no Finished row, unless its message is a work report with
 //   Finished lines (the caller keeps those).
-// - A waiting row taken with its own Got it: the answer, when it comes, is an
-//   ordinary report under Finished.
-// - A turn that ends with no message, or a session that ends, closes the row
-//   with a line saying so. A runtime that reports no prompt text (Codex) has
-//   no rows.
+// - A final message when nothing waits (a wake-up after background work) is
+//   no second answer: its first sentence goes on the newest exchange as an
+//   update, and one that says nothing new only counts as a quiet update.
+//   With no exchange yet it starts one with no prompt.
+// - A turn that ends with no message, or a session that ends, closes the
+//   exchange with a line saying so. A runtime that reports no prompt text
+//   (Codex) has only exchanges the agent started.
 
-import { catchUpAnswerMarkdown, catchUpHeadline, catchUpPlainText, type CatchUpAsked, type CatchUpPane } from "./catch-up";
+import {
+  catchUpAnswerMarkdown,
+  catchUpHeadline,
+  catchUpLeadSentence,
+  catchUpPlainText,
+  catchUpRoutine,
+  parseCatchUpReport,
+  type CatchUpAsked,
+  type CatchUpAskedUpdate,
+  type CatchUpPane,
+} from "./catch-up";
 import { studioTypedMessage } from "./studio-message";
 
-/** At most this many questions per session; the oldest go first. */
-export const CATCH_UP_ASKED_MAX = 10;
+/** At most this many exchanges per session; the oldest go first. */
+export const CATCH_UP_ASKED_MAX = 20;
+/** At most this many updates on one answer; the oldest go first. */
+export const CATCH_UP_UPDATES_MAX = 5;
 /** A closed question older than this goes, as a pane does. */
 export const CATCH_UP_ASKED_MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 const QUESTION_MAX_CHARS = 2_000;
@@ -50,8 +59,6 @@ export interface CatchUpPromptEvent {
   sessionId: string | null;
   /** Sent with Enter from the keyboard in that pane, not injected. */
   typed: boolean;
-  /** The pane's last Esc or Ctrl+C. */
-  interruptAt?: number;
 }
 
 // "?" ending a sentence: at the end, before a space, a closing mark or emphasis.
@@ -74,11 +81,17 @@ function ownText(prompt: string): string {
     .trim();
 }
 
-/** Whether a prompt the user sent is a question (see the rules above). */
+/** Whether a prompt the user sent is a question: a "?" that ends a sentence, outside code and addresses. */
 export function catchUpIsQuestion(prompt: string): boolean {
   const text = ownText(prompt);
-  if (!text || /^[/!]/.test(text)) return false;
+  if (!catchUpIsOwnPrompt(text)) return false;
   return QUESTION_MARK_RE.test(prose(text));
+}
+
+/** Whether a prompt the user sent opens an exchange: words of his, no slash command or shell line. */
+export function catchUpIsOwnPrompt(prompt: string): boolean {
+  const text = ownText(prompt);
+  return Boolean(text) && !/^[/!]/.test(text);
 }
 
 function cutAtWord(text: string, max: number): string {
@@ -154,15 +167,11 @@ export function catchUpAskedAt(pane: CatchUpPane): number {
   return (pane.asked ?? []).reduce((latest, entry) => Math.max(latest, entry.lastAt), 0);
 }
 
-/** A prompt the session received: a new question, one joining the waiting one, or nothing. */
+/** A prompt the session received: a new exchange, one joining the waiting one, or nothing. */
 export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): CatchUpPane {
   let asked = fresh(pane.asked ?? [], event.at);
   let waiting = asked.find((entry) => entry.state === "waiting") ?? null;
-  if (waiting && event.interruptAt !== undefined && event.interruptAt >= waiting.lastAt) {
-    asked = swap(asked, waiting, { ...waiting, state: "stopped", doneAt: event.at });
-    waiting = null;
-  }
-  // A question an earlier session left waiting (it died with no end) is not this one's to join.
+  // An exchange an earlier session left waiting (it died with no end) is not this one's to join.
   if (waiting && event.sessionId && waiting.sessionId && waiting.sessionId !== event.sessionId) {
     asked = swap(asked, waiting, { ...waiting, state: "ended", doneAt: event.at });
     waiting = null;
@@ -170,7 +179,7 @@ export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): C
   const text = event.typed ? ownText(event.prompt) : "";
   if (waiting && text) {
     asked = swap(asked, waiting, { ...waiting, text: bounded(`${waiting.text}\n\n${text}`, QUESTION_MAX_CHARS), lastAt: event.at, prompts: waiting.prompts + 1 });
-  } else if (!waiting && text && catchUpIsQuestion(text)) {
+  } else if (!waiting && text && catchUpIsOwnPrompt(text)) {
     const entry: CatchUpAsked = {
       key: `ask@${event.at}`,
       text: bounded(text, QUESTION_MAX_CHARS),
@@ -188,35 +197,90 @@ export function applyCatchUpAsk(pane: CatchUpPane, event: CatchUpPromptEvent): C
 }
 
 /**
+ * What a final message says to the user: its answer (its asks left out, they
+ * are Your move cards), else the ask it only asked back. `askedBack` when it
+ * asks him anything.
+ */
+function answerOf(message: string): { answer: string; line: string; askedBack: boolean } | null {
+  const answer = catchUpAnswerMarkdown(message);
+  const report = parseCatchUpReport(message);
+  const ask = report.md.needs[0] ?? report.md.asks[0] ?? (report.needs?.[0] || report.asks[0]);
+  if (answer) return { answer: bounded(answer, ANSWER_MAX_CHARS), line: catchUpLeadSentence(answer), askedBack: Boolean(ask) };
+  if (!ask) return null;
+  return { answer: bounded(ask, ANSWER_MAX_CHARS), line: catchUpHeadline(ask), askedBack: true };
+}
+
+/** A wake-up that has nothing for the user: no result, or only work that started or goes on. */
+function quietMessage(message: string): boolean {
+  if (parseCatchUpReport(message).noResult) return true;
+  const answer = catchUpAnswerMarkdown(message);
+  return Boolean(answer) && catchUpRoutine(catchUpLeadSentence(answer));
+}
+
+/**
+ * A final message when nothing waits for an answer: an update on the newest
+ * exchange of the same session, a quiet one when it says nothing new, or the
+ * first exchange, with no prompt, when there is none.
+ */
+function applyCatchUpWake(pane: CatchUpPane, message: string, sessionId: string | null, at: number): CatchUpPane {
+  const asked = fresh(pane.asked ?? [], at);
+  const newest = asked[asked.length - 1];
+  const said = answerOf(message);
+  if (!said) return pane;
+  const sameSession = newest && !(sessionId && newest.sessionId && sessionId !== newest.sessionId);
+  if (newest && sameSession && newest.state !== "waiting") {
+    if (quietMessage(message)) return withAsked(pane, swap(asked, newest, { ...newest, quiet: (newest.quiet ?? 0) + 1 }));
+    const update: CatchUpAskedUpdate = { at, line: said.line, ...(said.askedBack ? { asks: true as const } : {}) };
+    return withAsked(pane, swap(asked, newest, { ...newest, updates: [...(newest.updates ?? []), update].slice(-CATCH_UP_UPDATES_MAX) }));
+  }
+  const started: CatchUpAsked = {
+    key: `ask@${at}`,
+    text: "",
+    headline: "",
+    at,
+    lastAt: at,
+    prompts: 0,
+    state: "answered",
+    answer: said.answer,
+    answerLine: said.line,
+    doneAt: at,
+    ...(said.askedBack ? { askedBack: true as const } : {}),
+    ...(sessionId ? { sessionId } : {}),
+  };
+  return withAsked(pane, [...asked, started].slice(-CATCH_UP_ASKED_MAX));
+}
+
+/**
  * The turn ended with `message` (null: with none). Returns the pane and
- * whether the message answered a question. `interruptAt` is the pane's last
- * Esc or Ctrl+C: one after the question means its turn was stopped, so this
- * turn (a background task's follow-up) answers something else.
+ * whether the message answered a question of the user's (the caller then
+ * adds no Finished row for it); a message when nothing waits is an update
+ * on the newest exchange (applyCatchUpWake).
  */
 export function applyCatchUpAnswer(
   pane: CatchUpPane,
   message: string | null,
   sessionId: string | null,
   at: number,
-  interruptAt?: number,
 ): { pane: CatchUpPane; answered: boolean } {
   const waiting = catchUpWaitingAsk(pane);
-  // A nested session in the same pane (a `claude -p` run) answers nothing.
-  if (!waiting || (sessionId && waiting.sessionId && sessionId !== waiting.sessionId)) return { pane, answered: false };
+  // A nested session in the same pane (a `claude -p` run) answers nothing and adds nothing.
+  if (waiting && sessionId && waiting.sessionId && sessionId !== waiting.sessionId) return { pane, answered: false };
+  if (!waiting) return { pane: message?.trim() ? applyCatchUpWake(pane, message, sessionId, at) : pane, answered: false };
   const asked = pane.asked ?? [];
-  if (interruptAt !== undefined && interruptAt >= waiting.lastAt) return { pane: withAsked(pane, swap(asked, waiting, { ...waiting, state: "stopped", doneAt: at })), answered: false };
-  if (!message || !message.trim()) return { pane: withAsked(pane, swap(asked, waiting, { ...waiting, state: "silent", doneAt: at })), answered: true };
-  const answer = catchUpAnswerMarkdown(message);
-  // It only asked back: that ask is the reply, under Needs you.
-  if (!answer) return { pane: withAsked(pane, asked.filter((entry) => entry !== waiting)), answered: true };
+  // A plain instruction's result stays a report for the agent's read tool, as before exchanges were kept.
+  const question = catchUpIsQuestion(waiting.text);
+  if (!message || !message.trim()) return { pane: withAsked(pane, swap(asked, waiting, { ...waiting, state: "silent", doneAt: at })), answered: question };
+  const said = answerOf(message);
+  if (!said) return { pane: withAsked(pane, swap(asked, waiting, { ...waiting, state: "silent", doneAt: at })), answered: question };
   const done: CatchUpAsked = {
     ...waiting,
     state: "answered",
-    answer: bounded(answer, ANSWER_MAX_CHARS),
-    answerLine: catchUpHeadline(answer),
+    answer: said.answer,
+    answerLine: said.line,
     doneAt: at,
+    ...(said.askedBack ? { askedBack: true as const } : {}),
   };
-  return { pane: withAsked(pane, swap(asked, waiting, done)), answered: true };
+  return { pane: withAsked(pane, swap(asked, waiting, done)), answered: question };
 }
 
 /** The session ended: a question still waiting gets no answer. */
@@ -259,6 +323,11 @@ export function validCatchUpAsked(value: unknown): value is CatchUpAsked {
     (entry.answer === undefined || typeof entry.answer === "string") &&
     (entry.answerLine === undefined || typeof entry.answerLine === "string") &&
     (entry.sessionId === undefined || typeof entry.sessionId === "string") &&
-    (entry.doneAt === undefined || time(entry.doneAt))
+    (entry.doneAt === undefined || time(entry.doneAt)) &&
+    (entry.askedBack === undefined || entry.askedBack === true) &&
+    (entry.quiet === undefined || time(entry.quiet)) &&
+    (entry.updates === undefined ||
+      (Array.isArray(entry.updates) &&
+        entry.updates.every((update: Partial<CatchUpAskedUpdate> | null) => Boolean(update) && time(update?.at) && typeof update?.line === "string" && (update?.asks === undefined || update.asks === true))))
   );
 }

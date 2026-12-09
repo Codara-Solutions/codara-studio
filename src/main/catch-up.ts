@@ -448,7 +448,6 @@ export class CatchUpStore {
       at: event.at,
       sessionId: event.sessionId,
       typed: event.typed === true,
-      ...(event.interruptAt ? { interruptAt: event.interruptAt } : {}),
     });
     return next === base && !adopted ? before : next;
   }
@@ -481,7 +480,7 @@ export class CatchUpStore {
     }
     if (typeof event.message !== "string" || !event.message.trim()) {
       // A turn that ended with no message: a question waiting on it gets none.
-      const silent = before ? applyCatchUpAnswer(before, null, event.sessionId, event.at, event.interruptAt).pane : before;
+      const silent = before ? applyCatchUpAnswer(before, null, event.sessionId, event.at).pane : before;
       if (!silent || silent === before) return;
       this.panes.set(event.paneId, silent);
       this.save();
@@ -506,7 +505,7 @@ export class CatchUpStore {
       : { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionSince: event.at };
     // The answer to the user's question is on its row: the turn adds no Finished row
     // as well, unless it is a work report with Finished lines of its own.
-    const answer = applyCatchUpAnswer(base, event.message, event.sessionId, event.at, event.interruptAt);
+    const answer = applyCatchUpAnswer(base, event.message, event.sessionId, event.at);
     const report = parseCatchUpReport(event.message);
     const next = applyCatchUpReport(
       { ...answer.pane, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
