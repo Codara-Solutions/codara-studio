@@ -8,9 +8,11 @@ import { join } from "node:path";
 // action these tabs had before is still on screen and still works. The mode
 // switch, the zoom chip (a click resets) and the zoom steps in the menu, word
 // wrap, full screen, copy source and path, find, and on an HTML page reload,
-// developer tools and open in browser. With VIEWER_BAR_SHOTS set to a folder,
-// it also saves the bar and the open menu in dark and light, at the default
-// width and with a 480 px pane.
+// developer tools and open in browser. Where focus lands after Escape, a click
+// outside and a zoom step; the menu leaving with its hidden tab; two panes,
+// each with its View; Share as link above full screen. With VIEWER_BAR_SHOTS
+// set to a folder, it also saves the bar and the open menu in dark and light,
+// at the default width and with a 480 px pane.
 
 const SHOTS = process.env.VIEWER_BAR_SHOTS;
 
@@ -293,14 +295,19 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.row("Zoom out").click();
     await expect(b.chip).toHaveText("90%");
     await page.keyboard.press("Escape");
-    // Focus went back to the page: Ctrl+= zooms it, not the window.
+    // Focus went back to the page, so Ctrl+= typed there zooms it, not the window.
     await expect(b.menu).toHaveCount(0);
-    await expect(b.view).not.toBeFocused();
-    await page.keyboard.press("Control+=");
+    await expect(page.locator("webview:visible")).toBeFocused();
+    // A key typed in the page reaches the app through before-input-event, as
+    // a real key does (Playwright's keys stop at the host page).
+    await app.evaluate(({ webContents }) => {
+      const guest = webContents.getAllWebContents().find((w) => w.getType() === "webview" && w.getURL().includes("/page.html"))!;
+      const modifiers = [process.platform === "darwin" ? "meta" : "control"] as Array<"meta" | "control">;
+      guest.sendInputEvent({ type: "keyDown", keyCode: "=", modifiers });
+      guest.sendInputEvent({ type: "keyUp", keyCode: "=", modifiers });
+    });
     await expect(b.chip).toHaveText("100%");
-    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1);
-    await page.keyboard.press("Control+=");
-    await expect(b.chip).toHaveText("110%");
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBe(1);
     await b.chip.click();
     await expect(b.chip).toHaveText("100%");
     await expect.poll(zoomFactor).toBeCloseTo(1, 2);
@@ -414,6 +421,135 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await expect(b.row("Find")).toHaveAttribute("aria-keyshortcuts", /F$/);
     await b.row("Find").click();
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in file");
+  } finally {
+    await app.close();
+  }
+});
+
+test("focus after Escape and after a click outside, and the menu goes when its tab hides", async () => {
+  test.setTimeout(120_000);
+  const { app, page, open } = await studio();
+  try {
+    const b = bar(page);
+    await open("guide.md");
+    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
+    await open("lines.ts");
+    const lines = page.getByRole("tab", { name: "lines.ts" });
+    await expect(lines).toHaveAttribute("aria-selected", "true");
+    const editor = page.locator(".cm-content:visible");
+    await expect(editor).toContainText("line0", { timeout: 15_000 });
+    await editor.click();
+
+    // Escape, with no zoom step: back on View.
+    await b.open();
+    await page.keyboard.press("Escape");
+    await expect(b.menu).toHaveCount(0);
+    await expect(b.view).toBeFocused();
+
+    // A click outside closes it and leaves focus where the click put it.
+    await b.open();
+    await editor.click({ position: { x: 60, y: 40 } });
+    await expect(b.menu).toHaveCount(0);
+    await expect(editor).toBeFocused();
+
+    // Hidden with its menu open (a tab switch by its keys), the tab takes
+    // its menu with it, and it is still closed when the tab comes back.
+    await b.open();
+    await page.keyboard.press("Control+PageUp");
+    await expect(lines).toHaveAttribute("aria-selected", "false");
+    await expect(page.locator(".view-menu")).toHaveCount(0);
+    await page.keyboard.press("Control+PageDown");
+    await expect(lines).toHaveAttribute("aria-selected", "true");
+    await expect(b.view).toHaveAttribute("aria-expanded", "false");
+    await expect(page.locator(".view-menu")).toHaveCount(0);
+  } finally {
+    await app.close();
+  }
+});
+
+test("two panes, each with its View: one menu at a time, and a row gives focus back in its own pane", async () => {
+  test.setTimeout(120_000);
+  const { app, page, cwd, open } = await studio();
+  try {
+    await open("guide.md");
+    await open("lines.ts");
+    // Split right: guide.md beside lines.ts, each a docked cell whose View
+    // sits in its chrome band.
+    const pill = page.getByRole("tab", { name: "guide.md" });
+    const box = (await pill.boundingBox())!;
+    await pill.dispatchEvent("contextmenu", { clientX: Math.round(box.x + box.width / 2), clientY: Math.round(box.y + box.height / 2) });
+    await page.getByText("Split right", { exact: true }).dispatchEvent("click");
+    await expect(page.locator("[data-dock-cell-id]")).toHaveCount(2, { timeout: 15_000 });
+    const band = (name: string) => page.locator(".spark-dock-chrome").filter({ has: page.locator(`.spark-dock-file-title[title$="${name}"]`) });
+    const viewOf = (name: string) => band(name).locator(".viewer-bar__view");
+    await expect(viewOf("guide.md")).toBeVisible({ timeout: 15_000 });
+    await expect(viewOf("lines.ts")).toBeVisible();
+    const menus = page.getByRole("menu", { name: "View" });
+
+    // Pane A's menu is open with focus in it; pane B's View is pressed.
+    await viewOf("guide.md").click();
+    await expect(menus.locator(":focus")).toHaveCount(1);
+    await viewOf("lines.ts").click();
+    await expect(menus).toHaveCount(1);
+    await expect(viewOf("guide.md")).toHaveAttribute("aria-expanded", "false");
+    await expect(viewOf("lines.ts")).toHaveAttribute("aria-expanded", "true");
+    await menus.getByRole("menuitem", { name: "Copy path" }).click();
+    await expect.poll(() => clipboardText(app)).toBe(join(cwd, "lines.ts"));
+    // Focus is back in pane B, never on pane A's View.
+    await expect(viewOf("lines.ts")).toBeFocused();
+
+    // A narrow docked pane: View drops its word there too.
+    const word = viewOf("lines.ts").locator(".bp-tool__label");
+    await page.setViewportSize({ width: 900, height: 900 });
+    await expect(word).toBeHidden();
+    await page.setViewportSize({ width: 2400, height: 900 });
+    await expect(word).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+test("Share as link: shown on Markdown and HTML, and its prompt sits above full screen, where Escape closes it first", async () => {
+  test.setTimeout(120_000);
+  // A loopback address is enough for the row and the prompt; nothing is uploaded.
+  const { app, page, open } = await studio({}, { CODARA_SHARE_URL: "http://127.0.0.1:9" });
+  try {
+    const b = bar(page);
+    await open("page.html");
+    await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
+    await b.open();
+    await expect(b.row("Share as link")).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await open("guide.md");
+    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
+    await b.open();
+    await expect(b.row("Share as link")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(page.locator(".spark-markdown:visible")).toBeVisible({ timeout: 15_000 });
+
+    const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
+    await b.open();
+    await b.row("Full screen").click();
+    await expect.poll(fullscreenOn).toBe(true);
+    await b.open();
+    await b.row("Share as link").click();
+    const prompt = page.getByRole("dialog", { name: "Share as link" });
+    await expect(prompt).toBeVisible();
+    // On top of the full-screen layer: what is drawn at its centre is the prompt.
+    const onTop = () =>
+      prompt.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return !!hit && el.contains(hit);
+      });
+    await expect.poll(onTop).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(prompt).toHaveCount(0);
+    await expect.poll(fullscreenOn).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(fullscreenOn).toBe(false);
   } finally {
     await app.close();
   }

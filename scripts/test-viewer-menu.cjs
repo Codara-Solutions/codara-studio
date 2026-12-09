@@ -6,8 +6,7 @@
 //   node scripts/test-viewer-menu.cjs
 //
 // These parts are pure, so they run here as bundled TypeScript. The bar and
-// menu on screen get their end-to-end spec with the pull request that wires
-// them into the file tabs.
+// menu on screen are tests/e2e/viewer-bar-menu.spec.ts.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
