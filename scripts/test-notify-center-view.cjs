@@ -147,7 +147,7 @@ test("relative times: now, minutes, hours, then a day or a clock time", () => {
 
 test("only unseen open questions are pinned; seen ones stay in their day", () => {
   const seen = question({ read: true });
-  const entries = [row({}), seen, question({}), row({ createdAt: iso(NOW - 30 * HOUR) })];
+  const entries = [row({}), seen, question({}), row({ kind: "terminal.agent.failed", createdAt: iso(NOW - 30 * HOUR) })];
   const sections = build(entries);
   assert.deepEqual(sections.map((s) => s.key), ["needs-you", "d0", "d1"]);
   assert.equal(sections[0].rows, 1);
@@ -168,8 +168,8 @@ test("a settled question or one whose target is gone is not pinned", () => {
   const gone = question({});
   const isGone = (e) => e.id === gone.id;
   const sections = build([settled, gone], { isGone });
-  assert.deepEqual(sections.map((s) => s.key), ["d0"]);
-  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 2 });
+  assert.deepEqual(sections.map((s) => s.key), ["history"]);
+  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 0 });
 });
 
 test("the badge, the Needs you tab and the pinned header always agree", () => {
@@ -287,13 +287,61 @@ test("a folded push names its branches", () => {
   assert.equal(V.foldSummary(row({ count: 3 })), null);
 });
 
-test("rows older than six days start folded under Older", () => {
-  const entries = [row({}), row({ createdAt: iso(NOW - 9 * 24 * HOUR) })];
+test("an unseen failure past six days sits open under Older", () => {
+  const entries = [row({}), row({ kind: "run.failed", createdAt: iso(NOW - 9 * 24 * HOUR) })];
   const sections = build(entries);
-  assert.equal(sections[1].key, "older");
-  assert.equal(sections[1].collapsed, true);
-  const alone = build([entries[1]]);
-  assert.equal(alone[0].collapsed, false);
+  assert.deepEqual(sections.map((s) => [s.key, Boolean(s.collapsed)]), [["d0", false], ["older", false]]);
+});
+
+const sectionIds = (sections) =>
+  sections.map((s) => [s.key, s.items.flatMap((i) => (i.type === "row" ? [i.entry.id] : i.entries.map((e) => e.id)))]);
+
+test("rows that left the main list are in History, folded at the bottom with a count", () => {
+  const q = question({ id: "q" });
+  const failed = row({ id: "failed", kind: "terminal.agent.failed" });
+  const opened = row({ id: "opened", read: true });
+  const answered = question({ id: "answered", read: true, settled: true });
+  const gone = row({ id: "gone" });
+  const aged = row({ id: "aged", createdAt: iso(NOW - 25 * HOUR) });
+  const entries = [q, failed, opened, answered, gone, aged];
+  const isGone = (e) => e.id === "gone";
+  const sections = build(entries, { isGone });
+  assert.deepEqual(sectionIds(sections), [
+    ["needs-you", ["q"]],
+    ["d0", ["failed"]],
+    // The three finished notices stack in History as they would in a day.
+    ["history", ["opened", "gone", "aged", "answered"]],
+  ]);
+  const history = sections.at(-1);
+  assert.equal(history.label, "History");
+  assert.equal(history.collapsed, true);
+  assert.equal(history.rows, 4);
+  assert.equal(history.showCount, true);
+  // Grouped by workspace, History is still last; the other filters leave it out.
+  assert.equal(build(entries, { isGone, grouping: "workspace" }).at(-1).key, "history");
+  for (const filter of ["needs-you", "unread"]) {
+    assert.ok(!build(entries, { isGone, filter }).some((s) => s.key === "history"), filter);
+  }
+  // Only the main list counts.
+  assert.deepEqual(V.filterCounts(entries, { now: NOW, mutes: [], isGone }), { "needs-you": 1, unread: 2 });
+  assert.deepEqual(S.countCenter(entries, [], NOW, isGone), { unread: 2, needsYou: 1, notable: 1 });
+});
+
+test("the question answered: its row leaves for History and the badge drops", () => {
+  const q = question({ id: "q", sourceKey: "run:rq" });
+  const failed = row({ id: "failed", kind: "run.failed" });
+  assert.equal(S.countCenter([q, failed], [], NOW).needsYou, 1);
+  const after = [{ ...q, read: true, settled: true }, failed];
+  assert.deepEqual(sectionIds(build(after)), [["d0", ["failed"]], ["history", ["q"]]]);
+  assert.equal(S.countCenter(after, [], NOW).needsYou, 0);
+});
+
+test("an empty main list leaves only History, and a long History shows 20 first", () => {
+  const many = Array.from({ length: 25 }, (_, i) => row({ read: true, title: `Agent ${i} finished` }));
+  const sections = build(many);
+  assert.deepEqual(sections.map((s) => s.key), ["history"]);
+  assert.equal(sections[0].limit, 20);
+  assert.deepEqual(build([]), []);
 });
 
 test("grouping by workspace makes one section per workspace with its name", () => {

@@ -27,6 +27,7 @@ async function loadModule() {
     "./notify": `
       export function publish() { throw new Error("production stub"); }
       export function rearm() {}
+      export async function endCenterSource() {}
     `,
     "./preferences-store": `export function getPreferenceCached() { return undefined; }`,
     "./github-work-queue": `
@@ -151,6 +152,7 @@ async function makeHarness(mod, { workspaces, http, remotes = {}, prefs = {}, to
     online: true,
     published: [],
     rearmed: [],
+    ended: [],
     logs: [],
     timers: [],
     stateListeners: [],
@@ -177,6 +179,7 @@ async function makeHarness(mod, { workspaces, http, remotes = {}, prefs = {}, to
     httpGet: http.get,
     publish: (e) => h.published.push(e),
     rearm: (k) => h.rearmed.push(k),
+    endSource: (k) => h.ended.push(k),
     getPreference: (k) => h.prefs[k],
     pathExists: async (p) => !p.includes("missing"),
     isOnline: () => h.online,
@@ -329,11 +332,14 @@ test("a teammate's pull request alerts once per PR with a chime; drafts and my o
   assert.equal(event.url, "https://github.com/o/n/pull/18", "the alert links to the pull request");
   assert.deepEqual(event.target, { type: "workspace", workspaceId: "w2", panel: "git" });
   assert.deepEqual(h.rearmed, ["github-pr:codara-solutions/studio#18"]);
+  // A closed pull request ends its "opened" alert in the center.
+  assert.deepEqual(h.ended, ["github-pr:codara-solutions/studio#19"]);
 
   // The same events again: already seen, nothing new.
   h.advance(3 * 60_000);
   await h.pass();
   assert.equal(h.published.length, 1);
+  assert.equal(h.ended.length, 1);
 
   // The draft becoming ready is the moment it asks for attention.
   http.setEvents("Codara-Solutions/studio", [

@@ -53,11 +53,12 @@ import {
 // Questions the user has not seen are pinned under "Needs you", and that one
 // set is what the badge, the tab and the pinned header count. A question
 // already read or muted stays open in its day with a Waiting tag. The rest
-// group by day or by workspace, with similar rows stacked. Opening a row
-// routes its target and marks it read; it stays in the history until
-// dismissed. A row whose pane, run or workspace is gone says so, and opening
-// it lands on the workspace when that still exists. A blocked Cora run or
-// automation can be answered in place.
+// of what still matters (isCurrent) groups by day or by workspace, with
+// similar rows stacked. A row that was opened, answered, ended, whose pane,
+// run or workspace is gone, or a notice a day old, moves on its own to the
+// History folded at the bottom; it is never deleted there. A row whose
+// target is gone says so, and opening it lands on the workspace when that
+// still exists. A blocked Cora run or automation can be answered in place.
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
@@ -69,6 +70,7 @@ const HOUR_MS = 60 * 60_000;
 // layout that does not yet list every pane. A question has to stay gone this
 // long before main is told to settle it.
 const SETTLE_GONE_MS = 2_000;
+const HISTORY_TOGGLE = "section:history";
 const FILTER_KEY = "spark.notify.filter";
 const GROUPING_KEY = "spark.notify.grouping";
 
@@ -258,6 +260,13 @@ export default function NotificationCenter({
     setOpen(false);
     setMenuFor(null);
     setLinkMenu(null);
+    // History opens folded every time.
+    setToggled((current) => {
+      if (!current.has(HISTORY_TOGGLE)) return current;
+      const next = new Set(current);
+      next.delete(HISTORY_TOGGLE);
+      return next;
+    });
     panelEpoch.current += 1;
     setAnswers((current) => (current.size === 0 ? current : new Map()));
     if (restoreFocus) bellRef.current?.focus();
@@ -549,13 +558,14 @@ export default function NotificationCenter({
     if (!entryId) return;
     const entry = center.entries.find((x) => x.id === entryId);
     if (!entry) return;
-    if (key === "r" || key === "R") {
+    if (key === "r" || key === "R" || key === "Delete" || key === "Backspace") {
       e.preventDefault();
-      actions.setRead(entry, !entry.read);
-    } else if (key === "Delete" || key === "Backspace") {
-      e.preventDefault();
-      actions.dismiss(entry);
+      // Read moves a row to History or back, Delete removes it: either way
+      // the row can leave, and focus goes to whatever took its place.
+      if (key === "r" || key === "R") actions.setRead(entry, !entry.read);
+      else actions.dismiss(entry);
       window.requestAnimationFrame(() => {
+        if (list.contains(document.activeElement) && document.activeElement !== list) return;
         const after = Array.from(list.querySelectorAll<HTMLElement>("[data-nc-nav]"));
         after[Math.min(current, after.length - 1)]?.focus();
       });
@@ -614,9 +624,20 @@ export default function NotificationCenter({
     const showAll = toggled.has(`all:${section.key}`);
     const limit = section.limit && !showAll ? section.limit : section.items.length;
     const isWorkspace = section.key.startsWith("ws:");
-    const withDay = grouping === "workspace" || section.key === "older" || section.tone === "needs-you" || section.key === "seen";
+    const withDay =
+      grouping === "workspace" ||
+      section.key === "older" ||
+      section.key === "history" ||
+      section.tone === "needs-you" ||
+      section.key === "seen";
     return (
-      <section key={section.key} className="nc-section" data-tone={section.tone} aria-label={section.label}>
+      <section
+        key={section.key}
+        className="nc-section"
+        data-tone={section.tone}
+        data-section={section.key}
+        aria-label={section.label}
+      >
         <div className="nc-section-head" data-workspace={isWorkspace}>
           {isWorkspace && (
             <span
@@ -796,8 +817,13 @@ export default function NotificationCenter({
             aria-label="Notification history"
             onKeyDown={onListKeyDown}
           >
-            {center.loaded && sections.length === 0 && (
-              <EmptyState filter={filter} hasAny={center.entries.length > 0} dnd={dnd} />
+            {center.loaded && sections.every((s) => s.key === "history") && (
+              <EmptyState
+                filter={filter}
+                hasAny={center.entries.length > 0}
+                hasHistory={sections.length > 0}
+                dnd={dnd}
+              />
             )}
             {sections.map(renderSection)}
           </div>
@@ -1353,13 +1379,31 @@ function sameRow(a: RowProps, b: RowProps): boolean {
   );
 }
 
-function EmptyState({ filter, hasAny, dnd }: { filter: CenterFilter; hasAny: boolean; dnd: boolean }) {
-  const title =
-    filter === "needs-you" ? "Nothing needs you" : filter === "unread" ? "All read" : "You're all caught up";
+function EmptyState({
+  filter,
+  hasAny,
+  hasHistory,
+  dnd,
+}: {
+  filter: CenterFilter;
+  hasAny: boolean;
+  hasHistory: boolean;
+  dnd: boolean;
+}) {
+  // Everything has moved on to History: one calm line above it.
+  if (hasHistory) {
+    return (
+      <div className="nc-calm" role="status">
+        <NotifyGlyphSvg glyph="check" size={12} />
+        Nothing needs you
+      </div>
+    );
+  }
+  const title = filter === "unread" ? "All read" : "Nothing needs you";
   const body = hasAny
     ? filter === "needs-you"
       ? "When an agent asks a question or Cora is blocked on you, it waits here."
-      : "Older notifications are under All."
+      : "What you have seen is in History, under All."
     : dnd
       ? "Do Not Disturb is on. New alerts will still collect here quietly."
       : "Finished turns, questions from agents and Cora runs, failures and teammate pushes will collect here.";

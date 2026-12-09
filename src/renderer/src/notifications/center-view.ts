@@ -3,6 +3,7 @@ import {
   agentMuteKey,
   agentOf,
   countsAsNeedsYou,
+  isCurrent,
   isOpenQuestion,
   jobMuteKey,
   mutedBy,
@@ -15,8 +16,9 @@ import {
 import { kindMeta } from "./kinds";
 
 // Pure view model for the notification-center panel: filtering, the pinned
-// "Needs you" section, day or workspace sections, stacks of similar rows,
-// display text and relative times. No React or DOM, so
+// "Needs you" section, day or workspace sections, the folded History of
+// rows that no longer matter, stacks of similar rows, display text and
+// relative times. No React or DOM, so
 // scripts/test-notify-center-view.cjs can bundle it on its own.
 
 export interface NotifyWorkspaceMeta {
@@ -43,7 +45,7 @@ export interface CenterSection {
   rows: number;
   // A quiet aside after the count ("3 seen · 1 muted").
   note?: string;
-  // Starts folded (the "Older" day bucket when newer rows exist).
+  // Starts folded (History).
   collapsed?: boolean;
   // Items shown before a "Show N more" control.
   limit?: number;
@@ -58,6 +60,7 @@ const PINNED_LIMIT = 3;
 // nothing; below this many hidden rows the whole section shows.
 const MIN_HIDDEN = 3;
 const RECENT_DAYS = 6;
+const HISTORY_LIMIT = 20;
 
 function timeOf(iso: string): number {
   const ms = Date.parse(iso);
@@ -392,12 +395,20 @@ export function buildSections(
   const open = (entry: NotificationCenterEntry) => isWaiting(entry) && !isGone(entry);
   const sections: CenterSection[] = [];
 
+  // The main list holds only what still matters now (isCurrent); every
+  // other row is History, folded at the bottom of All.
+  const current: NotificationCenterEntry[] = [];
+  const history: NotificationCenterEntry[] = [];
+  for (const entry of entries) {
+    (isCurrent(entry, now, isGone) || isHeld(entry) ? current : history).push(entry);
+  }
+
   // Questions the user has not seen sit above everything else, whatever the
   // grouping. A question already read, or muted, is still open but no longer
   // asks for attention: it stays in its day with a Waiting tag.
-  const pinned = entries.filter((e) => counts(e) || isHeld(e));
+  const pinned = current.filter((e) => counts(e) || isHeld(e));
   const counted = pinned.filter(counts).length;
-  const seen = entries.filter((e) => open(e) && !counts(e) && !isHeld(e));
+  const seen = current.filter((e) => open(e) && !counts(e) && !isHeld(e));
   if (pinned.length > 0) {
     const muted = seen.filter((e) => mutedBy(e, mutes, now)).length;
     const read = seen.length - muted;
@@ -430,32 +441,56 @@ export function buildSections(
   }
 
   const pinnedIds = new Set(pinned.map((e) => e.id));
-  const rest = entries.filter((e) => !pinnedIds.has(e.id) && (filter === "all" || !e.read));
-
-  if (grouping === "workspace") {
-    const groups = new Map<string, { label: string; color?: string; entries: NotificationCenterEntry[] }>();
-    for (const entry of rest) {
-      const ws = workspaceOf(entry, workspaces);
-      const key = ws.id ?? (ws.name ? `name:${ws.name}` : "other");
-      let group = groups.get(key);
-      if (!group) groups.set(key, (group = { label: ws.name ?? "Other", color: ws.color, entries: [] }));
-      group.entries.push(entry);
-    }
-    for (const [key, group] of groups) {
-      const items = stackItems(group.entries, workspaces);
-      sections.push({
-        key: `ws:${key}`,
-        label: group.label,
-        color: group.color,
-        items,
-        rows: group.entries.length,
-        showCount: true,
-        limit: limitFor(items.length, WORKSPACE_SECTION_LIMIT),
-      });
-    }
-    return sections;
+  const rest = current.filter((e) => !pinnedIds.has(e.id) && (filter === "all" || !e.read));
+  sections.push(...(grouping === "workspace" ? workspaceSections(rest, workspaces) : daySections(rest, now, workspaces)));
+  if (filter === "all" && history.length > 0) {
+    const items = stackItems(history, workspaces);
+    sections.push({
+      key: "history",
+      label: "History",
+      items,
+      rows: history.length,
+      showCount: true,
+      collapsed: true,
+      limit: limitFor(items.length, HISTORY_LIMIT),
+    });
   }
+  return sections;
+}
 
+function workspaceSections(
+  rest: readonly NotificationCenterEntry[],
+  workspaces: ReadonlyMap<string, NotifyWorkspaceMeta>,
+): CenterSection[] {
+  const groups = new Map<string, { label: string; color?: string; entries: NotificationCenterEntry[] }>();
+  for (const entry of rest) {
+    const ws = workspaceOf(entry, workspaces);
+    const key = ws.id ?? (ws.name ? `name:${ws.name}` : "other");
+    let group = groups.get(key);
+    if (!group) groups.set(key, (group = { label: ws.name ?? "Other", color: ws.color, entries: [] }));
+    group.entries.push(entry);
+  }
+  return [...groups].map(([key, group]) => {
+    const items = stackItems(group.entries, workspaces);
+    return {
+      key: `ws:${key}`,
+      label: group.label,
+      color: group.color,
+      items,
+      rows: group.entries.length,
+      showCount: true,
+      limit: limitFor(items.length, WORKSPACE_SECTION_LIMIT),
+    };
+  });
+}
+
+// What is left in the main list past a week is a failure nobody has looked
+// at, so Older is open like the other days.
+function daySections(
+  rest: readonly NotificationCenterEntry[],
+  now: number,
+  workspaces: ReadonlyMap<string, NotifyWorkspaceMeta>,
+): CenterSection[] {
   const days = new Map<string, { label: string; entries: NotificationCenterEntry[] }>();
   for (const entry of rest) {
     const bucket = dayBucket(entry.createdAt, now);
@@ -463,17 +498,12 @@ export function buildSections(
     if (!day) days.set(bucket.key, (day = { label: bucket.label, entries: [] }));
     day.entries.push(entry);
   }
-  const hasRecent = sections.length > 0 || [...days.keys()].some((key) => key !== "older");
-  for (const [key, day] of days) {
-    sections.push({
-      key,
-      label: day.label,
-      items: stackItems(day.entries, workspaces),
-      rows: day.entries.length,
-      collapsed: key === "older" && hasRecent,
-    });
-  }
-  return sections;
+  return [...days].map(([key, day]) => ({
+    key,
+    label: day.label,
+    items: stackItems(day.entries, workspaces),
+    rows: day.entries.length,
+  }));
 }
 
 // The tab counts. "Needs you" is the same number as the badge and the pinned
@@ -486,7 +516,7 @@ export function filterCounts(
   let unread = 0;
   for (const entry of entries) {
     if (countsAsNeedsYou(entry, ctx.mutes, ctx.now, ctx.isGone)) needsYou += 1;
-    if (!entry.read) unread += 1;
+    if (!entry.read && isCurrent(entry, ctx.now, ctx.isGone)) unread += 1;
   }
   return { "needs-you": needsYou, unread };
 }
