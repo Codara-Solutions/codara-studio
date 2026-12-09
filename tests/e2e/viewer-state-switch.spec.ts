@@ -17,7 +17,14 @@ const MARKDOWN = [
   ...Array.from({ length: 160 }, (_, i) => `Paragraph ${i + 1} keeps this document long enough to scroll.\n`),
 ].join("\n");
 
-const CSV = ["name,city", ...Array.from({ length: 600 }, (_, i) => `Row ${i + 1},Lisbon`), ""].join("\n");
+// Long paragraphs, which wrap: a narrower pane makes the document taller, so a
+// saved scroll no longer matches and its restore runs for many frames.
+const NOTES = Array.from(
+  { length: 120 },
+  (_, i) => `Note ${i + 1}. ${"This paragraph is long enough to wrap over several lines in the editor. ".repeat(6)}\n`,
+).join("\n");
+
+const CSV = ["name,city",...Array.from({ length: 600 }, (_, i) => `Row ${i + 1},Lisbon`), ""].join("\n");
 
 /** A plain RGB PNG with a gradient, larger than the pane. */
 function png(width: number, height: number): Buffer {
@@ -87,6 +94,8 @@ interface Studio {
   app: ElectronApplication;
   page: Page;
   level: () => Locator;
+  /** The absolute path of a file in Alpha. */
+  file: (name: string) => string;
   open: (name: string) => Promise<void>;
   showTab: (name: string) => Promise<void>;
   visitBetaAndBack: (name: string) => Promise<void>;
@@ -103,6 +112,7 @@ async function studio(): Promise<Studio> {
   await mkdir(cwdA, { recursive: true });
   await mkdir(cwdB, { recursive: true });
   await writeFile(join(cwdA, "guide.md"), MARKDOWN);
+  await writeFile(join(cwdA, "notes.md"), NOTES);
   await writeFile(join(cwdA, "people.csv"), CSV);
   await writeFile(join(cwdA, "pages.pdf"), pdf(8));
   await writeFile(join(cwdA, "wide.png"), png(2400, 1800));
@@ -140,6 +150,7 @@ async function studio(): Promise<Studio> {
 
   const s = { ...(await launch()) } as Studio;
   s.level = () => s.page.getByTestId("viewer-zoom-level").filter({ visible: true });
+  s.file = (name: string) => join(cwdA, name);
   s.open = async (name: string) => {
     const row = s.page.locator(`[data-fs-path="${join(cwdA, name).replace(/\\/g, "\\\\")}"]`);
     await expect(row).toBeVisible({ timeout: 15_000 });
@@ -232,6 +243,57 @@ test("a scroll alone is not written into the tab layout until the tab is left", 
 
     await s.showTab("guide.md");
     await expect.poll(async () => (await savedView(s.page, "people.csv"))?.preview?.top, { timeout: 5_000 }).toBe(4000);
+  } finally {
+    await s.app.close();
+  }
+});
+
+test("a scroll still waiting in the pane when Studio quits comes back after the restart", async () => {
+  test.setTimeout(120_000);
+  const s = await studio();
+  try {
+    await s.open("guide.md");
+    await s.page.getByRole("button", { name: "Preview", exact: true }).click();
+    const preview = () => s.page.locator(".spark-markdown:visible");
+    await expect(preview()).toBeVisible({ timeout: 15_000 });
+    await scrollTo(preview(), 900);
+    const scrolled = await scrollOf(preview());
+
+    // The tab is never left: the quit-time save has to take the scroll.
+    await s.relaunch();
+    await s.showTab("guide.md");
+    await expect(preview()).toBeVisible({ timeout: 15_000 });
+    await expect.poll(() => scrollOf(preview()), { timeout: 10_000 }).toEqual(scrolled);
+  } finally {
+    await s.app.close();
+  }
+});
+
+test("a link to a line wins over a scroll restore still running", async () => {
+  test.setTimeout(120_000);
+  const s = await studio();
+  try {
+    await s.open("notes.md");
+    const editor = () => s.page.locator(".cm-scroller:visible");
+    await expect(editor()).toBeVisible({ timeout: 15_000 });
+    await scrollTo(editor(), 6000);
+
+    await s.page.locator('[data-workspace-id="ws-beta"]').click();
+    await expect(s.page.getByRole("tab", { name: "notes.md" })).toHaveCount(0, { timeout: 15_000 });
+    // A narrower pane wraps the notes into more lines: the saved scroll no
+    // longer matches, so its restore keeps writing for many frames.
+    await s.page.setViewportSize({ width: 1150, height: 900 });
+    await s.page.locator('[data-workspace-id="ws-alpha"]').click();
+    await expect(s.page.getByRole("tab", { name: "notes.md" })).toBeVisible({ timeout: 15_000 });
+    await s.page.evaluate(
+      (path) => window.dispatchEvent(new CustomEvent("spark:open-file", { detail: { path, line: 3 } })),
+      s.file("notes.md"),
+    );
+    await expect(editor()).toBeVisible({ timeout: 15_000 });
+    // Past the restore's last frame.
+    await s.page.waitForTimeout(2_500);
+    expect((await scrollOf(editor())).top).toBeLessThan(100);
+    await expect(s.page.locator(".cm-activeLine:visible")).toContainText("Note 2.");
   } finally {
     await s.app.close();
   }

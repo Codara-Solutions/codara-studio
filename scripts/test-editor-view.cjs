@@ -85,6 +85,20 @@ async function test(name, fn) {
     );
   });
 
+  await test("the quit-time save takes every held view until it is released", () => {
+    const flushed = [];
+    const releaseA = view.holdEditorView(() => flushed.push("a"));
+    const releaseB = view.holdEditorView(() => flushed.push("b"));
+    view.flushHeldEditorViews();
+    assert.deepEqual(flushed, ["a", "b"]);
+    releaseA();
+    view.flushHeldEditorViews();
+    assert.deepEqual(flushed, ["a", "b", "b"]);
+    releaseB();
+    view.flushHeldEditorViews();
+    assert.deepEqual(flushed, ["a", "b", "b"]);
+  });
+
   console.log(`\n${passed} passed`);
 })().catch((error) => {
   console.error(error);

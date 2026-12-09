@@ -79,11 +79,8 @@ export function useViewerZoom({
   useEffect(() => {
     if (savedState.current === state) return;
     savedState.current = state;
-    // A zoom from a toolbar outside the viewer keeps its own point; the
-    // restore must not write over it.
-    stopScrollRestore();
     memory?.save({ zoom: { zoom: state.zoom, fitted: state.fitted } });
-  }, [memory, state, stopScrollRestore]);
+  }, [memory, state]);
 
   // Several wheel events can land before React renders; each must build on
   // the one before, not on the last rendered zoom.
@@ -154,6 +151,10 @@ export function useViewerZoom({
       // the exact level, so a slow pinch's small steps still add up.
       const fitted = Math.abs(clamped - fitZoom) <= fitZoom * (snap ? 0.01 : 1e-4);
       requested.current = clamped;
+      // Before the render that keeps the point: a zoom from a toolbar outside
+      // the viewer does not stop the restore through its own listeners, and
+      // the restore would write over that point.
+      stopScrollRestore();
       const shown = fitted ? fitZoom : clamped;
       // Pinned once per render: events later in the same frame still see
       // the old layout, and the first pin already holds the content point.
@@ -161,16 +162,17 @@ export function useViewerZoom({
       if (!anchor.current && shown !== rendered.current) pin(point);
       setState({ zoom: shown, fitted });
     },
-    [pin],
+    [pin, stopScrollRestore],
   );
 
   const fit = useCallback(() => {
     if (latest.current.fitted && requested.current === latest.current.fitZoom) return;
     requested.current = latest.current.fitZoom;
     wheelCarry.current = 0;
+    stopScrollRestore();
     if (!anchor.current && rendered.current !== latest.current.fitZoom) pin();
     setState({ zoom: latest.current.fitZoom, fitted: true });
-  }, [pin]);
+  }, [pin, stopScrollRestore]);
 
   const apply = useCallback(
     (action: ZoomAction) => {

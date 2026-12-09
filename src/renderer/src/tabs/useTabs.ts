@@ -72,7 +72,7 @@ import {
   type StripDrop,
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
-import { mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
+import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
   extractMergedTab,
@@ -4220,6 +4220,7 @@ export function useTabs(
   // quit leaves the in-memory tree consistent with what was persisted.
   const flushScrollbackNow = useCallback(
     (entries: Array<{ tabId: TabId; paneId: string; text: string }>) => {
+      flushHeldEditorViews();
       const limit = terminalScrollbackLineLimitRef.current;
       let scrollbackChanged = false;
       const mappedTabs = tabsRef.current.map((t) => {
@@ -4308,6 +4309,7 @@ export function useTabs(
   );
 
   const flushAgentSessionsNow = useCallback((activePaneIds: string[]) => {
+    flushHeldEditorViews();
     const paneIds = new Set(activePaneIds);
     quitActiveAgentPaneIdsRef.current = paneIds;
     if (persistTimer.current !== null) {
@@ -4547,6 +4549,8 @@ export function useTabs(
       });
       return changed ? next : tabs;
     };
+    // The quit and sleep saves read tabsRef at once, before any render.
+    tabsRef.current = update(tabsRef.current);
     setTabs(update);
     for (const [workspaceId, live] of liveWorkspaceTabsRef.current) {
       if (workspaceId === tabsWorkspaceIdRef.current || !live.tabs.some((tab) => tab.id === id)) continue;

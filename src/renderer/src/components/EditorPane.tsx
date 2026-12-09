@@ -61,6 +61,7 @@ import ShareButton from "./share/ShareButton";
 import { useScrollMemory, ViewerMemoryContext, type ViewerMemory } from "./viewerMemory";
 import {
   editorViewFor,
+  holdEditorView,
   mergeEditorView,
   type EditorViewPatch,
   type EditorViewState,
@@ -173,7 +174,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // Mode is written at once and zoom once its burst settles. Scroll is not
   // written while someone reads: each write re-renders the app and rewrites
   // the saved layout. It waits here (read() sees it) until the pane is hidden
-  // or unmounts, the window loses focus or is hidden, or Studio quits.
+  // or unmounts, the window loses focus or is hidden, or the quit or sleep
+  // save takes it (holdEditorView).
   const pathRef = useRef(path);
   pathRef.current = path;
   const viewRef = useRef(view);
@@ -221,13 +223,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     };
     window.addEventListener("blur", flushView);
     document.addEventListener("visibilitychange", onHidden);
-    const offBeforeQuit = window.spark?.app?.onBeforeQuit?.(flushView);
-    const offCheckpoint = window.spark?.app?.onCheckpoint?.(flushView);
+    const release = holdEditorView(flushView);
     return () => {
       window.removeEventListener("blur", flushView);
       document.removeEventListener("visibilitychange", onHidden);
-      offBeforeQuit?.();
-      offCheckpoint?.();
+      release();
     };
   }, [flushView]);
 
@@ -524,8 +524,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     window.addEventListener(EDITOR_REVEAL_EVENT, onReveal);
     return () => window.removeEventListener(EDITOR_REVEAL_EVENT, onReveal);
   }, [path]);
+  // It also waits for the restore of the saved scroll to start (cmViews; the
+  // restore's effect runs before this one), so the stop below always ends it
+  // and the linked line wins over the place saved on the tab.
   useEffect(() => {
-    if (!codeVisible) return;
+    if (!codeVisible || cmViews === 0) return;
     let frame = 0;
     let attempts = 0;
     const reveal = () => {
@@ -541,13 +544,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         selection: { anchor: offset },
         effects: EditorView.scrollIntoView(offset, { y: "center" }),
       });
-      // The linked line wins over the place saved on the tab.
       stopEditScrollRestore();
       view.focus();
     };
     reveal();
     return () => cancelAnimationFrame(frame);
-  }, [path, codeVisible, revealRequest, stopEditScrollRestore]);
+  }, [path, codeVisible, cmViews, revealRequest, stopEditScrollRestore]);
 
   // Autosave flush points: a pending debounce fires immediately when the
   // window loses focus or this pane goes inactive (tab switch), so edits

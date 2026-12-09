@@ -99,3 +99,21 @@ export function mergeEditorView(
     ...(scroll ? { scroll } : {}),
   };
 }
+
+// A scroll waits in its pane while the person reads, because each write to
+// the tab list re-renders the app and saves the layout again. The quit and
+// sleep saves write the layout at once, from the tab list, without waiting
+// for a render: they take what is still waiting first.
+const held = new Set<() => void>();
+
+/** `flush` writes a pane's waiting view to its tab; returns the release. */
+export function holdEditorView(flush: () => void): () => void {
+  held.add(flush);
+  return () => {
+    held.delete(flush);
+  };
+}
+
+export function flushHeldEditorViews(): void {
+  for (const flush of Array.from(held)) flush();
+}
