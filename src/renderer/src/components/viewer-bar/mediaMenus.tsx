@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { RangeControl } from "../settings/SettingsPrimitives";
 import { copyPathRow, findRow, fullscreenRow, revealRow, zoomRow, type FileTabBar } from "./fileTabBar";
 import type { MenuCustomRow, MenuItemRow, ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
@@ -13,13 +14,15 @@ import type { ViewerZoomHandle } from "./viewerControls";
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
+  const shown = (value: number) => (value < 10 ? value.toFixed(1).replace(/\.0$/, "") : String(Math.round(value)));
   let value = bytes / 1024;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
+  // Rounded first: 1,048,575 bytes is "1 MB", not "1024 KB".
+  while (Number(shown(value)) >= 1024 && unit < units.length - 1) {
     value /= 1024;
     unit += 1;
   }
-  return `${value < 10 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)} ${units[unit]}`;
+  return `${shown(value)} ${units[unit]}`;
 }
 
 /** "PNG · 86 KB": the file's type, from its name, and its size when known. */
@@ -148,22 +151,18 @@ export function volumeRow(volume: number, setVolume: (next: (current: number) =>
           <VolumeIcon />
         </span>
         <span className="bp-menu__label">Volume</span>
-        <span className="st-range">
-          <input
-            type="range"
-            tabIndex={-1}
-            aria-hidden
-            min={0}
-            max={100}
-            step={1}
-            value={percent}
-            onChange={(event) => {
-              const next = Number(event.currentTarget.value) / 100;
-              setVolume(() => next);
-            }}
-          />
-        </span>
-        <span className="view-menu__value">{percent}%</span>
+        <RangeControl
+          ariaLabel="Volume"
+          tabIndex={-1}
+          hidden
+          valueClassName="view-menu__value"
+          min={0}
+          max={100}
+          step={1}
+          value={percent}
+          display={`${percent}%`}
+          onChange={(next) => setVolume(() => next / 100)}
+        />
       </div>
     ),
   };

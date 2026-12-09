@@ -325,6 +325,7 @@ export default function FilePreview({
     <div style={hostStyle}>
       {floatingAction && <FloatingPreviewAction>{floatingAction}</FloatingPreviewAction>}
       <MediaPreview
+        key={path}
         kind={kind === "video" ? "video" : "audio"}
         path={path}
         src={src}

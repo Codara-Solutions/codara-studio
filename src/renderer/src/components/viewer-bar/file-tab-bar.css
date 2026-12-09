@@ -59,8 +59,8 @@
   white-space: nowrap;
 }
 
-/* A slider row of the View menu (a player's volume): the settings slider,
-   narrower to fit the menu, and its value after it. */
+/* A slider row of the View menu (a player's volume): the settings slider
+   (RangeControl), narrower to fit the menu, and its value after it. */
 .view-menu__slider {
   cursor: default;
 }
@@ -75,6 +75,7 @@
 }
 .view-menu__slider .view-menu__value {
   min-width: 36px;
+  color: var(--ink-dim);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }

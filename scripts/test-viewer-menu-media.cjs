@@ -9,6 +9,7 @@
 // menus on screen are tests/e2e/viewer-bar-media.spec.ts.
 
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
@@ -18,7 +19,11 @@ const BAR = path.join(ROOT, "src", "renderer", "src", "components", "viewer-bar"
 async function load() {
   const out = await esbuild.build({
     stdin: {
-      contents: ['export * from "./mediaMenus";', 'export { menuSections } from "./menuModel";'].join("\n"),
+      contents: [
+        'export * from "./mediaMenus";',
+        'export { menuSections } from "./menuModel";',
+        'export { RangeControl } from "../settings/SettingsPrimitives";',
+      ].join("\n"),
       resolveDir: BAR,
       loader: "ts",
     },
@@ -75,6 +80,9 @@ async function main() {
     assert.equal(M.formatSize(1536), "1.5 KB");
     assert.equal(M.formatSize(32044), "31 KB");
     assert.equal(M.formatSize(1024 * 1024 * 3.25), "3.3 MB");
+    // Rounded before the unit is chosen: never "1024 KB".
+    assert.equal(M.formatSize(1024 * 1024 - 1), "1 MB");
+    assert.equal(M.formatSize(1024 * 1024 * 1024 - 1), "1 GB");
     assert.equal(M.typeAndSize("/work/tone.wav", 32044), "WAV · 31 KB");
     assert.equal(M.typeAndSize("C:\\work\\photo.jpeg", null), "JPEG");
     assert.equal(M.typeAndSize("/work/Makefile", 10), "10 B");
@@ -167,6 +175,27 @@ async function main() {
     assert.equal(volume, 0);
     press("Enter");
     assert.equal(volume, 0);
+  });
+
+  test("the volume row's slider is the settings slider, kept out of the keys and the screen reader", () => {
+    let volume = 0.5;
+    const row = M.volumeRow(0.5, (next) => {
+      volume = next(volume);
+    });
+    const children = [row.render().props.children].flat(Infinity);
+    const slider = children.find((child) => child && child.type === M.RangeControl);
+    assert.ok(slider, "the row draws RangeControl, not a slider of its own");
+    assert.equal(slider.props.tabIndex, -1);
+    assert.equal(slider.props.hidden, true);
+    assert.equal(slider.props.value, 50);
+    assert.equal(slider.props.display, "50%");
+    slider.props.onChange(30);
+    assert.equal(volume, 0.3);
+  });
+
+  test("a file tab's player starts fresh for each file it shows (its size and picture in picture)", () => {
+    const source = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", "FilePreview.tsx"), "utf8");
+    assert.match(source, /<MediaPreview\s+key=\{path\}/, "MediaPreview is keyed by the file's path");
   });
 
   console.log(`\n${passed} passed`);
