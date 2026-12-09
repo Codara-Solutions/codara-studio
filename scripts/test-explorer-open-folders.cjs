@@ -58,6 +58,15 @@ test("opened folders are saved per root and read back by a new instance", ({ mod
   assert.equal(second.get("/w/c"), undefined);
 });
 
+test("the root folder itself is never saved, open or closed", ({ mod }) => {
+  const store = storage();
+  const folders = mod.createOpenFolders(() => store);
+  folders.set("/w/a", "/w/a", false);
+  folders.set("/w/a", "/w/a", true);
+  assert.equal(store.map.has(mod.OPEN_FOLDERS_KEY), false);
+  assert.equal(folders.get("/w/a"), undefined);
+});
+
 test("a root whose folders were all closed is left out of the saved record", ({ mod }) => {
   const store = storage();
   const folders = mod.createOpenFolders(() => store);

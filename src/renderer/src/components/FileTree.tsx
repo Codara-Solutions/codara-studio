@@ -216,7 +216,7 @@ function rememberTreeView(cwd: string, patch: Partial<TreeView>): void {
 // Folders remembered open come back (after a restart, or once the tree cache
 // dropped this root) as closed nodes that were never listed. List each one,
 // then its own remembered subfolders. A remembered folder its parent no longer
-// lists, or that cannot be listed, is forgotten without a word.
+// lists is forgotten without a word.
 async function openRememberedFolders(
   cwd: string,
   dir: DirNode & { kind: "dir" },
@@ -239,7 +239,8 @@ async function openRememberedFolders(
         try {
           child.children = await loadDir(child.entry.path);
         } catch {
-          explorerOpenFolders.forget(cwd, [child.entry.path]);
+          // Possibly a passing failure (a remote path briefly unreachable):
+          // stay closed this time but keep it remembered.
           return;
         }
         if (isCancelled()) return;
@@ -441,6 +442,8 @@ export default function FileTree({
     }
     if (!viewport) return;
     const onScroll = (event: Event) => {
+      // The inline rename and new-file inputs scroll too; only the list counts.
+      if (event.target !== viewport.firstElementChild) return;
       if (pendingScrollTopRef.current !== null) return;
       rememberTreeView(cwd, { scrollTop: (event.target as HTMLElement).scrollTop });
     };
@@ -620,8 +623,9 @@ export default function FileTree({
       node.loading = false;
     }
     node.open = true;
+    rememberExpandedPath(cwd, node.entry.path, true);
     force((n) => n + 1);
-  }, []);
+  }, [cwd]);
 
   const refreshDir = useCallback(async (dirPath: string) => {
     const dir = findDir(rootRef.current, dirPath);

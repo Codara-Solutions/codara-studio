@@ -53,6 +53,8 @@ export function createOpenFolders(storage: () => OpenFolderStorage | null): Open
   return {
     get: (root) => all().get(root),
     set(root, path, open) {
+      // The root itself is always shown open and never read back.
+      if (path === root) return;
       const map = all();
       const paths = map.get(root) ?? new Set<string>();
       // Re-inserting moves the root and the folder to the newest end.
