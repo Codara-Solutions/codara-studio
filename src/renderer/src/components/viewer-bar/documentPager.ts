@@ -5,23 +5,30 @@ import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControl
 // read, and a jump to a page's top. The document stays one continuous scroll,
 // so the page comes from the scroll and nothing new is saved on the tab.
 
-/** How far down the pane a page's top may sit and still be the page being read. */
-const READING_LINE = 0.4;
 /** A scroll this close to where a jump left it is the jump's own. */
 const HELD_SLOP = 2;
 
+export interface PageBox {
+  top: number;
+  bottom: number;
+}
+
 /**
- * The page being read: the last one whose top is above the reading line.
- * `tops` are the pages' tops in scroll coordinates, in order; 0 when there are
- * none.
+ * The page being read: the one that fills the most of the pane, the first of
+ * them on a tie (short slides all in view: the top one). `pages` are in scroll
+ * coordinates, in order; 0 when there are none.
  */
-export function pageAt(tops: number[], scrollTop: number, viewHeight: number): number {
-  const line = scrollTop + viewHeight * READING_LINE;
+export function pageAt(pages: PageBox[], scrollTop: number, viewHeight: number): number {
+  const viewBottom = scrollTop + viewHeight;
   let page = 0;
-  for (const top of tops) {
-    if (page > 0 && top > line) break;
-    page += 1;
-  }
+  let most = -Infinity;
+  pages.forEach((box, i) => {
+    const shown = Math.min(box.bottom, viewBottom) - Math.max(box.top, scrollTop);
+    if (shown > most + 0.5) {
+      most = shown;
+      page = i + 1;
+    }
+  });
   return page;
 }
 
@@ -39,9 +46,12 @@ export function parsePage(text: string, count: number): number | null {
   return clampPage(Number(trimmed), count);
 }
 
-function measure(scroller: HTMLElement, selector: string): number[] {
+function measure(scroller: HTMLElement, selector: string): PageBox[] {
   const origin = scroller.getBoundingClientRect().top - scroller.scrollTop;
-  return Array.from(scroller.querySelectorAll(selector), (el) => el.getBoundingClientRect().top - origin);
+  return Array.from(scroller.querySelectorAll(selector), (el) => {
+    const box = el.getBoundingClientRect();
+    return { top: box.top - origin, bottom: box.bottom - origin };
+  });
 }
 
 /**
@@ -70,15 +80,15 @@ export function usePublishDocumentPager({
   const update = useCallback(() => {
     const scroller = scrollerRef.current;
     if (!scroller || !ready) return;
-    const tops = measure(scroller, selector);
+    const pages = measure(scroller, selector);
     const hold = held.current;
-    if (hold && Math.abs(scroller.scrollTop - hold.scrollTop) <= HELD_SLOP && hold.page <= tops.length) {
-      setPlace((prev) => (prev.current === hold.page && prev.count === tops.length ? prev : { current: hold.page, count: tops.length }));
+    if (hold && Math.abs(scroller.scrollTop - hold.scrollTop) <= HELD_SLOP && hold.page <= pages.length) {
+      setPlace((prev) => (prev.current === hold.page && prev.count === pages.length ? prev : { current: hold.page, count: pages.length }));
       return;
     }
     held.current = null;
-    const current = pageAt(tops, scroller.scrollTop, scroller.clientHeight);
-    setPlace((prev) => (prev.current === current && prev.count === tops.length ? prev : { current, count: tops.length }));
+    const current = pageAt(pages, scroller.scrollTop, scroller.clientHeight);
+    setPlace((prev) => (prev.current === current && prev.count === pages.length ? prev : { current, count: pages.length }));
   }, [scrollerRef, selector, ready]);
 
   useEffect(() => {
@@ -114,13 +124,13 @@ export function usePublishDocumentPager({
     (page: number) => {
       const scroller = scrollerRef.current;
       if (!scroller) return;
-      const tops = measure(scroller, selector);
-      const target = clampPage(page, tops.length);
+      const pages = measure(scroller, selector);
+      const target = clampPage(page, pages.length);
       if (target < 1) return;
       const padding = parseFloat(getComputedStyle(scroller).paddingTop) || 0;
-      scroller.scrollTop = Math.max(0, tops[target - 1] - padding);
+      scroller.scrollTop = Math.max(0, pages[target - 1].top - padding);
       held.current = { page: target, scrollTop: scroller.scrollTop };
-      setPlace({ current: target, count: tops.length });
+      setPlace({ current: target, count: pages.length });
     },
     [scrollerRef, selector],
   );

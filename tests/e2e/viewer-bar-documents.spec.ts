@@ -467,6 +467,12 @@ test("Slides: slide field, chip, menu zoom, full screen, copy path, reveal and f
     await expect(b.field).toHaveValue("4");
     await scroller.evaluate((el) => (el.scrollTop = 0));
     await expect(b.field).toHaveValue("1");
+    // In a narrow pane the slides are short and several are in view at the
+    // top of the deck: the field still says the first.
+    await page.setViewportSize({ width: 1100, height: 900 });
+    await page.waitForTimeout(300);
+    await expect(b.field).toHaveValue("1");
+    await page.setViewportSize({ width: 1400, height: 900 });
     if (SHOTS) await shots(page, "pptx");
     await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet");
   } finally {

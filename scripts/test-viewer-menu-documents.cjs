@@ -130,17 +130,21 @@ async function main() {
   });
 
   // Pages of 1000 px from 16 px down, 16 px apart, in a 600 px pane.
-  const tops = [16, 1032, 2048, 3064];
-  test("the page being read is the last whose top is above 40% of the pane", () => {
-    assert.equal(M.pageAt(tops, 0, 600), 1);
-    assert.equal(M.pageAt(tops, 700, 600), 1);
-    assert.equal(M.pageAt(tops, 800, 600), 2);
-    assert.equal(M.pageAt(tops, 1032, 600), 2);
-    assert.equal(M.pageAt(tops, 9999, 600), 4);
+  const pages = [16, 1032, 2048, 3064].map((top) => ({ top, bottom: top + 1000 }));
+  test("the page being read is the one that fills the most of the pane", () => {
+    assert.equal(M.pageAt(pages, 0, 600), 1);
+    assert.equal(M.pageAt(pages, 700, 600), 1);
+    assert.equal(M.pageAt(pages, 800, 600), 2);
+    assert.equal(M.pageAt(pages, 1032 - 16, 600), 2);
+    assert.equal(M.pageAt(pages, 9999, 600), 4);
   });
 
-  test("the first page counts even below the line, and no pages is page 0", () => {
-    assert.equal(M.pageAt([400, 1400], 0, 600), 1);
+  test("short slides all in view: the top one, not the one past a line; no pages is page 0", () => {
+    // Slides of 240 px, 5 apart, all in a 760 px pane at the top of the deck.
+    const slides = [16, 261, 506, 751, 996].map((top) => ({ top, bottom: top + 240 }));
+    assert.equal(M.pageAt(slides, 0, 760), 1);
+    // Scrolled so slide 4 sits at the top (a jump to it): slide 4, not 5.
+    assert.equal(M.pageAt(slides, 751 - 16, 760), 4);
     assert.equal(M.pageAt([], 0, 600), 0);
   });
 
