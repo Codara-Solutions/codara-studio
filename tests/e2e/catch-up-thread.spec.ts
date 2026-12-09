@@ -33,6 +33,8 @@ const path = require("path");
 const HOOKS = __HOOKS__;
 const RELEASE = path.join(path.dirname(HOOKS), "release");
 const WAKE = path.join(path.dirname(HOOKS), "wake");
+// A wake-up whose words never reach the screen, as if scrolled out of it long ago.
+const UNSEEN = path.join(path.dirname(HOOKS), "unseen");
 const HEARD = path.join(path.dirname(HOOKS), "heard.log");
 const hook = (hookName, payload) => {
   const file = path.join(HOOKS, require("crypto").randomUUID() + ".json");
@@ -44,8 +46,8 @@ const hook = (hookName, payload) => {
 const out = (text) => process.stdout.write(text);
 const status = (fields) => out("\x1b]7501;app=claude:" + fields + "\x07");
 const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
-const stop = (message) => {
-  out("\r\n● " + message.replace(/\n/g, "\r\n  ") + "\r\n\r\n> ");
+const stop = (message, shown = true) => {
+  if (shown) out("\r\n● " + message.replace(/\n/g, "\r\n  ") + "\r\n\r\n> ");
   status("state=done:msg=" + b64(message));
   hook("Stop", { last_assistant_message: message });
 };
@@ -93,6 +95,8 @@ setInterval(() => {
   }
   const wake = take(WAKE);
   if (wake !== null) stop(wake);
+  const unseen = take(UNSEEN);
+  if (unseen !== null) stop(unseen, false);
 }, 100);
 setTimeout(() => process.exit(0), 230000);
 `;
@@ -160,15 +164,20 @@ async function letGo(page: Page): Promise<void> {
   await page.mouse.move(700, 450);
 }
 
-/** The Catch-up section at 2x. */
-async function shot(page: Page, name: string): Promise<void> {
+/** The Catch-up section at 2x; `withTerminal`: from the terminal's left edge, for a press that scrolled it. */
+async function shot(page: Page, name: string, withTerminal = false): Promise<void> {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   await page.mouse.move(700, 6);
-  await page.waitForTimeout(400);
+  await page.waitForTimeout(withTerminal ? 150 : 400);
   const cdp = await page.context().newCDPSession(page);
   const panel = (await page.locator('[data-panel-section="catchUp"]').boundingBox())!;
-  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...panel, scale: 1 } });
+  const terminal = withTerminal ? (await page.locator("[data-terminal-pane-id]:visible").first().boundingBox())! : null;
+  // Down to the panel's foot: the status bar under it shows a folder path.
+  const clip = terminal
+    ? { x: terminal.x, y: terminal.y, width: panel.x + panel.width - terminal.x, height: panel.y + panel.height - terminal.y }
+    : panel;
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", clip: { ...clip, scale: 1 } });
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
@@ -278,6 +287,78 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(panel.getByTestId("catch-up-calm")).toContainText("Nothing needs you in this tab.");
     });
     await shot(page, "4-nothing-needs-you");
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("back after a while: what came meanwhile, New since you looked, and a press scrolls the terminal there", async () => {
+  test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");
+  test.setTimeout(240_000);
+  const { root, home, project, env } = await setup();
+  const request = async (method: string, params: Record<string, unknown> = {}) => {
+    const response = (await rpcRaw({ home }, method, params, { timeoutMs: 60_000 })) as { result?: any; error?: { message: string } };
+    if (response.error) throw new Error(response.error.message);
+    return response.result;
+  };
+  const heard = () => readFile(join(home, "heard.log"), "utf8").catch(() => "");
+  const drop = async (name: string, text: string) => {
+    await writeFile(join(home, `${name}.tmp`), text);
+    await rename(join(home, `${name}.tmp`), join(home, name));
+    await expect.poll(() => readFile(join(home, name), "utf8").then(() => "pending", () => "taken"), { timeout: 10_000 }).toBe("taken");
+  };
+  const { app, page } = await launch(env);
+  const panel = page.locator('[data-testid="catch-up-panel"]');
+  const answers = panel.getByTestId("catch-up-answer");
+  try {
+    const pidFile = join(root, "starter.pid");
+    await request("terminal.create", { cwd: project, title: "starter", command: `sh -c 'echo $$ > "${pidFile}"; exec sleep 600'` });
+    await expect.poll(async () => (await readFile(pidFile, "utf8").catch(() => "")).trim(), { timeout: 20_000 }).not.toBe("");
+    const starter = { callerRole: "studio", callerClient: "claude-code", callerPid: Number((await readFile(pidFile, "utf8")).trim()) };
+    await request("session.start", { ...starter, brief: BRIEF, runtime: "claude", title: "Release helper" });
+
+    await page.getByRole("tab", { name: /Release helper/ }).click();
+    await letGo(page);
+    await expect(answers).toHaveCount(1, { timeout: 30_000 });
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.focus();
+    await input.pressSequentially("Start the release of 2.5.", { delay: 5 });
+    await input.press("Enter");
+    await expect.poll(heard, { timeout: 20_000 }).toContain("Start the release of 2.5.\n");
+    await drop("release", "Started a release agent on version 2.5.");
+    await letGo(page);
+    await expect(answers).toHaveCount(2, { timeout: 20_000 });
+
+    await test.step("he looks elsewhere; meanwhile the release ends and an ask comes", async () => {
+      await page.getByRole("tab", { name: /starter/ }).click();
+      await drop("wake", "Version 2.5 is live; three checks pass.");
+      await drop("unseen", "**Need from you**\n1. Delete the 2.4 release branch? Nothing uses it now.");
+      // Twelve minutes later by the window's clock.
+      await page.clock.setFixedTime(Date.now() + 12 * 60_000);
+      await page.getByRole("tab", { name: /Release helper/ }).click();
+      await letGo(page);
+      const away = panel.getByTestId("catch-up-away");
+      await expect(away).toBeVisible({ timeout: 20_000 });
+      await expect(away.locator(".catch-up__away-title")).toHaveText(/^While you were away · 1[23] min$/);
+      await expect(away.locator(".catch-up__away-line")).toHaveText(["Delete the 2.4 release branch?", "Version 2.5 is live; three checks pass."]);
+      await expect(panel.getByTestId("catch-up-since")).toHaveCount(1);
+      await expect(answers.last().getByTestId("catch-up-since")).toHaveCount(1);
+    });
+    await shot(page, "5-away");
+
+    await test.step("pressing an answer scrolls the terminal to it and lights it", async () => {
+      await answers.nth(0).locator(".catch-up__state").click();
+      await expect(page.locator(".terminal-reveal-flash")).toHaveCount(1);
+      await shot(page, "6-press-scrolls-terminal", true);
+      await expect(page.locator(".terminal-reveal-flash")).toHaveCount(0, { timeout: 5_000 });
+    });
+
+    await test.step("an ask that is not in the terminal: a quiet hint", async () => {
+      await panel.getByTestId("catch-up-move").click();
+      await expect(panel.getByTestId("catch-up-hint")).toHaveText("No longer in the terminal");
+    });
+    await shot(page, "7-no-longer-in-terminal");
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

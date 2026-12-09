@@ -1,21 +1,26 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
 import { catchUpScope } from "./catch-up-scope";
-import { catchUpThread, type CatchUpMove, type CatchUpThreadItem } from "./catch-up-thread";
+import { catchUpBareText, catchUpThread, type CatchUpMove, type CatchUpThreadItem } from "./catch-up-thread";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
-import { useActivePaneOf } from "../agent-board/agentBoardSources";
+import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoardSources";
+import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "../Terminal/terminalReveal";
+import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
+import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
 // panel", chosen 9 Dec 2026): the focused tab's agent session only, read
-// and never answered from here. Top to bottom: the asks waiting on the user
-// ("Your move"), then the thread, oldest first, his prompts on the right
-// and one answer per exchange on the left, and one line for what still runs
-// in this tab. A tab with no agent (an editor, a page) keeps the agent tab
+// and never answered from here. Top to bottom: what came while he was away
+// (after more than ten minutes), the asks waiting on him ("Your move"), then
+// the thread, oldest first, his prompts on the right and one answer per
+// exchange on the left, a "New since you looked" line before what came after
+// he last looked, and one line for what still runs in this tab. Pressing a
+// prompt, an answer or an ask scrolls that tab's terminal to it. A tab with no agent (an editor, a page) keeps the agent tab
 // focused last in this workspace, named in the header.
 // Main sends a new list only when a turn ends or the user writes; the live
 // line changes at most once a minute. While the pointer or the keyboard is
@@ -109,6 +114,39 @@ export default function CatchUpPanel({
   const thread = useMemo(() => catchUpThread(scope.pane, scope.live, Date.now()), [scope]);
   const asks = thread.moves.length;
 
+  // When he last looked at this tab: held with the rest while he is in the panel.
+  const latestVisit = useCatchUpVisit(scope.session?.paneId ?? null, focusedAgent !== null);
+  const [visit, setVisit] = useState<CatchUpVisit | null>(null);
+  useEffect(() => {
+    if (!held || visit === null || latestVisit?.paneId !== visit.paneId) setVisit(latestVisit);
+  }, [held, latestVisit, visit]);
+  const away = useMemo(() => catchUpAway(scope.pane, visit?.since ?? null, visit?.start ?? 0), [scope.pane, visit]);
+  const mark = useMemo(() => catchUpNewMark(thread, visit?.since ?? null), [thread, visit]);
+
+  // Pressing a line: that tab's terminal scrolls to where it was said, or a
+  // quiet hint says it is no longer there.
+  const [hint, setHint] = useState<string | null>(null);
+  useEffect(() => {
+    if (hint === null) return;
+    const timer = window.setTimeout(() => setHint(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [hint]);
+  const reveal = (key: string, needles: string[]) => {
+    const pane = scope.pane;
+    const session = scope.session;
+    if (!pane || !session || !needles.some((needle) => needle.trim())) return;
+    const send = () => {
+      let found: boolean | null = null;
+      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (found = found ?? value) };
+      window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
+      setHint(found ? null : key);
+    };
+    if (!session.fallback) return send();
+    // The tab is not in front: go to it first, then look once it is drawn.
+    getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId });
+    requestAnimationFrame(() => requestAnimationFrame(send));
+  };
+
   const empty = scope.session === null;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
@@ -117,10 +155,14 @@ export default function CatchUpPanel({
   // it as it grows, unless the user is in the panel.
   const sessionKey = scope.session?.paneId ?? "";
   const lastItem = thread.items[thread.items.length - 1];
-  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${asks}`;
+  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${asks}\u0000${mark?.key ?? ""}`;
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
-    if (scroll && !heldRef.current) scroll.scrollTop = scroll.scrollHeight;
+    if (!scroll || heldRef.current) return;
+    // What came since he looked, from its first line when it is taller than the view.
+    const since = scroll.querySelector<HTMLElement>('[data-testid="catch-up-since"]');
+    const top = since ? since.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 6 : null;
+    scroll.scrollTop = top !== null && scroll.scrollHeight - top > scroll.clientHeight ? top : scroll.scrollHeight;
   }, [tail, folded]);
 
   return (
@@ -165,11 +207,24 @@ export default function CatchUpPanel({
       />
       {!folded && (
         <div className="catch-up__body">
+          {away && (
+            <section className="catch-up__away" data-testid="catch-up-away" aria-label="While you were away">
+              <h3 className="catch-up__away-title">While you were away · {away.span}</h3>
+              <ul>
+                {away.lines.map((line, index) => (
+                  <li key={index} className="catch-up__away-line">
+                    <span className={`catch-up__dot is-${line.state}`} aria-hidden />
+                    <span>{line.text}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           {/* Above the thread, not in it: the thread keeps its newest end in view, and an ask must stay seen. */}
           {thread.moves.length > 0 ? (
             <section className="catch-up__moves" aria-label="Your move">
               {thread.moves.map((move) => (
-                <MoveCard key={move.key} move={move} />
+                <MoveCard key={move.key} move={move} hint={hint === move.key} onPress={() => reveal(move.key, [move.title])} />
               ))}
             </section>
           ) : (
@@ -191,7 +246,7 @@ export default function CatchUpPanel({
             ) : (
               <ol className="catch-up__thread" aria-label="Thread">
                 {thread.items.map((item) => (
-                  <Exchange key={item.key} item={item} onLink={links.onLink} />
+                  <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
                 ))}
               </ol>
             )}
@@ -218,10 +273,41 @@ export default function CatchUpPanel({
 
 type OnLink = Parameters<typeof CatchUpBody>[0]["onLink"];
 
-/** One open ask: the question, then the rest of its own words. Answered in the terminal, never here. */
-function MoveCard({ move }: { move: CatchUpMove }) {
+/**
+ * A line he can press to see it in the terminal, with Enter or Space too. A
+ * link in it opens instead, and a press that ends a text selection is none.
+ */
+function pressable(onPress: () => void) {
+  return {
+    role: "button" as const,
+    tabIndex: 0,
+    onClick: (event: MouseEvent) => {
+      if ((event.target as Element).closest("a")) return;
+      // The innermost line answers, not the answer around a "+ New" line.
+      event.stopPropagation();
+      if (window.getSelection()?.toString()) return;
+      onPress();
+    },
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
+      event.preventDefault();
+      onPress();
+    },
+  };
+}
+
+function Hint() {
   return (
-    <article className="catch-up__move" data-testid="catch-up-move">
+    <p className="catch-up__hint" role="status" data-testid="catch-up-hint">
+      No longer in the terminal
+    </p>
+  );
+}
+
+/** One open ask: the question, then the rest of its own words. Answered in the terminal, never here. */
+function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: boolean; onPress: () => void }) {
+  return (
+    <article className="catch-up__move" data-testid="catch-up-move" {...pressable(onPress)}>
       <h3 className="catch-up__move-label">Your move</h3>
       <p className="catch-up__move-title">{move.title}</p>
       {move.lines.map((line, index) => (
@@ -231,22 +317,54 @@ function MoveCard({ move }: { move: CatchUpMove }) {
       ))}
       {move.pick && <p className="catch-up__move-pick">{move.pick}</p>}
       <p className="catch-up__move-meta">{move.meta}</p>
+      {hint && <Hint />}
     </article>
   );
 }
 
+function NewSince() {
+  return (
+    <p className="catch-up__since" data-testid="catch-up-since">
+      <span>New since you looked</span>
+    </p>
+  );
+}
+
 /** One exchange: what the user typed on the right, the agent's one answer on the left. */
-function Exchange({ item, onLink }: { item: CatchUpThreadItem; onLink: OnLink }) {
+function Exchange({
+  item,
+  onLink,
+  mark,
+  hint,
+  onReveal,
+}: {
+  item: CatchUpThreadItem;
+  onLink: OnLink;
+  mark: CatchUpNewMark | null;
+  hint: string | null;
+  onReveal: (key: string, needles: string[]) => void;
+}) {
   const answer = item.answer;
+  const promptLines = (item.prompt ?? "").split("\n").filter((line) => line.trim());
+  const answerKey = `${item.key}:ai`;
   return (
     <li className="catch-up__exchange" data-testid="catch-up-exchange">
+      {mark && mark.update === null && <NewSince />}
       {item.prompt !== null && (
-        <p className="catch-up__me" data-testid="catch-up-prompt">
-          {item.prompt}
-        </p>
+        <>
+          <p className="catch-up__me" data-testid="catch-up-prompt" {...pressable(() => onReveal(`${item.key}:me`, promptLines.slice(0, 3)))}>
+            {item.prompt}
+          </p>
+          {hint === `${item.key}:me` && <Hint />}
+        </>
       )}
       {answer && (
-        <div className={`catch-up__ai is-${answer.state}`} data-testid="catch-up-answer" data-state={answer.state}>
+        <div
+          className={`catch-up__ai is-${answer.state}`}
+          data-testid="catch-up-answer"
+          data-state={answer.state}
+          {...pressable(() => onReveal(answerKey, [catchUpBareText(answer.verdict), catchUpBareText(answer.more)]))}
+        >
           <p className="catch-up__state">
             <span className={`catch-up__dot is-${answer.state}`} aria-hidden />
             {answer.label}
@@ -269,12 +387,22 @@ function Exchange({ item, onLink }: { item: CatchUpThreadItem; onLink: OnLink })
               <CatchUpBody markdown={answer.body} onLink={onLink} />
             </div>
           )}
-          {answer.updates.map((update) => (
-            <p key={update.at} className="catch-up__new" data-testid="catch-up-new">
-              <span className="catch-up__new-mark">+ New</span>
-              <CatchUpInlineText parts={parseCatchUpInline(update.line)} onLink={onLink} />
-            </p>
+          {answer.updates.map((update, index) => (
+            <Fragment key={update.at}>
+              {mark?.update === index && <NewSince />}
+              <p
+                className="catch-up__new"
+                data-testid="catch-up-new"
+                // The "+ New" line shows its own place, not its answer's.
+                {...pressable(() => onReveal(`${item.key}:u${update.at}`, [update.line]))}
+              >
+                <span className="catch-up__new-mark">+ New</span>
+                <CatchUpInlineText parts={parseCatchUpInline(update.line)} onLink={onLink} />
+              </p>
+              {hint === `${item.key}:u${update.at}` && <Hint />}
+            </Fragment>
           ))}
+          {hint === answerKey && <Hint />}
         </div>
       )}
     </li>

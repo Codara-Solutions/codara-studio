@@ -1801,8 +1801,6 @@ open ask), the thread (his prompts on the right, the agent's one answer per
 question on the left, oldest at the top), a "New since you looked" line, and
 one line for what still runs in the tab. Nothing in it is a button: pressing a
 prompt, an answer or an ask scrolls that tab's terminal to where it came from.
-(Built in two steps: the away summary, the "New since you looked" line and
-the press to scroll come with the second.)
 On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
 can use what it records. Only a stored "off" keeps it off.
 
@@ -1887,6 +1885,29 @@ terminal, where the agent is.
   waiting:") is cut; a "Still waiting" line that repeats open asks adds no
   card; a line under Need from you that says nothing is needed is no ask; a
   message that says nothing came of the turn is no result.
+- While you were away: when he comes back to the tab after more than 10
+  minutes out of focus (another pane in front, or the window without focus),
+  a box at the top says "While you were away · 14 min" with at most three
+  lines: the headlines the thread and the cards already show (an ask's
+  question, an answer's or a "+ New" line's first sentence), each with its
+  state dot, an ask first, then a failure, then the newest. Only what came
+  while he was away; nothing when nothing came. It stays for that visit.
+- New since you looked: one line, "New since you looked", before the first
+  answer or "+ New" line that came after he last had this tab in front
+  (inside an older answer when only its "+ New" lines are new). His own
+  prompts are not news. It replaces Got it: nothing is marked by hand. When
+  he last looked is saved per pane in localStorage when the pane leaves the
+  front or the window loses focus; never looked, no line. When what came is
+  taller than the thread, it opens at that line instead of the bottom.
+- Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
+  ask scrolls that tab's terminal to where it was said and lights the line
+  for a moment (`terminalReveal.ts`); a tab not in front is brought to
+  the front first. The terminal looks for the words' start in its own
+  scrollback, newest first (Markdown marks aside, soft wraps joined), so
+  nothing is marked while the agent writes. Scrolled out of the scrollback,
+  or never printed: only a quiet "No longer in the terminal" under the line
+  for four seconds. A link in an answer opens instead; a press that ends a
+  text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
   runs, else "N things running in this tab", else "Nothing running".

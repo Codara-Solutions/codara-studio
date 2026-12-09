@@ -181,6 +181,79 @@ test("a working line the answer already ended is not Working; an unknown start s
   assert.deepEqual(view.running, { text: "Running the test suite", since: null, count: 1 });
 });
 
+test("While you were away: only after more than 10 minutes, at most three lines, an ask and a failure first", ({ store, away, temp }) => {
+  const fx = fixture(store, temp);
+  const left = fx.now.at;
+  fx.ask("Ship the docs site.");
+  fx.now.at += 2 * MIN;
+  fx.say("Deployed the docs site.");
+  fx.now.at += 2 * MIN;
+  fx.say("The link check failed on two pages.");
+  fx.now.at += 2 * MIN;
+  fx.say("Fixed both links and deployed again.");
+  fx.now.at += 2 * MIN;
+  fx.say("**Need from you**\n1. Turn on the search index for the docs site?");
+  // Back after exactly 10 minutes: nothing is said.
+  assert.equal(away.catchUpAway(fx.pane(), left, left + 10 * MIN), null);
+  assert.equal(away.catchUpAway(fx.pane(), null, left + 60 * MIN), null, "never looked: no summary");
+  const back = left + 14 * MIN;
+  const summary = away.catchUpAway(fx.pane(), left, back);
+  assert.equal(summary.span, "14 min");
+  assert.deepEqual(
+    summary.lines.map((line) => [line.state, line.text]),
+    [
+      ["asked", "Turn on the search index for the docs site?"],
+      ["failed", "The link check failed on two pages."],
+      ["done", "Fixed both links and deployed again."],
+    ],
+    "three lines: the ask, the failure, then the newest",
+  );
+  // What came after he was back is not "while you were away".
+  assert.equal(away.catchUpAway(fx.pane(), left - 5 * MIN, left + 7 * MIN).lines.some((line) => line.text.startsWith("Turn on")), false);
+  assert.equal(away.catchUpAway(fx.pane(), left, back + 3 * 60 * MIN).span, "3h 14m");
+});
+
+test("New since you looked: before the first answer or + New line that came after", ({ store, thread, away, temp }) => {
+  const fx = fixture(store, temp);
+  fx.ask("Did the nightly build pass?");
+  fx.say("Yes, all tests pass.");
+  fx.now.at += MIN;
+  fx.ask("Start the release.");
+  fx.say("Started a release agent on version 2.5.");
+  const looked = fx.now.at;
+  fx.now.at += 5 * MIN;
+  fx.say("Version 2.5 is live.");
+  let view = thread.catchUpThread(fx.pane(), [], fx.now.at);
+  assert.deepEqual(away.catchUpNewMark(view, looked), { key: view.items[1].key, update: 0 }, "inside the older answer, before its + New line");
+  assert.equal(away.catchUpNewMark(view, fx.now.at), null, "nothing came since");
+  assert.equal(away.catchUpNewMark(view, null), null);
+  fx.now.at += MIN;
+  fx.ask("Tag it too.");
+  fx.now.at += MIN;
+  fx.say("Tagged v2.5.");
+  view = thread.catchUpThread(fx.pane(), [], fx.now.at);
+  assert.deepEqual(away.catchUpNewMark(view, fx.now.at - 30_000), { key: view.items[2].key, update: null }, "before the exchange whose answer is new");
+});
+
+test("pressing a line finds where it was said in the terminal, newest first, across wraps", ({ reveal }) => {
+  const rows = [
+    { text: "> Did the nightly build pass?", wrapped: false },
+    { text: "● Yes, all 214 tests are green on the nightly", wrapped: false },
+    { text: "  build.", wrapped: false },
+    { text: "> Rename parseRow to readRow in every file of the", wrapped: false },
+    { text: "  project", wrapped: false },
+    { text: "● Renamed parseRow to readRow in four files; the docs follow the new name", wrapped: false },
+    { text: " and the tests pass.", wrapped: true },
+    { text: "> Did the nightly build pass?", wrapped: false },
+  ];
+  assert.deepEqual(reveal.findRevealRow(rows, ["Did the nightly build pass?"]), { row: 7, rows: 1 }, "the newest place it was said");
+  assert.deepEqual(reveal.findRevealRow(rows, ["**Yes**, all 214 tests are green on the nightly build."]), { row: 1, rows: 1 }, "Markdown marks aside, its start");
+  assert.deepEqual(reveal.findRevealRow(rows, ["Renamed parseRow to readRow in four files; the docs follow the new name and the tests pass."]), { row: 5, rows: 2 }, "a soft wrap is one line");
+  assert.deepEqual(reveal.findRevealRow(rows, ["Missing words", "Rename parseRow to readRow in every file of the project"]), { row: 3, rows: 1 }, "the next needle when the first is gone");
+  assert.equal(reveal.findRevealRow(rows, ["Approve the release of 2.5?"]), null, "out of the scrollback: not found");
+  assert.equal(reveal.findRevealRow(rows, ["", "  "]), null);
+});
+
 async function build(dir, entry, name) {
   const outfile = path.join(dir, `${name}.cjs`);
   await esbuild.build({
@@ -202,10 +275,12 @@ async function build(dir, entry, name) {
   try {
     const store = await build(out, path.join(ROOT, "src", "main", "catch-up.ts"), "store");
     const thread = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-thread.ts"), "thread");
+    const away = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "catch-up", "catch-up-away.ts"), "away");
+    const reveal = await build(out, path.join(ROOT, "src", "renderer", "src", "components", "Terminal", "terminalReveal.ts"), "reveal");
     for (const { name, fn } of TESTS) {
       const temp = fs.mkdtempSync(path.join(out, "case-"));
       try {
-        await fn({ store, thread, temp });
+        await fn({ store, thread, away, reveal, temp });
         console.log(`ok - ${name}`);
       } catch (err) {
         failed += 1;
