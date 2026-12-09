@@ -147,6 +147,18 @@ async function shots(page: Page, name: string) {
   await setTheme(page, "dark");
 }
 
+/** With VIEWER_BAR_SHOTS set: the window as it is, in dark and light. */
+async function still(page: Page, name: string) {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  for (const mode of ["dark", "light"] as const) {
+    await setTheme(page, mode);
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: join(SHOTS, `${name}-${mode}.png`) });
+  }
+  await setTheme(page, "dark");
+}
+
 test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find", async () => {
   test.setTimeout(180_000);
   const { app, page, cwd, open } = await studio();
@@ -502,8 +514,10 @@ test("two panes, each with its View: one menu at a time, and a row gives focus b
     const word = viewOf("lines.ts").locator(".bp-tool__label");
     await page.setViewportSize({ width: 900, height: 900 });
     await expect(word).toBeHidden();
+    await still(page, "docked-narrow");
     await page.setViewportSize({ width: 2400, height: 900 });
     await expect(word).toBeVisible();
+    await still(page, "docked-wide");
   } finally {
     await app.close();
   }
@@ -545,6 +559,7 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
         return !!hit && el.contains(hit);
       });
     await expect.poll(onTop).toBe(true);
+    await still(page, "fullscreen-share");
     await page.keyboard.press("Escape");
     await expect(prompt).toHaveCount(0);
     await expect.poll(fullscreenOn).toBe(true);
