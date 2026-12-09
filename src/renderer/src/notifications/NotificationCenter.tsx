@@ -5,7 +5,7 @@ import type {
   NavigationTarget,
   ResolvedRunQuestion,
 } from "@shared/types";
-import { countCenter, countsAsNeedsYou, mutedBy } from "@shared/notify-center";
+import { countCenter, countsAsNeedsYou, isCurrent, mutedBy } from "@shared/notify-center";
 import { NotifyGlyphSvg } from "../components/Toast";
 import { accentVar, kindMeta } from "./kinds";
 import { GONE_LABEL, type NavigateTo, type NotifyTargetStatus } from "./routing";
@@ -168,6 +168,9 @@ interface RowView {
   stackTitle: string | null;
   // A message waiting for Send or Dismiss (session.relay), or how it ended.
   relay: RelayRowState;
+  // Unread and still in the main list. A notice that left by age is in
+  // History and reads as seen there.
+  unread: boolean;
 }
 
 interface RowProps {
@@ -503,6 +506,8 @@ export default function NotificationCenter({
       return next;
     });
 
+  const unreadNow = (entry: NotificationCenterEntry) => !entry.read && isCurrent(entry, now, isGone);
+
   const viewOf = (entry: NotificationCenterEntry, withDay: boolean, stack: string | null): RowView => {
     const status = statusOf(entry);
     const open = isWaiting(entry) && status.state !== "gone";
@@ -519,6 +524,7 @@ export default function NotificationCenter({
       answer,
       stackTitle: stack,
       relay: relayOf(entry.kind === "session.relay" ? relayIdOfSource(entry.sourceKey) : null, Date.parse(entry.createdAt)),
+      unread: unreadNow(entry),
     };
   };
 
@@ -595,7 +601,7 @@ export default function NotificationCenter({
     if (item.type === "row") return renderRow(item.entry, withDay, inWorkspace);
     const expanded = toggled.has(`stack:${item.key}`);
     const [head, ...rest] = item.entries;
-    const unread = item.entries.filter((e) => !e.read).length;
+    const unread = item.entries.filter(unreadNow).length;
     const ws = workspaceOf(head, workspaceMap);
     const title = expanded ? null : stackTitle(item.entries, inWorkspace ? null : ws.name);
     return (
@@ -1031,14 +1037,14 @@ const CenterRow = memo(function CenterRow({
       role="article"
       data-nc-nav
       data-entry-id={entry.id}
-      data-unread={!entry.read}
+      data-unread={view.unread}
       data-waiting={view.waiting ?? undefined}
       data-answer={answer.phase === "idle" ? undefined : answer.phase}
       data-gone={Boolean(gone)}
       data-menu={menuOpen}
       data-link={link !== null}
       tabIndex={-1}
-      aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${entry.read ? "" : ", unread"}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
+      aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${view.unread ? ", unread" : ""}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
       style={{ ["--nc-tone" as string]: tone }}
       onClick={(e) => {
         if (!openable || (e.target as Element).closest("button, input, pre, .nc-answer, .nc-menu, .nc-earlier-list")) return;
@@ -1087,7 +1093,7 @@ const CenterRow = memo(function CenterRow({
           <span className="nc-time" title={fullTime(entry.createdAt)}>
             {view.time}
           </span>
-          {!entry.read && <span className="nc-unread-dot" aria-hidden />}
+          {view.unread && <span className="nc-unread-dot" aria-hidden />}
         </div>
         {showMeta && (
           <div className="nc-meta">
@@ -1365,6 +1371,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
     a.view.time === b.view.time &&
     a.view.waiting === b.view.waiting &&
     a.view.stackTitle === b.view.stackTitle &&
+    a.view.unread === b.view.unread &&
     a.view.answer === b.view.answer &&
     a.view.relay.pending === b.view.relay.pending &&
     a.view.relay.outcome === b.view.relay.outcome &&
