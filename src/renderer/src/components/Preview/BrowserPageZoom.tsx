@@ -6,8 +6,8 @@ import { createPageZoomPeers, type PageZoomPeer } from "./page-zoom-peers";
 
 // A browser tab's own zoom, as in a browser: Ctrl+wheel and pinch in the page,
 // Ctrl+= / Ctrl+- / Ctrl+0 with focus anywhere in the tab (the page, the
-// address bar, the toolbar), and a chip with the level, which resets it, while
-// the tab is not at 100%. The level belongs to the tab and stays across its navigations;
+// address bar, the toolbar), and the steps and level it hands up to the bar's
+// zoom chip and View menu. The level belongs to the tab and stays across its navigations;
 // a browser tab saves it with its record, so it comes back after a restart.
 //
 // Chromium keeps one zoom per site (all file:// pages count as one) for every
@@ -58,10 +58,10 @@ export default function BrowserPageZoom({
   /** Every change of the level, to save it with the tab. */
   onZoomChange?: (zoom: number) => void;
   /**
-   * Given, the level and its steps go there (an HTML file tab's bar shows
-   * them) and this draws no chip of its own; null once the page is gone.
+   * The level and its steps, for the bar that shows them (the browser
+   * pane's, an HTML file tab's); null while no page is ready.
    */
-  onLevel?: (zoom: { level: number; apply: (action: ZoomAction) => void } | null) => void;
+  onLevel: (zoom: { level: number; apply: (action: ZoomAction) => void } | null) => void;
 }) {
   const [zoom, setZoom] = useState(() => Math.min(MAX, Math.max(MIN, initialZoom)));
   const latest = useRef({ zoom, ready, shown });
@@ -192,49 +192,15 @@ export default function BrowserPageZoom({
 
   const onLevelRef = useRef(onLevel);
   onLevelRef.current = onLevel;
-  const handsLevel = onLevel !== undefined;
   useEffect(() => {
-    onLevelRef.current?.(ready ? { level: zoom, apply: act } : null);
+    onLevelRef.current(ready ? { level: zoom, apply: act } : null);
   }, [ready, zoom, act]);
-  useEffect(() => () => onLevelRef.current?.(null), []);
+  useEffect(() => () => onLevelRef.current(null), []);
 
-  // Screen readers hear the level when it changes, chip or not.
-  const announce = (
+  // Screen readers hear the level when it changes.
+  return (
     <span className="spark-sr-only" aria-live="polite">
       {Math.abs(zoom - 1) < 1e-3 ? "Page zoom 100%" : `Page zoom ${zoomPercent(zoom)}`}
     </span>
-  );
-  const atDefault = Math.abs(zoom - 1) < 1e-3;
-  // One chip, as a browser's zoom badge: the address bar has no room for a
-  // whole zoom row, and the keys and the wheel do the stepping.
-  return (
-    <>
-      {announce}
-      {!atDefault && !handsLevel && (
-        <button
-          type="button"
-          className="spark-btn"
-          data-testid="page-zoom"
-          onClick={() => {
-            act("reset");
-            // The chip goes away with the zoom; focus goes back to the page so
-            // the zoom keys still reach this tab.
-            webviewRef.current?.focus();
-          }}
-          title="Page zoom. Click to reset to 100%"
-          aria-label={`Page zoom ${zoomPercent(zoom)}, reset`}
-          style={{
-            height: 22,
-            padding: "0 7px",
-            flex: "0 0 auto",
-            fontFamily: "var(--font-mono)",
-            fontSize: 11,
-            fontVariantNumeric: "tabular-nums",
-          }}
-        >
-          <span data-testid="viewer-zoom-level">{zoomPercent(zoom)}</span>
-        </button>
-      )}
-    </>
   );
 }

@@ -291,8 +291,11 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - Menus and popovers over a page are solid (`.spark-menu.bp-menu`), never
   glass: the page behind them is unknown and would make the text unreadable.
 - A tool used most days has a word next to its icon; a tool used rarely goes
-  in More. When the pane is narrower than 700px the words go and every icon
-  stays, with its name as the tooltip and accessible name.
+  in the View menu (since 2026-12 the same menu every viewer has, see
+  "Viewer bar and View menu"; More became View, full screen moved into it,
+  and the zoom chip sits before View, 100% too). When the pane is narrower
+  than 700px the words go and every icon stays, with its name as the
+  tooltip and accessible name; View keeps its eye and arrow.
 - A tab sleeps by hand or after 30 minutes unseen (on by default, one switch
   in the tabs view). It never sleeps while on screen, while recording, within
   ten minutes of an agent's call, or when it has its own private session

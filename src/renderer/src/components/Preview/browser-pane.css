@@ -166,6 +166,12 @@
     width: auto;
     padding: 0 6px;
   }
+  /* View keeps its arrow: the eye alone reads as Preview. */
+  .bp-tool.viewer-bar__view {
+    width: auto;
+    gap: 2px;
+    padding: 0 6px;
+  }
   .bp-chip__memory,
   .bp-chip__dot {
     display: none;

@@ -5,10 +5,14 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
+import { openFindIn } from "../find/find-router";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import type { ZoomAction } from "../zoom/zoom-math";
 import { isFreshPartition } from "@shared/browser-partition";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
@@ -247,6 +251,20 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const onViewChangeRef = useRef(onViewChange);
   onViewChangeRef.current = onViewChange;
   const saveZoom = useCallback((zoom: number) => onViewChangeRef.current?.({ zoom }), []);
+  // The page's zoom as BrowserPageZoom hands it up, for the chip and the
+  // View menu; null while no page is ready.
+  const [pageZoom, setPageZoom] = useState<{ level: number; apply: (action: ZoomAction) => void } | null>(null);
+  const focusPage = useCallback(() => {
+    try {
+      webviewRef.current?.focus();
+    } catch {
+      /* not attached */
+    }
+  }, []);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(
+    () => (pageZoom ? { ...pageZoom, focus: focusPage } : null),
+    [pageZoom, focusPage],
+  );
   const savedResponsiveRef = useRef(savedResponsive);
   useEffect(() => {
     if (savedResponsiveRef.current === responsive) return;
@@ -983,6 +1001,10 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         onTogglePoint={() => startPointing("pick")}
         onToggleComment={() => startPointing("comment")}
         onCopyTabId={(detail) => void copyTabReference(detail)}
+        onFind={() => openFindIn(paneRef.current)}
+        zoom={zoomHandle}
+        shown={visible}
+        boundsRef={paneRef}
         zoomTool={
           url ? (
             <Suspense fallback={null}>
@@ -993,6 +1015,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
                 shown={visible}
                 initialZoom={savedZoom}
                 onZoomChange={saveZoom}
+                onLevel={setPageZoom}
               />
             </Suspense>
           ) : null

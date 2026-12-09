@@ -2,6 +2,7 @@ import React, {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -16,11 +17,18 @@ import {
   ReloadIcon,
 } from "../icons";
 import { IS_MAC } from "../../shortcuts/platform";
-import MoreMenu from "./toolbar/MoreMenu";
+import { buildBindingTable } from "../../shortcuts/bindings";
+import { usePreferences } from "../../preferences/usePreferences";
+import { FIND_CHORD } from "../find/find-router";
+import { ViewMenuButton, ZoomChip } from "../viewer-bar/ViewerBar";
+import { browserViewMenu } from "../viewer-bar/browserMenu";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import { zoomPercent } from "../zoom/zoom-math";
 import ServerChip from "./toolbar/ServerChip";
-import { ExitFullScreenIcon, FullScreenIcon } from "./toolbar/icons";
 import TabsChip from "./tabs-memory/TabsChip";
 import { isLoadableUrl, normalizeUrl } from "./toolbar/address";
+import { chooseResponsiveScheme, useResponsiveScheme } from "./capture/responsiveScheme";
+import { BROWSER_MENU_Z } from "./fullScreen";
 import "./browser-pane.css";
 
 const MOD_LABEL = IS_MAC ? "Cmd" : "Ctrl";
@@ -43,9 +51,10 @@ function askHomeDir(): void {
 // AddressBar is the browser pane's toolbar (DESIGN.md, "Browser pane"):
 // back, forward and reload; the address pill with the workspace's dev
 // servers at its left end; the tools used every few minutes with a word next
-// to each (Point, Comment, Record); a More menu for the rest; the tabs and
-// memory chip; and full screen. In a narrow pane the words drop and the
-// icons, tooltips and accessible names stay.
+// to each (Point, Comment, Record); the page's zoom chip and the View menu
+// every viewer has (DESIGN.md, "Viewer bar and View menu"), which holds the
+// rest, full screen included; and the tabs and memory chip. In a narrow pane
+// the words drop and the icons, tooltips and accessible names stay.
 
 export interface AddressBarHandle {
   focus: () => void;
@@ -81,10 +90,18 @@ interface Props {
   onToggleFullScreen: () => void;
   /** "id" copies the bare id; "full" adds the URL, title and who drives the tab. */
   onCopyTabId: (detail: "id" | "full") => void;
+  /** Chromium's find in page, as Ctrl+F opens it. */
+  onFind: () => void;
   /** The Record tool, rendered after Comment. */
   recordTool?: React.ReactNode;
-  /** The page's zoom, rendered after the address while the tab is zoomed. */
+  /** What keeps the page's zoom (it draws nothing on the bar). */
   zoomTool?: React.ReactNode;
+  /** The page's zoom, once its page is ready: the chip and the menu's zoom row. */
+  zoom: ViewerZoomHandle | null;
+  /** The tab is on screen; its View menu closes as it hides. */
+  shown: boolean;
+  /** The pane, which a sub-menu stays inside. */
+  boundsRef?: React.RefObject<HTMLElement | null>;
 }
 
 const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
@@ -109,8 +126,12 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
     onToggleResponsive,
     onToggleFullScreen,
     onCopyTabId,
+    onFind,
     recordTool,
     zoomTool,
+    zoom,
+    shown,
+    boundsRef,
   },
   ref,
 ) {
@@ -127,6 +148,35 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
   // treatment). Falls back to the raw draft when it isn't a parseable URL.
   const parsed = parseAddress(draft);
   const isSecure = parsed?.scheme === "https";
+
+  const { preferences } = usePreferences();
+  const chords = useMemo(() => {
+    const table = buildBindingTable(preferences.keybindings);
+    const of = (id: string) => table.find((binding) => binding.command.id === id)?.chords[0];
+    return { fullScreen: of("browser.fullScreen"), devTools: of("browser.devTools") };
+  }, [preferences.keybindings]);
+  const scheme = useResponsiveScheme();
+  const menu = browserViewMenu({
+    hasPage: Boolean(url),
+    tabId,
+    zoom,
+    responsive,
+    scheme,
+    fullScreen,
+    fullScreenChord: chords.fullScreen,
+    devToolsChord: chords.devTools,
+    findChord: FIND_CHORD,
+    run: {
+      toggleResponsive: onToggleResponsive,
+      chooseScheme: chooseResponsiveScheme,
+      toggleFullScreen: onToggleFullScreen,
+      copyTabId: onCopyTabId,
+      openExternal: () => onOpenExternal(url),
+      find: onFind,
+      hardReload: () => onReload({ ignoreCache: true }),
+      devTools: onOpenDevTools,
+    },
+  });
 
   useEffect(() => {
     setDraft(url);
@@ -362,30 +412,19 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
           onClick={onToggleComment}
         />
         {recordTool}
-        <MoreMenu
-          url={url}
-          tabId={tabId}
-          responsive={responsive}
-          fullScreen={fullScreen}
-          onToggleResponsive={onToggleResponsive}
-          onToggleFullScreen={onToggleFullScreen}
-          onCopyTabId={onCopyTabId}
-          onOpenExternal={() => onOpenExternal(url)}
-          onOpenDevTools={onOpenDevTools}
-        />
+        {zoom ? (
+          <ZoomChip
+            text={zoomPercent(zoom.level)}
+            onReset={() => {
+              zoom.apply("reset");
+              // Back to the page, so the zoom keys still reach this tab.
+              zoom.focus();
+            }}
+          />
+        ) : null}
+        <ViewMenuButton menu={menu} boundsRef={boundsRef} menuZIndex={BROWSER_MENU_Z} shown={shown} />
         <span className="bp-sep" aria-hidden />
         <TabsChip tabId={tabId} workspaceId={workspaceId} />
-        <button
-          type="button"
-          className={`bp-tool bp-tool--icon${fullScreen ? " is-active" : ""}`}
-          data-testid="preview-fullscreen"
-          aria-pressed={fullScreen}
-          aria-label={fullScreen ? "Leave full screen" : "Full screen"}
-          title={fullScreen ? "Leave full screen (Esc)" : "Full screen: fill the Codara window (F11)"}
-          onClick={onToggleFullScreen}
-        >
-          {fullScreen ? <ExitFullScreenIcon size={13} /> : <FullScreenIcon size={13} />}
-        </button>
       </div>
       {notice ? (
         <div
