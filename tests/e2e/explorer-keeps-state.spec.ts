@@ -115,7 +115,7 @@ test("the Explorer keeps scroll and selection across a workspace switch, and ope
     await expect(row(join(alpha, "dir10", "file.ts"))).toBeVisible();
 
     // Ctrl+click two folders, then scroll the list down.
-    const picked = [join(alpha, "dir02"), join(alpha, "dir03")].sort();
+    const picked = [join(alpha, "dir18"), join(alpha, "dir19")].sort();
     for (const path of picked) await row(path).click({ modifiers: ["Control"] });
     await expect.poll(() => selectedPaths(page)).toEqual(picked);
     const list = (await page.locator("[data-fs-row-count]").boundingBox())!;
