@@ -263,11 +263,21 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     }
   }, []);
   const hasUrl = Boolean(url);
+  // Steps taken on the chip or the menu before BrowserPageZoom has loaded (a
+  // separate chunk, which a busy machine can hold for a second): run once it
+  // hands its level up, in order, so no click is lost.
+  const waitingZoom = useRef<ZoomAction[]>([]);
   const zoomHandle = useMemo<ViewerZoomHandle | null>(() => {
     if (pageZoom) return { ...pageZoom, focus: focusPage };
     // BrowserPageZoom is still loading: the saved level, which it starts at.
-    return hasUrl ? { level: savedZoom ?? 1, apply: () => undefined, focus: focusPage } : null;
+    if (!hasUrl) return null;
+    return { level: savedZoom ?? 1, apply: (action) => void waitingZoom.current.push(action), focus: focusPage };
   }, [pageZoom, focusPage, hasUrl, savedZoom]);
+  useEffect(() => {
+    if (!hasUrl) waitingZoom.current = [];
+    if (!pageZoom) return;
+    for (const action of waitingZoom.current.splice(0)) pageZoom.apply(action);
+  }, [pageZoom, hasUrl]);
   const savedResponsiveRef = useRef(savedResponsive);
   useEffect(() => {
     if (savedResponsiveRef.current === responsive) return;

@@ -16,7 +16,8 @@ import { join } from "node:path";
 // tab, and the narrow pane where View is its eye and arrow. The tab id shows
 // on its row; the chip and the zoom row say a click resets to 100%, and show
 // while the page loads and after it crashed; a mouse open after Escape draws
-// no focus ring on the first row. With
+// no focus ring on the first row. A zoom step taken before the tab's zoom
+// has loaded runs once it has, instead of being lost. With
 // BROWSER_MENU_SHOTS set to a folder it saves the bar and the open menu,
 // dark and light, at the default width and in a 480 px pane.
 
@@ -150,6 +151,44 @@ async function setTheme(page: Page, mode: "dark" | "light") {
     [mode, id] as const,
   );
 }
+
+test("a zoom step taken before the tab's zoom has loaded is kept, not lost", async () => {
+  test.setTimeout(90_000);
+  const fixture = await launch();
+  const { app, page } = fixture;
+  try {
+    // The tab's zoom loads on its own (BrowserPageZoom is a separate chunk).
+    // Held here, as a slow disk or a busy machine holds it, the chip and the
+    // zoom row already show the tab's level.
+    await app.evaluate(({ BrowserWindow }) => {
+      const g = globalThis as unknown as { __zoomChunk?: { asked: number; release: () => void } };
+      const waiting: Array<() => void> = [];
+      g.__zoomChunk = { asked: 0, release: () => waiting.splice(0).forEach((go) => go()) };
+      BrowserWindow.getAllWindows()[0]!.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+        if (!/\/BrowserPageZoom-[^/]*\.js$/.test(details.url)) return callback({});
+        g.__zoomChunk!.asked += 1;
+        waiting.push(() => callback({}));
+      });
+    });
+    const asked = () => app.evaluate(() => (globalThis as unknown as { __zoomChunk: { asked: number } }).__zoomChunk.asked);
+    const tabId = await openBrowserTab(fixture, "", TITLE);
+    await expect.poll(asked, { message: "the zoom chunk was asked for, and is held" }).toBeGreaterThan(0);
+    const toolbar = page.locator(`[data-tab-content="${tabId}"]`).getByTestId("preview-toolbar");
+    const chip = toolbar.getByTestId("viewer-zoom-level");
+    const menu = page.getByRole("menu", { name: "View" });
+    await expect(chip).toHaveText("100%");
+    await toolbar.locator(".viewer-bar__view").click();
+    await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+    expect(await guestZoom(app, TITLE)).toBe(1);
+    // Once the zoom is there, the step runs: the click was not lost.
+    await app.evaluate(() => (globalThis as unknown as { __zoomChunk: { release: () => void } }).__zoomChunk.release());
+    await expect(chip).toHaveText("110%");
+    await expect(menu.getByRole("menuitem", { name: "Zoom 110%, reset" })).toBeVisible();
+    await expect.poll(() => guestZoom(app, TITLE)).toBe(1.1);
+  } finally {
+    await fixture.close();
+  }
+});
 
 test("the browser pane's bar and View menu: every old action is a row that works", async () => {
   test.setTimeout(240_000);
