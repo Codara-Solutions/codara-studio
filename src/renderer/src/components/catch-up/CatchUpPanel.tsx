@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
@@ -10,6 +10,7 @@ import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoard
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
+import { pressable } from "./catch-up-press";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
 
@@ -155,7 +156,8 @@ export default function CatchUpPanel({
       let result: TerminalRevealResult | null = null;
       const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (result = result ?? value) };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
-      setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
+      // No terminal answered (not drawn yet): it said nothing about the words.
+      setHint(result === null || result === "shown" ? null : { key, offScreen: result === "off-screen" });
     };
     if (!session.fallback) return send();
     // The tab is not in front: go to it first, then look once it is drawn.
@@ -288,29 +290,6 @@ export default function CatchUpPanel({
 }
 
 type OnLink = ComponentProps<typeof CatchUpBody>["onLink"];
-
-/**
- * A line he can press to see it in the terminal, with Enter or Space too. A
- * link in it opens instead, and a press that ends a text selection is none.
- */
-function pressable(onPress: () => void) {
-  return {
-    role: "button" as const,
-    tabIndex: 0,
-    onClick: (event: MouseEvent) => {
-      if ((event.target as Element).closest("a")) return;
-      // The innermost line answers, not the answer around a "+ New" line.
-      event.stopPropagation();
-      if (window.getSelection()?.toString()) return;
-      onPress();
-    },
-    onKeyDown: (event: KeyboardEvent) => {
-      if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
-      event.preventDefault();
-      onPress();
-    },
-  };
-}
 
 /** A press that found nothing to show. `offScreen`: an agent that draws its own full screen (Claude Code) keeps what scrolled up inside it. */
 type RevealHint = { key: string; offScreen: boolean };

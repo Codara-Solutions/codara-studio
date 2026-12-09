@@ -29,6 +29,7 @@ export interface TerminalRow {
 }
 
 const HEAD_CHARS = 40;
+const SHORT_HEAD_CHARS = 8;
 
 // What an agent's TUI draws around words: box lines and blocks, its bullets
 // ("●", "⎿", "❯", "✻") and the status line's marks.
@@ -74,6 +75,11 @@ export function findRevealRow(rows: readonly TerminalRow[], needles: readonly st
     const head = revealHead(needle);
     if (head.length < 3) continue;
     for (let index = lines.length - 1; index >= 0; index -= 1) {
+      // A few words ("yes") are also in the agent's own lines: only where a line starts.
+      if (head.length < SHORT_HEAD_CHARS) {
+        if (texts[index].startsWith(head)) return { row: lines[index].row, rows: lines[index].rows };
+        continue;
+      }
       const joined = index + 1 < lines.length ? `${texts[index]} ${texts[index + 1]}` : texts[index];
       // Found on this line, not only on the next one.
       if (joined.includes(head) && joined.indexOf(head) < texts[index].length) return { row: lines[index].row, rows: lines[index].rows };
@@ -87,7 +93,9 @@ function bufferRows(term: Terminal): TerminalRow[] {
   const rows: TerminalRow[] = [];
   for (let index = 0; index < buffer.length; index += 1) {
     const line = buffer.getLine(index);
-    rows.push({ text: line?.translateToString(true) ?? "", wrapped: line?.isWrapped ?? false });
+    // A soft wrap can fall on a space: kept, or the two halves' words run together.
+    const wrapsOn = buffer.getLine(index + 1)?.isWrapped ?? false;
+    rows.push({ text: line?.translateToString(!wrapsOn) ?? "", wrapped: line?.isWrapped ?? false });
   }
   return rows;
 }
@@ -133,11 +141,15 @@ function reveal(term: Terminal, found: { row: number; rows: number }): void {
   }, TERMINAL_REVEAL_FLASH_MS);
 }
 
-/** Answers the panel's reveal requests for one pane. */
-export function registerTerminalReveal(term: Terminal, paneId: string): () => void {
+/**
+ * Answers the panel's reveal requests for one pane. A read-only mirror of the
+ * pane (the automation board's) stays still and silent: only the pane itself
+ * moves, and its answer is the one the panel shows.
+ */
+export function registerTerminalReveal(term: Terminal, paneId: string, isMirror: () => boolean = () => false): () => void {
   const onReveal = (event: Event) => {
     const detail = (event as CustomEvent<TerminalRevealDetail>).detail;
-    if (!detail || detail.paneId !== paneId) return;
+    if (!detail || detail.paneId !== paneId || isMirror()) return;
     const found = findRevealRow(bufferRows(term), detail.needles);
     if (found) reveal(term, found);
     detail.reply(found ? "shown" : term.buffer.active.type === "alternate" ? "off-screen" : "gone");
