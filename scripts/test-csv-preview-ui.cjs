@@ -85,7 +85,12 @@ async function main() {
     const viewMenu = page.getByRole('menu', { name: 'View' });
     const grid = page.locator('.csv-grid');
     const openView = async () => {
-      if (await viewMenu.count() === 0) await page.getByRole('button', { name: 'View', exact: true }).click();
+      if (await viewMenu.count() === 0) {
+        await page.getByRole('button', { name: 'View', exact: true }).click();
+        // The menu takes focus one frame after it opens. A key sent before
+        // that frame would go to the row it then moves focus to.
+        await expect(viewMenu.locator(':focus')).toHaveCount(1);
+      }
       await expect(viewMenu).toBeVisible();
     };
     const closeView = async () => {
