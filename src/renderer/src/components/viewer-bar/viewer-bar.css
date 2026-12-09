@@ -47,6 +47,13 @@
 .view-menu {
   width: 310px;
 }
+/* A short window: the rows scroll inside the room AnchoredMenu leaves (less
+   the menu's 4px padding and 1px border on each side). */
+.view-menu__rows {
+  max-height: calc(var(--anchored-menu-room, 100vh) - 10px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .view-menu__value {
   flex: 0 0 auto;
   color: var(--ink-dim);

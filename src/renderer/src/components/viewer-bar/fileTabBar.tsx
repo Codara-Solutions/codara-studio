@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode, type RefObject } from "react";
-import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
+import { ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { FIND_CHORD } from "../find/find-router";
 import { zoomPercent } from "../zoom/zoom-math";
 import { revealLabel } from "./fileMenus";
@@ -58,10 +58,6 @@ export function revealRow(platform: string, reveal: () => void): MenuItemRow {
 
 export function findRow(find: () => void): MenuItemRow {
   return { id: "find", icon: <SearchIcon />, label: "Find", chord: FIND_CHORD, onSelect: find };
-}
-
-export function copyRow(id: string, label: string, copy: () => void): MenuItemRow {
-  return { id, icon: <CopyIcon size={13} />, label, onSelect: copy };
 }
 
 export function zoomRow(zoom: ViewerZoomHandle | null | undefined): ZoomRowSpec | null {

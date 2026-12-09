@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { CsvDelimiter } from "../file-preview/csv";
 import type { Chord } from "../../shortcuts/chord";
 import {
@@ -34,7 +34,7 @@ export interface CsvViewHandle {
   density: CsvDensity;
   /** The separator chosen; "auto" reads it from the file. */
   delimiter: CsvDelimiter;
-  /** The separator in use, as read from the file when the choice is "auto" (a "sep=" line can name any). */
+  /** The separator in use: the one read from the file while the choice is "auto". */
   detected: string;
   columns: { index: number; letter: string; name: string; shown: boolean }[];
   /** A cell is open for editing: how the file is read cannot change under it. */
@@ -61,42 +61,6 @@ export const CSV_SEPARATORS: { value: CsvDelimiter; label: string; word: string 
   { value: "\t", label: "Tab", word: "Tab" },
   { value: "|", label: "Pipe (|)", word: "Pipe" },
 ];
-
-export interface CsvViewStore {
-  get: () => CsvViewHandle | null;
-  set: (handle: CsvViewHandle | null) => void;
-  subscribe: (listener: () => void) => () => void;
-}
-
-export function createCsvViewStore(): CsvViewStore {
-  let handle: CsvViewHandle | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => handle,
-    set: (next) => {
-      if (next === handle) return;
-      handle = next;
-      for (const listener of listeners) listener();
-    },
-    subscribe: (listener) => {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-export const CsvViewContext = createContext<CsvViewStore | null>(null);
-
-/** Puts the table's view settings on the tab's bar while the table is mounted. */
-export function usePublishCsvView(handle: CsvViewHandle): void {
-  const store = useContext(CsvViewContext);
-  useEffect(() => {
-    store?.set(handle);
-  }, [store, handle]);
-  useEffect(() => () => store?.set(null), [store]);
-}
 
 export interface CsvMenuInput {
   /** The table is on screen (Table), not the source (Source). */
@@ -130,7 +94,9 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
     onSelect: () => csv.toggle(id),
   });
   const shown = csv.columns.filter((column) => column.shown).length;
-  const detected = CSV_SEPARATORS.find((option) => option.value === csv.detected)?.word.toLowerCase() ?? `"${csv.detected}"`;
+  // Once a separator is picked, the one in use is that pick, not what Auto would find.
+  const detected =
+    csv.delimiter === "auto" ? CSV_SEPARATORS.find((option) => option.value === csv.detected)?.word.toLowerCase() : undefined;
   const data: MenuItemRow[] = [
     flag("header", <HeaderIcon />, "First row is a header", csv.editing),
     {
@@ -206,7 +172,6 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
 export function CsvBar({
   tab,
   controls,
-  csvStore,
   table,
   control,
   wrap,
@@ -214,14 +179,14 @@ export function CsvBar({
 }: {
   tab: FileTabBar;
   controls: ViewerControlsStore;
-  csvStore: CsvViewStore;
   table: boolean;
   control: ReactNode;
   wrap: CsvMenuInput["wrap"];
   toggleWrap: () => void;
 }) {
-  const zoom = useViewerControls(controls).zoom ?? null;
-  const csv = useSyncExternalStore(csvStore.subscribe, csvStore.get);
+  const published = useViewerControls(controls);
+  const zoom = published.zoom ?? null;
+  const csv = published.csv ?? null;
   const shownZoom = table ? zoom : null;
   return (
     <FileTabViewerBar

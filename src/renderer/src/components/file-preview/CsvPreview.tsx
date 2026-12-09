@@ -14,7 +14,7 @@ import { registerZoomTarget } from "../zoom/zoom-router";
 import { wheelPixels, type ZoomAction } from "../zoom/zoom-math";
 import { useScrollMemory } from "../viewerMemory";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
-import { CSV_SEPARATORS, usePublishCsvView, type CsvViewHandle } from "../viewer-bar/dataMenus";
+import { CSV_SEPARATORS, type CsvViewHandle } from "../viewer-bar/dataMenus";
 import "./csv.css";
 
 // Cmd+wheel zooms on macOS only, as in the other viewers (useViewerZoom).
@@ -288,7 +288,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
       },
     };
   }, [settings, parsed.delimiter, columns, editing]);
-  usePublishCsvView(csvView);
+  usePublishViewerControl("csv", csvView);
 
   const cellClass = (column: number) => settings.freeze && column === firstVisible ? " csv-frozen" : "";
   const applyEdit = (): boolean => {

@@ -63,7 +63,7 @@ import { SharePrompt, useSharePrompt } from "./share/ShareButton";
 import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
-import { CsvBar, CsvViewContext, createCsvViewStore } from "./viewer-bar/dataMenus";
+import { CsvBar } from "./viewer-bar/dataMenus";
 import {
   createViewerControlsStore,
   useViewerControls,
@@ -274,8 +274,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         ? "code"
         : null;
   const controlsStore = useMemo(() => createViewerControlsStore(), []);
-  // A CSV table hands its view settings up to the tab's View menu.
-  const csvStore = useMemo(() => createCsvViewStore(), []);
   const paneRef = useRef<HTMLDivElement>(null);
   const viewButtonRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -789,7 +787,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           <CsvBar
             tab={fileTab}
             controls={controlsStore}
-            csvStore={csvStore}
             table={viewMode === "preview"}
             control={<ModeSwitch mode={viewMode} onSetMode={setViewMode} table />}
             wrap={codeVisible ? { on: wrapOn, chord: wrapChord } : null}
@@ -1026,9 +1023,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     <DocumentFindContext.Provider value={findContext}>
       <ViewerMemoryContext.Provider value={viewMemory}>
         <ViewerControlsContext.Provider value={controlsStore}>
-          <CsvViewContext.Provider value={csvStore}>
-            <FileTabBarContext.Provider value={fileTab}>{pane}</FileTabBarContext.Provider>
-          </CsvViewContext.Provider>
+          <FileTabBarContext.Provider value={fileTab}>{pane}</FileTabBarContext.Provider>
         </ViewerControlsContext.Provider>
       </ViewerMemoryContext.Provider>
     </DocumentFindContext.Provider>

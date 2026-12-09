@@ -176,9 +176,22 @@ async function main() {
     assert.equal(spec.view.some((row) => row.disabled), false);
   });
 
-  test("a separator from a sep= line that is not in the list still shows as found", () => {
-    const spec = M.csvViewMenu({ table: true, csv: csv([], { detected: "#" }), zoom, tab: tab([]), wrap: null, toggleWrap: noop });
-    assert.equal(spec.extra.rows.find((row) => row.id === "separator").options[0].hint, '"#"');
+  test("Auto names what it found only while Auto is the choice: a picked separator is not what Auto would find", () => {
+    const auto = M.csvViewMenu({ table: true, csv: csv([], { detected: "\t" }), zoom, tab: tab([]), wrap: null, toggleWrap: noop });
+    assert.equal(auto.extra.rows.find((row) => row.id === "separator").options[0].hint, "tab");
+    // A comma file read with Semicolon picked: the parser reports the pick.
+    const picked = M.csvViewMenu({ table: true, csv: csv([], { delimiter: ";", detected: ";" }), zoom, tab: tab([]), wrap: null, toggleWrap: noop });
+    const separator = picked.extra.rows.find((row) => row.id === "separator");
+    assert.equal(separator.value, "Semicolon");
+    assert.equal(separator.options[0].hint, undefined);
+  });
+
+  test("the table's settings go up through the tab's one viewer-controls store, not a store of their own", () => {
+    assert.equal(M.createCsvViewStore, undefined);
+    assert.equal(M.CsvViewContext, undefined);
+    const fs = require("node:fs");
+    const preview = fs.readFileSync(path.join(BAR, "..", "file-preview", "CsvPreview.tsx"), "utf8");
+    assert.match(preview, /usePublishViewerControl\("csv", /);
   });
 
   test("Source: no zoom and no table rows, only word wrap, copy path, reveal and find", () => {

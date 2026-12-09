@@ -40,14 +40,13 @@ async function main() {
         contents: `import React, { useMemo, useRef, useState } from "react";
           import { createRoot } from "react-dom/client";
           import CsvPreview from "./src/renderer/src/components/file-preview/CsvPreview";
-          import { CsvBar, CsvViewContext, createCsvViewStore } from "./src/renderer/src/components/viewer-bar/dataMenus";
+          import { CsvBar } from "./src/renderer/src/components/viewer-bar/dataMenus";
           import { ViewerControlsContext, createViewerControlsStore } from "./src/renderer/src/components/viewer-bar/viewerControls";
           import "./src/renderer/src/styles.css";
           function Harness() {
             const [text, setText] = useState(${JSON.stringify(fixture)});
             const [visible, setVisible] = useState(true);
             const controls = useMemo(() => createViewerControlsStore(), []);
-            const csvStore = useMemo(() => createCsvViewStore(), []);
             const paneRef = useRef(null);
             window.changeCsv = setText;
             window.csvText = text;
@@ -56,12 +55,10 @@ async function main() {
             const tab = { path: "/workspace/project-overview.csv", platform: "Linux", shown: true, fullscreen: false, toggleFullscreen: () => {}, boundsRef: paneRef, notice: null, copyPath: () => {}, reveal: () => {}, find: () => {} };
             return (
               <ViewerControlsContext.Provider value={controls}>
-                <CsvViewContext.Provider value={csvStore}>
-                  <div ref={paneRef} style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
-                    <CsvBar tab={tab} controls={controls} csvStore={csvStore} table control={null} wrap={null} toggleWrap={() => {}} />
-                    {visible ? <CsvPreview path="/workspace/project-overview.csv" text={text} onChange={setText} dirty={false} onSave={async () => {}} /> : null}
-                  </div>
-                </CsvViewContext.Provider>
+                <div ref={paneRef} style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
+                  <CsvBar tab={tab} controls={controls} table control={null} wrap={null} toggleWrap={() => {}} />
+                  {visible ? <CsvPreview path="/workspace/project-overview.csv" text={text} onChange={setText} dirty={false} onSave={async () => {}} /> : null}
+                </div>
               </ViewerControlsContext.Provider>
             );
           }
@@ -237,7 +234,39 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 430, 'narrow panes should not overflow the page');
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'csv-narrow.png') });
     await closeView();
+    // A short window: the menu stays inside it and its rows scroll, so the
+    // last ones can still be reached; a list beside it is not clipped.
+    await page.setViewportSize({ width: 1180, height: 420 });
+    await openView();
+    const menuBox = await viewMenu.boundingBox();
+    assert.ok(menuBox.y >= 0 && menuBox.y + menuBox.height <= 420, `the View menu fits a short window (${menuBox.y}+${menuBox.height})`);
+    assert.ok(await viewMenu.locator('.view-menu__rows').evaluate((rows) => rows.scrollHeight > rows.clientHeight), 'the rows scroll');
+    await page.keyboard.press('End');
+    const resetRow = viewMenu.getByRole('menuitem', { name: 'Reset view settings', exact: true });
+    await expect(resetRow).toBeFocused();
+    const resetBox = await resetRow.boundingBox();
+    assert.ok(resetBox.y >= menuBox.y && resetBox.y + resetBox.height <= menuBox.y + menuBox.height, 'the last row scrolls into view');
+    await listRow('Columns').click();
+    const columnsList = page.getByRole('menu', { name: 'Columns' });
+    await expect(columnsList).toHaveCSS('opacity', '1');
+    const listBox = await columnsList.boundingBox();
+    const hit = await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('[role="menu"][aria-label="Columns"]')), { x: listBox.x + listBox.width / 2, y: listBox.y + 12 });
+    assert.ok(hit, 'the Columns list is drawn over the page, not clipped by the scrolling rows');
+    await closeView();
     await page.setViewportSize({ width: 1180, height: 800 });
+    // Only one column shown: the list opens by keyboard on the first column
+    // that can change, not on the shown one that cannot.
+    for (const name of ['Owner', 'Status', 'Revenue', 'Region', 'Notes']) await column(name, false);
+    await openView();
+    await listRow('Columns').focus();
+    await page.keyboard.press('ArrowRight');
+    const onlyList = page.getByRole('menu', { name: 'Columns' });
+    await expect(onlyList.getByRole('menuitemcheckbox', { name: /^Project/ })).toBeDisabled();
+    await expect(onlyList.getByRole('menuitemcheckbox', { name: /^Owner/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(onlyList.getByRole('menuitemcheckbox', { name: /^Owner/ })).toHaveAttribute('aria-checked', 'true');
+    await closeView();
+    await run('Show all columns');
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'codara-daylight'));
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'csv-light.png') });
     await page.locator('[data-cell="0:0"]').click();
