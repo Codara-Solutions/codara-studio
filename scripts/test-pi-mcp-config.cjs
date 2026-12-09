@@ -194,6 +194,12 @@ async function main() {
       resolved.map((server) => [server.command, server.args ?? []]),
       [["my server", []], ["my", ["absent", "server"]]],
     );
+    // Windows runs a path written without its extension, so it stays whole.
+    fs.writeFileSync(path.join(spacedDir, "my node.EXE"), "");
+    assert.equal(config.mcpCommandIsFile("my node", spacedDir, { PATHEXT: ".COM;.EXE" }, "win32"), true);
+    assert.equal(config.mcpCommandIsFile("my node", spacedDir, {}, "win32"), true);
+    assert.equal(config.mcpCommandIsFile("my node", spacedDir, {}, "linux"), false);
+    assert.equal(config.mcpCommandIsFile("my absent", spacedDir, {}, "win32"), false);
   } finally {
     fs.rmSync(spacedDir, { recursive: true, force: true });
   }

@@ -156,12 +156,28 @@ export function splitMcpCommandLine(line: string): string[] {
   return words;
 }
 
-function existingFile(path: string, cwd: string | undefined): boolean {
-  try {
-    return statSync(resolve(cwd ?? process.cwd(), path)).isFile();
-  } catch {
-    return false;
-  }
+/**
+ * Whether a command string is one existing program. Windows starts
+ * "C:\Program Files\nodejs\node" as node.exe, so a path written without its
+ * extension still counts there.
+ */
+export function mcpCommandIsFile(
+  path: string,
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const base = resolve(cwd ?? process.cwd(), path);
+  const extensions = platform === "win32"
+    ? ["", ...(env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)]
+    : [""];
+  return extensions.some((extension) => {
+    try {
+      return statSync(base + extension).isFile();
+    } catch {
+      return false;
+    }
+  });
 }
 
 export type PiMcpDropReason = "turned-off" | "reserved" | "duplicate" | "unsupported" | "over-cap";
@@ -201,7 +217,7 @@ export function normalizePiMcpServersDetailed(
   options: PiMcpNormalizeOptions = {},
 ): { servers: Array<PiMcpServerConfig & { rawName: string }>; dropped: PiMcpDroppedServer[] } {
   const env = options.env ?? process.env;
-  const isFile = options.isFile ?? ((path: string) => existingFile(path, options.cwd));
+  const isFile = options.isFile ?? ((path: string) => mcpCommandIsFile(path, options.cwd, env));
   const maxServers = options.maxServers ?? PI_MCP_DEFAULTS.maxServers;
   const seen = new Set<string>();
   const servers: Array<PiMcpServerConfig & { rawName: string }> = [];
