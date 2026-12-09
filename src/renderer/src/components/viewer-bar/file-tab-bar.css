@@ -58,3 +58,43 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A slider row of the View menu (a player's volume): the settings slider,
+   narrower to fit the menu, and its value after it. */
+.view-menu__slider {
+  cursor: default;
+}
+.view-menu__slider .st-range {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+}
+.view-menu__slider .st-range input[type="range"] {
+  width: 100%;
+  max-width: 120px;
+}
+.view-menu__slider .view-menu__value {
+  min-width: 36px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A board's title, then whether it is saved and what it holds. */
+.viewer-bar__board {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.viewer-bar__board strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.viewer-bar__board .cora-whiteboard-header__state {
+  color: var(--ink-dim);
+}
