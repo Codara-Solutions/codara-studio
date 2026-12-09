@@ -85,7 +85,12 @@ function thread(paneId: string, tabId: string, now: number) {
 // The focused terminal holds an agent session: its thread fills the panel.
 // Set again after a restart, which starts a new main process.
 async function showThread(app: ElectronApplication, page: Page): Promise<void> {
-  const paneId = await page.locator(".codara-terminal-session[data-pane-id]").first().getAttribute("data-pane-id");
+  // The app can open on a chat tab; the thread belongs to the terminal's tab,
+  // so that tab is put in front and its terminal focused first.
+  const terminalTab = page.getByRole("tab", { name: /terminals/i }).first();
+  if ((await terminalTab.count()) > 0) await terminalTab.click();
+  await page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first().focus();
+  const paneId =await page.locator(".codara-terminal-session[data-pane-id]").first().getAttribute("data-pane-id");
   const tabId = await page.locator('[role="tab"][aria-selected="true"][data-tab-id]').first().getAttribute("data-tab-id");
   expect(paneId && tabId).toBeTruthy();
   const panes = thread(paneId!, tabId!, Date.now());
