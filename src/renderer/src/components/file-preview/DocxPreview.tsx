@@ -95,11 +95,8 @@ export default function DocxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <DockablePaneBar forceLocal={forceLocalToolbar}>
         {loading && <span style={{ marginRight: "auto", whiteSpace: "nowrap" }}>Loading document…</span>}
-        <ZoomControl
-          {...controls}
-          fitLabel="100%"
-          fitTitle="Reset zoom"
-        />
+        {/* Fit is 100% here: the percent alone resets. */}
+        <ZoomControl {...controls} onFit={undefined} />
         {toolbarAction}
       </DockablePaneBar>
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>

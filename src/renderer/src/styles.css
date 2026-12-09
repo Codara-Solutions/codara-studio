@@ -4571,6 +4571,16 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
   background: color-mix(in oklab, var(--ink) 9%, var(--panel));
   border-color: var(--rule-strong);
 }
+/* A viewer's zoom percent, which resets the zoom to 100% on click. */
+.spark-zoom-level {
+  background: transparent;
+}
+.spark-zoom-level:hover {
+  background: color-mix(in oklab, var(--ink) 9%, transparent);
+}
+.spark-zoom-level:focus-visible {
+  outline: 1px solid var(--accent);
+}
 .spark-btn:active {
   transform: translateY(0.5px);
   background: color-mix(in oklab, var(--ink) 12%, var(--panel));
