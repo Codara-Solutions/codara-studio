@@ -90,6 +90,49 @@ async function test(name, fn) {
     assert.equal(view.sanitizeDiffTabView({ scope: "/repo", collapsed: many }).collapsed.length, view.MAX_COLLAPSED_FILES);
   });
 
+  await test("a saved layout keeps no Automations or Usage view, so a half-typed automation never reaches disk", () => {
+    const tabs = [
+      { id: "a", kind: "automations", view: { scope: "ws", search: "nightly", draft: { prompt: "curl -H 'Authorization: x'" } } },
+      { id: "u", kind: "usage", view: { scope: "usage", windowDays: 30 } },
+      { id: "d", kind: "diff", view: { scope: "/repo", collapsed: ["a.ts"] } },
+      { id: "e", kind: "editor", view: { path: "/repo/a.ts" } },
+    ];
+    const saved = view.withoutRunOnlyTabViews(tabs);
+    assert.ok(!("view" in saved[0]) && !("view" in saved[1]), "no view on automations or usage");
+    assert.equal(saved[2], tabs[2], "a diff tab keeps its view");
+    assert.equal(saved[3], tabs[3], "a file tab keeps its view");
+    assert.ok("view" in tabs[0], "the tabs in memory keep theirs for this run");
+    assert.equal(view.savesTabView("automations"), false);
+    assert.equal(view.savesTabView("usage"), false);
+    assert.equal(view.savesTabView("diff"), true);
+  });
+
+  await test("a layout with no run-only view is saved as it is", () => {
+    const tabs = [{ id: "a", kind: "automations" }, { id: "d", kind: "diff", view: { scope: "/repo" } }];
+    assert.equal(view.withoutRunOnlyTabViews(tabs), tabs);
+  });
+
+  await test("a diff reloading after a change stays on screen but read-only", () => {
+    const scope = "[\"/repo\",\"a.ts\",\"working\"]";
+    const before = view.diffLoadKey(scope, 1, false);
+    const loaded = { scope, key: before, diff: { lines: ["old"] } };
+    assert.deepEqual(view.shownDiff(loaded, scope, before), { diff: loaded.diff, refreshing: false });
+    // A stage bumps the git version: the old hunks stay visible, no action may run on them.
+    assert.deepEqual(view.shownDiff(loaded, scope, view.diffLoadKey(scope, 2, false)), { diff: loaded.diff, refreshing: true });
+    // An untracked file just staged: its made-up "all added" diff is no patch to discard.
+    assert.deepEqual(view.shownDiff(
+      { scope, key: view.diffLoadKey(scope, 1, true), diff: loaded.diff }, scope, view.diffLoadKey(scope, 1, false),
+    ).refreshing, true);
+  });
+
+  await test("another file, side or repository shows no diff until its own loads", () => {
+    const scope = "[\"/repo\",\"a.ts\",\"working\"]";
+    const loaded = { scope, key: view.diffLoadKey(scope, 1, false), diff: { lines: [] } };
+    const other = "[\"/repo\",\"a.ts\",\"staged\"]";
+    assert.deepEqual(view.shownDiff(loaded, other, view.diffLoadKey(other, 1, false)), { diff: null, refreshing: false });
+    assert.deepEqual(view.shownDiff(null, scope, loaded.key), { diff: null, refreshing: false });
+  });
+
   console.log(`\n${passed} passed`);
 })().catch((err) => {
   console.error(err);

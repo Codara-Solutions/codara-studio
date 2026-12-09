@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { GitDiff, GitFileChange, GitStatus } from "@shared/types";
-import { useTabScrollMemory, useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
+import { diffLoadKey, shownDiff, useTabScrollMemory, useTabViewMemory, type LoadedDiff, type TabViewPatch } from "../../tabs/tabView";
 import type { DiffTabView } from "../../tabs/types";
 import { useScrollMemory } from "../viewerMemory";
 import DiffView from "./DiffView";
@@ -53,22 +53,10 @@ export default function DiffTabHost({
 }: Props): React.ReactElement {
   // The scope names the diff, since a preview tab is reused for the next one.
   // A reload of the same diff keeps the one on screen until it lands, so the
-  // place being read does not jump to the top after every stage or edit.
+  // place being read does not jump to the top after every stage or edit; it
+  // stays read-only meanwhile (shownDiff), since its hunks may be gone.
   const scope = JSON.stringify([cwd, path, commitHash ?? (staged ? "staged" : "working")]);
-  const [loaded, setLoaded] = useState<{ scope: string; diff: GitDiff } | null>(null);
-  const diff = loaded?.scope === scope ? loaded.diff : null;
-
-  // A workspace switch unmounts this tab: its scroll comes back from the tab.
-  const rootRef = useRef<HTMLDivElement>(null);
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const memory = useTabViewMemory({ scope, view, save: onViewChange, active: visible });
-  useScrollMemory({
-    rootRef,
-    scrollerRef,
-    surface: "preview",
-    enabled: !!diff && !diff.error,
-    memory: useTabScrollMemory(memory),
-  });
+  const [loaded, setLoaded] = useState<LoadedDiff<GitDiff> | null>(null);
 
   // Live lookup: is this (path, staged) still a change? A rename shows up as
   // a change whose oldPath is our path. Commit tabs skip this — history is
@@ -86,6 +74,20 @@ export default function DiffTabHost({
     return { change: null, renamedTo: renamed?.path ?? null };
   }, [status, path, staged, commitHash]);
   const untracked = change?.untracked ?? false;
+  const key = diffLoadKey(scope, gitVersion, untracked);
+  const { diff, refreshing } = shownDiff(loaded, scope, key);
+
+  // A workspace switch unmounts this tab: its scroll comes back from the tab.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const memory = useTabViewMemory({ scope, view, save: onViewChange, active: visible });
+  useScrollMemory({
+    rootRef,
+    scrollerRef,
+    surface: "preview",
+    enabled: !!diff && !diff.error,
+    memory: useTabScrollMemory(memory),
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -94,10 +96,10 @@ export default function DiffTabHost({
       : window.spark.git.diff(cwd, path, staged, untracked)
     )
       .then((result) => {
-        if (!cancelled) setLoaded({ scope, diff: result });
+        if (!cancelled) setLoaded({ scope, key, diff: result });
       })
       .catch((err: Error) => {
-        if (!cancelled) setLoaded({ scope, diff: { path, binary: false, lines: [], error: err.message } });
+        if (!cancelled) setLoaded({ scope, key, diff: { path, binary: false, lines: [], error: err.message } });
       });
     return () => {
       cancelled = true;
@@ -105,7 +107,7 @@ export default function DiffTabHost({
     // gitVersion in deps so the open diff reloads after a partial stage /
     // unstage / discard (the working or staged side changed underneath it).
     // Harmless for commit tabs: the refetch returns identical content.
-  }, [cwd, path, staged, untracked, gitVersion, commitHash, scope]);
+  }, [cwd, path, staged, untracked, gitVersion, commitHash, scope, key]);
 
   const openFileInEditor = () => {
     const sep = cwd.includes("\\") ? "\\" : "/";
@@ -148,6 +150,7 @@ export default function DiffTabHost({
         cwd={cwd}
         diff={diff}
         loading={!diff}
+        refreshing={refreshing}
         onBack={onClose}
         onOpenFile={openFileInEditor}
         onChanged={onChanged}

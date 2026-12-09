@@ -404,7 +404,7 @@ export interface DiffTabView extends ScrollTabView {
 export interface AutomationsTab extends BaseTab {
   kind: "automations";
   // The search word and a New automation form not created yet; scope is the
-  // workspace (see tabView.ts).
+  // workspace (see tabView.ts). For this run only: never in the saved layout.
   view?: AutomationsTabView;
 }
 
@@ -419,7 +419,8 @@ export interface AutomationsTabView extends ScopedTabView {
 // the transcripts it reads cover every project on this machine.
 export interface UsageTab extends BaseTab {
   kind: "usage";
-  // The window, metric and breakdown chosen (see tabView.ts).
+  // The window, metric and breakdown chosen (see tabView.ts). For this run
+  // only: never in the saved layout.
   view?: UsageTabView;
 }
 

@@ -147,3 +147,49 @@ export function useTabScrollMemory<V extends ScrollTabView>(memory: TabViewMemor
     [memory],
   );
 }
+
+// The Automations and Usage pages do not come back after a restart
+// (loadPersisted drops their tabs), so their record is for this run only: a
+// half-typed automation (a pasted token, a curl header) never reaches disk.
+const RUN_ONLY_VIEW_KINDS: ReadonlySet<string> = new Set(["automations", "usage"]);
+
+/** Whether a tab of this kind keeps its view in the saved layout. */
+export function savesTabView(kind: string): boolean {
+  return !RUN_ONLY_VIEW_KINDS.has(kind);
+}
+
+/** `tabs` as the saved layout holds them: no run-only view. `tabs` itself when none has one. */
+export function withoutRunOnlyTabViews<T extends { kind: string }>(tabs: T[]): T[] {
+  let changed = false;
+  const next = tabs.map((tab) => {
+    if (savesTabView(tab.kind) || !("view" in tab)) return tab;
+    changed = true;
+    const copy = { ...tab } as T & { view?: unknown };
+    delete copy.view;
+    return copy as T;
+  });
+  return changed ? next : tabs;
+}
+
+/** A diff as loaded, with the load it answers (see diffLoadKey). */
+export interface LoadedDiff<D> {
+  scope: string;
+  key: string;
+  diff: D;
+}
+
+/** What a diff load depends on: a change to any of them makes the diff on screen old. */
+export function diffLoadKey(scope: string, gitVersion: number, untracked: boolean): string {
+  return JSON.stringify([scope, gitVersion, untracked]);
+}
+
+/**
+ * The diff to show for `scope`. A reload of the same diff keeps the old one on
+ * screen (the place being read does not jump), but marked `refreshing`, so no
+ * stage, unstage, discard or resolve acts on hunks that may no longer exist.
+ * Another diff (file, side, repository) shows nothing until its own lands.
+ */
+export function shownDiff<D>(loaded: LoadedDiff<D> | null, scope: string, key: string): { diff: D | null; refreshing: boolean } {
+  if (!loaded || loaded.scope !== scope) return { diff: null, refreshing: false };
+  return { diff: loaded.diff, refreshing: loaded.key !== key };
+}

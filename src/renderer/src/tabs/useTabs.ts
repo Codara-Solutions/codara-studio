@@ -74,7 +74,7 @@ import {
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
 import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
-import { mergeTabView, sanitizeDiffTabView, type ScopedTabView } from "./tabView";
+import { mergeTabView, sanitizeDiffTabView, savesTabView, withoutRunOnlyTabViews, type ScopedTabView } from "./tabView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
   extractMergedTab,
@@ -785,7 +785,7 @@ function persist(
       v: TAB_VERSION,
       tabs: trimTabsScrollback(
         stripTransientTerminalState(
-          normalizeTerminalTitles(normalizeTabGroups(tabs)),
+          withoutRunOnlyTabViews(normalizeTerminalTitles(normalizeTabGroups(tabs))),
           persistAgentState,
         ),
         scrollbackLineLimit,
@@ -824,7 +824,7 @@ function persistBackgroundPreviews(workspaceId: string, tabs: Tab[]): void {
 // through its saved blob, where this tab's view is replaced in place.
 function persistBackgroundTabView(workspaceId: string, tab: Tab | undefined): void {
   const key = storageKey(workspaceId);
-  if (!key || !tab || !("view" in tab)) return;
+  if (!key || !tab || !("view" in tab) || !savesTabView(tab.kind)) return;
   try {
     const raw = window.localStorage.getItem(key);
     if (!raw) return;
