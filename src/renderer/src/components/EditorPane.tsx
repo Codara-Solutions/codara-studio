@@ -62,6 +62,8 @@ import { shareableKind } from "@shared/share";
 import { SharePrompt, useSharePrompt } from "./share/ShareButton";
 import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
+import DocumentBar from "./viewer-bar/DocumentBar";
+import { documentKind } from "./viewer-bar/documentMenus";
 import {
   createViewerControlsStore,
   useViewerControls,
@@ -271,6 +273,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       : previewKind === null && !isCsv
         ? "code"
         : null;
+  // PDF, Word and slides carry it too, with their page field (DocumentBar).
+  const docKind = documentKind(previewKind);
   const controlsStore = useMemo(() => createViewerControlsStore(), []);
   const paneRef = useRef<HTMLDivElement>(null);
   const viewButtonRef = useRef<HTMLButtonElement>(null);
@@ -754,6 +758,28 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             boundsRef={paneRef}
             notice={copiedAt !== null ? "Copied" : null}
             fullscreen={fullscreen}
+            shown={active}
+          />
+        )}
+        {docKind && secretKnown && (
+          <DocumentBar
+            store={controlsStore}
+            menu={{
+              fullscreen,
+              findChord: FIND_CHORD,
+              platform: navigator.platform,
+              run: {
+                toggleFullscreen,
+                copyPath: () => void copyText(path),
+                reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
+                find: () => openFindIn(paneRef.current),
+              },
+            }}
+            viewButtonRef={viewButtonRef}
+            boundsRef={paneRef}
+            notice={copiedAt !== null ? "Copied" : null}
+            fullscreen={fullscreen}
+            menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
             shown={active}
           />
         )}
