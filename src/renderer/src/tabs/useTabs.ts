@@ -34,6 +34,7 @@ import type {
   EditorTab,
   PaneNode,
   PreviewTab,
+  PreviewTabView,
   RunsTab,
   Tab,
   TabGroup,
@@ -1706,6 +1707,8 @@ export interface UseTabsApi {
   setActiveEditorPath: (path: string) => void;
   setActiveRunId: (runId: string | null) => void;
   setPreviewUrl: (id: TabId, url: string) => void;
+  // Saves a browser tab's zoom or device view with its record for a restart.
+  setPreviewView: (id: TabId, view: PreviewTabView) => void;
   closePreviewTab: (id: TabId) => void;
   registerDispose: (id: TabId, fn: () => void) => void;
 }
@@ -4564,10 +4567,19 @@ export function useTabs(
     });
   }, []);
 
-  const setPreviewUrl = useCallback((id: TabId, url: string) => {
+  // A browser tab can live in a workspace that is not on screen (an agent
+  // navigating there); its record in that workspace is updated as well.
+  const updatePreviewTab = useCallback((id: TabId, change: (tab: PreviewTab) => PreviewTab | null) => {
     const update = (tabs: Tab[]) => {
-      if (!tabs.some((tab) => tab.id === id && tab.kind === "preview" && tab.url !== url)) return tabs;
-      return tabs.map((tab) => tab.id === id && tab.kind === "preview" ? { ...tab, url, title: titleFromUrl(url) } : tab);
+      let changed = false;
+      const next = tabs.map((tab) => {
+        if (tab.id !== id || tab.kind !== "preview") return tab;
+        const updated = change(tab);
+        if (!updated) return tab;
+        changed = true;
+        return updated;
+      });
+      return changed ? next : tabs;
     };
     setTabs(update);
     for (const [workspaceId, live] of liveWorkspaceTabsRef.current) {
@@ -4579,6 +4591,22 @@ export function useTabs(
       setInactiveWorkspaceLayouts((current) => upsertInactiveWorkspaceLayout(current, { workspaceId, ...next }));
     }
   }, []);
+
+  const setPreviewUrl = useCallback((id: TabId, url: string) => {
+    updatePreviewTab(id, (tab) => (tab.url === url ? null : { ...tab, url, title: titleFromUrl(url) }));
+  }, [updatePreviewTab]);
+
+  const setPreviewView = useCallback((id: TabId, view: PreviewTabView) => {
+    updatePreviewTab(id, (tab) => {
+      const merged: PreviewTabView = { ...tab.view, ...view };
+      const next: PreviewTabView = {
+        ...(merged.zoom !== undefined && Math.abs(merged.zoom - 1) > 1e-3 ? { zoom: merged.zoom } : {}),
+        ...(merged.responsive ? { responsive: true } : {}),
+      };
+      if (next.zoom === tab.view?.zoom && next.responsive === tab.view?.responsive) return null;
+      return { ...tab, view: Object.keys(next).length ? next : undefined };
+    });
+  }, [updatePreviewTab]);
 
   // A preview tab may live in a workspace that is not on screen (an agent
   // discarding the logged-out tab it opened there), which closeTab cannot see.
@@ -4718,6 +4746,7 @@ export function useTabs(
       setActiveEditorPath,
       setActiveRunId,
       setPreviewUrl,
+      setPreviewView,
       closePreviewTab,
       registerDispose,
     }),

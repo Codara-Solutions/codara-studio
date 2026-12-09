@@ -350,6 +350,14 @@ export interface PreviewTab extends BaseTab {
   // fixed when the webview is created; after a restart the same name is an
   // empty partition again, so the tab comes back logged out.
   partition?: string;
+  // How the person left the tab's view, restored after a restart: its own
+  // page zoom (absent at 100%) and the Phone, tablet and desktop view.
+  view?: PreviewTabView;
+}
+
+export interface PreviewTabView {
+  zoom?: number;
+  responsive?: boolean;
 }
 
 // Runs tabs are derived from the selected chat. `runId === null` is kept only

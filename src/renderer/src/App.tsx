@@ -180,6 +180,7 @@ import { useViewedAutomation } from "./notifications/viewed-automation";
 import type { TerminalPaneDragPayload } from "./tabs/terminalDrag";
 import type {
   PaneNode,
+  PreviewTabView,
   RunsTab,
   Tab,
   TabId,
@@ -1106,6 +1107,7 @@ export default function App() {
     closeChatTabForRun,
     renameChatTab,
     setPreviewUrl,
+    setPreviewView,
     setDetectedUrl,
     openEditorTab,
     closeEditorByPath,
@@ -7400,6 +7402,7 @@ export default function App() {
               onTerminalPaneExit={onTerminalPaneExit}
               onHiddenTerminalPaneExit={onHiddenTerminalPaneExit}
               onPreviewUrlChange={handlePreviewUrlChange}
+              onPreviewViewChange={setPreviewView}
               onPaneCwd={handlePaneCwd}
               onPaneActivity={handlePaneActivity}
               onPaneUserInput={handlePaneUserInput}
@@ -8051,6 +8054,7 @@ interface WorkspaceProps {
     info?: PtyExitInfo,
   ) => void;
   onPreviewUrlChange: (id: string, url: string) => void;
+  onPreviewViewChange: (id: string, view: PreviewTabView) => void;
   onPaneCwd: (tabId: string, paneId: string, cwd: string) => void;
   onPaneActivity: (tabId: string, paneId: string) => void;
   onPaneUserInput: (tabId: string, paneId: string) => void;
@@ -8115,6 +8119,7 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneExit,
   onHiddenTerminalPaneExit,
   onPreviewUrlChange,
+  onPreviewViewChange,
   onPaneCwd,
   onPaneActivity,
   onPaneUserInput,
@@ -9102,6 +9107,7 @@ const Workspace = React.memo(function Workspace({
                   activeId={layer.active ? effectiveActiveId : null}
                   dockIndex={dockIndex}
                   onUrlChange={onPreviewUrlChange}
+                  onViewChange={onPreviewViewChange}
                 />
               </Suspense>
             </LazyPartBoundary>

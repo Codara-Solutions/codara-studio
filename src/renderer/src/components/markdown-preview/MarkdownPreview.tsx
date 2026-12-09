@@ -181,11 +181,8 @@ function MarkdownPreview({ text, basePath, zoomSlot }: Props) {
       {find.bar && <FindBar {...find.bar} />}
       {zoomSlot &&
         createPortal(
-          <ZoomControl
-            {...controls}
-            fitLabel="100%"
-            fitTitle="Reset zoom"
-          />,
+          // Fit is 100% here: the percent alone resets.
+          <ZoomControl {...controls} onFit={undefined} />,
           zoomSlot,
         )}
     </div>

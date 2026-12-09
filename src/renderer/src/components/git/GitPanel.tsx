@@ -35,6 +35,16 @@ import type { SourceRepo } from "../../git/useSourceRepo";
 import { useSourceLanes, type SourceLanesContext } from "./lanes/useSourceLanes";
 import { CommitHookFix, ConflictFixBanner } from "./fix/GitPanelFixes";
 import { useRailFold } from "../rail/railFolds";
+import {
+  OPEN_SECTIONS,
+  readDraft,
+  readView,
+  recallRepo,
+  rememberRepo,
+  writeDraft,
+  writeView,
+  type SourceControlSections,
+} from "./sourceControlMemory";
 import type { SharedGitStatus } from "../../git/useSharedGitStatus";
 import {
   CommitIcon,
@@ -51,6 +61,9 @@ import {
 // History finishes loading. Long enough for a local git read, short enough that
 // it can never feel like the panel is scrolling on its own.
 const RESTORE_SETTLE_MS = 1_000;
+// The same for a repository opened again: its status is read anew first, and
+// a large repository's read takes longer than a commit's.
+const REPO_RESTORE_SETTLE_MS = 2_000;
 
 interface Props extends SourceLanesContext {
   /** The folder every action runs in: the repository shown (`sourceRepo`). */
@@ -143,11 +156,13 @@ export default function GitPanel({
   // The last failed commit, so a hook's rejection can go to an agent.
   const [commitFailure, setCommitFailure] = useState<{ output: string; message: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState(() => (cwd ? readDraft(cwd) : ""));
   const [amend, setAmend] = useState(false);
-  const [sections, setSections] = useState({ staged: false, changes: false, history: false });
+  const [sections, setSections] = useState<SourceControlSections>(
+    () => (cwd ? recallRepo(cwd).sections : undefined) ?? OPEN_SECTIONS,
+  );
   const [githubRefreshNonce, setGitHubRefreshNonce] = useState(0);
-  const [tab, setTab] = useState<SourceControlTab>("changes");
+  const [tab, setTab] = useState<SourceControlTab>(() => (cwd ? readView(cwd) : "changes"));
   const [issueCount, setIssueCount] = useState<number | null>(null);
   const [stashCount, setStashCount] = useState(0);
   // A commit selected for inspection — when set, the body shows CommitDetail
@@ -179,24 +194,68 @@ export default function GitPanel({
   // The Changes scroller's position while another tab is showing: a hidden
   // element drops its scrollTop, so it is read before the switch.
   const changesScrollRef = useRef<number | null>(null);
+  // The next scroll restore is for a repository opened again (see the restore).
+  const repoRestoreRef = useRef(false);
+  // Until then a repository's restored scroll may still be landing, so the
+  // list is not where the person left it. A wheel or a press ends it early.
+  const repoRestoreUntilRef = useRef(0);
+  // The repository whose state the panel holds, and where its list was left.
+  const shownRepoRef = useRef<string | null>(null);
+  const leftScrollRef = useRef<number | null>(null);
+  // Read while rendering the next repository: the page still shows the one
+  // being left until this render commits, after which scroll anchoring moves
+  // the offset. A scroll event cannot stand in: one just before the switch
+  // fires after it.
+  if (shownRepoRef.current !== null && shownRepoRef.current !== cwd) {
+    const restoring = performance.now() < repoRestoreUntilRef.current;
+    leftScrollRef.current = restoring
+      ? null
+      : detailHash !== null
+        ? savedScrollRef.current
+        : tab === "changes"
+          ? (bodyRef.current?.scrollTop ?? null)
+          : changesScrollRef.current;
+  }
   // A commit that failed after the panel moved to another repository waits
   // here, by the repository it ran in, and is shown with its message on return.
   const parkedCommitFailuresRef = useRef(
     new Map<string, { error: string; hookOutput: string | null; message: string }>(),
   );
 
-  // Reset panel-local state whenever the workspace changes.
-  useEffect(() => {
+  // Another repository shows: put back what it was left with (its message,
+  // folds, view and scroll) and drop what only belonged to the last one.
+  // Before paint, so the last repository's message never shows in this one.
+  useLayoutEffect(() => {
+    const left = shownRepoRef.current;
+    if (left !== null && left !== cwd && leftScrollRef.current !== null) {
+      rememberRepo(left, { scrollTop: leftScrollRef.current });
+    }
+    leftScrollRef.current = null;
+    shownRepoRef.current = cwd;
     setOpError(null);
     setCommitFailure(null);
     setDetailHash(null);
     setReturnHighlightHash(null);
-    savedScrollRef.current = null;
-    setMessage("");
+    setMessage(cwd ? readDraft(cwd) : "");
     setAmend(false);
     setDiffStats(null);
-    setSections({ staged: false, changes: false, history: false });
-    changesScrollRef.current = null;
+    const kept = cwd ? recallRepo(cwd) : {};
+    const sectionsKept = kept.sections ?? OPEN_SECTIONS;
+    setSections((current) =>
+      current.staged === sectionsKept.staged &&
+      current.changes === sectionsKept.changes &&
+      current.history === sectionsKept.history
+        ? current
+        : sectionsKept,
+    );
+    const view = cwd ? readView(cwd) : "changes";
+    setTab(view);
+    // A repository seen for the first time starts at the top. The panel's
+    // first one has nothing to undo.
+    const scroll = kept.scrollTop ?? (left ? 0 : null);
+    savedScrollRef.current = view === "changes" ? scroll : null;
+    repoRestoreRef.current = view === "changes" && scroll !== null;
+    changesScrollRef.current = view === "changes" ? null : scroll;
     setSplitFor(null);
     const parked = cwd ? parkedCommitFailuresRef.current.get(cwd) : undefined;
     if (cwd && parked) {
@@ -204,6 +263,7 @@ export default function GitPanel({
       setOpError(parked.error);
       if (parked.hookOutput !== null) setCommitFailure({ output: parked.hookOutput, message: parked.message });
       setMessage(parked.message);
+      writeDraft(cwd, parked.message);
     }
   }, [cwd]);
 
@@ -228,8 +288,26 @@ export default function GitPanel({
     (next: SourceControlTab) => {
       if (tab === "changes" && next !== "changes") changesScrollRef.current = bodyRef.current?.scrollTop ?? null;
       setTab(next);
+      if (cwd) writeView(cwd, next);
     },
-    [tab],
+    [tab, cwd],
+  );
+
+  const changeMessage = useCallback(
+    (next: string) => {
+      setMessage(next);
+      if (cwd) writeDraft(cwd, next);
+    },
+    [cwd],
+  );
+
+  const toggleSection = useCallback(
+    (key: keyof SourceControlSections) => {
+      const next = { ...sections, [key]: !sections[key] };
+      setSections(next);
+      if (cwd) rememberRepo(cwd, { sections: next });
+    },
+    [sections, cwd],
   );
 
   useLayoutEffect(() => {
@@ -422,7 +500,7 @@ export default function GitPanel({
     try {
       const result = await window.spark.git.generateCommitMessage(cwd);
       if (cwdRef.current !== startedIn) return;
-      if (result.ok) setMessage(result.message);
+      if (result.ok) changeMessage(result.message);
       else setOpError(result.error);
     } catch (err) {
       if (cwdRef.current === startedIn) setOpError((err as Error).message);
@@ -430,7 +508,7 @@ export default function GitPanel({
       setBusy(null);
       void refresh(true);
     }
-  }, [cwd, refresh]);
+  }, [cwd, refresh, changeMessage]);
 
   // Commit. For a normal commit with nothing staged, stage everything first so
   // the button doubles as "Commit All" (matching VS Code). For an amend, never
@@ -450,8 +528,9 @@ export default function GitPanel({
         }
         setOpError(error);
         if (hookOutput !== null) setCommitFailure({ output: hookOutput, message: text });
-        // Leaving and coming back while the commit ran cleared the box.
+        // The box was emptied while the commit ran: the message comes back.
         setMessage((current) => current || text);
+        if (!readDraft(startedIn)) writeDraft(startedIn, text);
       };
       setBusy("commit");
       setOpError(null);
@@ -466,7 +545,11 @@ export default function GitPanel({
         }
         const result = await window.spark.git.commit(cwd, text, amend);
         if (!result.ok) fail(result.error, result.error);
-        else if (cwdRef.current === startedIn) setMessage("");
+        else {
+          // Committed: the draft is gone for good, even if the panel moved on.
+          writeDraft(startedIn, "");
+          if (cwdRef.current === startedIn) setMessage("");
+        }
       } catch (err) {
         fail((err as Error).message, null);
       } finally {
@@ -500,6 +583,7 @@ export default function GitPanel({
   // before the state change.
   const openCommitDetail = useCallback((hash: string) => {
     savedScrollRef.current = bodyRef.current?.scrollTop ?? null;
+    repoRestoreRef.current = false;
     setReturnHighlightHash(null);
     setDetailHash(hash);
   }, []);
@@ -520,13 +604,20 @@ export default function GitPanel({
   // re-applies as the list resizes until the anchor row is genuinely in view,
   // then stops — bounded by a deadline so it can never keep fighting the user,
   // and abandoned outright the moment the user scrolls for themselves.
+  //
+  // A repository opened again is restored the same way, with one difference:
+  // the render that shows it still holds the last repository's status (the
+  // shared poll clears it after this), so landing on that content proves
+  // nothing. The offset is re-applied until the deadline instead.
   useLayoutEffect(() => {
-    if (detailHash !== null) return;
+    if (detailHash !== null || tab !== "changes") return;
     const body = bodyRef.current;
     const list = listRef.current;
     const saved = savedScrollRef.current;
     if (!body || saved === null) return;
     savedScrollRef.current = null;
+    const untilDeadline = repoRestoreRef.current;
+    repoRestoreRef.current = false;
     const anchorHash = returnHighlightHash;
     // Once the anchor row has had to pull the viewport off the saved offset,
     // the saved offset stops being re-applied — otherwise the two fight.
@@ -562,22 +653,28 @@ export default function GitPanel({
         window.clearTimeout(timer);
         timer = 0;
       }
-      body.removeEventListener("wheel", finish);
-      body.removeEventListener("pointerdown", finish);
+      body.removeEventListener("wheel", byPerson);
+      body.removeEventListener("pointerdown", byPerson);
+    };
+    const byPerson = (): void => {
+      repoRestoreUntilRef.current = 0;
+      finish();
     };
 
-    if (apply() || !list) return;
+    if ((apply() && !untilDeadline) || !list) return;
+    const settleMs = untilDeadline ? REPO_RESTORE_SETTLE_MS : RESTORE_SETTLE_MS;
+    if (untilDeadline) repoRestoreUntilRef.current = performance.now() + settleMs;
     // The scroll container's own box never changes, so the content wrapper is
     // what has to be watched for the sections above History settling.
     observer = new ResizeObserver(() => {
-      if (apply()) finish();
+      if (apply() && !untilDeadline) finish();
     });
     observer.observe(list);
-    timer = window.setTimeout(finish, RESTORE_SETTLE_MS);
-    body.addEventListener("wheel", finish, { passive: true });
-    body.addEventListener("pointerdown", finish);
+    timer = window.setTimeout(finish, settleMs);
+    body.addEventListener("wheel", byPerson, { passive: true });
+    body.addEventListener("pointerdown", byPerson);
     return finish;
-  }, [detailHash, returnHighlightHash]);
+  }, [detailHash, returnHighlightHash, cwd, tab]);
 
   // The flash is a one-shot cue, not a selection — let it go once it has faded.
   useEffect(() => {
@@ -638,7 +735,7 @@ export default function GitPanel({
     cwd && status?.isRepo ? (
       <CommitComposer
         message={message}
-        onMessageChange={setMessage}
+        onMessageChange={changeMessage}
         onCommit={(nextAmend) => void handleCommit(nextAmend)}
         amend={amend}
         onAmendChange={setAmend}
@@ -845,7 +942,7 @@ export default function GitPanel({
                             title="Staged Changes"
                             count={stagedCount}
                             collapsed={sections.staged}
-                            onToggle={() => setSections((s) => ({ ...s, staged: !s.staged }))}
+                            onToggle={() => toggleSection("staged")}
                             disabled={disabled}
                             actions={[
                               {
@@ -882,7 +979,7 @@ export default function GitPanel({
                             title="Changes"
                             count={unstagedCount}
                             collapsed={sections.changes}
-                            onToggle={() => setSections((s) => ({ ...s, changes: !s.changes }))}
+                            onToggle={() => toggleSection("changes")}
                             disabled={disabled}
                             actions={[
                               {
@@ -931,7 +1028,7 @@ export default function GitPanel({
                           rows={log?.rows ?? []}
                           loading={loading && !log}
                           collapsed={sections.history}
-                          onToggle={() => setSections((s) => ({ ...s, history: !s.history }))}
+                          onToggle={() => toggleSection("history")}
                           disabled={disabled}
                           onCheckout={handleCheckout}
                           onRevert={handleRevert}

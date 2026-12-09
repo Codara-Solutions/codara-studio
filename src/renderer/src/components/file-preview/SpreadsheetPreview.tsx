@@ -221,7 +221,8 @@ export default function SpreadsheetPreview({
             </span>
           )
         )}
-        <ZoomControl {...controls} fitLabel="100%" fitTitle="Reset zoom" />
+        {/* Fit is 100% here: the percent alone resets. */}
+        <ZoomControl {...controls} onFit={undefined} />
         {toolbarAction}
       </DockablePaneBar>
 
