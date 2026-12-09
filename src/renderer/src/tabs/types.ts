@@ -10,6 +10,8 @@
 import type { AgentHibernationRuntime, AgentSleepSummary } from "@shared/agent-hibernation";
 import type { TerminalAgentOwner } from "@shared/agent-terminal-owner";
 import type { EditorViewState } from "./editorView";
+import type { ScopedTabView, ScrollTabView } from "./tabView";
+import type { SentenceDraft } from "../components/automations/flow/sentence-model";
 import type {
   FsEntry,
   RuntimeState,
@@ -399,23 +401,46 @@ export interface DiffTab extends BaseTab {
   // an agent (components/review). One per workspace; path is "" and staged,
   // commitHash and preview are unused.
   review?: boolean;
+  // Where the diff was scrolled and, in the review, which files are folded;
+  // scope is the repository it was set for (see tabView.ts).
+  view?: DiffTabView;
+}
+
+export interface DiffTabView extends ScrollTabView {
+  collapsed?: string[];
 }
 
 // Automations tabs host the workspace's scheduler + overnight-queue panel.
 // Modeled on RunsTab: a single workspace-scoped surface mounted absolutely by
-// AutomationsStack, with no per-tab payload beyond the base id/title (the panel
-// reads the active workspace's id/name/cwd from props passed down by App).
+// AutomationsStack (the panel reads the active workspace's id/name/cwd from
+// props passed down by App).
 export interface AutomationsTab extends BaseTab {
   kind: "automations";
+  // The search word and a New automation form not created yet; scope is the
+  // workspace (see tabView.ts). For this run only: never in the saved layout.
+  view?: AutomationsTabView;
+}
+
+export interface AutomationsTabView extends ScopedTabView {
+  search?: string;
+  draft?: SentenceDraft;
 }
 
 // Usage tabs host the token/cost analytics scanned from the provider CLIs'
-// on-disk transcripts. Like AutomationsTab there is no per-tab payload: the
-// page owns its own window/metric state and fetches through
-// window.spark.usageAnalytics. Machine-wide rather than workspace-scoped —
+// on-disk transcripts, fetched through window.spark.usageAnalytics.
+// Machine-wide rather than workspace-scoped:
 // the transcripts it reads cover every project on this machine.
 export interface UsageTab extends BaseTab {
   kind: "usage";
+  // The window, metric and breakdown chosen (see tabView.ts). For this run
+  // only: never in the saved layout.
+  view?: UsageTabView;
+}
+
+export interface UsageTabView extends ScopedTabView {
+  windowDays?: number;
+  metric?: string;
+  breakdown?: string;
 }
 
 // An untitled whiteboard draft opened from the "+" picker. The board content
