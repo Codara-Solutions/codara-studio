@@ -698,6 +698,10 @@ saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
 runs the bar and menu on Markdown, HTML and code tabs in the built app),
+`test-viewer-menu-data` (the CSV table's and the workbook's View menus: the
+old View settings panel as rows, reading rows locked while a cell is edited,
+one column always shown, Source rows, rows and columns on a workbook's bar;
+`tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
