@@ -1,9 +1,10 @@
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { CheckIcon } from "../Preview/toolbar/icons";
 import { ChevronRightIcon, ZoomIcon } from "./icons";
 import {
   menuSections,
   placeSubmenu,
+  rowShortcut,
   type MenuItemRow,
   type MenuRow,
   type SubmenuPlacement,
@@ -40,6 +41,7 @@ export default function ViewMenu({
     row.onSelect?.();
   };
   const rootRef = useRef<HTMLDivElement>(null);
+  const subId = useId();
   const closeSub = () => {
     const parent = openSub;
     setOpenSub(null);
@@ -48,6 +50,7 @@ export default function ViewMenu({
 
   const item = (row: MenuItemRow) => {
     const toggle = row.checked !== undefined;
+    const keys = row.chord ? rowShortcut(row.chord) : null;
     return (
       <button
         key={row.id}
@@ -56,11 +59,12 @@ export default function ViewMenu({
         aria-checked={toggle ? row.checked : undefined}
         aria-haspopup={row.options ? "menu" : undefined}
         aria-expanded={row.options ? openSub === row.id : undefined}
+        aria-controls={row.options && openSub === row.id ? subId : undefined}
         className={`spark-menu-item${openSub === row.id ? " is-active" : ""}`}
         data-view-row={row.id}
         // The name is the action; the keys are said as its shortcut.
         aria-label={row.value ? `${row.label}, ${row.value}` : row.label}
-        aria-keyshortcuts={row.keys?.length ? keyShortcuts(row.keys) : undefined}
+        aria-keyshortcuts={keys?.aria}
         disabled={row.disabled}
         title={row.title}
         onClick={() => run(row)}
@@ -76,7 +80,7 @@ export default function ViewMenu({
         <span className="bp-menu__icon">{row.icon}</span>
         <span className="bp-menu__label">{row.label}</span>
         {row.value ? <span className="view-menu__value">{row.value}</span> : null}
-        {row.keys?.length ? <Keys keys={row.keys} /> : null}
+        {keys ? <Keys keys={keys.caps} /> : null}
         <span className="bp-menu__icon view-menu__end">
           {row.options ? <ChevronRightIcon /> : row.checked ? <CheckIcon size={12} /> : null}
         </span>
@@ -106,6 +110,7 @@ export default function ViewMenu({
       {spec.note ? <div className="bp-menu__note">{spec.note}</div> : null}
       {subRow?.options ? (
         <Submenu
+          id={subId}
           row={subRow}
           boundsRef={boundsRef}
           onPick={(pick) => {
@@ -127,13 +132,7 @@ function findRow(spec: ViewMenuSpec, id: string): MenuItemRow | null {
   return null;
 }
 
-const KEY_NAMES: Record<string, string> = { Ctrl: "Control", "⌃": "Control", "⌘": "Meta", Win: "Meta", "⇧": "Shift", "⌥": "Alt", Esc: "Escape" };
-
-/** The caps as aria-keyshortcuts wants them: "Control+F". */
-export function keyShortcuts(keys: string[]): string {
-  return keys.map((key) => KEY_NAMES[key] ?? key).join("+");
-}
-
+/** One cap per key, as `rowShortcut` gives them. */
 export function Keys({ keys }: { keys: string[] }) {
   return (
     <span className="view-menu__keys">
@@ -181,13 +180,17 @@ function ZoomRow({ zoom }: { zoom: ZoomRowSpec }) {
 }
 
 // A list's choices. Placed after it renders (it needs its own size): beside
-// the menu when the pane has room on the left, else under its row.
-function Submenu({
+// the menu when the pane has room on the left, else under its row. Until it
+// is placed it is see-through rather than hidden: Chromium will not focus a
+// hidden element, and its first choice takes focus as it opens.
+export function Submenu({
+  id,
   row,
   boundsRef,
   onPick,
   onBack,
 }: {
+  id?: string;
   row: MenuItemRow;
   boundsRef?: RefObject<HTMLElement | null>;
   onPick: (run: () => void) => void;
@@ -212,17 +215,18 @@ function Submenu({
     // Absolute inside the fixed menu: its padding box is the origin.
     setPlace({ ...at, x: at.left - menuBox.left - menu.clientLeft, y: at.top - menuBox.top - menu.clientTop });
     const start = panel.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel.querySelector<HTMLElement>(SUB_ROWS);
-    start?.focus();
+    start?.focus({ preventScroll: true });
   }, [row.id, boundsRef]);
 
   return (
     <div
       ref={ref}
+      id={id}
       role="menu"
       aria-label={row.label}
       className="spark-menu bp-menu view-menu__sub"
       data-side={place?.side}
-      style={{ left: place?.x ?? 0, top: place?.y ?? 0, visibility: place ? "visible" : "hidden" }}
+      style={{ left: place?.x ?? 0, top: place?.y ?? 0, opacity: place ? 1 : 0, pointerEvents: place ? undefined : "none" }}
       onKeyDown={(event) => {
         // The outer menu walks its own rows; these keys stay here.
         const rows = Array.from(ref.current?.querySelectorAll<HTMLElement>(SUB_ROWS) ?? []);

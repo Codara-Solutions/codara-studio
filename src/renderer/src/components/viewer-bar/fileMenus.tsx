@@ -1,8 +1,9 @@
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
+import type { Chord } from "../../shortcuts/chord";
 import { FolderIcon, LinkIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
-import type { MenuItemRow, ViewMenuSpec } from "./menuModel";
+import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 
 // The View menus of the file tabs that carry the new bar so far: Markdown,
@@ -20,9 +21,10 @@ export interface FileMenuInput {
   zoom: ViewerZoomHandle | null;
   /** Full screen: null where it is not offered (the editor). */
   fullscreen: boolean | null;
-  /** Word wrap: null where there is no editor on screen. */
-  wrap: { on: boolean; keys: string[] } | null;
-  findKeys: string[];
+  /** Word wrap and its bound keys: null where there is no editor on screen. */
+  wrap: { on: boolean; chord?: Chord } | null;
+  /** Find's bound keys; none when the user unbound them. */
+  findChord?: Chord;
   /** Share as link is set up and the file may be shared. */
   canShare: boolean;
   /** The file's text is loaded. */
@@ -58,7 +60,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       id: "wrap",
       icon: <WrapIcon />,
       label: "Word wrap",
-      keys: input.wrap.keys,
+      chord: input.wrap.chord,
       checked: input.wrap.on,
       onSelect: run.toggleWrap,
     });
@@ -68,7 +70,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       id: "fullscreen",
       icon: input.fullscreen ? <ExitFullScreenIcon size={13} /> : <FullScreenIcon size={13} />,
       label: input.fullscreen ? "Leave full screen" : "Full screen",
-      keys: input.fullscreen ? ["Esc"] : undefined,
+      chord: input.fullscreen ? ESCAPE : undefined,
       onSelect: run.toggleFullscreen,
     });
   }
@@ -87,7 +89,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
 
   const tools: MenuItemRow[] = [
-    { id: "find", icon: <SearchIcon />, label: "Find", keys: input.findKeys, onSelect: run.find },
+    { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];
   if (kind === "html" && input.preview && input.reload) {
     tools.push({ id: "reload", icon: <ReloadIcon size={13} />, label: "Reload", onSelect: input.reload });

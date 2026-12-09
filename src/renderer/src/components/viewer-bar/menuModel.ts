@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import { chordToAria, chordToDisplay, type Chord } from "../../shortcuts/chord";
+import { IS_MAC } from "../../shortcuts/platform";
 
 // The View menu of every viewer, as data (DESIGN.md, "Viewer bar and View
 // menu"). A viewer lists its rows by section; the order of the sections is
@@ -20,8 +22,12 @@ export interface MenuItemRow {
   id: string;
   icon: ReactNode;
   label: string;
-  /** One cap per key, as ["Ctrl", "F"]. Only keys that work today. */
-  keys?: string[];
+  /**
+   * The keys that run it, as the shortcuts table holds them (a binding's
+   * chord). Shown one cap per key and said as aria-keyshortcuts. Only keys
+   * that work today.
+   */
+  chord?: Chord;
   /** A toggle: checked or not. */
   checked?: boolean;
   /** The current choice of a list, shown before its sub-menu arrow. */
@@ -124,4 +130,27 @@ export function placeSubmenu(
   }
   const left = Math.max(bounds.left, menu.right - size.width - BELOW_INSET);
   return { side: "below", left, top: fitTop(row.bottom + BELOW_GAP) };
+}
+
+/** Escape, as a chord: the key that leaves full screen. */
+export const ESCAPE: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "Escape" };
+
+/**
+ * A row's keys, through the shortcuts table's own display and aria helpers:
+ * the caps on screen and the aria-keyshortcuts value.
+ */
+export function rowShortcut(chord: Chord, mac: boolean = IS_MAC): { caps: string[]; aria: string } {
+  return { caps: chordToDisplay(chord, mac), aria: chordToAria(chord) };
+}
+
+/**
+ * Where focus goes back after a row ran: where it was when View was pressed,
+ * unless that was inside another menu or on another View button (a click on
+ * pane B's View while pane A's menu was open), which would send typing to
+ * the wrong pane. Null means View itself.
+ */
+export function focusToReturn(active: Element | null): Element | null {
+  if (!active || active.nodeName === "BODY" || active.nodeName === "HTML") return null;
+  if (active.closest('[role="menu"], .viewer-bar__view')) return null;
+  return active;
 }

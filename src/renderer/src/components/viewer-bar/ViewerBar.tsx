@@ -1,10 +1,10 @@
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { CheckIcon, ChevronDownIcon } from "../Preview/toolbar/icons";
 import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import { ViewIcon, ZoomIcon } from "./icons";
 import ViewMenu from "./ViewMenu";
-import type { ViewMenuSpec } from "./menuModel";
+import { focusToReturn, type ViewMenuSpec } from "./menuModel";
 import "../Preview/browser-pane.css";
 import "./viewer-bar.css";
 
@@ -23,6 +23,7 @@ export default function ViewerBar({
   notice,
   forceLocal,
   menuZIndex,
+  shown = true,
 }: {
   left?: ReactNode;
   /** The type's own control: Preview / Edit, Table / Source, the sheet. */
@@ -36,11 +37,20 @@ export default function ViewerBar({
   notice?: string | null;
   forceLocal?: boolean;
   menuZIndex?: number;
+  /**
+   * Whether the bar's tab is on screen. A hidden tab stays mounted, and its
+   * menu, drawn on the page body, would float over the next tab and keep
+   * its keys: it closes as the tab hides.
+   */
+  shown?: boolean;
 }) {
   const ownRef = useRef<HTMLButtonElement>(null);
   const anchorRef = viewButtonRef ?? ownRef;
   const menuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!shown) setOpen(false);
+  }, [shown]);
   // Where focus was before View took it: the editor or the page. A row that
   // ran gives it back there, so typing and the zoom keys still land.
   const returnRef = useRef<Element | null>(null);
@@ -65,7 +75,7 @@ export default function ViewerBar({
         aria-label="View"
         title="Zoom, view, share and tools"
         onMouseDown={() => {
-          if (!open) returnRef.current = document.activeElement;
+          if (!open) returnRef.current = focusToReturn(document.activeElement);
         }}
         onKeyDown={(event) => {
           if (!open && (event.key === "Enter" || event.key === " ")) returnRef.current = event.currentTarget;
@@ -81,12 +91,13 @@ export default function ViewerBar({
       </span>
       <AnchoredMenu
         anchorRef={anchorRef}
-        open={open}
-        onClose={() => {
-          // Escape or a click outside: a keyboard user lands back on View.
+        open={open && shown}
+        onClose={(reason) => {
+          // Escape: a keyboard user lands back on View. A click elsewhere
+          // (another pane's View too) leaves focus where that click puts it.
           const inside = menuRef.current?.contains(document.activeElement) ?? false;
           setOpen(false);
-          if (inside) anchorRef.current?.focus();
+          if (inside && reason === "escape") anchorRef.current?.focus();
         }}
         className="spark-menu bp-menu"
         role="menu"

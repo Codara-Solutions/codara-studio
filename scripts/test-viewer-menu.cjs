@@ -6,7 +6,8 @@
 //   node scripts/test-viewer-menu.cjs
 //
 // These parts are pure, so they run here as bundled TypeScript. The bar and
-// menu on screen are covered by tests/e2e/viewer-bar-menu.spec.ts.
+// menu on screen get their end-to-end spec with the pull request that wires
+// them into the file tabs.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -21,7 +22,8 @@ async function load() {
       contents: [
         'export * from "./menuModel";',
         'export * from "./fileMenus";',
-        'export { keyShortcuts } from "./ViewMenu";',
+        'export { Submenu } from "./ViewMenu";',
+        'export { ctrl } from "../../shortcuts/chord";',
         'export { openFindIn, registerFindTarget } from "../find/find-router";',
       ].join("\n"),
       resolveDir: BAR,
@@ -31,6 +33,7 @@ async function load() {
     format: "cjs",
     platform: "node",
     jsx: "automatic",
+    external: ["react", "react-dom", "react/jsx-runtime"],
     loader: { ".css": "empty" },
     alias: { "@shared": path.join(ROOT, "src", "shared") },
     write: false,
@@ -51,6 +54,7 @@ function test(name, fn) {
 
 const row = (id) => ({ id, icon: null, label: id });
 const noop = () => {};
+const chord = (key, mods = {}) => ({ ctrl: false, meta: false, alt: false, shift: false, key, ...mods });
 
 async function main() {
   // The find router listens on window once a target registers.
@@ -106,7 +110,7 @@ async function main() {
     zoom: { level: 1.1, apply: noop, focus: noop },
     fullscreen: false,
     wrap: null,
-    findKeys: ["Ctrl", "F"],
+    findChord: chord("f", { ctrl: true }),
     canShare: true,
     canCopySource: true,
     platform: "Linux x86_64",
@@ -139,17 +143,18 @@ async function main() {
   });
 
   test("Markdown edit: word wrap with its keys, no zoom; no share when the service is off", () => {
-    const spec = M.fileViewMenu(input({ preview: false, fullscreen: null, wrap: { on: true, keys: ["Alt", "Z"] }, canShare: false }));
+    const altZ = chord("z", { alt: true });
+    const spec = M.fileViewMenu(input({ preview: false, fullscreen: null, wrap: { on: true, chord: altZ }, canShare: false }));
     assert.deepEqual(ids(spec), { zoom: null, view: ["wrap"], share: ["copy-source", "copy-path", "reveal"], tools: ["find"] });
-    assert.deepEqual(spec.view[0].keys, ["Alt", "Z"]);
+    assert.deepEqual(spec.view[0].chord, altZ);
     assert.equal(spec.view[0].checked, true);
   });
 
   test("full screen shows no key to enter (F11 is not bound for files) and Esc to leave", () => {
-    assert.equal(M.fileViewMenu(input({})).view[0].keys, undefined);
+    assert.equal(M.fileViewMenu(input({})).view[0].chord, undefined);
     const leaving = M.fileViewMenu(input({ fullscreen: true })).view[0];
     assert.equal(leaving.label, "Leave full screen");
-    assert.deepEqual(leaving.keys, ["Esc"]);
+    assert.deepEqual(M.rowShortcut(leaving.chord, false), { caps: ["Esc"], aria: "Escape" });
   });
 
   test("HTML preview: open in browser, and reload and developer tools once the page is ready", () => {
@@ -157,14 +162,14 @@ async function main() {
     assert.deepEqual(ids(ready).share, ["share", "copy-source", "copy-path", "open-browser", "reveal"]);
     assert.deepEqual(ids(ready).tools, ["find", "reload", "devtools"]);
     // Reload has no key: Ctrl+R is not bound for a file's page.
-    assert.equal(ready.tools[1].keys, undefined);
+    assert.equal(ready.tools[1].chord, undefined);
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html" }))).tools, ["find"]);
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", preview: false, reload: noop }))).tools, ["find"]);
   });
 
   test("code: word wrap, copy path, reveal and find; nothing it never had", () => {
     const spec = M.fileViewMenu(
-      input({ kind: "code", preview: false, zoom: null, fullscreen: null, wrap: { on: false, keys: [] } }),
+      input({ kind: "code", preview: false, zoom: null, fullscreen: null, wrap: { on: false } }),
     );
     assert.deepEqual(ids(spec), { zoom: null, view: ["wrap"], share: ["copy-path", "reveal"], tools: ["find"] });
   });
@@ -172,7 +177,7 @@ async function main() {
   test("the same action has the same words in every type", () => {
     const labels = new Map();
     for (const kind of ["markdown", "html", "code"]) {
-      const spec = M.fileViewMenu(input({ kind, wrap: { on: false, keys: [] }, reload: noop, devTools: noop }));
+      const spec = M.fileViewMenu(input({ kind, wrap: { on: false }, reload: noop, devTools: noop }));
       for (const r of [...spec.view, ...spec.share, ...spec.tools]) {
         if (labels.has(r.id)) assert.equal(r.label, labels.get(r.id), r.id);
         labels.set(r.id, r.label);
@@ -186,10 +191,53 @@ async function main() {
     assert.equal(M.revealLabel("Linux x86_64"), "Reveal in File Manager");
   });
 
-  test("key caps become aria-keyshortcuts", () => {
-    assert.equal(M.keyShortcuts(["Ctrl", "F"]), "Control+F");
-    assert.equal(M.keyShortcuts(["⌘", "⇧", "V"]), "Meta+Shift+V");
-    assert.equal(M.keyShortcuts(["Esc"]), "Escape");
+  test("a row's caps and aria-keyshortcuts both come from its chord, through the shortcuts table's helpers", () => {
+    assert.deepEqual(M.rowShortcut(chord("f", { ctrl: true }), false), { caps: ["Ctrl", "F"], aria: "Control+F" });
+    assert.deepEqual(M.rowShortcut(chord("v", { meta: true, shift: true }), true), { caps: ["⇧", "⌘", "V"], aria: "Shift+Meta+V" });
+    // Glyph caps never leak into what a screen reader hears.
+    assert.deepEqual(M.rowShortcut(chord("Enter", { meta: true }), true), { caps: ["⌘", "↵"], aria: "Meta+Enter" });
+    assert.deepEqual(M.rowShortcut(chord("Backspace"), true), { caps: ["⌫"], aria: "Backspace" });
+    // Ctrl and plus: the binding's key, not "Control++".
+    assert.equal(M.rowShortcut(M.ctrl("+"), false).aria, "Control+=");
+  });
+
+  test("a row that ran gives focus back to where it was, never into another pane's menu or View", () => {
+    const el = (name, inside) => ({ nodeName: name, closest: (sel) => (inside && sel.includes(inside) ? {} : null) });
+    const editor = el("TEXTAREA", null);
+    assert.equal(M.focusToReturn(editor), editor);
+    assert.equal(M.focusToReturn(null), null);
+    assert.equal(M.focusToReturn(el("BODY", null)), null);
+    // Pane A's menu row had focus when pane B's View was pressed.
+    assert.equal(M.focusToReturn(el("BUTTON", '[role="menu"]')), null);
+    assert.equal(M.focusToReturn(el("BUTTON", ".viewer-bar__view")), null);
+  });
+
+  test("a sub-menu waiting to be placed is see-through, not hidden, so its choice can take focus; its id ties it to its row", () => {
+    const { renderToStaticMarkup } = require("react-dom/server");
+    const { createElement } = require("react");
+    const quiet = console.error;
+    console.error = noop; // useLayoutEffect does nothing on the server.
+    let html;
+    try {
+      const list = { id: "delim", icon: null, label: "Delimiter", options: [{ id: "comma", label: "Comma", selected: true, onSelect: noop }] };
+      html = renderToStaticMarkup(createElement(M.Submenu, { id: "sub-1", row: list, onPick: noop, onBack: noop }));
+    } finally {
+      console.error = quiet;
+    }
+    assert.doesNotMatch(html, /visibility:\s*hidden/);
+    assert.match(html, /opacity:\s*0/);
+    assert.match(html, /id="sub-1"/);
+  });
+
+  test("the bar's menu closes when its tab hides, and gives focus back to View only after Escape", () => {
+    const fs = require("node:fs");
+    const bar = fs.readFileSync(path.join(BAR, "ViewerBar.tsx"), "utf8");
+    assert.match(bar, /open=\{open && shown\}/);
+    assert.match(bar, /if \(!shown\) setOpen\(false\)/);
+    assert.match(bar, /reason === "escape"/);
+    const anchored = fs.readFileSync(path.join(BAR, "..", "chat", "composer", "AnchoredMenu.tsx"), "utf8");
+    assert.match(anchored, /onClose\("escape"\)/);
+    assert.match(anchored, /onClose\("outside"\)/);
   });
 
   test("Find from the menu opens the innermost live document inside the pane", () => {
