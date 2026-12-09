@@ -24,9 +24,7 @@ async function load() {
         'export * from "./fileMenus";',
         'export { Submenu } from "./ViewMenu";',
         'export { ctrl } from "../../shortcuts/chord";',
-        'export { openFindIn, registerFindTarget } from "../find/find-router";',
-        'export { DockablePaneBar, DockSlotTabIdContext, registerDockChromeSlot } from "../../tabs/dockChromeSlot";',
-      ].join("\n"),
+        'export { openFindIn, registerFindTarget } from "../find/find-router";',      ].join("\n"),
       resolveDir: BAR,
       loader: "ts",
     },
@@ -260,36 +258,14 @@ async function main() {
     assert.match(anchored, /onClose\("outside"\)/);
   });
 
-  test("docked, the bar's controls keep their .viewer-bar size container, so a narrow docked pane drops View's word too", () => {
-    const { renderToStaticMarkup } = require("react-dom/server");
-    const { createElement } = require("react");
-    const reactDom = require("react-dom");
-    const realPortal = reactDom.createPortal;
-    // The server renderer has no portals: draw what would cross into the band in place.
-    reactDom.createPortal = (node) => node;
-    let docked, local, plain;
-    try {
-      M.registerDockChromeSlot("tab-1", {});
-      const bar = (tabId, className) =>
-        renderToStaticMarkup(
-          createElement(
-            M.DockSlotTabIdContext.Provider,
-            { value: tabId },
-            createElement(M.DockablePaneBar, { className, style: { gap: 6, padding: "0 6px" } }, createElement("button", null, "View")),
-          ),
-        );
-      docked = bar("tab-1", "viewer-bar");
-      local = bar(null, "viewer-bar");
-      plain = bar("tab-1", undefined);
-    } finally {
-      reactDom.createPortal = realPortal;
-    }
-    assert.match(docked, /^<div class="viewer-bar" style="[^"]*flex:1[^"]*pointer-events:none[^"]*"><button>View<\/button><\/div>$/);
-    // Docked, the band's own padding stands; the bar's does not come along.
-    assert.doesNotMatch(docked, /padding/);
-    assert.match(local, /^<div class="viewer-bar" style="[^"]*height:32px/);
-    // A bar without a class crosses bare, as before.
-    assert.equal(plain, "<button>View</button>");
+  test("docked, the band's toolbar slot is the size container, so a narrow docked pane drops View's word too", () => {
+    const fs = require("node:fs");
+    // The controls are portalled into the band without their .viewer-bar row.
+    const chrome = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "tabs", "DockedPaneChrome.tsx"), "utf8");
+    assert.match(chrome, /data-dock-toolbar-slot=/);
+    const css = fs.readFileSync(path.join(BAR, "viewer-bar.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    assert.match(css, /\[data-dock-toolbar-slot\]\s*\{\s*container:\s*viewer-bar\s*\/\s*inline-size;/);
+    assert.match(css, /@container viewer-bar \(max-width: 400px\)\s*\{\s*\.viewer-bar__view \.bp-tool__label\s*\{\s*display:\s*none;/);
   });
 
   test("Find from the menu opens the innermost live document inside the pane", () => {
