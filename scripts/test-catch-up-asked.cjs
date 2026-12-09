@@ -3,7 +3,7 @@
 
 // Unit tests for the user's own questions in the Catch-up panel
 // (src/shared/catch-up-asked.ts) and main's store (src/main/catch-up.ts):
-// what counts as a question, Studio's own lines and lines not typed from the
+// what counts as a question and what opens an exchange, Studio's own lines and lines not typed from the
 // keyboard ignored, a second prompt before the answer, an answer that asks
 // back, a stopped turn, a turn with no message, an ended session, Got it,
 // the limits and the expiry, and that the agent's read tool and Got it
@@ -96,11 +96,58 @@ test("the question waits, then the turn's final message answers it, as Markdown,
   assert.equal(row.answer, ANSWER);
   assert.equal(row.answerLine, "The greenhouse runs warm because the vents close at 18:00.");
   assert.equal(fx.pane().finished.length, 0, "shown once, on the question's row");
-  // The next turn with no question is a report as before.
+  // A plain instruction is an exchange of the thread too; its result stays a report for the agent's read tool.
   fx.emit({ kind: "prompt", prompt: "Open the vents at five.", typed: true });
   fx.emit({ kind: "report", message: "Opened the vents at five and logged it." });
   assert.equal(fx.pane().finished.length, 1);
-  assert.equal(fx.pane().asked.length, 1);
+  assert.deepEqual(fx.pane().asked.map((entry) => [entry.headline, entry.state, entry.answerLine]), [
+    ["Why does the greenhouse run warm in the evening?", "answered", "The greenhouse runs warm because the vents close at 18:00."],
+    ["Open the vents at five.", "answered", "Opened the vents at five and logged it."],
+  ]);
+});
+
+test("a wake-up after the answer adds a + New line to it, never a second answer", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("Did the release go out?");
+  fx.emit({ kind: "report", message: "Releasing now. The new version is rolling out." });
+  fx.now.at += 5 * MIN;
+  fx.emit({ kind: "report", message: "It's live and healthy: three checks pass.\n\nThe old version is gone from the servers." });
+  const [row] = fx.pane().asked;
+  assert.equal(fx.pane().asked.length, 1, "one exchange, one answer");
+  assert.equal(row.answerLine, "Releasing now. The new version is rolling out.");
+  assert.deepEqual(row.updates, [{ at: fx.now.at, line: "It's live and healthy: three checks pass." }]);
+  // At most five updates are kept, the newest.
+  for (let index = 1; index <= 6; index += 1) {
+    fx.now.at += MIN;
+    fx.emit({ kind: "report", message: `Region ${index} switched to the new version.` });
+  }
+  assert.deepEqual(fx.pane().asked[0].updates.map((update) => update.line), [2, 3, 4, 5, 6].map((index) => `Region ${index} switched to the new version.`));
+});
+
+test("a quiet wake-up only raises the count", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.ask("Rename the parse function and run the tests.");
+  fx.emit({ kind: "report", message: "Renamed parseRow to readRow in four files; the tests pass." });
+  fx.emit({ kind: "report", message: "Nothing new since the last report." });
+  fx.emit({ kind: "report", message: "A reviewer agent is now checking the rename." });
+  const [row] = fx.pane().asked;
+  assert.equal(row.quiet, 2);
+  assert.equal(row.updates, undefined);
+});
+
+test("with nothing typed yet, the agent's first message starts an exchange with no prompt", ({ store: mod, temp }) => {
+  const fx = fixture(mod, temp);
+  fx.emit({ kind: "prompt", prompt: "Read the brief and fix the failing test.", typed: false });
+  fx.emit({ kind: "report", message: "Fixed the failing date test: it read the local time zone." });
+  const [row] = fx.pane().asked;
+  assert.equal(row.prompts, 0);
+  assert.equal(row.text, "");
+  assert.equal(row.answerLine, "Fixed the failing date test: it read the local time zone.");
+  // A nested run in the pane adds nothing while his exchange waits.
+  fx.ask("Is it on main yet?");
+  fx.emit({ kind: "report", message: "one-shot output", sessionId: "s-nested" });
+  assert.equal(fx.pane().asked.length, 2);
+  assert.equal(fx.pane().asked[0].updates, undefined);
 });
 
 test("Studio's own lines, injected lines and a brief on the command line are never his question", ({ store: mod, temp }) => {
@@ -130,44 +177,47 @@ test("a second prompt before the answer joins the waiting row; one answer for bo
   assert.equal(fx.pane().asked.length, 1);
 });
 
-test("an answer that asks back: the ask stays under Needs you alone", ({ store: mod, temp }) => {
+test("an answer that asks back: the ask is open, and the answer leaves it out or is that ask", ({ store: mod, temp }) => {
   const fx = fixture(mod, temp);
   fx.ask("Can the basil go outside yet?");
   fx.emit({ kind: "report", message: "Nights are still under 10 degrees, so not yet. Should I set a reminder for next Monday?" });
   let pane = fx.pane();
   assert.equal(pane.asked[0].answer, "Nights are still under 10 degrees, so not yet.");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Should I set a reminder for next Monday?"]);
-  // A reply that only asks back: Needs you holds it, the question's row goes.
+  // A reply that only asks back: the ask is open, and the exchange keeps it as its answer ("Asked you").
+  // Both asked him something.
   fx.ask("Which tray is the basil in?");
   fx.emit({ kind: "report", message: "Do you mean the tray by the door or the one on the shelf?" });
   pane = fx.pane();
-  assert.deepEqual(pane.asked.map((entry) => entry.headline), ["Can the basil go outside yet?"]);
+  assert.deepEqual(pane.asked.map((entry) => [entry.headline, entry.askedBack ?? false]), [["Can the basil go outside yet?", true], ["Which tray is the basil in?", true]]);
+  assert.equal(pane.asked[1].answerLine, "Do you mean the tray by the door or the one on the shelf?");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Do you mean the tray by the door or the one on the shelf?"]);
   // A structured report: its Need from you block is not in the answer.
   fx.ask("What did you change in the watering plan?");
   fx.emit({ kind: "report", message: "**Changed**\n- Beds 1 to 3 water at six\n\n**Need from you**\n1. Keep bed 4 on the old plan?" });
   pane = fx.pane();
   assert.equal(pane.asked.at(-1).answer, "**Changed**\n- Beds 1 to 3 water at six");
+  assert.equal(pane.asked.at(-1).answerLine, "Beds 1 to 3 water at six", "the first line under its title, never the title");
   assert.deepEqual(pane.questions.map((question) => question.text), ["Keep bed 4 on the old plan?"]);
   // A work report with result lines keeps its Finished row as well.
   assert.equal(pane.finished.length, 1);
 });
 
-test("a stopped turn: Esc or Ctrl+C before the answer closes the row when the next prompt comes", ({ store: mod, temp }) => {
+test("two prompts in a row are one question, also after Esc or Ctrl+C stopped the first: no stopped row", ({ store: mod, temp }) => {
   const fx = fixture(mod, temp);
   fx.ask("How many seed trays are left?");
   const askedAt = fx.now.at;
   fx.now.at += 20_000;
   fx.ask("How many seed packets are left?", { interruptAt: askedAt + 5_000 });
-  const [stopped, next] = fx.pane().asked;
-  assert.equal(stopped.state, "stopped");
-  assert.equal(next.state, "waiting");
-  assert.equal(next.headline, "How many seed packets are left?");
-  // An Esc from before the question stops nothing.
-  fx.emit({ kind: "report", message: "Twelve packets." });
-  fx.ask("And trays?", { interruptAt: askedAt + 5_000 });
-  assert.equal(fx.pane().asked.at(-1).state, "waiting");
-  assert.equal(fx.pane().asked.length, 3);
+  const [row] = fx.pane().asked;
+  assert.equal(fx.pane().asked.length, 1);
+  assert.equal(row.state, "waiting");
+  assert.equal(row.prompts, 2);
+  assert.equal(row.text, "How many seed trays are left?\n\nHow many seed packets are left?");
+  fx.emit({ kind: "report", message: "Twelve packets and three trays.", interruptAt: askedAt + 5_000 });
+  assert.deepEqual(fx.pane().asked.map((entry) => entry.state), ["answered"]);
+  fx.ask("And pots?");
+  assert.equal(fx.pane().asked.length, 2);
 });
 
 test("no message, an ended session, a nested session", ({ store: mod, temp, asked }) => {
@@ -257,8 +307,9 @@ test("a Got it of only his own questions leaves every agent's Got it time and re
   const row = fx.pane().asked[0];
   // The panel lists the seen ask again with the answered row.
   fx.now.at += MIN;
-  fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [ask.key], finished: [], asked: [row.key] }]);
+  fx.store.gotIt("ws-1", [{ paneId: "pane-1", questions: [ask.key], finished: [], asked: fx.pane().asked.map((entry) => entry.key) }]);
   assert.deepEqual(fx.pane().asked, []);
+  assert.deepEqual([row.prompts, row.answerLine, row.askedBack], [0, "Shall I order more mulch?", true], "the agent's ask, with nothing typed, started the thread");
   assert.equal(fx.pane().gotItAt, firstGotIt);
   assert.equal(fs.readFileSync(recordFile, "utf8"), record);
 });
@@ -270,9 +321,10 @@ test("after /clear or a restart in the same pane, the new session's first questi
   fx.emit({ kind: "ended" });
   fx.ask("Why is the greenhouse warm?", { sessionId: "s-2" });
   assert.equal(fx.pane().sessionId, "s-2");
-  assert.deepEqual(fx.pane().asked.map((entry) => entry.state), ["ended", "waiting"]);
+  // The first report, with nothing typed, started the thread.
+  assert.deepEqual(fx.pane().asked.map((entry) => [entry.prompts, entry.state]), [[0, "answered"], [1, "ended"], [1, "waiting"]]);
   fx.emit({ kind: "report", message: "Because the vents close early.", sessionId: "s-2" });
-  assert.equal(fx.pane().asked[1].state, "answered");
+  assert.equal(fx.pane().asked[2].state, "answered");
   assert.deepEqual(fx.pane().finished.map((item) => item.text), ["Sorted the seed trays."]);
   // A prompt of another session not typed from the keyboard is a nested run: it takes nothing over.
   fx.emit({ kind: "prompt", prompt: "Summarise the beds?", sessionId: "s-nested", typed: false });
@@ -295,14 +347,16 @@ test("an answer that opens with Answered: is on the question's row only", ({ sto
   assert.equal(fx.pane().finished.length, 0);
 });
 
-test("Esc before the answer, then a turn the user did not start: the row is stopped, the turn an ordinary report", ({ store: mod, temp }) => {
+test("Esc before the answer, then a turn the user did not start: its message is the next word in the thread, the answer", ({ store: mod, temp, asked }) => {
   const fx = fixture(mod, temp);
   fx.ask("How warm did it get today?");
   const askedAt = fx.now.at;
   fx.now.at += 30_000;
   fx.emit({ kind: "report", message: "The soil sensor finished its upload.", interruptAt: askedAt + 4_000 });
-  assert.equal(fx.pane().asked[0].state, "stopped");
-  assert.equal(fx.pane().finished.length, 1);
+  assert.deepEqual(fx.pane().asked.map((entry) => [entry.state, entry.answerLine]), [["answered", "The soil sensor finished its upload."]]);
+  // A legacy stopped row read from an older file is kept and read as no answer.
+  const legacy = { key: "ask@1", text: "Is it warm?", headline: "Is it warm?", at: 1, lastAt: 1, prompts: 1, state: "stopped", doneAt: 2 };
+  assert.equal(asked.validCatchUpAsked(legacy), true);
 });
 
 test("a question asked lately keeps a pane whose last report is old; closed rows expire on any report", ({ store: mod, temp }) => {
@@ -319,14 +373,14 @@ test("a question asked lately keeps a pane whose last report is old; closed rows
   assert.deepEqual(pane.asked.map((entry) => entry.headline), ["Is the compost warm?"]);
 });
 
-test("limits and expiry: ten per session, a closed one goes after 14 days, kept across a restart", ({ store: mod, temp, shared }) => {
+test("limits and expiry: twenty per session, a closed one goes after 14 days, kept across a restart", ({ store: mod, temp, shared }) => {
   const fx = fixture(mod, temp);
-  for (let index = 1; index <= 12; index += 1) {
+  for (let index = 1; index <= 22; index += 1) {
     fx.now.at += MIN;
     fx.ask(`Is bed ${index} weeded?`);
     fx.emit({ kind: "report", message: `Bed ${index} is weeded.` });
   }
-  assert.equal(fx.pane().asked.length, 10);
+  assert.equal(fx.pane().asked.length, 20);
   assert.equal(fx.pane().asked[0].headline, "Is bed 3 weeded?");
   fx.now.at += 15 * DAY;
   fx.ask("Is bed 13 weeded?");

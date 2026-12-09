@@ -11418,6 +11418,17 @@ button.st-list__row:hover,
   border: 1px solid color-mix(in oklch, var(--accent) 26%, transparent);
   color: var(--accent-text);
 }
+.nc-calm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 22px 16px 18px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ink-dim);
+}
+.nc-calm svg { color: var(--ok); }
 .nc-empty-title { font-size: 13px; font-weight: 650; color: var(--ink); }
 .nc-empty-body { max-width: 290px; font-size: 12px; line-height: 1.45; color: var(--muted); }
 

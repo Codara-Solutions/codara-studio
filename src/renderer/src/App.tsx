@@ -8179,7 +8179,9 @@ const Workspace = React.memo(function Workspace({
     recolorTabGroup,
     toggleTabGroupCollapsed,
     ungroupTabGroup,
+    setChatTabView,
     setEditorView,
+    setTabView,
   } = tabs;
   // During a workspace switch, the tab snapshot and the run selection arrive
   // in separate commits. Do not "repair" the entering workspace's active tab
@@ -8995,6 +8997,7 @@ const Workspace = React.memo(function Workspace({
               onCreateBoardRun={handleCreateBoardRun}
               onSelectRun={onSelectRun}
               onRunSnapshot={onRunSnapshot}
+              onSaveChatView={setChatTabView}
             />
           </Suspense>
           </LazyPartBoundary>
@@ -9028,6 +9031,7 @@ const Workspace = React.memo(function Workspace({
               onCloseTab={handleTabClose}
               onOpenFileDiff={openReviewFileDiff}
               onLaunchAgent={launchReviewAgent}
+              onViewChange={setTabView}
             />
           </Suspense>
           </LazyPartBoundary>
@@ -9136,6 +9140,7 @@ const Workspace = React.memo(function Workspace({
               workspace={workspace}
               onOpenRunChat={handleOpenBoardCardRunInChat}
               onAskCora={handleAskCora}
+              onViewChange={setTabView}
             />
           </Suspense>
         )}
@@ -9145,6 +9150,7 @@ const Workspace = React.memo(function Workspace({
               tabs={visibleTabs}
               activeId={effectiveActiveId}
               dockIndex={dockIndex}
+              onViewChange={setTabView}
             />
           </Suspense>
         )}

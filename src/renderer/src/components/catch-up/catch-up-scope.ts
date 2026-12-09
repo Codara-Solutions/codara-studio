@@ -1,59 +1,46 @@
-// What the Catch-up panel lists (DESIGN.md, "Catch-up panel"): the notes of
-// the agent session in the focused pane, or, when that pane holds none,
-// every session of the workspace. The open asks of the sessions it leaves
-// out are counted for one quiet line, so nothing is hidden for good. Kept
+// Whose thread the Catch-up panel shows (DESIGN.md, "Catch-up panel"): the
+// agent session in the focused pane, and nothing of any other. When the
+// focused tab holds no agent (an editor, a browser, a shell), the agent pane
+// focused last in this workspace stays shown, named in the header. Kept
 // apart from React so scripts/test-catch-up-notes.cjs runs it without the app.
 
-import { catchUpListedQuestions, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
+import type { CatchUpLive, CatchUpPane } from "@shared/catch-up";
 
 export interface CatchUpScope {
-  /** The focused pane's session, or null when every session is listed. */
-  session: { paneId: string; name: string } | null;
-  panes: CatchUpPane[];
+  /** The pane shown, or null when no agent pane was focused yet. */
+  session: { paneId: string; name: string; fallback: boolean } | null;
+  pane: CatchUpPane | null;
   live: CatchUpLive[];
-  /** The asks of the sessions not listed: their panes (asks only), their live prompts, and how many. */
-  others: { panes: CatchUpPane[]; live: CatchUpLive[]; asks: number };
 }
 
 const paneKey = (paneId: string) => `pane:${paneId}`;
 
+/** Whether a pane holds an agent session: it has notes of its own or an agent line. */
+export function catchUpHoldsSession(panes: readonly CatchUpPane[], live: readonly { key: string }[], agentPanes: ReadonlySet<string>, paneId: string | null): boolean {
+  if (!paneId) return false;
+  return panes.some((pane) => pane.paneId === paneId) || agentPanes.has(paneId) || live.some((entry) => entry.key === paneKey(paneId));
+}
+
 /**
- * The focused pane's session: `agentName` is its agent line's name, null
- * when the pane has none. A pane holds a session when it has an agent line
- * or notes of its own.
+ * The pane the panel shows: the focused one when it holds a session, else
+ * `remembered`, the agent pane focused last in this workspace, while it still
+ * holds one. `names` gives an agent line's name by pane.
  */
-export function catchUpScopeSession(
+export function catchUpScope(
   panes: readonly CatchUpPane[],
-  activePaneId: string | null,
-  agentName: string | null,
-): { paneId: string; name: string } | null {
-  if (!activePaneId) return null;
-  const own = panes.find((pane) => pane.paneId === activePaneId);
-  if (!own && agentName === null) return null;
-  return { paneId: activePaneId, name: agentName || own?.title || "Agent" };
-}
-
-/** What is listed for `session` (null: every session), and the asks of the sessions left out. */
-export function catchUpScope(panes: readonly CatchUpPane[], live: readonly CatchUpLive[], session: { paneId: string; name: string } | null): CatchUpScope {
-  if (!session) return { session: null, panes: [...panes], live: [...live], others: { panes: [], live: [], asks: 0 } };
-  const key = paneKey(session.paneId);
-  const otherPanes = panes
-    .filter((pane) => pane.paneId !== session.paneId)
-    .map((pane) => ({ ...pane, questions: catchUpListedQuestions(pane), finished: [], running: [], asked: [] }))
-    .filter((pane) => pane.questions.length > 0);
-  const otherLive = live.filter((entry) => entry.key !== key && entry.kind === "asking" && entry.target);
+  live: readonly CatchUpLive[],
+  focused: string | null,
+  remembered: string | null,
+  names: ReadonlyMap<string, string>,
+): CatchUpScope {
+  const agentPanes = new Set(names.keys());
+  const holds = (paneId: string | null) => catchUpHoldsSession(panes, live, agentPanes, paneId);
+  const paneId = holds(focused) ? focused : holds(remembered) ? remembered : null;
+  if (!paneId) return { session: null, pane: null, live: [] };
+  const pane = panes.find((entry) => entry.paneId === paneId) ?? null;
   return {
-    session,
-    panes: panes.filter((pane) => pane.paneId === session.paneId),
-    live: live.filter((entry) => entry.key === key),
-    others: {
-      panes: otherPanes,
-      live: otherLive,
-      asks: otherPanes.reduce((sum, pane) => sum + pane.questions.length, 0) + otherLive.length,
-    },
+    session: { paneId, name: names.get(paneId) || pane?.title || "Agent", fallback: paneId !== focused },
+    pane,
+    live: live.filter((entry) => entry.key === paneKey(paneId)),
   };
-}
-
-export function catchUpOthersText(asks: number): string {
-  return `${asks} ask${asks === 1 ? "" : "s"} in other sessions`;
 }

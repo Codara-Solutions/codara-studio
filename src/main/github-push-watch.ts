@@ -11,7 +11,7 @@ import {
 import { checkoutRemote, checkoutRemoteUrl } from "./git-checkout-remote";
 import { runGit } from "./git-exec";
 import { createLimiter, workQueueRelevantFingerprint } from "./github-work-queue";
-import { publish, rearm, type PublishInput } from "./notify";
+import { endCenterSource, publish, rearm, type PublishInput } from "./notify";
 import { getPreferenceCached } from "./preferences-store";
 import { loadState, onStateSaved } from "./storage";
 import { subscribeToEvents } from "./sse-client";
@@ -80,6 +80,8 @@ export interface GitHubPushWatchDependencies {
   httpGet(url: string, headers: Record<string, string>): Promise<HttpResponse>;
   publish(input: PublishInput): void;
   rearm(sourceKey: string): void;
+  /** Moves every notification of a source to History: what it is about is over. */
+  endSource?(sourceKey: string): void;
   getPreference<K extends keyof AppPreferences>(key: K): AppPreferences[K];
   pathExists(path: string): Promise<boolean>;
   isOnline(): boolean;
@@ -132,6 +134,7 @@ function productionDependencies(): GitHubPushWatchDependencies {
     },
     publish,
     rearm,
+    endSource: (sourceKey) => void endCenterSource(sourceKey).catch(() => undefined),
     getPreference: (key) => getPreferenceCached(key),
     pathExists: async (path) => {
       try {
@@ -588,6 +591,27 @@ export function parsePullRequestEvents(body: unknown, viewer: string): PullReque
   return out;
 }
 
+// Pull requests merged or closed by anyone, the viewer included: the alert
+// that one was opened no longer asks for anything.
+export function parseClosedPullRequests(body: unknown): number[] {
+  if (!Array.isArray(body)) return [];
+  const out: number[] = [];
+  for (const raw of body) {
+    const event = raw as { type?: unknown; payload?: { action?: unknown; pull_request?: { number?: unknown } } };
+    if (event?.type !== "PullRequestEvent" || event.payload?.action !== "closed") continue;
+    const number = event.payload.pull_request?.number;
+    if (typeof number === "number" && !out.includes(number)) out.push(number);
+  }
+  return out;
+}
+
+// Events come newest first: was this pull request closed after the event `id`?
+// A close before it (closed, then reopened) does not count.
+export function closedSince(events: readonly unknown[], id: string, number: number): boolean {
+  const at = events.findIndex((event) => (event as { id?: unknown })?.id === id);
+  return at > 0 && parseClosedPullRequests(events.slice(0, at)).includes(number);
+}
+
 export function formatPullRequestNotification(
   repoName: string,
   pr: { actor: string; action: string; number: number; title: string },
@@ -730,10 +754,14 @@ async function deliverEvents(repo: WatchedRepo, eventBody: unknown, auth: string
   const fresh = pushes.filter((push) => !repo.seenEventIds.includes(push.id));
   const pullRequests = pullRequestsEnabled() ? parsePullRequestEvents(events, viewer) : [];
   const freshPullRequests = pullRequests.filter((pr) => !repo.seenEventIds.includes(pr.id));
+  const closed = parseClosedPullRequests(events.filter((event) => !repo.seenEventIds.includes(event.id as string)));
   rememberSeen(repo, events.map((event) => event.id).filter((id): id is string => typeof id === "string"));
+  for (const number of closed) deps.endSource?.(`github-pr:${repo.key}#${number}`);
   if (!repo.seeded && !live) { repo.seeded = true; return; }
   // Oldest first, so several PRs opened between polls arrive in order.
   for (const pr of [...freshPullRequests].reverse()) {
+    // Opened and closed between two polls: nothing is left to look at.
+    if (closedSince(events, pr.id, pr.number)) continue;
     const { title, body } = formatPullRequestNotification(repo.displayName, pr);
     const target = pickTargetWorkspace(repo, pr.headBranch ? [pr.headBranch] : []);
     const sourceKey = `github-pr:${repo.key}#${pr.number}`;
