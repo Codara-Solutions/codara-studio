@@ -28,7 +28,7 @@ const CODE = Array.from(
   (_, i) => `export const line${i} = "${"a long string that runs past the edge of the pane ".repeat(4)}";`,
 ).join("\n");
 
-async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
+async function studio(extra: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
   const home = join(root, "home");
   const cwd = join(root, "files");
@@ -37,6 +37,7 @@ async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: st
   await writeFile(join(cwd, "guide.md"), MARKDOWN);
   await writeFile(join(cwd, "page.html"), HTML);
   await writeFile(join(cwd, "lines.ts"), CODE);
+  for (const [name, text] of Object.entries(extra)) await writeFile(join(cwd, name), text);
   await writeFile(
     join(home, "spark-state.json"),
     JSON.stringify({
@@ -340,6 +341,26 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await b.open();
     await b.row("Open in browser").click();
     await expect(page.getByRole("tab").filter({ hasText: "file://" })).toBeVisible({ timeout: 15_000 });
+  } finally {
+    await app.close();
+  }
+});
+
+test("HTML file over the editor's text limit keeps zoom, Reload and Developer tools", async () => {
+  test.setTimeout(120_000);
+  // Over FS_READ_TEXT_LIMIT_BYTES (5 MB): the editor cannot read it, the webview still loads it.
+  const filler = `<p>${"x".repeat(1022)}</p>\n`.repeat(5 * 1024 + 64);
+  const { app, page, open } = await studio({ "large.html": HTML.replace("</body>", `${filler}</body>`) });
+  try {
+    const b = bar(page);
+    await open("large.html");
+    await expect(b.chip).toHaveText("100%", { timeout: 20_000 });
+    await b.open();
+    await expect(b.row("Reload")).toBeVisible({ timeout: 15_000 });
+    await expect(b.row("Developer tools")).toBeVisible();
+    await expect(b.row("Copy source")).toHaveCount(0);
+    await b.row("Zoom in").click();
+    await expect(b.chip).toHaveText("110%");
   } finally {
     await app.close();
   }

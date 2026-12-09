@@ -57,11 +57,12 @@ import {
   PreviewFullscreenButton,
   usePreviewFullscreen,
 } from "./file-preview/PreviewFullscreenButton";
+import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
 import { SharePrompt, useSharePrompt } from "./share/ShareButton";
 import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
-import { fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
+import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import {
   createViewerControlsStore,
   useViewerControls,
@@ -692,6 +693,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     findKeys: chordToDisplay(FIND_CHORD),
     canShare: shareReady && sharePrompt.available,
     canCopySource: doc.status === "ready",
+    remote: isRemotePath(path),
     platform: navigator.platform,
     run: {
       toggleFullscreen,
@@ -734,11 +736,16 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             : undefined,
         }}
       >
-        {menuInput && doc.status === "ready" && (
+        {menuInput && fileBarShown(menuInput.kind, doc.status, previewVisible) && (
           <FileBar
             store={controlsStore}
             menu={menuInput}
-            control={hasViewToggle ? <ModeSwitch mode={viewMode} onSetMode={setViewMode} /> : null}
+            // Edit has nothing to show for a page the editor cannot read.
+            control={
+              hasViewToggle && (doc.status === "ready" || doc.status === "loading") ? (
+                <ModeSwitch mode={viewMode} onSetMode={setViewMode} />
+              ) : null
+            }
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
             notice={copiedAt !== null ? "Copied" : null}
