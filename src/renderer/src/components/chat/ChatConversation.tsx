@@ -267,10 +267,15 @@ export default function ChatConversation({
   const initialPlace = restoreRef.current ? scrollPlaceLocation(restoreRef.current, run.id, rowKeys()) : null;
   const [readerAtBottom, setReaderAtBottom] = useState(() => initialPlace === null);
   const [openedAt] = useState(() => initialPlace?.index ?? null);
-  // While the saved row is not back yet the list opens at its end, and rows
-  // the hydration adds would make Virtuoso follow them there after the
-  // restore below scrolled away. State, so following resumes once resolved.
-  const [restorePending, setRestorePending] = useState(savedPlace !== null);
+  // Virtuoso reads initialTopMostItemIndex for its opening jump a few frames
+  // after mount, and the restore below clears initialPlace before then, so
+  // the restored row stays the prop's value.
+  const [restoredAt, setRestoredAt] = useState<ReturnType<typeof scrollPlaceLocation>>(null);
+  // A saved row that only shows once the history loads (a Worked for row) is
+  // not in the list yet. Mounted now, the list would open at the end and its
+  // opening jump could land after the restore, so it mounts once the history
+  // is in, opening on that row.
+  const awaitingSavedRow = restoreRef.current !== null && initialPlace === null && !execution.hydrated;
   const readerAtBottomRef = useRef(readerAtBottom);
   readerAtBottomRef.current = readerAtBottom;
   const itemsRef = useRef(items);
@@ -279,8 +284,8 @@ export default function ChatConversation({
     const saved = restoreRef.current;
     if (!saved || !execution.hydrated) return;
     restoreRef.current = null;
-    setRestorePending(false);
     const location = scrollPlaceLocation(saved, run.id, rowKeys());
+    if (location) setRestoredAt(location);
     if (location && location.index !== openedAt) virtuosoRef.current?.scrollToIndex(location);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [execution.hydrated, items]);
@@ -466,7 +471,7 @@ export default function ChatConversation({
       >
         {rowCount === 0 ? (
           <div style={{ ...CONVERSATION_COLUMN_STYLE, padding: "24px 18px" }}><ConversationEmpty /></div>
-        ) : (
+        ) : awaitingSavedRow ? null : (
           <Virtuoso<unknown, ConversationRenderContext>
             // A selected run can first arrive as the empty run.created snapshot
             // and gain its first message a moment later. In an occluded Electron
@@ -485,13 +490,13 @@ export default function ChatConversation({
             // and leave the actual final answer absent until a later resize.
             initialItemCount={Math.min(rowCount, 24)}
             defaultItemHeight={96}
-            initialTopMostItemIndex={initialPlace ?? Math.max(0, rowCount - 1)}
+            initialTopMostItemIndex={restoredAt ?? initialPlace ?? Math.max(0, rowCount - 1)}
             // "auto" (instant) rather than "smooth": while a turn streams, a new
             // frame lands several times a second, and queueing an animated
             // scroll for each one is exactly the compounding jank a pinned
             // reader feels as lag. An instant follow is imperceptible at the
             // bottom edge and never falls behind.
-            followOutput={readerAtBottom && !restorePending ? "auto" : false}
+            followOutput={readerAtBottom ? "auto" : false}
             atBottomStateChange={setReaderAtBottom}
             isScrolling={handleIsScrolling}
             rangeChanged={visibleRangeStore.set}

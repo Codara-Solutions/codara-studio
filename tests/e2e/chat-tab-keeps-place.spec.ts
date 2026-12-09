@@ -111,67 +111,101 @@ test("a chat tab keeps its scroll and whiteboard view across a switch to another
 
 // A completed tool turn's "Worked for" row is only shown once the run's
 // history has loaded, so a chat left with that row at the top opens without
-// it. The list must not follow the rows the load adds down to the end.
-test("a chat tab left on a Worked for row comes back to it after the history loads", async () => {
-  test.setTimeout(120_000);
-  const fixture = await prepareFixture();
-  const toolRun = "run-chat-place-tools";
-  const shortRun = "run-chat-place-short";
-  await seedToolRun(fixture.userDataDir, fixture.workspaceDir, toolRun, 10);
-  await seedShortRun(fixture.userDataDir, fixture.workspaceDir, shortRun);
-  let app: ElectronApplication | null = null;
-  try {
-    app = await electron.launch({
-      args: ["."],
-      env: {
-        ...process.env,
-        SPARK_USER_DATA_DIR: fixture.userDataDir,
-        CODARA_HOME_DIR: fixture.userDataDir,
-        SPARK_HOME_DIR: fixture.userDataDir,
-        SPARK_SKIP_LEGACY_MIGRATION: "1",
-        SPARK_NO_SHELL_INTEGRATION: "1",
-      },
-    });
-    const page = await app.firstWindow();
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.waitForLoadState("domcontentloaded");
-    const toolTab = page.locator(`[data-tab-id="${toolRun}"]`);
-    const shortTab = page.locator(`[data-tab-id="${shortRun}"]`);
-    await expect(toolTab).toBeAttached({ timeout: 15_000 });
-    await expect(shortTab).toBeAttached({ timeout: 15_000 });
-
-    await toolTab.dispatchEvent("click");
-    const worked = page.locator('[data-testid="cora-conversation"]:visible .cora-settled-turn[data-manager-call-id="spark-4"]');
-    await expect(worked).toBeAttached({ timeout: 20_000 });
-    await expect.poll(() => distanceToEnd(page), { timeout: 10_000 }).toBeLessThanOrEqual(4);
-    // Put turn 4's Worked for row at the top, a few pixels scrolled past.
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const delta = await worked.evaluate((element) => {
-        const scroller = element.closest<HTMLElement>("[data-virtuoso-scroller]")!;
-        const row = element.closest<HTMLElement>("[data-index]")!;
-        const off = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 6;
-        scroller.scrollTop += off;
-        return Math.round(off);
+// it. The list must not follow the rows the load adds down to the end. The
+// history can land before Virtuoso's opening jump (a few frames after the
+// list mounts) or after it, so both orders are covered.
+for (const historyDelayMs of [0, 16, 600]) {
+  test(`a chat tab left on a Worked for row comes back to it after the history loads (history delayed ${historyDelayMs} ms)`, async () => {
+    test.setTimeout(120_000);
+    const fixture = await prepareFixture();
+    const toolRun = "run-chat-place-tools";
+    const shortRun = "run-chat-place-short";
+    await seedToolRun(fixture.userDataDir, fixture.workspaceDir, toolRun, 10);
+    await seedShortRun(fixture.userDataDir, fixture.workspaceDir, shortRun);
+    let app: ElectronApplication | null = null;
+    try {
+      app = await electron.launch({
+        args: ["."],
+        env: {
+          ...process.env,
+          SPARK_USER_DATA_DIR: fixture.userDataDir,
+          CODARA_HOME_DIR: fixture.userDataDir,
+          SPARK_HOME_DIR: fixture.userDataDir,
+          SPARK_SKIP_LEGACY_MIGRATION: "1",
+          SPARK_NO_SHELL_INTEGRATION: "1",
+        },
       });
-      if (delta === 0) break;
-      await page.waitForTimeout(300);
-    }
-    const before = await settledRow(page);
-    expect(before.call).toBe("spark-4");
-    expect(before.fromBottom).toBeGreaterThan(1000);
+      const page = await app.firstWindow();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForLoadState("domcontentloaded");
+      const toolTab = page.locator(`[data-tab-id="${toolRun}"]`);
+      const shortTab = page.locator(`[data-tab-id="${shortRun}"]`);
+      await expect(toolTab).toBeAttached({ timeout: 15_000 });
+      await expect(shortTab).toBeAttached({ timeout: 15_000 });
 
-    await shortTab.dispatchEvent("click");
-    await expect(visibleMessage(page, "Short answer.")).toBeVisible({ timeout: 15_000 });
-    await toolTab.dispatchEvent("click");
-    await expect(worked).toBeAttached({ timeout: 15_000 });
-    const after = await settledRow(page);
-    expect(after.call).toBe("spark-4");
-    expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(4);
-    expect(after.fromBottom).toBeGreaterThan(1000);
-  } finally {
-    await app?.close();
-  }
-});
+      await toolTab.dispatchEvent("click");
+      const settledTurns = page.locator('[data-testid="cora-conversation"]:visible .cora-settled-turn');
+      await expect(settledTurns.first()).toBeAttached({ timeout: 20_000 });
+      await settledRow(page);
+      // The list is virtualized and opens near its end, so turn 4's row is only
+      // in the DOM once the reader has scrolled up to it.
+      const scroller = page.locator('[data-testid="cora-conversation"]:visible [data-virtuoso-scroller]');
+      const worked = page.locator('[data-testid="cora-conversation"]:visible .cora-settled-turn[data-manager-call-id="spark-4"]');
+      for (let step = 0; step < 40 && (await worked.count()) === 0; step += 1) {
+        await scroller.evaluate((element) => {
+          element.scrollTop -= 300;
+        });
+        await page.waitForTimeout(100);
+      }
+      await expect(worked).toBeAttached();
+      // Put turn 4's Worked for row at the top, a few pixels scrolled past.
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const delta = await worked.evaluate((element) => {
+          const scroller = element.closest<HTMLElement>("[data-virtuoso-scroller]")!;
+          const row = element.closest<HTMLElement>("[data-index]")!;
+          const off = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + 6;
+          scroller.scrollTop += off;
+          return Math.round(off);
+        });
+        if (delta === 0) break;
+        await page.waitForTimeout(300);
+      }
+      const before = await settledRow(page);
+      expect(before.call).toBe("spark-4");
+      expect(before.fromBottom).toBeGreaterThan(1000);
+
+      if (historyDelayMs > 0) {
+        // The renderer's bridge is frozen by contextBridge, so the delay goes
+        // on the main-process handler. NOTE: `_invokeHandlers` is an Electron
+        // internal (see model-effort-shortcuts.spec.ts).
+        const hooked = await app.evaluate(({ ipcMain }, delay) => {
+          const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers;
+          const original = handlers.get("orchestration:listEvents");
+          if (!original) return false;
+          handlers.set("orchestration:listEvents", async (...args: unknown[]) => {
+            await new Promise((resolve) => setTimeout(resolve, delay));
+            return original(...args);
+          });
+          return true;
+        }, historyDelayMs);
+        expect(hooked, "the orchestration:listEvents handler must be wrappable").toBe(true);
+      }
+
+      await shortTab.dispatchEvent("click");
+      await expect(visibleMessage(page, "Short answer.")).toBeVisible({ timeout: 15_000 });
+      await toolTab.dispatchEvent("click");
+      // The history has loaded again once any Worked for row is back; the
+      // place is read after that, wherever the list ended up.
+      await expect(settledTurns.first()).toBeAttached({ timeout: 15_000 });
+      const after = await settledRow(page);
+      expect(after.call).toBe("spark-4");
+      expect(Math.abs(after.offset - before.offset)).toBeLessThanOrEqual(4);
+      expect(after.fromBottom).toBeGreaterThan(1000);
+    } finally {
+      await app?.close();
+    }
+  });
+}
 
 function visibleMessage(page: Page, text: string) {
   return page

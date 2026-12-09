@@ -13,19 +13,17 @@
 //   - A whiteboard view comes back only for the same run and a usable zoom.
 //   - Saving the same place again keeps the same object, so the tab strip
 //     does not re-render; saving `undefined` forgets that part.
-//   - ChatStack provides the memory, and the conversation and whiteboard
-//     read it once and save it when they unmount.
-//   - The list stops following new output until a saved place is resolved,
-//     so rows the history load adds cannot carry it to the end.
+//
+// How the conversation and whiteboard read and save the place, and the
+// restore of a row that only shows once the history loads, are proved in the
+// running app by tests/e2e/chat-tab-keeps-place.spec.ts.
 
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
 const ROOT = path.resolve(__dirname, "..");
 const SRC = path.join(ROOT, "src", "renderer", "src");
-const read = (...segments) => fs.readFileSync(path.join(SRC, ...segments), "utf8");
 
 async function load(...segments) {
   const out = await esbuild.build({
@@ -122,33 +120,6 @@ function test(name, fn) {
     assert.equal(moved.whiteboard, whiteboard);
     assert.deepEqual(tabView.mergeChatTabView(undefined, { scroll }), { scroll });
     assert.equal(tabView.mergeChatTabView(undefined, { whiteboard: undefined }), undefined);
-  });
-
-  test("ChatStack provides the memory and the surfaces read and save it", () => {
-    const stack = read("tabs", "ChatStack.tsx");
-    assert.match(stack, /<ChatPlaceContext\.Provider value=\{getPlaceMemory\(key, workspaceId, entry\.tab\.id\)\}>/);
-    const conversation = read("components", "chat", "ChatConversation.tsx");
-    assert.match(conversation, /initialTopMostItemIndex=\{initialPlace \?\? Math\.max\(0, rowCount - 1\)\}/);
-    assert.match(conversation, /useLayoutEffect\(\s*\(\) => \(\) => \{\s*const next = restoreRef\.current \?\? capturePlace\(\) \?\? lastPlaceRef\.current;/);
-    const board = read("components", "chat", "CoraWhiteboard.tsx");
-    assert.match(board, /initialViewport=\{openingViewport\}/);
-    assert.match(board, /onLeaveViewport=\{leaveViewport\}/);
-    const canvas = read("components", "whiteboard", "CoraWhiteboardCanvas.tsx");
-    assert.match(canvas, /fitView=\{openingViewport === null\}/);
-    assert.match(canvas, /defaultViewport=\{openingViewport \?\? undefined\}/);
-  });
-
-  // A saved row that only shows once the history loads (a Worked for row)
-  // opens the list at its end; if it followed the rows the load adds, that
-  // follow would land after the restore and win.
-  test("the list does not follow new rows while a saved place is still pending", () => {
-    const conversation = read("components", "chat", "ChatConversation.tsx");
-    assert.match(conversation, /const \[restorePending, setRestorePending\] = useState\(savedPlace !== null\);/);
-    assert.match(conversation, /followOutput=\{readerAtBottom && !restorePending \? "auto" : false\}/);
-    assert.match(
-      conversation,
-      /if \(!saved \|\| !execution\.hydrated\) return;\s*restoreRef\.current = null;\s*setRestorePending\(false\);/,
-    );
   });
 
   console.log(`chat place: ${passed} passed`);
