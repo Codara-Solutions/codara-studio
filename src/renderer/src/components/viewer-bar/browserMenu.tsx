@@ -18,7 +18,7 @@ export interface BrowserMenuInput {
   hasPage: boolean;
   /** The id agents pass as tabId, or null outside a registered tab. */
   tabId: string | null;
-  /** The page's zoom, once its page is ready. */
+  /** The tab's zoom, while it has an address; null without one. */
   zoom: ViewerZoomHandle | null;
   responsive: boolean;
   /** The light or dark switch of the sizes view, offered while that view is on. */

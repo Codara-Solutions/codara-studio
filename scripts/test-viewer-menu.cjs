@@ -262,10 +262,12 @@ async function main() {
     assert.match(render(M.ZoomChip, { text: "125%", onReset: noop, resetHint: own }), /title="Zoom\. Ctrl \+ wheel, Ctrl \+ and Ctrl −\. Click to reset to 100%"/);
   });
 
-  test("a row's hint shows after its label as a muted monospace value, cut short when long, and is part of its name", () => {
+  test("a row's hint shows after its label as a muted monospace value, cut short when long, and is said after its name", () => {
     const spec = { share: [{ id: "copy", icon: null, label: "Copy tab id", hint: "preview-abc", onSelect: noop }] };
     const html = render(M.ViewMenu, { spec, onDone: noop });
-    assert.match(html, /aria-label="Copy tab id, preview-abc"/);
+    // The name stays the action, so the row is found by it as before.
+    assert.match(html, /aria-label="Copy tab id"/);
+    assert.match(html, /aria-description="preview-abc"/);
     assert.match(html, /<span class="view-menu__value is-mono">preview-abc<\/span>/);
     const css = require("node:fs").readFileSync(path.join(BAR, "viewer-bar.css"), "utf8");
     const mono = css.match(/\.view-menu__value\.is-mono\s*\{([^}]*)\}/)[1];
