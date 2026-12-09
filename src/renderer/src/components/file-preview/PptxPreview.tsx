@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
-import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { usePublishDocumentPager } from "../viewer-bar/documentPager";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 
 interface Props {
   path: string;
   // Bumps when the file changes on disk — triggers a re-render.
   mtimeMs: number;
-  toolbarAction?: ReactNode;
-  forceLocalToolbar?: boolean;
 }
 
 // Width every slide is rendered at, in CSS px. pptx-preview scales a deck to
@@ -35,7 +33,8 @@ const BASE_WIDTH = 1280;
 let liveDecks = 0;
 let renderGeneration = 0;
 
-export default function PptxPreview({ path, mtimeMs, toolbarAction, forceLocalToolbar }: Props) {
+// The slide field, zoom and menu are on the tab's bar (viewer-bar/DocumentBar.tsx).
+export default function PptxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
@@ -126,13 +125,24 @@ export default function PptxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  const { zoom, controls } = useViewerZoom({
+  const { zoom, apply, focus } = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
     min: 0.5,
     max: 3,
     enabled: error === null,
+  });
+  usePublishViewerControl(
+    "zoom",
+    useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
+  );
+  usePublishDocumentPager({
+    scrollerRef: scrollRef,
+    selector: ".pptx-preview-slide-wrapper",
+    unit: "slide",
+    ready: !loading && error === null && slideCount > 0,
+    layout: zoom * containerWidth,
   });
 
   if (error) {
@@ -151,18 +161,8 @@ export default function PptxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <DockablePaneBar forceLocal={forceLocalToolbar}>
-        <span style={{ marginRight: "auto", whiteSpace: "nowrap" }}>
-          {loading ? "Loading presentation…" : slideCount > 0 ? `${slideCount} slides` : ""}
-        </span>
-        <ZoomControl
-          {...controls}
-          fitLabel="Fit"
-          fitTitle="Fit to width"
-        />
-        {toolbarAction}
-      </DockablePaneBar>
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
+        {loading && <div style={loadingStyle}>Loading presentation…</div>}
         <div
           ref={scrollRef}
           className="codara-find-scroller"
@@ -186,3 +186,15 @@ export default function PptxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
     </div>
   );
 }
+
+// Over the scroller, which stays mounted: pptx-preview draws into it.
+const loadingStyle: React.CSSProperties = {
+  position: "absolute",
+  top: 24,
+  left: 0,
+  right: 0,
+  textAlign: "center",
+  color: "var(--muted)",
+  fontSize: 12,
+  pointerEvents: "none",
+};

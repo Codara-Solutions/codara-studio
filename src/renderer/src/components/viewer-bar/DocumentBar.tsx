@@ -1,0 +1,119 @@
+import { useState, type RefObject } from "react";
+import { zoomPercent } from "../zoom/zoom-math";
+import { ChevronRightIcon } from "./icons";
+import ViewerBar, { ZoomChip } from "./ViewerBar";
+import { documentViewMenu, type DocumentMenuInput } from "./documentMenus";
+import { parsePage } from "./documentPager";
+import { useViewerControls, type ViewerControlsStore, type ViewerPagerHandle } from "./viewerControls";
+import "./document-bar.css";
+
+// The bar of a PDF, Word or slides tab: the page field on the left, the zoom
+// chip and View on the right. Only it reads what the viewer hands up, so a
+// page turn or a zoom step re-renders the bar and not the editor pane.
+
+export default function DocumentBar({
+  store,
+  menu,
+  viewButtonRef,
+  boundsRef,
+  notice,
+  fullscreen,
+  menuZIndex,
+  shown,
+}: {
+  store: ViewerControlsStore;
+  menu: Omit<DocumentMenuInput, "zoom">;
+  viewButtonRef: RefObject<HTMLButtonElement>;
+  boundsRef: RefObject<HTMLElement | null>;
+  notice: string | null;
+  fullscreen: boolean;
+  menuZIndex?: number;
+  shown: boolean;
+}) {
+  const { zoom, pager } = useViewerControls(store);
+  return (
+    <ViewerBar
+      left={pager ? <DocumentPager pager={pager} /> : null}
+      chip={
+        zoom ? (
+          <ZoomChip
+            text={zoomPercent(zoom.level)}
+            onReset={() => {
+              zoom.apply("reset");
+              zoom.focus();
+            }}
+          />
+        ) : null
+      }
+      menu={documentViewMenu({ ...menu, zoom: zoom ?? null })}
+      viewButtonRef={viewButtonRef}
+      boundsRef={boundsRef}
+      notice={notice}
+      forceLocal={fullscreen}
+      shown={shown}
+      menuZIndex={menuZIndex}
+    />
+  );
+}
+
+/** Previous, the page being read (type a number and Enter to go there), "of N", next. */
+export function DocumentPager({ pager }: { pager: ViewerPagerHandle }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const { unit, current, count } = pager;
+  const Unit = unit === "page" ? "Page" : "Slide";
+  const digits = String(count).length;
+  return (
+    <span className="viewer-pager" role="group" aria-label={`${Unit}s`}>
+      <button
+        type="button"
+        className="spark-btn viewer-pager__step viewer-pager__step--back"
+        title={`Previous ${unit}`}
+        aria-label={`Previous ${unit}`}
+        disabled={current <= 1}
+        onClick={() => pager.go(current - 1)}
+      >
+        <ChevronRightIcon size={12} />
+      </button>
+      <input
+        className="bp-chip viewer-pager__field"
+        aria-label={`${Unit}, of ${count}`}
+        title={`Go to ${unit}: type its number and press Enter`}
+        inputMode="numeric"
+        spellCheck={false}
+        autoComplete="off"
+        style={{ width: `calc(${digits}ch + 16px)` }}
+        value={draft ?? String(current)}
+        onFocus={(event) => event.currentTarget.select()}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onBlur={() => setDraft(null)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            const page = draft === null ? null : parsePage(draft, count);
+            setDraft(null);
+            if (page !== null) pager.go(page);
+            pager.focus();
+          } else if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            setDraft(null);
+            pager.focus();
+          }
+        }}
+      />
+      <span className="viewer-pager__count" aria-hidden>
+        of {count}
+      </span>
+      <button
+        type="button"
+        className="spark-btn viewer-pager__step"
+        title={`Next ${unit}`}
+        aria-label={`Next ${unit}`}
+        disabled={current >= count}
+        onClick={() => pager.go(current + 1)}
+      >
+        <ChevronRightIcon size={12} />
+      </button>
+    </span>
+  );
+}

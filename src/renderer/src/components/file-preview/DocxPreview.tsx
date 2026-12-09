@@ -1,17 +1,15 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
-import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { usePublishDocumentPager } from "../viewer-bar/documentPager";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 
 interface Props {
   path: string;
   // Bumps when the file changes on disk — triggers a re-render.
   mtimeMs: number;
-  toolbarAction?: ReactNode;
-  forceLocalToolbar?: boolean;
 }
 
 // Word-document viewer. docx-preview renders the OOXML package straight into
@@ -20,8 +18,9 @@ interface Props {
 // per-page render: `renderAsync` builds the whole document once. Zoom uses
 // the CSS `zoom` property (Chromium-only, fine since this is Electron) rather
 // than `transform: scale`, so the scroll container's layout height tracks the
-// zoomed size instead of reserving the unscaled box.
-export default function DocxPreview({ path, mtimeMs, toolbarAction, forceLocalToolbar }: Props) {
+// zoomed size instead of reserving the unscaled box. Its page field, zoom and
+// menu are on the tab's bar (viewer-bar/DocumentBar.tsx).
+export default function DocxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
@@ -71,13 +70,25 @@ export default function DocxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
     };
   }, [path, mtimeMs]);
 
-  const { zoom, controls } = useViewerZoom({
+  const { zoom, apply, focus } = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
     min: 0.5,
     max: 3,
     enabled: error === null,
+  });
+  usePublishViewerControl(
+    "zoom",
+    useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
+  );
+  // docx-preview draws one <section class="docx"> per page.
+  usePublishDocumentPager({
+    scrollerRef: scrollRef,
+    selector: "section.docx",
+    unit: "page",
+    ready: !loading && error === null,
+    layout: zoom,
   });
 
   if (error) {
@@ -93,13 +104,8 @@ export default function DocxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <DockablePaneBar forceLocal={forceLocalToolbar}>
-        {loading && <span style={{ marginRight: "auto", whiteSpace: "nowrap" }}>Loading document…</span>}
-        {/* Fit is 100% here: the percent alone resets. */}
-        <ZoomControl {...controls} onFit={undefined} />
-        {toolbarAction}
-      </DockablePaneBar>
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
+        {loading && <div style={loadingStyle}>Loading document…</div>}
         <div
           ref={scrollRef}
           className="codara-find-scroller"
@@ -128,3 +134,15 @@ export default function DocxPreview({ path, mtimeMs, toolbarAction, forceLocalTo
     </div>
   );
 }
+
+// Over the scroller, which stays mounted: docx-preview draws into it.
+const loadingStyle: React.CSSProperties = {
+  position: "absolute",
+  top: 24,
+  left: 0,
+  right: 0,
+  textAlign: "center",
+  color: "var(--muted)",
+  fontSize: 12,
+  pointerEvents: "none",
+};
