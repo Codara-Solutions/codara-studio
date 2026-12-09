@@ -156,26 +156,48 @@ export interface CatchUpPane {
 export const CATCH_UP_CLOSED_MAX = 8;
 
 /**
- * A question the user typed to the session, and what became of it. Kept for
- * the panel alone: no agent reads it, and nothing is sent for it.
+ * A later end-of-turn message for the same exchange (a wake-up after
+ * background work): its first sentence, shown as a "+ New" line on the
+ * answer, never as a second answer.
+ */
+export interface CatchUpAskedUpdate {
+  at: number;
+  line: string;
+  /** The message only asked the user something. */
+  asks?: true;
+}
+
+/**
+ * One exchange of the session's thread: what the user typed (one or more
+ * prompts before the answer) and the agent's answer, with the wake-ups that
+ * came after it. Kept for the panel alone: no agent reads it, and nothing is
+ * sent for it. An exchange the agent started (a brief on the command line, a
+ * wake-up before anything was typed) has no prompt: `prompts` is 0.
  */
 export interface CatchUpAsked {
   key: string;
-  /** The prompt as typed (several when more came before the answer), Markdown. */
+  /** The prompt as typed (several when more came before the answer), Markdown; "" when the agent started it. */
   text: string;
-  /** Its first question, one plain line: the row's headline. */
+  /** Its first question, else its first sentence, one plain line. */
   headline: string;
   at: number;
   /** When the newest prompt joined it. */
   lastAt: number;
   /** How many prompts it holds. */
   prompts: number;
+  /** The answer only asked the user something back: `answer` is that ask. */
+  askedBack?: true;
+  /** Wake-ups with something new, oldest first, at most CATCH_UP_UPDATES_MAX. */
+  updates?: CatchUpAskedUpdate[];
+  /** Wake-ups that said nothing new for the user. */
+  quiet?: number;
   /** The agent session it was typed to, when its hooks say. */
   sessionId?: string;
   /**
-   * waiting: the turn runs. answered: its final message came. stopped: Esc
-   * or Ctrl+C before it answered. ended: the session ended first. silent:
-   * the turn ended with no message.
+   * waiting: no answer yet (the turn runs, or was stopped and the next
+   * prompt joins it). answered: its final message came. ended: the session
+   * ended first. silent: the turn ended with no message. stopped: read from
+   * files written before 9 Dec 2026 only.
    */
   state: "waiting" | "answered" | "stopped" | "ended" | "silent";
   /** The final message without what it asks back, Markdown. */

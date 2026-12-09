@@ -2,8 +2,8 @@
 "use strict";
 
 // Unit tests for the Catch-up panel's notes one at a time: what the panel
-// lists (the focused pane's session, or every session when that pane holds
-// none, with the other sessions' asks counted for one line;
+// lists (the focused tab's session alone, or the agent tab focused last when
+// the focused tab holds none;
 // src/renderer/src/components/catch-up/catch-up-scope.ts), and a note's own
 // Got it (src/shared/catch-up.ts, src/main/catch-up.ts), which takes that
 // note off the panel, leaves the rest, survives a restart and tells the
@@ -59,41 +59,39 @@ function asking(id, text) {
   };
 }
 
-test("the focused pane's session alone; the other sessions' asks are counted", ({ scope }) => {
+test("the focused tab's session alone: nothing of another tab, no line about them", ({ scope }) => {
   const panes = [
     pane("a", { questions: ["Approve the archive move?"], finished: ["Sorted the seeds."] }),
     pane("b", { questions: ["Rake the paths first?", "Keep the old beds?"], finished: ["Watered the roses."] }),
-    pane("c", { finished: ["Pruned the hedge."] }),
   ];
-  const live = [asking("d", "Allow the sprinkler to run?")];
-  const session = scope.catchUpScopeSession(panes, "pane-a", "Claude Code · beds");
-  assert.deepEqual(session, { paneId: "pane-a", name: "Claude Code · beds" });
-  const listed = scope.catchUpScope(panes, live, session);
-  assert.deepEqual(listed.panes.map((entry) => entry.paneId), ["pane-a"]);
-  assert.deepEqual(listed.live, [], "another session's live prompt is not listed");
-  assert.equal(listed.others.asks, 3, "two asks of b and the live prompt of d");
-  assert.deepEqual(listed.others.panes.map((entry) => entry.paneId), ["pane-b"], "c has no ask");
-  assert.deepEqual(listed.others.panes[0].finished, [], "only the asks of the others are listed under their line");
-  assert.equal(scope.catchUpOthersText(2), "2 asks in other sessions");
-  assert.equal(scope.catchUpOthersText(1), "1 ask in other sessions");
+  const live = [asking("a", "Allow the sprinkler to run?"), asking("d", "Allow the mower to start?")];
+  const names = new Map([["pane-a", "Claude Code · beds"]]);
+  const listed = scope.catchUpScope(panes, live, "pane-a", null, names);
+  assert.deepEqual(listed.session, { paneId: "pane-a", name: "Claude Code · beds", fallback: false });
+  assert.equal(listed.pane.paneId, "pane-a");
+  assert.deepEqual(listed.live.map((entry) => entry.key), ["pane:pane-a"], "another tab's live prompt is not listed");
+  assert.deepEqual(Object.keys(listed).sort(), ["live", "pane", "session"], "no count or list of other tabs");
+  // Switching tab switches the panel.
+  assert.equal(scope.catchUpScope(panes, live, "pane-b", "pane-a", names).pane.paneId, "pane-b");
 });
 
-test("a pane with no agent session lists every session of the workspace", ({ scope }) => {
+test("a tab with no agent keeps the agent tab focused last, named; never every session", ({ scope }) => {
   const panes = [pane("a", { questions: ["Approve the archive move?"] }), pane("b", { finished: ["Watered the roses."] })];
-  const live = [asking("d", "Allow the sprinkler to run?")];
-  for (const active of [null, "pane-shell"]) {
-    const session = scope.catchUpScopeSession(panes, active, null);
-    assert.equal(session, null, `${active}: no session there`);
-    const listed = scope.catchUpScope(panes, live, session);
-    assert.deepEqual(listed.panes.map((entry) => entry.paneId), ["pane-a", "pane-b"]);
-    assert.equal(listed.live.length, 1);
-    assert.equal(listed.others.asks, 0, "nothing is left out, so no other-sessions line");
+  const names = new Map([["pane-b", "Codex · roses"]]);
+  for (const focused of [null, "pane-shell"]) {
+    const kept = scope.catchUpScope(panes, [], focused, "pane-b", names);
+    assert.deepEqual(kept.session, { paneId: "pane-b", name: "Codex · roses", fallback: true }, `${focused}: the last agent tab stays`);
+    assert.equal(kept.pane.paneId, "pane-b");
+    const none = scope.catchUpScope(panes, [], focused, null, names);
+    assert.deepEqual(none, { session: null, pane: null, live: [] }, `${focused}: no agent tab focused yet, nothing listed`);
   }
-  // An agent that has not reported yet holds a session: its pane is listed alone.
-  const fresh = scope.catchUpScopeSession(panes, "pane-new", "Codex · new");
-  assert.deepEqual(scope.catchUpScope(panes, live, fresh).panes, []);
+  // A remembered pane that no longer holds a session is not shown.
+  assert.equal(scope.catchUpScope(panes, [], "pane-shell", "pane-gone", names).session, null);
+  // An agent that has not reported yet holds a session: its tab, empty.
+  const fresh = scope.catchUpScope(panes, [], "pane-new", "pane-a", new Map([["pane-new", "Claude Code · new"]]));
+  assert.deepEqual([fresh.session.paneId, fresh.pane], ["pane-new", null]);
   // Notes of its own make a pane a session even without an agent line (its agent exited).
-  assert.equal(scope.catchUpScopeSession(panes, "pane-b", null)?.name, "Agent b");
+  assert.equal(scope.catchUpScope(panes, [], "pane-a", null, new Map()).session.name, "Agent a");
 });
 
 test("rows name their session only in a list of several", ({ rows }) => {
