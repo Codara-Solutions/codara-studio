@@ -19,6 +19,8 @@ export function usePreviewFullscreen(enabled: boolean) {
       // An open View menu or Share prompt takes this Escape for itself, even
       // in the frame before focus has moved into it.
       if (document.querySelector(".view-menu, .share-pop")) return;
+      // A page field drops what was typed in it first.
+      if (event.target instanceof Element && event.target.closest(".viewer-pager")) return;
       event.preventDefault();
       event.stopPropagation();
       setFullscreen(false);

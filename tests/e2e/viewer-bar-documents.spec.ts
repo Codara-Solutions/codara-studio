@@ -366,8 +366,29 @@ test("PDF: page field, chip, menu zoom, full screen, copy path, reveal and find"
     // Past the end stays inside the document; Escape drops what was typed.
     await b.field.click();
     await page.keyboard.type("99");
+    await page.keyboard.press("Enter");
+    await expect(b.field).toHaveValue("6");
+    await b.field.click();
+    await page.keyboard.type("2");
+    await page.keyboard.press("Escape");
+    await expect(b.field).toHaveValue("6");
+    await expect(scroller).toBeFocused();
+    await b.field.click();
+    await page.keyboard.type("5");
+    await page.keyboard.press("Enter");
+    await expect(b.field).toHaveValue("5");
+    // Full screen, Escape in the field drops the typing, not full screen.
+    const fullscreenOn = async () => (await b.view.boundingBox())!.x > 1300;
+    await b.open();
+    await b.row("Full screen").click();
+    await expect.poll(fullscreenOn).toBe(true);
+    await b.field.click();
+    await page.keyboard.type("2");
     await page.keyboard.press("Escape");
     await expect(b.field).toHaveValue("5");
+    expect(await fullscreenOn()).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect.poll(fullscreenOn).toBe(false);
     await b.pager.getByRole("button", { name: "Previous page" }).click();
     await expect(b.field).toHaveValue("4");
     // Scrolling by hand moves the field.
