@@ -7,7 +7,7 @@ import { catchUpBareText, catchUpThread, type CatchUpMove, type CatchUpThreadIte
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoardSources";
-import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "../Terminal/terminalReveal";
+import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
@@ -141,7 +141,7 @@ export default function CatchUpPanel({
 
   // Pressing a line: that tab's terminal scrolls to where it was said, or a
   // quiet hint says it is no longer there.
-  const [hint, setHint] = useState<string | null>(null);
+  const [hint, setHint] = useState<RevealHint | null>(null);
   useEffect(() => {
     if (hint === null) return;
     const timer = window.setTimeout(() => setHint(null), 4_000);
@@ -152,10 +152,10 @@ export default function CatchUpPanel({
     const session = scope.session;
     if (!pane || !session || !needles.some((needle) => needle.trim())) return;
     const send = () => {
-      let found: boolean | null = null;
-      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (found = found ?? value) };
+      let result: TerminalRevealResult | null = null;
+      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (result = result ?? value) };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
-      setHint(found ? null : key);
+      setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
     };
     if (!session.fallback) return send();
     // The tab is not in front: go to it first, then look once it is drawn.
@@ -240,7 +240,7 @@ export default function CatchUpPanel({
           {thread.moves.length > 0 ? (
             <section className="catch-up__moves" aria-label="Your move">
               {thread.moves.map((move) => (
-                <MoveCard key={move.key} move={move} hint={hint === move.key} onPress={() => reveal(move.key, [move.title])} />
+                <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
               ))}
             </section>
           ) : (
@@ -312,16 +312,19 @@ function pressable(onPress: () => void) {
   };
 }
 
-function Hint() {
+/** A press that found nothing to show. `offScreen`: an agent that draws its own full screen (Claude Code) keeps what scrolled up inside it. */
+type RevealHint = { key: string; offScreen: boolean };
+
+function Hint({ of }: { of: RevealHint }) {
   return (
     <p className="catch-up__hint" role="status" data-testid="catch-up-hint">
-      No longer in the terminal
+      {of.offScreen ? "Not on screen: scroll up in the terminal" : "No longer in the terminal"}
     </p>
   );
 }
 
 /** One open ask: the question, then the rest of its own words. Answered in the terminal, never here. */
-function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: boolean; onPress: () => void }) {
+function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: RevealHint | null; onPress: () => void }) {
   return (
     <article className="catch-up__move" data-testid="catch-up-move" {...pressable(onPress)}>
       <h3 className="catch-up__move-label">Your move</h3>
@@ -333,7 +336,7 @@ function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: boolean; o
       ))}
       {move.pick && <p className="catch-up__move-pick">{move.pick}</p>}
       <p className="catch-up__move-meta">{move.meta}</p>
-      {hint && <Hint />}
+      {hint && <Hint of={hint} />}
     </article>
   );
 }
@@ -357,7 +360,7 @@ function Exchange({
   item: CatchUpThreadItem;
   onLink: OnLink;
   mark: CatchUpNewMark | null;
-  hint: string | null;
+  hint: RevealHint | null;
   onReveal: (key: string, needles: string[]) => void;
 }) {
   const answer = item.answer;
@@ -371,7 +374,7 @@ function Exchange({
           <p className="catch-up__me" data-testid="catch-up-prompt" {...pressable(() => onReveal(`${item.key}:me`, promptLines.slice(0, 3)))}>
             {item.prompt}
           </p>
-          {hint === `${item.key}:me` && <Hint />}
+          {hint?.key === `${item.key}:me` && <Hint of={hint} />}
         </>
       )}
       {answer && (
@@ -415,10 +418,10 @@ function Exchange({
                 <span className="catch-up__new-mark">+ New</span>
                 <CatchUpInlineText parts={parseCatchUpInline(update.line)} onLink={onLink} />
               </p>
-              {hint === `${item.key}:u${update.at}` && <Hint />}
+              {hint?.key === `${item.key}:u${update.at}` && <Hint of={hint} />}
             </Fragment>
           ))}
-          {hint === answerKey && <Hint />}
+          {hint?.key === answerKey && <Hint of={hint} />}
         </div>
       )}
     </li>

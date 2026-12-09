@@ -298,6 +298,76 @@ test("pressing a line finds where it was said in the terminal, newest first, acr
   assert.equal(reveal.findRevealRow(rows, ["", "  "]), null);
 });
 
+// Claude Code 2.1 as it drew itself in a test pane (its own full screen, no
+// scrollback): hard wraps with an indent, "❯" and "●" marks, padded rows.
+const fullScreen = (texts) => texts.map((text) => ({ text, wrapped: false }));
+const CLAUDE_WIDE = fullScreen([
+  "",
+  "",
+  '● The README says: "The tomatoes in bed 2 need water every morning at six."',
+  "",
+  "✻ Worked for 2s · done 7:26 PM",
+  "",
+  "❯ Reply with exactly this Markdown and nothing else, on one line: The quick check passed on all   ",
+  "  four garden beds. The tomatoes, the beans and the two rows of lettuce all had water this        ",
+  "  morning, so nothing needs doing before tomorrow at six.                                         ",
+  "",
+  "● I can't send that line. The README only says the tomatoes in bed 2 need water every morning at",
+  "  six. It says nothing about four beds, beans, lettuce, or whether anything was watered this",
+  "",
+  "● Background command \"Wait 25 seconds then print watering-log-ok\" completed (exit code 0)",
+  "",
+  "● The watering check finished: watering-log-ok.",
+  "",
+  "──────────────────────────────────────────────────────────────────────────────────────────────────",
+  "❯ ",
+]);
+const CLAUDE_NARROW = fullScreen([
+  "  beds. The tomatoes, the beans and the two rows of        ",
+  "  lettuce all had water this morning, so nothing needs     ",
+  "  doing before tomorrow at six.                            ",
+  "",
+  "● I can't send that line. The README only says the tomatoes",
+  "  in bed 2 need water every morning at six. It says",
+  "",
+  "❯ Use the Bash tool with run_in_background set to true to  ",
+  "  run: sleep 25 && echo watering-log-ok . Then reply only: ",
+  "",
+  "● The watering check finished: watering-log-ok.",
+]);
+
+test("real Claude Code rows: its prompt, answer and + New line are found on its screen, at any width", ({ reveal }) => {
+  const prompt = "Reply with exactly this Markdown and nothing else, on one line: **The quick check passed on all four garden beds.** The tomatoes, the beans and the two rows of lettuce all had water this morning, so nothing needs doing before tomorrow at six.";
+  assert.deepEqual(reveal.findRevealRow(CLAUDE_WIDE, [prompt]), { row: 6, rows: 1 }, "his prompt, its bold marks drawn as bold");
+  assert.deepEqual(reveal.findRevealRow(CLAUDE_WIDE, ["I can't send that line."]), { row: 10, rows: 1 });
+  assert.deepEqual(reveal.findRevealRow(CLAUDE_WIDE, ["The watering check finished: watering-log-ok."]), { row: 15, rows: 1 }, "the + New line");
+  assert.equal(reveal.findRevealRow(CLAUDE_WIDE, ["In one short sentence, what does README.md here say about the tomatoes?"]), null, "scrolled up inside Claude Code");
+  // The pane made narrower: Claude Code draws again at 59 columns.
+  assert.deepEqual(reveal.findRevealRow(CLAUDE_NARROW, ["Use the Bash tool with run_in_background set to true to run: sleep 25"]), { row: 7, rows: 1 }, "a head over a hard wrap");
+  assert.deepEqual(reveal.findRevealRow(CLAUDE_NARROW, ["The watering check finished: watering-log-ok."]), { row: 10, rows: 1 });
+  assert.equal(reveal.findRevealRow(CLAUDE_NARROW, [prompt]), null, "only its end is on screen: not where it starts");
+});
+
+test("a line drawn in a box is read across its rows, the box lines aside", ({ reveal }) => {
+  const rows = fullScreen([
+    "╭──────────────────────────────────────────╮",
+    "│ > Rename parseRow to readRow in every    │",
+    "│   file of the parser.                    │",
+    "╰──────────────────────────────────────────╯",
+    "  ⎿  Renamed parseRow to readRow in four",
+    "     files.",
+  ]);
+  assert.deepEqual(reveal.findRevealRow(rows, ["Rename parseRow to readRow in every file of the parser."]), { row: 1, rows: 1 });
+  assert.deepEqual(reveal.findRevealRow(rows, ["Renamed parseRow to readRow in four files."]), { row: 4, rows: 1 });
+});
+
+test("a full-screen app's screen does not scroll: the found row is lit where it is", ({ reveal }) => {
+  assert.deepEqual(reveal.revealPlacement({ type: "alternate", baseY: 0 }, 10), { scrollTo: null, screenRow: 10 });
+  assert.deepEqual(reveal.revealPlacement({ type: "normal", baseY: 400 }, 120), { scrollTo: 118, screenRow: 2 }, "two lines above it");
+  assert.deepEqual(reveal.revealPlacement({ type: "normal", baseY: 400 }, 1), { scrollTo: 0, screenRow: 1 });
+  assert.deepEqual(reveal.revealPlacement({ type: "normal", baseY: 400 }, 420), { scrollTo: 400, screenRow: 20 }, "on the last screen: no scroll past the end");
+});
+
 async function build(dir, entry, name) {
   const outfile = path.join(dir, `${name}.cjs`);
   await esbuild.build({

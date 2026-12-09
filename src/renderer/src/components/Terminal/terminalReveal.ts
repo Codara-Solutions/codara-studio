@@ -5,16 +5,21 @@ import type { Terminal } from "@xterm/xterm";
 // shows where it was said. The panel sends the words; each terminal looks
 // for them in its own scrollback, newest first, so nothing has to be marked
 // while the agent writes. A place scrolled out of the scrollback is not found.
+// An agent that draws its own full screen (Claude Code since 2.1) leaves no
+// scrollback at all: only what is on its screen can be lit there.
 
 export const TERMINAL_REVEAL_EVENT = "codara:terminal-reveal";
 export const TERMINAL_REVEAL_FLASH_MS = 1_400;
+
+/** "off-screen": not found on a full-screen app's screen, which keeps the rest inside itself. */
+export type TerminalRevealResult = "shown" | "gone" | "off-screen";
 
 export interface TerminalRevealDetail {
   paneId: string;
   /** What to look for, best first: the first that is found is shown. */
   needles: string[];
-  /** Called at once by the pane's terminal: whether it found and showed the place. */
-  reply: (found: boolean) => void;
+  /** Called at once by the pane's terminal. */
+  reply: (result: TerminalRevealResult) => void;
 }
 
 export interface TerminalRow {
@@ -25,10 +30,15 @@ export interface TerminalRow {
 
 const HEAD_CHARS = 40;
 
-/** Words as compared: no Markdown marks, one space, lower case. */
+// What an agent's TUI draws around words: box lines and blocks, its bullets
+// ("●", "⎿", "❯", "✻") and the status line's marks.
+const TUI_MARKS_RE = /[─-▟●○◆◇⎿❯›•✻✶✳⏵⏺▶▸]/g;
+
+/** Words as compared: no Markdown marks or TUI marks, one space, lower case. */
 function plain(text: string): string {
   return text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(TUI_MARKS_RE, " ")
     .replace(/[*_`]/g, "")
     .replace(/\s+/g, " ")
     .trim()
@@ -82,10 +92,37 @@ function bufferRows(term: Terminal): TerminalRow[] {
   return rows;
 }
 
+/**
+ * Where a found row is shown: the line to scroll to (a few lines above it),
+ * and its row on the screen then. A full-screen app's buffer is its screen
+ * and does not scroll.
+ */
+export function revealPlacement(
+  buffer: { type: "normal" | "alternate"; baseY: number },
+  row: number,
+): { scrollTo: number | null; screenRow: number } {
+  if (buffer.type === "alternate") return { scrollTo: null, screenRow: row };
+  const scrollTo = Math.max(0, Math.min(row - 2, buffer.baseY));
+  return { scrollTo, screenRow: row - scrollTo };
+}
+
 /** Shows a found row a few lines from the top and flashes it. */
 function reveal(term: Terminal, found: { row: number; rows: number }): void {
   const buffer = term.buffer.active;
-  term.scrollToLine(Math.max(0, Math.min(found.row - 2, buffer.baseY)));
+  const place = revealPlacement(buffer, found.row);
+  if (place.scrollTo === null) {
+    // xterm hides decorations while the alternate buffer is on: a plain overlay instead.
+    const screen = term.element?.querySelector<HTMLElement>(".xterm-screen");
+    if (!screen) return;
+    const height = screen.clientHeight / term.rows;
+    const flash = document.createElement("div");
+    flash.className = "terminal-reveal-flash";
+    flash.style.cssText = `position:absolute;left:0;right:0;z-index:10;top:${place.screenRow * height}px;height:${found.rows * height}px`;
+    screen.appendChild(flash);
+    window.setTimeout(() => flash.remove(), TERMINAL_REVEAL_FLASH_MS);
+    return;
+  }
+  term.scrollToLine(place.scrollTo);
   const marker = term.registerMarker(found.row - (buffer.baseY + buffer.cursorY));
   if (!marker) return;
   const decoration = term.registerDecoration({ marker, width: term.cols, height: found.rows, layer: "top" });
@@ -103,7 +140,7 @@ export function registerTerminalReveal(term: Terminal, paneId: string): () => vo
     if (!detail || detail.paneId !== paneId) return;
     const found = findRevealRow(bufferRows(term), detail.needles);
     if (found) reveal(term, found);
-    detail.reply(found !== null);
+    detail.reply(found ? "shown" : term.buffer.active.type === "alternate" ? "off-screen" : "gone");
   };
   window.addEventListener(TERMINAL_REVEAL_EVENT, onReveal);
   return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, onReveal);

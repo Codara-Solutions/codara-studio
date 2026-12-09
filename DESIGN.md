@@ -1903,10 +1903,13 @@ terminal, where the agent is.
   ask scrolls that tab's terminal to where it was said and lights the line
   for a moment (`terminalReveal.ts`); a tab not in front is brought to
   the front first. The terminal looks for the words' start in its own
-  scrollback, newest first (Markdown marks aside, soft wraps joined), so
-  nothing is marked while the agent writes. Scrolled out of the scrollback,
-  or never printed: only a quiet "No longer in the terminal" under the line
-  for four seconds. A link in an answer opens instead; a press that ends a
+  scrollback, newest first (Markdown marks, box lines and the TUI's bullets
+  aside, a line read with the next), so nothing is marked while the agent
+  writes. Scrolled out of the scrollback, or never printed: only a quiet "No
+  longer in the terminal" under the line for four seconds. Claude Code draws
+  its own full screen and keeps no scrollback: only what is on its screen
+  can be lit, and the rest says "Not on screen: scroll up in the terminal"
+  (scrolled up inside it, a second press finds it). A link in an answer opens instead; a press that ends a
   text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
@@ -1915,7 +1918,8 @@ terminal, where the agent is.
   link menu holds it too: what arrived waits until they leave. One agent's
   live line changes at most once a minute (`throttleCatchUpLive`).
 - Colour only for state: a warm card for Your move, a red edge for Failed, a
-  green bar for "+ New", muted ink for the rest.
+  green bar for "+ New" (red when that line is what made the answer Failed),
+  muted ink for the rest.
 - At most 20 exchanges per session, kept in `<codara home>/catch-up.json`
   with the panes' asks and reports; it survives a restart and closing a pane
   removes its entries. A plain instruction's result is still a Finished

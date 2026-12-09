@@ -170,7 +170,7 @@ async function openPage(browser, directory, panes, seen = null) {
   // A terminal for every pane: it records what it is asked to show, and finds it unless told otherwise.
   await page.addInitScript(() => {
     window.__reveals = [];
-    window.__revealFound = true;
+    window.__revealFound = "shown";
     window.addEventListener("codara:terminal-reveal", (event) => {
       window.__reveals.push([event.detail.paneId, event.detail.needles]);
       event.detail.reply(window.__revealFound);
@@ -358,12 +358,17 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
   ]);
   assert.equal(await page.locator('[data-testid="catch-up-hint"]').count(), 0);
   // Scrolled out of the scrollback: only a quiet hint under that line.
-  await page.evaluate(() => (window.__revealFound = false));
+  await page.evaluate(() => (window.__revealFound = "gone"));
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
   const hint = page.locator('[data-testid="catch-up-hint"]');
   await hint.waitFor({ timeout: 5_000 });
   assert.equal(await hint.textContent(), "No longer in the terminal");
   assert.equal(await page.locator('[data-testid="catch-up-exchange"]').nth(1).locator('[data-testid="catch-up-hint"]').count(), 1);
+  await hint.waitFor({ state: "detached", timeout: 6_000 });
+  // A full-screen agent (Claude Code) keeps what scrolled up inside itself: the hint says where to look.
+  await page.evaluate(() => (window.__revealFound = "off-screen"));
+  await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Is the cache per user?" }).click();
+  assert.equal(await hint.textContent(), "Not on screen: scroll up in the terminal");
   await hint.waitFor({ state: "detached", timeout: 6_000 });
   // The other tab: its own pane.
   await page.evaluate(() => window.__focus("pane-b"));
