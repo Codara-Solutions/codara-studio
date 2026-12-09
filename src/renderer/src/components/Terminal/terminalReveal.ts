@@ -34,6 +34,8 @@ const SHORT_HEAD_CHARS = 8;
 // What an agent's TUI draws around words: box lines and blocks, its bullets
 // ("●", "⎿", "❯", "✻") and the status line's marks.
 const TUI_MARKS_RE = /[─-▟●○◆◇⎿❯›•✻✶✳⏵⏺▶▸]/g;
+// A shell's or an agent's prompt drawn before his words: "> yes", "$ yes".
+const PROMPT_MARK_RE = /^[>$] ?/;
 
 /** Words as compared: no Markdown marks or TUI marks, one space, lower case. */
 function plain(text: string): string {
@@ -75,9 +77,10 @@ export function findRevealRow(rows: readonly TerminalRow[], needles: readonly st
     const head = revealHead(needle);
     if (head.length < 3) continue;
     for (let index = lines.length - 1; index >= 0; index -= 1) {
-      // A few words ("yes") are also in the agent's own lines: only where a line starts.
+      // A few words ("yes") also start the agent's own lines ("Yes, all 214 tests are
+      // green"): only a line that holds them alone, after its prompt mark.
       if (head.length < SHORT_HEAD_CHARS) {
-        if (texts[index].startsWith(head)) return { row: lines[index].row, rows: lines[index].rows };
+        if (texts[index].replace(PROMPT_MARK_RE, "") === head) return { row: lines[index].row, rows: lines[index].rows };
         continue;
       }
       const joined = index + 1 < lines.length ? `${texts[index]} ${texts[index + 1]}` : texts[index];

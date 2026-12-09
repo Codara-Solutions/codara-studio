@@ -368,12 +368,22 @@ test("a full-screen app's screen does not scroll: the found row is lit where it 
   assert.deepEqual(reveal.revealPlacement({ type: "normal", baseY: 400 }, 420), { scrollTo: 400, screenRow: 20 }, "on the last screen: no scroll past the end");
 });
 
-test("a short prompt is found only where a line starts, not inside the agent's words", ({ reveal }) => {
+test("a short prompt is found only on a line of its own, not in the agent's words", ({ reveal }) => {
   const rows = [
     { text: "❯ yes", wrapped: false },
     { text: "● I will say yes to the release once the tests pass.", wrapped: false },
+    { text: "● Yes, all 214 tests are green", wrapped: false },
   ];
-  assert.deepEqual(reveal.findRevealRow(rows, ["yes"]), { row: 0, rows: 1 });
+  assert.deepEqual(reveal.findRevealRow(rows, ["yes"]), { row: 0, rows: 1 }, "his prompt, not the answer that starts with it");
+  const marked = [
+    { text: "> yes", wrapped: false },
+    { text: "● Yes, all 214 tests are green", wrapped: false },
+    { text: "│ > go on                                  │", wrapped: false },
+    { text: "● Go on with the docs too?", wrapped: false },
+  ];
+  assert.deepEqual(reveal.findRevealRow(marked, ["yes"]), { row: 0, rows: 1 }, "drawn after a > prompt");
+  assert.deepEqual(reveal.findRevealRow(marked, ["go on"]), { row: 2, rows: 1 }, "in a box, after a > prompt");
+  assert.equal(reveal.findRevealRow(marked, ["no"]), null, "under three letters: not looked for");
 });
 
 // A terminal whose buffer holds `lines` ([text, isWrapped]) as xterm reads
@@ -435,29 +445,37 @@ test("a soft wrap on a space keeps the space: the words either side stay apart",
 test("pressing a line with the mouse gives the keyboard back to the terminal he typed in", ({ press: mod }) => {
   const saved = { window: globalThis.window, document: globalThis.document, HTMLElement: globalThis.HTMLElement };
   class FakeElement {
-    constructor(selector) {
+    constructor(selector, paneId = null) {
       this.selector = selector;
+      this.paneId = paneId;
       this.isConnected = true;
       this.focused = [];
     }
     matches(selector) {
       return selector === this.selector;
     }
+    closest(selector) {
+      return selector === "[data-terminal-pane-id]" && this.paneId ? { getAttribute: () => this.paneId } : null;
+    }
     focus(options) {
       this.focused.push(options);
       globalThis.document.activeElement = this;
     }
   }
-  const terminal = new FakeElement(".xterm-helper-textarea");
+  const terminal = new FakeElement(".xterm-helper-textarea", "agent");
+  const shell = new FakeElement(".xterm-helper-textarea", "shell");
   const line = new FakeElement("[role=button]");
   let selection = "";
   globalThis.HTMLElement = FakeElement;
   globalThis.window = { getSelection: () => ({ toString: () => selection }) };
-  globalThis.document = { activeElement: terminal };
+  globalThis.document = { activeElement: terminal, querySelectorAll: () => [shell, terminal] };
   try {
     let pressed = 0;
-    const props = mod.pressable(() => (pressed += 1));
-    const click = () => props.onClick({ target: { closest: () => null }, stopPropagation: () => {} });
+    const props = mod.pressable(() => {
+      pressed += 1;
+      return "agent";
+    });
+    const click = (target = { closest: () => null }) => props.onClick({ target, stopPropagation: () => {} });
     props.onPointerDown();
     document.activeElement = line;
     click();
@@ -479,6 +497,29 @@ test("pressing a line with the mouse gives the keyboard back to the terminal he 
     click();
     assert.equal(pressed, 2);
     assert.equal(document.activeElement, line);
+    selection = "";
+
+    // Typing in the shell beside the agent: the press makes the agent pane the
+    // active one, so the agent's terminal takes the keys, not the shell.
+    document.activeElement = shell;
+    props.onPointerDown();
+    document.activeElement = line;
+    click();
+    assert.equal(pressed, 3);
+    assert.equal(document.activeElement, terminal, "the keys go to the pane the press shows");
+    assert.deepEqual(shell.focused, []);
+
+    // A link opens and keeps nothing for the next press.
+    document.activeElement = terminal;
+    props.onPointerDown();
+    document.activeElement = line;
+    click({ closest: () => ({}) });
+    assert.equal(pressed, 3);
+    terminal.focused = [];
+    props.onKeyDown({ target: 1, currentTarget: 1, key: "Enter", preventDefault: () => {} });
+    click();
+    assert.equal(pressed, 5);
+    assert.deepEqual(terminal.focused, [], "the link's pointer down is spent");
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete globalThis[key];

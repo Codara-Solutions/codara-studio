@@ -148,10 +148,11 @@ export default function CatchUpPanel({
     const timer = window.setTimeout(() => setHint(null), 4_000);
     return () => window.clearTimeout(timer);
   }, [hint]);
-  const reveal = (key: string, needles: string[]) => {
+  /** Returns the pane it shows, the one his keys go to after the press. */
+  const reveal = (key: string, needles: string[]): string | null => {
     const pane = scope.pane;
     const session = scope.session;
-    if (!pane || !session || !needles.some((needle) => needle.trim())) return;
+    if (!pane || !session || !needles.some((needle) => needle.trim())) return null;
     const send = () => {
       let result: TerminalRevealResult | null = null;
       const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (result = result ?? value) };
@@ -159,10 +160,14 @@ export default function CatchUpPanel({
       // No terminal answered (not drawn yet): it said nothing about the words.
       setHint(result === null || result === "shown" ? null : { key, offScreen: result === "off-screen" });
     };
-    if (!session.fallback) return send();
-    // The tab is not in front: go to it first, then look once it is drawn.
-    getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId });
-    requestAnimationFrame(() => requestAnimationFrame(send));
+    if (session.fallback) {
+      // The pane is not the focused one: go to it first, then look once it is drawn.
+      getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId });
+      requestAnimationFrame(() => requestAnimationFrame(send));
+    } else {
+      send();
+    }
+    return session.paneId;
   };
 
   const empty = scope.session === null;
@@ -303,7 +308,7 @@ function Hint({ of }: { of: RevealHint }) {
 }
 
 /** One open ask: the question, then the rest of its own words. Answered in the terminal, never here. */
-function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: RevealHint | null; onPress: () => void }) {
+function MoveCard({ move, hint, onPress }: { move: CatchUpMove; hint: RevealHint | null; onPress: () => string | null }) {
   return (
     <article className="catch-up__move" data-testid="catch-up-move" {...pressable(onPress)}>
       <h3 className="catch-up__move-label">Your move</h3>
@@ -340,7 +345,7 @@ function Exchange({
   onLink: OnLink;
   mark: CatchUpNewMark | null;
   hint: RevealHint | null;
-  onReveal: (key: string, needles: string[]) => void;
+  onReveal: (key: string, needles: string[]) => string | null;
 }) {
   const answer = item.answer;
   const promptLines = (item.prompt ?? "").split("\n").filter((line) => line.trim());
