@@ -159,17 +159,25 @@ test("a zoom step taken before the tab's zoom has loaded is kept, not lost", asy
   try {
     // The tab's zoom loads on its own (BrowserPageZoom is a separate chunk).
     // Held here, as a slow disk or a busy machine holds it, the chip and the
-    // zoom row already show the tab's level.
-    await app.evaluate(({ BrowserWindow }) => {
-      const g = globalThis as unknown as { __zoomChunk?: { asked: number; release: () => void } };
-      const waiting: Array<() => void> = [];
-      g.__zoomChunk = { asked: 0, release: () => waiting.splice(0).forEach((go) => go()) };
-      BrowserWindow.getAllWindows()[0]!.webContents.session.webRequest.onBeforeRequest((details, callback) => {
-        if (!/\/BrowserPageZoom-[^/]*\.js$/.test(details.url)) return callback({});
-        g.__zoomChunk!.asked += 1;
-        waiting.push(() => callback({}));
+    // zoom row already show the tab's level. Right after boot a main-process
+    // evaluate can fail ("Resulting promise was garbage collected") although
+    // its body ran, as crash-diagnostics.spec.ts notes: this one keeps its
+    // state on globalThis, so it is repeated until it answers.
+    await expect(async () => {
+      await app.evaluate(({ BrowserWindow }) => {
+        const g = globalThis as unknown as { __zoomChunk?: { asked: number; waiting: Array<() => void>; release: () => void } };
+        const held = (g.__zoomChunk ??= {
+          asked: 0,
+          waiting: [],
+          release: () => held.waiting.splice(0).forEach((go) => go()),
+        });
+        BrowserWindow.getAllWindows()[0]!.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+          if (!/\/BrowserPageZoom-[^/]*\.js$/.test(details.url)) return callback({});
+          held.asked += 1;
+          held.waiting.push(() => callback({}));
+        });
       });
-    });
+    }).toPass({ timeout: 10_000 });
     const asked = () => app.evaluate(() => (globalThis as unknown as { __zoomChunk: { asked: number } }).__zoomChunk.asked);
     const tabId = await openBrowserTab(fixture, "", TITLE);
     await expect.poll(asked, { message: "the zoom chunk was asked for, and is held" }).toBeGreaterThan(0);
@@ -181,7 +189,9 @@ test("a zoom step taken before the tab's zoom has loaded is kept, not lost", asy
     await menu.getByRole("menuitem", { name: "Zoom in" }).click();
     expect(await guestZoom(app, TITLE)).toBe(1);
     // Once the zoom is there, the step runs: the click was not lost.
-    await app.evaluate(() => (globalThis as unknown as { __zoomChunk: { release: () => void } }).__zoomChunk.release());
+    await expect(async () => {
+      await app.evaluate(() => (globalThis as unknown as { __zoomChunk: { release: () => void } }).__zoomChunk.release());
+    }).toPass({ timeout: 10_000 });
     await expect(chip).toHaveText("110%");
     await expect(menu.getByRole("menuitem", { name: "Zoom 110%, reset" })).toBeVisible();
     await expect.poll(() => guestZoom(app, TITLE)).toBe(1.1);
