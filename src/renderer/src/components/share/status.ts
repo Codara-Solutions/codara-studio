@@ -17,11 +17,11 @@ export function loadShareStatus(): Promise<ShareStatus> {
   return pending;
 }
 
-/** The share status, or null until main answered. */
-export function useShareStatus(): ShareStatus | null {
+/** The share status, or null until main answered (or while not asked for). */
+export function useShareStatus(ask = true): ShareStatus | null {
   const [status, setStatus] = useState<ShareStatus | null>(cached);
   useEffect(() => {
-    if (status) return;
+    if (status || !ask) return;
     let live = true;
     void loadShareStatus().then((next) => {
       if (live) setStatus(next);
@@ -29,6 +29,6 @@ export function useShareStatus(): ShareStatus | null {
     return () => {
       live = false;
     };
-  }, [status]);
+  }, [status, ask]);
   return status;
 }

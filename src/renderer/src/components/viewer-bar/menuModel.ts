@@ -57,6 +57,11 @@ export interface ZoomRowSpec {
   onZoomIn: () => void;
   /** Back to how the file opened. */
   onReset: () => void;
+  /**
+   * Gives the zoomed viewer focus. Called as the menu closes after a step, so
+   * the zoom keys reach the document and not the whole window.
+   */
+  focus?: () => void;
 }
 
 export interface ViewMenuSpec {

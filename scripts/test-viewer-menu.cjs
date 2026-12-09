@@ -6,8 +6,7 @@
 //   node scripts/test-viewer-menu.cjs
 //
 // These parts are pure, so they run here as bundled TypeScript. The bar and
-// menu on screen get their end-to-end spec with the pull request that wires
-// them into the file tabs.
+// menu on screen are tests/e2e/viewer-bar-menu.spec.ts.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -164,6 +163,23 @@ async function main() {
     assert.equal(ready.tools[1].chord, undefined);
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html" }))).tools, ["find"]);
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", preview: false, reload: noop }))).tools, ["find"]);
+  });
+
+  test("an HTML page the editor cannot read keeps its bar in Preview; Markdown and code wait for their text", () => {
+    for (const status of ["loading", "toolarge", "binary", "error"]) {
+      assert.equal(M.fileBarShown("html", status, true), true, status);
+      assert.equal(M.fileBarShown("html", status, false), false, status);
+      assert.equal(M.fileBarShown("markdown", status, true), false, status);
+      assert.equal(M.fileBarShown("code", status, false), false, status);
+    }
+    for (const kind of ["markdown", "html", "code"]) assert.equal(M.fileBarShown(kind, "ready", false), true, kind);
+    const unread = M.fileViewMenu(input({ kind: "html", canShare: false, canCopySource: false, reload: noop, devTools: noop }));
+    assert.deepEqual(ids(unread).share, ["copy-path", "open-browser", "reveal"]);
+    assert.deepEqual(ids(unread).tools, ["find", "reload", "devtools"]);
+  });
+
+  test("a remote HTML file offers no Open in browser: a browser tab cannot load ssh://", () => {
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).share, ["share", "copy-source", "copy-path", "reveal"]);
   });
 
   test("code: word wrap, copy path, reveal and find; nothing it never had", () => {

@@ -46,6 +46,7 @@ export default function BrowserPageZoom({
   shown = true,
   initialZoom = 1,
   onZoomChange,
+  onLevel,
 }: {
   rootRef: RefObject<HTMLElement>;
   webviewRef: RefObject<Electron.WebviewTag | null>;
@@ -56,6 +57,11 @@ export default function BrowserPageZoom({
   initialZoom?: number;
   /** Every change of the level, to save it with the tab. */
   onZoomChange?: (zoom: number) => void;
+  /**
+   * Given, the level and its steps go there (an HTML file tab's bar shows
+   * them) and this draws no chip of its own; null once the page is gone.
+   */
+  onLevel?: (zoom: { level: number; apply: (action: ZoomAction) => void } | null) => void;
 }) {
   const [zoom, setZoom] = useState(() => Math.min(MAX, Math.max(MIN, initialZoom)));
   const latest = useRef({ zoom, ready, shown });
@@ -184,6 +190,14 @@ export default function BrowserPageZoom({
     [webviewRef, act],
   );
 
+  const onLevelRef = useRef(onLevel);
+  onLevelRef.current = onLevel;
+  const handsLevel = onLevel !== undefined;
+  useEffect(() => {
+    onLevelRef.current?.(ready ? { level: zoom, apply: act } : null);
+  }, [ready, zoom, act]);
+  useEffect(() => () => onLevelRef.current?.(null), []);
+
   // Screen readers hear the level when it changes, chip or not.
   const announce = (
     <span className="spark-sr-only" aria-live="polite">
@@ -196,7 +210,7 @@ export default function BrowserPageZoom({
   return (
     <>
       {announce}
-      {!atDefault && (
+      {!atDefault && !handsLevel && (
         <button
           type="button"
           className="spark-btn"

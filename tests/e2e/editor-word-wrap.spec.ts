@@ -7,7 +7,7 @@ import { join } from "node:path";
 // Word wrap in the file editor, in a real app on files whose lines are
 // thousands of characters long:
 // - a .txt file wraps by default (no sideways scroll), a .ts file does not
-// - Alt+Z (and the Wrap control in the editor's footer) flips it, and that
+// - Alt+Z (and Word wrap in the View menu) flips it, and that
 //   choice sticks for every file
 // - unwrapped, the editor scrolls sideways to the far end of the line, and its
 //   horizontal scrollbar thumb is visible
@@ -79,6 +79,19 @@ const scroller = (page: Page) =>
     return { clientWidth: s.clientWidth, scrollWidth: s.scrollWidth, scrollLeft: s.scrollLeft };
   });
 
+// Word wrap is a check row in the file tab's View menu.
+async function expectWrap(page: Page, on: boolean): Promise<void> {
+  await page.locator(".viewer-bar__view:visible").click();
+  await expect(page.getByRole("menuitemcheckbox", { name: "Word wrap" })).toHaveAttribute("aria-checked", String(on));
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
+}
+
+async function toggleWrapInMenu(page: Page): Promise<void> {
+  await page.locator(".viewer-bar__view:visible").click();
+  await page.getByRole("menuitemcheckbox", { name: "Word wrap" }).click();
+}
+
 const isWrapped = (page: Page) => async () => {
   const m = await scroller(page);
   return m.scrollWidth <= m.clientWidth;
@@ -93,7 +106,7 @@ test("word wrap: a file opened after another gets the right wrap, in both orders
     await openFile(page, "long-code", "code0");
     await expect.poll(isWrapped(page)).toBe(false);
     await openFile(page, "long-notes", "word0");
-    await expect(page.getByRole("button", { name: "Word wrap" })).toHaveAttribute("aria-pressed", "true");
+    await expectWrap(page, true);
     await expect.poll(isWrapped(page)).toBe(true);
     await openFile(page, "other-code", "other0");
     await expect.poll(isWrapped(page)).toBe(false);
@@ -111,7 +124,7 @@ test("word wrap: a saved choice applies to files opened later", async () => {
     await page.keyboard.press("Alt+z");
     await expect.poll(isWrapped(page)).toBe(true);
     await openFile(page, "other-code", "other0");
-    await expect(page.getByRole("button", { name: "Word wrap" })).toHaveAttribute("aria-pressed", "true");
+    await expectWrap(page, true);
     await expect.poll(isWrapped(page)).toBe(true);
   } finally {
     await app.close();
@@ -127,7 +140,7 @@ for (const [saved, firstFile, expectWrapped] of [
     const { app, page } = await launch("codara-classic", { editorWordWrap: saved });
     try {
       await openFile(page, firstFile, firstFile === "long-code" ? "code0" : "word0");
-      await expect(page.getByRole("button", { name: "Word wrap" })).toHaveAttribute("aria-pressed", String(expectWrapped));
+      await expectWrap(page, expectWrapped);
       await expect.poll(isWrapped(page)).toBe(expectWrapped);
     } finally {
       await app.close();
@@ -142,8 +155,7 @@ test(`word wrap: default by file type, Alt+Z, and sideways scroll when off (${th
   const { app, page } = await launch(theme);
   try {
     await openFile(page, "long-notes", "word0");
-    const wrapButton = page.getByRole("button", { name: "Word wrap" });
-    await expect(wrapButton).toHaveAttribute("aria-pressed", "true");
+    await expectWrap(page, true);
     let m = await scroller(page);
     expect(m.scrollWidth).toBeLessThanOrEqual(m.clientWidth);
     // The far end of the long line is on screen without scrolling.
@@ -153,7 +165,7 @@ test(`word wrap: default by file type, Alt+Z, and sideways scroll when off (${th
     // Alt+Z turns it off for this file and the choice is saved.
     await page.locator(".cm-line").first().click();
     await page.keyboard.press("Alt+z");
-    await expect(wrapButton).toHaveAttribute("aria-pressed", "false");
+    await expectWrap(page, false);
     m = await scroller(page);
     expect(m.scrollWidth).toBeGreaterThan(m.clientWidth * 10);
     expect(m.scrollLeft).toBe(0);
@@ -204,19 +216,19 @@ test(`word wrap: default by file type, Alt+Z, and sideways scroll when off (${th
     expect(thumb).toContain("var(--muted-2)");
 
     // The explicit choice wins over the file type: the .ts file stays unwrapped
-    // while on, and the footer control turns it back on.
+    // while on, and Word wrap in the View menu turns it back on.
     await openFile(page, "long-code", "code0");
-    await expect(wrapButton).toHaveAttribute("aria-pressed", "false");
+    await expectWrap(page, false);
     m = await scroller(page);
     expect(m.scrollWidth).toBeGreaterThan(m.clientWidth);
     await page.locator(".cm-line").first().click();
     await page.keyboard.press("Control+Home");
-    await wrapButton.click();
-    await expect(wrapButton).toHaveAttribute("aria-pressed", "true");
+    await toggleWrapInMenu(page);
     await expect.poll(isWrapped(page)).toBe(true);
-    // Clicking the control leaves the editor focused, so typing still lands.
+    // The menu gives focus back to the editor, so typing still lands.
     await page.keyboard.type("Z");
     await expect(page.locator(".cm-content:visible")).toContainText("Zconst");
+    await expectWrap(page, true);
     await proof(page, "4-ts-wrap-on-by-control");
   } finally {
     await app.close();
