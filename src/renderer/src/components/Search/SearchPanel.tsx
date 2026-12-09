@@ -97,13 +97,67 @@ function buildRows(state: ResultsState, collapsed: Set<string>): Row[] {
   return rows;
 }
 
+// The last search, so a restart brings it back. The panel is mounted on its
+// first open, so the read never runs at boot.
+const SAVED_KEY = "codara.findInFiles";
+
+interface SavedSearch {
+  query: string;
+  isRegex: boolean;
+  caseSensitive: boolean;
+  wholeWord: boolean;
+  includeGlobs: string;
+  excludeGlobs: string;
+}
+
+const EMPTY_SEARCH: SavedSearch = {
+  query: "",
+  isRegex: false,
+  caseSensitive: false,
+  wholeWord: false,
+  includeGlobs: "",
+  excludeGlobs: "",
+};
+
+// localStorage is user-editable: anything not of the expected type is dropped.
+function loadSavedSearch(): SavedSearch {
+  let value: Record<string, unknown>;
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(SAVED_KEY) ?? "null");
+    if (!parsed || typeof parsed !== "object") return EMPTY_SEARCH;
+    value = parsed as Record<string, unknown>;
+  } catch {
+    return EMPTY_SEARCH;
+  }
+  const text = (key: keyof SavedSearch) => (typeof value[key] === "string" ? (value[key] as string) : "");
+  return {
+    query: text("query"),
+    isRegex: value.isRegex === true,
+    caseSensitive: value.caseSensitive === true,
+    wholeWord: value.wholeWord === true,
+    includeGlobs: text("includeGlobs"),
+    excludeGlobs: text("excludeGlobs"),
+  };
+}
+
 export default function SearchPanel({ open, cwd, onClose, onOpenFile }: Props) {
-  const [query, setQuery] = useState("");
-  const [isRegex, setIsRegex] = useState(false);
-  const [caseSensitive, setCaseSensitive] = useState(false);
-  const [wholeWord, setWholeWord] = useState(false);
-  const [includeGlobs, setIncludeGlobs] = useState("");
-  const [excludeGlobs, setExcludeGlobs] = useState("");
+  const [saved] = useState(loadSavedSearch);
+  const [query, setQuery] = useState(saved.query);
+  const [isRegex, setIsRegex] = useState(saved.isRegex);
+  const [caseSensitive, setCaseSensitive] = useState(saved.caseSensitive);
+  const [wholeWord, setWholeWord] = useState(saved.wholeWord);
+  const [includeGlobs, setIncludeGlobs] = useState(saved.includeGlobs);
+  const [excludeGlobs, setExcludeGlobs] = useState(saved.excludeGlobs);
+
+  useEffect(() => {
+    const next: SavedSearch = { query, isRegex, caseSensitive, wholeWord, includeGlobs, excludeGlobs };
+    try {
+      if (JSON.stringify(next) === JSON.stringify(EMPTY_SEARCH)) window.localStorage.removeItem(SAVED_KEY);
+      else window.localStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch {
+      // Storage full or unavailable: the search still works, it just is not kept.
+    }
+  }, [query, isRegex, caseSensitive, wholeWord, includeGlobs, excludeGlobs]);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const [results, dispatch] = useReducer(resultsReducer, undefined, () => ({
     groups: [],
