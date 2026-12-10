@@ -2015,7 +2015,7 @@ function EditorSettings() {
       <SettingsSection title="Opening files">
         <ToggleRow
           title="Remember the view per file"
-          desc="A file opens again with the mode, zoom, View toggles and place it was left with, after its tab was closed and after a restart. Off, it opens fresh each time and forgets what was remembered."
+          desc="A file opens again with the mode, zoom, View toggles and place it was left with, after its tab closed and after a restart. Off, files open fresh and what was kept is forgotten."
           {...bindToggle("rememberFileViews", preferences, setPreference)}
         />
         <SelectRow
