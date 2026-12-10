@@ -2,6 +2,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNo
 import type { PreviewKind } from "./previewKind";
 import { pathToFileUrl } from "../../lib/pathToFileUrl";
 import { isRemotePath } from "@shared/remote";
+import { useFileTabBar } from "../viewer-bar/fileTabBar";
+import { typeAndSize } from "../viewer-bar/mediaMenus";
+import MediaPreview from "./MediaPreview";
 
 // Heavy pdf.js / docx-preview chunks stay out of the eager bundle — same
 // pattern as the lazy mermaid renderer in markdown-preview/MermaidBlock.tsx.
@@ -41,6 +44,10 @@ export default function FilePreview({
   const [missing, setMissing] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
+  // In a file tab, an image, a player and a board draw the tab's bar and
+  // View menu, which holds full screen: no floating button over them.
+  const tab = useFileTabBar();
+  const floatingAction = tab ? null : toolbarAction;
 
   // Blob fallback: pull bytes over IPC and objectURL them when the direct
   // file:// load errors out (and eagerly for remote files, which have no
@@ -128,7 +135,7 @@ export default function FilePreview({
   if (kind === "whiteboard") {
     return (
       <div style={{ ...hostStyle, overflow: "hidden" }}>
-        {toolbarAction && <FloatingPreviewAction>{toolbarAction}</FloatingPreviewAction>}
+        {floatingAction && <FloatingPreviewAction>{floatingAction}</FloatingPreviewAction>}
         <Suspense
           fallback={
             <div style={{ margin: "auto", color: "var(--muted)", fontSize: 12 }}>
@@ -211,8 +218,6 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
           />
         </Suspense>
       </div>
@@ -240,6 +245,8 @@ export default function FilePreview({
               }}
               toolbarAction={toolbarAction}
               forceLocalToolbar={forceLocalToolbar}
+              tab={kind === "image" ? tab : null}
+              facts={typeAndSize(path, stat?.size)}
             />
           </Suspense>
         )}
@@ -263,8 +270,6 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
           />
         </Suspense>
       </div>
@@ -287,8 +292,6 @@ export default function FilePreview({
             key={path}
             path={path}
             mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
           />
         </Suspense>
       </div>
@@ -305,71 +308,28 @@ export default function FilePreview({
             </div>
           }
         >
-          <SpreadsheetPreview
-            key={path}
-            path={path}
-            mtimeMs={stat?.mtimeMs ?? 0}
-            toolbarAction={toolbarAction}
-            forceLocalToolbar={forceLocalToolbar}
-          />
+          <SpreadsheetPreview key={path} path={path} mtimeMs={stat?.mtimeMs ?? 0} />
         </Suspense>
       </div>
     );
   }
 
-  if (kind === "video") {
-    return (
-      <div style={hostStyle}>
-        {toolbarAction && <FloatingPreviewAction>{toolbarAction}</FloatingPreviewAction>}
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            padding: 24,
-          }}
-        >
-          <video
-            key={src}
-            src={src}
-            controls
-            onError={() => {
-              if (!blobUrl) activateBlobFallback();
-              else setLoadFailed(true);
-            }}
-            style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 4, outline: "none" }}
-          />
-        </div>
-      </div>
-    );
-  }
-
-  // audio
+  // video or audio
   return (
     <div style={hostStyle}>
-      {toolbarAction && <FloatingPreviewAction>{toolbarAction}</FloatingPreviewAction>}
-      <div
-        style={{
-          flex: 1,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 24,
+      {floatingAction && <FloatingPreviewAction>{floatingAction}</FloatingPreviewAction>}
+      <MediaPreview
+        key={path}
+        kind={kind === "video" ? "video" : "audio"}
+        path={path}
+        src={src}
+        size={stat?.size ?? null}
+        onError={() => {
+          if (!blobUrl) activateBlobFallback();
+          else setLoadFailed(true);
         }}
-      >
-        <audio
-          key={src}
-          src={src}
-          controls
-          onError={() => {
-            if (!blobUrl) activateBlobFallback();
-            else setLoadFailed(true);
-          }}
-          style={{ width: "min(480px, 100%)" }}
-        />
-      </div>
+        tab={tab}
+      />
     </div>
   );
 }

@@ -19,7 +19,9 @@ import {
 // words, then values and keys, then one end column that holds the check of a
 // toggle or the arrow of a sub-menu, so every row ends on one line.
 
-const SUB_ROWS = '[role="menuitemradio"]:not([disabled])';
+const SUB_ROWS = '[role="menuitemradio"]:not([disabled]), [role="menuitemcheckbox"]:not([disabled])';
+/** Where a list starts: its ticked choice, unless that one cannot change (the last shown column). */
+export const SUB_START = '[aria-checked="true"]:not([disabled])';
 
 export default function ViewMenu({
   spec,
@@ -96,28 +98,41 @@ export default function ViewMenu({
   const subRow = openSub ? findRow(spec, openSub) : null;
   return (
     <div ref={rootRef} className="view-menu">
-      {menuSections(spec).map((section) =>
-        section.id === "zoom" ? (
-          <ZoomRow key="zoom" zoom={section.zoom} />
-        ) : (
-          <div key={section.id} role="group" aria-label={section.title ?? undefined}>
-            {section.title ? (
-              <div className="bp-menu__head" aria-hidden>
-                {section.title}
-              </div>
-            ) : null}
-            {section.rows.map(rowOf)}
-          </div>
-        ),
-      )}
-      {spec.note ? <div className="bp-menu__note">{spec.note}</div> : null}
+      {/* The rows scroll when the window is short; the sub-menu stays outside
+          this box so the scroll never clips it. It was placed against its row,
+          so a scroll closes it. */}
+      <div
+        className="view-menu__rows"
+        onScroll={() => {
+          if (!openSub) return;
+          const inSub = rootRef.current?.querySelector(".view-menu__sub")?.contains(document.activeElement) ?? false;
+          setOpenSub(null);
+          if (inSub) rootRef.current?.querySelector<HTMLElement>(`[data-view-row="${CSS.escape(openSub)}"]`)?.focus({ preventScroll: true });
+        }}
+      >
+        {menuSections(spec).map((section) =>
+          section.id === "zoom" ? (
+            <ZoomRow key="zoom" zoom={section.zoom} />
+          ) : (
+            <div key={section.id} role="group" aria-label={section.title ?? undefined}>
+              {section.title ? (
+                <div className="bp-menu__head" aria-hidden>
+                  {section.title}
+                </div>
+              ) : null}
+              {section.rows.map(rowOf)}
+            </div>
+          ),
+        )}
+        {spec.note ? <div className="bp-menu__note">{spec.note}</div> : null}
+      </div>
       {subRow?.options ? (
         <Submenu
           id={subId}
           row={subRow}
           boundsRef={boundsRef}
           onPick={(pick) => {
-            onDone();
+            if (!subRow.multiple) onDone();
             pick();
           }}
           onBack={closeSub}
@@ -217,7 +232,7 @@ export function Submenu({
     const at = placeSubmenu(menuBox, anchor.getBoundingClientRect(), { width: panel.offsetWidth, height: panel.offsetHeight }, bounds);
     // Absolute inside the fixed menu: its padding box is the origin.
     setPlace({ ...at, x: at.left - menuBox.left - menu.clientLeft, y: at.top - menuBox.top - menu.clientTop });
-    const start = panel.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel.querySelector<HTMLElement>(SUB_ROWS);
+    const start = panel.querySelector<HTMLElement>(SUB_START) ?? panel.querySelector<HTMLElement>(SUB_ROWS);
     start?.focus({ preventScroll: true });
   }, [row.id, boundsRef]);
 
@@ -254,9 +269,10 @@ export function Submenu({
         <button
           key={option.id}
           type="button"
-          role="menuitemradio"
+          role={row.multiple ? "menuitemcheckbox" : "menuitemradio"}
           aria-checked={Boolean(option.selected)}
           className="spark-menu-item"
+          disabled={option.disabled}
           onClick={() => onPick(option.onSelect)}
         >
           <span className="bp-menu__label">{option.label}</span>

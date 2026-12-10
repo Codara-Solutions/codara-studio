@@ -1,0 +1,44 @@
+/* The page field of the PDF, Word and slides bar (DESIGN.md, "Viewer bar and
+   View menu"): the app's spark-btn and bp-chip, nothing new in colour. */
+
+/* Docked, the bar's controls sit in the chrome band's pointer-none slot. */
+.viewer-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  pointer-events: auto;
+}
+.viewer-pager__step {
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.viewer-pager__step--back svg {
+  transform: scaleX(-1);
+}
+.viewer-pager__field {
+  height: 22px;
+  min-width: 30px;
+  padding: 0 6px;
+  color: var(--ink);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.viewer-pager__field:focus {
+  outline: none;
+  border-color: var(--accent-edge);
+  box-shadow: var(--focus-ring);
+}
+.viewer-pager__count {
+  padding: 0 2px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

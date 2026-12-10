@@ -506,6 +506,9 @@ the current Firefox and on ESR 153.
 `test-ipc-gate-default`, `test-trusted-sender`, `test-fs-sandbox`,
 `test-navigation-allowlist`, `test-declared-deps` (every module the main and
 preload bundles load at runtime is a declared dependency),
+`test-lockfile-security-floors` (every copy of a package with a fixed
+security advisory, in both lockfiles, is at or above the fixed version, and
+the overrides that hold Pi's pinned copies up are still there),
 `test-bundled-resources`, `test-renderer-chunks.mjs` (size budget of the
 renderer's JavaScript), `test-appimage-launch` (only the process running
 from an AppImage's mount keeps its APPIMAGE, so electron-updater cannot
@@ -698,6 +701,20 @@ saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
 runs the bar and menu on Markdown, HTML and code tabs in the built app),
+`test-viewer-menu-data` (the CSV table's and the workbook's View menus: the
+old View settings panel as rows, reading rows locked while a cell is edited,
+one column always shown, Source rows, rows and columns on a workbook's bar;
+`tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
+`test-viewer-menu-media` (the image's, players' and board's View menus: what
+their bars say, Playback in place of Zoom, no full screen for a sound, the
+volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
+built app),
+`test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
+these tabs had before and no new one, and the page field's page from the
+scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+`test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
+a saved-scroll restore still running, and after Next or Previous focus is
+back in the document, so Escape leaves full screen),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),

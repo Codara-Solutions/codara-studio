@@ -64,6 +64,9 @@ import LiveBoard from "./LiveBoard";
 import LiveRunHero from "./LiveRunHero";
 import NodeFlowEditor from "./flow/NodeFlowEditor";
 import SentenceBuilder from "./flow/SentenceBuilder";
+import type { SentenceDraft } from "./flow/sentence-model";
+import { useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
+import type { AutomationsTabView } from "../../tabs/types";
 import type { LoomPreset } from "./flow/presets";
 import SkippedHistoryRow, { mergeTimeline } from "./SkippedHistoryRow";
 import { missedRunsSummary, precheckSummary } from "@shared/automation-catchup";
@@ -91,6 +94,10 @@ export interface Props {
   onOpenRunChat?: (runId: string) => void;
   // Opens a Cora chat with this text waiting in its message box.
   onAskCora?: (prompt: string) => void;
+  // The search word and New automation form saved on the tab
+  // (AutomationsTab.view), and where changes go.
+  view?: AutomationsTabView;
+  onViewChange?: (scope: string, patch: TabViewPatch<AutomationsTabView>) => void;
 }
 
 // view: rail + detail. create/edit: the node-flow editor owns the stage.
@@ -131,9 +138,22 @@ export default function AutomationsPage({
   active,
   onOpenRunChat,
   onAskCora,
+  view,
+  onViewChange,
 }: Props): React.ReactElement {
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
-  const [search, setSearch] = useState("");
+  // A workspace switch unmounts this page: the search word and a New
+  // automation form not created yet come back from the tab. Both are typed,
+  // so they wait here and go to the tab when it is left.
+  const memory = useTabViewMemory({ scope: workspaceId, view, save: onViewChange, active });
+  const [search, setSearchState] = useState(() => memory.read()?.search ?? "");
+  const setSearch = useCallback(
+    (next: string) => {
+      setSearchState(next);
+      memory.hold({ search: next || undefined });
+    },
+    [memory],
+  );
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
@@ -144,7 +164,13 @@ export default function AutomationsPage({
   const names = useMemo(() => new Map(jobs.map((job) => [job.id, job.name])), [jobs]);
   const [loading, setLoading] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mode, setMode] = useState<Mode>({ kind: "view" });
+  const [mode, setMode] = useState<Mode>(() => (memory.read()?.draft ? { kind: "create" } : { kind: "view" }));
+  const sentenceOpen = mode.kind === "create" && !mode.flow;
+  const keepDraft = useCallback((draft: SentenceDraft) => memory.hold({ draft }), [memory]);
+  useEffect(() => {
+    // Created, cancelled or carried on in the flow editor: nothing to bring back.
+    if (!sentenceOpen && memory.read()?.draft) memory.hold({ draft: undefined });
+  }, [sentenceOpen, memory]);
   const [liveRun, setLiveRun] = useState<RunState | null>(null);
   const [subTab, setSubTab] = useState<SubTab>(() => {
     try {
@@ -722,6 +748,8 @@ export default function AutomationsPage({
                   onCreate={handleCreate}
                   onCancel={() => setMode({ kind: "view" })}
                   onOpenFlow={(flow) => setMode({ kind: "create", flow })}
+                  initialDraft={memory.read()?.draft}
+                  onDraftChange={keepDraft}
                 />
               ) : (
                 <NodeFlowEditor

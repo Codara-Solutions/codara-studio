@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import type { ZoomAction } from "../zoom/zoom-math";
+import type { CsvViewHandle } from "./dataMenus";
 
-// What a viewer inside a file tab hands up to the tab's bar: its zoom, and the
-// tools only it can run (an HTML page's reload and developer tools). The tab
-// owns one store; the viewer writes into it and only the bar reads it, so a
-// zoom step re-renders the bar and not the whole editor pane.
+// What a viewer inside a file tab hands up to the tab's bar: its zoom, the
+// tools only it can run (an HTML page's reload and developer tools) and a CSV
+// table's view settings. The tab owns one store; the viewer writes into it and
+// only the bar reads it, so a zoom step re-renders the bar and not the whole
+// editor pane.
 
 export interface ViewerZoomHandle {
   level: number;
@@ -13,10 +15,24 @@ export interface ViewerZoomHandle {
   focus: () => void;
 }
 
+/** A paged document's place: the page (or slide) at the top of the pane. */
+export interface ViewerPagerHandle {
+  unit: "page" | "slide";
+  /** 1-based. */
+  current: number;
+  count: number;
+  /** Scrolls to that page's top. */
+  go: (page: number) => void;
+  /** Gives the document focus back after the pager took it. */
+  focus: () => void;
+}
+
 export interface ViewerControls {
   zoom?: ViewerZoomHandle;
+  pager?: ViewerPagerHandle;
   reload?: () => void;
   devTools?: () => void;
+  csv?: CsvViewHandle;
 }
 
 export interface ViewerControlsStore {

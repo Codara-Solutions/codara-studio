@@ -62,6 +62,10 @@ import { shareableKind } from "@shared/share";
 import { SharePrompt, useSharePrompt } from "./share/ShareButton";
 import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
+import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
+import { CsvBar } from "./viewer-bar/dataMenus";
+import DocumentBar from "./viewer-bar/DocumentBar";
+import { documentKind } from "./viewer-bar/documentMenus";
 import {
   createViewerControlsStore,
   useViewerControls,
@@ -271,6 +275,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       : previewKind === null && !isCsv
         ? "code"
         : null;
+  // PDF, Word and slides carry it too, with their page field (DocumentBar).
+  const docKind = documentKind(previewKind);
   const controlsStore = useMemo(() => createViewerControlsStore(), []);
   const paneRef = useRef<HTMLDivElement>(null);
   const viewButtonRef = useRef<HTMLButtonElement>(null);
@@ -710,6 +716,20 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       find: () => openFindIn(paneRef.current),
     },
   };
+  // What the tab gives a viewer that draws its own bar (fileTabBar.tsx).
+  const fileTab: FileTabBar = {
+    path,
+    platform: navigator.platform,
+    shown: active,
+    fullscreen,
+    toggleFullscreen,
+    boundsRef: paneRef,
+    notice: copiedAt !== null ? "Copied" : null,
+    menuZIndex: fullscreen ? FULLSCREEN_MENU_Z : undefined,
+    copyPath: () => void copyText(path),
+    reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
+    find: () => openFindIn(paneRef.current),
+  };
 
   const pane = (
     <div
@@ -757,6 +777,28 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             shown={active}
           />
         )}
+        {docKind && secretKnown && (
+          <DocumentBar
+            store={controlsStore}
+            menu={{
+              fullscreen,
+              findChord: FIND_CHORD,
+              platform: navigator.platform,
+              run: {
+                toggleFullscreen,
+                copyPath: () => void copyText(path),
+                reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
+                find: () => openFindIn(paneRef.current),
+              },
+            }}
+            viewButtonRef={viewButtonRef}
+            boundsRef={paneRef}
+            notice={copiedAt !== null ? "Copied" : null}
+            fullscreen={fullscreen}
+            menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
+            shown={active}
+          />
+        )}
         {shareReady && sharePrompt.available && sharePrompt.open && (
           <SharePrompt
             key={path}
@@ -767,7 +809,17 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             zIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
           />
         )}
-        {!menuInput && hasViewToggle && doc.status === "ready" && (
+        {isCsv && doc.status === "ready" && (
+          <CsvBar
+            tab={fileTab}
+            controls={controlsStore}
+            table={viewMode === "preview"}
+            control={<ModeSwitch mode={viewMode} onSetMode={setViewMode} table />}
+            wrap={codeVisible ? { on: wrapOn, chord: wrapChord } : null}
+            toggleWrap={toggleWrap}
+          />
+        )}
+        {!menuInput && !isCsv && hasViewToggle && doc.status === "ready" && (
           <MarkdownToolbar
             mode={viewMode}
             copied={copiedAt !== null}
@@ -775,7 +827,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             onSetMode={setViewMode}
             fullscreenAction={viewMode === "preview" ? fullscreenAction : null}
             forceLocalToolbar={fullscreen}
-            table={isCsv}
           />
         )}
         {previewOnly && secretKnown && (
@@ -929,7 +980,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           </span>
         )}
         <span style={{ flex: 1 }} />
-        {doc.status === "ready" && codeVisible && !menuInput && (
+        {doc.status === "ready" && codeVisible && !menuInput && !isCsv && (
           <button
             type="button"
             // Keep the editor focused: a click must not steal typing, and
@@ -997,7 +1048,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   return (
     <DocumentFindContext.Provider value={findContext}>
       <ViewerMemoryContext.Provider value={viewMemory}>
-        <ViewerControlsContext.Provider value={controlsStore}>{pane}</ViewerControlsContext.Provider>
+        <ViewerControlsContext.Provider value={controlsStore}>
+          <FileTabBarContext.Provider value={fileTab}>{pane}</FileTabBarContext.Provider>
+        </ViewerControlsContext.Provider>
       </ViewerMemoryContext.Provider>
     </DocumentFindContext.Provider>
   );
@@ -1158,8 +1211,8 @@ function FileBar({
   );
 }
 
-// Slim top bar of the CSV and SVG files, which keep it until their own turn
-// in the viewer bar: copy icon + a Preview/Edit segmented control.
+// Slim top bar of the SVG files, which keep it until their own turn in the
+// viewer bar: copy icon + a Preview/Edit segmented control.
 function MarkdownToolbar({
   mode,
   copied,
@@ -1167,7 +1220,6 @@ function MarkdownToolbar({
   onSetMode,
   fullscreenAction,
   forceLocalToolbar,
-  table = false,
 }: {
   mode: ViewMode;
   copied: boolean;
@@ -1175,22 +1227,19 @@ function MarkdownToolbar({
   onSetMode: (next: ViewMode) => void;
   fullscreenAction?: React.ReactNode;
   forceLocalToolbar?: boolean;
-  table?: boolean;
 }) {
   return (
     <DockablePaneBar style={{ gap: 8 }} forceLocal={forceLocalToolbar}>
-      {!table && (
-        <button
-          type="button"
-          onClick={onCopy}
-          title={copied ? "Copied" : "Copy source"}
-          aria-label="Copy source"
-          style={toolbarIconButton}
-        >
-          {copied ? <CheckIcon /> : <CopyIcon />}
-        </button>
-      )}
-      <ModeSwitch mode={mode} onSetMode={onSetMode} table={table} />
+      <button
+        type="button"
+        onClick={onCopy}
+        title={copied ? "Copied" : "Copy source"}
+        aria-label="Copy source"
+        style={toolbarIconButton}
+      >
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </button>
+      <ModeSwitch mode={mode} onSetMode={onSetMode} />
       {fullscreenAction}
     </DockablePaneBar>
   );

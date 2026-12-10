@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { MOD_KEY, fmtShortcut } from "../../shortcuts/platform";
 import type { CoraWhiteboard } from "@shared/types";
 import {
@@ -7,6 +7,9 @@ import {
   whiteboardFileName,
 } from "@shared/cora-whiteboard-file";
 import CoraWhiteboardCanvas from "../whiteboard/CoraWhiteboardCanvas";
+import { FileTabViewerBar, useFileTabBar, zoomChip } from "../viewer-bar/fileTabBar";
+import { boardViewMenu } from "../viewer-bar/mediaMenus";
+import { useViewerControls, ViewerControlsContext } from "../viewer-bar/viewerControls";
 
 // WhiteboardFilePreview — the editable surface for standalone .coraboard
 // files. Two hosts mount it:
@@ -73,6 +76,11 @@ export default function WhiteboardFilePreview({
   // Untitled drafts start unsaved by definition; bound files start clean.
   const [dirty, setDirty] = useState(!path);
   const [notice, setNotice] = useState<string | null>(null);
+  // A board file in a file tab draws the tab's bar: its title on the left,
+  // and its zoom (which the canvas puts there) on the chip and in View.
+  const tab = useFileTabBar();
+  const onBar = !!(tab && path);
+  const zoom = useViewerControls(useContext(ViewerControlsContext)).zoom ?? null;
   const rootRef = useRef<HTMLElement | null>(null);
   const boardRef = useRef(board);
   boardRef.current = board;
@@ -213,33 +221,61 @@ export default function WhiteboardFilePreview({
       aria-label="Whiteboard file editor"
       data-testid="cora-whiteboard-file-editor"
     >
-      <header className="cora-whiteboard-header">
-        <div className="cora-whiteboard-header__heading">
-          <h2>{board.title}</h2>
-          <p title={path ?? undefined}>{path ?? "Not saved to a file yet"}</p>
-        </div>
-        <div className="cora-whiteboard-header__status">
-          <span
-            className={`cora-whiteboard-header__dot ${dirty ? "is-unsaved" : "is-saved"}`}
-            aria-hidden
-          />
-          <span className="cora-whiteboard-header__state">
-            {dirty ? "Unsaved changes" : "Saved"}
-          </span>
-          <span className="cora-whiteboard-header__facts">
-            {board.nodes.length} {board.nodes.length === 1 ? "card" : "cards"}
-            {" · "}
-            {board.edges.length} {board.edges.length === 1 ? "link" : "links"}
-          </span>
-        </div>
-        <div className="cora-whiteboard-header__actions">
-          <button type="button" onClick={() => void save()} title={`Save (${fmtShortcut(MOD_KEY, "S")})`}>
-            Save
-          </button>
-        </div>
-      </header>
+      {tab && onBar ? (
+        <FileTabViewerBar
+          tab={tab}
+          left={
+            <span className="viewer-bar__board">
+              <strong title={path ?? undefined}>{board.title}</strong>
+              <span className={`cora-whiteboard-header__dot ${dirty ? "is-unsaved" : "is-saved"}`} aria-hidden />
+              <span className="cora-whiteboard-header__state">{dirty ? "Unsaved changes" : "Saved"}</span>
+              <span className="viewer-bar__facts">
+                {board.nodes.length} {board.nodes.length === 1 ? "card" : "cards"}
+                {" · "}
+                {board.edges.length} {board.edges.length === 1 ? "link" : "links"}
+              </span>
+            </span>
+          }
+          // Save shows only while there is something to save; Ctrl+S always works.
+          control={
+            dirty ? (
+              <button type="button" className="bp-tool" onClick={() => void save()} title={`Save (${fmtShortcut(MOD_KEY, "S")})`}>
+                Save
+              </button>
+            ) : null
+          }
+          chip={zoomChip(zoom)}
+          menu={boardViewMenu({ zoom, tab })}
+        />
+      ) : (
+        <header className="cora-whiteboard-header">
+          <div className="cora-whiteboard-header__heading">
+            <h2>{board.title}</h2>
+            <p title={path ?? undefined}>{path ?? "Not saved to a file yet"}</p>
+          </div>
+          <div className="cora-whiteboard-header__status">
+            <span
+              className={`cora-whiteboard-header__dot ${dirty ? "is-unsaved" : "is-saved"}`}
+              aria-hidden
+            />
+            <span className="cora-whiteboard-header__state">
+              {dirty ? "Unsaved changes" : "Saved"}
+            </span>
+            <span className="cora-whiteboard-header__facts">
+              {board.nodes.length} {board.nodes.length === 1 ? "card" : "cards"}
+              {" · "}
+              {board.edges.length} {board.edges.length === 1 ? "link" : "links"}
+            </span>
+          </div>
+          <div className="cora-whiteboard-header__actions">
+            <button type="button" onClick={() => void save()} title={`Save (${fmtShortcut(MOD_KEY, "S")})`}>
+              Save
+            </button>
+          </div>
+        </header>
+      )}
       <div className="cora-whiteboard-surface__canvas">
-        <CoraWhiteboardCanvas board={board} editable onCommit={handleCommit} />
+        <CoraWhiteboardCanvas board={board} editable onCommit={handleCommit} zoomOnBar={onBar} />
       </div>
       {notice && (
         <button

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import readExcelFile, { type SheetData } from "read-excel-file/browser";
 import {
   TableVirtuoso,
@@ -6,17 +6,15 @@ import {
   type TableComponents,
   type TableVirtuosoHandle,
 } from "react-virtuoso";
-import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import FindBar from "../find/FindBar";
 import { useGridFind, type GridSource } from "../find/useGridFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { SheetBar, sheetFacts } from "../viewer-bar/dataMenus";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 
 interface Props {
   path: string;
   mtimeMs: number;
-  toolbarAction?: ReactNode;
-  forceLocalToolbar?: boolean;
 }
 
 interface SheetView {
@@ -37,8 +35,6 @@ const MAX_VISIBLE_COLUMNS = 256;
 export default function SpreadsheetPreview({
   path,
   mtimeMs,
-  toolbarAction,
-  forceLocalToolbar,
 }: Props) {
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [activeSheet, setActiveSheet] = useState(0);
@@ -128,7 +124,7 @@ export default function SpreadsheetPreview({
   // sizes and text rather than the rendered rows. The list does not take a
   // new fixed row height, so it remounts at each zoom, starting at the row
   // that was under the pointer (or the middle, for a key) and keeping it there.
-  const { zoom, controls } = useViewerZoom({
+  const { zoom, apply, focus } = useViewerZoom({
     rootRef,
     scrollerRef,
     min: 0.5,
@@ -137,6 +133,10 @@ export default function SpreadsheetPreview({
     keepPoint: false,
   });
   const cells = useMemo(() => scaledCells(zoom), [zoom]);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(
+    () => (!loading && !error && sheet ? { level: zoom, apply, focus } : null),
+    [loading, error, sheet, zoom, apply, focus],
+  );
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const placed = useRef<{
     zoom: number;
@@ -183,48 +183,13 @@ export default function SpreadsheetPreview({
 
   return (
     <div ref={rootRef} tabIndex={-1} style={{ ...hostStyle, outline: "none" }} onKeyDown={find.onKeyDown}>
-      <DockablePaneBar forceLocal={forceLocalToolbar}>
-        <span
-          style={{
-            marginRight: "auto",
-            fontFamily: "var(--font-mono)",
-            fontVariantNumeric: "tabular-nums",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {loading
-            ? "Loading workbook…"
-            : sheet
-              ? `${sheet.sourceRows.toLocaleString()} × ${sheet.sourceColumns.toLocaleString()}`
-              : "Workbook"}
-        </span>
-        {sheets.length > 1 ? (
-          <label style={sheetPickerLabel}>
-            <span>Sheet</span>
-            <select
-              value={activeSheet}
-              onChange={(event) => setActiveSheet(Number(event.target.value))}
-              aria-label="Spreadsheet sheet"
-              style={sheetPicker}
-            >
-              {sheets.map((candidate, index) => (
-                <option key={`${candidate.name}-${index}`} value={index}>
-                  {candidate.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          sheet && (
-            <span style={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}>
-              {sheet.name}
-            </span>
-          )
-        )}
-        {/* Fit is 100% here: the percent alone resets. */}
-        <ZoomControl {...controls} onFit={undefined} />
-        {toolbarAction}
-      </DockablePaneBar>
+      <SheetBar
+        left={loading ? "Loading workbook…" : sheet ? sheetFacts(sheet.sourceRows, sheet.sourceColumns) : "Workbook"}
+        sheets={sheets.map((candidate) => candidate.name)}
+        active={activeSheet}
+        onPick={setActiveSheet}
+        zoom={zoomHandle}
+      />
 
       {loading ? (
         <PreviewMessage label="Spreadsheet" detail="Reading cells…" />
@@ -372,26 +337,6 @@ const hostStyle: React.CSSProperties = {
   display: "flex",
   flexDirection: "column",
   background: "var(--bg)",
-};
-
-const sheetPickerLabel: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  pointerEvents: "auto",
-};
-
-const sheetPicker: React.CSSProperties = {
-  height: 24,
-  maxWidth: 180,
-  padding: "0 24px 0 8px",
-  color: "var(--ink-dim)",
-  background: "var(--panel-2)",
-  border: "1px solid var(--rule)",
-  borderRadius: 6,
-  font: "inherit",
-  outline: "none",
-  pointerEvents: "auto",
 };
 
 const limitNotice: React.CSSProperties = {
