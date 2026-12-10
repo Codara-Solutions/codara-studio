@@ -98,22 +98,64 @@ function zip(files: Record<string, string>): Buffer {
 
 /** A two-page Word memo: a page break, and the needle on page 2. */
 function docx(): Buffer {
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const p = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
   const filler = (from: number) =>
     Array.from({ length: 12 }, (_, i) => p(`Point ${from + i}. A made-up paragraph of ordinary text for the memo.`));
-  const body = [
-    p("Quarterly memo"),
-    ...filler(1),
-    '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
-    p("Second page. A needle sits here."),
-    ...filler(13),
-  ].join("");
+  return wordFile(
+    [
+      p("Quarterly memo"),
+      ...filler(1),
+      '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+      p("Second page. A needle sits here."),
+      ...filler(13),
+    ].join(""),
+  );
+}
+
+/** A one-section Word file around `body`. */
+function wordFile(body: string): Buffer {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const rels = "http://schemas.openxmlformats.org/package/2006/relationships";
   return zip({
     "[Content_Types].xml":
       '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
     "_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${rels}"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+  });
+}
+
+/** A Word file with a title, a heading, bold, a link, a nested list and a table. */
+function richDocx(): Buffer {
+  const W =
+    'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const run = (text: string, bold = false) =>
+    `<w:r>${bold ? "<w:rPr><w:b/></w:rPr>" : ""}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const p = (inner: string, pPr = "") => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${inner}</w:p>`;
+  const styled = (style: string, text: string) => p(run(text), `<w:pStyle w:val="${style}"/>`);
+  const item = (level: number, text: string) =>
+    p(run(text), `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr>`);
+  const cell = (text: string) => `<w:tc>${p(run(text))}</w:tc>`;
+  const body = [
+    styled("Title", "Launch plan"),
+    styled("Heading1", "Goals"),
+    p(`${run("Ship the ")}${run("first cut", true)}${run(" by Friday. Details on ")}<w:hyperlink r:id="rId9">${run("the site")}</w:hyperlink>${run(".")}`),
+    item(0, "Write the notes"),
+    item(1, "Check the numbers"),
+    item(0, "Send the memo"),
+    `<w:tbl><w:tr>${cell("Owner")}${cell("Task")}</w:tr><w:tr>${cell("Ana")}${cell("Draft")}</w:tr></w:tbl>`,
+    p(run("Thanks.")),
+  ].join("");
+  const rels = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const officeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const style = (id: string, name: string) =>
+    `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:rPr><w:b/><w:sz w:val="${id === "Title" ? 48 : 32}"/></w:rPr></w:style>`;
+  return zip({
+    "[Content_Types].xml":
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${rels}"><Relationship Id="rId1" Type="${officeRel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${rels}"><Relationship Id="rId1" Type="${officeRel}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${officeRel}/numbering" Target="numbering.xml"/><Relationship Id="rId9" Type="${officeRel}/hyperlink" Target="https://example.com/plan" TargetMode="External"/></Relationships>`,
+    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8"?><w:styles ${W}>${style("Title", "Title")}${style("Heading1", "heading 1")}</w:styles>`,
+    "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
     "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
   });
 }
@@ -135,6 +177,9 @@ async function studio(): Promise<{
   await mkdir(away, { recursive: true });
   await writeFile(join(cwd, "report.pdf"), pdf(6));
   await writeFile(join(cwd, "memo.docx"), docx());
+  await writeFile(join(cwd, "plan.docx"), richDocx());
+  // A page with no text, as a Word file of pictures only reads.
+  await writeFile(join(cwd, "blank.docx"), wordFile("<w:p/>"));
   await copyFile(join(__dirname, "fixtures", "sample-deck.pptx"), join(cwd, "deck.pptx"));
   await writeFile(join(away, "other.txt"), "the other workspace\n");
   await writeFile(
@@ -235,13 +280,15 @@ const ROWS = [
   "Find",
 ];
 
-/** A PDF's and a Word document's rows: Whole page heads View. */
-const DOCUMENT_ROWS = [
+/** A PDF's and a Word document's rows: Whole page in View, the copies first in Share. */
+const documentRows = (markdown: boolean) => [
   "Zoom out",
   "Zoom 100%, reset",
   "Zoom in",
   "Whole page",
   "Full screen",
+  "Copy text",
+  ...(markdown ? ["Copy as Markdown"] : []),
   "Copy path",
   expect.stringMatching(/^Reveal in /),
   "Find",
@@ -444,7 +491,7 @@ test("PDF: page field, chip, menu zoom, full screen, copy path, reveal and find"
       await shots(page, "pdf");
       await b.chip.click();
     }
-    await commonActions(app, page, scroller, join(cwd, "report.pdf"), "Find in PDF", "needle", DOCUMENT_ROWS);
+    await commonActions(app, page, scroller, join(cwd, "report.pdf"), "Find in PDF", "needle", documentRows(false));
   } finally {
     await app.close();
   }
@@ -468,7 +515,7 @@ test("Word: page field, chip, menu zoom, full screen, copy path, reveal and find
     await b.pager.getByRole("button", { name: "Previous page" }).click();
     await expect(b.field).toHaveValue("1");
     if (SHOTS) await shots(page, "docx");
-    await commonActions(app, page, scroller, join(cwd, "memo.docx"), "Find in document", "needle", DOCUMENT_ROWS);
+    await commonActions(app, page, scroller, join(cwd, "memo.docx"), "Find in document", "needle", documentRows(true));
   } finally {
     await app.close();
   }
@@ -697,9 +744,28 @@ async function wholePageRow(
   await page.keyboard.press("Escape");
 }
 
-test("PDF: Whole page, kept across a tab and a workspace switch", async () => {
+/** Runs a copy row; the clipboard then holds `expected` and View says Copied. */
+async function copyRow(app: ElectronApplication, page: Page, row: string, expected: string, shot?: { cwd: string; file: string; open: (name: string) => Promise<void> }) {
+  const b = bar(page);
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+  await b.open();
+  await b.row(row).click();
+  await expect.poll(() => clipboardText(app)).toBe(expected);
+  await expect(b.view).toContainText("Copied");
+  if (SHOTS && shot) {
+    await mkdir(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, `${shot.file}-copied.png`) });
+    // What landed on the clipboard, opened as a file in Studio.
+    await writeFile(join(shot.cwd, shot.file), expected);
+    await shot.open(shot.file);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: join(SHOTS, `${shot.file}-pasted.png`) });
+  }
+}
+
+test("PDF: Whole page and Copy text, kept across a tab and a workspace switch", async () => {
   test.setTimeout(240_000);
-  const { app, page, open, awayAndBack } = await studio();
+  const { app, page, cwd, open, awayAndBack } = await studio();
   try {
     await open("memo.docx");
     await expect(page.locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
@@ -708,14 +774,16 @@ test("PDF: Whole page, kept across a tab and a workspace switch", async () => {
       page.locator(".codara-find-scroller:visible").filter({ has: page.locator("[data-pdf-page]") });
     await expect(scroller().locator('[data-pdf-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
     await wholePageRow(page, scroller, "[data-pdf-page]", "report.pdf", "memo.docx", awayAndBack, "pdf");
+    const pages = Array.from({ length: 6 }, (_, i) => `Page ${i + 1}\n${i === 2 ? "A needle on this page." : "Plain text, made up."}`);
+    await copyRow(app, page, "Copy text", pages.join("\n\n"), SHOTS ? { cwd, file: "pdf-copied-text.txt", open } : undefined);
   } finally {
     await app.close();
   }
 });
 
-test("Word: Whole page, kept across a tab and a workspace switch", async () => {
+test("Word: Whole page, Copy text and Copy as Markdown, kept across a tab and a workspace switch", async () => {
   test.setTimeout(240_000);
-  const { app, page, open, awayAndBack } = await studio();
+  const { app, page, cwd, open, awayAndBack } = await studio();
   try {
     await open("report.pdf");
     await expect(page.locator('[data-pdf-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
@@ -723,6 +791,60 @@ test("Word: Whole page, kept across a tab and a workspace switch", async () => {
     const scroller = () => page.locator(".codara-find-scroller:visible").filter({ has: page.locator("section.docx") });
     await expect(scroller().locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
     await wholePageRow(page, scroller, "section.docx", "memo.docx", "report.pdf", awayAndBack, "docx");
+
+    await open("plan.docx");
+    await expect(scroller().locator("section.docx")).toHaveCount(1, { timeout: 20_000 });
+    await copyRow(
+      app,
+      page,
+      "Copy text",
+      [
+        "Launch plan",
+        "Goals",
+        "Ship the first cut by Friday. Details on the site.",
+        "• Write the notes",
+        "  1. Check the numbers",
+        "• Send the memo",
+        "Owner\tTask",
+        "Ana\tDraft",
+        "Thanks.",
+      ].join("\n"),
+      SHOTS ? { cwd, file: "docx-copied-text.txt", open } : undefined,
+    );
+    if (SHOTS) await page.getByRole("tab", { name: "plan.docx" }).click();
+    await copyRow(
+      app,
+      page,
+      "Copy as Markdown",
+      [
+        "# Launch plan",
+        "",
+        "# Goals",
+        "",
+        "Ship the **first cut** by Friday. Details on [the site](https://example.com/plan).",
+        "",
+        "- Write the notes",
+        "    1. Check the numbers",
+        "- Send the memo",
+        "",
+        "| Owner | Task |",
+        "| --- | --- |",
+        "| Ana | Draft |",
+        "",
+        "Thanks.",
+      ].join("\n"),
+      SHOTS ? { cwd, file: "docx-copied-markdown.md", open } : undefined,
+    );
+
+    // No text: the clipboard keeps what it held, and the bar says so instead of Copied.
+    await open("blank.docx");
+    await expect(scroller().locator("section.docx")).toHaveCount(1, { timeout: 20_000 });
+    const b = bar(page);
+    await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+    await b.open();
+    await b.row("Copy text").click();
+    await expect(b.view).toContainText("No text to copy");
+    expect(await clipboardText(app)).toBe("before");
   } finally {
     await app.close();
   }

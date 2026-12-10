@@ -720,9 +720,11 @@ row and size caps; Copy as Markdown on a board, linked and unlinked cards;
 Freeze top row on a sheet; `tests/e2e/viewer-bar-data-copy.spec.ts` runs
 them in the built app, Freeze top row across a tab and a workspace switch),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
-these tabs had before, PDF's and Word's Whole page, and the page field's
-page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in
-the built app, Whole page kept across a tab and a workspace switch too),
+these tabs had before, PDF's and Word's Whole page and copy rows, and the
+page field's page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts`
+runs them in the built app, Whole page kept across a tab and a workspace
+switch too), `test-document-text` (the text of Copy text on a PDF or Word
+tab and of Word's Copy as Markdown: headings, lists, tables, bold, links),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen; with Whole page on, a
