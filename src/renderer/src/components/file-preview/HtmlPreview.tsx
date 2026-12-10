@@ -7,6 +7,7 @@ import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { useViewerMemory } from "../viewerMemory";
 import type { ZoomAction } from "../zoom/zoom-math";
 import { sanitizeScroll } from "../../tabs/editorView";
+import ResponsiveView from "../Preview/capture/ResponsiveView";
 
 const BrowserPageZoom = lazy(() => import("../Preview/BrowserPageZoom"));
 
@@ -82,9 +83,13 @@ interface Props {
   // file is replaced on disk (create/rename events; content writes don't
   // surface through fs:changed, that's what the Reload button is for).
   mtimeMs: number;
+  // View, Phone, tablet and desktop: the browser pane's sizes view over this
+  // page, while set. Its frames are guests like this one (no preload, no
+  // popups, no partition, isolated), so the file gets no more rights there.
+  responsive?: { onClose: () => void };
 }
 
-export default function HtmlPreview({ path, mtimeMs }: Props) {
+export default function HtmlPreview({ path, mtimeMs, responsive }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<WebviewElement | null>(null);
@@ -102,6 +107,11 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
 
   const remote = isRemotePath(path);
   const url = `${pathToFileUrl(path)}?t=${Math.round(mtimeMs)}`;
+  // A link followed in one size takes the others with it, as in the browser
+  // pane; the file itself again once the view closes or the file changes.
+  const [responsiveUrl, setResponsiveUrl] = useState<string | null>(null);
+  const responsiveOn = Boolean(responsive);
+  useEffect(() => setResponsiveUrl(null), [url, responsiveOn]);
 
   // Create the <webview> imperatively (dodges React's unknown-tag warning),
   // once per mount — mode toggles in EditorPane unmount/remount this
@@ -183,8 +193,13 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
     }
   }, [url, domReady]);
 
+  // Reload is the only way to see a file changed in place (its address stays
+  // the same), so it loads the three sizes afresh too, back on the file.
+  const [reloads, setReloads] = useState(0);
   const handleReload = useCallback(() => {
     setError(null);
+    setResponsiveUrl(null);
+    setReloads((count) => count + 1);
     webviewRef.current?.reloadIgnoringCache?.();
   }, []);
   const openDevTools = useCallback(() => webviewRef.current?.openDevTools?.(), []);
@@ -215,7 +230,8 @@ export default function HtmlPreview({ path, mtimeMs }: Props) {
   }
 
   return (
-    <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
+    <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }}>
+      {responsive ? <ResponsiveView key={reloads} url={responsiveUrl ?? url} onNavigate={setResponsiveUrl} onClose={responsive.onClose} /> : null}
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
         <div ref={hostRef} style={{ flex: 1, minHeight: 0, position: "relative" }}>
           {error && (

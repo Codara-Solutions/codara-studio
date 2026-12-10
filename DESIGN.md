@@ -2533,3 +2533,38 @@ zoom, and a zoom that sticks to the site.
   shifts neither; `tests/e2e/browser-default-zoom.spec.ts` checks both at
   110%, and the levels, reset and both scopes across two tabs and a
   restart; `scripts/test-browser-default-zoom.cjs` checks the pure parts.
+
+### HTML files at phone, tablet and desktop widths (2026-12-10)
+
+**Chosen:** from the round 2 list the owner approved ("yes looks good!"),
+an HTML file's View menu in Preview gets **Phone, tablet and desktop** in
+its View section, above Full screen: the browser pane's row, with its
+words and icon, and its sizes view (`Preview/capture/ResponsiveView`)
+mounted over the page as the browser pane mounts it. Choosing it again, the
+view's close button or Escape in the view goes back to the plain preview.
+
+**Rejected:** a second sizes view for files; custom widths, device names,
+rotate or a key for this row (none is bound, so none is shown).
+
+**Rules it implies:**
+
+- One sizes view for both. It takes a URL, so the file's own `file://`
+  address (with the preview's change stamp) is all it needs; the view
+  itself did not change. The sizes, their editor and the light or dark
+  switch are the same ones the browser pane uses and keeps.
+- No more rights than the preview: each size is a webview guest like the
+  preview's own (context isolation, no preload, no popups, the default
+  session), and the window's attach guard strips Node and any preload from
+  both. A link followed in one size takes the others with it; the tab
+  stays on the file.
+- As in the browser pane, the page under the view stays loaded and the
+  zoom chip and the Zoom row keep working on it; the sizes are not zoomed.
+- It is kept per tab (`EditorViewState.responsive`, only true is kept), so
+  a tab switch, a workspace switch and a restart keep it, and with Remember
+  the view per file it comes back when the file opens again. Edit has no
+  row; back in Preview, the sizes are back. A tab off screen runs no sizes.
+- A page over SSH has no preview, so no row.
+- `scripts/test-viewer-menu.cjs` checks the row and its words against the
+  browser pane's; `scripts/test-editor-view.cjs` and
+  `scripts/test-file-views.cjs` the saved field;
+  `tests/e2e/viewer-html-sizes.spec.ts` runs it in the built app.
