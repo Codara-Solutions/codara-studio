@@ -1,17 +1,16 @@
 import { CopyIcon } from "../Preview/toolbar/icons";
-import { StripIcon, WholeSlideIcon } from "./icons";
+import { StripIcon } from "./icons";
 import type { MenuItemRow } from "./menuModel";
 
-// The rows only a slides tab has: Slide strip and Whole slide in View, and
-// Copy text in Share. The deck hands this handle up to the tab's bar
-// (viewerControls); what the toggles set rides on the tab
-// (EditorViewState.slides), so it is back after a tab or workspace switch.
+// The rows only a slides tab has: Slide strip in View and Copy text in Share.
+// The deck hands this handle up to the tab's bar (viewerControls); what the
+// strip sets rides on the tab (EditorViewState.slides), so it is back after a
+// tab or workspace switch. Whole slide is not here: it is the zoom's Whole
+// page, the row PDF and Word have (documentMenus.tsx).
 
 export interface SlidesViewHandle {
   strip: boolean;
-  whole: boolean;
   toggleStrip: () => void;
-  toggleWhole: () => void;
   /** All slides' text, slide by slide, as Copy text puts it on the clipboard. */
   text: () => string;
 }
@@ -26,14 +25,6 @@ export function slidesMenuRows(slides: SlidesViewHandle, copyText: (text: string
       checked: slides.strip,
       keepOpen: true,
       onSelect: slides.toggleStrip,
-    },
-    {
-      id: "whole-slide",
-      icon: <WholeSlideIcon />,
-      label: "Whole slide",
-      checked: slides.whole,
-      keepOpen: true,
-      onSelect: slides.toggleWhole,
     },
   ];
   const share: MenuItemRow[] = [

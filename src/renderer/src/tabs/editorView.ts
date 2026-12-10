@@ -1,5 +1,5 @@
 // What a person set in a file tab's viewer: Preview or Edit (Table or Source
-// for a CSV), the zoom, a slides tab's View rows, and where each surface was
+// for a CSV), the zoom, a slides tab's strip, and where each surface was
 // scrolled. It rides on the editor tab itself (EditorTab.view), so it lives as long as the tab: through
 // tab and workspace switches, which unmount the viewer, and through a restart,
 // since the tab layout is persisted.
@@ -19,16 +19,16 @@ export interface EditorViewZoom {
   zoom: number;
   /** Following the viewer's fit level rather than a fixed zoom. */
   fitted: boolean;
+  /** Fitted to the whole page (a PDF's or a Word document's Whole page) rather than its width. */
+  page?: boolean;
 }
 
-/** A slides tab's View rows; a row never set is off. */
+/** A slides tab's strip, which is not a zoom; a row never set is off. */
 export interface EditorViewSlides {
   /** Slide strip: small slides beside one large one, not the long column. */
   strip?: boolean;
   /** The slide picked in the strip, 1-based. */
   slide?: number;
-  /** Whole slide: the whole slide fits the pane, not only its width. */
-  whole?: boolean;
 }
 
 export interface EditorViewState {
@@ -63,7 +63,7 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   if (raw.mode === "edit" || raw.mode === "preview") view.mode = raw.mode;
   const zoom = raw.zoom as Record<string, unknown> | undefined;
   if (zoom && typeof zoom === "object" && finite(zoom.zoom) && zoom.zoom > 0 && typeof zoom.fitted === "boolean") {
-    view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted };
+    view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted, ...(zoom.page === true ? { page: true } : {}) };
   }
   const slides = sanitizeSlides(raw.slides);
   if (slides) view.slides = slides;
@@ -82,7 +82,6 @@ function sanitizeSlides(value: unknown): EditorViewSlides | undefined {
   const slides: EditorViewSlides = {};
   if (typeof raw.strip === "boolean") slides.strip = raw.strip;
   if (typeof raw.slide === "number" && Number.isInteger(raw.slide) && raw.slide >= 1) slides.slide = raw.slide;
-  if (typeof raw.whole === "boolean") slides.whole = raw.whole;
   return Object.keys(slides).length ? slides : undefined;
 }
 
@@ -117,7 +116,8 @@ export function mergeEditorView(
   const unchanged =
     base === current &&
     mode === base.mode &&
-    (zoom === base.zoom || (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted)) &&
+    (zoom === base.zoom ||
+      (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted && !zoom.page === !base.zoom.page)) &&
     sameSlides(slides, base.slides) &&
     sameScroll(scroll?.edit, base.scroll?.edit) &&
     sameScroll(scroll?.preview, base.scroll?.preview);

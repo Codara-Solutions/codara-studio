@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerMemory } from "../viewerMemory";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import { usePublishDocumentPager } from "../viewer-bar/documentPager";
+import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import type { SlidesViewHandle } from "../viewer-bar/slidesMenus";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import type { EditorViewSlides } from "../../tabs/editorView";
@@ -24,7 +24,7 @@ interface Props {
 // scaling the result with CSS `zoom` (same trick as DocxPreview) keeps pane
 // resizes and zoom clicks free of a re-parse.
 const BASE_WIDTH = 1280;
-/** The scroller's padding: a fitted slide keeps it clear on each side. */
+/** The scroller's padding: the fits keep it clear on each side. */
 const PAD = { x: 24, y: 16 };
 
 // pptx-preview's "destroy" event bus is MODULE-global and preview() emits on it
@@ -42,7 +42,8 @@ let renderGeneration = 0;
 
 // The slide field, zoom and menu are on the tab's bar (viewer-bar/DocumentBar.tsx).
 // The deck shows as one long column, or (Slide strip) as small slides beside
-// one large one; Whole slide fits each slide in the pane, not only its width.
+// one large one. Whole slide is the zoom's Whole page, as in a PDF: each slide
+// fits the pane, not only its width.
 export default function PptxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -67,7 +68,8 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     label: "Find in presentation",
   });
 
-  // Slide strip, Whole slide and the slide picked ride on the tab, as the zoom does.
+  // Slide strip and the slide picked ride on the tab, as the zoom does
+  // (Whole slide rides on the zoom itself).
   const memory = useViewerMemory();
   const [view, setView] = useState<EditorViewSlides>(() => memory?.read()?.slides ?? {});
   const savedView = useRef(view);
@@ -76,7 +78,6 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     savedView.current = view;
     memory?.save({ slides: view });
   }, [memory, view]);
-  const whole = view.whole ?? false;
 
   useEffect(() => {
     liveDecks += 1;
@@ -129,15 +130,18 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     };
   }, [path, mtimeMs, recoverNonce]);
 
+  const measurePane = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) setPane({ width: el.clientWidth, height: el.clientHeight });
+  }, []);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const measure = () => setPane({ width: el.clientWidth, height: el.clientHeight });
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(measurePane);
     ro.observe(el);
-    measure();
+    measurePane();
     return () => ro.disconnect();
-  }, []);
+  }, [measurePane]);
 
   // Charts are the only thing a foreign render can break. echarts stamps its
   // host element with `_echarts_instance_` (it renders slides charts as SVG,
@@ -152,14 +156,23 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({
+  // 1 is the slide's width fitted to the pane; Whole slide fits all of it,
+  // once the deck has drawn a slide and so given its height.
+  const drawn = slideCount > 0;
+  const fit = slideFit(pane, { width: BASE_WIDTH, height: drawn ? slideHeight : 0 }, PAD);
+  const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
-    min: 0.5,
+    // A slide in a narrow, short pane fits below 50%; zooming out stops there.
+    min: Math.min(0.5, fit.whole ?? 0.5),
     max: 3,
-    enabled: error === null,
+    pageZoom: fit.whole,
+    // The saved scroll comes back once there are slides to scroll: a deck
+    // still parsing has none, and the restore would give up before it ends.
+    enabled: error === null && drawn,
   });
+  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
   usePublishViewerControl(
     "zoom",
     useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
@@ -169,7 +182,6 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   const stripOn = view.strip ?? false;
   const strip = stripOn && ready;
   const current = Math.min(Math.max(1, view.slide ?? 1), Math.max(1, slideCount));
-  const fitScale = pane.width > 0 ? slideFit(pane, { width: BASE_WIDTH, height: slideHeight }, PAD, whole) : 1;
 
   const pickSlide = useCallback((slide: number) => {
     setView((prev) => (prev.slide === slide ? prev : { ...prev, slide }));
@@ -182,38 +194,51 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         : null,
     [strip, current, slideCount, pickSlide],
   );
-  const { current: reading, keep } = usePublishDocumentPager({
+  const pager = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: SLIDE_SELECTOR,
     unit: "slide",
     ready: ready && !strip,
-    layout: zoom * fitScale,
+    layout: zoom * fit.scale,
     stopScrollRestore,
     pick,
   });
 
+  // Leaving the strip: the slide picked, until the column shows it.
+  const leaving = useRef<number | null>(null);
+  // In the strip Whole slide shows the slide picked; leaving it, the slide
+  // picked is the one the column shows next.
+  const pagerRef = useRef(pager);
+  pagerRef.current = pager;
+  const rowsPager = strip ? { page: current, go: pickSlide } : { page: leaving.current ?? pager.page, go: pager.go };
+  usePublishDocumentRows({ ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager: rowsPager, unit: "slide" });
+
+  // The strip gone, the pane is wider: measured now, so the slides take their
+  // new size before the next frame, which then shows the slide picked.
+  useLayoutEffect(() => {
+    const slide = leaving.current;
+    if (strip || slide === null) return;
+    measurePane();
+    requestAnimationFrame(() => {
+      leaving.current = null;
+      pagerRef.current.go(slide);
+    });
+  }, [strip, measurePane]);
+
   const showing = useRef<number>(1);
-  showing.current = strip ? current : reading || 1;
+  showing.current = strip ? current : pager.page || 1;
   const handle = useMemo<SlidesViewHandle | undefined>(() => {
     if (!ready) return undefined;
     return {
       strip: stripOn,
-      whole,
       toggleStrip: () => {
         const slide = showing.current;
-        // Leaving the strip, the column comes back on the slide picked once
-        // the pane has its new width.
-        if (stripOn) keep(slide);
+        if (stripOn) leaving.current = slide;
         setView((prev) => ({ ...prev, strip: !stripOn, slide }));
-      },
-      toggleWhole: () => {
-        // The slide being read stays in view once the slides have their new size.
-        if (!stripOn) keep();
-        setView((prev) => ({ ...prev, whole: !(prev.whole ?? false) }));
       },
       text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)),
     };
-  }, [ready, stripOn, whole, keep]);
+  }, [ready, stripOn]);
   usePublishViewerControl("slides", handle);
 
   // In the strip the arrows, Page Up and Down, Home and End pick the slide.
@@ -278,7 +303,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
             background: "var(--bg)",
           }}
         >
-          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom: fitScale * zoom }}>
+          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom: fit.scale * zoom }}>
             <div ref={hostRef} />
           </div>
         </div>

@@ -8,20 +8,21 @@ export type SlideMove = "next" | "previous" | "first" | "last";
 export const SLIDE_SELECTOR = ".pptx-preview-slide-wrapper";
 
 /**
- * The scale a slide of `slide` CSS px is drawn at in a pane of `pane` px,
- * less `pad` px on each side. Whole: the whole slide fits; otherwise only its
- * width does (the deck scrolls).
+ * How a slide of `slide` CSS px is drawn in a pane of `pane` px, less `pad`
+ * px on each side. `scale` fits its width: the zoom's 100%, the deck
+ * scrolls. `whole` is the zoom, as a share of that, that fits the whole
+ * slide (Whole slide, the zoom's Whole page), never wider than the width;
+ * none until the pane is measured.
  */
 export function slideFit(
   pane: { width: number; height: number },
   slide: { width: number; height: number },
   pad: { x: number; y: number },
-  whole: boolean,
-): number {
-  if (pane.width <= 0 || slide.width <= 0) return 1;
-  const width = (pane.width - pad.x * 2) / slide.width;
-  if (!whole || pane.height <= 0 || slide.height <= 0) return Math.max(0.05, width);
-  return Math.max(0.05, Math.min(width, (pane.height - pad.y * 2) / slide.height));
+): { scale: number; whole?: number } {
+  if (pane.width <= 0 || slide.width <= 0) return { scale: 1 };
+  const scale = Math.max(0.05, (pane.width - pad.x * 2) / slide.width);
+  if (pane.height <= 0 || slide.height <= 0) return { scale };
+  return { scale, whole: Math.max(0.05, Math.min(1, (pane.height - pad.y * 2) / slide.height / scale)) };
 }
 
 /** A key in the slide strip: the arrows walk it, Home and End jump to its ends. */
