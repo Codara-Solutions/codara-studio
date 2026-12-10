@@ -714,6 +714,11 @@ on a CSV table and a sheet, with pipes, line breaks, empty cells and the
 row and size caps; Copy as Markdown on a board, linked and unlinked cards;
 Freeze top row on a sheet; `tests/e2e/viewer-bar-data-copy.spec.ts` runs
 them in the built app, Freeze top row across a tab and a workspace switch),
+`test-file-views` (Settings, Editor, Remember the view per file: the store
+of each file's last view, its 500-file cap, SSH and local keys, what a
+hand-edited list keeps, the off switch, and the Preview or Edit choice for a
+first open; `tests/e2e/file-views-remembered.spec.ts` runs it in the built
+app),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before and no new one, and the page field's page from the
 scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),

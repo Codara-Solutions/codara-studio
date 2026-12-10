@@ -2242,3 +2242,42 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
   `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
   checks Freeze top row across a tab and a workspace switch.
+
+### Remember the view per file (2026-12-10)
+
+**Chosen:** two rows in Settings, Editor, a new **Opening files** section,
+from the round 2 list the owner approved ("yes looks good!"). **Remember
+the view per file** (on by default): a file whose tab was closed opens
+again with the view it was left with, in the same workspace, another one
+or after a restart. **Markdown and HTML open in** Automatic, Preview or
+Edit: the first open of a file, or every open when remembering is off.
+Automatic is what the app did before (Markdown in Edit, HTML and SVG in
+Preview), so nothing changes until someone picks.
+
+**Why:** the owner read a Markdown file in Preview, zoomed, and found it
+back in Edit at 100% (2026-12-09). The view already rode on the tab, so a
+tab and workspace switch kept it; a closed tab took it away.
+
+**Rules it implies:**
+
+- What is remembered is the tab's whole record (`EditorTab.view`, through
+  `sanitizeEditorView`): mode, zoom, View toggles such as Freeze top row,
+  and where each surface was scrolled. A field a viewer adds to that record
+  is remembered with it, with no change to the store. It never holds what
+  the file contains.
+- The scroll is remembered too, as an editor keeps it: the file is the same
+  file, and the restore already lands by proportion when its length
+  changed. A link to a line still wins over it.
+- It covers every file type with a saved view, since they all keep it on
+  the editor tab: Markdown, HTML, SVG, code and text, CSV, PDF, Word,
+  slides, spreadsheets and images. Video and audio keep none.
+- A new tab, or a preview tab taken over for the file, starts with the
+  file's record; a tab already open keeps its own.
+- The store is one list in `localStorage` (`spark.fileViews`), beside the
+  tab layouts, for every workspace (`tabs/fileViews.ts`). It keeps 500
+  files; the one set longest ago goes first. A file over SSH keeps its host
+  in its path, so it never shares a local file's record.
+- Off, nothing is read or written, and what was remembered is dropped. A
+  tab still keeps its own view through switches and a restart.
+- `scripts/test-file-views.cjs` checks the store and the preferences;
+  `tests/e2e/file-views-remembered.spec.ts` runs it in the built app.
