@@ -239,7 +239,11 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     const sheetBox = (await page.locator("table:visible").first().boundingBox())!;
     await ctrlWheel(page, sheetBox.x + 60, sheetBox.y + 80, 100);
     await expect(level).not.toHaveText("125%");
-    await page.getByRole("button", { name: "Zoom out" }).filter({ visible: true }).click();
+    // The zoom steps are in the View menu; Escape after a step goes back to the sheet.
+    await page.locator(".viewer-bar__view:visible").click();
+    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom out" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
     await page.keyboard.press("Control+0");
     await expect(level).toHaveText("100%");
     // The last row is still reachable at a zoomed row height.
