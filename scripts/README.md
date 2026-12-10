@@ -712,6 +712,9 @@ and Loop; `tests/e2e/viewer-bar-media.spec.ts` runs them in the built app,
 and `tests/e2e/viewer-media-rows.spec.ts` proves the new rows there, the
 copied picture on the clipboard, and that what they set is kept through a
 tab and a workspace switch),
+`test-copy-image` (Copy image: a PNG copied as its own bytes, another type
+drawn to a PNG, a picture over 40 megapixels refused before any canvas, a
+failed read rejecting),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before and no new one, and the page field's page from the
 scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
