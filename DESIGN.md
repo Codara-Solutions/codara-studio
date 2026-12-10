@@ -2190,13 +2190,19 @@ is shown while there is room).
 the page of new rows; a slides tab gets its first cut of them
 (`viewer-bar/slidesMenus.tsx`).
 
+- View, **Slide strip** (a toggle): small slides beside one large slide, in
+  place of the long column. A click, the arrow keys, Page Up and Down, Home
+  and End pick the slide, and the page field follows it (typing in the field
+  picks too). It opens on the slide being read; turned off, the column comes
+  back on the slide picked. The large slide is the deck's own drawing with
+  the others hidden, so Find and the zoom work on it unchanged.
 - View, **Whole slide** (a toggle): the whole slide fits the pane, not only
   its width. The zoom steps from there, and the chip's reset goes back to
   it. There is still no Fit button.
 - Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
   its paragraphs; a table row as `a | b`; chart labels left out), with
   "Copied" on View.
-- What a row sets rides on the tab with its zoom (`EditorViewState.slides`),
+- What a row sets, and the slide picked in the strip, rides on the tab with its zoom (`EditorViewState.slides`),
   so a tab switch, a workspace switch or a restart brings it back.
 - `scripts/test-viewer-menu-slides.cjs` checks the rows, the fit and the
   saved record; `tests/e2e/viewer-bar-slides.spec.ts` runs each row in the

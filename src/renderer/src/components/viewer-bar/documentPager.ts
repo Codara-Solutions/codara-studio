@@ -60,7 +60,8 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
- * Returns the place the scroll reads, and its jump.
+ * `pick` replaces the scroll with a slide picked one at a time (the slide
+ * strip). Returns the place the scroll reads, and its jump.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -69,6 +70,7 @@ export function usePublishDocumentPager({
   ready,
   layout,
   stopScrollRestore,
+  pick,
 }: {
   scrollerRef: RefObject<HTMLElement>;
   selector: string;
@@ -76,6 +78,7 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
+  pick?: { current: number; count: number; go: (page: number) => void } | null;
 }): { current: number; go: (page: number) => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
@@ -142,10 +145,10 @@ export function usePublishDocumentPager({
   );
   const focus = useCallback(() => scrollerRef.current?.focus({ preventScroll: true }), [scrollerRef]);
 
-  const handle = useMemo<ViewerPagerHandle | undefined>(
-    () => (ready && place.count > 0 ? { unit, current: place.current, count: place.count, go, focus } : undefined),
-    [ready, unit, place, go, focus],
-  );
+  const handle = useMemo<ViewerPagerHandle | undefined>(() => {
+    if (pick) return pick.count > 0 ? { unit, current: pick.current, count: pick.count, go: pick.go, focus } : undefined;
+    return ready && place.count > 0 ? { unit, current: place.current, count: place.count, go, focus } : undefined;
+  }, [pick, ready, unit, place, go, focus]);
   usePublishViewerControl("pager", handle);
   return { current: place.current, go };
 }

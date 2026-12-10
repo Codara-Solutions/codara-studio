@@ -712,8 +712,9 @@ built app),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before, and the page field's page from the
 scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
-`test-viewer-menu-slides` (a slides tab's own rows, Whole slide and Copy
-text, the fit, and the record that keeps them on the tab;
+`test-viewer-menu-slides` (a slides tab's own rows, Slide strip, Whole
+slide and Copy text, the fit, the strip's keys, and the record that keeps
+them on the tab;
 `tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
 workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over

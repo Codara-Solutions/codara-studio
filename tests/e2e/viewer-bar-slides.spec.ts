@@ -68,6 +68,10 @@ function deck(page: Page) {
     field: page.locator(".viewer-pager:visible").getByRole("textbox"),
     slides,
     scroller,
+    strip: page.getByRole("listbox", { name: "Slide strip" }),
+    /** The 1-based numbers of the slides drawn large, as the stage shows them. */
+    shown: () =>
+      slides.evaluateAll((els) => els.flatMap((el, i) => (getComputedStyle(el).display === "none" ? [] : [i + 1]))),
     /** Whether the first slide drawn fits inside the scroller's padding. */
     fits: () =>
       scroller.evaluate((el) => {
@@ -134,6 +138,7 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
       ["Zoom out", null],
       ["Zoom 100%, reset", null],
       ["Zoom in", null],
+      ["Slide strip", "false"],
       ["Whole slide", "false"],
       ["Full screen", null],
       ["Copy text", null],
@@ -215,6 +220,105 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
       560,
     );
     await shots(page, "menu", () => d.open(), () => d.close());
+  } finally {
+    await app.close();
+  }
+});
+
+test("Slides: the Slide strip picks one slide, and keeps it through a workspace and a tab switch", async () => {
+  test.setTimeout(180_000);
+  const { app, page, open } = await studio();
+  try {
+    const d = deck(page);
+    // The strip opens on the slide that was being read.
+    await d.field.click();
+    await page.keyboard.type("2");
+    await page.keyboard.press("Enter");
+    await expect(d.field).toHaveValue("2");
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await expect(d.toggle("Slide strip")).toHaveAttribute("aria-checked", "true");
+    await d.close();
+    await expect(d.strip.getByRole("option")).toHaveCount(5);
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 2");
+    await expect.poll(d.shown).toEqual([2]);
+
+    // A click picks, then the keys walk it; the page field follows.
+    await d.strip.getByRole("option", { name: "Slide 3" }).click();
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(d.shown).toEqual([3]);
+    await expect(d.strip).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(d.field).toHaveValue("4");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(d.field).toHaveValue("2");
+    await page.keyboard.press("End");
+    await expect(d.field).toHaveValue("5");
+    await expect.poll(d.shown).toEqual([5]);
+    await page.keyboard.press("Home");
+    await expect(d.field).toHaveValue("1");
+    // The page field picks a slide in the strip too.
+    await d.field.click();
+    await d.field.fill("");
+    await page.keyboard.type("3");
+    await page.keyboard.press("Enter");
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 3");
+    await expect.poll(d.shown).toEqual([3]);
+    // The large slide's own arrows, with the stage focused.
+    await d.scroller.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(d.field).toHaveValue("4");
+    await page.keyboard.press("ArrowLeft");
+    await expect(d.field).toHaveValue("3");
+
+    // Whole slide holds in the strip: the large slide fits a short stage.
+    await page.setViewportSize({ width: 1400, height: 560 });
+    await d.open();
+    await d.toggle("Whole slide").click();
+    await d.close();
+    await expect.poll(d.fits).toBe(true);
+
+    await switchAway(page, open, async (where) => {
+      await expect(d.strip, where).toBeVisible();
+      await expect(d.strip.getByRole("option", { selected: true }), where).toHaveAccessibleName("Slide 3");
+      await expect(d.field, where).toHaveValue("3");
+      await expect.poll(d.shown, { message: where }).toEqual([3]);
+      await expect.poll(d.fits, { message: where }).toBe(true);
+      await d.open();
+      await expect(d.toggle("Slide strip"), where).toHaveAttribute("aria-checked", "true");
+      await expect(d.toggle("Whole slide"), where).toHaveAttribute("aria-checked", "true");
+      await d.close();
+    });
+
+    // Strip off: the column comes back on the slide picked.
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await expect(d.strip).toHaveCount(0);
+    await expect.poll(d.shown).toEqual([1, 2, 3, 4, 5]);
+    await expect(d.field).toHaveValue("3");
+    // Whole slide off again for the screenshots.
+    await d.open();
+    await d.toggle("Whole slide").click();
+    await d.close();
+
+    await shots(
+      page,
+      "strip",
+      async () => {
+        await d.open();
+        await d.toggle("Slide strip").click();
+        await d.close();
+        await d.strip.getByRole("option", { name: "Slide 4" }).click();
+      },
+      async () => {
+        await d.open();
+        await d.toggle("Slide strip").click();
+        await d.close();
+      },
+    );
   } finally {
     await app.close();
   }

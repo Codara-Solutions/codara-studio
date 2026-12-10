@@ -23,6 +23,10 @@ export interface EditorViewZoom {
 
 /** A slides tab's View rows; a row never set is off. */
 export interface EditorViewSlides {
+  /** Slide strip: small slides beside one large one, not the long column. */
+  strip?: boolean;
+  /** The slide picked in the strip, 1-based. */
+  slide?: number;
   /** Whole slide: the whole slide fits the pane, not only its width. */
   whole?: boolean;
 }
@@ -76,6 +80,8 @@ function sanitizeSlides(value: unknown): EditorViewSlides | undefined {
   if (!value || typeof value !== "object") return undefined;
   const raw = value as Record<string, unknown>;
   const slides: EditorViewSlides = {};
+  if (typeof raw.strip === "boolean") slides.strip = raw.strip;
+  if (typeof raw.slide === "number" && Number.isInteger(raw.slide) && raw.slide >= 1) slides.slide = raw.slide;
   if (typeof raw.whole === "boolean") slides.whole = raw.whole;
   return Object.keys(slides).length ? slides : undefined;
 }

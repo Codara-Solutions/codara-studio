@@ -2,13 +2,15 @@ import type { ReactNode } from "react";
 import { CopyIcon } from "../Preview/toolbar/icons";
 import type { MenuItemRow } from "./menuModel";
 
-// The rows only a slides tab has: Whole slide in View and Copy text in Share.
-// The deck hands this handle up to the tab's bar (viewerControls); what a
-// toggle sets rides on the tab (EditorViewState.slides), so it is back after
-// a tab or workspace switch.
+// The rows only a slides tab has: Slide strip and Whole slide in View, and
+// Copy text in Share. The deck hands this handle up to the tab's bar
+// (viewerControls); what the toggles set rides on the tab
+// (EditorViewState.slides), so it is back after a tab or workspace switch.
 
 export interface SlidesViewHandle {
+  strip: boolean;
   whole: boolean;
+  toggleStrip: () => void;
   toggleWhole: () => void;
   /** All slides' text on the clipboard; false when the clipboard refused it. */
   copyText: () => Promise<boolean>;
@@ -16,6 +18,14 @@ export interface SlidesViewHandle {
 
 export function slidesMenuRows(slides: SlidesViewHandle, onCopied: () => void) {
   const view: MenuItemRow[] = [
+    {
+      id: "slide-strip",
+      icon: <StripIcon />,
+      label: "Slide strip",
+      checked: slides.strip,
+      keepOpen: true,
+      onSelect: slides.toggleStrip,
+    },
     {
       id: "whole-slide",
       icon: <WholeSlideIcon />,
@@ -57,6 +67,17 @@ function Glyph({ children }: { children: ReactNode }) {
     >
       {children}
     </svg>
+  );
+}
+
+function StripIcon() {
+  return (
+    <Glyph>
+      <rect x="1.8" y="2.2" width="2.6" height="2.2" rx="0.4" />
+      <rect x="1.8" y="5.9" width="2.6" height="2.2" rx="0.4" />
+      <rect x="1.8" y="9.6" width="2.6" height="2.2" rx="0.4" />
+      <rect x="6" y="3.2" width="6.2" height="7.6" rx="0.8" />
+    </Glyph>
   );
 }
 
