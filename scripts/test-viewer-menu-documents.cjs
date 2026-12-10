@@ -1,7 +1,8 @@
 // The PDF, Word and slides bar: the View menu holds what these tabs had
-// before (zoom, full screen, copy path, reveal, find), plus Whole page once a
-// PDF or Word viewer hands up its rows; the page field reads the page being
-// read from the scroll and keeps a typed page inside the document.
+// before (zoom, full screen, copy path, reveal, find), plus Whole page and
+// Copy text (and, for Word, Copy as Markdown) once a PDF or Word viewer hands
+// up its rows; the page field reads the page being read from the scroll and
+// keeps a typed page inside the document.
 //
 //   node scripts/test-viewer-menu-documents.cjs
 //
@@ -60,7 +61,7 @@ async function main() {
     fullscreen: false,
     findChord: M.ctrl("f"),
     platform: "Linux x86_64",
-    run: { toggleFullscreen: noop, copyPath: noop, reveal: noop, find: noop },
+    run: { toggleFullscreen: noop, copyPath: noop, copy: noop, reveal: noop, find: noop },
     ...over,
   });
   const ids = (spec) => ({
@@ -132,19 +133,26 @@ async function main() {
   const handle = (over) => ({
     wholePage: false,
     toggleWholePage: noop,
+    copyText: async () => "Page 1",
     ...over,
   });
-  test("a PDF's or Word document's rows: Whole page first in View", () => {
+  test("a PDF's rows: Whole page first in View, Copy text first in Share", () => {
     const spec = M.documentViewMenu(input({ document: handle({}) }));
     assert.deepEqual(ids(spec), {
       zoom: "110%",
       view: ["whole-page", "fullscreen"],
       extra: [],
-      share: ["copy-path", "reveal"],
+      share: ["copy-text", "copy-path", "reveal"],
       tools: ["find"],
     });
     assert.equal(spec.view[0].label, "Whole page");
     assert.equal(spec.view[0].chord, undefined, "no key is bound to Whole page");
+    assert.equal(spec.share[0].label, "Copy text");
+  });
+
+  test("a Word document's rows add Copy as Markdown after Copy text", () => {
+    const spec = M.documentViewMenu(input({ document: handle({ copyMarkdown: async () => "# Memo" }) }));
+    assert.deepEqual(spec.share.map((r) => r.label), ["Copy text", "Copy as Markdown", "Copy path", "Reveal in File Manager"]);
   });
 
   test("Whole page is a toggle: checked while the page fits, and its row runs the viewer's toggle", () => {
@@ -155,6 +163,28 @@ async function main() {
     assert.equal(toggled, 1);
     assert.equal(M.documentViewMenu(input({ document: handle({ wholePage: true }) })).view[0].checked, true);
   });
+
+  const copied = [];
+  const spec = M.documentViewMenu(
+    input({
+      document: handle({ copyText: async () => "all the text", copyMarkdown: async () => "**bold**" }),
+      run: { toggleFullscreen: noop, copyPath: noop, copy: (text) => copied.push(text), reveal: noop, find: noop },
+    }),
+  );
+  spec.share[0].onSelect();
+  spec.share[1].onSelect();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(copied, ["all the text", "**bold**"]);
+  passed += 1;
+  console.log("  PASS Copy text and Copy as Markdown put the viewer's text on the clipboard");
+  const failing = M.documentViewMenu(
+    input({ document: handle({ copyText: async () => Promise.reject(new Error("unreadable")) }), run: { toggleFullscreen: noop, copyPath: noop, copy: (text) => copied.push(text), reveal: noop, find: noop } }),
+  );
+  failing.share[0].onSelect();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(copied.length, 2, "a copy that fails copies nothing and throws nothing");
+  passed += 1;
+  console.log("  PASS a copy that fails leaves the clipboard alone");
 
   // Pages of 1000 px from 16 px down, 16 px apart, in a 600 px pane.
   const pages = [16, 1032, 2048, 3064].map((top) => ({ top, bottom: top + 1000 }));

@@ -154,16 +154,20 @@ export function usePublishDocumentPager({
 /**
  * Hands a PDF's or Word document's own rows up to the tab's bar: Whole page
  * (the zoom's fit to the page, which then shows the page that was being read
- * from its top).
+ * from its top) and the copies.
  */
 export function usePublishDocumentRows({
   ready,
   zoom,
   pager,
+  copyText,
+  copyMarkdown,
 }: {
   ready: boolean;
   zoom: { wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void };
   pager: { page: number; go: (page: number) => void };
+  copyText: () => Promise<string>;
+  copyMarkdown?: () => Promise<string>;
 }): void {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
@@ -179,8 +183,8 @@ export function usePublishDocumentRows({
     if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
   }, [wholePage, fitPage, apply]);
   const handle = useMemo<DocumentViewHandle | undefined>(
-    () => (ready ? { wholePage, toggleWholePage } : undefined),
-    [ready, wholePage, toggleWholePage],
+    () => (ready ? { wholePage, toggleWholePage, copyText, copyMarkdown } : undefined),
+    [ready, wholePage, toggleWholePage, copyText, copyMarkdown],
   );
   usePublishViewerControl("document", handle);
 }

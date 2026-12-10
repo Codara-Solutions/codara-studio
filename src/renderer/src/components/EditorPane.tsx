@@ -787,6 +787,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
               run: {
                 toggleFullscreen,
                 copyPath: () => void copyText(path),
+                copy: (text) => void copyText(text),
                 reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
                 find: () => openFindIn(paneRef.current),
               },

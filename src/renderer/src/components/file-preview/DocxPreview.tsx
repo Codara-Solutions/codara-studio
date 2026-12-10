@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { docxText, readDocxParts, type DocxParts } from "./documentText";
 
 // The scroller's padding, both sides together: Whole page leaves it free,
 // and docx-preview's wrapper adds its own 30 px (zoomed) above the first page.
@@ -37,6 +38,8 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
   const [pageSize, setPageSize] = useState<{ w: number; h: number } | null>(null);
   const pageWidth = pageSize?.w ?? null;
   const [paneSize, setPaneSize] = useState<{ w: number; h: number } | null>(null);
+  const bytesRef = useRef<Uint8Array | null>(null);
+  const partsRef = useRef<Promise<DocxParts> | null>(null);
   const zoomRef = useRef(1);
   const findHostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -53,12 +56,15 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     setLoading(true);
     setError(null);
     setPageSize(null);
+    bytesRef.current = null;
+    partsRef.current = null;
     const host = hostRef.current;
     if (host) host.replaceChildren();
     void (async () => {
       try {
         const bytes = await window.spark.fs.readFileBytes(path);
         if (cancelled || !host) return;
+        bytesRef.current = bytes;
         const blob = new Blob([bytes.buffer as ArrayBuffer]);
         await renderAsync(blob, host, undefined, {
           inWrapper: true,
@@ -126,10 +132,23 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     layout: zoom,
     stopScrollRestore,
   });
+  // The copies read the package again rather than the drawn pages, which
+  // carry headers, footers and list numbers only as styling.
+  const copyAs = useCallback((format: "markdown" | "text") => {
+    const bytes = bytesRef.current;
+    if (!bytes) return Promise.resolve("");
+    const parse = (xml: string) => new DOMParser().parseFromString(xml, "application/xml");
+    partsRef.current ??= readDocxParts(bytes, parse);
+    return partsRef.current.then((parts) => docxText(parts, parse, format));
+  }, []);
+  const copyText = useCallback(() => copyAs("text"), [copyAs]);
+  const copyMarkdown = useCallback(() => copyAs("markdown"), [copyAs]);
   usePublishDocumentRows({
     ready: !loading && error === null && pageZoom !== undefined,
     zoom: viewerZoom,
     pager,
+    copyText,
+    copyMarkdown,
   });
 
   if (error) {
