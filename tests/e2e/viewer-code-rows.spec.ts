@@ -129,8 +129,12 @@ async function setTheme(page: Page, mode: "dark" | "light") {
   );
 }
 
-/** The window as it is, dark and light, at the default width and with a 480 px pane. */
-async function shot(page: Page, name: string, menu = false) {
+/**
+ * The window, dark and light, at the default width and with a 480 px pane.
+ * `before` sets up each picture (opens the menu, runs a row); an open menu
+ * is closed after it.
+ */
+async function shot(page: Page, name: string, before?: () => Promise<void>) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
   for (const mode of ["dark", "light"] as const) {
@@ -142,9 +146,9 @@ async function shot(page: Page, name: string, menu = false) {
         await page.setViewportSize({ width: Math.round(1400 - (pane - 480)), height: 900 });
       }
       await page.waitForTimeout(300);
-      if (menu) await bar(page).open();
+      await before?.();
       await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}.png`) });
-      if (menu) {
+      if ((await bar(page).menu.count()) > 0) {
         await page.keyboard.press("Escape");
         await expect(bar(page).menu).toHaveCount(0);
       }
@@ -182,7 +186,7 @@ test("code text size: menu, chip and keys in the editor, kept per tab through ta
     expect(await windowZoom(app)).toBe(0);
     if (SHOTS) {
       await shot(page, "code-text-size");
-      await shot(page, "code-menu", true);
+      await shot(page, "code-menu", () => bar(page).open());
     }
 
     // With focus outside every viewer they zoom the window, as before.
@@ -230,16 +234,30 @@ test("code: Copy source, Go to line on Ctrl G and from the menu, full screen on 
     await b.row("Copy source").click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(CODE);
     await expect(b.view).toContainText("Copied");
-    if (SHOTS) await shot(page, "code-copy-source");
+    if (SHOTS) {
+      await shot(page, "code-copy-source", async () => {
+        await b.open();
+        await b.row("Copy source").click();
+        await expect(b.view).toContainText("Copied");
+      });
+    }
 
     // Ctrl G in the editor asks for a line and goes there.
     const dialog = page.locator(".cm-goto-line:visible");
     const activeLine = page.locator(".cm-activeLine:visible");
+    await b.open();
+    await b.row("Copy path").click();
+    await expect(b.view).toContainText("Copied");
     await editor(page).click();
     await page.keyboard.press("Control+g");
     await expect(dialog).toBeVisible();
     await expect(dialog.locator("input")).toBeFocused();
+    // The pane renders again as "Copied" goes; the dialog stays open (the
+    // editor's setup is one object, so the render does not reconfigure it).
+    await expect(b.view).not.toContainText("Copied", { timeout: 5_000 });
+    await expect(dialog.locator("input")).toBeFocused();
     if (SHOTS) await shot(page, "code-go-to-line");
+    await expect(dialog.locator("input")).toBeFocused();
     await dialog.locator("input").fill("60");
     await page.keyboard.press("Enter");
     await expect(dialog).toHaveCount(0);

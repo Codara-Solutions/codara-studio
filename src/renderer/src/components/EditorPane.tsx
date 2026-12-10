@@ -129,6 +129,23 @@ interface Props {
 
 const VIEW_SAVE_DELAY_MS = 250;
 
+// One object for the editor's life: @uiw/react-codemirror reconfigures the
+// whole state whenever this prop's identity changes, which drops what was
+// added on top (Go to line's open dialog) at every render of the pane.
+const BASIC_SETUP = {
+  lineNumbers: true,
+  highlightActiveLineGutter: true,
+  foldGutter: true,
+  bracketMatching: true,
+  closeBrackets: true,
+  autocompletion: true,
+  highlightActiveLine: true,
+  highlightSelectionMatches: true,
+  // The find bar replaces the stock search panel and its keys
+  // (editor-cm/find.ts).
+  searchKeymap: false,
+};
+
 // Full screen, the preview is a fixed layer over the whole renderer; the menus
 // it opens (View, the Share prompt) are drawn on the page body and go above it.
 const FULLSCREEN_Z = 10_000;
@@ -978,19 +995,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
               theme="none"
               height="100%"
               style={{ flex: 1, minHeight: 0, height: "100%" }}
-              basicSetup={{
-                lineNumbers: true,
-                highlightActiveLineGutter: true,
-                foldGutter: true,
-                bracketMatching: true,
-                closeBrackets: true,
-                autocompletion: true,
-                highlightActiveLine: true,
-                highlightSelectionMatches: true,
-                // The find bar replaces the stock search panel and its keys
-                // (editor-cm/find.ts).
-                searchKeymap: false,
-              }}
+              basicSetup={BASIC_SETUP}
             />
             {editorFind.bar && <FindBar {...editorFind.bar} />}
           </div>
