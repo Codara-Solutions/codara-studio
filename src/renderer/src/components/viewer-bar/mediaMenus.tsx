@@ -51,14 +51,14 @@ export function formatSpeed(rate: number): string {
 }
 
 /** What an image is drawn on, so a transparent one can be judged on light and on dark. */
-export const IMAGE_BACKGROUNDS: ReadonlyArray<{ id: ImageBackground; label: string }> = [
+const IMAGE_BACKGROUNDS: ReadonlyArray<{ id: ImageBackground; label: string }> = [
   { id: "checker", label: "Checkerboard" },
   { id: "light", label: "Light" },
   { id: "dark", label: "Dark" },
 ];
 
 /** The speeds the Speed row offers, as the player's own menu does. */
-export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 export function imageViewMenu({
   zoom,

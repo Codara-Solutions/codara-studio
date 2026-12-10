@@ -31,9 +31,9 @@ export interface EditorViewMedia {
   loop?: boolean;
 }
 
-/** The speeds a player may keep: what the player's own menu and the View menu offer. */
-export const MIN_SPEED = 0.0625;
-export const MAX_SPEED = 16;
+/** The speeds a player may keep: the range a media element accepts, wider than any menu offers. */
+const MIN_SPEED = 0.0625;
+const MAX_SPEED = 16;
 
 export interface EditorViewState {
   /** The file it was set for: a reused preview tab showing another file starts fresh. */
