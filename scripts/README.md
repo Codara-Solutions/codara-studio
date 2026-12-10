@@ -717,8 +717,9 @@ text, the fit, and the record that keeps them on the tab;
 `tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
 workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
-a saved-scroll restore still running, and after Next or Previous focus is
-back in the document, so Escape leaves full screen),
+a saved-scroll restore still running, after Next or Previous focus is
+back in the document, so Escape leaves full screen, and the page kept
+through a layout change such as Whole slide comes back only for that change),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage

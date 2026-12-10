@@ -23,8 +23,6 @@ export interface DocumentMenuInput {
   zoom: ViewerZoomHandle | null;
   /** A slides deck's own rows, once it has loaded. */
   slides?: SlidesViewHandle | null;
-  /** Says "Copied" on View after a row copied something. */
-  onCopied?: () => void;
   fullscreen: boolean;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
@@ -32,6 +30,8 @@ export interface DocumentMenuInput {
   run: {
     toggleFullscreen: () => void;
     copyPath: () => void;
+    /** The tab's copy: the clipboard and View's Copied. */
+    copyText: (text: string) => void;
     reveal: () => void;
     find: () => void;
   };
@@ -52,7 +52,7 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
     { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath },
     { id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal },
   ];
-  const slides = input.slides ? slidesMenuRows(input.slides, input.onCopied ?? (() => {})) : null;
+  const slides = input.slides ? slidesMenuRows(input.slides, run.copyText) : null;
   if (slides) {
     view.unshift(...slides.view);
     share.unshift(...slides.share);
@@ -71,7 +71,6 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
         }
       : null,
     view,
-    extra: slides ? { title: "Present", rows: slides.present } : undefined,
     share,
     tools,
   };

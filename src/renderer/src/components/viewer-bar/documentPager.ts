@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControls";
 
 // The page field of a paged document (PDF, Word, slides): which page is being
@@ -7,6 +7,8 @@ import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControl
 
 /** A scroll this close to where a jump left it is the jump's own. */
 const HELD_SLOP = 2;
+/** How long after keep(), or the last layout change since, the page still comes back. */
+const KEEP_MS = 400;
 
 export interface PageBox {
   top: number;
@@ -60,7 +62,8 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
- * Returns the place the scroll reads, and its jump.
+ * Returns `keep`: the page being read comes back once a layout change it is
+ * called before (Whole slide) has resized the pages.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -76,7 +79,7 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
-}): { current: number; go: (page: number) => void } {
+}): { keep: () => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
   // for stays shown until someone scrolls away from where the jump left it.
@@ -142,10 +145,58 @@ export function usePublishDocumentPager({
   );
   const focus = useCallback(() => scrollerRef.current?.focus({ preventScroll: true }), [scrollerRef]);
 
+  // The kept page lasts until KEEP_MS after keep() or the last layout change
+  // since, so a toggle that changed nothing (a tall pane) leaves no mark for a
+  // later resize to jump back to. A scroll or a jump by hand drops it at once.
+  const kept = useRef<number | null>(null);
+  const keptTimer = useRef(0);
+  const placeRef = useRef(place);
+  placeRef.current = place;
+  const holdKept = useCallback(() => {
+    window.clearTimeout(keptTimer.current);
+    keptTimer.current = window.setTimeout(() => {
+      kept.current = null;
+    }, KEEP_MS);
+  }, []);
+  const keep = useCallback(() => {
+    kept.current = placeRef.current.current || 1;
+    holdKept();
+  }, [holdKept]);
+  useLayoutEffect(() => {
+    const page = kept.current;
+    if (page === null || !ready) return;
+    holdKept();
+    const frame = requestAnimationFrame(() => go(page));
+    return () => cancelAnimationFrame(frame);
+  }, [layout, ready, go, holdKept]);
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller || !ready) return;
+    const release = () => {
+      kept.current = null;
+    };
+    scroller.addEventListener("wheel", release, { capture: true, passive: true });
+    scroller.addEventListener("pointerdown", release, true);
+    scroller.addEventListener("keydown", release, true);
+    return () => {
+      scroller.removeEventListener("wheel", release, true);
+      scroller.removeEventListener("pointerdown", release, true);
+      scroller.removeEventListener("keydown", release, true);
+    };
+  }, [scrollerRef, ready]);
+  useEffect(() => () => window.clearTimeout(keptTimer.current), []);
+  const jump = useCallback(
+    (page: number) => {
+      kept.current = null;
+      go(page);
+    },
+    [go],
+  );
+
   const handle = useMemo<ViewerPagerHandle | undefined>(
-    () => (ready && place.count > 0 ? { unit, current: place.current, count: place.count, go, focus } : undefined),
-    [ready, unit, place, go, focus],
+    () => (ready && place.count > 0 ? { unit, current: place.current, count: place.count, go: jump, focus } : undefined),
+    [ready, unit, place, jump, focus],
   );
   usePublishViewerControl("pager", handle);
-  return { current: place.current, go };
+  return { keep };
 }

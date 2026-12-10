@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
@@ -25,8 +25,6 @@ interface Props {
 const BASE_WIDTH = 1280;
 /** The scroller's padding: a fitted slide keeps it clear on each side. */
 const PAD = { x: 24, y: 16 };
-/** How long after a layout change the column still brings its slide back. */
-const KEEP_SLIDE_MS = 400;
 
 // pptx-preview's "destroy" event bus is MODULE-global and preview() emits on it
 // before every render, disposing the echarts instances behind EVERY mounted
@@ -166,7 +164,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
 
   const ready = !loading && error === null && slideCount > 0;
   const fitScale = pane.width > 0 ? slideFit(pane, { width: BASE_WIDTH, height: slideHeight }, PAD, whole) : 1;
-  const column = usePublishDocumentPager({
+  const { keep } = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: SLIDE_SELECTOR,
     unit: "slide",
@@ -175,58 +173,18 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     stopScrollRestore,
   });
 
-  // A change of layout moves the slide being read: the column scrolls back to
-  // it once the pane has its new size, unless someone scrolls first.
-  const keepSlide = useRef<number | null>(null);
-  const columnRef = useRef(column);
-  columnRef.current = column;
-  useLayoutEffect(() => {
-    const slide = keepSlide.current;
-    if (slide === null || !ready) return;
-    const frame = requestAnimationFrame(() => columnRef.current.go(slide));
-    const settled = window.setTimeout(() => {
-      keepSlide.current = null;
-    }, KEEP_SLIDE_MS);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.clearTimeout(settled);
-    };
-  }, [ready, fitScale]);
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const release = () => {
-      keepSlide.current = null;
-    };
-    root.addEventListener("wheel", release, { capture: true, passive: true });
-    root.addEventListener("pointerdown", release, true);
-    root.addEventListener("keydown", release, true);
-    return () => {
-      root.removeEventListener("wheel", release, true);
-      root.removeEventListener("pointerdown", release, true);
-      root.removeEventListener("keydown", release, true);
-    };
-  }, []);
-
   const handle = useMemo<SlidesViewHandle | undefined>(() => {
     if (!ready) return undefined;
     return {
       whole,
       toggleWhole: () => {
-        keepSlide.current = columnRef.current.current || 1;
+        // The slide being read stays in view once the slides have their new size.
+        keep();
         setView((prev) => ({ ...prev, whole: !(prev.whole ?? false) }));
       },
-      copyText: async () => {
-        const slides = Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines);
-        try {
-          await navigator.clipboard.writeText(deckText(slides));
-          return true;
-        } catch {
-          return false;
-        }
-      },
+      text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)),
     };
-  }, [ready, whole]);
+  }, [ready, whole, keep]);
   usePublishViewerControl("slides", handle);
 
   if (error) {
