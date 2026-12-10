@@ -720,6 +720,9 @@ scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen),
+`test-browser-view-menu` (the browser pane's View menu: every action of its
+old More menu, bar and keys as a row, rows that wait for a page, bound keys
+only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage

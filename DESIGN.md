@@ -291,8 +291,11 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - Menus and popovers over a page are solid (`.spark-menu.bp-menu`), never
   glass: the page behind them is unknown and would make the text unreadable.
 - A tool used most days has a word next to its icon; a tool used rarely goes
-  in More. When the pane is narrower than 700px the words go and every icon
-  stays, with its name as the tooltip and accessible name.
+  in the View menu (since 2026-12 the same menu every viewer has, see
+  "Viewer bar and View menu"; More became View, full screen moved into it,
+  and the zoom chip sits before View, 100% too). When the pane is narrower
+  than 700px the words go and every icon stays, with its name as the
+  tooltip and accessible name; View keeps its eye and arrow.
 - A tab sleeps by hand or after 30 minutes unseen (on by default, one switch
   in the tabs view). It never sleeps while on screen, while recording, within
   ten minutes of an agent's call, or when it has its own private session
@@ -1932,11 +1935,13 @@ terminal, where the agent is.
   answer and works again, ends its turn or its pane closes, not a minute
   later, and an alert for it he has not seen keeps the rail's needs you but
   not the card (9 Dec 2026: a trust question answered at once stayed a card,
-  counted in the header, while the agent answered prompts). The cards sit
-  above the thread, not in it, so they stay in view while the thread keeps its
-  newest end in view; past 45% of the panel they scroll on their own. With no
-  card, one quiet line says "Nothing needs you in this tab."; with no card and
-  no thread, a calm card says "You're caught up".
+  counted in the header, while the agent answered prompts). The panel has one
+  scroll (10 Dec 2026: the cards sat above the thread with a scroll of their
+  own, and the owner wanted "all one single scroll"): the cards end the
+  thread, after its newest exchange, which is where the thread opens, and the
+  header's count says how many there are when they are out of view. With no
+  card, one quiet line there says "Nothing needs you in this tab."; with no
+  card and no thread, a calm card says "You're caught up".
 - An ask stays open until it is settled (9 Dec 2026: agents reprinted every
   open ask in every message, 3.4 times per ask, because a report that left
   one out closed it). A report adds its asks and never closes one by leaving
@@ -1970,9 +1975,22 @@ terminal, where the agent is.
   aside, a line read with the next), so nothing is marked while the agent
   writes. Scrolled out of the scrollback, or never printed: only a quiet "No
   longer in the terminal" under the line for four seconds. Claude Code draws
-  its own full screen and keeps no scrollback: only what is on its screen
-  can be lit, and the rest says "Not on screen: scroll up in the terminal"
-  (scrolled up inside it, a second press finds it). A link in an answer opens instead; a press that ends a
+  its own full screen and keeps its transcript inside itself, so a press
+  there turns its own view: the pane sends the wheel reports his mouse
+  wheel sends over that view, a step at a time, and reads the screen after
+  each, until the words are below its top rows (where Claude Code pins the
+  prompt of the section in view), then lights them. Up first; at the top of
+  the transcript it turns back down, so a line below the view (he had
+  scrolled up) is found too. At most 60 steps and 8 seconds; his own key or
+  wheel, or a newer press, ends it. Nothing but wheel reports is sent, so his
+  draft and a running turn are untouched, and the view stays where the line
+  is: his next wheel turn or Ctrl+End takes it back to the live end, as
+  after scrolling it himself. While the agent shows a prompt in its pane (a
+  permission, a choice) nothing is sent at all: a wheel there could move the
+  prompt's selection, and his next Enter would pick another answer. Not
+  reached, a prompt up, or a full-screen program that does not read the
+  mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
+  the terminal". A link in an answer opens instead; a press that ends a
   text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
