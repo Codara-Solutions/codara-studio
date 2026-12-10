@@ -1,7 +1,7 @@
 import { expect, test, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -313,6 +313,22 @@ test("an HTML file in Preview keeps its zoom and scroll across a workspace switc
     await expect(page.getByRole("button", { name: "Preview", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(level).toHaveText("125%", { timeout: 15_000 });
     await expect.poll(() => guest(app, "Math.round(scrollY)"), { timeout: 15_000 }).toBe(1800);
+
+    // The file saved again on disk (written aside and moved over it, as
+    // editors do) loads at the top, with no scroll event to say so: that
+    // place is the one kept, not the old one.
+    await writeFile(join(s.alpha, "guide.html.saving"), HTML.replace("</body>", "<p>Saved again.</p></body>"));
+    await rename(join(s.alpha, "guide.html.saving"), join(s.alpha, "guide.html"));
+    await expect.poll(() => guest(app, "document.body.textContent.includes('Saved again.')"), { timeout: 15_000 }).toBe(
+      true,
+    );
+    await expect.poll(() => guest(app, "Math.round(scrollY)")).toBe(0);
+    await page.waitForTimeout(500);
+    await s.visitBetaAndBack(/guide\.html/);
+    await expect(level).toHaveText("125%", { timeout: 15_000 });
+    await expect.poll(() => guest(app, "document.readyState"), { timeout: 15_000 }).toBe("complete");
+    await page.waitForTimeout(500);
+    expect(await guest(app, "Math.round(scrollY)")).toBe(0);
   } finally {
     await close(s);
   }

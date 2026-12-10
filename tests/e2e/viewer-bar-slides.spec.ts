@@ -454,6 +454,18 @@ test("Slides: From the start presents full screen on F5, only while the deck has
     await expect(d.field).toHaveValue("4");
     await expect(d.scroller).toBeFocused();
 
+    // Tab stays in the show, so no key lands out of sight behind it. Focus
+    // taken elsewhere (a shortcut that opens Settings, say) ends the show,
+    // and the deck leaves that focus where it went.
+    await page.keyboard.press("F5");
+    await expect(d.show).toBeFocused();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    await expect(d.show).toBeFocused();
+    await d.view.focus();
+    await expect(d.show).toHaveCount(0);
+    await expect(d.view).toBeFocused();
+
     await d.chip.click();
     await shots(
       page,

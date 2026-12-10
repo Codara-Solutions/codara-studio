@@ -116,6 +116,9 @@ export default function BrowserPageZoom({
   latest.current = { zoom, ready, shown };
   const settings = useRef({ defaultZoom, scope });
   settings.current = { defaultZoom, scope };
+  // A step taken on the whole site before the page is ready, kept for the
+  // site the page then loads (null for a reset): undefined while none.
+  const pendingSite = useRef<number | null | undefined>(undefined);
 
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
@@ -137,7 +140,10 @@ export default function BrowserPageZoom({
     // would take its site's zoom from the tab on screen.
     if (!webview || !visible()) return;
     const site = siteOf(webview);
+    if (settings.current.scope !== "site") pendingSite.current = undefined;
     if (settings.current.scope === "site" && site) {
+      if (pendingSite.current !== undefined) siteZoomStore().set(site, pendingSite.current);
+      pendingSite.current = undefined;
       const level = siteLevel(siteZoomStore().get(site), settings.current.defaultZoom);
       if (Math.abs(level - latest.current.zoom) > 1e-4) {
         latest.current.zoom = level;
@@ -220,9 +226,11 @@ export default function BrowserPageZoom({
       latest.current.zoom = next;
       setZoom(next);
       // Before the page is ready its address is the last one or a blank page,
-      // not the site the step is meant for.
-      const own = settings.current.scope === "site" && latest.current.ready ? siteOf(webviewRef.current) : null;
+      // not the site the step is meant for: the step waits for that site.
+      const onSite = settings.current.scope === "site";
+      const own = onSite && latest.current.ready ? siteOf(webviewRef.current) : null;
       if (own) siteZoomStore().set(own, reset ? null : next);
+      pendingSite.current = onSite && !latest.current.ready ? (reset ? null : next) : undefined;
       onScreen.share(self.current, visible() ? siteOf(webviewRef.current) : null, next);
     },
     [visible, webviewRef],

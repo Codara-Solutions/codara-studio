@@ -571,6 +571,26 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
     await b.open();
     await expect(b.row("Share as link")).toBeVisible();
     await page.keyboard.press("Escape");
+
+    // A prompt open in a tab that leaves the front waits for that tab: it
+    // is not drawn over the tab in front, where it would take its Escape.
+    const prompt = page.getByRole("dialog", { name: "Share as link" });
+    const guideTab = page.getByRole("tab", { name: "guide.md" });
+    await page.getByRole("tab", { name: "page.html" }).click();
+    await b.open();
+    await b.row("Share as link").click();
+    await expect(prompt).toBeVisible();
+    await page.keyboard.press("Control+PageDown");
+    await expect(guideTab).toHaveAttribute("aria-selected", "true");
+    await expect(prompt).toHaveCount(0);
+    await page.keyboard.press("Control+PageUp");
+    await expect(guideTab).toHaveAttribute("aria-selected", "false");
+    await expect(prompt).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(prompt).toHaveCount(0);
+    await guideTab.click();
+    await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
+
     await page.getByRole("button", { name: "Preview", exact: true }).click();
     await expect(page.locator(".spark-markdown:visible")).toBeVisible({ timeout: 15_000 });
 
@@ -580,7 +600,6 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
     await expect.poll(fullscreenOn).toBe(true);
     await b.open();
     await b.row("Share as link").click();
-    const prompt = page.getByRole("dialog", { name: "Share as link" });
     await expect(prompt).toBeVisible();
     // On top of the full-screen layer: what is drawn at its centre is the prompt.
     const onTop = () =>

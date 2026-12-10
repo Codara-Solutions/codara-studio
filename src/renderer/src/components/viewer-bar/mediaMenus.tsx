@@ -224,6 +224,11 @@ export function volumeRow(volume: number, setVolume: (next: (current: number) =>
         className="spark-menu-item view-menu__slider"
         aria-label={`Volume, ${percent}%`}
         title="Left and right arrows change it"
+        // A click on the slider would leave focus on it, hidden from screen
+        // readers and not a row the menu walks: the row takes it.
+        onFocus={(event) => {
+          if (event.target !== event.currentTarget) event.currentTarget.focus();
+        }}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();

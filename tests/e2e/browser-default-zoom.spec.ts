@@ -168,6 +168,9 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
   const server: Server = createServer((req, res) => {
     if (req.url === "/favicon.ico") return void res.writeHead(404).end();
+    // A page that takes its time, to step the zoom before it is ready.
+    if (req.url === "/slow")
+      return void setTimeout(() => res.writeHead(200, { "content-type": "text/html" }).end(pageHtml("Page /slow")), 8_000);
     res.writeHead(200, { "content-type": "text/html" }).end(pageHtml(`Page ${req.url}`));
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
@@ -339,6 +342,23 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
     const g = await openBrowserTab(app, page, `${siteOne}/g`, "Page /g");
     await expect(chipOf(page, g)).toHaveText("110%");
     await expect.poll(() => guestZoom(app, "Page /g")).toBe(1.1);
+
+    // A step taken while the page is still loading is the site's once it
+    // loads, not lost to the site's own level.
+    await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
+    await page.getByText("Browser", { exact: true }).dispatchEvent("click");
+    const slow = (await page.locator('[data-tab-id][role="tab"][aria-selected="true"]').getAttribute("data-tab-id"))!;
+    const slowAddress = page.locator(`[data-tab-content="${slow}"]`).getByPlaceholder("http://localhost:3000");
+    await expect(slowAddress).toBeVisible({ timeout: 10_000 });
+    await slowAddress.fill(`${siteOne}/slow`);
+    await slowAddress.press("Enter");
+    await expect(chipOf(page, slow)).toHaveText("110%");
+    await zoomIn(page, slow, "125%");
+    expect(await guestZoom(app, "Page /slow")).toBeNull();
+    await expect.poll(() => guestZoom(app, "Page /slow"), { timeout: 20_000 }).toBe(1.25);
+    await expect(chipOf(page, slow)).toHaveText("125%");
+    const later = await openBrowserTab(app, page, `${siteOne}/later`, "Page /later");
+    await expect(chipOf(page, later)).toHaveText("125%");
   } finally {
     await launched?.app.close();
     server.closeAllConnections();
