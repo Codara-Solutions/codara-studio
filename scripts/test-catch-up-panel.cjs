@@ -225,6 +225,28 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   await page.close();
 });
 
+test("one scroll: the Your move cards end the thread's own scroll, and it opens on them", async (browser, directory) => {
+  const asks = [1, 2, 3, 4].map((n) => ({ ...ASK, key: `q${n}`, text: `Approve step ${n} of the release? ${"It restarts the service once. ".repeat(6)}` }));
+  const long = Array.from({ length: 8 }, (_, n) => exchange(`ask@l${n}`, `Question ${n}?`, `Answer ${n}. ${"More words about it. ".repeat(8)}`, now - (20 - n) * MIN));
+  const page = await openPage(browser, directory, [pane("a", long, asks)]);
+  await page.locator('[data-testid="catch-up-move"]').first().waitFor({ timeout: 5_000 });
+  const scrollers = await page
+    .locator(".catch-up__body, .catch-up__body *")
+    .evaluateAll((nodes) => nodes.filter((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight + 1).map((node) => node.dataset.testid ?? node.className));
+  assert.deepEqual(scrollers, ["catch-up-thread"], "the thread is the only part that scrolls");
+  const thread = page.locator('[data-testid="catch-up-thread"]');
+  assert.equal(await thread.locator('[data-testid="catch-up-move"]').count(), 4);
+  const after = await thread.evaluate((scroll) => {
+    const exchanges = scroll.querySelectorAll('[data-testid="catch-up-exchange"]');
+    const card = scroll.querySelector('[data-testid="catch-up-move"]');
+    return Boolean(exchanges[exchanges.length - 1].compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+  assert.ok(after, "the cards come after the newest exchange");
+  const [view, last] = await Promise.all([thread.boundingBox(), thread.locator('[data-testid="catch-up-move"]').last().boundingBox()]);
+  assert.ok(last.y + last.height <= view.y + view.height + 1, "it opens at its end: the last card is in view");
+  await page.close();
+});
+
 test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
   const updates = [
     { at: now - 6 * MIN, line: "The search index is built too." },

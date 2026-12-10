@@ -243,20 +243,6 @@ export default function CatchUpPanel({
               </ul>
             </section>
           )}
-          {/* Above the thread, not in it: the thread keeps its newest end in view, and an ask must stay seen. */}
-          {thread.moves.length > 0 ? (
-            <section className="catch-up__moves" aria-label="Your move">
-              {thread.moves.map((move) => (
-                <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
-              ))}
-            </section>
-          ) : (
-            thread.items.length > 0 && (
-              <p className="catch-up__none-needed" data-testid="catch-up-calm">
-                <span aria-hidden>✓</span> Nothing needs you in this tab.
-              </p>
-            )
-          )}
           <div className="catch-up__scroll" ref={scrollRef} data-testid="catch-up-thread">
             {thread.items.length === 0 && thread.moves.length === 0 ? (
               <div className="catch-up__calm" data-testid="catch-up-calm">
@@ -267,11 +253,27 @@ export default function CatchUpPanel({
                 <span>Nothing needs you in this tab.</span>
               </div>
             ) : (
-              <ol className="catch-up__thread" aria-label="Thread">
-                {thread.items.map((item) => (
-                  <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
-                ))}
-              </ol>
+              <>
+                {thread.items.length > 0 && (
+                  <ol className="catch-up__thread" aria-label="Thread">
+                    {thread.items.map((item) => (
+                      <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
+                    ))}
+                  </ol>
+                )}
+                {/* After the thread, in its scroll: the thread opens at its newest end, which is where an ask must be seen. */}
+                {thread.moves.length > 0 ? (
+                  <section className="catch-up__moves" aria-label="Your move">
+                    {thread.moves.map((move) => (
+                      <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
+                    ))}
+                  </section>
+                ) : (
+                  <p className="catch-up__none-needed" data-testid="catch-up-calm">
+                    <span aria-hidden>✓</span> Nothing needs you in this tab.
+                  </p>
+                )}
+              </>
             )}
           </div>
           {links.menuNode}

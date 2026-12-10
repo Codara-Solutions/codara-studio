@@ -59,14 +59,6 @@
 
 /* Your move: one card per open ask, the question first. Nothing to press:
    he answers in the terminal. */
-.catch-up__moves {
-  /* Never shrunk by the thread under it; past 45% of the panel it scrolls itself. */
-  flex: 0 0 auto;
-  max-height: 45%;
-  overflow: auto;
-  padding: 8px 10px 2px;
-}
-
 .catch-up__moves > * + * {
   margin-top: 8px;
 }
@@ -136,9 +128,8 @@
 }
 
 .catch-up__none-needed {
-  flex: none;
   margin: 0;
-  padding: 8px 12px 2px;
+  padding: 0 2px;
   color: var(--muted);
   font-size: 11.5px;
 }
