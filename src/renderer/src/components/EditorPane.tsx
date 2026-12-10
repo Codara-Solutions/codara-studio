@@ -60,7 +60,7 @@ import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
 import { SharePrompt, useSharePrompt } from "./share/ShareButton";
-import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
+import ViewerBar, { ZoomChip, type BarNotice } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
 import { CsvBar } from "./viewer-bar/dataMenus";
@@ -126,6 +126,10 @@ interface Props {
 }
 
 const VIEW_SAVE_DELAY_MS = 250;
+
+// How long View says "Copied": long enough to confirm, short enough not to
+// linger if the user switches modes at once.
+const NOTICE_MS = 1200;
 
 // Full screen, the preview is a fixed layer over the whole renderer; the menus
 // it opens (View, the Share prompt) are drawn on the page body and go above it.
@@ -283,7 +287,16 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   useEffect(() => {
     setViewModeState(viewMemory.read()?.mode ?? defaultMode);
   }, [path, defaultMode, viewMemory]);
-  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  // The word View shows after a copy, this tab's own and only one: a second
+  // copy replaces the first and restarts its timer.
+  const [notice, setNotice] = useState<BarNotice | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  const say = useCallback((text: string, ok: boolean) => {
+    setNotice({ text, ok });
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
+  }, []);
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
   const cmRef = useRef<ReactCodeMirrorRef>(null);
@@ -631,21 +644,16 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
 
   const sharePrompt = useSharePrompt(path, shareReady);
 
-  // Copy to the system clipboard. The 1200ms "Copied" is long enough to
-  // confirm but short enough not to linger if the user immediately switches
-  // modes.
+  // Copy to the system clipboard.
   const copyText = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedAt(Date.now());
-      window.setTimeout(() => {
-        setCopiedAt((prev) => (prev && Date.now() - prev >= 1200 ? null : prev));
-      }, 1300);
+      say("Copied", true);
     } catch {
       // Clipboard may be unavailable in some Electron contexts; fail quietly
       // rather than throwing into the React tree.
     }
-  }, []);
+  }, [say]);
   const handleCopy = useCallback(async () => {
     if (doc.status === "ready") await copyText(doc.content);
   }, [doc, copyText]);
@@ -724,7 +732,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen,
     toggleFullscreen,
     boundsRef: paneRef,
-    notice: copiedAt !== null ? "Copied" : null,
+    notice,
+    say,
     menuZIndex: fullscreen ? FULLSCREEN_MENU_Z : undefined,
     copyPath: () => void copyText(path),
     reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
@@ -772,7 +781,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             }
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
-            notice={copiedAt !== null ? "Copied" : null}
+            notice={notice}
             fullscreen={fullscreen}
             shown={active}
           />
@@ -793,7 +802,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             }}
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
-            notice={copiedAt !== null ? "Copied" : null}
+            notice={notice}
             fullscreen={fullscreen}
             menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
             shown={active}
@@ -822,7 +831,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         {!menuInput && !isCsv && hasViewToggle && doc.status === "ready" && (
           <MarkdownToolbar
             mode={viewMode}
-            copied={copiedAt !== null}
+            copied={notice?.ok === true}
             onCopy={handleCopy}
             onSetMode={setViewMode}
             fullscreenAction={viewMode === "preview" ? fullscreenAction : null}
@@ -1180,7 +1189,7 @@ function FileBar({
   control: React.ReactNode;
   viewButtonRef: React.RefObject<HTMLButtonElement>;
   boundsRef: React.RefObject<HTMLElement | null>;
-  notice: string | null;
+  notice: BarNotice | null;
   fullscreen: boolean;
   shown: boolean;
 }) {

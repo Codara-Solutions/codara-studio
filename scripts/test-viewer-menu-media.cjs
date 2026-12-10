@@ -23,6 +23,10 @@ async function load() {
         'export * from "./mediaMenus";',
         'export { menuSections } from "./menuModel";',
         'export { RangeControl } from "../settings/SettingsPrimitives";',
+        'export { default as ViewerBar } from "./ViewerBar";',
+        'export { CheckIcon } from "../Preview/toolbar/icons";',
+        'export { renderToStaticMarkup } from "react-dom/server";',
+        'export { createElement } from "react";',
       ].join("\n"),
       resolveDir: BAR,
       loader: "ts",
@@ -62,6 +66,7 @@ function tab(calls, patch = {}) {
     toggleFullscreen: run("fullscreen"),
     boundsRef: { current: null },
     notice: null,
+    say: noop,
     copyPath: run("copy-path"),
     reveal: run("reveal"),
     find: run("find"),
@@ -233,6 +238,37 @@ async function main() {
     assert.equal(volume, 0);
     press("Enter");
     assert.equal(volume, 0);
+  });
+
+  test("View says Copied with a check mark, and Copy failed without one", () => {
+    // The menu's layout effects only run in a window; on this server render
+    // React warns that they do nothing, which is expected here.
+    const bar = (notice) => {
+      const warn = console.error;
+      console.error = (message, ...rest) => {
+        if (!String(message).includes("useLayoutEffect does nothing on the server")) warn(message, ...rest);
+      };
+      try {
+        return M.renderToStaticMarkup(M.createElement(M.ViewerBar, { menu: image([]), notice, shown: true }));
+      } finally {
+        console.error = warn;
+      }
+    };
+    const check = M.renderToStaticMarkup(M.createElement(M.CheckIcon, { size: 13 }));
+    const copied = bar({ text: "Copied", ok: true });
+    assert.match(copied, />Copied</);
+    assert.ok(copied.includes(check), "a copy that worked shows the check mark");
+    const failed = bar({ text: "Copy failed", ok: false });
+    assert.match(failed, />Copy failed</);
+    assert.ok(!failed.includes(check), "a copy that failed shows no check mark");
+    assert.match(bar(null), />View</);
+  });
+
+  test("Copy image's word on View is the tab's one notice, not a second one in the image viewer", () => {
+    const source = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", "ImagePreview.tsx"), "utf8");
+    assert.doesNotMatch(source, /noticeTimer|NOTICE_MS|\.\.\.tab, notice/);
+    assert.match(source, /say\("Copied", true\)/);
+    assert.match(source, /say\("Copy failed", false\)/);
   });
 
   test("the volume row's slider is the settings slider, kept out of the keys and the screen reader", () => {

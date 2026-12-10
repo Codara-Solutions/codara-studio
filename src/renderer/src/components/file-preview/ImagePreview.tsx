@@ -43,9 +43,6 @@ const BACKGROUNDS: Record<ImageBackground, React.CSSProperties> = {
   dark: { backgroundColor: "#000" },
 };
 
-/** How long the bar says "Copied" after Copy image, as after Copy path. */
-const NOTICE_MS = 1200;
-
 const PADDING = 24;
 
 // An image or SVG that fits the pane, never upscaled, until zoomed: Ctrl+wheel
@@ -71,20 +68,13 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
     },
     [memory],
   );
-  const [notice, setNotice] = useState<string | null>(null);
-  const noticeTimer = useRef<number | null>(null);
-  useEffect(() => () => window.clearTimeout(noticeTimer.current ?? undefined), []);
-  const say = useCallback((text: string) => {
-    setNotice(text);
-    window.clearTimeout(noticeTimer.current ?? undefined);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
-  }, []);
   const tabPath = tab?.path;
+  const say = tab?.say;
   const copyImage = useCallback(() => {
-    if (!tabPath) return;
+    if (!tabPath || !say) return;
     copyImageFile(tabPath, (file) => window.spark.fs.readFileBytes(file)).then(
-      () => say("Copied"),
-      () => say("Copy failed"),
+      () => say("Copied", true),
+      () => say("Copy failed", false),
     );
   }, [tabPath, say]);
 
@@ -182,8 +172,7 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       {tab ? (
         <FileTabViewerBar
-          // Copy image is this viewer's own copy: its word on View, as the tab's copies have.
-          tab={notice ? { ...tab, notice } : tab}
+          tab={tab}
           left={
             <span className="viewer-bar__facts">
               {[natural ? `${natural.w} × ${natural.h}` : "", facts].filter(Boolean).join(" · ")}

@@ -1,7 +1,7 @@
 import { useState, type RefObject } from "react";
 import { zoomPercent } from "../zoom/zoom-math";
 import { ChevronRightIcon } from "./icons";
-import ViewerBar, { ZoomChip } from "./ViewerBar";
+import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
 import { documentViewMenu, type DocumentMenuInput } from "./documentMenus";
 import { parsePage } from "./documentPager";
 import { useViewerControls, type ViewerControlsStore, type ViewerPagerHandle } from "./viewerControls";
@@ -25,7 +25,7 @@ export default function DocumentBar({
   menu: Omit<DocumentMenuInput, "zoom">;
   viewButtonRef: RefObject<HTMLButtonElement>;
   boundsRef: RefObject<HTMLElement | null>;
-  notice: string | null;
+  notice: BarNotice | null;
   fullscreen: boolean;
   menuZIndex?: number;
   shown: boolean;
