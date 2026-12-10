@@ -193,8 +193,13 @@ export default function HtmlPreview({ path, mtimeMs, responsive }: Props) {
     }
   }, [url, domReady]);
 
+  // Reload is the only way to see a file changed in place (its address stays
+  // the same), so it loads the three sizes afresh too, back on the file.
+  const [reloads, setReloads] = useState(0);
   const handleReload = useCallback(() => {
     setError(null);
+    setResponsiveUrl(null);
+    setReloads((count) => count + 1);
     webviewRef.current?.reloadIgnoringCache?.();
   }, []);
   const openDevTools = useCallback(() => webviewRef.current?.openDevTools?.(), []);
@@ -226,7 +231,7 @@ export default function HtmlPreview({ path, mtimeMs, responsive }: Props) {
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", position: "relative" }}>
-      {responsive ? <ResponsiveView url={responsiveUrl ?? url} onNavigate={setResponsiveUrl} onClose={responsive.onClose} /> : null}
+      {responsive ? <ResponsiveView key={reloads} url={responsiveUrl ?? url} onNavigate={setResponsiveUrl} onClose={responsive.onClose} /> : null}
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
         <div ref={hostRef} style={{ flex: 1, minHeight: 0, position: "relative" }}>
           {error && (
