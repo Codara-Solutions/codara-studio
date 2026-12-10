@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { isShown } from "../find/find-router";
-import { useScrollMemory, useViewerMemory } from "../viewerMemory";
+import { useScrollMemory, useViewerMemory, type ScrollRestore } from "../viewerMemory";
 import { registerZoomTarget } from "./zoom-router";
 import { clampZoom, stepZoom, wheelPixels, wheelStep, wheelZoomFactor, ZOOM_STEPS, type ZoomAction } from "./zoom-math";
 
@@ -65,8 +65,11 @@ export interface ViewerZoom {
   controls: { zoom: number; onZoomOut: () => void; onZoomIn: () => void; onFit: () => void; onReset: () => void };
   /** Gives the viewer focus back when it is elsewhere (a click on a toolbar). */
   focus: () => void;
-  /** Stops a saved-scroll restore still running, for a move made from outside the viewer (a page jump). */
-  stopScrollRestore: () => void;
+  /**
+   * Stops a saved-scroll restore still running, for a move made from outside
+   * the viewer (a page jump); `.restoring()` says whether one is.
+   */
+  stopScrollRestore: ScrollRestore;
 }
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
@@ -75,10 +78,11 @@ const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform
  * The lowest zoom a move from `from` may reach. `min` can drop (a Whole page
  * level below 50%) and rise again (the pane grows, or a tab mounts before its
  * page is measured): a level already below it is kept, never pushed up, but
- * nothing goes lower than `min` from there.
+ * nothing goes lower than `min` from there. Never above `min`: an image whose
+ * fit is below the lowest step keeps that fit as its floor.
  */
 function floorFrom(min: number, from: number): number {
-  return Math.max(ZOOM_STEPS[0], Math.min(min, from));
+  return Math.min(min, Math.max(ZOOM_STEPS[0], from));
 }
 
 export function useViewerZoom({

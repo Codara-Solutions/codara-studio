@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { ScrollRestore } from "../viewerMemory";
 import type { DocumentViewHandle } from "./documentMenus";
 import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControls";
 
@@ -162,30 +163,32 @@ export function usePublishDocumentRows({
   pager,
 }: {
   ready: boolean;
-  zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void };
+  zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
   pager: { page: number; go: (page: number) => void };
 }): void {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
-  const { zoom: level, wholePage, fitPage, apply } = zoom;
+  const { zoom: level, wholePage, fitPage, apply, stopScrollRestore } = zoom;
 
   // Whole page follows the pane: a resize changes its level and every page's
   // size, but not the scroll, which would leave the view part way down the
   // page. The page read before the resize is shown from its top again. Only
   // a change of a level Whole page already showed counts (not the first
-  // measure of a tab that reopens in it, whose saved scroll is restoring).
+  // measure of a tab that reopens in it), and never while a saved scroll is
+  // restoring: the page read then is not the saved one yet, and a scrollbar
+  // that comes with the pages moves the level without resizing them.
   const shown = useRef<{ level: number; page: number } | null>(null);
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = ready && wholePage ? { level, page: pager.page } : null;
-    if (!before || !shown.current || before.level === level || before.page < 1) return;
+    if (!before || !shown.current || before.level === level || before.page < 1 || stopScrollRestore.restoring()) return;
     const page = before.page;
     shown.current = { level, page };
     // Booked here, before the pager books its own frame to read the page, so
     // the pager reads the page this jump holds. Never cancelled: the next
     // render may already carry the page the resize scrolled to.
     requestAnimationFrame(() => pagerRef.current.go(page));
-  }, [ready, wholePage, level, pager.page]);
+  }, [ready, wholePage, level, pager.page, stopScrollRestore]);
 
   const toggleWholePage = useCallback(() => {
     if (wholePage) {
