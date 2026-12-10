@@ -57,6 +57,9 @@ const BOARD_MARKDOWN = [
   "",
 ].join("\n");
 
+/** A header and 50,010 rows: past the 50,000 a CSV preview loads. */
+const LONG_CSV = ["n", ...Array.from({ length: 50_010 }, (_, i) => String(i + 1)), ""].join("\n");
+
 /** One sheet: a header row (name, amount) and 1,199 rows under it. */
 async function workbook(): Promise<Buffer> {
   const ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
@@ -104,6 +107,7 @@ async function studio(): Promise<Studio> {
   const files: Record<string, string | Buffer> = {
     "notes.md": "# Notes\n\nA page to switch to.\n",
     "people.csv": CSV,
+    "long.csv": LONG_CSV,
     "items.xlsx": await workbook(),
     "plan.coraboard": BOARD,
   };
@@ -233,6 +237,26 @@ test("CSV: Copy as Markdown table copies the table as shown, and the bar says Co
     await b.sub("Columns").getByRole("menuitemcheckbox", { name: /^team/ }).click();
     await b.close();
     await pastedShots(s, "csv-copy", CSV_MARKDOWN, "people.csv");
+  } finally {
+    await app.close();
+  }
+});
+
+test("CSV past the preview's row limit: Copy as Markdown table names the file's own row count", async () => {
+  test.setTimeout(180_000);
+  const s = await studio();
+  const { app, page } = s;
+  try {
+    const b = bar(page);
+    await s.open("long.csv");
+    await expect(page.locator('.csv-grid:visible td[data-cell="0:0"]')).toHaveText("1", { timeout: 20_000 });
+    await b.open();
+    await b.row("Copy as Markdown table, First 1,000 rows").click();
+    await expect(b.view).toContainText("Copied");
+    const lines = (await clipboardText(app)).trimEnd().split("\n");
+    expect(lines.slice(0, 3)).toEqual(["| n |", "| --- |", "| 1 |"]);
+    // The preview holds 50,000 rows; the file has 50,010.
+    expect(lines.at(-1)).toBe("_First 1,000 of 50,010 rows._");
   } finally {
     await app.close();
   }
