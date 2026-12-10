@@ -182,7 +182,7 @@ export function boardViewMenu({
       },
       // A board is Studio's own file, no other app opens it: no Open in default app.
       copyPathRow(tab.copyPath),
-      revealRow(tab.platform, tab.reveal),
+      ...(tab.reveal ? [revealRow(tab.platform, tab.reveal)] : []),
     ],
     tools: [findRow(tab.find)],
   };

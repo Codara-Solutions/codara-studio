@@ -270,7 +270,17 @@ async function main() {
   });
 
   test("a remote HTML file offers no Open in browser: a browser tab cannot load ssh://", () => {
-    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).share, ["share", "copy-source", "copy-path", "reveal"]);
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).share, ["share", "copy-source", "copy-path"]);
+  });
+
+  test("a remote file offers no Reveal, and a remote page in Preview no Find: neither can work there", () => {
+    for (const kind of ["markdown", "html", "code"]) {
+      assert.equal(ids(M.fileViewMenu(input({ kind, remote: true }))).share.includes("reveal"), false, kind);
+    }
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).tools, []);
+    // Its source in Edit, and a remote Markdown preview, still have Find.
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true, preview: false, wrap: { on: false } }))).tools, ["find", "goto-line"]);
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "markdown", remote: true }))).tools, ["find"]);
   });
 
   test("code: text size, word wrap, full screen, copy source and path, reveal, find and Go to line; no share", () => {

@@ -92,6 +92,10 @@ async function main() {
     const words = M.menuSections(M.documentViewMenu(input({})))
       .flatMap((s) => (s.rows ?? []).map((r) => r.label));
     assert.deepEqual(words, ["Full screen", "Copy path", "Reveal in File Manager", "Find"]);
+    // A remote file has no Reveal: the tab gives none.
+    const remote = input({});
+    delete remote.run.reveal;
+    assert.deepEqual(ids(M.documentViewMenu(remote)).share, ["copy-path"]);
   });
 
   test("the zoom row waits for the document; the chip's reset is the zoom's own", () => {

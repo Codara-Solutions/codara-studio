@@ -54,7 +54,8 @@ export interface DocumentMenuInput {
     noText: () => void;
     /** Given only for a local file of an allowed type. */
     openInApp?: () => void;
-    reveal: () => void;
+    /** Given only for a local file: the file manager cannot show one on an SSH host. */
+    reveal?: () => void;
     find: () => void;
   };
 }
@@ -93,7 +94,7 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
   }
   share.push({ id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath });
   if (run.openInApp) share.push(openInAppRow(run.openInApp));
-  share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
+  if (run.reveal) share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
   // A deck with no text keeps the clipboard as it was, as a PDF does.
   const slides = input.slides ? slidesMenuRows(input.slides, (text) => (text ? run.copy(text) : run.noText())) : null;
   if (slides) {
