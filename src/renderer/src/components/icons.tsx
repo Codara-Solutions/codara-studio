@@ -527,6 +527,25 @@ export function DevToolsIcon({ size = 14 }: { size?: number }) {
   );
 }
 
+export function SunIcon({ size = 12 }: { size?: number }) {
+  // Daylight: the agent sleep controls' Keep running, the View menu's colour scheme.
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 14 14"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.3"
+      strokeLinecap="round"
+      aria-hidden
+    >
+      <circle cx="7" cy="7" r="2.4" />
+      <path d="M7 1.4 V2.6 M7 11.4 V12.6 M1.4 7 H2.6 M11.4 7 H12.6 M3 3 L3.8 3.8 M10.2 10.2 L11 11 M11 3 L10.2 3.8 M3.8 10.2 L3 11" />
+    </svg>
+  );
+}
+
 export function GlobeIcon({ size = 14 }: { size?: number }) {
   // A meridian-and-equator globe — the security/scheme glyph for http (no
   // lock). Sits in the address pill's leading slot.

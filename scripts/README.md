@@ -724,8 +724,11 @@ a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen; with Whole page on, a
 pane resize shows the page being read from its top, and the one read just
 before it after a scroll or a jump, but never while a saved scroll restores
-or has just come back; a zoom below 50% comes back at its level and Zoom out never
-zooms in, nor from a lowest zoom below 10%),
+or has just come back; a zoom below 50% comes back at its level and Zoom out
+never zooms in, nor from a lowest zoom below 10%),
+`test-browser-view-menu` (the browser pane's View menu: every action of its
+old More menu, bar and keys as a row, rows that wait for a page, bound keys
+only),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
