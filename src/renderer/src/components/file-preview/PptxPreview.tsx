@@ -137,8 +137,10 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  // 1 is the slide's width fitted to the pane; Whole slide fits all of it.
-  const fit = slideFit(pane, { width: BASE_WIDTH, height: slideHeight }, PAD);
+  // 1 is the slide's width fitted to the pane; Whole slide fits all of it,
+  // once the deck has drawn a slide and so given its height.
+  const drawn = slideCount > 0;
+  const fit = slideFit(pane, { width: BASE_WIDTH, height: drawn ? slideHeight : 0 }, PAD);
   const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
@@ -147,7 +149,9 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     min: Math.min(0.5, fit.whole ?? 0.5),
     max: 3,
     pageZoom: fit.whole,
-    enabled: error === null,
+    // The saved scroll comes back once there are slides to scroll: a deck
+    // still parsing has none, and the restore would give up before it ends.
+    enabled: error === null && drawn,
   });
   const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
   usePublishViewerControl(
