@@ -8,9 +8,9 @@ import { join, resolve } from "node:path";
 
 // The browser pane's toolbar (DESIGN.md, "Browser pane (2026-10)"), end to
 // end in the real app: the labelled tools and each menu (dev servers, Record,
-// More), the tabs and memory view with real per-tab memory, sleeping a tab and
+// View), the tabs and memory view with real per-tab memory, sleeping a tab and
 // an agent call waking it, auto-sleep after 30 minutes unseen, and full
-// screen by button, F11 and Esc, including Esc typed inside the page.
+// screen by View's row, F11 and Esc, including Esc typed inside the page.
 // Screenshots land in test-results/browser-pane/ for the pull request.
 
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
@@ -179,7 +179,7 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     const toolbar = pane(page, current).getByTestId("preview-toolbar");
 
     // Labelled tools: the word next to each icon, the full description as its name.
-    for (const word of ["Point", "Comment", "Record", "More"]) {
+    for (const word of ["Point", "Comment", "Record", "View"]) {
       await expect(toolbar.locator(".bp-tool__label", { hasText: word })).toBeVisible();
     }
     await expect(toolbar.getByRole("button", { name: /Point at an element to send to an agent/ })).toBeEnabled();
@@ -192,29 +192,33 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     expect(await addressInput.evaluate((el) => getComputedStyle(el).boxShadow)).toBe("none");
     await shot(page, "toolbar", await paneClip(page, current, 300));
 
-    // More: the sizes view, the tab id for an agent, the system browser and DevTools.
-    const more = toolbar.getByRole("button", { name: "More browser tools" });
-    await more.click();
-    const moreMenu = page.getByRole("menu", { name: "More browser tools" });
-    await expect(moreMenu).toBeVisible();
-    await expect(moreMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
+    // View: the zoom row, the sizes view, full screen, the tab id for an
+    // agent, the system browser, find, reload without cache and DevTools
+    // (tests/e2e/browser-view-menu.spec.ts runs each of them).
+    const viewButton = toolbar.locator(".viewer-bar__view");
+    await viewButton.click();
+    const viewMenu = page.getByRole("menu", { name: "View" });
+    await expect(viewMenu).toBeVisible();
+    await expect(viewMenu.getByRole("menuitem", { name: "Zoom out" })).toBeFocused();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
+    await expect(viewMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(moreMenu.getByRole("menuitem", { name: /^Full screen/ })).toBeFocused();
-    for (const item of [/^Copy tab id for an agent/, /^Copy id, URL and session/, /^Open in system browser/, /^Developer tools/]) {
-      await expect(moreMenu.getByRole("menuitem", { name: item })).toBeVisible();
+    await expect(viewMenu.getByRole("menuitem", { name: /^Full screen/ })).toBeFocused();
+    for (const item of [/^Copy tab id for an agent/, /^Copy id, URL and session/, /^Open in system browser/, /^Find/, /^Reload without cache/, /^Developer tools/]) {
+      await expect(viewMenu.getByRole("menuitem", { name: item })).toBeVisible();
     }
     // Solid over the page, whatever the glass setting.
-    expect(await moreMenu.evaluate((el) => getComputedStyle(el).backdropFilter)).toBe("none");
-    await shot(page, "more-menu", await paneClip(page, current));
-    await moreMenu.getByRole("menuitem", { name: /^Copy tab id for an agent/ }).click();
-    await expect(moreMenu).toHaveCount(0);
+    expect(await viewMenu.evaluate((el) => getComputedStyle(el).backdropFilter)).toBe("none");
+    await shot(page, "view-menu", await paneClip(page, current));
+    await viewMenu.getByRole("menuitem", { name: /^Copy tab id for an agent/ }).click();
+    await expect(viewMenu).toHaveCount(0);
     if (process.platform === "linux") await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(current);
-    await more.click();
-    await moreMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" }).click();
+    await viewButton.click();
+    await viewMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" }).click();
     await expect(page.getByTestId("responsive-view")).toBeVisible();
-    await more.click();
-    await expect(moreMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toHaveAttribute("aria-checked", "true");
-    await moreMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" }).click();
+    await viewButton.click();
+    await expect(viewMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" })).toHaveAttribute("aria-checked", "true");
+    await viewMenu.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" }).click();
     await expect(page.getByTestId("responsive-view")).toHaveCount(0);
 
     // F12 opens the page's DevTools, from the app and from inside the page.
@@ -303,9 +307,15 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     await expect(pane(page, second).locator("webview")).toHaveCount(1);
     await page.locator(`[data-tab-id="${current}"][role="tab"]`).click();
 
-    // Full screen: the button fills the window, Esc leaves.
+    // Full screen: View's row fills the window, Esc leaves.
     const wrapper = pane(page, current);
-    const fullButton = toolbar.getByTestId("preview-fullscreen");
+    const fullButton = {
+      click: async () => {
+        await viewButton.click();
+        await viewMenu.getByRole("menuitem", { name: /^(Full screen|Leave full screen)$/ }).click();
+        await expect(viewMenu).toHaveCount(0);
+      },
+    };
     await fullButton.click();
     await expect(wrapper).toHaveClass(/bp-fullscreen/);
     const filled = (await wrapper.boundingBox())!;
@@ -314,7 +324,10 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     expect(filled.width).toBe(1400);
     expect(filled.height).toBe(900);
     await expect(page.getByTestId("preview-fullscreen-hint")).toContainText("Esc to leave");
-    await expect(fullButton).toHaveAttribute("aria-pressed", "true");
+    await viewButton.click();
+    await expect(viewMenu.getByRole("menuitem", { name: "Leave full screen" })).toBeVisible();
+    await viewButton.click();
+    await expect(viewMenu).toHaveCount(0);
     await shot(page, "full-screen");
     await page.keyboard.press("Escape");
     await expect(wrapper).not.toHaveClass(/bp-fullscreen/);
@@ -355,7 +368,7 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
     // A menu opened in full screen sits above the page.
     await fullButton.click();
     await expect(wrapper).toHaveClass(/bp-fullscreen/);
-    await toolbar.getByRole("button", { name: "More browser tools" }).click();
+    await viewButton.click();
     const devTools = page.getByRole("menuitem", { name: /^Developer tools/ });
     await expect(devTools).toBeVisible();
     expect(await devTools.evaluate((item) => {
@@ -405,10 +418,10 @@ test("the browser pane's toolbar, menus, tabs and memory view, sleeping tabs and
       (el as HTMLElement).style.width = "640px";
     });
     await expect(toolbar.locator(".bp-tool__label").first()).toBeHidden();
-    await expect(toolbar.getByRole("button", { name: "More browser tools" })).toBeVisible();
+    await expect(viewButton).toBeVisible();
     await expect(toolbar.getByRole("button", { name: /^Record this tab/ })).toBeVisible();
     await expect(toolbar.getByTestId("preview-tabs-chip")).toBeVisible();
-    await expect(toolbar.getByTestId("preview-fullscreen")).toBeVisible();
+    await expect(toolbar.getByTestId("viewer-zoom-level")).toBeVisible();
     await shot(page, "narrow", await paneClip(page, current, 260));
     await toolbar.evaluate((el) => {
       (el as HTMLElement).style.width = "";

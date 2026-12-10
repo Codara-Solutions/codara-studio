@@ -15,6 +15,7 @@ import { wheelPixels, type ZoomAction } from "../zoom/zoom-math";
 import { useScrollMemory } from "../viewerMemory";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { CSV_SEPARATORS, type CsvViewHandle } from "../viewer-bar/dataMenus";
+import { markdownTable } from "../viewer-bar/markdownCopy";
 import "./csv.css";
 
 // Cmd+wheel zooms on macOS only, as in the other viewers (useViewerZoom).
@@ -252,6 +253,9 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
   }, [setFontSize, applyZoom]);
   // The view settings, on the tab's View menu. Saved per file as before.
   const editing = !!edit;
+  // Read when the copy runs, so the menu's handle does not change at each render.
+  const shownTable = useRef({ rows, visibleColumns });
+  shownTable.current = { rows, visibleColumns };
   const csvView = useMemo<CsvViewHandle>(() => {
     const update = (patch: Partial<ViewSettings>) => setSettings((current) => ({ ...current, ...patch }));
     return {
@@ -270,6 +274,14 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
         shown: !settings.hidden.includes(column.index),
       })),
       editing,
+      shownRows: rows.length,
+      markdown: () => {
+        const { rows: shown, visibleColumns: columns } = shownTable.current;
+        return markdownTable(
+          columns.map((column) => column.name),
+          shown.map((row) => columns.map((column) => row.cells[column.index] ?? "")),
+        );
+      },
       toggle: (flag) => setSettings((current) => ({ ...current, [flag]: !current[flag] })),
       setDensity: (density) => update({ density }),
       setDelimiter: (delimiter) => update({ delimiter }),
@@ -287,7 +299,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
         setSort(null);
       },
     };
-  }, [settings, parsed.delimiter, columns, editing]);
+  }, [settings, parsed.delimiter, columns, editing, rows.length]);
   usePublishViewerControl("csv", csvView);
 
   const cellClass = (column: number) => settings.freeze && column === firstVisible ? " csv-frozen" : "";

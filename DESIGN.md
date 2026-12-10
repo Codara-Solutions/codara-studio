@@ -291,8 +291,11 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - Menus and popovers over a page are solid (`.spark-menu.bp-menu`), never
   glass: the page behind them is unknown and would make the text unreadable.
 - A tool used most days has a word next to its icon; a tool used rarely goes
-  in More. When the pane is narrower than 700px the words go and every icon
-  stays, with its name as the tooltip and accessible name.
+  in the View menu (since 2026-12 the same menu every viewer has, see
+  "Viewer bar and View menu"; More became View, full screen moved into it,
+  and the zoom chip sits before View, 100% too). When the pane is narrower
+  than 700px the words go and every icon stays, with its name as the
+  tooltip and accessible name; View keeps its eye and arrow.
 - A tab sleeps by hand or after 30 minutes unseen (on by default, one switch
   in the tabs view). It never sleeps while on screen, while recording, within
   ten minutes of an agent's call, or when it has its own private session
@@ -1972,9 +1975,22 @@ terminal, where the agent is.
   aside, a line read with the next), so nothing is marked while the agent
   writes. Scrolled out of the scrollback, or never printed: only a quiet "No
   longer in the terminal" under the line for four seconds. Claude Code draws
-  its own full screen and keeps no scrollback: only what is on its screen
-  can be lit, and the rest says "Not on screen: scroll up in the terminal"
-  (scrolled up inside it, a second press finds it). A link in an answer opens instead; a press that ends a
+  its own full screen and keeps its transcript inside itself, so a press
+  there turns its own view: the pane sends the wheel reports his mouse
+  wheel sends over that view, a step at a time, and reads the screen after
+  each, until the words are below its top rows (where Claude Code pins the
+  prompt of the section in view), then lights them. Up first; at the top of
+  the transcript it turns back down, so a line below the view (he had
+  scrolled up) is found too. At most 60 steps and 8 seconds; his own key or
+  wheel, or a newer press, ends it. Nothing but wheel reports is sent, so his
+  draft and a running turn are untouched, and the view stays where the line
+  is: his next wheel turn or Ctrl+End takes it back to the live end, as
+  after scrolling it himself. While the agent shows a prompt in its pane (a
+  permission, a choice) nothing is sent at all: a wheel there could move the
+  prompt's selection, and his next Enter would pick another answer. Not
+  reached, a prompt up, or a full-screen program that does not read the
+  mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
+  the terminal". A link in an answer opens instead; a press that ends a
   text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
@@ -2157,8 +2173,8 @@ is shown while there is room).
   Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
   Explorer / File Manager, Find, Reload, Developer tools).
 - A row shows its keys right-aligned, one cap per key, only where those keys
-  work in that tab today (no F11 or F12 for a file, no Ctrl R for an HTML
-  file's page). A row carries its binding's chord, and the shortcuts
+  work in that tab today (F11 only in the code editor, no F12 for a file,
+  no Ctrl R for an HTML file's page). A row carries its binding's chord, and the shortcuts
   table's helpers (`chordToDisplay`, `chordToAria`) give both the caps and
   the `aria-keyshortcuts` screen readers hear.
 - A right end column holds a toggle's check mark and a sub-menu's arrow, so
@@ -2194,13 +2210,157 @@ is shown while there is room).
   (`page: true`), so a tab or workspace switch and a restart keep it. Below
   50% the zoom out stops at Whole page. No key is shown: none is bound.
   `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
+- **Copy text** heads Share on both, and Word adds **Copy as Markdown**
+  under it; both sit above Copy path and say Copied as it does. Copy text is
+  the whole document: a PDF's pages one blank line apart, a Word document's
+  paragraphs one per line (bullets and numbers kept, a table's cells a tab
+  apart). Copy as Markdown reads the .docx package itself, not the drawn
+  pages: headings (from the style's name or outline level), bullet and
+  numbered lists nested by level, tables with the first row as header, bold,
+  italic and outside links; headers, footers, notes and pictures are left
+  out. A document with no text (a scanned PDF, a Word file of pictures)
+  leaves the clipboard as it was and the bar says No text to copy. The file
+  is read again at each copy, so an open tab keeps no copy of its bytes.
+  `scripts/test-document-text.cjs` checks both texts;
+  `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
   and where focus lands, in one pane and in two.
 
-**Slides, first new rows (2026-12-10):** the owner said "yes looks good!" to
-the page of new rows; a slides tab gets its first cut of them
+### New rows for data and board tabs (2026-12, round 2, first cut)
+
+**Chosen:** the first new actions in these menus, from the round 2 list the
+owner approved ("yes looks good!"): **Copy as Markdown table** in Share on a
+CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
+**Copy as Markdown** in a board's Share. The Markdown is built in
+`viewer-bar/markdownCopy.ts`.
+
+**Rules it implies:**
+
+- A copy row is first in Share, before Copy path, and goes through the
+  tab's copy (`FileTabBar.copyText`), so the View button says "Copied" as it
+  does for Copy path.
+- A table copy is the table as shown: a CSV table's shown columns, its
+  search and its sort, and its header row (or the "Column A" names when the
+  first row is not a header); a spreadsheet's current sheet, its first row
+  as the header (a blank cell there is named by its column letter). A cell
+  shows what it holds: a backslash, Markdown's marks (`` ` * _ [ ] ``), HTML's
+  `< >` and a pipe are escaped, and a line break is `<br>`, so a cell stays
+  one cell. Leading and trailing spaces are kept in the text, but every
+  Markdown renderer drops them; that is accepted (no `&nbsp;`).
+- A copy holds at most 1,000 rows and 500,000 characters. A table longer
+  than that says "First 1,000 rows" on the row before it runs, and the copy
+  ends with a line naming the rows it holds ("First 1,000 of 1,199 rows.").
+- A board copy is an outline for agents: the title, the summary, then each
+  card in reading order (top to bottom, then left to right) with its kind,
+  its text and sources as paragraphs of its item, and the cards it links
+  to (with the link's words). Cards with no link are listed too; a link to
+  a missing card is left out. It copies the board as it is on screen,
+  unsaved edits included.
+- Freeze top row moves the sheet's first row into the fixed header, under
+  the column letters, with the header's firmer line under it. It is a
+  toggle that keeps the menu open, has no keys, and is kept on the tab
+  (`EditorViewState.freezeTopRow`), so it survives a tab switch, a
+  workspace switch and a restart.
+- `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
+  `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
+  checks Freeze top row across a tab and a workspace switch.
+
+### New rows: the code editor (2026-12-10)
+
+**Chosen:** the first cut of new rows the owner approved for code and
+text (the round 2 page, "yes looks good!"). Wherever the code editor is on
+screen in a tab with the bar (a code or text file, and Markdown or HTML in
+Edit), its menu adds: the **Zoom** row and the chip, which size the
+editor's text (100% is its 13 px); **Full screen** in View on F11; **Copy
+source** in Share; **Go to line** in Tools on Ctrl G.
+
+**Why:** the text was fixed at 13 px and only the whole window zoomed; code
+had no full screen while every other viewer had one; copying a file meant
+select all; CodeMirror's Go to line was bound to a chord nobody knew.
+
+**Rules it implies:**
+
+- The text size is kept per tab (`EditorTab.view.editorZoom`, beside the
+  preview's `zoom`), so it is back after a tab or workspace switch and a
+  restart. Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel size the text only while
+  focus is in the editor; with focus elsewhere they zoom the window as
+  before (`zoom-router`).
+- F11 and Ctrl G are the editor's own keys (its keymap), so they act only
+  in the focused editor: a terminal keeps Ctrl G (an agent CLI's external
+  editor) and both keys, a browser tab keeps F11. Ctrl G sits above the
+  find bar's Ctrl G (find next on Windows and Linux, where F3 and Enter
+  still do it); on a Mac Cmd G stays find next.
+- In the editor's full screen, Escape stays the editor's (Vim, find,
+  completion, the Go to line field) and F11 leaves; its row shows F11 both
+  ways. A preview's full screen still leaves on Escape.
+- Go to line asks in CodeMirror's own dialog under the text, drawn with the
+  find bar's field and button tokens.
+- `tests/e2e/viewer-code-rows.spec.ts` proves each row, the level through
+  tab and workspace switches, the window's own zoom keys, and that a
+  terminal still receives Ctrl G and F11.
+
+### New rows: the Markdown preview (2026-12-10)
+
+**Chosen:** the Markdown rows of the same first cut. **Outline** in View
+(the preview only): the headings of the rendered document as a list beside
+the text; a click scrolls to one, and the one at the top of the view is
+marked. **Copy as rich text** in Share (any Markdown tab): the rendered
+document as HTML for mail and documents.
+
+**Why:** a long document had no map and no way to jump; pasting a Markdown
+file into mail gave its raw marks.
+
+**Rules it implies:**
+
+- Outline is kept per tab (`EditorTab.view.outline`), so it is back after a
+  tab or workspace switch and a restart; it has no key.
+- Its list is read from the rendered headings (h1 to h6, so headings in raw
+  HTML count too) and read again when the text changes. The read is a
+  passive effect: when a tab comes back from another workspace, React
+  re-attaches the text's ref after the outline's layout effects.
+- The outline uses the preview's tokens only (`--rule-soft`, `--panel-2`,
+  `--accent-soft`, `--accent-text`, `--focus-ring`); the current heading is
+  `aria-current="location"`.
+- Copy as rich text renders with the preview's plugins and sanitizer, with no
+  page styles (mail and documents bring their own), and puts the Markdown
+  source beside it as the plain text; where the clipboard takes no HTML it
+  copies the source alone. Diagrams stay as their source and local images
+  keep their relative paths.
+- `tests/e2e/viewer-markdown-rows.spec.ts` proves both rows, the outline
+  through tab and workspace switches, and the clipboard's HTML and text.
+
+### New rows on images, video and audio (2026-12)
+
+The first cut of new rows the owner approved on the round 2 page ("yes
+looks good!").
+
+- Image: **Background** in View, after Actual pixels, a sub-menu of
+  Checkerboard (the default, as before), Light (white) and Dark (black), so
+  a transparent picture can be judged on the page it will sit on. These two
+  are the picture's ground, not the app's: they stay white and black in
+  either theme, and only the image's own box takes them.
+- Image: **Copy image** first in Share: the picture itself as a PNG (drawn
+  from the file's bytes, so a remote file copies too), and View says
+  "Copied" with a check mark, or "Copy failed" without one, through the
+  tab's one notice as the other copies do. A PNG goes on as its own bytes;
+  a picture of any type over 40 megapixels is refused, before its file is
+  read, rather than stall the app. Off until the image has loaded.
+- Video and audio: **Speed** (a sub-menu of 0.5× to 2×, the value shown on
+  the row and on the speed chip) and **Loop** (a toggle) in Playback, after
+  the volume. A speed set in the player's own menu or by the chip is the
+  same speed, and is kept the same way.
+- What these rows set rides on the tab's view record (`EditorViewState.media`
+  in `tabs/editorView.ts`), as the zoom does: it is still set after the tab
+  is left and after a workspace switch, which unmount the viewer. A file
+  opened in another tab starts with the defaults.
+- `tests/e2e/viewer-media-rows.spec.ts` proves each row in the built app,
+  the clipboard's picture included, and that it is kept.
+
+### Slides, first new rows (2026-12-10)
+
+The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
 (`viewer-bar/slidesMenus.tsx`).
 
 - View, **Slide strip** (a toggle): small slides beside one large slide, in
@@ -2230,7 +2390,8 @@ the page of new rows; a slides tab gets its first cut of them
   file keeps the slide.
 - Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
   its paragraphs; a table row as `a | b`; chart labels left out), with
-  "Copied" on View.
+  "Copied" on View, or "No text to copy" and no check mark for a deck with
+  no text, the clipboard left as it was (as a PDF's Copy text does).
 - Whole slide rides on the tab's saved zoom (`page: true`), as Whole page
   does; the strip and the slide picked in it ride on the tab beside it
   (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
