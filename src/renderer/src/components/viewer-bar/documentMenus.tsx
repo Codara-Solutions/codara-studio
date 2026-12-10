@@ -1,7 +1,7 @@
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
 import type { Chord } from "../../shortcuts/chord";
-import { revealLabel } from "./fileMenus";
+import { openInAppRow, revealLabel } from "./fileMenus";
 import { FolderIcon, Glyph, LinkIcon, SearchIcon, WholeSlideIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import { slidesMenuRows, type SlidesViewHandle } from "./slidesMenus";
@@ -52,6 +52,8 @@ export interface DocumentMenuInput {
     copy: (text: string) => void;
     /** Says on the bar that the document has no text, the clipboard left as it was. */
     noText: () => void;
+    /** Given only for a local file of an allowed type. */
+    openInApp?: () => void;
     reveal: () => void;
     find: () => void;
   };
@@ -89,10 +91,9 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
       share.push({ id: "copy-markdown", icon: <MarkdownIcon />, label: "Copy as Markdown", onSelect: copyFrom(doc.copyMarkdown) });
     }
   }
-  share.push(
-    { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath },
-    { id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal },
-  );
+  share.push({ id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath });
+  if (run.openInApp) share.push(openInAppRow(run.openInApp));
+  share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
   // A deck with no text keeps the clipboard as it was, as a PDF does.
   const slides = input.slides ? slidesMenuRows(input.slides, (text) => (text ? run.copy(text) : run.noText())) : null;
   if (slides) {

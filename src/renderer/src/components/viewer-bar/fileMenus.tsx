@@ -60,6 +60,8 @@ export interface FileMenuInput {
     copySource: () => void;
     copyRichText: () => void;
     copyPath: () => void;
+    /** Given only for a local file of an allowed type, never for HTML. */
+    openInApp?: () => void;
     reveal: () => void;
     openInBrowser: () => void;
     find: () => void;
@@ -72,6 +74,21 @@ export function revealLabel(platform: string): string {
   if (platform.startsWith("Mac")) return "Reveal in Finder";
   if (platform.startsWith("Win")) return "Reveal in File Explorer";
   return "Reveal in File Manager";
+}
+
+/**
+ * Open in default app, between Copy path and the reveal row on every type
+ * that has it. The tab passes `open` only for a local file whose type is on
+ * the allow list (@shared/open-in-app); main checks the file again.
+ */
+export function openInAppRow(open: () => void): MenuItemRow {
+  return {
+    id: "open-in-app",
+    icon: <ExternalLinkIcon size={13} />,
+    label: "Open in default app",
+    title: "Opens the file in the app your system uses for its type",
+    onSelect: open,
+  };
 }
 
 /**
@@ -137,6 +154,8 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   if (kind === "html" && !input.remote) {
     share.push({ id: "open-browser", icon: <ExternalLinkIcon size={13} />, label: "Open in browser", onSelect: run.openInBrowser });
   }
+  // An HTML file opens in a browser, which runs its scripts: never offered there.
+  if (kind !== "html" && !input.remote && run.openInApp) share.push(openInAppRow(run.openInApp));
   share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
 
   const tools: MenuItemRow[] = [

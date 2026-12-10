@@ -744,6 +744,11 @@ text, F5 shown only while no shortcut takes it, the width and whole-slide fits, 
 slide saved as the zoom's page flag;
 `tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
 workspace and a tab switch),
+`test-open-in-app` (Open in default app: main refuses every script and
+program type, an executable bit, a program's first bytes, a link to a
+script and odd paths, and the row sits between Copy path and the reveal row
+on the ten types; `tests/e2e/viewer-open-in-app.spec.ts` clicks it in the
+built app with the system's open call replaced),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen; with Whole page on, a

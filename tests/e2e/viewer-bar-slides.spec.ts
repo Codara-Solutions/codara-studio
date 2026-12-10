@@ -108,6 +108,7 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
       ["From the start", "F5", null],
       ["Copy text", null, null],
       ["Copy path", null, null],
+      ["Open in default app", null, null],
       [expect.stringMatching(/^Reveal in /), null, null],
       ["Find", expect.stringMatching(/F$/), null],
     ]);

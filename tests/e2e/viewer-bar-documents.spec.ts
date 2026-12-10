@@ -276,6 +276,7 @@ const ROWS = [
   "Zoom in",
   "Full screen",
   "Copy path",
+  "Open in default app",
   expect.stringMatching(/^Reveal in /),
   "Find",
 ];
@@ -292,6 +293,7 @@ const documentRows = (markdown: boolean) => [
   "Copy text",
   ...(markdown ? ["Copy as Markdown"] : []),
   "Copy path",
+  "Open in default app",
   expect.stringMatching(/^Reveal in /),
   "Find",
 ];
@@ -588,6 +590,7 @@ test("documents: the menu by keyboard, a hidden tab takes its menu, and the page
     await expect(b.row("Zoom out")).toBeFocused();
     await page.keyboard.press("End");
     await expect(b.row("Find")).toBeFocused();
+    await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
     await expect(b.row("Copy path")).toBeFocused();

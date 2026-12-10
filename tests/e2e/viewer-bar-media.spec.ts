@@ -90,7 +90,9 @@ async function files() {
   };
 }
 
-const share = ["Copy path", expect.stringMatching(/^Reveal in /)];
+const share = ["Copy path", "Open in default app", expect.stringMatching(/^Reveal in /)];
+/** A board is Studio's own file: no Open in default app. */
+const boardShare = ["Copy path", expect.stringMatching(/^Reveal in /)];
 
 /** After a row ran from a mouse-opened menu, focus is back on what had it. */
 async function copyPathKeepsFocus(page: Page, focused: () => Promise<boolean>) {
@@ -322,7 +324,7 @@ test("board: the title on the left, the zoom chip, Save, and every View row, by 
       "Zoom in",
       "Full screen",
       "Copy as Markdown",
-      ...share,
+      ...boardShare,
       "Find",
     ]);
     await b.walkTo("Zoom out");

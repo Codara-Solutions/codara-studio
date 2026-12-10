@@ -2400,6 +2400,57 @@ The owner said "yes looks good!" to the page of new rows; a slides tab gets its 
   strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
   runs each row in the built app, through a workspace and a tab switch.
 
+### Open in default app (2026-12-10)
+
+**Chosen:** one row in Share on Markdown, code and text, PDF, CSV,
+spreadsheet, Word, slides, image, video and audio (round 2, "yes looks
+good!"), between Copy path and the reveal row on all ten. It opens the
+tab's file in the system's app for its type. No key, chooser or setting.
+
+**Rules it implies:**
+
+- Opening a file runs whatever is registered for its type, and an agent
+  can write any file into a workspace, so a click must never run a program
+  or a script. The check is in main (`src/main/open-in-app.ts`), never
+  only in the renderer.
+- The types are an allow list in one shared table
+  (`src/shared/open-in-app.ts`), read by the renderer to show the row and
+  by main before opening: the previewers' picture, PDF, video, sound and
+  Office types less those that carry macros (.docm, .xlsm, .pptm, ...)
+  and the slide show .ppsx, and text and source types.
+- Source types: one is on the list only when no common system or
+  installer registers it to run on a double-click. So .ts, .rs, .go, .c,
+  .java, .kt, .swift, .cs, .sql, .css and .txt, .md, .json, .yaml, .csv
+  are on it; .py (the Python launcher on Windows), .js (Windows Script
+  Host), .rb, .pl, .php, .ps1, .sh, every program type, HTML, SVG and XML
+  (a browser runs their scripts) and a name with no extension are not.
+  When in doubt a type stays out: a missing row is fine, a started
+  program is not.
+- Main opens only an existing regular file of a listed type under its own
+  name and under the file a link reaches (which is what opens), with no
+  executable bit (not checked on Windows) and first bytes that are not a
+  program or a script (`#!`, Windows, ELF, Mach-O), nor an old binary
+  Office file or RTF (Office opens those by content, macros included); a
+  .docx, .xlsx or .pptx must be a zip, and a .csv or .tsv must not start
+  with "ID" (Excel reads that as SYLK, which can carry macros, so a table
+  whose first header is "ID" is refused too). A Windows name ending in a dot or
+  a space or naming a stream, a network path (asked or reached through a
+  link) and a path the app may not read are refused.
+- Known limit: a macOS per-file "open with" attribute
+  (`com.apple.LaunchServices.OpenWith`) is not checked; git does not keep
+  it, and an agent that could set it can already run code.
+- Known limit: a .csv cell holding a DDE formula (`=cmd|' /c calc'!A0`)
+  can start a program from Excel, behind Excel's own prompts. Catching it
+  needs the whole file read, not its first bytes; dropping .csv from the
+  list is the owner's call.
+- A refusal says why on View: "Not opened: could run code", "File not
+  found", "No app for this file type".
+- Not on HTML (it has Open in browser), a board, the browser pane or an
+  SSH file.
+- `scripts/test-open-in-app.cjs` tries the script and program types and
+  the cases above; `tests/e2e/viewer-open-in-app.spec.ts` clicks the row
+  on the ten types with the system's open call replaced.
+
 ### Remember the view per file (2026-12-10)
 
 **Chosen:** two rows in Settings, Editor, a new **Opening files** section,

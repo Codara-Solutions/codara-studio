@@ -58,6 +58,7 @@ import {
   PreviewFullscreenButton,
   usePreviewFullscreen,
 } from "./file-preview/PreviewFullscreenButton";
+import { openInAppAllowed, openInAppNotice } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
@@ -750,6 +751,17 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     }
   }, [say]);
   const copyText = useCallback((text: string) => copyWith(() => navigator.clipboard.writeText(text)), [copyWith]);
+  // Open in default app: offered for a local file of a type on the allow
+  // list; main checks the file again and says why when it does not open it.
+  const openInApp = useCallback(() => {
+    window.spark.fs.openInDefaultApp(path).then(
+      (result) => {
+        if (!result.ok) say(openInAppNotice(result.reason), false);
+      },
+      () => say(openInAppNotice("failed"), false),
+    );
+  }, [path, say]);
+  const offerOpenInApp = !isRemotePath(path) && openInAppAllowed(path);
   // What the editor holds when it is on screen: `doc.content` is the text as
   // loaded (typed text only reaches it for a CSV) until a save reloads it.
   const handleCopy = useCallback(async () => {
@@ -830,6 +842,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       toggleOutline,
       toggleResponsive,
       copyPath: () => void copyText(path),
+      openInApp: offerOpenInApp ? openInApp : undefined,
       reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
       openInBrowser: () => void window.spark.openInNewPreview(pathToFileUrl(path)).catch(() => {}),
       find: () => openFindIn(paneRef.current),
@@ -852,6 +865,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     menuZIndex: fullscreen ? FULLSCREEN_MENU_Z : undefined,
     copyPath: () => void copyText(path),
     copyText: (text) => void copyText(text),
+    openInApp: offerOpenInApp ? openInApp : null,
     reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
     find: () => openFindIn(paneRef.current),
   };
@@ -914,6 +928,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
                 copyPath: () => void copyText(path),
                 copy: (text) => void copyText(text),
                 noText: () => say("No text to copy", false),
+                openInApp: offerOpenInApp ? openInApp : undefined,
                 reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
                 find: () => openFindIn(paneRef.current),
               },
