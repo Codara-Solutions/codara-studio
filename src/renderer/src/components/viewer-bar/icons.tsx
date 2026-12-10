@@ -103,3 +103,25 @@ export function ChevronRightIcon({ size = 11 }: IconProps) {
     </Glyph>
   );
 }
+
+/** Small slides beside a large one (a slides tab's Slide strip). */
+export function StripIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="1.8" y="2.2" width="2.6" height="2.2" rx="0.4" />
+      <rect x="1.8" y="5.9" width="2.6" height="2.2" rx="0.4" />
+      <rect x="1.8" y="9.6" width="2.6" height="2.2" rx="0.4" />
+      <rect x="6" y="3.2" width="6.2" height="7.6" rx="0.8" />
+    </Glyph>
+  );
+}
+
+/** A slide inside the pane's corners (a slides tab's Whole slide). */
+export function WholeSlideIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="3.4" y="4.4" width="7.2" height="5.2" rx="0.6" />
+      <path d="M1.8 4V1.8H4M10 1.8h2.2V4M12.2 10v2.2H10M4 12.2H1.8V10" />
+    </Glyph>
+  );
+}

@@ -155,6 +155,9 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     const text = await clipboardText(app);
     for (const words of ["Chasqui Deck", "Second bullet", "Uptime | 99.9%", "Closing statement"]) expect(text).toContain(words);
     expect(text.match(/^Slide \d+$/gm)).toEqual(["Slide 1", "Slide 2", "Slide 3", "Slide 4", "Slide 5"]);
+    // Slide 4's chart: its title is the slide's, its category and series labels are not.
+    expect(text).toContain("Growth");
+    for (const label of ["Revenue", "Q1", "Q2", "Q3"]) expect(text).not.toContain(label);
     expect(text.indexOf("Chasqui Deck")).toBeLessThan(text.indexOf("Closing statement"));
     await shots(page, "copied", async () => {
       await d.open();
