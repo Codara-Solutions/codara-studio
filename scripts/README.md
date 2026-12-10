@@ -707,8 +707,11 @@ one column always shown, Source rows, rows and columns on a workbook's bar;
 `tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
 `test-viewer-menu-media` (the image's, players' and board's View menus: what
 their bars say, Playback in place of Zoom, no full screen for a sound, the
-volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
-built app),
+volume row's steps, an image's Background and Copy image, a player's Speed
+and Loop; `tests/e2e/viewer-bar-media.spec.ts` runs them in the built app,
+and `tests/e2e/viewer-media-rows.spec.ts` proves the new rows there, the
+copied picture on the clipboard, and that what they set is kept through a
+tab and a workspace switch),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before and no new one, and the page field's page from the
 scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),

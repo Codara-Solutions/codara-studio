@@ -2185,3 +2185,26 @@ is shown while there is room).
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
   and where focus lands, in one pane and in two.
+
+**New rows on images, video and audio (2026-12):** the first cut of new
+rows the owner approved on the round 2 page ("yes looks good!").
+
+- Image: **Background** in View, after Actual pixels, a sub-menu of
+  Checkerboard (the default, as before), Light (white) and Dark (black), so
+  a transparent picture can be judged on the page it will sit on. These two
+  are the picture's ground, not the app's: they stay white and black in
+  either theme, and only the image's own box takes them.
+- Image: **Copy image** first in Share: the picture itself as a PNG (drawn
+  from the file's bytes, so a remote file copies too), and View says
+  "Copied" (or "Copy failed") as the other copies do. Off until the image
+  has loaded.
+- Video and audio: **Speed** (a sub-menu of 0.5× to 2×, the value shown on
+  the row and on the speed chip) and **Loop** (a toggle) in Playback, after
+  the volume. A speed set in the player's own menu or by the chip is the
+  same speed, and is kept the same way.
+- What these rows set rides on the tab's view record (`EditorViewState.media`
+  in `tabs/editorView.ts`), as the zoom does: it is still set after the tab
+  is left and after a workspace switch, which unmount the viewer. A file
+  opened in another tab starts with the defaults.
+- `tests/e2e/viewer-media-rows.spec.ts` proves each row in the built app,
+  the clipboard's picture included, and that it is kept.
