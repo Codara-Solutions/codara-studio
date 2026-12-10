@@ -60,6 +60,7 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
+ * Returns the place the scroll reads, and its jump.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -75,7 +76,7 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
-}): void {
+}): { current: number; go: (page: number) => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
   // for stays shown until someone scrolls away from where the jump left it.
@@ -146,4 +147,5 @@ export function usePublishDocumentPager({
     [ready, unit, place, go, focus],
   );
   usePublishViewerControl("pager", handle);
+  return { current: place.current, go };
 }

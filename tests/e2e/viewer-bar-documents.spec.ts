@@ -210,6 +210,9 @@ const ROWS = [
   "Find",
 ];
 
+// A slides tab's own rows (viewer-bar-slides.spec.ts runs them).
+const SLIDE_ROWS = [...ROWS.slice(0, 3), "Whole slide", "Full screen", "Copy text", ...ROWS.slice(4)];
+
 // As preview-zoom.spec.ts sets it: the theme classes on the root.
 async function setTheme(page: Page, mode: "dark" | "light") {
   const id = mode === "light" ? "codara-daylight" : "codara-classic";
@@ -269,11 +272,12 @@ async function commonActions(
   file: string,
   findLabel: string,
   query: string,
+  rows: unknown[] = ROWS,
 ) {
   const b = bar(page);
   await expect(b.chip).toHaveText("100%");
   await b.open();
-  expect(await b.rows()).toEqual(ROWS);
+  expect(await b.rows()).toEqual(rows);
   await b.row("Zoom in").click();
   await expect(b.chip).toHaveText("110%");
   // A zoom step keeps the menu open.
@@ -474,7 +478,7 @@ test("Slides: slide field, chip, menu zoom, full screen, copy path, reveal and f
     await expect(b.field).toHaveValue("1");
     await page.setViewportSize({ width: 1400, height: 900 });
     if (SHOTS) await shots(page, "pptx");
-    await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet");
+    await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet", SLIDE_ROWS);
   } finally {
     await app.close();
   }

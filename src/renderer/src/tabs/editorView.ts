@@ -1,6 +1,6 @@
 // What a person set in a file tab's viewer: Preview or Edit (Table or Source
-// for a CSV), the zoom, and where each surface was scrolled. It rides on the
-// editor tab itself (EditorTab.view), so it lives as long as the tab: through
+// for a CSV), the zoom, a slides tab's View rows, and where each surface was
+// scrolled. It rides on the editor tab itself (EditorTab.view), so it lives as long as the tab: through
 // tab and workspace switches, which unmount the viewer, and through a restart,
 // since the tab layout is persisted.
 
@@ -21,11 +21,18 @@ export interface EditorViewZoom {
   fitted: boolean;
 }
 
+/** A slides tab's View rows; a row never set is off. */
+export interface EditorViewSlides {
+  /** Whole slide: the whole slide fits the pane, not only its width. */
+  whole?: boolean;
+}
+
 export interface EditorViewState {
   /** The file it was set for: a reused preview tab showing another file starts fresh. */
   path: string;
   mode?: EditorViewMode;
   zoom?: EditorViewZoom;
+  slides?: EditorViewSlides;
   scroll?: Partial<Record<EditorViewSurface, EditorViewScroll>>;
 }
 
@@ -54,6 +61,8 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   if (zoom && typeof zoom === "object" && finite(zoom.zoom) && zoom.zoom > 0 && typeof zoom.fitted === "boolean") {
     view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted };
   }
+  const slides = sanitizeSlides(raw.slides);
+  if (slides) view.slides = slides;
   const scroll = raw.scroll as Record<string, unknown> | undefined;
   if (scroll && typeof scroll === "object") {
     const edit = sanitizeScroll(scroll.edit);
@@ -63,6 +72,14 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   return view;
 }
 
+function sanitizeSlides(value: unknown): EditorViewSlides | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  const slides: EditorViewSlides = {};
+  if (typeof raw.whole === "boolean") slides.whole = raw.whole;
+  return Object.keys(slides).length ? slides : undefined;
+}
+
 /** The record for `path` (or none, when it was set for another file). */
 export function editorViewFor(view: EditorViewState | undefined, path: string): EditorViewState | undefined {
   return view && view.path === path ? view : undefined;
@@ -70,6 +87,10 @@ export function editorViewFor(view: EditorViewState | undefined, path: string): 
 
 function sameScroll(a: EditorViewScroll | undefined, b: EditorViewScroll | undefined): boolean {
   return a === b || (!!a && !!b && a.top === b.top && a.left === b.left && a.height === b.height && a.width === b.width);
+}
+
+function sameSlides(a: EditorViewSlides | undefined, b: EditorViewSlides | undefined): boolean {
+  return a === b || (!!a && !!b && JSON.stringify(a) === JSON.stringify(b));
 }
 
 /**
@@ -84,11 +105,14 @@ export function mergeEditorView(
   const base: EditorViewState = editorViewFor(current, path) ?? { path };
   const mode = patch.mode ?? base.mode;
   const zoom = patch.zoom ?? base.zoom;
+  // A deck saves its whole record each time.
+  const slides = patch.slides ?? base.slides;
   const scroll = patch.scroll ? { ...base.scroll, ...patch.scroll } : base.scroll;
   const unchanged =
     base === current &&
     mode === base.mode &&
     (zoom === base.zoom || (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted)) &&
+    sameSlides(slides, base.slides) &&
     sameScroll(scroll?.edit, base.scroll?.edit) &&
     sameScroll(scroll?.preview, base.scroll?.preview);
   if (unchanged) return base;
@@ -96,6 +120,7 @@ export function mergeEditorView(
     path,
     ...(mode ? { mode } : {}),
     ...(zoom ? { zoom } : {}),
+    ...(slides ? { slides } : {}),
     ...(scroll ? { scroll } : {}),
   };
 }

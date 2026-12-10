@@ -710,8 +710,12 @@ their bars say, Playback in place of Zoom, no full screen for a sound, the
 volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
 built app),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
-these tabs had before and no new one, and the page field's page from the
+these tabs had before, and the page field's page from the
 scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+`test-viewer-menu-slides` (a slides tab's own rows, Whole slide and Copy
+text, the fit, and the record that keeps them on the tab;
+`tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
+workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen),

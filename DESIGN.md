@@ -2185,3 +2185,19 @@ is shown while there is room).
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
   and where focus lands, in one pane and in two.
+
+**Slides, first new rows (2026-12-10):** the owner said "yes looks good!" to
+the page of new rows; a slides tab gets its first cut of them
+(`viewer-bar/slidesMenus.tsx`).
+
+- View, **Whole slide** (a toggle): the whole slide fits the pane, not only
+  its width. The zoom steps from there, and the chip's reset goes back to
+  it. There is still no Fit button.
+- Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
+  its paragraphs; a table row as `a | b`; chart labels left out), with
+  "Copied" on View.
+- What a row sets rides on the tab with its zoom (`EditorViewState.slides`),
+  so a tab switch, a workspace switch or a restart brings it back.
+- `scripts/test-viewer-menu-slides.cjs` checks the rows, the fit and the
+  saved record; `tests/e2e/viewer-bar-slides.spec.ts` runs each row in the
+  built app, through a workspace and a tab switch.

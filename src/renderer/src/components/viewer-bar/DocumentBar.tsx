@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { zoomPercent } from "../zoom/zoom-math";
 import { ChevronRightIcon } from "./icons";
 import ViewerBar, { ZoomChip } from "./ViewerBar";
@@ -22,7 +22,7 @@ export default function DocumentBar({
   shown,
 }: {
   store: ViewerControlsStore;
-  menu: Omit<DocumentMenuInput, "zoom">;
+  menu: Omit<DocumentMenuInput, "zoom" | "slides" | "onCopied">;
   viewButtonRef: RefObject<HTMLButtonElement>;
   boundsRef: RefObject<HTMLElement | null>;
   notice: string | null;
@@ -30,7 +30,18 @@ export default function DocumentBar({
   menuZIndex?: number;
   shown: boolean;
 }) {
-  const { zoom, pager } = useViewerControls(store);
+  const { zoom, pager, slides } = useViewerControls(store);
+  // A deck's Copy text runs here, not in the tab, so its "Copied" is kept here.
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<number | null>(null);
+  const onCopied = useCallback(() => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+    setCopied(true);
+    copiedTimer.current = window.setTimeout(() => setCopied(false), 1200);
+  }, []);
+  useEffect(() => () => {
+    if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current);
+  }, []);
   return (
     <ViewerBar
       left={pager ? <DocumentPager pager={pager} /> : null}
@@ -45,10 +56,10 @@ export default function DocumentBar({
           />
         ) : null
       }
-      menu={documentViewMenu({ ...menu, zoom: zoom ?? null })}
+      menu={documentViewMenu({ ...menu, zoom: zoom ?? null, slides: slides ?? null, onCopied })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}
-      notice={notice}
+      notice={copied ? "Copied" : notice}
       forceLocal={fullscreen}
       shown={shown}
       menuZIndex={menuZIndex}

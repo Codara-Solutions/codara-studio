@@ -4,12 +4,13 @@ import type { Chord } from "../../shortcuts/chord";
 import { revealLabel } from "./fileMenus";
 import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
+import { slidesMenuRows, type SlidesViewHandle } from "./slidesMenus";
 import type { ViewerZoomHandle } from "./viewerControls";
 
 // The View menu of the paged documents: PDF, Word and slides. Each holds only
 // what these tabs could already do (the design page's EXISTS rows): the zoom
-// steps, full screen, copy path, reveal and find. Whole page, Whole slide and
-// the Present section are new actions and come with their own change.
+// steps, full screen, copy path, reveal and find. A slides tab adds its own
+// rows (slidesMenus.tsx) once its deck hands them up.
 
 export type DocumentKind = "pdf" | "docx" | "pptx";
 
@@ -20,6 +21,10 @@ export function documentKind(previewKind: string | null): DocumentKind | null {
 export interface DocumentMenuInput {
   /** The viewer's zoom, once the document has loaded and handed it up. */
   zoom: ViewerZoomHandle | null;
+  /** A slides deck's own rows, once it has loaded. */
+  slides?: SlidesViewHandle | null;
+  /** Says "Copied" on View after a row copied something. */
+  onCopied?: () => void;
   fullscreen: boolean;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
@@ -47,6 +52,11 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
     { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath },
     { id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal },
   ];
+  const slides = input.slides ? slidesMenuRows(input.slides, input.onCopied ?? (() => {})) : null;
+  if (slides) {
+    view.unshift(...slides.view);
+    share.unshift(...slides.share);
+  }
   const tools: MenuItemRow[] = [
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];
@@ -61,6 +71,7 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
         }
       : null,
     view,
+    extra: slides ? { title: "Present", rows: slides.present } : undefined,
     share,
     tools,
   };
