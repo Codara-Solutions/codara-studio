@@ -709,11 +709,14 @@ async function wholePageRow(
   await expect(page.getByRole("tab", { name: otherTab })).toHaveAttribute("aria-selected", "true");
   await page.getByRole("tab", { name: tab }).click();
   await expect(b.chip).toHaveText(`${level}%`, { timeout: 20_000 });
+  // The saved scroll comes back on the page being read, not on page 1.
+  await expect(b.field).toHaveValue("2");
   await b.open();
   await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
   await page.keyboard.press("Escape");
   await awayAndBack(tab);
   await expect(b.chip).toHaveText(`${level}%`, { timeout: 20_000 });
+  await expect(b.field).toHaveValue("2");
   await expect.poll(async () => (await percent(b.chip)) === Math.round(((await firstWidth()) / width100) * 100)).toBe(true);
   // Drawn again at that zoom, the page is still in the middle of the pane.
   const offCentre = () =>
