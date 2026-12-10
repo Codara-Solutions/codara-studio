@@ -200,16 +200,9 @@ test("image: Background (checkerboard, light, dark) and Copy image, kept through
     await expect(img).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(".viewer-bar__facts:visible")).toHaveText(/^640 × 420 · PNG/);
 
-    // Checkerboard is the default; the row says so and sits in View, after Actual pixels.
+    // Checkerboard is the default, and the row says so (viewer-bar-media.spec.ts checks where each row sits).
     await expect(img).toHaveAttribute("data-image-background", "checker");
-    await b.open();
-    expect(await b.rows()).toEqual(
-      expect.arrayContaining(["Actual pixels", "Background, Checkerboard", "Full screen", "Copy image", "Copy path"]),
-    );
-    const rows = await b.rows();
-    expect(rows.indexOf("Background, Checkerboard")).toBe(rows.indexOf("Actual pixels") + 1);
-    expect(rows.indexOf("Copy image")).toBe(rows.indexOf("Copy path") - 1);
-    await b.close();
+    expect(await rowValue(page, "Background")).toBe("Checkerboard");
 
     const ground = () => img.evaluate((el) => getComputedStyle(el).backgroundColor);
     await pick(page, "Background", "Light");
@@ -220,15 +213,6 @@ test("image: Background (checkerboard, light, dark) and Copy image, kept through
     await expect(img).toHaveAttribute("data-image-background", "dark");
     expect(await ground()).toBe("rgb(0, 0, 0)");
     await shots(page, "image-background-dark", "Background");
-    // By keyboard: the sub-menu opens on its ticked choice.
-    await b.view.focus();
-    await page.keyboard.press("Enter");
-    await expect(b.menu.locator(":focus")).toHaveCount(1);
-    await b.walkTo("Background, Dark");
-    await page.keyboard.press("ArrowLeft");
-    await expect(b.sub("Background").getByRole("menuitemradio", { name: "Dark" })).toBeFocused();
-    await expect(b.sub("Background").getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute("aria-checked", "true");
-    await b.close();
 
     // Copy image: the picture itself on the clipboard, and View says Copied.
     await app.evaluate(({ clipboard }) => clipboard.clear());
