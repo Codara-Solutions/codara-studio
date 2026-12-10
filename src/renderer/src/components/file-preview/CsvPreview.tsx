@@ -254,8 +254,11 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
   // The view settings, on the tab's View menu. Saved per file as before.
   const editing = !!edit;
   // Read when the copy runs, so the menu's handle does not change at each render.
-  const shownTable = useRef({ rows, visibleColumns });
-  shownTable.current = { rows, visibleColumns };
+  // The table's rows: the file's own count, unless a search narrows it to
+  // what the preview holds (a file past CSV_ROW_LIMIT is loaded only in part).
+  const tableRows = deferredQuery.trim() ? rows.length : Math.max(rows.length, sourceRows);
+  const shownTable = useRef({ rows, visibleColumns, tableRows });
+  shownTable.current = { rows, visibleColumns, tableRows };
   const csvView = useMemo<CsvViewHandle>(() => {
     const update = (patch: Partial<ViewSettings>) => setSettings((current) => ({ ...current, ...patch }));
     return {
@@ -274,12 +277,14 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
         shown: !settings.hidden.includes(column.index),
       })),
       editing,
-      shownRows: rows.length,
+      shownRows: tableRows,
       markdown: () => {
-        const { rows: shown, visibleColumns: columns } = shownTable.current;
+        const { rows: shown, visibleColumns: columns, tableRows: total } = shownTable.current;
         return markdownTable(
           columns.map((column) => column.name),
           shown.map((row) => columns.map((column) => row.cells[column.index] ?? "")),
+          undefined,
+          total,
         );
       },
       toggle: (flag) => setSettings((current) => ({ ...current, [flag]: !current[flag] })),
@@ -299,7 +304,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
         setSort(null);
       },
     };
-  }, [settings, parsed.delimiter, columns, editing, rows.length]);
+  }, [settings, parsed.delimiter, columns, editing, tableRows]);
   usePublishViewerControl("csv", csvView);
 
   const cellClass = (column: number) => settings.freeze && column === firstVisible ? " csv-frozen" : "";

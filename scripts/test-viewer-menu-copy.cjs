@@ -148,6 +148,28 @@ async function main() {
     for (const line of table.trim().split("\n")) assert.equal(line.split(/(?<!\\)\|/).length, 3, line);
   });
 
+  test("a cell with an entity or tildes shows them as typed, not as a character or a strike", () => {
+    const table = M.markdownTable(["cell"], [["AT&amp;T"], ["&copy; 2026"], ["&#169;"], ["~~old~~"], ["Q&A"]]);
+    assert.deepEqual(table.trim().split("\n").slice(2), [
+      "| AT\\&amp;T |",
+      "| \\&copy; 2026 |",
+      "| \\&#169; |",
+      "| \\~\\~old\\~\\~ |",
+      // A bare & is not an entity: left as typed.
+      "| Q&A |",
+    ]);
+    const outline = M.boardMarkdown({ title: "R&amp;D ~~draft~~", nodes: [], edges: [] });
+    assert.equal(outline.split("\n")[0], "# R\\&amp;D \\~\\~draft\\~\\~");
+  });
+
+  test("a copy of a table loaded only in part names the table's own row count", () => {
+    const rows = Array.from({ length: 1_500 }, (_, i) => [`row ${i + 1}`]);
+    assert.equal(M.markdownTable(["n"], rows, undefined, 50_000).trim().split("\n").at(-1), "_First 1,000 of 50,000 rows._");
+    // Every row copied, but more in the file than were loaded.
+    const few = M.markdownTable(["n"], rows.slice(0, 3), undefined, 20);
+    assert.equal(few.trim().split("\n").at(-1), "_First 3 of 20 rows._");
+  });
+
   test("a table longer than a copy holds: the first rows, and a line that says how many", () => {
     const rows = Array.from({ length: 1_500 }, (_, i) => [`row ${i + 1}`]);
     const table = M.markdownTable(["n"], rows);

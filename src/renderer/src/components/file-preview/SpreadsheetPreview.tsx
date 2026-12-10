@@ -158,7 +158,8 @@ export default function SpreadsheetPreview({
               setFreezeTopRow(!freezeTopRow);
               memory?.save({ freezeTopRow: !freezeTopRow });
             },
-            rows: sheet.rows.length - 1,
+            // The sheet's own count: past MAX_VISIBLE_ROWS only the first rows are loaded.
+            rows: sheet.sourceRows - 1,
             markdown: () => {
               const { sheet: shown, visibleColumns: width } = shownRef.current;
               if (!shown) return "";
@@ -166,7 +167,7 @@ export default function SpreadsheetPreview({
                 Array.from({ length: width }, (_, column) => formatCell(row?.[column]));
               // The first row is the header; a blank one is named by its column letter.
               const header = cellsOf(shown.rows[0]).map((name, column) => name.trim() || columnLabel(column));
-              return markdownTable(header, shown.rows.slice(1).map(cellsOf));
+              return markdownTable(header, shown.rows.slice(1).map(cellsOf), undefined, shown.sourceRows - 1);
             },
           }
         : null,
