@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { RangeControl } from "../settings/SettingsPrimitives";
-import { copyMarkdownRow, copyPathRow, findRow, fullscreenRow, revealRow, zoomRow, type FileTabBar } from "./fileTabBar";
+import { copyMarkdownRow, copyPathRow, fileShareRows, findRow, fullscreenRow, revealRow, zoomRow, type FileTabBar } from "./fileTabBar";
 import type { MenuCustomRow, MenuItemRow, ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 import type { ImageBackground } from "../../tabs/editorView";
@@ -110,8 +110,7 @@ export function imageViewMenu({
         disabled: !copyImage,
         onSelect: copyImage ?? undefined,
       },
-      copyPathRow(tab.copyPath),
-      revealRow(tab.platform, tab.reveal),
+      ...fileShareRows(tab),
     ],
   };
 }
@@ -159,7 +158,7 @@ export function playerViewMenu({ video, tab, volume, speed, loop, pip }: PlayerM
       },
     ],
     view,
-    share: [copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal)],
+    share: fileShareRows(tab),
   };
 }
 
@@ -181,6 +180,7 @@ export function boardViewMenu({
         ...copyMarkdownRow("copy-markdown", "Copy as Markdown", () => tab.copyText(markdown())),
         title: "The cards and their links as an outline, for an agent or a note",
       },
+      // A board is Studio's own file, no other app opens it: no Open in default app.
       copyPathRow(tab.copyPath),
       revealRow(tab.platform, tab.reveal),
     ],

@@ -47,7 +47,9 @@ import {
 } from "./remote/connections";
 import { createMachinesService, readLocalStats } from "./remote/machines";
 import type { MachinesSnapshot } from "@shared/machines";
+import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
+import { openInDefaultApp } from "./open-in-app";
 import { RUN_ID_SHAPE } from "@shared/run-delete-guard";
 import type { LaneChanges } from "@shared/source-lanes";
 import type { SourceRepoScan } from "@shared/source-repo";
@@ -2253,6 +2255,12 @@ export function registerIpc(): void {
     }
     shell.showItemInFolder(path);
   });
+
+  // The View menu's "Open in default app". Every check lives in
+  // open-in-app.ts: a file that could run as a program is never opened.
+  handle("fs:openInDefaultApp", async (_e, path: unknown): Promise<OpenInAppResult> =>
+    openInDefaultApp(path, { open: (target) => shell.openPath(target), gate: assertAllowedReadPathResolved }),
+  );
 
   handle("git:status", async (_e, cwd: string): Promise<GitStatus> => {
     const { getGitStatus } = await getGitOps();

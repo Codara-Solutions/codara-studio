@@ -3,11 +3,10 @@ import type { CsvDelimiter } from "../file-preview/csv";
 import type { Chord } from "../../shortcuts/chord";
 import {
   copyMarkdownRow,
-  copyPathRow,
   FileTabViewerBar,
+  fileShareRows,
   findRow,
   fullscreenRow,
-  revealRow,
   zoomChip,
   zoomRow,
   useFileTabBar,
@@ -80,7 +79,7 @@ export interface CsvMenuInput {
 }
 
 export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenuInput): ViewMenuSpec {
-  const share = [copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal)];
+  const share = fileShareRows(tab);
   if (!table || !csv) {
     return {
       view: wrap
@@ -251,7 +250,7 @@ export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpe
   }
   view.push(fullscreenRow(tab.fullscreen, tab.toggleFullscreen));
   const share: MenuItemRow[] = table ? [copyTableRow(table.rows, () => tab.copyText(table.markdown()))] : [];
-  share.push(copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal));
+  share.push(...fileShareRows(tab));
   return {
     zoom: zoomRow(zoom),
     view,

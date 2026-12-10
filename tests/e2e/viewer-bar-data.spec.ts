@@ -86,6 +86,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "Columns, 3 of 3",
       "Copy as Markdown table",
       "Copy path",
+      "Open in default app",
       expect.stringMatching(/^Reveal in /),
       "Find",
       "Reset view settings",
@@ -217,7 +218,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
     await expect(b.chip).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Word wrap/ })).toHaveCount(0);
     await b.open();
-    expect(await b.rows()).toEqual(["Word wrap", "Copy path", expect.stringMatching(/^Reveal in /), "Find"]);
+    expect(await b.rows()).toEqual(["Word wrap", "Copy path", "Open in default app", expect.stringMatching(/^Reveal in /), "Find"]);
     await b.close();
     await page.getByRole("button", { name: "Table", exact: true }).click();
     await expect(cell(0, 0)).toBeVisible();
@@ -261,6 +262,7 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
       "Full screen",
       "Copy as Markdown table",
       "Copy path",
+      "Open in default app",
       expect.stringMatching(/^Reveal in /),
       "Find",
     ]);

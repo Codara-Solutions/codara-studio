@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode, type RefObject } from "react
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { FIND_CHORD } from "../find/find-router";
 import { zoomPercent } from "../zoom/zoom-math";
-import { revealLabel } from "./fileMenus";
+import { openInAppRow, revealLabel } from "./fileMenus";
 import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec, type ZoomRowSpec } from "./menuModel";
 import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
@@ -31,6 +31,8 @@ export interface FileTabBar {
   copyPath: () => void;
   /** Puts this text on the clipboard; the bar says "Copied" as for Copy path. */
   copyText: (text: string) => void;
+  /** Open in default app: null for a remote file or a type not on the allow list. */
+  openInApp: (() => void) | null;
   reveal: () => void;
   find: () => void;
 }
@@ -63,6 +65,14 @@ export function copyMarkdownRow(id: string, label: string, copy: () => void): Me
 
 export function revealRow(platform: string, reveal: () => void): MenuItemRow {
   return { id: "reveal", icon: <FolderIcon />, label: revealLabel(platform), onSelect: reveal };
+}
+
+/** Copy path, Open in default app (where the tab offers it) and the reveal row, the end of Share. */
+export function fileShareRows(tab: FileTabBar): MenuItemRow[] {
+  const rows = [copyPathRow(tab.copyPath)];
+  if (tab.openInApp) rows.push(openInAppRow(tab.openInApp));
+  rows.push(revealRow(tab.platform, tab.reveal));
+  return rows;
 }
 
 export function findRow(find: () => void): MenuItemRow {

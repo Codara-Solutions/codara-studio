@@ -38,6 +38,7 @@ import type {
   GitSplitPlanResult,
 } from "@shared/git-split";
 import type { LaneChanges } from "@shared/source-lanes";
+import type { OpenInAppResult } from "@shared/open-in-app";
 import type { SourceRepoScan } from "@shared/source-repo";
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import type { LaneCollisions } from "@shared/lane-collisions";
@@ -900,6 +901,8 @@ const api = {
     unwatchPreviewFile: (path: string): Promise<void> =>
       ipcRenderer.invoke("fs:unwatchPreviewFile", path),
     revealInOS: (path: string): Promise<void> => ipcRenderer.invoke("fs:revealInOS", path),
+    // Opens the file in the system's app for its type; main refuses anything that could run.
+    openInDefaultApp: (path: string): Promise<OpenInAppResult> => ipcRenderer.invoke("fs:openInDefaultApp", path),
     onChanged: (handler: FsChangeHandler): (() => void) => {
       const listener = (_e: Electron.IpcRendererEvent, event: FsChangeEvent) => handler(event);
       ipcRenderer.on("fs:changed", listener);

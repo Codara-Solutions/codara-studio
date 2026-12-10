@@ -205,6 +205,7 @@ test("CSV: Copy as Markdown table copies the table as shown, and the bar says Co
     expect(rows.slice(rows.indexOf("Columns, 3 of 3") + 1, rows.indexOf("Find"))).toEqual([
       "Copy as Markdown table",
       "Copy path",
+      "Open in default app",
       expect.stringMatching(/^Reveal in /),
     ]);
     await b.close();
@@ -263,6 +264,7 @@ test("spreadsheet: Freeze top row keeps the first row in view, across a tab and 
       "Full screen",
       "Copy as Markdown table, First 1,000 rows",
       "Copy path",
+      "Open in default app",
       expect.stringMatching(/^Reveal in /),
       "Find",
     ]);
