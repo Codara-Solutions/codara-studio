@@ -280,7 +280,7 @@ export default function CsvPreview({ path, text, onChange, dirty, onSave }: {
         return markdownTable(
           columns.map((column) => column.name),
           shown.map((row) => columns.map((column) => row.cells[column.index] ?? "")),
-        ).text;
+        );
       },
       toggle: (flag) => setSettings((current) => ({ ...current, [flag]: !current[flag] })),
       setDensity: (density) => update({ density }),

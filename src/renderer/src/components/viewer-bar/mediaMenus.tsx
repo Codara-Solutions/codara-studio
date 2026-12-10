@@ -103,20 +103,19 @@ export function boardViewMenu({
   zoom: ViewerZoomHandle | null;
   tab: FileTabBar;
   /** The board's cards and links as an outline (boardMarkdown). */
-  markdown?: () => string;
+  markdown: () => string;
 }): ViewMenuSpec {
-  const share: MenuItemRow[] = [];
-  if (markdown) {
-    share.push({
-      ...copyMarkdownRow("copy-markdown", "Copy as Markdown", () => tab.copyText(markdown())),
-      title: "The cards and their links as an outline, for an agent or a note",
-    });
-  }
-  share.push(copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal));
   return {
     zoom: zoomRow(zoom),
     view: [fullscreenRow(tab.fullscreen, tab.toggleFullscreen)],
-    share,
+    share: [
+      {
+        ...copyMarkdownRow("copy-markdown", "Copy as Markdown", () => tab.copyText(markdown())),
+        title: "The cards and their links as an outline, for an agent or a note",
+      },
+      copyPathRow(tab.copyPath),
+      revealRow(tab.platform, tab.reveal),
+    ],
     tools: [findRow(tab.find)],
   };
 }

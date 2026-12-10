@@ -216,7 +216,7 @@ async function main() {
   });
 
   test("a workbook: Zoom, Full screen, Copy path, Reveal, Find; and what the sheet holds", () => {
-    const spec = M.sheetViewMenu({ zoom: { level: 1.1, apply: noop, focus: noop }, tab: tab([]) });
+    const spec = M.sheetViewMenu({ zoom: { level: 1.1, apply: noop, focus: noop }, tab: tab([]), table: null });
     assert.equal(spec.zoom.text, "110%");
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
     assert.deepEqual(ids(spec.share), ["copy-path", "reveal"]);

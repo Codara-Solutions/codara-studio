@@ -208,13 +208,13 @@ export function CsvBar({
  * Copy as Markdown table. A table longer than a copy holds says so on the row
  * before it runs, and the copy ends with a line naming the rows it holds.
  */
-export function copyTableRow(rows: number, copy: () => void, disabled = false): MenuItemRow {
+function copyTableRow(rows: number, copy: () => void, disabled = false): MenuItemRow {
   const value = markdownTableLimitValue(rows);
   return {
     ...copyMarkdownRow("copy-markdown-table", "Copy as Markdown table", copy),
     value,
     title: value
-      ? `The table has ${rows.toLocaleString()} rows: the first ${MARKDOWN_TABLE_ROW_LIMIT.toLocaleString()} are copied`
+      ? `The table has ${rows.toLocaleString("en-US")} rows: the first ${MARKDOWN_TABLE_ROW_LIMIT.toLocaleString("en-US")} are copied`
       : "The rows and columns shown, as a Markdown table",
     disabled,
   };
@@ -233,7 +233,7 @@ export interface SheetMenuInput {
   zoom: ViewerZoomHandle | null;
   tab: FileTabBar;
   /** Null while the sheet is loading, empty or failed. */
-  table?: SheetTableHandle | null;
+  table: SheetTableHandle | null;
 }
 
 export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpec {

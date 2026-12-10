@@ -166,7 +166,7 @@ export default function SpreadsheetPreview({
                 Array.from({ length: width }, (_, column) => formatCell(row?.[column]));
               // The first row is the header; a blank one is named by its column letter.
               const header = cellsOf(shown.rows[0]).map((name, column) => name.trim() || columnLabel(column));
-              return markdownTable(header, shown.rows.slice(1).map(cellsOf)).text;
+              return markdownTable(header, shown.rows.slice(1).map(cellsOf));
             },
           }
         : null,

@@ -2202,8 +2202,11 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - A table copy is the table as shown: a CSV table's shown columns, its
   search and its sort, and its header row (or the "Column A" names when the
   first row is not a header); a spreadsheet's current sheet, its first row
-  as the header (a blank cell there is named by its column letter). A pipe
-  in a cell is escaped and a line break is `<br>`, so a cell stays one cell.
+  as the header (a blank cell there is named by its column letter). A cell
+  shows what it holds: a backslash, Markdown's marks (`` ` * _ [ ] ``), HTML's
+  `< >` and a pipe are escaped, and a line break is `<br>`, so a cell stays
+  one cell. Leading and trailing spaces are kept in the text, but every
+  Markdown renderer drops them; that is accepted (no `&nbsp;`).
 - A copy holds at most 1,000 rows and 500,000 characters. A table longer
   than that says "First 1,000 rows" on the row before it runs, and the copy
   ends with a line naming the rows it holds ("First 1,000 of 1,199 rows.").

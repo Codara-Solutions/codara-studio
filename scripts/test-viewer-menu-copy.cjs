@@ -111,7 +111,7 @@ async function main() {
       ],
     );
     assert.equal(
-      table.text,
+      table,
       [
         "| name | note | team |",
         "| --- | --- | --- |",
@@ -122,18 +122,37 @@ async function main() {
         "",
       ].join("\n"),
     );
-    assert.equal(table.copied, 4);
-    assert.equal(table.total, 4);
     // Every line has the header's cell count: no pipe or break leaked out of its cell.
-    for (const line of table.text.trim().split("\n")) assert.equal(line.split(/(?<!\\)\|/).length, 5, line);
+    for (const line of table.trim().split("\n")) assert.equal(line.split(/(?<!\\)\|/).length, 5, line);
+  });
+
+  test("a cell shows what it holds: Markdown marks, HTML and backslashes are escaped", () => {
+    const table = M.markdownTable(
+      ["cell"],
+      [["*draft*"], ["`code`"], ["<b>x</b>"], ["<details>"], ["a<br>b"], ["a\\|b"], ["C:\\temp\\x"], ["[link](u) _u_"], ["  padded  "]],
+    );
+    assert.deepEqual(table.trim().split("\n").slice(2), [
+      "| \\*draft\\* |",
+      "| \\`code\\` |",
+      "| \\<b\\>x\\</b\\> |",
+      "| \\<details\\> |",
+      // A typed <br> is text; only a real line break becomes a break.
+      "| a\\<br\\>b |",
+      // A typed \| keeps its backslash and its pipe stays in the cell.
+      "| a\\\\\\|b |",
+      "| C:\\\\temp\\\\x |",
+      "| \\[link\\](u) \\_u\\_ |",
+      // Leading and trailing spaces are kept in the text, though renderers drop them.
+      "|   padded   |",
+    ]);
+    for (const line of table.trim().split("\n")) assert.equal(line.split(/(?<!\\)\|/).length, 3, line);
   });
 
   test("a table longer than a copy holds: the first rows, and a line that says how many", () => {
     const rows = Array.from({ length: 1_500 }, (_, i) => [`row ${i + 1}`]);
     const table = M.markdownTable(["n"], rows);
-    assert.equal(table.copied, 1_000);
-    assert.equal(table.total, 1_500);
-    const lines = table.text.trim().split("\n");
+    const lines = table.trim().split("\n");
+    assert.equal(lines.length, 2 + 1_000 + 2, "header, rule, 1,000 rows, a blank line and the count");
     assert.equal(lines[2], "| row 1 |");
     assert.equal(lines[1001], "| row 1000 |");
     assert.equal(lines.at(-1), "_First 1,000 of 1,500 rows._");
@@ -144,10 +163,11 @@ async function main() {
   test("a copy never grows past its size cap, whatever its rows", () => {
     const rows = Array.from({ length: 50 }, () => ["x".repeat(100)]);
     const table = M.markdownTable(["n"], rows, { rows: 1_000, chars: 1_000 });
-    assert.ok(table.copied < 50 && table.copied > 0);
-    const body = table.text.split("\n\n")[0];
+    const body = table.split("\n\n")[0];
+    const copied = body.split("\n").length - 2;
+    assert.ok(copied < 50 && copied > 0);
     assert.ok(body.length <= 1_000, `the table is ${body.length} characters`);
-    assert.match(table.text, new RegExp(`_First ${table.copied} of 50 rows\\._\\n$`));
+    assert.match(table, new RegExp(`_First ${copied} of 50 rows\\._\\n$`));
   });
 
   const board = {
@@ -188,6 +208,25 @@ async function main() {
         "- **Alone** (risk)",
         "",
       ].join("\n"),
+    );
+  });
+
+  test("a board with a cycle of links, and a card that links to itself: each link is listed once", () => {
+    const cycle = {
+      title: "Loop",
+      nodes: [
+        { id: "a", kind: "note", title: "A", x: 0, y: 0 },
+        { id: "b", kind: "note", title: "B", x: 0, y: 100 },
+      ],
+      edges: [
+        { id: "ab", from: "a", to: "b" },
+        { id: "ba", from: "b", to: "a" },
+        { id: "aa", from: "a", to: "a", label: "again" },
+      ],
+    };
+    assert.equal(
+      M.boardMarkdown(cycle),
+      ["# Loop", "", "- **A** (note)", "  - Links to **B**", "  - Links to **A**: again", "- **B** (note)", "  - Links to **A**", ""].join("\n"),
     );
   });
 

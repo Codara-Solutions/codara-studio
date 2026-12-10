@@ -6,24 +6,20 @@ import type { CoraWhiteboard } from "@shared/types";
 /** Rows a Markdown table copy holds at most; the rest is named in a line under it. */
 export const MARKDOWN_TABLE_ROW_LIMIT = 1_000;
 /** Characters a Markdown table copy holds at most, whatever its rows. */
-export const MARKDOWN_TABLE_CHAR_LIMIT = 500_000;
-
-export interface MarkdownTable {
-  text: string;
-  /** Data rows in the copy. */
-  copied: number;
-  /** Data rows in the table. */
-  total: number;
-}
+const MARKDOWN_TABLE_CHAR_LIMIT = 500_000;
 
 const count = (value: number) => value.toLocaleString("en-US");
 
 /**
- * One cell: a pipe would end the cell and a line break the row, so a pipe is
- * escaped and a break is an HTML break, which GitHub and most renderers draw.
+ * One cell, shown as it is: Markdown's own marks and HTML are escaped (the
+ * backslash first, so a typed `\|` stays `\|`), a pipe would end the cell so
+ * it is escaped too, and a line break is an HTML break, which GitHub and most
+ * renderers draw. Leading and trailing spaces are dropped by every renderer.
  */
-export function markdownCell(value: string): string {
-  return value.replace(/\|/g, "\\|").replace(/\r\n|\r|\n/g, "<br>");
+function markdownCell(value: string): string {
+  return value
+    .replace(/[\\`*_[\]<>|]/g, (mark) => `\\${mark}`)
+    .replace(/\r\n|\r|\n/g, "<br>");
 }
 
 /** The muted words on the row when the table is longer than a copy holds. */
@@ -40,7 +36,7 @@ export function markdownTable(
   header: string[],
   rows: string[][],
   limits: { rows: number; chars: number } = { rows: MARKDOWN_TABLE_ROW_LIMIT, chars: MARKDOWN_TABLE_CHAR_LIMIT },
-): MarkdownTable {
+): string {
   const width = header.length;
   const line = (cells: string[]) =>
     `| ${Array.from({ length: width }, (_, index) => markdownCell(cells[index] ?? "")).join(" | ")} |`;
@@ -57,7 +53,7 @@ export function markdownTable(
   }
   let text = lines.join("\n");
   if (copied < rows.length) text += `\n\n_First ${count(copied)} of ${count(rows.length)} rows._`;
-  return { text: `${text}\n`, copied, total: rows.length };
+  return `${text}\n`;
 }
 
 /** A title or a link's words on one line, with Markdown's own marks shown as text. */
