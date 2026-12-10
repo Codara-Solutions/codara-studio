@@ -87,6 +87,9 @@ export default function CatchUpPanel({
 
   const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
+  // What the agents show now, never held: a press asks it whether a prompt is up.
+  const wantedRef = useRef(wanted);
+  wantedRef.current = wanted;
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
   const [liveShown, setLiveShown] = useState<CatchUpLive[]>([]);
@@ -165,7 +168,9 @@ export default function CatchUpPanel({
         answered = true;
         setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
       };
-      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, still: thread.moves.some((move) => move.key.startsWith("live:")), reply };
+      // Asked now and at each step, from the live lines: the held thread can miss a prompt raised since.
+      const still = () => wantedRef.current.some((entry) => entry.kind === "asking" && entry.key === `pane:${session.paneId}`);
+      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, still, reply };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
     };
     if (session.fallback) {

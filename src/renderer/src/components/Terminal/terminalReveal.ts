@@ -25,9 +25,10 @@ export interface TerminalRevealDetail {
   /**
    * The agent shows a prompt in its pane (a permission, a choice): its view
    * is not turned, since a wheel there could move the prompt's selection and
-   * his next Enter would then pick another answer.
+   * his next Enter would then pick another answer. Asked before the first
+   * step and after each one, so a prompt raised while the view turns stops it.
    */
-  still?: boolean;
+  still?: () => boolean;
   /**
    * Called once by the pane's terminal: at once, or after it turned a
    * full-screen agent's view. Never when a newer press or his own key or
@@ -360,7 +361,8 @@ export function registerTerminalReveal(
     const modes = alternate && send ? captureTerminalScreenModes(term) : null;
     const col = Math.max(1, Math.floor(term.cols / 2));
     const row = Math.max(2, Math.floor(term.rows / 3));
-    const canTurn = !detail.still && modes !== null && wheelReport(modes, "up", col, row) !== null;
+    const prompt = () => detail.still?.() === true;
+    const canTurn = !prompt() && modes !== null && wheelReport(modes, "up", col, row) !== null;
     if (found && (found.row >= EDGE_ROWS || !canTurn)) {
       reveal(term, found);
       detail.reply("shown");
@@ -371,12 +373,13 @@ export function registerTerminalReveal(
       return;
     }
     const mine = press;
-    const stopped = () => press !== mine || term.buffer.active.type !== "alternate";
+    const stopped = () => press !== mine || term.buffer.active.type !== "alternate" || prompt();
     void scrollToReveal(
       {
         rows: () => bufferRows(term),
         wheel: (direction, notches) => {
-          const report = wheelReport(modes, direction, col, row);
+          // Read again each step: a program started inside the agent may read the mouse otherwise.
+          const report = wheelReport(captureTerminalScreenModes(term), direction, col, row);
           return report !== null && send(report.repeat(notches));
         },
         redrawn: redrawnOf(term),

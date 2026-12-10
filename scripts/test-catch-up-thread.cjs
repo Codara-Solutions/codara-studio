@@ -686,9 +686,41 @@ test("while the agent shows a prompt in its pane, a press sends nothing: a line 
     const agent = fakeAgent(transcript(150));
     const { term, send } = agentTerm(agent);
     const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
-    assert.deepEqual(press(reveal, ["item number 60 of the list"], { still: true }), ["off-screen"]);
-    assert.deepEqual(press(reveal, [agent.screen()[10].text], { still: true }), ["shown"]);
+    assert.deepEqual(press(reveal, ["item number 60 of the list"], { still: () => true }), ["off-screen"]);
+    assert.deepEqual(press(reveal, [agent.screen()[10].text], { still: () => true }), ["shown"]);
     assert.deepEqual(agent.sent, [], "no wheel report reaches a prompt");
+    off();
+  }));
+
+test("a prompt the agent raises while a press turns its view stops the turning, with no answer", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    let prompt = false;
+    const replies = press(reveal, ["item number 1 of the list"], { still: () => prompt });
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    prompt = true;
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "no wheel report reaches the prompt");
+    assert.deepEqual(replies, []);
+    off();
+  }));
+
+test("a program inside the agent that stops reading the mouse mid-press is sent nothing more", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    press(reveal, ["item number 1 of the list"]);
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    term.modes.mouseTrackingMode = "none";
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "no wheel report once it does not read the mouse");
     off();
   }));
 
