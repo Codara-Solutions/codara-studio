@@ -34,7 +34,7 @@ export interface ViewerControls {
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;
-  /** A PDF or Word document's own rows: Whole page and its copies. */
+  /** A PDF or Word document's own rows: Whole page. */
   document?: DocumentViewHandle;
 }
 

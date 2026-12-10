@@ -711,7 +711,9 @@ page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in
 the built app, Whole page kept across a tab and a workspace switch too),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
-back in the document, so Escape leaves full screen),
+back in the document, so Escape leaves full screen; with Whole page on, a
+pane resize shows the page being read from its top; a zoom below 50% comes
+back at its level and Zoom out never zooms in),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage

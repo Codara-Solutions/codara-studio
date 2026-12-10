@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { isShown } from "../find/find-router";
 import { useScrollMemory, useViewerMemory } from "../viewerMemory";
 import { registerZoomTarget } from "./zoom-router";
-import { clampZoom, stepZoom, wheelPixels, wheelStep, wheelZoomFactor, type ZoomAction } from "./zoom-math";
+import { clampZoom, stepZoom, wheelPixels, wheelStep, wheelZoomFactor, ZOOM_STEPS, type ZoomAction } from "./zoom-math";
 
 // One zoom behaviour for every file viewer: Ctrl+wheel and pinch zoom at the
 // pointer, Ctrl+= / Ctrl+- / Ctrl+0 while focus is inside the viewer (routed
@@ -71,6 +71,16 @@ export interface ViewerZoom {
 
 const IS_MAC = typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
 
+/**
+ * The lowest zoom a move from `from` may reach. `min` can drop (a Whole page
+ * level below 50%) and rise again (the pane grows, or a tab mounts before its
+ * page is measured): a level already below it is kept, never pushed up, but
+ * nothing goes lower than `min` from there.
+ */
+function floorFrom(min: number, from: number): number {
+  return Math.max(ZOOM_STEPS[0], Math.min(min, from));
+}
+
 export function useViewerZoom({
   rootRef,
   scrollerRef,
@@ -88,7 +98,7 @@ export function useViewerZoom({
   const [state, setState] = useState<{ zoom: number; fitted: boolean; page?: boolean }>(() => {
     const saved = memory?.read()?.zoom;
     return saved
-      ? { zoom: clampZoom(saved.zoom, min, max), fitted: saved.fitted, ...(saved.fitted && saved.page ? { page: true } : {}) }
+      ? { zoom: clampZoom(saved.zoom, floorFrom(min, saved.zoom), max), fitted: saved.fitted, ...(saved.fitted && saved.page ? { page: true } : {}) }
       : { zoom: fitZoom, fitted: true };
   });
   const wholePage = state.fitted && !!state.page;
@@ -164,8 +174,8 @@ export function useViewerZoom({
 
   const zoomTo = useCallback(
     (next: number, point?: { x: number; y: number }, snap = false) => {
-      const { min, max, fitZoom } = latest.current;
-      const clamped = clampZoom(next, min, max);
+      const { max, fitZoom } = latest.current;
+      const clamped = clampZoom(next, floorFrom(latest.current.min, requested.current), max);
       if (Math.abs(clamped - requested.current) < 1e-4) return;
       // Wheeling back to about the fit level snaps to fit, so it follows the
       // pane again and a double-click toggles from there. `requested` keeps
@@ -207,9 +217,10 @@ export function useViewerZoom({
 
   const apply = useCallback(
     (action: ZoomAction) => {
-      const { min, max, fitted, shownFit } = latest.current;
+      const { max, fitted, shownFit } = latest.current;
       // From the level on screen: a pinch can leave `requested` a hair off it.
       const from = fitted ? shownFit : requested.current;
+      const min = floorFrom(latest.current.min, from);
       wheelCarry.current = 0;
       if (action === "reset") {
         fit();
@@ -276,7 +287,8 @@ export function useViewerZoom({
         zoomTo(requested.current * wheelZoomFactor(pixels), point, true);
         return;
       }
-      const { min, max } = latest.current;
+      const { max } = latest.current;
+      const min = floorFrom(latest.current.min, requested.current);
       const step = wheelStep(wheelCarry.current, pixels, requested.current, min, max);
       wheelCarry.current = step.carry;
       if (step.next !== null) zoomTo(step.next, point);
