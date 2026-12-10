@@ -138,7 +138,7 @@ async function main() {
 
   test("a board: Zoom, Full screen, Share and Find", () => {
     const calls = [];
-    const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls) });
+    const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls), markdown: () => "" });
     assert.deepEqual(titles(M, spec), ["zoom", "View", "Share", "Tools"]);
     assert.equal(spec.zoom.text, "100%");
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
@@ -148,10 +148,10 @@ async function main() {
   });
 
   test("full screen on: the row leaves it, with Escape on it", () => {
-    const spec = M.boardViewMenu({ zoom: null, tab: tab([], { fullscreen: true }) });
+    const spec = M.boardViewMenu({ zoom: null, tab: tab([], { fullscreen: true }), markdown: () => "" });
     assert.equal(spec.view[0].label, "Leave full screen");
     assert.ok(spec.view[0].chord, "Escape is shown on the row");
-    assert.equal(M.boardViewMenu({ zoom: null, tab: tab([]) }).view[0].chord, undefined);
+    assert.equal(M.boardViewMenu({ zoom: null, tab: tab([]), markdown: () => "" }).view[0].chord, undefined);
   });
 
   test("the volume row steps by 5% from the player's volume now, and stays within 0 and 100%", () => {

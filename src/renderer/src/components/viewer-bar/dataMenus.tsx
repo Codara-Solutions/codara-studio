@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { CsvDelimiter } from "../file-preview/csv";
 import type { Chord } from "../../shortcuts/chord";
 import {
+  copyMarkdownRow,
   copyPathRow,
   FileTabViewerBar,
   findRow,
@@ -13,6 +14,7 @@ import {
   type FileTabBar,
 } from "./fileTabBar";
 import { WrapIcon } from "./icons";
+import { MARKDOWN_TABLE_ROW_LIMIT, markdownTableLimitValue } from "./markdownCopy";
 import type { MenuItemRow, ViewMenuSpec } from "./menuModel";
 import { useViewerControls, type ViewerControlsStore, type ViewerZoomHandle } from "./viewerControls";
 
@@ -39,6 +41,10 @@ export interface CsvViewHandle {
   columns: { index: number; letter: string; name: string; shown: boolean }[];
   /** A cell is open for editing: how the file is read cannot change under it. */
   editing: boolean;
+  /** Rows the table shows now (after a search). */
+  shownRows: number;
+  /** The table as shown (its columns, search and sort), as Markdown. */
+  markdown: () => string;
   toggle: (flag: CsvFlag) => void;
   setDensity: (density: CsvDensity) => void;
   setDelimiter: (delimiter: CsvDelimiter) => void;
@@ -159,7 +165,7 @@ export function csvViewMenu({ table, csv, zoom, tab, wrap, toggleWrap }: CsvMenu
       fullscreenRow(tab.fullscreen, tab.toggleFullscreen),
     ],
     extra: { title: "Data", rows: data },
-    share,
+    share: [copyTableRow(csv.shownRows, () => tab.copyText(csv.markdown()), csv.columns.length === 0), ...share],
     tools: [
       findRow(tab.find),
       { id: "reset", icon: <ResetIcon />, label: "Reset view settings", disabled: csv.editing, onSelect: csv.reset },
@@ -198,16 +204,58 @@ export function CsvBar({
   );
 }
 
+/**
+ * Copy as Markdown table. A table longer than a copy holds says so on the row
+ * before it runs, and the copy ends with a line naming the rows it holds.
+ */
+function copyTableRow(rows: number, copy: () => void, disabled = false): MenuItemRow {
+  const value = markdownTableLimitValue(rows);
+  return {
+    ...copyMarkdownRow("copy-markdown-table", "Copy as Markdown table", copy),
+    value,
+    title: value
+      ? `The table has ${rows.toLocaleString("en-US")} rows: the first ${MARKDOWN_TABLE_ROW_LIMIT.toLocaleString("en-US")} are copied`
+      : "The rows and columns shown, as a Markdown table",
+    disabled,
+  };
+}
+
+/** What a sheet hands its menu: the freeze of its first row and its cells as Markdown. */
+export interface SheetTableHandle {
+  freezeTopRow: boolean;
+  toggleFreezeTopRow: () => void;
+  /** Rows under the first, which is the table's header. */
+  rows: number;
+  markdown: () => string;
+}
+
 export interface SheetMenuInput {
   zoom: ViewerZoomHandle | null;
   tab: FileTabBar;
+  /** Null while the sheet is loading, empty or failed. */
+  table: SheetTableHandle | null;
 }
 
-export function sheetViewMenu({ zoom, tab }: SheetMenuInput): ViewMenuSpec {
+export function sheetViewMenu({ zoom, tab, table }: SheetMenuInput): ViewMenuSpec {
+  const view: MenuItemRow[] = [];
+  if (table) {
+    view.push({
+      id: "freeze-top-row",
+      icon: <FreezeIcon />,
+      label: "Freeze top row",
+      title: "The first row stays in view while the rest scrolls",
+      checked: table.freezeTopRow,
+      keepOpen: true,
+      onSelect: table.toggleFreezeTopRow,
+    });
+  }
+  view.push(fullscreenRow(tab.fullscreen, tab.toggleFullscreen));
+  const share: MenuItemRow[] = table ? [copyTableRow(table.rows, () => tab.copyText(table.markdown()))] : [];
+  share.push(copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal));
   return {
     zoom: zoomRow(zoom),
-    view: [fullscreenRow(tab.fullscreen, tab.toggleFullscreen)],
-    share: [copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal)],
+    view,
+    share,
     tools: [findRow(tab.find)],
   };
 }
@@ -228,12 +276,14 @@ export function SheetBar({
   active,
   onPick,
   zoom,
+  table,
 }: {
   left: string;
   sheets: string[];
   active: number;
   onPick: (index: number) => void;
   zoom: ViewerZoomHandle | null;
+  table: SheetTableHandle | null;
 }) {
   const tab = useFileTabBar();
   if (!tab) return null;
@@ -261,7 +311,7 @@ export function SheetBar({
       left={<span className="viewer-bar__facts">{left}</span>}
       control={control}
       chip={zoomChip(zoom)}
-      menu={sheetViewMenu({ zoom, tab })}
+      menu={sheetViewMenu({ zoom, tab, table })}
     />
   );
 }

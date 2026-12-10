@@ -2203,3 +2203,42 @@ is shown while there is room).
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
   and where focus lands, in one pane and in two.
+
+### New rows for data and board tabs (2026-12, round 2, first cut)
+
+**Chosen:** the first new actions in these menus, from the round 2 list the
+owner approved ("yes looks good!"): **Copy as Markdown table** in Share on a
+CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
+**Copy as Markdown** in a board's Share. The Markdown is built in
+`viewer-bar/markdownCopy.ts`.
+
+**Rules it implies:**
+
+- A copy row is first in Share, before Copy path, and goes through the
+  tab's copy (`FileTabBar.copyText`), so the View button says "Copied" as it
+  does for Copy path.
+- A table copy is the table as shown: a CSV table's shown columns, its
+  search and its sort, and its header row (or the "Column A" names when the
+  first row is not a header); a spreadsheet's current sheet, its first row
+  as the header (a blank cell there is named by its column letter). A cell
+  shows what it holds: a backslash, Markdown's marks (`` ` * _ [ ] ``), HTML's
+  `< >` and a pipe are escaped, and a line break is `<br>`, so a cell stays
+  one cell. Leading and trailing spaces are kept in the text, but every
+  Markdown renderer drops them; that is accepted (no `&nbsp;`).
+- A copy holds at most 1,000 rows and 500,000 characters. A table longer
+  than that says "First 1,000 rows" on the row before it runs, and the copy
+  ends with a line naming the rows it holds ("First 1,000 of 1,199 rows.").
+- A board copy is an outline for agents: the title, the summary, then each
+  card in reading order (top to bottom, then left to right) with its kind,
+  its text and sources as paragraphs of its item, and the cards it links
+  to (with the link's words). Cards with no link are listed too; a link to
+  a missing card is left out. It copies the board as it is on screen,
+  unsaved edits included.
+- Freeze top row moves the sheet's first row into the fixed header, under
+  the column letters, with the header's firmer line under it. It is a
+  toggle that keeps the menu open, has no keys, and is kept on the tab
+  (`EditorViewState.freezeTopRow`), so it survives a tab switch, a
+  workspace switch and a restart.
+- `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
+  `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
+  checks Freeze top row across a tab and a workspace switch.

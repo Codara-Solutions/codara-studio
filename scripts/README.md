@@ -709,6 +709,11 @@ one column always shown, Source rows, rows and columns on a workbook's bar;
 their bars say, Playback in place of Zoom, no full screen for a sound, the
 volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
 built app),
+`test-viewer-menu-copy` (the new data and board rows: Copy as Markdown table
+on a CSV table and a sheet, with pipes, line breaks, empty cells and the
+row and size caps; Copy as Markdown on a board, linked and unlinked cards;
+Freeze top row on a sheet; `tests/e2e/viewer-bar-data-copy.spec.ts` runs
+them in the built app, Freeze top row across a tab and a workspace switch),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before and no new one, and the page field's page from the
 scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
