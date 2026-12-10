@@ -705,6 +705,10 @@ runs the bar and menu on Markdown, HTML and code tabs in the built app),
 old View settings panel as rows, reading rows locked while a cell is edited,
 one column always shown, Source rows, rows and columns on a workbook's bar;
 `tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
+`test-viewer-menu-media` (the image's, players' and board's View menus: what
+their bars say, Playback in place of Zoom, no full screen for a sound, the
+volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
+built app),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before, PDF's and Word's Whole page and copy rows, and the
 page field's page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts`
@@ -715,8 +719,11 @@ tab and of Word's Copy as Markdown: headings, lists, tables, bold, links),
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen; with Whole page on, a
 pane resize shows the page being read from its top, but never while a saved
-scroll restores or has just come back; a zoom below 50% comes back at its level and Zoom out never
-zooms in, nor from a lowest zoom below 10%),
+scroll restores or has just come back; a zoom below 50% comes back at its
+level and Zoom out never zooms in, nor from a lowest zoom below 10%),
+`test-browser-view-menu` (the browser pane's View menu: every action of its
+old More menu, bar and keys as a row, rows that wait for a page, bound keys
+only),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
