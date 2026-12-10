@@ -1,9 +1,7 @@
-import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
-import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { test, expect } from "@playwright/test";
 import { join } from "node:path";
 import JSZip from "jszip";
+import { bar, clipboardText, fullScreen, hiddenTabClosesMenu, narrowPane, shots, studio } from "./viewer-bar-kit";
 
 // The viewer bar and its View menu on the data files: a CSV table and a
 // workbook. Every action the old toolbar and View settings panel had is a row
@@ -13,8 +11,6 @@ import JSZip from "jszip";
 // it with its hidden tab, and gives focus back to the viewer after a row.
 // With VIEWER_BAR_SHOTS set to a folder, it saves the bar and the open menu
 // in dark and light, at the default width and with a 480 px pane.
-
-const SHOTS = process.env.VIEWER_BAR_SHOTS;
 
 const PEOPLE = ["Ada", "Ben", "Chloe", "Dan", "Eva", "Finn"];
 const CSV = [
@@ -50,176 +46,11 @@ async function workbook(): Promise<Buffer> {
   return zip.generateAsync({ type: "nodebuffer" });
 }
 
-async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
-  const root = await mkdtemp(join(tmpdir(), "codara-viewer-data-"));
-  const home = join(root, "home");
-  const cwd = join(root, "files");
-  await mkdir(home, { recursive: true });
-  await mkdir(cwd, { recursive: true });
-  await writeFile(join(cwd, "notes.md"), MARKDOWN);
-  await writeFile(join(cwd, "people.csv"), CSV);
-  await writeFile(join(cwd, "numbers.xlsx"), await workbook());
-  await writeFile(
-    join(home, "spark-state.json"),
-    JSON.stringify({
-      activeWorkspaceId: "ws-data",
-      workspaces: [{ id: "ws-data", name: "Data", cwd, color: "#42D6C7", workers: [] }],
-    }),
-  );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
-  const app = await electron.launch({
-    args: ["."],
-    env: {
-      ...process.env,
-      CODARA_HOME_DIR: home,
-      SPARK_HOME_DIR: home,
-      SPARK_USER_DATA_DIR: home,
-      SPARK_SKIP_LEGACY_MIGRATION: "1",
-      SPARK_NO_SHELL_INTEGRATION: "1",
-      SPARK_ALLOW_MULTI: "1",
-      CODARA_E2E_SEED_TERMINAL: "0",
-    },
-  });
-  const page = await app.firstWindow();
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await expect(page.locator('[data-workspace-id="ws-data"]')).toBeVisible({ timeout: 30_000 });
-  const open = async (name: string) => {
-    const row = page.locator(`[data-fs-path="${join(cwd, name).replace(/\\/g, "\\\\")}"]`);
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.dispatchEvent("click");
-    await expect(page.getByRole("tab", { name })).toBeVisible();
-    await page.getByRole("tab", { name }).dblclick();
-  };
-  return { app, page, cwd, open };
-}
-
-const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
-
-function bar(page: Page) {
-  const view = page.locator(".viewer-bar__view:visible");
-  const menu = page.getByRole("menu", { name: "View" });
-  return {
-    view,
-    menu,
-    chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
-    row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
-    toggle: (name: string) => menu.getByRole("menuitemcheckbox", { name, exact: true }),
-    sub: (name: string) => page.getByRole("menu", { name, exact: true }),
-    async open() {
-      if ((await menu.count()) > 0) return;
-      await view.click();
-      await expect(menu).toBeVisible();
-      await expect(menu.locator(":focus")).toHaveCount(1);
-    },
-    async close() {
-      for (let i = 0; i < 3 && (await menu.count()) > 0; i++) await page.keyboard.press("Escape");
-      await expect(menu).toHaveCount(0);
-    },
-    /** The row names in order, as a screen reader walks them. */
-    async rows() {
-      return menu.locator('[role="menuitem"], [role="menuitemcheckbox"]').evaluateAll((els) =>
-        els.map((el) => el.getAttribute("aria-label") ?? el.textContent ?? ""),
-      );
-    },
-    /** Walks down with the arrow keys to the row named so. */
-    async walkTo(name: string) {
-      for (let i = 0; i < 30; i++) {
-        if ((await menu.locator(":focus").getAttribute("aria-label")) === name) return;
-        await page.keyboard.press("ArrowDown");
-      }
-      throw new Error(`no row ${name}`);
-    },
-  };
-}
-
-async function setTheme(page: Page, mode: "dark" | "light") {
-  const id = mode === "light" ? "codara-daylight" : "codara-classic";
-  await page.evaluate(
-    ([themeMode, themeId]) => {
-      const root = document.documentElement;
-      root.classList.remove("light", "dark", "theme-codara-daylight", "theme-codara-classic");
-      root.classList.add(themeMode, `theme-${themeId}`);
-      root.dataset.theme = themeId;
-      root.dataset.themeMode = themeMode;
-      root.style.setProperty("color-scheme", themeMode);
-    },
-    [mode, id] as const,
-  );
-}
-
-/** Makes the active pane 480 px wide (the window less the rail and the explorer). */
-async function narrowPane(page: Page) {
-  const pane = await page.locator(".viewer-bar__view:visible").evaluate((el) => el.closest(".viewer-bar")?.getBoundingClientRect().width ?? 0);
-  await page.setViewportSize({ width: Math.round(1400 - (pane - 480)), height: 900 });
-  await page.waitForTimeout(300);
-}
-
-/** Saves the bar and the open View menu, dark and light, wide and at a 480 px pane. */
-async function shots(page: Page, name: string, sub?: string) {
-  if (!SHOTS) return;
-  await mkdir(SHOTS, { recursive: true });
-  const b = bar(page);
-  for (const mode of ["dark", "light"] as const) {
-    await setTheme(page, mode);
-    for (const width of ["default", "480"] as const) {
-      await page.setViewportSize({ width: 1400, height: 900 });
-      if (width === "480") await narrowPane(page);
-      await page.waitForTimeout(300);
-      await page.mouse.move(0, 0);
-      await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-bar.png`) });
-      await b.open();
-      await page.waitForTimeout(150);
-      await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-menu.png`) });
-      if (sub) {
-        await b.row(new RegExp(`^${sub}, `)).click();
-        await expect(b.sub(sub)).toBeVisible();
-        await page.waitForTimeout(150);
-        await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-${sub.toLowerCase()}.png`) });
-      }
-      await b.close();
-    }
-  }
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await setTheme(page, "dark");
-}
-
-/** Full screen spans the window: View sits at its right edge. */
-async function fullScreen(page: Page) {
-  const b = bar(page);
-  const on = async () => (await b.view.boundingBox())!.x > 1300;
-  expect(await on()).toBe(false);
-  await b.open();
-  await b.row("Full screen").click();
-  await expect.poll(on).toBe(true);
-  await b.open();
-  await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "Escape");
-  await b.row("Leave full screen").click();
-  await expect.poll(on).toBe(false);
-  await b.open();
-  await b.row("Full screen").click();
-  await expect.poll(on).toBe(true);
-  await page.keyboard.press("Escape");
-  await expect.poll(on).toBe(false);
-}
-
-/** Hidden with its menu open (a tab switch by its keys), the tab takes its menu with it. */
-async function hiddenTabClosesMenu(page: Page, tab: string) {
-  const b = bar(page);
-  const own = page.getByRole("tab", { name: tab });
-  await expect(own).toHaveAttribute("aria-selected", "true");
-  await b.open();
-  await page.keyboard.press("Control+PageUp");
-  await expect(own).toHaveAttribute("aria-selected", "false");
-  await expect(page.locator(".view-menu")).toHaveCount(0);
-  await page.keyboard.press("Control+PageDown");
-  await expect(own).toHaveAttribute("aria-selected", "true");
-  await expect(b.view).toHaveAttribute("aria-expanded", "false");
-  await expect(page.locator(".view-menu")).toHaveCount(0);
-}
+const FILES = async () => ({ "notes.md": MARKDOWN, "people.csv": CSV, "numbers.xlsx": await workbook() });
 
 test("CSV: Table and Source, the chip, and every View and Data row, by keyboard too", async () => {
   test.setTimeout(240_000);
-  const { app, page, cwd, open } = await studio();
+  const { app, page, cwd, open } = await studio(await FILES());
   try {
     const b = bar(page);
     await open("notes.md");
@@ -253,6 +84,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
       "First row is a header",
       "Separator, Auto",
       "Columns, 3 of 3",
+      "Copy as Markdown table",
       "Copy path",
       expect.stringMatching(/^Reveal in /),
       "Find",
@@ -398,7 +230,7 @@ test("CSV: Table and Source, the chip, and every View and Data row, by keyboard 
 
 test("spreadsheet: rows and columns, the sheet picker, the chip and every View row, by keyboard too", async () => {
   test.setTimeout(180_000);
-  const { app, page, cwd, open } = await studio();
+  const { app, page, cwd, open } = await studio(await FILES());
   try {
     const b = bar(page);
     await open("notes.md");
@@ -425,7 +257,9 @@ test("spreadsheet: rows and columns, the sheet picker, the chip and every View r
       "Zoom out",
       "Zoom 100%, reset",
       "Zoom in",
+      "Freeze top row",
       "Full screen",
+      "Copy as Markdown table",
       "Copy path",
       expect.stringMatching(/^Reveal in /),
       "Find",

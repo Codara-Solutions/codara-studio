@@ -1,9 +1,9 @@
 // What a person set in a file tab's viewer: Preview or Edit (Table or Source
-// for a CSV), the zoom, the code editor's text size, and where each surface
-// was scrolled. It rides on the
-// editor tab itself (EditorTab.view), so it lives as long as the tab: through
-// tab and workspace switches, which unmount the viewer, and through a restart,
-// since the tab layout is persisted.
+// for a CSV), the zoom, the code editor's text size, where each surface was
+// scrolled, and a sheet's frozen top row. It rides on the editor tab itself
+// (EditorTab.view), so it lives as long as the tab: through tab and workspace
+// switches, which unmount the viewer, and through a restart, since the tab
+// layout is persisted.
 
 export type EditorViewMode = "edit" | "preview";
 export type EditorViewSurface = "edit" | "preview";
@@ -32,6 +32,8 @@ export interface EditorViewState {
   /** The Markdown preview shows its outline (the headings) beside the text. */
   outline?: boolean;
   scroll?: Partial<Record<EditorViewSurface, EditorViewScroll>>;
+  /** A spreadsheet's first row stays in view (its View menu's Freeze top row). */
+  freezeTopRow?: boolean;
 }
 
 export type EditorViewPatch = Partial<Omit<EditorViewState, "path" | "scroll">> & {
@@ -61,6 +63,7 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   }
   if (finite(raw.editorZoom) && raw.editorZoom > 0) view.editorZoom = raw.editorZoom;
   if (raw.outline === true) view.outline = true;
+  if (typeof raw.freezeTopRow === "boolean") view.freezeTopRow = raw.freezeTopRow;
   const scroll = raw.scroll as Record<string, unknown> | undefined;
   if (scroll && typeof scroll === "object") {
     const edit = sanitizeScroll(scroll.edit);
@@ -94,9 +97,11 @@ export function mergeEditorView(
   const editorZoom = patch.editorZoom ?? base.editorZoom;
   const outline = patch.outline ?? base.outline;
   const scroll = patch.scroll ? { ...base.scroll, ...patch.scroll } : base.scroll;
+  const freezeTopRow = patch.freezeTopRow ?? base.freezeTopRow;
   const unchanged =
     base === current &&
     mode === base.mode &&
+    freezeTopRow === base.freezeTopRow &&
     (zoom === base.zoom || (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted)) &&
     editorZoom === base.editorZoom &&
     !!outline === !!base.outline &&
@@ -110,6 +115,7 @@ export function mergeEditorView(
     ...(editorZoom ? { editorZoom } : {}),
     ...(outline ? { outline } : {}),
     ...(scroll ? { scroll } : {}),
+    ...(freezeTopRow !== undefined ? { freezeTopRow } : {}),
   };
 }
 

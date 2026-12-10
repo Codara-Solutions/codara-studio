@@ -87,6 +87,9 @@ export default function CatchUpPanel({
 
   const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
+  // What the agents show now, never held: a press asks it whether a prompt is up.
+  const wantedRef = useRef(wanted);
+  wantedRef.current = wanted;
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
   const [liveShown, setLiveShown] = useState<CatchUpLive[]>([]);
@@ -148,17 +151,27 @@ export default function CatchUpPanel({
     const timer = window.setTimeout(() => setHint(null), 4_000);
     return () => window.clearTimeout(timer);
   }, [hint]);
+  // A full-screen agent answers after turning its view: only the latest press's answer shows.
+  const pressRef = useRef(0);
   /** Returns the pane it shows, the one his keys go to after the press. */
   const reveal = (key: string, needles: string[]): string | null => {
     const pane = scope.pane;
     const session = scope.session;
     if (!pane || !session || !needles.some((needle) => needle.trim())) return null;
+    const press = ++pressRef.current;
     const send = () => {
-      let result: TerminalRevealResult | null = null;
-      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (result = result ?? value) };
+      let answered = false;
+      // No terminal answers (not drawn yet): it said nothing about the words.
+      setHint(null);
+      const reply = (result: TerminalRevealResult) => {
+        if (answered || press !== pressRef.current) return;
+        answered = true;
+        setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
+      };
+      // Asked now and at each step, from the live lines: the held thread can miss a prompt raised since.
+      const still = () => wantedRef.current.some((entry) => entry.kind === "asking" && entry.key === `pane:${session.paneId}`);
+      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, still, reply };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
-      // No terminal answered (not drawn yet): it said nothing about the words.
-      setHint(result === null || result === "shown" ? null : { key, offScreen: result === "off-screen" });
     };
     if (session.fallback) {
       // The pane is not the focused one: go to it first, then look once it is drawn.
@@ -178,7 +191,10 @@ export default function CatchUpPanel({
   // it as it grows, unless the user is in the panel.
   const sessionKey = scope.session?.paneId ?? "";
   const lastItem = thread.items[thread.items.length - 1];
-  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${asks}\u0000${mark?.key ?? ""}`;
+  // The cards end the scroll: a new or longer ask moves it too, even with the
+  // count unchanged. Not their age (meta), which changes with nothing new to show.
+  const movesTail = thread.moves.map((move) => [move.key, move.title, ...move.lines, move.pick ?? ""].join("\u0002")).join("\u0001");
+  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${movesTail}\u0000${mark?.key ?? ""}`;
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll || heldRef.current) return;
@@ -243,20 +259,6 @@ export default function CatchUpPanel({
               </ul>
             </section>
           )}
-          {/* Above the thread, not in it: the thread keeps its newest end in view, and an ask must stay seen. */}
-          {thread.moves.length > 0 ? (
-            <section className="catch-up__moves" aria-label="Your move">
-              {thread.moves.map((move) => (
-                <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
-              ))}
-            </section>
-          ) : (
-            thread.items.length > 0 && (
-              <p className="catch-up__none-needed" data-testid="catch-up-calm">
-                <span aria-hidden>✓</span> Nothing needs you in this tab.
-              </p>
-            )
-          )}
           <div className="catch-up__scroll" ref={scrollRef} data-testid="catch-up-thread">
             {thread.items.length === 0 && thread.moves.length === 0 ? (
               <div className="catch-up__calm" data-testid="catch-up-calm">
@@ -267,11 +269,27 @@ export default function CatchUpPanel({
                 <span>Nothing needs you in this tab.</span>
               </div>
             ) : (
-              <ol className="catch-up__thread" aria-label="Thread">
-                {thread.items.map((item) => (
-                  <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
-                ))}
-              </ol>
+              <>
+                {thread.items.length > 0 && (
+                  <ol className="catch-up__thread" aria-label="Thread">
+                    {thread.items.map((item) => (
+                      <Exchange key={item.key} item={item} onLink={links.onLink} mark={mark?.key === item.key ? mark : null} hint={hint} onReveal={reveal} />
+                    ))}
+                  </ol>
+                )}
+                {/* After the thread, in its scroll: the thread opens at its newest end, which is where an ask must be seen. */}
+                {thread.moves.length > 0 ? (
+                  <section className="catch-up__moves" aria-label="Your move">
+                    {thread.moves.map((move) => (
+                      <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
+                    ))}
+                  </section>
+                ) : (
+                  <p className="catch-up__none-needed" data-testid="catch-up-calm">
+                    <span aria-hidden>✓</span> Nothing needs you in this tab.
+                  </p>
+                )}
+              </>
             )}
           </div>
           {links.menuNode}

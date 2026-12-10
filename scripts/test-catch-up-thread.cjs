@@ -398,23 +398,335 @@ function fakeTerm(lines) {
     getLine: (index) =>
       lines[index] && { isWrapped: lines[index][1], translateToString: (trim) => (trim ? lines[index][0].trimEnd() : lines[index][0]) },
   };
-  return { scrolled, term: { buffer: { active: buffer }, cols: 40, scrollToLine: (line) => scrolled.push(line), registerMarker: () => null } };
+  return {
+    scrolled,
+    term: {
+      buffer: { active: buffer },
+      cols: 40,
+      scrollToLine: (line) => scrolled.push(line),
+      registerMarker: () => null,
+      onData: () => ({ dispose: () => {} }),
+    },
+  };
 }
 
 function withWindow(fn) {
   const saved = globalThis.window;
-  globalThis.window = Object.assign(new EventTarget(), { setTimeout, getSelection: () => null });
-  try {
-    return fn();
-  } finally {
+  globalThis.window = Object.assign(new EventTarget(), { setTimeout, clearTimeout, getSelection: () => null });
+  const restore = () => {
     if (saved === undefined) delete globalThis.window;
     else globalThis.window = saved;
+  };
+  let result;
+  try {
+    result = fn();
+  } catch (err) {
+    restore();
+    throw err;
   }
+  if (result && typeof result.then === "function") return result.finally(restore);
+  restore();
+  return result;
 }
 
-function press(reveal, needles) {
+// A full-screen agent drawn the way Claude Code 2.1.341 draws itself: a view
+// of `height` rows over its transcript with its prompt box under it, opened
+// at the live end. A wheel report moves the view `perNotch` rows; while it is
+// scrolled up, its top row shows the prompt of the section in view.
+function fakeAgent(lines, { height = 20, perNotch = 3, top } = {}) {
+  const live = Math.max(0, lines.length - height);
+  const agent = { top: top ?? live, live, sent: [], input: "" };
+  agent.screen = () => {
+    const view = lines.slice(agent.top, agent.top + height);
+    while (view.length < height) view.push("");
+    if (agent.top < live) {
+      const prompt = lines.slice(0, agent.top).findLast((line) => line.startsWith("❯ "));
+      if (prompt) view[0] = prompt.slice(0, 44) + "…";
+    }
+    return [...view, "─".repeat(30), `❯ ${agent.input}`, "─".repeat(30), "  ◆ Haiku · status"].map((text) => ({ text, wrapped: false }));
+  };
+  agent.write = (data) => {
+    agent.sent.push(data);
+    for (const [, button] of data.matchAll(/\x1b\[<(\d+);\d+;\d+M/g)) {
+      const by = button === "64" ? -perNotch : button === "65" ? perNotch : 0;
+      agent.top = Math.min(live, Math.max(0, agent.top + by));
+    }
+    const rest = data.replace(/\x1b\[<\d+;\d+;\d+M/g, "");
+    agent.input += rest;
+  };
+  return agent;
+}
+
+function transcript(count) {
+  const lines = [];
+  for (let n = 1; n <= count; n += 1) {
+    if (n % 50 === 1) lines.push(`❯ List the items from ${n} to ${n + 48}, one per line.`, "");
+    lines.push(`  ${n}. item number ${n} of the list`);
+  }
+  return lines;
+}
+
+/** The stepping over a fake agent, with a clock that moves 30 ms per look. */
+function scrollOver(agent, { stopAfter = Infinity } = {}) {
+  const clock = { at: 0 };
+  let steps = 0;
+  return {
+    clock,
+    scroll: {
+      rows: () => agent.screen(),
+      wheel: (direction, notches) => {
+        steps += 1;
+        agent.write((direction === "up" ? "\x1b[<64;20;5M" : "\x1b[<65;20;5M").repeat(notches));
+        return true;
+      },
+      redrawn: async () => {
+        clock.at += 30;
+      },
+      stopped: () => steps > stopAfter,
+      now: () => clock.at,
+    },
+  };
+}
+
+test("a full-screen agent's view is turned up a step at a time until the line is below its top rows", async ({ reveal }) => {
+  const lines = transcript(300);
+  const agent = fakeAgent(lines);
+  const { scroll } = scrollOver(agent);
+  const result = await reveal.scrollToReveal(scroll, ["item number 120 of the list"]);
+  assert.ok(result.found, "found");
+  assert.equal(result.stopped, false);
+  assert.match(agent.screen()[result.found.row].text, /item number 120 of/);
+  assert.ok(result.found.row >= 2, "not in the top rows");
+  // About 190 rows up at three rows a notch: the steps grow to half a screen.
+  assert.ok(result.steps <= 30, `${result.steps} steps`);
+  assert.ok(agent.sent.every((data) => /^(\x1b\[<64;20;5M)+$/.test(data)), "only wheel-up reports were sent");
+  assert.equal(agent.input, "", "nothing reached his prompt box");
+});
+
+test("a prompt shown only in the agent's top row while scrolled is not where it was said: the view turns on to it", async ({ reveal }) => {
+  const lines = transcript(300);
+  const agent = fakeAgent(lines, { top: lines.indexOf("  140. item number 140 of the list") });
+  assert.match(agent.screen()[0].text, /^❯ List the items from 101/, "the section's prompt sits in the top row");
+  const { scroll } = scrollOver(agent);
+  const result = await reveal.scrollToReveal(scroll, ["List the items from 101 to 149, one per line."]);
+  assert.ok(result.found && result.found.row >= 2);
+  assert.equal(agent.screen()[result.found.row].text, "❯ List the items from 101 to 149, one per line.");
+});
+
+test("a line below the view (he had scrolled up): up to the top, then back down to it", async ({ reveal }) => {
+  const lines = transcript(120);
+  const agent = fakeAgent(lines, { top: 0 });
+  const { scroll } = scrollOver(agent);
+  const result = await reveal.scrollToReveal(scroll, ["item number 90 of the list"]);
+  assert.ok(result.found, "found on the way down");
+  assert.match(agent.screen()[result.found.row].text, /item number 90 of/);
+  assert.ok(agent.sent.some((data) => data.startsWith("\x1b[<65;")), "turned down");
+});
+
+test("turning down, words said twice: the newer place is lit, not the first one that shows", async ({ reveal }) => {
+  const lines = transcript(120);
+  const at = lines.indexOf("  70. item number 70 of the list");
+  const work = Array.from({ length: 6 }, (_, n) => `  ⎿  read file ${n + 1} of the summary`);
+  lines.splice(at, 0, "❯ Start your answer with 'Here is the summary.' and stop.", "", ...work, "● Here is the summary.", "");
+  const agent = fakeAgent(lines, { top: 0 });
+  const result = await reveal.scrollToReveal(scrollOver(agent).scroll, ["Here is the summary."]);
+  assert.ok(result.found);
+  assert.equal(agent.screen()[result.found.row].text, "● Here is the summary.", "the answer, not the prompt that quotes it");
+});
+
+test("words found nowhere: the view ends at the live end, and steps and time are bounded", async ({ reveal }) => {
+  const lines = transcript(120);
+  const agent = fakeAgent(lines);
+  const none = await reveal.scrollToReveal(scrollOver(agent).scroll, ["Approve the release of 2.5?"]);
+  assert.equal(none.found, null);
+  assert.equal(agent.top, agent.live, "back at the live end, where it follows new output");
+
+  const long = fakeAgent(transcript(3000), { perNotch: 1 });
+  const bySteps = await reveal.scrollToReveal(scrollOver(long).scroll, ["item number 1 of the list"], { steps: 5, ms: 60_000 });
+  assert.deepEqual([bySteps.found, bySteps.steps], [null, 5]);
+  const byTime = scrollOver(fakeAgent(transcript(3000), { perNotch: 1 }));
+  const timed = await reveal.scrollToReveal(byTime.scroll, ["item number 1 of the list"], { steps: 1000, ms: 300 });
+  assert.equal(timed.found, null);
+  assert.ok(timed.steps <= 11, `${timed.steps} steps in 300 ms`);
+});
+
+test("a newer press or his own hand ends the turning, with no answer", async ({ reveal }) => {
+  const agent = fakeAgent(transcript(300));
+  const result = await reveal.scrollToReveal(scrollOver(agent, { stopAfter: 2 }).scroll, ["item number 1 of the list"]);
+  assert.deepEqual([result.found, result.stopped, result.steps], [null, true, 3]);
+});
+
+test("the wheel report his mouse wheel sends, and none when the agent does not read the mouse", ({ reveal }) => {
+  const sgr = { mouseTracking: "any", mouseEncoding: "SGR" };
+  assert.equal(reveal.wheelReport(sgr, "up", 50, 14), "\x1b[<64;50;14M", "as xterm sent it over Claude Code 2.1.341");
+  assert.equal(reveal.wheelReport(sgr, "down", 50, 14), "\x1b[<65;50;14M");
+  assert.equal(
+    reveal.wheelReport({ mouseTracking: "vt200", mouseEncoding: "DEFAULT" }, "up", 1, 1),
+    null,
+    "xterm sends X10 reports as binary, which the pane never forwards for his wheel",
+  );
+  assert.equal(reveal.wheelReport({ mouseTracking: "none", mouseEncoding: "SGR" }, "up", 5, 5), null, "xterm would send arrow keys");
+  assert.equal(reveal.wheelReport({ mouseTracking: "x10", mouseEncoding: "SGR" }, "up", 5, 5), null, "x10 reports no wheel");
+  assert.equal(reveal.wheelReport({ mouseTracking: "any", mouseEncoding: "SGR_PIXELS" }, "up", 5, 5), null);
+});
+
+test("how far a step moved the view: rows in common, still when only a spinner turned", ({ reveal }) => {
+  const before = ["a", "b", "c", "d", "e", "f", "─", "❯"];
+  assert.equal(reveal.screenShift(before, ["x", "y", "a", "b", "c", "d", "─", "❯"], "up"), 2);
+  assert.equal(reveal.screenShift(before, ["c", "d", "e", "f", "g", "h", "─", "❯"], "down"), 2);
+  assert.equal(reveal.screenShift(before, ["a", "b", "c", "d", "e", "✻ 4s", "─", "❯"], "up"), 0);
+  assert.equal(reveal.screenShift(before, ["p", "q", "r", "s", "t", "u", "─", "❯"], "up"), null, "nothing in common");
+});
+
+// Claude Code as the pane's terminal sees it: the alternate screen, SGR wheel
+// reports on, its redraw parsed a moment after each write.
+function agentTerm(agent, { mouseTrackingMode = "any" } = {}) {
+  const dataListeners = new Set();
+  const parsed = new Set();
+  const listen = (set) => (fn) => {
+    set.add(fn);
+    return { dispose: () => set.delete(fn) };
+  };
+  const term = {
+    buffer: {
+      active: {
+        type: "alternate",
+        get length() {
+          return agent.screen().length;
+        },
+        baseY: 0,
+        cursorY: 0,
+        getLine: (index) => {
+          const row = agent.screen()[index];
+          return row && { isWrapped: false, translateToString: () => row.text };
+        },
+      },
+    },
+    cols: 100,
+    rows: 24,
+    modes: { mouseTrackingMode },
+    _core: { coreMouseService: { activeEncoding: "SGR" } },
+    onData: listen(dataListeners),
+    onWriteParsed: listen(parsed),
+  };
+  const send = (data) => {
+    agent.write(data);
+    setTimeout(() => parsed.forEach((fn) => fn()), 5);
+    return true;
+  };
+  return { term, send, type: (data) => dataListeners.forEach((fn) => fn(data)) };
+}
+
+const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test("a press on a line scrolled out of Claude Code's view sends only wheel reports and answers once it is lit", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(150));
+    agent.input = "half a sentence he typed";
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    const replies = press(reveal, ["item number 60 of the list"]);
+    assert.deepEqual(replies, [], "it answers after turning the view");
+    await settle(1500);
+    assert.deepEqual(replies, ["shown"]);
+    assert.ok(agent.sent.length > 0 && agent.sent.every((data) => /^(\x1b\[<64;50;8M)+$/.test(data)), "wheel-up reports over the view");
+    assert.equal(agent.input, "half a sentence he typed", "his prompt box unchanged");
+    off();
+  }));
+
+test("his key ends a press's turning; the pane's focus report, the pointer moving over it and xterm's answers to queries do not", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send, type } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    const replies = press(reveal, ["item number 1 of the list"]);
+    type("\x1b[I");
+    type("\x1b[<35;10;4M");
+    type("\x1b[12;40R");
+    type("\x1b[?1;2c");
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    type("y");
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "stopped at his key");
+    assert.deepEqual(replies, [], "no hint over what he is doing");
+    off();
+  }));
+
+test("his paste, Shift+Enter or dropped file, written past xterm, ends a press's turning", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    const replies = press(reveal, ["item number 1 of the list"]);
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    reveal.noteTerminalHand(term);
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "stopped at his paste");
+    assert.deepEqual(replies, [], "no hint over what he is doing");
+    off();
+    reveal.noteTerminalHand(term);
+  }));
+
+test("a full-screen app that does not read the mouse is not sent anything: the hint stays", ({ reveal }) =>
+  withWindow(() => {
+    const agent = fakeAgent(transcript(150));
+    const { term, send } = agentTerm(agent, { mouseTrackingMode: "none" });
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    assert.deepEqual(press(reveal, ["item number 60 of the list"]), ["off-screen"]);
+    assert.deepEqual(agent.sent, []);
+    off();
+  }));
+
+test("while the agent shows a prompt in its pane, a press sends nothing: a line on screen is lit, another gets the hint", ({ reveal }) =>
+  withWindow(() => {
+    const agent = fakeAgent(transcript(150));
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    assert.deepEqual(press(reveal, ["item number 60 of the list"], { still: () => true }), ["off-screen"]);
+    assert.deepEqual(press(reveal, [agent.screen()[10].text], { still: () => true }), ["shown"]);
+    assert.deepEqual(agent.sent, [], "no wheel report reaches a prompt");
+    off();
+  }));
+
+test("a prompt the agent raises while a press turns its view stops the turning, with no answer", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    let prompt = false;
+    const replies = press(reveal, ["item number 1 of the list"], { still: () => prompt });
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    prompt = true;
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "no wheel report reaches the prompt");
+    assert.deepEqual(replies, []);
+    off();
+  }));
+
+test("a program inside the agent that stops reading the mouse mid-press is sent nothing more", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    press(reveal, ["item number 1 of the list"]);
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    term.modes.mouseTrackingMode = "none";
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "no wheel report once it does not read the mouse");
+    off();
+  }));
+
+function press(reveal, needles, more = {}) {
   const replies = [];
-  window.dispatchEvent(new CustomEvent(reveal.TERMINAL_REVEAL_EVENT, { detail: { paneId: "pane-1", needles, reply: (value) => replies.push(value) } }));
+  window.dispatchEvent(new CustomEvent(reveal.TERMINAL_REVEAL_EVENT, { detail: { paneId: "pane-1", needles, ...more, reply: (value) => replies.push(value) } }));
   return replies;
 }
 
