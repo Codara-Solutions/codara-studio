@@ -58,6 +58,17 @@ async function test(name, fn) {
     assert.notEqual(view.mergeEditorView(record, "/p/a.md", { scroll: { preview: { ...scroll, top: 401 } } }), record);
   });
 
+  await test("the code editor's text size rides beside the preview's zoom, and a bad one is dropped", () => {
+    const record = view.mergeEditorView({ path: "/p/a.md", zoom: { zoom: 2, fitted: false } }, "/p/a.md", { editorZoom: 1.25 });
+    assert.deepEqual(record, { path: "/p/a.md", zoom: { zoom: 2, fitted: false }, editorZoom: 1.25 });
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { editorZoom: 1.25 }), record);
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { mode: "edit" }).editorZoom, 1.25);
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.ts", editorZoom: 1.5 }), { path: "/p/a.ts", editorZoom: 1.5 });
+    for (const bad of [0, -1, "2", Infinity]) {
+      assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.ts", editorZoom: bad }), { path: "/p/a.ts" }, String(bad));
+    }
+  });
+
   await test("a record set for another file is not this file's (a reused preview tab)", () => {
     const record = { path: "/p/a.md", mode: "preview", zoom: { zoom: 2, fitted: false } };
     assert.equal(view.editorViewFor(record, "/p/b.md"), undefined);

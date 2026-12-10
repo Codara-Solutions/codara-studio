@@ -96,6 +96,16 @@ export function SearchIcon({ size }: IconProps) {
   );
 }
 
+/** Go to line: an arrow pointing at one of the lines. */
+export function GoToLineIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M7.5 3.5 H12.5 M7.5 7 H12.5 M7.5 10.5 H12.5" />
+      <path d="M1.5 7 H5.3 M3.8 5.5 L5.3 7 L3.8 8.5" />
+    </Glyph>
+  );
+}
+
 export function ChevronRightIcon({ size = 11 }: IconProps) {
   return (
     <Glyph size={size} stroke={1.4}>

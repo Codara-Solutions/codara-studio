@@ -2173,8 +2173,8 @@ is shown while there is room).
   Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
   Explorer / File Manager, Find, Reload, Developer tools).
 - A row shows its keys right-aligned, one cap per key, only where those keys
-  work in that tab today (no F11 or F12 for a file, no Ctrl R for an HTML
-  file's page). A row carries its binding's chord, and the shortcuts
+  work in that tab today (F11 only in the code editor, no F12 for a file,
+  no Ctrl R for an HTML file's page). A row carries its binding's chord, and the shortcuts
   table's helpers (`chordToDisplay`, `chordToAria`) give both the caps and
   the `aria-keyshortcuts` screen readers hear.
 - A right end column holds a toggle's check mark and a sub-menu's arrow, so
@@ -2242,3 +2242,37 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
   `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
   checks Freeze top row across a tab and a workspace switch.
+
+### New rows: the code editor (2026-12-10)
+
+**Chosen:** the first cut of new rows the owner approved for code and
+text (the round 2 page, "yes looks good!"). Wherever the code editor is on
+screen in a tab with the bar (a code or text file, and Markdown or HTML in
+Edit), its menu adds: the **Zoom** row and the chip, which size the
+editor's text (100% is its 13 px); **Full screen** in View on F11; **Copy
+source** in Share; **Go to line** in Tools on Ctrl G.
+
+**Why:** the text was fixed at 13 px and only the whole window zoomed; code
+had no full screen while every other viewer had one; copying a file meant
+select all; CodeMirror's Go to line was bound to a chord nobody knew.
+
+**Rules it implies:**
+
+- The text size is kept per tab (`EditorTab.view.editorZoom`, beside the
+  preview's `zoom`), so it is back after a tab or workspace switch and a
+  restart. Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel size the text only while
+  focus is in the editor; with focus elsewhere they zoom the window as
+  before (`zoom-router`).
+- F11 and Ctrl G are the editor's own keys (its keymap), so they act only
+  in the focused editor: a terminal keeps Ctrl G (an agent CLI's external
+  editor) and both keys, a browser tab keeps F11. Ctrl G sits above the
+  find bar's Ctrl G (find next on Windows and Linux, where F3 and Enter
+  still do it); on a Mac Cmd G stays find next.
+- In the editor's full screen, Escape stays the editor's (Vim, find,
+  completion, the Go to line field) and F11 leaves; its row shows F11 both
+  ways. A preview's full screen still leaves on Escape.
+- Go to line asks in CodeMirror's own dialog under the text, drawn with the
+  find bar's field and button tokens.
+- `tests/e2e/viewer-code-rows.spec.ts` proves each row, the level through
+  tab and workspace switches, the window's own zoom keys, and that a
+  terminal still receives Ctrl G and F11.
