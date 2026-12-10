@@ -1,9 +1,10 @@
-// A slides tab's View menu rows (Slide strip and Whole slide in View, Copy
-// text in Share) and the pure parts behind them: how big a slide is drawn at
-// the width fit and at Whole slide, which key moves where in the strip, the
-// deck's text as Copy text gives it, and the tab's record that keeps the
-// strip through a tab or workspace switch. Whole slide is the zoom's Whole
-// page, the row a PDF has: one handle, one saved flag (the zoom's `page`).
+// A slides tab's own rows: Slide strip and Whole slide in View, the Present
+// section with From the start on F5, and Copy text in Share. Also the pure
+// parts behind them: how big a slide is drawn at the width fit and at Whole
+// slide, which key moves where in the strip and in the show, the deck's text
+// as Copy text gives it, and the tab's record that keeps the strip through a
+// tab or workspace switch. Whole slide is the zoom's Whole page, the row a
+// PDF has: one handle, one saved flag (the zoom's `page`).
 //
 //   node scripts/test-viewer-menu-slides.cjs
 //
@@ -22,6 +23,9 @@ async function load() {
       contents: [
         'export * from "./components/viewer-bar/menuModel";',
         'export * from "./components/viewer-bar/documentMenus";',
+        'export { PRESENT_CHORD, shownPresentChord } from "./components/viewer-bar/slidesMenus";',
+        'export { buildBindingTable } from "./shortcuts/bindings";',
+        'export { chordMatches } from "./shortcuts/chord";',
         'export * from "./components/file-preview/slides";',
         'export { sanitizeEditorView, mergeEditorView } from "./tabs/editorView";',
         'export { ctrl } from "./shortcuts/chord";',
@@ -50,7 +54,7 @@ const test = (name, fn) => tests.push({ name, fn });
 const noop = () => {};
 
 function slides(over = {}) {
-  return { strip: false, toggleStrip: noop, text: () => "", ...over };
+  return { strip: false, toggleStrip: noop, presentFromStart: noop, text: () => "", ...over };
 }
 
 /** What the deck's rows hook hands up: the zoom's Whole page, as a slide. */
@@ -74,10 +78,11 @@ function drawn(M, spec) {
   return M.menuSections(spec).map((s) => (s.id === "zoom" ? ["zoom"] : [s.id, s.title, s.rows.map((r) => r.label)]));
 }
 
-test("a slides deck adds its rows to View and Share, in the fixed order", (M) => {
+test("a slides deck adds its rows in the fixed section order: View, Present, Share", (M) => {
   assert.deepEqual(drawn(M, M.documentViewMenu(input(M, { slides: slides(), document: doc() }))), [
     ["zoom"],
     ["view", "View", ["Slide strip", "Whole slide", "Full screen"]],
+    ["extra", "Present", ["From the start"]],
     ["share", "Share", ["Copy text", "Copy path", "Reveal in File Manager"]],
     ["tools", "Tools", ["Find"]],
   ]);
@@ -126,10 +131,41 @@ test("Whole slide is the Whole page row with a slide's name and icon: a toggle, 
   assert.ok(!labels.some((label) => /fit/i.test(label)));
 });
 
+test("From the start shows F5, said as its shortcut, and F5 is bound with no modifier", (M) => {
+  const chord = M.shownPresentChord(M.buildBindingTable({}));
+  const row = M.documentViewMenu(input(M, { slides: slides({ presentChord: chord }) })).extra.rows[0];
+  assert.deepEqual(row.chord, M.PRESENT_CHORD);
+  assert.deepEqual(M.rowShortcut(row.chord, false), { caps: ["F5"], aria: "F5" });
+  assert.deepEqual(M.PRESENT_CHORD, { ctrl: false, meta: false, alt: false, shift: false, key: "F5" });
+});
+
+test("the key the deck and the show check is the chord the row shows", (M) => {
+  const press = (key, mods = {}) => ({ key, code: key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  assert.equal(M.chordMatches(M.PRESENT_CHORD, press("F5")), true);
+  for (const mods of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    assert.equal(M.chordMatches(M.PRESENT_CHORD, press("F5", mods)), false, JSON.stringify(mods));
+  }
+  assert.equal(M.chordMatches(M.PRESENT_CHORD, press("F6")), false);
+});
+
+test("F5 bound to a command in the shortcuts table: the app takes it, so the row shows no key", (M) => {
+  const taken = M.shownPresentChord(M.buildBindingTable({ "shortcuts.open": "F5" }));
+  assert.equal(taken, undefined);
+  const row = M.documentViewMenu(input(M, { slides: slides({ presentChord: taken }) })).extra.rows[0];
+  assert.equal(row.label, "From the start");
+  assert.equal(row.chord, undefined);
+  // Bound with a modifier, F5 alone is still the deck's.
+  assert.deepEqual(M.shownPresentChord(M.buildBindingTable({ "shortcuts.open": "shift+F5" })), M.PRESENT_CHORD);
+});
+
 test("each slide row runs its own action; Copy text goes through the tab's copy", (M) => {
   const ran = [];
   const copied = [];
-  const handle = slides({ toggleStrip: () => ran.push("strip"), text: () => "Slide 1\nTitle" });
+  const handle = slides({
+    toggleStrip: () => ran.push("strip"),
+    presentFromStart: () => ran.push("present"),
+    text: () => "Slide 1\nTitle",
+  });
   const base = input(M, {});
   const spec = M.documentViewMenu({
     ...base,
@@ -139,8 +175,9 @@ test("each slide row runs its own action; Copy text goes through the tab's copy"
   });
   spec.view[0].onSelect();
   spec.view[1].onSelect();
+  spec.extra.rows[0].onSelect();
   spec.share[0].onSelect();
-  assert.deepEqual(ran, ["strip", "whole"]);
+  assert.deepEqual(ran, ["strip", "whole", "present"]);
   // The tab's copy writes the clipboard and says Copied: the menu adds no second one.
   assert.deepEqual(copied, ["Slide 1\nTitle"]);
 });
@@ -157,12 +194,6 @@ test("a deck with no text keeps the clipboard and says No text to copy, as a PDF
   assert.deepEqual(spec.share.map((r) => r.id), ["copy-text", "copy-path", "reveal"], "one Copy text, the deck's");
   spec.share[0].onSelect();
   assert.deepEqual(said, ["No text to copy"]);
-});
-
-test("a deck adds no section of its own (Present comes with presenting)", (M) => {
-  const spec = M.documentViewMenu(input(M, { slides: slides() }));
-  assert.equal(spec.extra, undefined);
-  assert.deepEqual(M.menuSections(spec).map((s) => s.id), ["zoom", "view", "share", "tools"]);
 });
 
 test("a slide's width fit is the zoom's 100%, and Whole slide is a zoom from it", (M) => {
@@ -197,6 +228,15 @@ test("in the strip the arrows walk the slides, Home and End jump, and a move sta
   assert.equal(M.moveSlide(3, "first", 5), 1);
   assert.equal(M.moveSlide(3, "last", 5), 5);
   assert.equal(M.moveSlide(1, "next", 0), 0);
+});
+
+test("in the show Space, Enter and N go on, Backspace and P go back, the arrows as in the strip", (M) => {
+  for (const key of [" ", "Enter", "n", "N", "ArrowRight", "ArrowDown", "PageDown"]) assert.equal(M.showMove(key), "next", key);
+  for (const key of ["Backspace", "p", "P", "ArrowLeft", "ArrowUp", "PageUp"]) assert.equal(M.showMove(key), "previous", key);
+  assert.equal(M.showMove("Home"), "first");
+  assert.equal(M.showMove("End"), "last");
+  // Escape leaves and F5 is swallowed, both by the show itself.
+  for (const key of ["Escape", "F5", "a"]) assert.equal(M.showMove(key), null, key);
 });
 
 test("Find knows the slide a match is on, from its slide's numbered class", (M) => {

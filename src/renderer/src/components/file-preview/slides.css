@@ -1,5 +1,6 @@
-/* A slides tab's strip (DESIGN.md, "Viewer bar and View menu", slides). It
-   uses the app's own surfaces. */
+/* A slides tab's strip and show (DESIGN.md, "Viewer bar and View menu",
+   slides). The strip uses the app's own surfaces; the show is black around
+   the slide, as the deck itself draws between slides. */
 
 .slide-strip {
   position: relative;
@@ -52,3 +53,26 @@
   box-shadow: var(--focus-ring);
 }
 
+.slide-show {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  outline: none;
+  cursor: default;
+}
+.slide-show__frame {
+  overflow: hidden;
+}
+.slide-show__count {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  color: rgba(255, 255, 255, 0.45);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}

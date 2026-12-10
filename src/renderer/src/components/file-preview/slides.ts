@@ -1,6 +1,6 @@
 // The parts of a slides tab that hold no React: how big a slide is drawn,
-// which key moves where in the strip, and the deck's text as Copy text gives
-// it.
+// which key moves where in the strip and while presenting, and the deck's
+// text as Copy text gives it.
 
 export type SlideMove = "next" | "previous" | "first" | "last";
 
@@ -45,6 +45,13 @@ export function stripMove(key: string): SlideMove | null {
   return null;
 }
 
+/** A key while presenting: Space, Enter and N go on too, Backspace and P go back. */
+export function showMove(key: string): SlideMove | null {
+  if (key === " " || key === "Enter" || key === "n" || key === "N") return "next";
+  if (key === "Backspace" || key === "p" || key === "P") return "previous";
+  return stripMove(key);
+}
+
 /** Where a move lands, 1-based, inside a deck of `count`. */
 export function moveSlide(current: number, move: SlideMove, count: number): number {
   if (count < 1) return 0;
@@ -65,9 +72,9 @@ export function deckText(slides: string[][]): string {
 }
 
 /**
- * A still copy of a drawn slide, for the strip. It loses the deck's class
- * (the page field and the strip's own rule count those) and the chart marker
- * (a copied chart is a picture, nothing to recover).
+ * A still copy of a drawn slide, for the strip and the show. It loses the
+ * deck's class (the page field and the strip's own rule count those) and the
+ * chart marker (a copied chart is a picture, nothing to recover).
  */
 export function copySlide(slide: Element): HTMLElement {
   const copy = slide.cloneNode(true) as HTMLElement;

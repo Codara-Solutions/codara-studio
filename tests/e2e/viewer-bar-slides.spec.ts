@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./viewer-bar-kit";
 
@@ -10,13 +10,14 @@ import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./view
 // set to a folder, it saves each row's result in dark and light, at the
 // default width and with a 480 px pane.
 
-/** Studio on a deck and a note, beside a second workspace to switch to. */
+/** Studio on a deck, a note and a terminal, beside a second workspace to switch to. */
 async function slidesStudio(): Promise<Studio> {
   // Five slides: title, bullets, table, chart and a coloured textbox.
   const pptx = await readFile(join(__dirname, "fixtures", "sample-deck.pptx"));
   const launched = await studio(
     { "deck.pptx": pptx, "notes.md": "# Notes\n\nPlain text, made up.\n" },
-    { other: { "elsewhere.txt": "another workspace\n" } },
+    // The terminal is where F5 must stay the terminal's (From the start).
+    { other: { "elsewhere.txt": "another workspace\n" }, terminal: true },
   );
   await launched.open("deck.pptx");
   await expect(launched.page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
@@ -32,6 +33,7 @@ function deck(page: Page) {
     slides,
     scroller,
     strip: page.getByRole("listbox", { name: "Slide strip" }),
+    show: page.locator(".slide-show"),
     /** The 1-based numbers of the slides drawn large, as the stage shows them. */
     shown: () =>
       slides.evaluateAll((els) => els.flatMap((el, i) => (getComputedStyle(el).display === "none" ? [] : [i + 1]))),
@@ -92,19 +94,24 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     await d.open();
     const rows = await d.menu
       .locator('[role="menuitem"], [role="menuitemcheckbox"]')
-      .evaluateAll((els) => els.map((el) => [el.getAttribute("aria-label"), el.getAttribute("aria-checked")]));
+      .evaluateAll((els) =>
+        els.map((el) => [el.getAttribute("aria-label"), el.getAttribute("aria-keyshortcuts"), el.getAttribute("aria-checked")]),
+      );
+    // The fixed section order, with F5 on From the start only.
     expect(rows).toEqual([
-      ["Zoom out", null],
-      ["Zoom 100%, reset", null],
-      ["Zoom in", null],
-      ["Slide strip", "false"],
-      ["Whole slide", "false"],
-      ["Full screen", null],
-      ["Copy text", null],
-      ["Copy path", null],
-      [expect.stringMatching(/^Reveal in /), null],
-      ["Find", null],
+      ["Zoom out", null, null],
+      ["Zoom 100%, reset", null, null],
+      ["Zoom in", null, null],
+      ["Slide strip", null, "false"],
+      ["Whole slide", null, "false"],
+      ["Full screen", null, null],
+      ["From the start", "F5", null],
+      ["Copy text", null, null],
+      ["Copy path", null, null],
+      [expect.stringMatching(/^Reveal in /), null, null],
+      ["Find", expect.stringMatching(/F$/), null],
     ]);
+    await expect(d.menu.getByRole("group", { name: "Present" })).toBeVisible();
     await expect(d.menu.getByText("Fit", { exact: true })).toHaveCount(0);
 
     // Copy text: every slide's text, slide by slide, and Copied on View.
@@ -359,6 +366,199 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
         await d.open();
         await d.toggle("Slide strip").click();
         await d.close();
+      },
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("Slides: From the start presents full screen on F5, only while the deck has focus", async () => {
+  test.setTimeout(180_000);
+  const { app, page, open } = await slidesStudio();
+  try {
+    const d = deck(page);
+
+    // F5 in an editor is the editor's, and in a terminal the terminal's.
+    await open("notes.md");
+    await page.locator(".cm-content:visible").first().click();
+    await page.keyboard.press("F5");
+    await page.waitForTimeout(300);
+    await expect(d.show).toHaveCount(0);
+    await page.getByRole("tab", { name: "terminals" }).click();
+    const terminal = page.locator(".xterm:visible").first();
+    await expect(terminal).toBeVisible({ timeout: 15_000 });
+    await terminal.click();
+    await page.keyboard.press("F5");
+    await page.waitForTimeout(300);
+    await expect(d.show).toHaveCount(0);
+    await page.getByRole("tab", { name: "deck.pptx" }).click();
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+
+    // From the strip, with a zoom step: F5 shows one slide over the whole window.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.scroller.focus();
+    await page.keyboard.press("Control+=");
+    await expect(d.chip).toHaveText("110%");
+    await d.strip.getByRole("option", { name: "Slide 3" }).click();
+    await page.keyboard.press("F5");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
+    expect(await d.show.boundingBox()).toEqual({ x: 0, y: 0, width: 1400, height: 900 });
+    // Arrows, Space and a click go on; the left arrow goes back.
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 2 of 5");
+    await page.keyboard.press(" ");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+    await d.show.click();
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 4 of 5");
+    await page.keyboard.press("ArrowLeft");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 5 of 5");
+    await expect(d.show.getByText("Closing statement")).toBeVisible();
+    // Escape: the tab as it was, on the slide the show ended on.
+    await page.keyboard.press("Escape");
+    await expect(d.show).toHaveCount(0);
+    await expect(d.strip).toBeVisible();
+    await expect(d.field).toHaveValue("5");
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 5");
+    await expect(d.chip).toHaveText("110%");
+
+    // From the menu, in the tab's full screen: Escape leaves the show only.
+    await d.open();
+    await d.row("Full screen").click();
+    await d.open();
+    await d.row("From the start").click();
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(d.show).toHaveCount(0);
+    await expect(d.field).toHaveValue("2");
+    await d.open();
+    await d.row("Leave full screen").click();
+    await expect(d.menu).toHaveCount(0);
+
+    // In the column the show ends where the field and the scroll land too.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await expect(d.strip).toHaveCount(0);
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    await expect(d.show).toBeVisible();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(d.field).toHaveValue("4");
+    await expect(d.scroller).toBeFocused();
+
+    await d.chip.click();
+    await shots(
+      page,
+      "present",
+      async () => {
+        await d.scroller.focus();
+        await page.keyboard.press("F5");
+        await page.keyboard.press("ArrowRight");
+        await expect(d.show).toBeVisible();
+      },
+      async () => {
+        await page.keyboard.press("Escape");
+        await expect(d.show).toHaveCount(0);
+      },
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("Slides: a show ends when its tab leaves the front, on the slide shown, and a reload keeps it", async () => {
+  test.setTimeout(180_000);
+  const { app, page, cwd, open } = await slidesStudio();
+  try {
+    const d = deck(page);
+    await open("notes.md");
+    await page.getByRole("tab", { name: "deck.pptx" }).click();
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+
+    // The file is saved again on disk, written aside and moved over it as
+    // editors do: the deck draws again and the show comes back on its slide.
+    await d.slides.first().evaluate((el) => el.setAttribute("data-before-reload", ""));
+    const saved = join(cwd, "deck.pptx.saving");
+    await writeFile(saved, await readFile(join(cwd, "deck.pptx")));
+    await rename(saved, join(cwd, "deck.pptx"));
+    await expect(page.locator(".pptx-preview-slide-wrapper[data-before-reload]")).toHaveCount(0, { timeout: 15_000 });
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 4 of 5");
+
+    // The next tab from the keyboard: the show is gone and its keys are the note's.
+    await page.keyboard.press("Control+PageDown");
+    await expect(d.show).toHaveCount(0);
+    await expect(page.locator(".pptx-preview-slide-wrapper:visible")).toHaveCount(0);
+    const note = page.locator(".cm-content:visible").first();
+    await note.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Typed.");
+    await expect(note).toContainText("Typed.");
+    await page.getByRole("tab", { name: "deck.pptx" }).click();
+    await expect(d.field).toHaveValue("4");
+
+    // A workspace switch during a show, in the strip: back on the slide shown.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 2 of 5");
+    await page.locator('[data-workspace-id="ws-other"]').first().dispatchEvent("click");
+    await expect(d.show).toHaveCount(0);
+    await expect(page.locator(".pptx-preview-slide-wrapper:visible")).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await expect(d.show).toHaveCount(0);
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 2");
+    await expect(d.field).toHaveValue("2");
+
+    // And in the column.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 5 of 5");
+    // The column keeps its place as any scroll does, on the scroll event a frame later.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.locator('[data-workspace-id="ws-other"]').first().dispatchEvent("click");
+    await expect(d.show).toHaveCount(0);
+    await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await expect(d.field).toHaveValue("5");
+
+    // The note in front after the next tab from a show: no show left over it.
+    await shots(
+      page,
+      "present-next-tab",
+      async () => {
+        await d.scroller.focus();
+        await page.keyboard.press("F5");
+        await expect(d.show).toBeVisible();
+        await page.keyboard.press("Control+PageDown");
+        await expect(d.show).toHaveCount(0);
+      },
+      async () => {
+        await page.getByRole("tab", { name: "deck.pptx" }).click();
+        await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
       },
     );
   } finally {

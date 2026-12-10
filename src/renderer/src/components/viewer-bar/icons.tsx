@@ -145,6 +145,17 @@ export function StripIcon({ size }: IconProps) {
   );
 }
 
+/** A screen playing, on its stand (a slides tab's From the start). */
+export function PresentIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="1.8" y="2.2" width="10.4" height="7.4" rx="0.8" />
+      <path d="M6 4.3v3.2L8.6 5.9Z" fill="currentColor" stroke="none" />
+      <path d="M7 9.6v2.2M5 11.8h4" />
+    </Glyph>
+  );
+}
+
 /** A slide inside the pane's corners (a slides tab's Whole slide). */
 export function WholeSlideIcon({ size }: IconProps) {
   return (

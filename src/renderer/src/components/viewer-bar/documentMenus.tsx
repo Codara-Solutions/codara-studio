@@ -114,6 +114,7 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
         }
       : null,
     view,
+    extra: slides ? { title: "Present", rows: slides.present } : undefined,
     share,
     tools,
   };

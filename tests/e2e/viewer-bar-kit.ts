@@ -22,9 +22,12 @@ type Files = Record<string, string | Buffer>;
 /**
  * Studio on a new folder holding these files, with one workspace on it.
  * `other` adds a second workspace ("ws-other") on a folder of its own, to
- * switch to and back.
+ * switch to and back. `terminal` opens the workspace with a terminal tab.
  */
-export async function studio(files: Files, { other }: { other?: Files } = {}): Promise<Studio> {
+export async function studio(
+  files: Files,
+  { other, terminal = false }: { other?: Files; terminal?: boolean } = {},
+): Promise<Studio> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
   const home = join(root, "home");
   const cwd = join(root, "files");
@@ -49,7 +52,7 @@ export async function studio(files: Files, { other }: { other?: Files } = {}): P
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
       SPARK_ALLOW_MULTI: "1",
-      CODARA_E2E_SEED_TERMINAL: "0",
+      CODARA_E2E_SEED_TERMINAL: terminal ? "1" : "0",
     },
   });
   const page = await app.firstWindow();
