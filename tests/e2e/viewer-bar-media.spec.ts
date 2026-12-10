@@ -317,6 +317,7 @@ test("board: the title on the left, the zoom chip, Save, and every View row, by 
       `Zoom ${fitted}, reset`,
       "Zoom in",
       "Full screen",
+      "Copy as Markdown",
       ...share,
       "Find",
     ]);

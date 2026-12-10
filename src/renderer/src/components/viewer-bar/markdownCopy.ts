@@ -81,9 +81,11 @@ export function boardMarkdown(board: Pick<CoraWhiteboard, "title" | "summary" | 
   if (cards.length === 0) out.push("No cards.");
   for (const card of cards) {
     out.push(`- **${titles.get(card.id)}** (${card.kind})`);
+    // Its own paragraphs inside the item: a line right under the title would
+    // join the title's line when the outline is drawn.
     const body = card.body?.trim();
-    if (body) for (const text of body.split(/\r\n|\r|\n/)) out.push(text.trim() ? `  ${text}` : "");
-    if (card.sources?.length) out.push(`  Sources: ${card.sources.join(", ")}`);
+    if (body) out.push("", ...body.split(/\r\n|\r|\n/).map((text) => (text.trim() ? `  ${text}` : "")));
+    if (card.sources?.length) out.push("", `  Sources: ${card.sources.join(", ")}`);
     for (const edge of board.edges) {
       if (edge.from !== card.id || !titles.has(edge.to)) continue;
       const label = edge.label ? inline(edge.label) : "";
