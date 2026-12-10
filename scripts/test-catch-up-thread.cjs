@@ -523,6 +523,17 @@ test("a line below the view (he had scrolled up): up to the top, then back down 
   assert.ok(agent.sent.some((data) => data.startsWith("\x1b[<65;")), "turned down");
 });
 
+test("turning down, words said twice: the newer place is lit, not the first one that shows", async ({ reveal }) => {
+  const lines = transcript(120);
+  const at = lines.indexOf("  70. item number 70 of the list");
+  const work = Array.from({ length: 6 }, (_, n) => `  ⎿  read file ${n + 1} of the summary`);
+  lines.splice(at, 0, "❯ Start your answer with 'Here is the summary.' and stop.", "", ...work, "● Here is the summary.", "");
+  const agent = fakeAgent(lines, { top: 0 });
+  const result = await reveal.scrollToReveal(scrollOver(agent).scroll, ["Here is the summary."]);
+  assert.ok(result.found);
+  assert.equal(agent.screen()[result.found.row].text, "● Here is the summary.", "the answer, not the prompt that quotes it");
+});
+
 test("words found nowhere: the view ends at the live end, and steps and time are bounded", async ({ reveal }) => {
   const lines = transcript(120);
   const agent = fakeAgent(lines);

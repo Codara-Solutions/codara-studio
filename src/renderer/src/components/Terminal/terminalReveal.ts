@@ -208,8 +208,9 @@ export interface RevealScrollResult {
 /**
  * Turns a full-screen agent's view up, a step at a time, until the words are
  * on its screen below its top rows. At the top of the transcript it turns
- * back down, so a line below the view (he had scrolled up) is found too, and
- * a line found nowhere leaves the view at the live end. Each step aims at
+ * back down, so a line below the view (he had scrolled up) is found too (in
+ * the upper half, so a newer place just under it wins), and a line found
+ * nowhere leaves the view at the live end. Each step aims at
  * half a screen, from the rows the last one moved, so no line is skipped.
  * Bounded by `limits`.
  */
@@ -238,7 +239,11 @@ export async function scrollToReveal(
     );
     rows = next;
     const found = findRevealRow(rows, needles);
-    if (found && found.row >= EDGE_ROWS) return { found, steps, stopped: false };
+    // Turning down meets the oldest place the words were said first: on until
+    // it is in the upper half, so a newer place under it comes into view and wins.
+    if (found && found.row >= EDGE_ROWS && (direction === "up" || found.row <= rows.length / 2)) {
+      return { found, steps, stopped: false };
+    }
     if (shift === 0) {
       // Two still steps in a row: an end of the transcript (one alone can be a dropped notch).
       still += 1;
