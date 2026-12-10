@@ -544,6 +544,23 @@ test("Slides: a show ends when its tab leaves the front, on the slide shown, and
     await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
     await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
     await expect(d.field).toHaveValue("5");
+
+    // The note in front after the next tab from a show: no show left over it.
+    await shots(
+      page,
+      "present-next-tab",
+      async () => {
+        await d.scroller.focus();
+        await page.keyboard.press("F5");
+        await expect(d.show).toBeVisible();
+        await page.keyboard.press("Control+PageDown");
+        await expect(d.show).toHaveCount(0);
+      },
+      async () => {
+        await page.getByRole("tab", { name: "deck.pptx" }).click();
+        await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+      },
+    );
   } finally {
     await app.close();
   }
