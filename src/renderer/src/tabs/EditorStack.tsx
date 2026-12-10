@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import EditorPane from "../components/EditorPane";
+import type { MarkupOpenMode } from "@shared/types";
 import type { EditorTab, Tab, TabId } from "./types";
 import type { DockRef } from "./dock";
 import type { EditorViewPatch } from "./editorView";
@@ -39,12 +40,14 @@ interface Props {
   // refresh the shared git status immediately instead of waiting for the
   // 10s poll — content-only writes never fire the fs watcher.
   onSaved?: (path: string) => void;
+  // Settings, "Markdown and HTML open in" (EditorPane).
+  markupOpenMode?: MarkupOpenMode;
 }
 
 // React.memo: with the useTabs API object now memoized, EditorStack's props
 // only change when the tab list / active id / callbacks genuinely change,
 // so an unrelated App re-render no longer walks this whole stack.
-function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange, onViewChange, onClose, onSaved }: Props) {
+function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange, onViewChange, onClose, onSaved, markupOpenMode }: Props) {
   // One subscription for the whole stack — hooks cannot be called per tab in
   // the map below. Fires only when a docked cell's shown-state changes.
   useSyncExternalStore(subscribeDockChanges, getDockVersion, getDockVersion);
@@ -179,6 +182,7 @@ function EditorStack({ tabs, activeId, dockIndex, onActivatePane, onDirtyChange,
                 onDirtyChange={bundle.onDirty}
                 view={t.view}
                 onViewChange={bundle.onView}
+                markupOpenMode={markupOpenMode}
                 onSaved={bundle.onSaved}
                 onClose={bundle.onClose}
                 active={visible}

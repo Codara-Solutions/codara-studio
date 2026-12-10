@@ -2272,7 +2272,13 @@ tab and workspace switch kept it; a closed tab took it away.
   the editor tab: Markdown, HTML, SVG, code and text, CSV, PDF, Word,
   slides, spreadsheets and images. Video and audio keep none.
 - A new tab, or a preview tab taken over for the file, starts with the
-  file's record; a tab already open keeps its own.
+  file's record; a tab already open keeps its own. A tab that closes, or a
+  preview tab taken over for another file, hands its record to the store
+  even when nothing changed since (a tab set before this setting existed).
+- A record with no mode follows **Markdown and HTML open in** as it is
+  now: a file read in the mode it opened in, without touching the mode
+  button, keeps no mode of its own. Each pane gets the choice from the
+  window, already loaded, so a file never shows the other mode first.
 - The store is one list in `localStorage` (`spark.fileViews`), beside the
   tab layouts, for every workspace (`tabs/fileViews.ts`). It keeps 500
   files; the one set longest ago goes first. A file over SSH keeps its host
@@ -2280,4 +2286,6 @@ tab and workspace switch kept it; a closed tab took it away.
 - Off, nothing is read or written, and what was remembered is dropped. A
   tab still keeps its own view through switches and a restart.
 - `scripts/test-file-views.cjs` checks the store and the preferences;
-  `tests/e2e/file-views-remembered.spec.ts` runs it in the built app.
+  `scripts/test-editor-open-mode-ui.cjs` that a new pane opens straight in
+  the chosen mode; `tests/e2e/file-views-remembered.spec.ts` runs it in the
+  built app.
