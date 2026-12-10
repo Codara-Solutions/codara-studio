@@ -112,9 +112,9 @@ async function selectTab(page: Page, title: string) {
   await page.locator("[data-tab-id]").filter({ hasText: title }).first().click();
 }
 
-/** The phone, tablet and desktop view, from the toolbar's More menu. */
+/** The phone, tablet and desktop view, from the toolbar's View menu. */
 async function openSizes(page: Page) {
-  await page.getByRole("button", { name: "More browser tools", exact: true }).click();
+  await page.locator(".viewer-bar__view:visible").click();
   await page.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" }).click();
 }
 
