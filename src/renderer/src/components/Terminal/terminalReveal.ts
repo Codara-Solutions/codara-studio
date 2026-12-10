@@ -140,9 +140,11 @@ export type RevealDirection = "up" | "down";
 
 /**
  * What xterm sends the program for one wheel notch over a cell (1-based),
- * under the mouse modes it asked for: an SGR or X10 mouse report. Null when
- * the wheel would not reach it as a report, since xterm then turns the wheel
- * into arrow keys, which walk an agent's prompt history.
+ * under the mouse modes it asked for: an SGR mouse report. Null when the
+ * wheel would not reach it as one: xterm then turns the wheel into arrow keys,
+ * which walk an agent's prompt history, or sends an X10 report as binary,
+ * which the pane never forwards for his own wheel (and whose bytes above 127
+ * would arrive as typed keys once written as text).
  */
 export function wheelReport(
   modes: Pick<TerminalScreenModes, "mouseTracking" | "mouseEncoding">,
@@ -152,11 +154,7 @@ export function wheelReport(
 ): string | null {
   if (modes.mouseTracking === "none" || modes.mouseTracking === "x10") return null;
   const button = direction === "up" ? 64 : 65;
-  if (modes.mouseEncoding === "SGR") return `\x1b[<${button};${col};${row}M`;
-  if (modes.mouseEncoding === "DEFAULT" && col <= 223 && row <= 223) {
-    return `\x1b[M${String.fromCharCode(32 + button, 32 + col, 32 + row)}`;
-  }
-  return null;
+  return modes.mouseEncoding === "SGR" ? `\x1b[<${button};${col};${row}M` : null;
 }
 
 /**
@@ -283,9 +281,11 @@ function redrawnOf(term: Terminal, quietMs = 50, maxMs = 400): () => Promise<voi
 }
 
 // What xterm sends on its own that is not his hand on the view: the pointer
-// moving over the pane (button 32 to 35) and the pane gaining or losing focus,
-// which the press itself does when it gives him his keys back.
-const NOT_HIS_TURN_RE = /^(?:\x1b\[<3[2-5];\d+;\d+[Mm])+$|^\x1b\[[IO]$/;
+// moving over the pane (button 32 to 35), the pane gaining or losing focus,
+// which the press itself does when it gives him his keys back, and its
+// answers to the program's queries (cursor place, device attributes, modes).
+const NOT_HIS_TURN_RE =
+  /^(?:\x1b\[<3[2-5];\d+;\d+[Mm]|\x1b\[[IO]|\x1b\[[?>=]?[\d;:]*(?:[cnRt]|\$y)|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\)+$/;
 
 /** Shows a found row a few lines from the top and flashes it. */
 function reveal(term: Terminal, found: { row: number; rows: number }): void {
@@ -314,6 +314,15 @@ function reveal(term: Terminal, found: { row: number; rows: number }): void {
   }, TERMINAL_REVEAL_FLASH_MS);
 }
 
+// The pane's own writes that skip xterm's onData (a paste, Shift+Enter, a
+// dropped file): each pane's terminal ends its press when told of them.
+const handOf = new WeakMap<Terminal, () => void>();
+
+/** His hand wrote to the pane past xterm: a press turning the view stops. */
+export function noteTerminalHand(term: Terminal | null | undefined): void {
+  if (term) handOf.get(term)?.();
+}
+
 /**
  * Answers the panel's reveal requests for one pane. A read-only mirror of the
  * pane (the automation board's) stays still and silent: only the pane itself
@@ -332,6 +341,10 @@ export function registerTerminalReveal(
   const typed = term.onData((data) => {
     if (!NOT_HIS_TURN_RE.test(data)) press += 1;
   });
+  const hand = () => {
+    press += 1;
+  };
+  handOf.set(term, hand);
   const onReveal = (event: Event) => {
     const detail = (event as CustomEvent<TerminalRevealDetail>).detail;
     if (!detail || detail.paneId !== paneId || isMirror()) return;
@@ -375,6 +388,7 @@ export function registerTerminalReveal(
   return () => {
     press += 1;
     typed.dispose();
+    if (handOf.get(term) === hand) handOf.delete(term);
     window.removeEventListener(TERMINAL_REVEAL_EVENT, onReveal);
   };
 }

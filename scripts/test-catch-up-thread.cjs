@@ -560,7 +560,11 @@ test("the wheel report his mouse wheel sends, and none when the agent does not r
   const sgr = { mouseTracking: "any", mouseEncoding: "SGR" };
   assert.equal(reveal.wheelReport(sgr, "up", 50, 14), "\x1b[<64;50;14M", "as xterm sent it over Claude Code 2.1.341");
   assert.equal(reveal.wheelReport(sgr, "down", 50, 14), "\x1b[<65;50;14M");
-  assert.equal(reveal.wheelReport({ mouseTracking: "vt200", mouseEncoding: "DEFAULT" }, "up", 1, 1), "\x1b[M`!!");
+  assert.equal(
+    reveal.wheelReport({ mouseTracking: "vt200", mouseEncoding: "DEFAULT" }, "up", 1, 1),
+    null,
+    "xterm sends X10 reports as binary, which the pane never forwards for his wheel",
+  );
   assert.equal(reveal.wheelReport({ mouseTracking: "none", mouseEncoding: "SGR" }, "up", 5, 5), null, "xterm would send arrow keys");
   assert.equal(reveal.wheelReport({ mouseTracking: "x10", mouseEncoding: "SGR" }, "up", 5, 5), null, "x10 reports no wheel");
   assert.equal(reveal.wheelReport({ mouseTracking: "any", mouseEncoding: "SGR_PIXELS" }, "up", 5, 5), null);
@@ -630,7 +634,7 @@ test("a press on a line scrolled out of Claude Code's view sends only wheel repo
     off();
   }));
 
-test("his key ends a press's turning; the pane's focus report and the pointer moving over it do not", ({ reveal }) =>
+test("his key ends a press's turning; the pane's focus report, the pointer moving over it and xterm's answers to queries do not", ({ reveal }) =>
   withWindow(async () => {
     const agent = fakeAgent(transcript(3000), { perNotch: 1 });
     const { term, send, type } = agentTerm(agent);
@@ -638,6 +642,8 @@ test("his key ends a press's turning; the pane's focus report and the pointer mo
     const replies = press(reveal, ["item number 1 of the list"]);
     type("\x1b[I");
     type("\x1b[<35;10;4M");
+    type("\x1b[12;40R");
+    type("\x1b[?1;2c");
     await settle(100);
     const turned = agent.sent.length;
     assert.ok(turned > 1, "still turning");
@@ -646,6 +652,23 @@ test("his key ends a press's turning; the pane's focus report and the pointer mo
     assert.ok(agent.sent.length <= turned + 1, "stopped at his key");
     assert.deepEqual(replies, [], "no hint over what he is doing");
     off();
+  }));
+
+test("his paste, Shift+Enter or dropped file, written past xterm, ends a press's turning", ({ reveal }) =>
+  withWindow(async () => {
+    const agent = fakeAgent(transcript(3000), { perNotch: 1 });
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    const replies = press(reveal, ["item number 1 of the list"]);
+    await settle(100);
+    const turned = agent.sent.length;
+    assert.ok(turned > 1, "still turning");
+    reveal.noteTerminalHand(term);
+    await settle(300);
+    assert.ok(agent.sent.length <= turned + 1, "stopped at his paste");
+    assert.deepEqual(replies, [], "no hint over what he is doing");
+    off();
+    reveal.noteTerminalHand(term);
   }));
 
 test("a full-screen app that does not read the mouse is not sent anything: the hint stays", ({ reveal }) =>

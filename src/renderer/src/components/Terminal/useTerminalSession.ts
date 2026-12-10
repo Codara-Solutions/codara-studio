@@ -52,7 +52,7 @@ import {
   registerSparkOpenHandler,
   type SparkOpenInput,
 } from "./osc-handlers";
-import { registerTerminalReveal } from "./terminalReveal";
+import { noteTerminalHand, registerTerminalReveal } from "./terminalReveal";
 import { buildTerminalTheme } from "./terminalTheme";
 import {
   ANTIGRAVITY_CONTINUE_SESSION_ID,
@@ -1402,6 +1402,7 @@ export function useTerminalSession({
         if (!sanitized) return;
         const bracketed = termRef.current?.modes.bracketedPasteMode ?? false;
         const payload = bracketed ? `\x1b[200~${sanitized}\x1b[201~` : sanitized;
+        noteTerminalHand(termRef.current);
         void window.spark.pty.write(sessionId, payload);
       };
       const writePasteFromClipboard = () => {
@@ -1415,6 +1416,7 @@ export function useTerminalSession({
           const text = await window.spark.clipboard.readText();
           const sanitized = pasteBody(text ?? "");
           const pasteText = () => {
+            noteTerminalHand(termRef.current);
             void window.spark.pty.write(sessionId, `\x1b[200~${sanitized}\x1b[201~`);
           };
           if (sanitized.trim()) {
@@ -1612,6 +1614,7 @@ export function useTerminalSession({
                 ? "\n"
                 : "\x1b\r"
               : "\\\n";
+            noteTerminalHand(term);
             void window.spark.pty.write(sessionId, payload);
           }
           return false;
