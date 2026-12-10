@@ -900,6 +900,7 @@ export default function App() {
     activeWorkspace?.cwd,
     settings.terminalScrollbackLineLimit,
     preferences.restoreAgentSessions === true,
+    preferences.rememberFileViews !== false,
   );
 
   // Agent hibernation: stop finished, untouched agent terminals (any pane but

@@ -62,7 +62,7 @@ export const SETTINGS_TABS: ReadonlyArray<SettingsTabMeta> = [
     id: "editor",
     label: "Editor",
     title: "Editor",
-    description: "How the file editor edits, saves and suggests.",
+    description: "How files open, and how the editor edits, saves and suggests.",
   },
   {
     id: "terminal",
@@ -252,6 +252,8 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "editor", title: "Suggestion timing", desc: "How soon a suggestion is requested.", section: "Inline AI", keywords: "delay wait live autocomplete" },
   { tab: "editor", title: "Custom wait", label: "Custom suggestion wait", desc: "How long a pause in typing lasts before a suggestion.", section: "Inline AI", keywords: "autocomplete delay slider", reveal: "Inline AI advanced" },
   { tab: "editor", title: "Search your whole computer", desc: "Quick Open also lists matching files from your home folder, and opens any path you type.", section: "Quick Open", keywords: "ctrl+p cmd+p go to file find anywhere home folder outside workspace path", toggle: "quickOpenAnywhere" },
+  { tab: "editor", title: "Remember the view per file", desc: "A file opens again with the mode, zoom and place it was left with.", section: "Opening files", keywords: "reopen restore keep preview edit zoom scroll mode viewer pdf image markdown", toggle: "rememberFileViews" },
+  { tab: "editor", title: "Markdown and HTML open in", desc: "Preview or Edit, the first time the file opens.", section: "Opening files", keywords: "markdown md html svg preview edit default mode open rendered source" },
   { tab: "terminal", title: "Default shell", desc: "The shell new terminals open with.", section: "Shell and output", keywords: "zsh bash fish powershell pwsh cmd terminal" },
   { tab: "terminal", title: "Scrollback lines", desc: "Lines of output each terminal keeps.", section: "Shell and output", keywords: "buffer memory history scroll" },
   { tab: "terminal", title: "Let programs copy to the clipboard", desc: "tmux, Neovim and SSH sessions can copy to this computer's clipboard.", section: "Shell and output", keywords: "osc 52 osc52 copy paste yank tmux neovim nvim vim ssh remote clipboard" },
