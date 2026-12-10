@@ -1,6 +1,7 @@
 import { isRemotePath } from "@shared/remote";
 import type { MarkupOpenMode } from "@shared/types";
 import { sanitizeEditorView, type EditorViewMode, type EditorViewState } from "./editorView";
+import type { Tab } from "./types";
 
 // What a person last set in a file's viewer (EditorTab.view), kept after its
 // tab is gone, so the file opens again the way it was left: in a new tab, in
@@ -69,6 +70,22 @@ export function rememberFileView(files: EditorViewState[], value: EditorViewStat
   const rest = files.filter((file) => fileViewKey(file.path) !== key);
   if (empty) return rest.length === files.length ? files : rest;
   return [...rest, view].slice(-MAX_FILE_VIEWS);
+}
+
+/**
+ * The views of the files whose editor tab is in `before` and no longer in
+ * `after` (closed, or a preview tab taken over for another file). A pane
+ * only sends a change when something moves, so a tab set before this
+ * version, or while remembering was off, would otherwise close without its
+ * view reaching the store.
+ */
+export function viewsLeaving(before: readonly Tab[], after: readonly Tab[]): EditorViewState[] {
+  const stays = new Set(after.flatMap((tab) => (tab.kind === "editor" ? [`${tab.id}\n${tab.path}`] : [])));
+  return before.flatMap((tab) =>
+    tab.kind === "editor" && tab.view?.path === tab.path && !stays.has(`${tab.id}\n${tab.path}`)
+      ? [tab.view]
+      : [],
+  );
 }
 
 export interface FileViewMemory {

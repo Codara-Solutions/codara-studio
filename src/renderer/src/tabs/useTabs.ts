@@ -76,7 +76,7 @@ import {
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
 import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
-import { createFileViewMemory } from "./fileViews";
+import { createFileViewMemory, viewsLeaving } from "./fileViews";
 import { mergeTabView, sanitizeDiffTabView, savesTabView, withoutRunOnlyTabViews, type ScopedTabView } from "./tabView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
@@ -2197,6 +2197,7 @@ export function useTabs(
           curr.filter((t) => t.id !== id),
           id,
         );
+        for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId((active) => {
           if (active !== id) return active;
           // Nearest free (non-run-owned) neighbor, else null (no eligible
@@ -2207,7 +2208,7 @@ export function useTabs(
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose],
+    [fireDispose, fileViews],
   );
 
   const closeOthers = useCallback(
@@ -2226,11 +2227,12 @@ export function useTabs(
           disposeTerminalTabPanes(t);
           fireDispose(t.id);
         }
+        for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId(keepId);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose],
+    [fireDispose, fileViews],
   );
 
   // Read the latest tabs through a ref so cycleBy keeps a stable identity
@@ -4561,6 +4563,7 @@ export function useTabs(
     const remembered = fileViews.recall(entry.path);
     setTabs((curr) => {
       const result = openEditor(curr, activeIdRef.current, entry, options, ids, remembered);
+      for (const view of viewsLeaving(curr, result.tabs)) fileViews.remember(view);
       editorId = result.editorId;
       setActiveId(result.activeId);
       return normalizeTerminalTitles(result.tabs);

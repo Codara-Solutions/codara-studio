@@ -199,6 +199,25 @@ async function test(name, fn) {
     assert.equal(memory.recall("/p/a.md"), undefined);
   });
 
+  await test("a tab that closes, or a preview tab taken over for another file, hands its view to the store", () => {
+    const view = { path: "/p/guide.md", mode: "preview", zoom: { zoom: 1.25, fitted: false } };
+    const guide = { id: "e1", kind: "editor", title: "guide.md", path: "/p/guide.md", dirty: false, view };
+    const fresh = { id: "e2", kind: "editor", title: "a.md", path: "/p/a.md", dirty: false };
+    const stale = { id: "e3", kind: "editor", title: "b.md", path: "/p/b.md", dirty: false, view: { path: "/p/old.md", mode: "edit" } };
+    const shell = { id: "t1", kind: "terminal", title: "shell" };
+    const before = [guide, fresh, stale, shell];
+    assert.deepEqual(views.viewsLeaving(before, [fresh, shell]), [view], "closed: its view, never another file's");
+    assert.deepEqual(views.viewsLeaving(before, before), [], "nothing closed, nothing handed over");
+    assert.deepEqual(views.viewsLeaving(before, [{ ...guide, view: { path: "/p/guide.md", mode: "edit" } }]), [], "the same tab for the same file stays");
+    const takenOver = { id: "e1", kind: "editor", title: "next.md", path: "/p/next.md", dirty: false };
+    assert.deepEqual(views.viewsLeaving([guide], [takenOver]), [view], "taken over for another file");
+
+    const storage = memoryStorage();
+    const memory = views.createFileViewMemory(storage, () => true);
+    for (const left of views.viewsLeaving(before, [])) memory.remember(left);
+    assert.deepEqual(memory.recall("/p/guide.md"), view, "reopened as it was left, with no change sent on close");
+  });
+
   await test("the first open: Automatic is Markdown in Edit and HTML or SVG in Preview, as before", () => {
     assert.equal(views.firstOpenMode("markdown", "auto"), "edit");
     assert.equal(views.firstOpenMode("markup", "auto"), "preview");
