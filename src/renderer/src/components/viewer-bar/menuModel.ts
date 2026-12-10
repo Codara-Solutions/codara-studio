@@ -98,7 +98,7 @@ export type MenuSection =
 export function menuSections(spec: ViewMenuSpec): MenuSection[] {
   const sections: MenuSection[] = [];
   if (spec.zoom) sections.push({ id: "zoom", zoom: spec.zoom });
-  else if (spec.playback?.length) sections.push({ id: "playback", title: null, rows: spec.playback });
+  else if (spec.playback?.length) sections.push({ id: "playback", title: "Playback", rows: spec.playback });
   if (spec.view?.length) sections.push({ id: "view", title: "View", rows: spec.view });
   if (spec.extra?.rows.length) sections.push({ id: "extra", title: spec.extra.title, rows: spec.extra.rows });
   if (spec.share?.length) sections.push({ id: "share", title: "Share", rows: spec.share });

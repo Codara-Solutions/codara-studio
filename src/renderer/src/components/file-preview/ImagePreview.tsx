@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import ZoomControl from "../zoom/ZoomControl";
+import { FileTabViewerBar, zoomChip, type FileTabBar } from "../viewer-bar/fileTabBar";
+import { imageViewMenu } from "../viewer-bar/mediaMenus";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 
 interface Props {
   src: string;
@@ -9,6 +12,12 @@ interface Props {
   onError: () => void;
   toolbarAction?: ReactNode;
   forceLocalToolbar?: boolean;
+  /**
+   * In a file tab: the tab's bar and View menu, and what follows the size on
+   * it ("PNG · 86 KB"). An SVG keeps the old bar until its own turn.
+   */
+  tab?: FileTabBar | null;
+  facts?: string;
 }
 
 // Subtle checkerboard so transparent images/SVGs read against something.
@@ -28,7 +37,7 @@ const PADDING = 24;
 // or pinch at the pointer, the zoom keys while focused, the toolbar, and a
 // double-click that toggles fit and actual pixels. Once it is larger than the
 // pane, dragging pans it.
-export default function ImagePreview({ src, alt, onError, toolbarAction, forceLocalToolbar }: Props) {
+export default function ImagePreview({ src, alt, onError, toolbarAction, forceLocalToolbar, tab, facts }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const imageRef = useRef<HTMLImageElement>(null);
@@ -55,7 +64,7 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
       ? Math.min(1, (viewport.w - PADDING * 2) / natural.w, (viewport.h - PADDING * 2) / natural.h)
       : 1;
   const safeFit = Math.max(0.01, fitZoom);
-  const { zoom, fitted, zoomTo, fit, controls } = useViewerZoom({
+  const { zoom, fitted, zoomTo, fit, apply, controls } = useViewerZoom({
     rootRef,
     scrollerRef,
     contentRef: imageRef,
@@ -64,6 +73,17 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
     fitZoom: safeFit,
     enabled: natural !== null,
   });
+
+  // The bar sits inside this viewer, so focus on its chip or View is not focus
+  // on the image: after a zoom from the bar, the image takes the keys.
+  const focusImage = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (scroller && !scroller.contains(document.activeElement)) scroller.focus({ preventScroll: true });
+  }, []);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(
+    () => (natural ? { level: zoom, apply, focus: focusImage } : null),
+    [natural, zoom, apply, focusImage],
+  );
 
   const pannable =
     natural !== null && (natural.w * zoom + PADDING * 2 > viewport.w + 1 || natural.h * zoom + PADDING * 2 > viewport.h + 1);
@@ -118,23 +138,44 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <DockablePaneBar forceLocal={forceLocalToolbar}>
-        <span
-          style={{
-            fontFamily: "var(--font-mono)",
-            fontVariantNumeric: "tabular-nums",
-            marginRight: "auto",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {natural ? `${natural.w} × ${natural.h}` : ""}
-        </span>
-        <ZoomControl
-          {...controls}
-          fitTitle="Fit to view (double-click the image toggles 100%, one image pixel per CSS pixel)"
+      {tab ? (
+        <FileTabViewerBar
+          tab={tab}
+          left={
+            <span className="viewer-bar__facts">
+              {[natural ? `${natural.w} × ${natural.h}` : "", facts].filter(Boolean).join(" · ")}
+            </span>
+          }
+          chip={zoomChip(zoomHandle)}
+          menu={imageViewMenu({
+            zoom: zoomHandle,
+            // Exactly 100%, from the middle, as the double-click does from the pointer.
+            actualPixels: () => {
+              zoomTo(1);
+              focusImage();
+            },
+            tab,
+          })}
         />
-        {toolbarAction}
-      </DockablePaneBar>
+      ) : (
+        <DockablePaneBar forceLocal={forceLocalToolbar}>
+          <span
+            style={{
+              fontFamily: "var(--font-mono)",
+              fontVariantNumeric: "tabular-nums",
+              marginRight: "auto",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {natural ? `${natural.w} × ${natural.h}` : ""}
+          </span>
+          <ZoomControl
+            {...controls}
+            fitTitle="Fit to view (double-click the image toggles 100%, one image pixel per CSS pixel)"
+          />
+          {toolbarAction}
+        </DockablePaneBar>
+      )}
       <div
         ref={scrollerRef}
         data-image-viewport
