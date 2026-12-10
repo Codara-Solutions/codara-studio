@@ -1975,9 +1975,22 @@ terminal, where the agent is.
   aside, a line read with the next), so nothing is marked while the agent
   writes. Scrolled out of the scrollback, or never printed: only a quiet "No
   longer in the terminal" under the line for four seconds. Claude Code draws
-  its own full screen and keeps no scrollback: only what is on its screen
-  can be lit, and the rest says "Not on screen: scroll up in the terminal"
-  (scrolled up inside it, a second press finds it). A link in an answer opens instead; a press that ends a
+  its own full screen and keeps its transcript inside itself, so a press
+  there turns its own view: the pane sends the wheel reports his mouse
+  wheel sends over that view, a step at a time, and reads the screen after
+  each, until the words are below its top rows (where Claude Code pins the
+  prompt of the section in view), then lights them. Up first; at the top of
+  the transcript it turns back down, so a line below the view (he had
+  scrolled up) is found too. At most 60 steps and 8 seconds; his own key or
+  wheel, or a newer press, ends it. Nothing but wheel reports is sent, so his
+  draft and a running turn are untouched, and the view stays where the line
+  is: his next wheel turn or Ctrl+End takes it back to the live end, as
+  after scrolling it himself. While the agent shows a prompt in its pane (a
+  permission, a choice) nothing is sent at all: a wheel there could move the
+  prompt's selection, and his next Enter would pick another answer. Not
+  reached, a prompt up, or a full-screen program that does not read the
+  mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
+  the terminal". A link in an answer opens instead; a press that ends a
   text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
