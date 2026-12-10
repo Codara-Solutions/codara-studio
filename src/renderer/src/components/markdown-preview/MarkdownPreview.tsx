@@ -79,6 +79,9 @@ function MarkdownOutline({ text, scrollerRef, contentRef }: {
   // Null until the document is read, so "No headings" never flashes.
   const [entries, setEntries] = useState<OutlineEntry[] | null>(null);
   const [current, setCurrent] = useState(0);
+  // The heading last clicked: near the end the view cannot scroll it to the
+  // top, so while the view stays at its bottom that heading keeps the mark.
+  const picked = useRef<number | null>(null);
   const headings = useCallback(
     () => Array.from(contentRef.current?.querySelectorAll<HTMLElement>(HEADINGS) ?? []),
     [contentRef],
@@ -113,6 +116,8 @@ function MarkdownOutline({ text, scrollerRef, contentRef }: {
       headings().forEach((el, i) => {
         if (el.getBoundingClientRect().top <= top) at = i;
       });
+      if (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1) picked.current = null;
+      else if (picked.current !== null && picked.current > at) at = picked.current;
       setCurrent(at);
     };
     const onScroll = () => {
@@ -130,6 +135,7 @@ function MarkdownOutline({ text, scrollerRef, contentRef }: {
     const scroller = scrollerRef.current;
     const el = headings()[index];
     if (!scroller || !el) return;
+    picked.current = index;
     scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
     setCurrent(index);
   };
