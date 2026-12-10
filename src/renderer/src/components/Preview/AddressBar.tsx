@@ -21,7 +21,7 @@ import { buildBindingTable } from "../../shortcuts/bindings";
 import { usePreferences } from "../../preferences/usePreferences";
 import { FIND_CHORD } from "../find/find-router";
 import { ViewMenuButton, ZoomChip } from "../viewer-bar/ViewerBar";
-import { BROWSER_RESET_HINT, browserViewMenu } from "../viewer-bar/browserMenu";
+import { browserResetHint, browserViewMenu } from "../viewer-bar/browserMenu";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { zoomPercent } from "../zoom/zoom-math";
 import ServerChip from "./toolbar/ServerChip";
@@ -415,7 +415,7 @@ const AddressBar = forwardRef<AddressBarHandle, Props>(function AddressBar(
         {zoom ? (
           <ZoomChip
             text={zoomPercent(zoom.level)}
-            resetHint={BROWSER_RESET_HINT}
+            resetHint={browserResetHint(zoom.resetTo)}
             onReset={() => {
               zoom.apply("reset");
               // Back to the page, so the zoom keys still reach this tab.

@@ -115,9 +115,11 @@ async function main() {
     row.onReset();
     row.focus();
     assert.deepEqual(calls, ["zoom:in", "zoom:out", "zoom:reset", "focus"]);
-    // No file to go back to: the level's tooltip says where a click goes.
+    // No file to go back to: the level's tooltip says where a click goes,
+    // the browser's default level (100% unless changed in Settings).
     assert.equal(row.resetHint, "Click to reset to 100%");
-    assert.equal(M.BROWSER_RESET_HINT, "Click to reset to 100%");
+    assert.equal(M.browserResetHint(), "Click to reset to 100%");
+    assert.equal(M.browserViewMenu(input({ zoom: { ...zoom, resetTo: 1.1 } })).zoom.resetHint, "Click to reset to 110%");
     assert.equal(M.browserViewMenu(input({ zoom: null })).zoom, null);
   });
 

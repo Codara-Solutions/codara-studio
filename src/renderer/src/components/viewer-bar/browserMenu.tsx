@@ -40,8 +40,13 @@ export interface BrowserMenuInput {
   };
 }
 
-/** A browser tab's zoom always resets to 100%: there is no file it opened at. */
-export const BROWSER_RESET_HINT = "Click to reset to 100%";
+/**
+ * A browser tab's zoom resets to the browser's default level (Settings,
+ * Browser; 100% unless changed), as Ctrl+0 does in a browser.
+ */
+export function browserResetHint(level = 1): string {
+  return `Click to reset to ${zoomPercent(level)}`;
+}
 
 export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
   const { run, hasPage } = input;
@@ -134,7 +139,7 @@ export function browserViewMenu(input: BrowserMenuInput): ViewMenuSpec {
           onZoomOut: () => zoom.apply("out"),
           onZoomIn: () => zoom.apply("in"),
           onReset: () => zoom.apply("reset"),
-          resetHint: BROWSER_RESET_HINT,
+          resetHint: browserResetHint(zoom.resetTo),
           focus: zoom.focus,
         }
       : null,

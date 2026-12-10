@@ -22,6 +22,7 @@ import {
   type PrefKey,
   type ThemePref,
 } from "@shared/types";
+import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
 import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/quick-commands";
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
@@ -342,6 +343,8 @@ function normalize(
     linkOpenTarget: (LINK_OPEN_TARGETS as readonly unknown[]).includes(src.linkOpenTarget)
       ? (src.linkOpenTarget as LinkOpenTarget)
       : DEFAULT_PREFERENCES.linkOpenTarget,
+    browserDefaultZoom: normalizeBrowserDefaultZoom(src.browserDefaultZoom),
+    browserZoomScope: normalizeBrowserZoomScope(src.browserZoomScope),
     terminalLinkMenu:
       typeof src.terminalLinkMenu === "boolean"
         ? src.terminalLinkMenu

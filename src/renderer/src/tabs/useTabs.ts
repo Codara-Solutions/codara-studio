@@ -4701,8 +4701,10 @@ export function useTabs(
   const setPreviewView = useCallback((id: TabId, view: PreviewTabView) => {
     updatePreviewTab(id, (tab) => {
       const merged: PreviewTabView = { ...tab.view, ...view };
+      // 100% is kept too: a tab keeps its level when the default level
+      // (Settings, Browser) changes, and only a tab with none opens at it.
       const next: PreviewTabView = {
-        ...(merged.zoom !== undefined && Math.abs(merged.zoom - 1) > 1e-3 ? { zoom: merged.zoom } : {}),
+        ...(merged.zoom !== undefined ? { zoom: merged.zoom } : {}),
         ...(merged.responsive ? { responsive: true } : {}),
       };
       if (next.zoom === tab.view?.zoom && next.responsive === tab.view?.responsive) return null;

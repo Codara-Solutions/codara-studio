@@ -14,6 +14,9 @@ import { openFindIn } from "../find/find-router";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import type { ZoomAction } from "../zoom/zoom-math";
 import { isFreshPartition } from "@shared/browser-partition";
+import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
+import { usePreferences } from "../../preferences/usePreferences";
+import { openingLevel } from "./site-zoom";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
 import PageDialogOverlay from "./PageDialogOverlay";
@@ -263,16 +266,34 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
     }
   }, []);
   const hasUrl = Boolean(url);
+  // Settings, Browser: the level a new tab opens at and a reset goes to, and
+  // whether a zoom belongs to the tab or to the page's site.
+  const { preferences, hydrated: preferencesReady } = usePreferences();
+  const defaultZoom = normalizeBrowserDefaultZoom(preferences.browserDefaultZoom);
+  const zoomScope = normalizeBrowserZoomScope(preferences.browserZoomScope);
+  // A tab keeps the level it opened at when the default changes later: a tab
+  // with none saved (new, or from before the setting) saves it once.
+  const openingSaved = useRef(false);
+  useEffect(() => {
+    if (openingSaved.current || !preferencesReady || !hasUrl) return;
+    openingSaved.current = true;
+    if (savedZoom === undefined) saveZoom(defaultZoom);
+  }, [preferencesReady, hasUrl, savedZoom, defaultZoom, saveZoom]);
   // Steps taken on the chip or the menu before BrowserPageZoom has loaded (a
   // separate chunk, which a busy machine can hold for a second): run once it
   // hands its level up, in order, so no click is lost.
   const waitingZoom = useRef<ZoomAction[]>([]);
   const zoomHandle = useMemo<ViewerZoomHandle | null>(() => {
-    if (pageZoom) return { ...pageZoom, focus: focusPage };
-    // BrowserPageZoom is still loading: the saved level, which it starts at.
+    if (pageZoom) return { ...pageZoom, focus: focusPage, resetTo: defaultZoom };
+    // BrowserPageZoom is still loading: the level it starts at.
     if (!hasUrl) return null;
-    return { level: savedZoom ?? 1, apply: (action) => void waitingZoom.current.push(action), focus: focusPage };
-  }, [pageZoom, focusPage, hasUrl, savedZoom]);
+    return {
+      level: openingLevel(savedZoom, defaultZoom),
+      apply: (action) => void waitingZoom.current.push(action),
+      focus: focusPage,
+      resetTo: defaultZoom,
+    };
+  }, [pageZoom, focusPage, hasUrl, savedZoom, defaultZoom]);
   useEffect(() => {
     if (!hasUrl) waitingZoom.current = [];
     if (!pageZoom) return;
@@ -1018,17 +1039,20 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         shown={visible}
         boundsRef={paneRef}
         zoomTool={
-          url ? (
+          // Mounted once the settings are read: the level it opens at depends on them.
+          url && preferencesReady ? (
             <Suspense fallback={null}>
               <BrowserPageZoom
                 rootRef={paneRef}
                 webviewRef={webviewRef as unknown as RefObject<Electron.WebviewTag | null>}
                 ready={domReady && !asleep}
                 shown={visible}
-                initialZoom={savedZoom}
+                initialZoom={openingLevel(savedZoom, defaultZoom)}
                 onZoomChange={saveZoom}
                 onLevel={setPageZoom}
                 levelBeforeReady
+                defaultZoom={defaultZoom}
+                scope={zoomScope}
               />
             </Suspense>
           ) : null
