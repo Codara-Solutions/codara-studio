@@ -3,7 +3,7 @@ import { chmod, readFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import JSZip from "jszip";
-import { bar, SHOTS, shots, studio } from "./viewer-bar-kit";
+import { bar, eachLook, SHOTS, shots, studio } from "./viewer-bar-kit";
 
 // "Open in default app" in the View menu's Share section, in the built app.
 // The system's open call is replaced in the main process, so nothing opens on
@@ -179,7 +179,7 @@ test("the ten file types open in the system's app, HTML and a board have no row,
       await open(name);
       await expect(b.view).toBeVisible({ timeout: 20_000 });
       expect(await pathRows(page), name).toEqual(["Copy path", ROW, expect.stringMatching(/^Reveal in /)]);
-      if (name === "notes.md") await shots(page, "open-in-app-markdown");
+      if (name === "notes.md" || name === "report.pdf" || name === "photo.png") await shots(page, `open-in-app-${name.replace(".", "-")}`);
       await b.open();
       await b.row(ROW).click();
       await expect(b.menu).toHaveCount(0);
@@ -205,7 +205,13 @@ test("the ten file types open in the system's app, HTML and a board have no row,
       await b.open();
       await b.row(ROW).click();
       await expect(b.view).toContainText("Not opened: could run code");
-      if (SHOTS) await page.screenshot({ path: join(SHOTS, "open-in-app-refused-dark-default-bar.png") });
+      // The notice lasts a moment, so each look clicks again.
+      await eachLook(page, async (folder, look) => {
+        await b.open();
+        await b.row(ROW).click();
+        await expect(b.view).toContainText("Not opened: could run code");
+        await page.screenshot({ path: join(folder, `open-in-app-refused-${look}-bar.png`) });
+      });
       expect(await openedPaths(app)).toEqual(expected);
     }
 
