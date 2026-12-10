@@ -713,11 +713,17 @@ built app),
 these tabs had before, PDF's and Word's Whole page, and the page field's
 page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in
 the built app, Whole page kept across a tab and a workspace switch too),
+`test-viewer-menu-slides` (a slides tab's rows: Whole slide, which is Whole
+page under a slide's name, and Copy text, the width and whole-slide fits,
+and Whole slide saved as the zoom's page flag;
+`tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
+workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen; with Whole page on, a
-pane resize shows the page being read from its top, but never while a saved
-scroll restores; a zoom below 50% comes back at its level and Zoom out never
+pane resize shows the page being read from its top, and the one read just
+before it after a scroll or a jump, but never while a saved scroll restores;
+a zoom below 50% comes back at its level and Zoom out never
 zooms in, nor from a lowest zoom below 10%),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,

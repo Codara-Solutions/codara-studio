@@ -10,17 +10,15 @@
 //     (a tab remounted after a workspace switch or a restart, its pages not
 //     yet at their saved height): the bar sits outside the viewer, so its
 //     clicks do not stop the restore through the viewer's own listeners.
-//   - keep() before a layout change (Whole slide) brings the page being read
-//     back once the pages have their new size, and only then: a keep() that
-//     changed nothing, or one followed by a jump from the bar, leaves no mark
-//     for a later resize to jump back to.
 //   - After Next or Previous, Escape leaves full screen and focus is back in
 //     the document, where the zoom keys work; Escape in the field still only
 //     drops what was typed.
 //   - Whole page and the zoom chip agree: the chip shows its level, a zoom
 //     step goes on from what the chip shows, and Whole page comes back.
-//   - With Whole page on, a pane resize shows the page being read from its
-//     top again, not part way down it.
+//   - With Whole page on (Whole slide in a deck), a pane resize shows the
+//     page being read from its top again, not part way down it, and that is
+//     the page read just before the resize: a scroll or a jump since Whole
+//     page was turned on leaves no older page for the resize to go back to.
 //   - A zoom below 50% (Whole page's own floor) comes back at its level when
 //     the tab mounts before the page is measured, and Zoom out never zooms in
 //     once the pane grows and the floor is back at 50%.
@@ -100,18 +98,14 @@ const HARNESS = `
     const viewerZoom = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: minZoom ?? Math.min(0.5, pageZoom ?? 0.5), max: 3, pageZoom });
     const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
     usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
-    // A layout change as Whole slide makes one: every page drawn at another size.
-    const [scale, setScale] = useState(1);
-    const pager = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom * scale, stopScrollRestore });
+    const pager = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
     usePublishDocumentRows({ ready: pageZoom !== undefined, zoom: viewerZoom, pager });
     window.__zoom = zoom;
-    window.__keep = pager.keep;
-    window.__scale = setScale;
     return (
       <div ref={rootRef} className="viewer-root" style={{ height: pane.height }}>
         <div ref={scrollRef} className="scroller" tabIndex={-1} style={{ height: pane.height, overflow: "auto", paddingTop: 16 }}>
           {HEIGHTS.map((h, i) => (
-            <div key={i} className="page" style={{ height: h * zoom * scale, marginBottom: 16, background: "#ddd" }}>page {i + 1}</div>
+            <div key={i} className="page" style={{ height: h * zoom, marginBottom: 16, background: "#ddd" }}>page {i + 1}</div>
           ))}
         </div>
       </div>
@@ -243,54 +237,6 @@ async function main() {
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "false");
     });
 
-    // Where a jump to page n leaves the scroll: the page's top, less the scroller's padding.
-    const pageTop = (n) =>
-      page.locator(".page").nth(n - 1).evaluate((el) => {
-        const scroller = el.parentElement;
-        return el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 16;
-      });
-
-    await test("keep() before a layout change brings the page being read back", async () => {
-      await page.goto(url(false));
-      await field.fill("3");
-      await field.press("Enter");
-      await expect(field).toHaveValue("3");
-      await page.evaluate(() => {
-        window.__keep();
-        window.__scale(0.5);
-      });
-      await frames(10);
-      assert.equal(await scrollTop(), await pageTop(3));
-      await expect(field).toHaveValue("3");
-    });
-
-    await test("a keep() that changed nothing is gone before a later resize", async () => {
-      await page.goto(url(false));
-      await expect(field).toHaveValue("1");
-      await page.evaluate(() => window.__keep());
-      await page.waitForTimeout(600);
-      // Moved by a script, which none of the scroller's listeners see.
-      await page.locator(".scroller").evaluate((el, top) => {
-        el.scrollTop = top;
-      }, await pageTop(4));
-      await expect(field).toHaveValue("4");
-      await page.evaluate(() => window.__scale(0.5));
-      await frames(10);
-      await expect(field).not.toHaveValue("1");
-    });
-
-    await test("a jump from the bar drops what keep() marked", async () => {
-      await page.goto(url(false));
-      await expect(field).toHaveValue("1");
-      await page.evaluate(() => window.__keep());
-      await field.fill("4");
-      await field.press("Enter");
-      await expect(field).toHaveValue("4");
-      await page.evaluate(() => window.__scale(0.5));
-      await frames(10);
-      await expect(field).not.toHaveValue("1");
-    });
-
     await test("Whole page and the chip agree: its level, a step on from it, and back to it", async () => {
       await page.goto(url(false, "0.666"));
       const chip = page.getByTestId("viewer-zoom-level");
@@ -340,6 +286,38 @@ async function main() {
       await frames(5);
       assert.ok(Math.abs((await offset()) - 16) <= 1, `page 3 still shows from its top (at ${await offset()})`);
       await expect(field).toHaveValue("3");
+    });
+
+    await test("with Whole page on, a resize shows the page read just before it, after a scroll or a jump", async () => {
+      await page.goto(url(false, "0.5"));
+      const chip = page.getByTestId("viewer-zoom-level");
+      const offset = (n) =>
+        page.locator(".scroller").evaluate((el, i) => el.querySelectorAll(".page")[i].getBoundingClientRect().top - el.getBoundingClientRect().top, n - 1);
+      await field.fill("3");
+      await field.press("Enter");
+      await page.getByRole("button", { name: "View", exact: true }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Whole page" }).click();
+      await expect(chip).toHaveText("50%");
+      await frames(5);
+      // Scrolled by a script, which none of the scroller's listeners see.
+      await page.locator(".scroller").evaluate((el) => {
+        el.scrollTop += el.querySelectorAll(".page")[4].getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
+      });
+      await expect(field).toHaveValue("5");
+      await page.evaluate(() => window.__setPane({ height: 700, pageZoom: 0.7 }));
+      await expect(chip).toHaveText("70%");
+      await frames(5);
+      await expect(field).toHaveValue("5");
+      assert.ok(Math.abs((await offset(5)) - 16) <= 1, `page 5 shows from its top (at ${await offset(5)})`);
+      // A jump from the bar, then a resize: the page jumped to stays.
+      await field.fill("2");
+      await field.press("Enter");
+      await expect(field).toHaveValue("2");
+      await page.evaluate(() => window.__setPane({ height: 600, pageZoom: 0.6 }));
+      await expect(chip).toHaveText("60%");
+      await frames(5);
+      await expect(field).toHaveValue("2");
+      assert.ok(Math.abs((await offset(2)) - 16) <= 1, `page 2 shows from its top (at ${await offset(2)})`);
     });
 
     await test("a zoom below 50% comes back before the page is measured, and Zoom out never zooms in", async () => {

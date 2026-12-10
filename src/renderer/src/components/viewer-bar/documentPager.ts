@@ -9,8 +9,6 @@ import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControl
 
 /** A scroll this close to where a jump left it is the jump's own. */
 const HELD_SLOP = 2;
-/** How long after keep(), or the last layout change since, the page still comes back. */
-const KEEP_MS = 400;
 
 export interface PageBox {
   top: number;
@@ -64,9 +62,7 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
- * Returns the page being read and the jump, so Whole page can show that page,
- * and `keep`: the page being read comes back once a layout change it is
- * called before (Whole slide) has resized the pages.
+ * Returns the page being read and the jump, so Whole page can show that page.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -82,7 +78,7 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
-}): { page: number; go: (page: number) => void; keep: () => void } {
+}): { page: number; go: (page: number) => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
   // for stays shown until someone scrolls away from where the jump left it.
@@ -148,75 +144,30 @@ export function usePublishDocumentPager({
   );
   const focus = useCallback(() => scrollerRef.current?.focus({ preventScroll: true }), [scrollerRef]);
 
-  // The kept page lasts until KEEP_MS after keep() or the last layout change
-  // since, so a toggle that changed nothing (a tall pane) leaves no mark for a
-  // later resize to jump back to. A scroll or a jump by hand drops it at once.
-  const kept = useRef<number | null>(null);
-  const keptTimer = useRef(0);
-  const placeRef = useRef(place);
-  placeRef.current = place;
-  const holdKept = useCallback(() => {
-    window.clearTimeout(keptTimer.current);
-    keptTimer.current = window.setTimeout(() => {
-      kept.current = null;
-    }, KEEP_MS);
-  }, []);
-  const keep = useCallback(() => {
-    kept.current = placeRef.current.current || 1;
-    holdKept();
-  }, [holdKept]);
-  useLayoutEffect(() => {
-    const page = kept.current;
-    if (page === null || !ready) return;
-    holdKept();
-    const frame = requestAnimationFrame(() => go(page));
-    return () => cancelAnimationFrame(frame);
-  }, [layout, ready, go, holdKept]);
-  useEffect(() => {
-    const scroller = scrollerRef.current;
-    if (!scroller || !ready) return;
-    const release = () => {
-      kept.current = null;
-    };
-    scroller.addEventListener("wheel", release, { capture: true, passive: true });
-    scroller.addEventListener("pointerdown", release, true);
-    scroller.addEventListener("keydown", release, true);
-    return () => {
-      scroller.removeEventListener("wheel", release, true);
-      scroller.removeEventListener("pointerdown", release, true);
-      scroller.removeEventListener("keydown", release, true);
-    };
-  }, [scrollerRef, ready]);
-  useEffect(() => () => window.clearTimeout(keptTimer.current), []);
-  const jump = useCallback(
-    (page: number) => {
-      kept.current = null;
-      go(page);
-    },
-    [go],
-  );
-
   const handle = useMemo<ViewerPagerHandle | undefined>(
-    () => (ready && place.count > 0 ? { unit, current: place.current, count: place.count, go: jump, focus } : undefined),
-    [ready, unit, place, jump, focus],
+    () => (ready && place.count > 0 ? { unit, current: place.current, count: place.count, go, focus } : undefined),
+    [ready, unit, place, go, focus],
   );
   usePublishViewerControl("pager", handle);
-  return { page: place.current, go, keep };
+  return { page: place.current, go };
 }
 
 /**
- * Hands a PDF's or Word document's own rows up to the tab's bar: Whole page
- * (the zoom's fit to the page, which then shows the page that was being read
- * from its top, and shows it again from its top when the pane is resized).
+ * Hands a PDF's, Word document's or deck's own rows up to the tab's bar:
+ * Whole page, Whole slide in a deck (the zoom's fit to the page, which then
+ * shows the page that was being read from its top, and shows it again from
+ * its top when the pane is resized).
  */
 export function usePublishDocumentRows({
   ready,
   zoom,
   pager,
+  unit = "page",
 }: {
   ready: boolean;
   zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
   pager: { page: number; go: (page: number) => void };
+  unit?: DocumentViewHandle["unit"];
 }): void {
   const pagerRef = useRef(pager);
   pagerRef.current = pager;
@@ -253,8 +204,8 @@ export function usePublishDocumentRows({
     if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
   }, [wholePage, fitPage, apply]);
   const handle = useMemo<DocumentViewHandle | undefined>(
-    () => (ready ? { wholePage, toggleWholePage } : undefined),
-    [ready, wholePage, toggleWholePage],
+    () => (ready ? { unit, wholePage, toggleWholePage } : undefined),
+    [ready, unit, wholePage, toggleWholePage],
   );
   usePublishViewerControl("document", handle);
 }

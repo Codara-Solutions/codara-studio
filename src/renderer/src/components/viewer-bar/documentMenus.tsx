@@ -2,15 +2,16 @@ import { ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
 import type { Chord } from "../../shortcuts/chord";
 import { revealLabel } from "./fileMenus";
-import { FolderIcon, Glyph, LinkIcon, SearchIcon } from "./icons";
+import { FolderIcon, Glyph, LinkIcon, SearchIcon, WholeSlideIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import { slidesMenuRows, type SlidesViewHandle } from "./slidesMenus";
 import type { ViewerZoomHandle } from "./viewerControls";
 
 // The View menu of the paged documents: PDF, Word and slides. Each holds what
 // these tabs could already do (the zoom steps, full screen, copy path, reveal
-// and find) and, once a PDF or Word viewer hands up its document handle, its
-// new row: Whole page.
+// and find) and, once the viewer hands up its document handle, its new row:
+// Whole page, named Whole slide in a deck. A deck adds its own rows
+// (slidesMenus.tsx) too.
 
 export type DocumentKind = "pdf" | "docx" | "pptx";
 
@@ -18,8 +19,10 @@ export function documentKind(previewKind: string | null): DocumentKind | null {
   return previewKind === "pdf" || previewKind === "docx" || previewKind === "pptx" ? previewKind : null;
 }
 
-/** What a PDF or Word viewer hands up for its own rows. */
+/** What a PDF, Word or slides viewer hands up for its own rows. */
 export interface DocumentViewHandle {
+  /** What the row fits: a page, or a deck's slide (Whole slide). */
+  unit?: "page" | "slide";
   /** The zoom shows the whole page and follows the pane. */
   wholePage: boolean;
   /** Fits the whole page; when it already does, back to the width the file opened at. */
@@ -59,17 +62,21 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
     },
   ];
   if (doc) {
-    view.unshift({ id: "whole-page", icon: <WholePageIcon />, label: "Whole page", checked: doc.wholePage, onSelect: doc.toggleWholePage });
+    const slide = doc.unit === "slide";
+    view.unshift({
+      id: slide ? "whole-slide" : "whole-page",
+      icon: slide ? <WholeSlideIcon /> : <WholePageIcon />,
+      label: slide ? "Whole slide" : "Whole page",
+      checked: doc.wholePage,
+      onSelect: doc.toggleWholePage,
+    });
   }
   const share: MenuItemRow[] = [
     { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath },
     { id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal },
   ];
   const slides = input.slides ? slidesMenuRows(input.slides, run.copyText) : null;
-  if (slides) {
-    view.unshift(...slides.view);
-    share.unshift(...slides.share);
-  }
+  if (slides) share.unshift(...slides.share);
   const tools: MenuItemRow[] = [
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];

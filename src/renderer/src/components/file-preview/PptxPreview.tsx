@@ -2,12 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
-import { useViewerMemory } from "../viewerMemory";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import { usePublishDocumentPager } from "../viewer-bar/documentPager";
+import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import type { SlidesViewHandle } from "../viewer-bar/slidesMenus";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
-import type { EditorViewSlides } from "../../tabs/editorView";
 import { deckText, slideFit, slideLines, SLIDE_SELECTOR } from "./slides";
 
 interface Props {
@@ -23,7 +21,7 @@ interface Props {
 // scaling the result with CSS `zoom` (same trick as DocxPreview) keeps pane
 // resizes and zoom clicks free of a re-parse.
 const BASE_WIDTH = 1280;
-/** The scroller's padding: a fitted slide keeps it clear on each side. */
+/** The scroller's padding: the fits keep it clear on each side. */
 const PAD = { x: 24, y: 16 };
 
 // pptx-preview's "destroy" event bus is MODULE-global and preview() emits on it
@@ -40,7 +38,8 @@ let liveDecks = 0;
 let renderGeneration = 0;
 
 // The slide field, zoom and menu are on the tab's bar (viewer-bar/DocumentBar.tsx).
-// Whole slide fits each slide in the pane, not only its width.
+// Whole slide is the zoom's Whole page, as in a PDF: each slide fits the pane,
+// not only its width.
 export default function PptxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -63,17 +62,6 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     enabled: error === null,
     label: "Find in presentation",
   });
-
-  // The View rows' settings ride on the tab, as the zoom does.
-  const memory = useViewerMemory();
-  const [view, setView] = useState<EditorViewSlides>(() => memory?.read()?.slides ?? {});
-  const savedView = useRef(view);
-  useEffect(() => {
-    if (savedView.current === view) return;
-    savedView.current = view;
-    memory?.save({ slides: view });
-  }, [memory, view]);
-  const whole = view.whole ?? false;
 
   useEffect(() => {
     liveDecks += 1;
@@ -149,42 +137,42 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     setRecoverNonce((n) => n + 1);
   }, []);
 
-  const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({
+  // 1 is the slide's width fitted to the pane; Whole slide fits all of it.
+  const fit = slideFit(pane, { width: BASE_WIDTH, height: slideHeight }, PAD);
+  const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
-    min: 0.5,
+    // A slide in a narrow, short pane fits below 50%; zooming out stops there.
+    min: Math.min(0.5, fit.whole ?? 0.5),
     max: 3,
+    pageZoom: fit.whole,
     enabled: error === null,
   });
+  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
   usePublishViewerControl(
     "zoom",
     useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
   );
 
   const ready = !loading && error === null && slideCount > 0;
-  const fitScale = pane.width > 0 ? slideFit(pane, { width: BASE_WIDTH, height: slideHeight }, PAD, whole) : 1;
-  const { keep } = usePublishDocumentPager({
+  const pager = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: SLIDE_SELECTOR,
     unit: "slide",
     ready,
-    layout: zoom * fitScale,
+    layout: zoom * fit.scale,
     stopScrollRestore,
   });
+  usePublishDocumentRows({ ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager, unit: "slide" });
 
-  const handle = useMemo<SlidesViewHandle | undefined>(() => {
-    if (!ready) return undefined;
-    return {
-      whole,
-      toggleWhole: () => {
-        // The slide being read stays in view once the slides have their new size.
-        keep();
-        setView((prev) => ({ ...prev, whole: !(prev.whole ?? false) }));
-      },
-      text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)),
-    };
-  }, [ready, whole, keep]);
+  const handle = useMemo<SlidesViewHandle | undefined>(
+    () =>
+      ready
+        ? { text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)) }
+        : undefined,
+    [ready],
+  );
   usePublishViewerControl("slides", handle);
 
   if (error) {
@@ -216,7 +204,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
             background: "var(--bg)",
           }}
         >
-          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom: fitScale * zoom }}>
+          <div style={{ width: BASE_WIDTH, margin: "0 auto", zoom: fit.scale * zoom }}>
             <div ref={hostRef} />
           </div>
         </div>

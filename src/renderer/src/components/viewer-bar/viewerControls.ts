@@ -36,7 +36,7 @@ export interface ViewerControls {
   devTools?: () => void;
   csv?: CsvViewHandle;
   slides?: SlidesViewHandle;
-  /** A PDF or Word document's own rows: Whole page. */
+  /** A PDF's, Word document's or deck's own rows: Whole page (Whole slide in a deck). */
   document?: DocumentViewHandle;
 }
 

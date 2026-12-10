@@ -1,12 +1,14 @@
-import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
+import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
 import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { bar, clipboardText, narrowPane, setTheme, SHOTS } from "./viewer-bar-kit";
 
-// A slides tab's own View menu rows in the built app. What a row sets is
-// still set after a workspace switch and a tab switch. With VIEWER_BAR_SHOTS
+// A slides tab's own View menu rows in the built app. Whole slide is the
+// zoom's Whole page, as in a PDF: the chip shows its level, a zoom step
+// leaves it, the chip's reset goes back to the width, and it is still set
+// after a workspace switch and a tab switch. With VIEWER_BAR_SHOTS
 // set to a folder, it saves each row's result in dark and light, at the
 // default width and with a 480 px pane.
 
@@ -82,6 +84,9 @@ function deck(page: Page) {
       }),
   };
 }
+
+const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const percent = async (chip: Locator) => Number((await chip.textContent())?.replace("%", ""));
 
 /** Away to the other workspace and back, then away to the note's tab and back; `check` after each. */
 async function switchAway(page: Page, open: (name: string) => Promise<void>, check: (where: string) => Promise<void>) {
@@ -163,44 +168,70 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     // Whole slide: in a short pane the width alone draws a slide taller than the pane.
     await page.setViewportSize({ width: 1400, height: 560 });
     await expect.poll(d.fits).toBe(false);
+    await expect(d.chip).toHaveText("100%");
     if (SHOTS) {
       await page.mouse.move(700, 554);
       await page.screenshot({ path: join(SHOTS, "slides-width-only-dark-default.png") });
     }
-    await d.open();
-    await d.toggle("Whole slide").click();
-    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "true");
-    await d.close();
-    await expect.poll(d.fits).toBe(true);
-    // The slide being read stays in view.
-    await expect(d.field).toHaveValue("1");
     await d.field.click();
     await page.keyboard.type("3");
     await page.keyboard.press("Enter");
     await expect(d.field).toHaveValue("3");
-    await d.scroller.focus();
-    await page.keyboard.press("Control+=");
-    await expect(d.chip).toHaveText("110%");
+    await d.open();
+    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "false");
+    await expect(d.toggle("Whole slide")).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+    await d.toggle("Whole slide").click();
+    // As Whole page: the row closes the menu, and the chip says the level that
+    // fits the whole slide, once the pane has settled.
+    await expect(d.menu).toHaveCount(0);
+    await expect.poll(d.fits).toBe(true);
+    let level = 0;
+    await expect
+      .poll(async () => {
+        const before = await percent(d.chip);
+        await page.waitForTimeout(300);
+        level = await percent(d.chip);
+        return level === before;
+      })
+      .toBe(true);
+    expect(level).toBeLessThan(100);
+    expect(level).toBeGreaterThan(10);
+    // The slide being read stays the one shown.
+    await expect(d.field).toHaveValue("3");
+    await d.open();
+    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "true");
+    await d.close();
 
+    // Saved with the tab's zoom: back after a workspace and a tab switch, on the same slide.
     await switchAway(page, open, async (where) => {
-      await expect(d.chip, where).toHaveText("110%");
+      await expect(d.chip, where).toHaveText(`${level}%`, { timeout: 20_000 });
+      await expect(d.field, where).toHaveValue("3");
+      await expect.poll(d.fits, { message: where }).toBe(true);
       await d.open();
       await expect(d.toggle("Whole slide"), where).toHaveAttribute("aria-checked", "true");
       await d.close();
     });
-    // The chip goes back to the whole slide, not to the width.
+
+    // A zoom step goes on from that level, and leaves Whole slide.
+    await d.scroller.focus();
+    await page.keyboard.press("Control+=");
+    const next = ZOOM_STEPS.find((step) => step * 100 > level + 0.5)!;
+    await expect(d.chip).toHaveText(`${Math.round(next * 100)}%`);
+    await d.open();
+    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "false");
+    // Whole slide again comes back to it.
+    await d.toggle("Whole slide").click();
+    await expect(d.chip).toHaveText(`${level}%`);
+    await expect.poll(d.fits).toBe(true);
+    // The chip goes back to the width: the slide is cut in the short pane again.
     await d.chip.click();
     await expect(d.chip).toHaveText("100%");
-    await expect.poll(d.fits).toBe(true);
-
-    // Off again: the width fits, the slide is cut in the short pane.
-    await d.open();
-    await d.toggle("Whole slide").click();
-    await d.close();
     await expect.poll(d.fits).toBe(false);
     await d.open();
+    await expect(d.toggle("Whole slide")).toHaveAttribute("aria-checked", "false");
     await d.toggle("Whole slide").click();
     await d.close();
+    await expect(d.chip).toHaveText(`${level}%`);
     await shots(
       page,
       "whole",
