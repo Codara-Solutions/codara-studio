@@ -47,6 +47,13 @@
 .view-menu {
   width: 310px;
 }
+/* A short window: the rows scroll inside the room AnchoredMenu leaves (less
+   the menu's 4px padding and 1px border on each side). */
+.view-menu__rows {
+  max-height: calc(var(--anchored-menu-room, 100vh) - 10px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .view-menu__value {
   flex: 0 0 auto;
   color: var(--ink-dim);
@@ -123,4 +130,7 @@
   position: absolute;
   z-index: 1;
   min-width: 200px;
+  /* A long list (a wide table's columns) scrolls. */
+  max-height: min(420px, 70vh);
+  overflow-y: auto;
 }

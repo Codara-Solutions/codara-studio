@@ -37,17 +37,30 @@ async function main() {
     }).join('\n');
     await esbuild.build({
       stdin: {
-        contents: `import React, { useState } from "react";
+        contents: `import React, { useMemo, useRef, useState } from "react";
           import { createRoot } from "react-dom/client";
           import CsvPreview from "./src/renderer/src/components/file-preview/CsvPreview";
+          import { CsvBar } from "./src/renderer/src/components/viewer-bar/dataMenus";
+          import { ViewerControlsContext, createViewerControlsStore } from "./src/renderer/src/components/viewer-bar/viewerControls";
           import "./src/renderer/src/styles.css";
           function Harness() {
             const [text, setText] = useState(${JSON.stringify(fixture)});
             const [visible, setVisible] = useState(true);
+            const controls = useMemo(() => createViewerControlsStore(), []);
+            const paneRef = useRef(null);
             window.changeCsv = setText;
             window.csvText = text;
             window.showCsv = setVisible;
-            return visible ? <CsvPreview path="/workspace/project-overview.csv" text={text} onChange={setText} dirty={false} onSave={async () => {}} /> : null;
+            // The table's settings live on the tab's View menu, as in a file tab.
+            const tab = { path: "/workspace/project-overview.csv", platform: "Linux", shown: true, fullscreen: false, toggleFullscreen: () => {}, boundsRef: paneRef, notice: null, copyPath: () => {}, reveal: () => {}, find: () => {} };
+            return (
+              <ViewerControlsContext.Provider value={controls}>
+                <div ref={paneRef} style={{ display: "flex", flexDirection: "column", flex: 1, minWidth: 0 }}>
+                  <CsvBar tab={tab} controls={controls} table control={null} wrap={null} toggleWrap={() => {}} />
+                  {visible ? <CsvPreview path="/workspace/project-overview.csv" text={text} onChange={setText} dirty={false} onSave={async () => {}} /> : null}
+                </div>
+              </ViewerControlsContext.Provider>
+            );
           }
           createRoot(document.getElementById("root")).render(<Harness />);`,
         resolveDir: ROOT, sourcefile: "csv-preview-harness.tsx", loader: "tsx",
@@ -68,11 +81,61 @@ async function main() {
     await expect(page.locator('.csv-footer')).toContainText('2,400 rows in view');
     await expect(page.locator('[data-cell="0:3"]')).toHaveText('001250');
     assert.ok(await page.locator('tbody tr').count() < 100, 'large files must mount only visible rows');
-    await page.getByRole('button', { name: 'View settings', exact: true }).click();
-    await page.getByRole('button', { name: 'Roomy', exact: true }).click();
-    await expect(page.getByRole('button', { name: 'Roomy', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('switch', { name: 'Wrap cell text', exact: true }).check();
-    await page.getByRole('switch', { name: 'Freeze first visible column' }).check();
+    // The view settings are rows of the tab's View menu.
+    const viewMenu = page.getByRole('menu', { name: 'View' });
+    const grid = page.locator('.csv-grid');
+    const openView = async () => {
+      if (await viewMenu.count() === 0) {
+        await page.getByRole('button', { name: 'View', exact: true }).click();
+        // The menu takes focus one frame after it opens. A key sent before
+        // that frame would go to the row it then moves focus to.
+        await expect(viewMenu.locator(':focus')).toHaveCount(1);
+      }
+      await expect(viewMenu).toBeVisible();
+    };
+    const closeView = async () => {
+      for (let i = 0; i < 3 && await viewMenu.count() > 0; i++) await page.keyboard.press('Escape');
+      await expect(viewMenu).toHaveCount(0);
+    };
+    const flag = async (name, on) => {
+      await openView();
+      const row = viewMenu.getByRole('menuitemcheckbox', { name, exact: true });
+      if ((await row.getAttribute('aria-checked')) !== String(on)) await row.click();
+      // A setting leaves the menu open for the next one.
+      await expect(row).toHaveAttribute('aria-checked', String(on));
+    };
+    const listRow = (name) => viewMenu.getByRole('menuitem', { name: new RegExp('^' + name + ', ') });
+    const pick = async (name, option) => {
+      await openView();
+      await listRow(name).click();
+      await page.getByRole('menu', { name }).getByRole('menuitemradio', { name: option }).click();
+      await expect(viewMenu).toHaveCount(0);
+    };
+    const column = async (name, on) => {
+      await openView();
+      await listRow('Columns').click();
+      const option = page.getByRole('menu', { name: 'Columns' }).getByRole('menuitemcheckbox', { name: new RegExp('^' + name) });
+      if ((await option.getAttribute('aria-checked')) !== String(on)) await option.click();
+      // The list stays open: several columns go in a row.
+      await expect(option).toHaveAttribute('aria-checked', String(on));
+      await closeView();
+    };
+    const run = async (name) => {
+      await openView();
+      await viewMenu.getByRole('menuitem', { name, exact: true }).click();
+      await expect(viewMenu).toHaveCount(0);
+    };
+    await expect(page.getByRole('button', { name: 'View settings' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Fit columns' })).toHaveCount(0);
+    await pick('Row density', 'Roomy');
+    await expect(page.locator('.csv-view')).toHaveAttribute('style', /--csv-row-height: 47px/);
+    await openView();
+    await expect(listRow('Row density')).toHaveAccessibleName('Row density, Roomy');
+    await flag('Wrap cell text', true);
+    await flag('Freeze first column', true);
+    await closeView();
+    await expect(grid).toHaveClass(/csv-wrapped/);
+    await expect(page.locator('.csv-frozen').first()).toBeVisible();
     await page.locator('[data-cell="0:0"]').click();
     await page.keyboard.press('ArrowRight');
     await expect(page.locator('[data-cell="0:1"]')).toBeFocused();
@@ -83,8 +146,9 @@ async function main() {
     await page.getByRole('button', { name: 'Copy cell', exact: true }).click();
     assert.equal(await page.evaluate(() => window.copiedValue), 'Research complete.\nReady for the next design review, including "final" feedback.');
     await page.getByRole('button', { name: 'Close cell inspector' }).click();
-    await page.getByRole('switch', { name: 'Wrap cell text', exact: true }).uncheck();
-    await page.getByRole('button', { name: 'Regular', exact: true }).click();
+    await flag('Wrap cell text', false);
+    await pick('Row density', 'Regular');
+    await expect(grid).not.toHaveClass(/csv-wrapped/);
     const resize = page.getByRole('separator', { name: 'Resize Project', exact: true });
     const before = Number(await resize.getAttribute('aria-valuenow'));
     await resize.focus();
@@ -96,14 +160,21 @@ async function main() {
     await page.mouse.move(rect.x + 65, rect.y + 20);
     await page.mouse.up();
     assert.ok(Number(await resize.getAttribute('aria-valuenow')) > before + 50);
-    await page.getByRole('button', { name: 'Fit columns', exact: true }).click();
+    await run('Fit columns');
     await expect(resize).toHaveAttribute('aria-valuenow', String(before));
-    await page.getByRole('checkbox', { name: 'B Owner', exact: true }).uncheck();
+    await column('Owner', false);
     await expect(page.getByRole('button', { name: 'Sort by Owner', exact: true })).toHaveCount(0);
+    await openView();
+    await expect(listRow('Columns')).toHaveAccessibleName('Columns, 5 of 6');
+    await closeView();
     await page.getByRole('textbox', { name: 'Search CSV' }).fill('Amara');
     await expect(page.locator('.csv-footer')).toContainText('400 of 2,400 rows match');
-    await page.getByRole('button', { name: 'Show all columns', exact: true }).click();
+    await run('Show all columns');
     await expect(page.locator('mark').first()).toHaveText('Amara');
+    await openView();
+    // With every column shown there is nothing to show again.
+    await expect(viewMenu.getByRole('menuitem', { name: 'Show all columns' })).toHaveCount(0);
+    await closeView();
     await page.getByRole('textbox', { name: 'Search CSV' }).fill('no_such_value');
     await expect(page.getByRole('heading', { name: 'No matching rows' })).toBeVisible();
     await page.getByRole('textbox', { name: 'Search CSV' }).fill('');
@@ -113,34 +184,94 @@ async function main() {
     await page.getByRole('button', { name: 'Sort by Revenue', exact: true }).click();
     await expect(page.locator('tbody td.csv-number').first()).toHaveText('420665.00');
     await page.getByRole('button', { name: 'Clear sort', exact: true }).click();
-    await page.getByRole('switch', { name: 'First row is a header', exact: true }).uncheck();
+    await flag('First row is a header', false);
+    await closeView();
     await expect(page.locator('[data-cell="0:0"]')).toHaveText('Project');
     await expect(page.locator('.csv-footer')).toContainText('2,401 rows in view');
-    await page.getByRole('switch', { name: 'First row is a header', exact: true }).check();
-    await page.getByRole('switch', { name: 'Alternating row colors', exact: true }).uncheck();
+    await flag('First row is a header', true);
+    await flag('Alternating row colors', false);
+    await flag('Row numbers', false);
+    await closeView();
+    await expect(grid).not.toHaveClass(/csv-striped/);
+    await expect(page.locator('th.csv-row-number')).toHaveCount(0);
+    await flag('Row numbers', true);
+    await closeView();
     await resize.focus();
     await page.keyboard.press('ArrowRight');
-    await page.getByRole('checkbox', { name: 'B Owner', exact: true }).uncheck();
+    await column('Owner', false);
     await page.reload();
-    await page.getByRole('button', { name: 'View settings', exact: true }).click();
-    await expect(page.getByRole('switch', { name: 'Alternating row colors', exact: true })).not.toBeChecked();
+    await openView();
+    await expect(viewMenu.getByRole('menuitemcheckbox', { name: 'Alternating row colors', exact: true })).toHaveAttribute('aria-checked', 'false');
     await expect(page.getByRole('separator', { name: 'Resize Project', exact: true })).toHaveAttribute('aria-valuenow', String(before + 16));
-    await expect(page.getByRole('checkbox', { name: 'B Owner', exact: true })).not.toBeChecked();
-    await page.getByRole('button', { name: 'Show all columns', exact: true }).click();
-    await page.getByRole('button', { name: 'Fit columns', exact: true }).click();
-    await page.getByRole('switch', { name: 'Alternating row colors', exact: true }).check();
+    await expect(listRow('Columns')).toHaveAccessibleName('Columns, 5 of 6');
+    await closeView();
+    await run('Show all columns');
+    await run('Fit columns');
+    await flag('Alternating row colors', true);
+    await closeView();
+    // The zoom chip shows the text size against the 12 px it opens at; a click goes back.
+    const chip = page.getByRole('button', { name: /^Zoom \d+%, reset$/ });
+    await expect(chip).toHaveText('100%');
+    await openView();
+    await viewMenu.getByRole('menuitem', { name: 'Zoom in', exact: true }).click();
+    await expect(page.locator('.csv-view')).toHaveAttribute('style', /--csv-font-size: 13px/);
+    await closeView();
+    await expect(chip).toHaveText('108%');
+    await chip.click();
+    await expect(page.locator('.csv-view')).toHaveAttribute('style', /--csv-font-size: 12px/);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const screenshots = process.env.CSV_PREVIEW_SCREENSHOTS;
     if (screenshots) {
       fs.mkdirSync(screenshots, { recursive: true });
       await page.screenshot({ path: path.join(screenshots, 'csv-dark.png') });
+      await openView();
+      await page.screenshot({ path: path.join(screenshots, 'csv-menu.png') });
+      await closeView();
     }
     await page.setViewportSize({ width: 430, height: 760 });
-    await expect(page.getByRole('button', { name: 'Close view settings' })).toBeVisible();
+    // A narrow pane: the Separator list opens under its row, inside the pane.
+    await openView();
+    await listRow('Separator').click();
+    const separatorMenu = page.getByRole('menu', { name: 'Separator' });
+    await expect(separatorMenu).toHaveAttribute('data-side', 'below');
+    const box = await separatorMenu.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 430, 'the Separator list stays inside a narrow pane');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 430, 'narrow panes should not overflow the page');
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'csv-narrow.png') });
-    await page.getByRole('button', { name: 'Close view settings' }).click();
+    await closeView();
+    // A short window: the menu stays inside it and its rows scroll, so the
+    // last ones can still be reached; a list beside it is not clipped.
+    await page.setViewportSize({ width: 1180, height: 420 });
+    await openView();
+    const menuBox = await viewMenu.boundingBox();
+    assert.ok(menuBox.y >= 0 && menuBox.y + menuBox.height <= 420, `the View menu fits a short window (${menuBox.y}+${menuBox.height})`);
+    assert.ok(await viewMenu.locator('.view-menu__rows').evaluate((rows) => rows.scrollHeight > rows.clientHeight), 'the rows scroll');
+    await page.keyboard.press('End');
+    const resetRow = viewMenu.getByRole('menuitem', { name: 'Reset view settings', exact: true });
+    await expect(resetRow).toBeFocused();
+    const resetBox = await resetRow.boundingBox();
+    assert.ok(resetBox.y >= menuBox.y && resetBox.y + resetBox.height <= menuBox.y + menuBox.height, 'the last row scrolls into view');
+    await listRow('Columns').click();
+    const columnsList = page.getByRole('menu', { name: 'Columns' });
+    await expect(columnsList).toHaveCSS('opacity', '1');
+    const listBox = await columnsList.boundingBox();
+    const hit = await page.evaluate(({ x, y }) => Boolean(document.elementFromPoint(x, y)?.closest('[role="menu"][aria-label="Columns"]')), { x: listBox.x + listBox.width / 2, y: listBox.y + 12 });
+    assert.ok(hit, 'the Columns list is drawn over the page, not clipped by the scrolling rows');
+    await closeView();
     await page.setViewportSize({ width: 1180, height: 800 });
+    // Only one column shown: the list opens by keyboard on the first column
+    // that can change, not on the shown one that cannot.
+    for (const name of ['Owner', 'Status', 'Revenue', 'Region', 'Notes']) await column(name, false);
+    await openView();
+    await listRow('Columns').focus();
+    await page.keyboard.press('ArrowRight');
+    const onlyList = page.getByRole('menu', { name: 'Columns' });
+    await expect(onlyList.getByRole('menuitemcheckbox', { name: /^Project/ })).toBeDisabled();
+    await expect(onlyList.getByRole('menuitemcheckbox', { name: /^Owner/ })).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(onlyList.getByRole('menuitemcheckbox', { name: /^Owner/ })).toHaveAttribute('aria-checked', 'true');
+    await closeView();
+    await run('Show all columns');
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'codara-daylight'));
     if (screenshots) await page.screenshot({ path: path.join(screenshots, 'csv-light.png') });
     await page.locator('[data-cell="0:0"]').click();
@@ -150,13 +281,21 @@ async function main() {
     await page.evaluate(() => window.changeCsv('name;value\nAda;42\nBen;17'));
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('42');
     await expect(page.locator('.csv-footer')).toContainText('Semicolon');
-    await page.getByRole('button', { name: 'View settings', exact: true }).click();
-    await page.getByRole('combobox', { name: 'CSV separator' }).selectOption(',');
+    await openView();
+    await expect(listRow('Separator')).toHaveAccessibleName('Separator, Auto');
+    await listRow('Separator').click();
+    await expect(page.getByRole('menu', { name: 'Separator' }).getByRole('menuitemradio', { name: /^Auto-detect/ })).toContainText('semicolon');
+    await page.getByRole('menu', { name: 'Separator' }).getByRole('menuitemradio', { name: 'Comma (,)' }).click();
     await expect(page.locator('[data-cell="0:0"]')).toHaveText('Ada;42');
-    await page.getByRole('button', { name: 'Reset view settings' }).click();
+    await run('Reset view settings');
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('42');
-    await page.getByRole('button', { name: 'Close view settings' }).click();
     await page.locator('[data-cell="0:1"]').dblclick();
+    // While a cell is open for editing, how the file is read cannot change.
+    await openView();
+    await expect(listRow('Separator')).toBeDisabled();
+    await expect(viewMenu.getByRole('menuitemcheckbox', { name: 'First row is a header', exact: true })).toBeDisabled();
+    await closeView();
+    await page.getByRole('textbox', { name: 'Edit selected cell' }).click();
     await page.getByRole('textbox', { name: 'Edit selected cell' }).fill('00123; "quoted"\nsecond line');
     await page.getByRole('button', { name: 'Apply change' }).click();
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('00123; "quoted"\nsecond line');
@@ -294,14 +433,14 @@ async function main() {
     await expect(page.getByRole('heading', { name: 'another.csv' })).toBeVisible();
     await expect(page.locator('[data-cell="0:1"]')).toHaveText('autosaved');
     if (screenshots) {
-      await page.getByRole('button', { name: 'View settings', exact: true }).click();
+      await page.getByRole('button', { name: 'View', exact: true }).click();
       await page.screenshot({ path: path.join(screenshots, 'csv-editor.png') });
-      await page.getByRole('button', { name: 'Close view settings' }).click();
+      await page.keyboard.press('Escape');
       await page.locator('[data-cell="0:1"]').dblclick();
       await page.screenshot({ path: path.join(screenshots, 'csv-edit-cell.png') });
     }
     assert.deepEqual(errors, []);
-    console.log('PASS CSV virtualized grid, resizing, search, sorting, cell navigation/copy, parsing controls, persistence, narrow layout, source integration, manual save, and autosave');
+    console.log('PASS CSV virtualized grid, resizing, search, sorting, cell navigation/copy, View menu settings and parsing rows, persistence, zoom chip, narrow layout, source integration, manual save, and autosave');
   } finally {
     await browser?.close();
     fs.rmSync(directory, { recursive: true, force: true });

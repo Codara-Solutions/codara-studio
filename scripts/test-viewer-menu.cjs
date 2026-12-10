@@ -21,8 +21,9 @@ async function load() {
       contents: [
         'export * from "./menuModel";',
         'export * from "./fileMenus";',
-        'export { Submenu, default as ViewMenu } from "./ViewMenu";',
+        'export { Submenu, SUB_START, default as ViewMenu } from "./ViewMenu";',
         'export { ZoomChip } from "./ViewerBar";',
+        'export { menuRoom } from "../chat/composer/AnchoredMenu";',
         'export { ctrl } from "../../shortcuts/chord";',
         'export { openFindIn, registerFindTarget } from "../find/find-router";',      ].join("\n"),
       resolveDir: BAR,
@@ -101,6 +102,21 @@ async function main() {
     const pane = box(300, 0, 1220, 500);
     const place = M.placeSubmenu(box(900, 40, 1210, 480), box(900, 440, 1210, 470), { width: 200, height: 160 }, pane);
     assert.equal(place.top, 340);
+  });
+
+  test("a tall menu gets the room of the side it will hang on: the roomier one, below or above its button", () => {
+    // A bar near the top of a 700 px window: the room below.
+    assert.equal(M.menuRoom({ top: 90, bottom: 118 }, 700, "below"), 700 - 8 - 124);
+    // A bar in the lower half of a split pane: the room above wins.
+    assert.equal(M.menuRoom({ top: 600, bottom: 628 }, 900, "below"), 600 - 6 - 8);
+    assert.equal(M.menuRoom({ top: 600, bottom: 628 }, 900, "above"), 586);
+    assert.equal(M.menuRoom({ top: 2, bottom: 30 }, 20, "below"), 0);
+    const css = require("node:fs").readFileSync(path.join(BAR, "viewer-bar.css"), "utf8");
+    assert.match(css, /\.view-menu__rows\s*\{[^}]*max-height:\s*calc\(var\(--anchored-menu-room/);
+  });
+
+  test("a list opens on its ticked choice only when that one can change (the last shown column cannot)", () => {
+    assert.equal(M.SUB_START, '[aria-checked="true"]:not([disabled])');
   });
 
   const input = (patch) => ({

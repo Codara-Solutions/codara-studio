@@ -14,6 +14,7 @@ export interface MenuOption {
   /** Muted text after the label, as "comma" after Auto-detect. */
   hint?: string;
   selected?: boolean;
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -36,6 +37,11 @@ export interface MenuItemRow {
   hint?: string;
   /** A list to choose from: the row opens a sub-menu. */
   options?: MenuOption[];
+  /**
+   * Its options are toggles, several on at once (the columns shown): each is
+   * checked or not, and a pick leaves the list open for the next one.
+   */
+  multiple?: boolean;
   disabled?: boolean;
   title?: string;
   /** Leaves the menu open after the row runs (a toggle someone may flip back). */
