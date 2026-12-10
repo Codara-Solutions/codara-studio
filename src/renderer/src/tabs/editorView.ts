@@ -19,6 +19,8 @@ export interface EditorViewZoom {
   zoom: number;
   /** Following the viewer's fit level rather than a fixed zoom. */
   fitted: boolean;
+  /** Fitted to the whole page (a PDF's or a Word document's Whole page) rather than its width. */
+  page?: boolean;
 }
 
 export interface EditorViewState {
@@ -52,7 +54,7 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   if (raw.mode === "edit" || raw.mode === "preview") view.mode = raw.mode;
   const zoom = raw.zoom as Record<string, unknown> | undefined;
   if (zoom && typeof zoom === "object" && finite(zoom.zoom) && zoom.zoom > 0 && typeof zoom.fitted === "boolean") {
-    view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted };
+    view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted, ...(zoom.page === true ? { page: true } : {}) };
   }
   const scroll = raw.scroll as Record<string, unknown> | undefined;
   if (scroll && typeof scroll === "object") {
@@ -88,7 +90,8 @@ export function mergeEditorView(
   const unchanged =
     base === current &&
     mode === base.mode &&
-    (zoom === base.zoom || (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted)) &&
+    (zoom === base.zoom ||
+      (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted && !zoom.page === !base.zoom.page)) &&
     sameScroll(scroll?.edit, base.scroll?.edit) &&
     sameScroll(scroll?.preview, base.scroll?.preview);
   if (unchanged) return base;

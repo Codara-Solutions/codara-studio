@@ -13,6 +13,8 @@
 //   - After Next or Previous, Escape leaves full screen and focus is back in
 //     the document, where the zoom keys work; Escape in the field still only
 //     drops what was typed.
+//   - Whole page and the zoom chip agree: the chip shows its level, a zoom
+//     step goes on from what the chip shows, and Whole page comes back.
 //
 //   node scripts/test-document-pager-ui.cjs
 
@@ -48,7 +50,7 @@ const HARNESS = `
   import React, { useMemo, useRef } from "react";
   import { createRoot } from "react-dom/client";
   import DocumentBar from "./src/renderer/src/components/viewer-bar/DocumentBar";
-  import { usePublishDocumentPager } from "./src/renderer/src/components/viewer-bar/documentPager";
+  import { usePublishDocumentPager, usePublishDocumentRows } from "./src/renderer/src/components/viewer-bar/documentPager";
   import { createViewerControlsStore, usePublishViewerControl, ViewerControlsContext } from "./src/renderer/src/components/viewer-bar/viewerControls";
   import { useViewerZoom } from "./src/renderer/src/components/zoom/useViewerZoom";
   import { ViewerMemoryContext } from "./src/renderer/src/components/viewerMemory";
@@ -60,13 +62,17 @@ const HARNESS = `
     ? { scroll: { preview: { top: 3000, left: 0, height: 5000, width: 800 } } }
     : undefined;
   const memory = { read: () => saved, save: () => {} };
+  // A Whole page level the chip rounds to a zoom step (66.6% shows as 67%).
+  const pageZoom = params.get("page") ? Number(params.get("page")) : undefined;
 
   function Viewer() {
     const rootRef = useRef(null);
     const scrollRef = useRef(null);
-    const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: 0.5, max: 3 });
+    const viewerZoom = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: 0.5, max: 3, pageZoom });
+    const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
     usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
-    usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
+    const pager = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
+    usePublishDocumentRows({ ready: pageZoom !== undefined, zoom: viewerZoom, pager });
     window.__zoom = zoom;
     return (
       <div ref={rootRef} className="viewer-root" style={{ height: 500 }}>
@@ -140,7 +146,8 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const url = (saved) => `file://${path.join(directory, "index.html")}?saved=${saved ? 1 : 0}`;
+    const url = (saved, wholePage = "") =>
+      `file://${path.join(directory, "index.html")}?saved=${saved ? 1 : 0}&page=${wholePage}`;
     const field = page.getByRole("textbox", { name: /^Page, of 6$/ });
     const scrollTop = () => page.locator(".scroller").evaluate((el) => el.scrollTop);
     const frames = (n) =>
@@ -201,6 +208,36 @@ async function main() {
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "true");
       await page.keyboard.press("Escape");
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "false");
+    });
+
+    await test("Whole page and the chip agree: its level, a step on from it, and back to it", async () => {
+      await page.goto(url(false, "0.666"));
+      const chip = page.getByTestId("viewer-zoom-level");
+      const view = page.getByRole("button", { name: "View", exact: true });
+      const wholePage = page.getByRole("menuitemcheckbox", { name: "Whole page" });
+      await expect(chip).toHaveText("100%");
+      await view.click();
+      await expect(wholePage).toHaveAttribute("aria-checked", "false");
+      await wholePage.click();
+      await expect(chip).toHaveText("67%");
+      // 66.6% rounds to the 67% step: Zoom in goes on to 80%, not to "67%" again.
+      await view.click();
+      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await expect(chip).toHaveText("80%");
+      // A zoom row leaves the menu open.
+      await expect(wholePage).toHaveAttribute("aria-checked", "false");
+      await wholePage.click();
+      await expect(chip).toHaveText("67%");
+      // Zoom out from it goes to the step below what the chip shows.
+      await view.click();
+      await page.getByRole("menuitem", { name: "Zoom out" }).click();
+      await expect(chip).toHaveText("50%");
+      await wholePage.click();
+      await expect(chip).toHaveText("67%");
+      // Choosing it while it is on goes back to the width.
+      await view.click();
+      await wholePage.click();
+      await expect(chip).toHaveText("100%");
     });
 
     assert.deepEqual(errors, []);

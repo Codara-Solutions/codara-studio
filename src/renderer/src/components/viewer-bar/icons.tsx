@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 
 type IconProps = { size?: number };
 
-function Glyph({
+export function Glyph({
   size = 13,
   box = 14,
   stroke = 1.2,

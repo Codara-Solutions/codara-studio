@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { DocumentViewHandle } from "./documentMenus";
 import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControls";
 
 // The page field of a paged document (PDF, Word, slides): which page is being
@@ -60,6 +61,7 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
+ * Returns the page being read and the jump, so Whole page can show that page.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -75,7 +77,7 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
-}): void {
+}): { page: number; go: (page: number) => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
   // for stays shown until someone scrolls away from where the jump left it.
@@ -146,4 +148,39 @@ export function usePublishDocumentPager({
     [ready, unit, place, go, focus],
   );
   usePublishViewerControl("pager", handle);
+  return { page: place.current, go };
+}
+
+/**
+ * Hands a PDF's or Word document's own rows up to the tab's bar: Whole page
+ * (the zoom's fit to the page, which then shows the page that was being read
+ * from its top).
+ */
+export function usePublishDocumentRows({
+  ready,
+  zoom,
+  pager,
+}: {
+  ready: boolean;
+  zoom: { wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void };
+  pager: { page: number; go: (page: number) => void };
+}): void {
+  const pagerRef = useRef(pager);
+  pagerRef.current = pager;
+  const { wholePage, fitPage, apply } = zoom;
+  const toggleWholePage = useCallback(() => {
+    if (wholePage) {
+      apply("reset");
+      return;
+    }
+    const page = pagerRef.current.page;
+    fitPage();
+    // After the render that sizes the pages to the new zoom.
+    if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
+  }, [wholePage, fitPage, apply]);
+  const handle = useMemo<DocumentViewHandle | undefined>(
+    () => (ready ? { wholePage, toggleWholePage } : undefined),
+    [ready, wholePage, toggleWholePage],
+  );
+  usePublishViewerControl("document", handle);
 }

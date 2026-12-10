@@ -85,6 +85,19 @@ async function test(name, fn) {
     );
   });
 
+  await test("Whole page rides on the zoom: kept, compared and sanitized with it", () => {
+    const page = { path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true, page: true } };
+    assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(page))), page);
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true, page: "yes" } }),
+      { path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true } },
+    );
+    assert.equal(view.mergeEditorView(page, "/p/a.pdf", { zoom: { zoom: 0.54, fitted: true, page: true } }), page);
+    const width = view.mergeEditorView(page, "/p/a.pdf", { zoom: { zoom: 0.54, fitted: true } });
+    assert.notEqual(width, page, "leaving Whole page for the width fit is a change");
+    assert.deepEqual(width.zoom, { zoom: 0.54, fitted: true });
+  });
+
   await test("the quit-time save takes every held view until it is released", () => {
     const flushed = [];
     const releaseA = view.holdEditorView(() => flushed.push("a"));

@@ -706,8 +706,9 @@ old View settings panel as rows, reading rows locked while a cell is edited,
 one column always shown, Source rows, rows and columns on a workbook's bar;
 `tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
-these tabs had before and no new one, and the page field's page from the
-scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+these tabs had before, PDF's and Word's Whole page, and the page field's
+page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in
+the built app, Whole page kept across a tab and a workspace switch too),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
 back in the document, so Escape leaves full screen),

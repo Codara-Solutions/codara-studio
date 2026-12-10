@@ -3,8 +3,15 @@ import { renderAsync } from "docx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import { usePublishDocumentPager } from "../viewer-bar/documentPager";
+import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+
+// The scroller's padding, both sides together: Whole page leaves it free,
+// and docx-preview's wrapper adds its own 30 px (zoomed) above the first page.
+const PAD_X = 48;
+const PAD_Y = 32;
+const WRAPPER_TOP = 30;
+const MAX_ZOOM = 3;
 
 interface Props {
   path: string;
@@ -25,8 +32,12 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  // Natural width of the rendered page, used to center it in the scroller.
-  const [pageWidth, setPageWidth] = useState<number | null>(null);
+  // Natural size of the first rendered page: its width centres the pages in
+  // the scroller, and with the pane's size it gives Whole page's zoom.
+  const [pageSize, setPageSize] = useState<{ w: number; h: number } | null>(null);
+  const pageWidth = pageSize?.w ?? null;
+  const [paneSize, setPaneSize] = useState<{ w: number; h: number } | null>(null);
+  const zoomRef = useRef(1);
   const findHostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const find = useDomFind({
@@ -41,7 +52,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setPageWidth(null);
+    setPageSize(null);
     const host = hostRef.current;
     if (host) host.replaceChildren();
     void (async () => {
@@ -57,8 +68,13 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
           ignoreLastRenderedPageBreak: false,
         });
         if (cancelled) return;
+        // The page is drawn inside the zoomed box (a zoom saved on the tab),
+        // and its box on screen carries that zoom.
         const page = host.querySelector<HTMLElement>(".docx");
-        setPageWidth(page ? page.getBoundingClientRect().width : host.scrollWidth);
+        const box = page?.getBoundingClientRect();
+        setPageSize(
+          box ? { w: box.width / zoomRef.current, h: box.height / zoomRef.current } : { w: host.scrollWidth, h: host.scrollHeight },
+        );
       } catch (e: unknown) {
         if (!cancelled) setError((e as Error)?.message ?? String(e));
       } finally {
@@ -70,26 +86,50 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     };
   }, [path, mtimeMs]);
 
-  const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => setPaneSize({ w: el.clientWidth, h: el.clientHeight });
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    measure();
+    return () => ro.disconnect();
+  }, [error]);
+
+  // 1 is the page's own size; Whole page fits the first page in the pane.
+  const pageZoom =
+    pageSize && paneSize && paneSize.w > 0 && paneSize.h > 0 && pageSize.w > 0 && pageSize.h > 0
+      ? Math.min(MAX_ZOOM, (paneSize.w - PAD_X) / pageSize.w, (paneSize.h - PAD_Y) / (pageSize.h + WRAPPER_TOP))
+      : undefined;
+  const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: scrollRef,
     contentRef: hostRef,
-    min: 0.5,
-    max: 3,
+    // A tall page in a short pane fits below 50%; zooming out stops there.
+    min: Math.min(0.5, pageZoom ?? 0.5),
+    max: MAX_ZOOM,
+    pageZoom,
     enabled: error === null,
   });
+  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
+  zoomRef.current = zoom;
   usePublishViewerControl(
     "zoom",
     useMemo(() => (error === null ? { level: zoom, apply, focus } : undefined), [error, zoom, apply, focus]),
   );
   // docx-preview draws one <section class="docx"> per page.
-  usePublishDocumentPager({
+  const pager = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: "section.docx",
     unit: "page",
     ready: !loading && error === null,
     layout: zoom,
     stopScrollRestore,
+  });
+  usePublishDocumentRows({
+    ready: !loading && error === null && pageZoom !== undefined,
+    zoom: viewerZoom,
+    pager,
   });
 
   if (error) {
@@ -116,7 +156,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
             flex: 1,
             minHeight: 0,
             overflow: "auto",
-            padding: "16px 24px",
+            padding: `${PAD_Y / 2}px ${PAD_X / 2}px`,
             background: "var(--bg)",
           }}
         >

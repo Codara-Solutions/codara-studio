@@ -2181,6 +2181,17 @@ is shown while there is room).
   (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
 - Rows are only actions the tab already has; a new action is its own
   decision, added to the type's section or Tools in this order.
+- PDF and Word (first new rows, 2026-12-10): **Whole page** heads View,
+  above Full screen. It is a toggle: on, the zoom fits the whole first page
+  in the pane (height and width, the pane's padding kept free), follows the
+  pane as the width fit does, and shows the page being read from its top.
+  The chip shows the level it gives ("62%"); a zoom step goes on from that
+  level and turns it off; Whole page again comes back to it; Whole page while
+  on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
+  fitted width, a Word page's own size). It rides on the tab's saved zoom
+  (`page: true`), so a tab or workspace switch and a restart keep it. Below
+  50% the zoom out stops at Whole page. No key is shown: none is bound.
+  `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,

@@ -32,6 +32,13 @@ export interface ViewerZoomOptions {
   wheel?: "smooth" | "steps";
   /** The zoom "fit" stands for. While fitted, the zoom follows it (pane resizes). */
   fitZoom?: number;
+  /**
+   * The zoom that shows the whole page in the pane (a PDF's or a Word
+   * document's Whole page), once the page and the pane are measured. While
+   * fitted to it, the zoom follows it as fitZoom does; "reset" goes back to
+   * fitZoom.
+   */
+  pageZoom?: number;
   /** False until the scroller is mounted (still loading, an error). */
   enabled?: boolean;
   /**
@@ -46,6 +53,10 @@ export interface ViewerZoom {
   zoom: number;
   /** Showing at fitZoom, and following it. */
   fitted: boolean;
+  /** Showing at pageZoom, and following it. */
+  wholePage: boolean;
+  /** Fits the whole page (pageZoom) and follows it. */
+  fitPage: () => void;
   /** `snap` lets a level within 1% of fit fall back to fit (wheel and pinch). */
   zoomTo: (next: number, anchor?: { x: number; y: number }, snap?: boolean) => void;
   fit: () => void;
@@ -68,22 +79,28 @@ export function useViewerZoom({
   max,
   wheel = "smooth",
   fitZoom = 1,
+  pageZoom,
   enabled = true,
   keepPoint = true,
 }: ViewerZoomOptions): ViewerZoom {
   // In a file tab, the zoom the person last set there comes back with it.
   const memory = useViewerMemory();
-  const [state, setState] = useState(() => {
+  const [state, setState] = useState<{ zoom: number; fitted: boolean; page?: boolean }>(() => {
     const saved = memory?.read()?.zoom;
-    return saved ? { zoom: clampZoom(saved.zoom, min, max), fitted: saved.fitted } : { zoom: fitZoom, fitted: true };
+    return saved
+      ? { zoom: clampZoom(saved.zoom, min, max), fitted: saved.fitted, ...(saved.fitted && saved.page ? { page: true } : {}) }
+      : { zoom: fitZoom, fitted: true };
   });
-  const zoom = state.fitted ? fitZoom : state.zoom;
+  const wholePage = state.fitted && !!state.page;
+  // Until the page is measured, a whole-page tab shows at fit.
+  const shownFit = wholePage && pageZoom !== undefined ? pageZoom : fitZoom;
+  const zoom = state.fitted ? shownFit : state.zoom;
   const stopScrollRestore = useScrollMemory({ rootRef, scrollerRef, surface: "preview", enabled });
   const savedState = useRef(state);
   useEffect(() => {
     if (savedState.current === state) return;
     savedState.current = state;
-    memory?.save({ zoom: { zoom: state.zoom, fitted: state.fitted } });
+    memory?.save({ zoom: { zoom: state.zoom, fitted: state.fitted, ...(state.page ? { page: true } : {}) } });
   }, [memory, state]);
 
   // Several wheel events can land before React renders; each must build on
@@ -92,8 +109,8 @@ export function useViewerZoom({
   const rendered = useRef(zoom);
   const anchor = useRef<{ x: number; y: number; fx: number; fy: number } | null>(null);
   const wheelCarry = useRef(0);
-  const latest = useRef({ min, max, fitZoom, enabled, wheel, fitted: state.fitted });
-  latest.current = { min, max, fitZoom, enabled, wheel, fitted: state.fitted };
+  const latest = useRef({ min, max, fitZoom, pageZoom, shownFit, enabled, wheel, fitted: state.fitted, wholePage });
+  latest.current = { min, max, fitZoom, pageZoom, shownFit, enabled, wheel, fitted: state.fitted, wholePage };
 
   // The zoomed content's box, in the scroller's visible coordinates.
   const contentBox = useCallback((scroller: HTMLElement) => {
@@ -170,7 +187,7 @@ export function useViewerZoom({
   );
 
   const fit = useCallback(() => {
-    if (latest.current.fitted && requested.current === latest.current.fitZoom) return;
+    if (latest.current.fitted && !latest.current.wholePage && requested.current === latest.current.fitZoom) return;
     requested.current = latest.current.fitZoom;
     wheelCarry.current = 0;
     stopScrollRestore();
@@ -178,14 +195,32 @@ export function useViewerZoom({
     setState({ zoom: latest.current.fitZoom, fitted: true });
   }, [pin, stopScrollRestore]);
 
+  const fitPage = useCallback(() => {
+    const { pageZoom, wholePage } = latest.current;
+    if (pageZoom === undefined || wholePage) return;
+    requested.current = pageZoom;
+    wheelCarry.current = 0;
+    stopScrollRestore();
+    if (!anchor.current && rendered.current !== pageZoom) pin();
+    setState({ zoom: pageZoom, fitted: true, page: true });
+  }, [pin, stopScrollRestore]);
+
   const apply = useCallback(
     (action: ZoomAction) => {
-      const { min, max, fitted, fitZoom } = latest.current;
+      const { min, max, fitted, shownFit } = latest.current;
       // From the level on screen: a pinch can leave `requested` a hair off it.
-      const from = fitted ? fitZoom : requested.current;
+      const from = fitted ? shownFit : requested.current;
       wheelCarry.current = 0;
-      if (action === "reset") fit();
-      else zoomTo(stepZoom(from, action === "in" ? 1 : -1, min, max));
+      if (action === "reset") {
+        fit();
+        return;
+      }
+      const direction = action === "in" ? 1 : -1;
+      let next = stepZoom(from, direction, min, max);
+      // A fit level is any number: a step the chip would show as the same
+      // level (Whole page's 66.6% to 67%) goes on to the next one.
+      if (Math.round(next * 100) === Math.round(from * 100)) next = stepZoom(next, direction, min, max);
+      zoomTo(next);
     },
     [fit, zoomTo],
   );
@@ -250,5 +285,5 @@ export function useViewerZoom({
     return () => root.removeEventListener("wheel", onWheel);
   }, [enabled, rootRef, scrollerRef, zoomTo]);
 
-  return { zoom, fitted: state.fitted, zoomTo, fit, apply, controls: { zoom, ...controls }, focus, stopScrollRestore };
+  return { zoom, fitted: state.fitted, wholePage, fitPage, zoomTo, fit, apply, controls: { zoom, ...controls }, focus, stopScrollRestore };
 }
