@@ -4,6 +4,7 @@ import { ChevronRightIcon, ZoomIcon } from "./icons";
 import {
   menuSections,
   placeSubmenu,
+  RESET_TO_OPENED,
   rowShortcut,
   type MenuItemRow,
   type MenuRow,
@@ -66,6 +67,7 @@ export default function ViewMenu({
         data-view-row={row.id}
         // The name is the action; the keys are said as its shortcut.
         aria-label={row.value ? `${row.label}, ${row.value}` : row.label}
+        aria-description={row.hint}
         aria-keyshortcuts={keys?.aria}
         disabled={row.disabled}
         title={row.title}
@@ -82,6 +84,7 @@ export default function ViewMenu({
         <span className="bp-menu__icon">{row.icon}</span>
         <span className="bp-menu__label">{row.label}</span>
         {row.value ? <span className="view-menu__value">{row.value}</span> : null}
+        {row.hint ? <span className="view-menu__value is-mono">{row.hint}</span> : null}
         {keys ? <Keys keys={keys.caps} /> : null}
         <span className="bp-menu__icon view-menu__end">
           {row.options ? <ChevronRightIcon /> : row.checked ? <CheckIcon size={12} /> : null}
@@ -179,7 +182,7 @@ function ZoomRow({ zoom }: { zoom: ZoomRowSpec }) {
           type="button"
           role="menuitem"
           className="view-menu__level"
-          title="Zoom level. Click to go back to how the file opened"
+          title={`Zoom level. ${zoom.resetHint ?? RESET_TO_OPENED}`}
           aria-label={`Zoom ${zoom.text}, reset`}
           onClick={zoom.onReset}
         >
