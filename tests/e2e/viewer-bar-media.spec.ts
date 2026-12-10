@@ -128,7 +128,9 @@ test("image: size and type, the chip, Actual pixels and every View row, by keybo
       `Zoom ${fitted}, reset`,
       "Zoom in",
       "Actual pixels",
+      "Background, Checkerboard",
       "Full screen",
+      "Copy image",
       ...share,
     ]);
     await b.walkTo("Actual pixels");
@@ -196,6 +198,8 @@ test("video: time and size, the speed chip, Playback and every View row, by keyb
     await expect(b.menu).toContainText("Playback");
     expect(await b.rows()).toEqual([
       "Volume, 100%",
+      "Speed, 1×",
+      "Loop",
       ...(pip ? ["Picture in picture"] : []),
       "Full screen",
       ...share,
@@ -261,7 +265,7 @@ test("audio: time, type and size, the speed chip and every View row, by keyboard
     // A sound has no full screen and no picture in picture.
     await b.view.focus();
     await page.keyboard.press("Enter");
-    expect(await b.rows()).toEqual(["Volume, 100%", ...share]);
+    expect(await b.rows()).toEqual(["Volume, 100%", "Speed, 1×", "Loop", ...share]);
     await b.walkTo("Volume, 100%");
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("ArrowLeft");
