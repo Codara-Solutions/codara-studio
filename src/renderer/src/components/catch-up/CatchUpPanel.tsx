@@ -165,7 +165,7 @@ export default function CatchUpPanel({
         answered = true;
         setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
       };
-      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply };
+      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, still: thread.moves.some((move) => move.key.startsWith("live:")), reply };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
     };
     if (session.fallback) {

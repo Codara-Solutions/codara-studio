@@ -681,9 +681,20 @@ test("a full-screen app that does not read the mouse is not sent anything: the h
     off();
   }));
 
-function press(reveal, needles) {
+test("while the agent shows a prompt in its pane, a press sends nothing: a line on screen is lit, another gets the hint", ({ reveal }) =>
+  withWindow(() => {
+    const agent = fakeAgent(transcript(150));
+    const { term, send } = agentTerm(agent);
+    const off = reveal.registerTerminalReveal(term, "pane-1", () => false, send);
+    assert.deepEqual(press(reveal, ["item number 60 of the list"], { still: true }), ["off-screen"]);
+    assert.deepEqual(press(reveal, [agent.screen()[10].text], { still: true }), ["shown"]);
+    assert.deepEqual(agent.sent, [], "no wheel report reaches a prompt");
+    off();
+  }));
+
+function press(reveal, needles, more = {}) {
   const replies = [];
-  window.dispatchEvent(new CustomEvent(reveal.TERMINAL_REVEAL_EVENT, { detail: { paneId: "pane-1", needles, reply: (value) => replies.push(value) } }));
+  window.dispatchEvent(new CustomEvent(reveal.TERMINAL_REVEAL_EVENT, { detail: { paneId: "pane-1", needles, ...more, reply: (value) => replies.push(value) } }));
   return replies;
 }
 

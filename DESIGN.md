@@ -1980,9 +1980,12 @@ terminal, where the agent is.
   wheel, or a newer press, ends it. Nothing but wheel reports is sent, so his
   draft and a running turn are untouched, and the view stays where the line
   is: his next wheel turn or Ctrl+End takes it back to the live end, as
-  after scrolling it himself. Not reached, or a full-screen program that
-  does not read the mouse (the wheel would be arrow keys there): "Not on
-  screen: scroll up in the terminal". A link in an answer opens instead; a press that ends a
+  after scrolling it himself. While the agent shows a prompt in its pane (a
+  permission, a choice) nothing is sent at all: a wheel there could move the
+  prompt's selection, and his next Enter would pick another answer. Not
+  reached, a prompt up, or a full-screen program that does not read the
+  mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
+  the terminal". A link in an answer opens instead; a press that ends a
   text selection is none. This is the panel's only interaction.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still

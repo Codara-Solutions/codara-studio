@@ -23,6 +23,12 @@ export interface TerminalRevealDetail {
   /** What to look for, best first: the first that is found is shown. */
   needles: string[];
   /**
+   * The agent shows a prompt in its pane (a permission, a choice): its view
+   * is not turned, since a wheel there could move the prompt's selection and
+   * his next Enter would then pick another answer.
+   */
+  still?: boolean;
+  /**
    * Called once by the pane's terminal: at once, or after it turned a
    * full-screen agent's view. Never when a newer press or his own key or
    * wheel took over first.
@@ -354,7 +360,7 @@ export function registerTerminalReveal(
     const modes = alternate && send ? captureTerminalScreenModes(term) : null;
     const col = Math.max(1, Math.floor(term.cols / 2));
     const row = Math.max(2, Math.floor(term.rows / 3));
-    const canTurn = modes !== null && wheelReport(modes, "up", col, row) !== null;
+    const canTurn = !detail.still && modes !== null && wheelReport(modes, "up", col, row) !== null;
     if (found && (found.row >= EDGE_ROWS || !canTurn)) {
       reveal(term, found);
       detail.reply("shown");
