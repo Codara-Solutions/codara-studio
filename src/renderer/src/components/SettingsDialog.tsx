@@ -1589,7 +1589,7 @@ function BrowserSettings() {
         <SettingsSection title="Zoom">
           <SelectRow
             title="Default zoom"
-            desc="The level a new browser tab opens at. A reset (Ctrl+0, or a click on the zoom level) goes back to it. Open tabs keep their level."
+            desc={`The level a new browser tab opens at. A reset (${IS_MAC ? "Cmd" : "Ctrl"}+0, or a click on the zoom level) goes back to it. Open tabs keep their level.`}
             setting="browser-default-zoom"
             width={120}
             value={String(normalizeBrowserDefaultZoom(preferences.browserDefaultZoom))}

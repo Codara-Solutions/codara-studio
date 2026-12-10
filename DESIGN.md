@@ -2242,3 +2242,39 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
   `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
   checks Freeze top row across a tab and a workspace switch.
+
+### Browser default zoom (2026-12, round 2)
+
+**Chosen:** two rows in Settings, Browser, Zoom, from the round 2 list the
+owner approved ("yes looks good!"): **Default zoom** (90%, 100%, 110% or
+125%; 100% unless changed) and **A zoom applies to** (This tab, the
+default, or The whole site).
+
+**Why:** the owner asked what to do "when in a browser what if I want to
+zoom in", and for a few more settings. A browser has both: a default page
+zoom, and a zoom that sticks to the site.
+
+**Rules it implies:**
+
+- A new browser tab opens at the default level. A tab saves the level it
+  opened at with its record, 100% too, so an open tab keeps its level when
+  the default changes; only a tab with none saved opens at it.
+- A reset goes to the default level, not to 100%, as Ctrl+0 does in a
+  browser: the chip's click, the View menu's level row and Ctrl+0 (Cmd+0)
+  alike. The chip and the row say where ("Click to reset to 110%").
+- With the whole site, the level belongs to the page's site, keyed as
+  Chromium keys its own zoom (the session and the host), so the app's level
+  and Chromium's never disagree. A level set there is the level of every
+  tab on that site, the next visit and after a restart; a site with none
+  of its own shows the default, and a reset forgets the site's level.
+  Switching to the whole site moves open tabs to their site's level.
+- The per-site levels hold only the site key and the level, at most 200
+  sites (the one set longest ago goes first). A logged-out tab's session
+  lives in memory, so its levels last for the run only.
+- An HTML file tab keeps its own zoom, which resets to 100%: these
+  settings are the browser's.
+- An agent's screenshot and pointer input already scale by the page's zoom
+  (`preview-input.ts`, `preview-target.ts`), so a default other than 100%
+  shifts neither; `tests/e2e/browser-default-zoom.spec.ts` checks both at
+  110%, and the levels, reset and both scopes across two tabs and a
+  restart; `scripts/test-browser-default-zoom.cjs` checks the pure parts.
