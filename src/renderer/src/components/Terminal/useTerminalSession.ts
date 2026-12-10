@@ -1974,8 +1974,19 @@ export function useTerminalSession({
           onCwdRef.current?.(cwd);
         }),
         registerSparkOpenHandler(term, (input) => onSparkOpenRef.current?.(input)),
-        // The Catch-up panel's press: scroll to where a line was said.
-        registerTerminalReveal(term, sessionId, () => readOnlyRef.current),
+        // The Catch-up panel's press: scroll to where a line was said. Not
+        // typed: a remote pane whose machine dropped refuses it instead of
+        // reconnecting.
+        registerTerminalReveal(
+          term,
+          sessionId,
+          () => readOnlyRef.current,
+          (data) => {
+            if (readOnlyRef.current || inputBlockedRef.current) return false;
+            void window.spark.pty.write(sessionId, data).catch(() => {});
+            return true;
+          },
+        ),
         // Tells Claude Code it runs in xterm.js, so it leaves the right-click
         // paste to this pane's quick edit instead of pasting a second time.
         // A mirror stays silent (the owning pane answers), and so does

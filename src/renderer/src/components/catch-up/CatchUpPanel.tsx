@@ -148,17 +148,25 @@ export default function CatchUpPanel({
     const timer = window.setTimeout(() => setHint(null), 4_000);
     return () => window.clearTimeout(timer);
   }, [hint]);
+  // A full-screen agent answers after turning its view: only the latest press's answer shows.
+  const pressRef = useRef(0);
   /** Returns the pane it shows, the one his keys go to after the press. */
   const reveal = (key: string, needles: string[]): string | null => {
     const pane = scope.pane;
     const session = scope.session;
     if (!pane || !session || !needles.some((needle) => needle.trim())) return null;
+    const press = ++pressRef.current;
     const send = () => {
-      let result: TerminalRevealResult | null = null;
-      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply: (value) => (result = result ?? value) };
+      let answered = false;
+      // No terminal answers (not drawn yet): it said nothing about the words.
+      setHint(null);
+      const reply = (result: TerminalRevealResult) => {
+        if (answered || press !== pressRef.current) return;
+        answered = true;
+        setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
+      };
+      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, reply };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
-      // No terminal answered (not drawn yet): it said nothing about the words.
-      setHint(result === null || result === "shown" ? null : { key, offScreen: result === "off-screen" });
     };
     if (session.fallback) {
       // The pane is not the focused one: go to it first, then look once it is drawn.
