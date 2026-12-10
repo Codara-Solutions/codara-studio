@@ -56,7 +56,7 @@ async function launchBrowser() {
 // Pages of mixed heights, so the scroll height never matches the saved one
 // and the restore keeps writing for its whole run (about 1.5 s).
 const HARNESS = `
-  import React, { useMemo, useRef, useState } from "react";
+  import React, { useEffect, useMemo, useRef, useState } from "react";
   import { createRoot } from "react-dom/client";
   import DocumentBar from "./src/renderer/src/components/viewer-bar/DocumentBar";
   import { usePublishDocumentPager, usePublishDocumentRows } from "./src/renderer/src/components/viewer-bar/documentPager";
@@ -69,18 +69,28 @@ const HARNESS = `
   const params = new URLSearchParams(location.search);
   // A zoom saved on the tab, without Whole page.
   const savedZoom = params.get("zoom") ? Number(params.get("zoom")) : undefined;
-  // saved=1: a saved scroll; saved=2: the same, on a tab saved in Whole page.
+  // saved=1: a saved scroll; saved=2: the same, on a tab saved in Whole page;
+  // saved=3: as 2, but saved at the size the document has now, so the restore
+  // ends at once. As in the PDF viewer, the page field is ready (and reads
+  // page 1) before the restore may start (window.__restore), and the level
+  // moves right behind the restore (bump, in Viewer).
   const savedScroll = { preview: { top: 3000, left: 0, height: 5000, width: 800 } };
+  const wholePageZoom = { zoom: 1, fitted: true, page: true };
   const saved = params.get("saved") === "1"
     ? { scroll: savedScroll }
     : params.get("saved") === "2"
-      ? { scroll: savedScroll, zoom: { zoom: 1, fitted: true, page: true } }
+      ? { scroll: savedScroll, zoom: wholePageZoom }
       : savedZoom !== undefined
         ? { zoom: { zoom: savedZoom, fitted: false } }
         : undefined;
+  const bump = params.get("saved") === "3";
+  const savedNow = () => {
+    const el = document.querySelector(".scroller");
+    return { scroll: { preview: { top: 1000, left: 0, height: el ? el.scrollHeight : 5000, width: el ? el.scrollWidth : 800 } }, zoom: wholePageZoom };
+  };
   // The viewer's lowest zoom, as an image passes it (its fit, when below 10%).
   const minZoom = params.get("min") ? Number(params.get("min")) : undefined;
-  const memory = { read: () => saved, save: () => {} };
+  const memory = { read: () => (bump ? savedNow() : saved), save: () => {} };
   // A Whole page level the chip rounds to a zoom step (66.6% shows as 67%).
   // window.__setPane resizes the pane and gives Whole page's level for it,
   // as the PDF and Word viewers measure it (undefined: not measured yet).
@@ -93,11 +103,17 @@ const HARNESS = `
     window.__setPane = setPane;
     const { pageZoom } = pane;
     // As PdfPreview and DocxPreview: Whole page can fit below 50%.
-    const viewerZoom = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: minZoom ?? Math.min(0.5, pageZoom ?? 0.5), max: 3, pageZoom });
+    const [enabled, setEnabled] = useState(!bump);
+    window.__restore = () => setEnabled(true);
+    const viewerZoom = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: minZoom ?? Math.min(0.5, pageZoom ?? 0.5), max: 3, pageZoom, enabled });
     const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
     usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
     const pager = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
     usePublishDocumentRows({ ready: pageZoom !== undefined, zoom: viewerZoom, pager });
+    // After the hooks above, so it runs right behind the restore's own effect.
+    useEffect(() => {
+      if (bump && enabled) setPane({ height: 500, pageZoom: 0.52 });
+    }, [enabled]);
     window.__zoom = zoom;
     return (
       <div ref={rootRef} className="viewer-root" style={{ height: pane.height }}>
@@ -172,7 +188,7 @@ async function main() {
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     const url = (saved, wholePage = "", zoom = "", min = "") =>
-      `file://${path.join(directory, "index.html")}?saved=${saved === 2 ? 2 : saved ? 1 : 0}&page=${wholePage}&zoom=${zoom}&min=${min}`;
+      `file://${path.join(directory, "index.html")}?saved=${typeof saved === "number" ? saved : saved ? 1 : 0}&page=${wholePage}&zoom=${zoom}&min=${min}`;
     const field = page.getByRole("textbox", { name: /^Page, of 6$/ });
     const scrollTop = () => page.locator(".scroller").evaluate((el) => el.scrollTop);
     const frames = (n) =>
@@ -316,6 +332,19 @@ async function main() {
       await frames(5);
       const { top, height } = await page.locator(".scroller").evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight }));
       assert.ok(Math.abs(top - (3000 / 5000) * height) <= 2, `the saved place is still restoring (at ${top} of ${height})`);
+    });
+
+    await test("a tab reopened in Whole page keeps its saved scroll when the level moves right after the restore", async () => {
+      // The restore ends as soon as the pages have their saved size. The
+      // scrollbar that comes with them moves the level in that same frame,
+      // before the page field has read the place: no jump to page 1.
+      await page.goto(url(3, "0.5"));
+      await expect(field).toHaveValue("1");
+      await page.evaluate(() => window.__restore());
+      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("52%");
+      await frames(10);
+      assert.ok((await scrollTop()) >= 900, `the saved place is kept (at ${await scrollTop()})`);
+      await expect(field).not.toHaveValue("1");
     });
 
     await test("an image whose fit is below 10% keeps that fit as its lowest zoom", async () => {
