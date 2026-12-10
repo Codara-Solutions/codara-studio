@@ -4,6 +4,9 @@
 
 export type SlideMove = "next" | "previous" | "first" | "last";
 
+/** The deck's slides as pptx-preview drew them, in order. */
+export const SLIDE_SELECTOR = ".pptx-preview-slide-wrapper";
+
 /**
  * The scale a slide of `slide` CSS px is drawn at in a pane of `pane` px,
  * less `pad` px on each side. Whole: the whole slide fits; otherwise only its
@@ -56,9 +59,6 @@ export function deckText(slides: string[][]): string {
     .join("\n\n");
 }
 
-/** The deck's slides as pptx-preview drew them, in order. */
-export const SLIDE_SELECTOR = ".pptx-preview-slide-wrapper";
-
 /**
  * A still copy of a drawn slide, for the strip and the show. It loses the
  * deck's class (the page field and the strip's own rule count those) and the
@@ -83,9 +83,9 @@ function textOf(node: Node): string {
 }
 
 /**
- * One rendered slide's text, in the order it was drawn: each paragraph a
- * line, a table one line per row with its cells between " | ". Chart labels
- * are pictures of data, not the slide's words, and are left out.
+ * One drawn slide's text, in the order it was drawn: each paragraph a line,
+ * a table one line per row with its cells between " | ". Chart labels are
+ * pictures of data, not the slide's words, and are left out.
  */
 export function slideLines(slide: Element): string[] {
   const lines: string[] = [];
