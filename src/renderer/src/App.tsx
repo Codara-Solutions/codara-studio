@@ -23,6 +23,7 @@ import type {
   WorkerSessionSummary,
   Workspace,
   WorkspaceGroup,
+  MarkupOpenMode,
 } from "@shared/types";
 import {
   DEFAULT_TOAST_DURATION_MS,
@@ -900,6 +901,7 @@ export default function App() {
     activeWorkspace?.cwd,
     settings.terminalScrollbackLineLimit,
     preferences.restoreAgentSessions === true,
+    preferences.rememberFileViews !== false,
   );
 
   // Agent hibernation: stop finished, untouched agent terminals (any pane but
@@ -7426,6 +7428,7 @@ export default function App() {
               onPinDiffTab={tabs.pinDiffTab}
               pickerHints={pickerHints}
               closeTabsOnMiddleClick={shortcutPreferences.closeTabsOnMiddleClick}
+              markupOpenMode={preferences.markupOpenMode}
             />
           )}
         </main>
@@ -8091,6 +8094,8 @@ interface WorkspaceProps {
   // reading usePreferences inside Workspace) so the memo only re-renders when
   // this value actually flips.
   closeTabsOnMiddleClick: boolean;
+  // Settings, "Markdown and HTML open in", for the editor panes (EditorPane).
+  markupOpenMode: MarkupOpenMode;
 }
 
 // Memoized: every prop is either referentially stable (the `tabs` object,
@@ -8143,6 +8148,7 @@ const Workspace = React.memo(function Workspace({
   onPinDiffTab,
   pickerHints,
   closeTabsOnMiddleClick,
+  markupOpenMode,
 }: WorkspaceProps) {
   // Destructure the tabs methods we need. useTabs returns a memoized API whose
   // methods are stable for the hook's lifetime, so destructuring here gives us
@@ -9013,6 +9019,7 @@ const Workspace = React.memo(function Workspace({
               onViewChange={setEditorView}
               onClose={handleTabClose}
               onSaved={onFileSaved}
+              markupOpenMode={markupOpenMode}
             />
           </Suspense>
         )}

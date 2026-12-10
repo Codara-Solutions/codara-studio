@@ -21,7 +21,7 @@ import {
   setSearchQuery,
 } from "@codemirror/search";
 import { vim } from "@replit/codemirror-vim";
-import type { FsEntry } from "@shared/types";
+import type { FsEntry, MarkupOpenMode } from "@shared/types";
 
 import {
   buildSharedExtensions,
@@ -84,6 +84,7 @@ import {
   type EditorViewPatch,
   type EditorViewState,
 } from "../tabs/editorView";
+import { firstOpenMode } from "../tabs/fileViews";
 
 // Path-based detection used to decide whether to expose the "Preview" toggle
 // and listen for the markdown.togglePreview shortcut. Keeping this co-located
@@ -125,6 +126,10 @@ interface Props {
   // The view set in this tab before (EditorTab.view), and where changes go.
   view?: EditorViewState;
   onViewChange?: (path: string, patch: EditorViewPatch) => void;
+  // Settings, "Markdown and HTML open in", as the window has already loaded
+  // it: this pane's own preferences start from the defaults until they load,
+  // and a file would first open in the other mode.
+  markupOpenMode?: MarkupOpenMode;
 }
 
 const VIEW_SAVE_DELAY_MS = 250;
@@ -162,7 +167,7 @@ function formatBytes(n: number): string {
 }
 
 const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
-  { file, onDirtyChange, onSaved, onClose, active = true, focused = active, view, onViewChange },
+  { file, onDirtyChange, onSaved, onClose, active = true, focused = active, view, onViewChange, markupOpenMode },
   ref,
 ) {
   const path = file.path;
@@ -275,9 +280,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     };
   }, [flushView]);
 
-  // Data and visual documents open in preview; markdown opens in the editor,
-  // unless the person chose otherwise in this tab.
-  const defaultMode: ViewMode = toggleKind || isCsv ? "preview" : "edit";
+  // Data and visual documents open in preview; Markdown, HTML and SVG as
+  // Settings says (markupOpenMode), unless the person chose otherwise for
+  // this file.
+  const { preferences, setPreference } = usePreferences();
+  const defaultMode: ViewMode = firstOpenMode(
+    isCsv ? "csv" : isMarkdown ? "markdown" : toggleKind ? "markup" : "other",
+    markupOpenMode ?? preferences.markupOpenMode,
+  );
   const [viewMode, setViewModeState] = useState<ViewMode>(() => viewMemory.read()?.mode ?? defaultMode);
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
@@ -330,7 +340,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
   const cmRef = useRef<ReactCodeMirrorRef>(null);
-  const { preferences, setPreference } = usePreferences();
   const wrapOn = resolveWordWrap(preferences.editorWordWrap, path);
   const wrapOnRef = useRef(wrapOn);
   wrapOnRef.current = wrapOn;

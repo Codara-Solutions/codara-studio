@@ -60,6 +60,7 @@ export const PREFERENCE_TOGGLES = {
   autosaveEnabled: defaultOff("autosaveEnabled"),
   inlineAutocompleteEnabled: defaultOff("inlineAutocompleteEnabled"),
   quickOpenAnywhere: defaultOn("quickOpenAnywhere"),
+  rememberFileViews: defaultOn("rememberFileViews"),
   restoreAgentSessions: defaultOff("restoreAgentSessions"),
   restoreTerminalOutput: defaultOn("restoreTerminalOutput"),
   catchUpPanel: defaultOn("catchUpPanel"),

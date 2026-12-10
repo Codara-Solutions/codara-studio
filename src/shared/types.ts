@@ -1327,6 +1327,11 @@ export interface NotificationChannelsPref {
 export type EditorWordWrap = "auto" | "on" | "off";
 export const EDITOR_WORD_WRAP_VALUES: readonly EditorWordWrap[] = ["auto", "on", "off"];
 
+// The mode Markdown, HTML and SVG files open in when nothing was set for the
+// file: "auto" opens Markdown in Edit and HTML or SVG in Preview.
+export type MarkupOpenMode = "auto" | "preview" | "edit";
+export const MARKUP_OPEN_MODES: readonly MarkupOpenMode[] = ["auto", "preview", "edit"];
+
 export interface AppPreferences {
   theme: ThemePref;
   vimMode: boolean;
@@ -1437,6 +1442,12 @@ export interface AppPreferences {
   // Quick Open (Mod+P) also lists matching files anywhere in the home folder,
   // below the workspace's own. Default on.
   quickOpenAnywhere?: boolean;
+  // A file opens again with the view it was left with (mode, zoom, scroll,
+  // View toggles), after its tab closed too (tabs/fileViews.ts). Default on.
+  rememberFileViews?: boolean;
+  // What Markdown, HTML and SVG files open in the first time (every time
+  // when rememberFileViews is off).
+  markupOpenMode: MarkupOpenMode;
   // "Create copy branch" setup command, keyed by absolute repo cwd. Run live
   // in a terminal in the new worktree after creation. Repos with no entry use
   // DEFAULT_COPY_BRANCH_SETUP_COMMAND.
@@ -1694,6 +1705,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   linkOpenTarget: "system",
   terminalLinkMenu: true,
   quickOpenAnywhere: true,
+  rememberFileViews: true,
+  markupOpenMode: "auto",
   copyBranchSetupCommandByRepo: {},
   quickCommands: [],
   terminalRightClick: "paste",

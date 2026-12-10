@@ -76,6 +76,7 @@ import {
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
 import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
+import { createFileViewMemory, viewsLeaving } from "./fileViews";
 import { mergeTabView, sanitizeDiffTabView, savesTabView, withoutRunOnlyTabViews, type ScopedTabView } from "./tabView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
@@ -1759,6 +1760,9 @@ export function useTabs(
   // replay output and `--resume`. False (default, and pre-preferences-load)
   // persists layout/cwd only — the fresh-shell contract.
   persistAgentState = false,
+  // Mirrors the rememberFileViews preference: a file opens again with the
+  // view it was left with, after its tab closed too (fileViews.ts).
+  rememberFileViews = true,
 ): UseTabsApi {
   const normalizedTerminalScrollbackLineLimit = normalizeTerminalScrollbackLineLimit(
     terminalScrollbackLineLimit,
@@ -1857,6 +1861,12 @@ export function useTabs(
   terminalScrollbackLineLimitRef.current = normalizedTerminalScrollbackLineLimit;
   const persistAgentStateRef = useRef(persistAgentState);
   persistAgentStateRef.current = persistAgentState;
+  const rememberFileViewsRef = useRef(rememberFileViews);
+  rememberFileViewsRef.current = rememberFileViews;
+  const fileViews = useMemo(() => createFileViewMemory(window.localStorage, () => rememberFileViewsRef.current), []);
+  useEffect(() => {
+    if (!rememberFileViews) fileViews.forget();
+  }, [rememberFileViews, fileViews]);
   const quitActiveAgentPaneIdsRef = useRef<ReadonlySet<string> | null>(null);
 
   // Cold-layout prefetch. Enumerating keys is cheap; each JSON parse is placed
@@ -2187,6 +2197,7 @@ export function useTabs(
           curr.filter((t) => t.id !== id),
           id,
         );
+        for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId((active) => {
           if (active !== id) return active;
           // Nearest free (non-run-owned) neighbor, else null (no eligible
@@ -2197,7 +2208,7 @@ export function useTabs(
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose],
+    [fireDispose, fileViews],
   );
 
   const closeOthers = useCallback(
@@ -2216,11 +2227,12 @@ export function useTabs(
           disposeTerminalTabPanes(t);
           fireDispose(t.id);
         }
+        for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId(keepId);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose],
+    [fireDispose, fileViews],
   );
 
   // Read the latest tabs through a ref so cycleBy keeps a stable identity
@@ -4548,14 +4560,16 @@ export function useTabs(
   const openEditorTab = useCallback((entry: FsEntry, options: OpenEditorOptions = {}): TabId => {
     const ids = { editor: makeId("editor"), host: makeId("term"), targetCell: makeId("dock"), sourceCell: makeId("dock") };
     let editorId = ids.editor;
+    const remembered = fileViews.recall(entry.path);
     setTabs((curr) => {
-      const result = openEditor(curr, activeIdRef.current, entry, options, ids);
+      const result = openEditor(curr, activeIdRef.current, entry, options, ids, remembered);
+      for (const view of viewsLeaving(curr, result.tabs)) fileViews.remember(view);
       editorId = result.editorId;
       setActiveId(result.activeId);
       return normalizeTerminalTitles(result.tabs);
     });
     return editorId;
-  }, []);
+  }, [fileViews]);
 
   const pinEditorTab = useCallback((id: TabId) => {
     setTabs((curr) =>
@@ -4604,13 +4618,22 @@ export function useTabs(
   }, []);
 
   const setEditorView = useCallback(
-    (id: TabId, path: string, patch: EditorViewPatch) =>
+    (id: TabId, path: string, patch: EditorViewPatch) => {
+      if (rememberFileViewsRef.current) {
+        // A pane saves what still waits in it as it unmounts, after its tab
+        // closed: the file's remembered record takes it then.
+        const tab = [tabsRef.current, ...Array.from(liveWorkspaceTabsRef.current.values(), (live) => live.tabs)]
+          .flat()
+          .find((t): t is EditorTab => t.id === id && t.kind === "editor" && t.path === path);
+        fileViews.remember(mergeEditorView(tab ? tab.view : fileViews.recall(path), path, patch));
+      }
       updateTabView(id, (tab) => {
         if (tab.kind !== "editor" || tab.path !== path) return tab;
         const view = mergeEditorView(tab.view, path, patch);
         return view === tab.view ? tab : { ...tab, view };
-      }),
-    [updateTabView],
+      });
+    },
+    [updateTabView, fileViews],
   );
 
   const setTabView = useCallback(
