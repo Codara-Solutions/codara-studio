@@ -704,8 +704,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       // rather than throwing into the React tree.
     }
   }, []);
+  // What the editor holds when it is on screen: `doc.content` is the text as
+  // loaded (typed text only reaches it for a CSV) until a save reloads it.
   const handleCopy = useCallback(async () => {
-    if (doc.status === "ready") await copyText(doc.content);
+    if (doc.status !== "ready") return;
+    const view = cmRef.current?.view;
+    await copyText(view ? view.state.doc.toString() : doc.content);
   }, [doc, copyText]);
 
   const focusEditor = useCallback(() => {
@@ -985,7 +989,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 5, background: "var(--bg)" }} />
         )}
         {codeVisible && (
-          <div ref={editorHostRef} className="codara-find-host">
+          <div ref={editorHostRef} className="codara-find-host codara-editor-host">
             <CodeMirror
               ref={cmRef}
               value={doc.content}

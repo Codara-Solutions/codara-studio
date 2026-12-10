@@ -234,6 +234,16 @@ test("code: Copy source, Go to line on Ctrl G and from the menu, full screen on 
     await b.row("Copy source").click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(CODE);
     await expect(b.view).toContainText("Copied");
+    // What the editor holds, typed text included, before any save.
+    await editor(page).click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("// typed");
+    await b.open();
+    await b.row("Copy source").click();
+    await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(`${CODE}// typed`);
+    await editor(page).click();
+    await page.keyboard.press("Control+z");
+    await expect(editor(page)).not.toContainText("// typed");
     if (SHOTS) {
       await shot(page, "code-copy-source", async () => {
         await b.open();
@@ -281,6 +291,13 @@ test("code: Copy source, Go to line on Ctrl G and from the menu, full screen on 
     await editor(page).click();
     await page.keyboard.press("Escape");
     await page.waitForTimeout(200);
+    expect(await editorFullScreen(page)).toBe(true);
+    // Escape in the editor's find bar closes the bar and keeps full screen.
+    const findBar = page.locator(".codara-find:visible");
+    await page.keyboard.press("Control+f");
+    await expect(findBar.getByRole("textbox", { name: "Find" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(findBar).toHaveCount(0);
     expect(await editorFullScreen(page)).toBe(true);
     await b.open();
     await expect(b.row("Leave full screen")).toHaveAttribute("aria-keyshortcuts", "F11");
