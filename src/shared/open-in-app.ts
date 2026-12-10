@@ -11,13 +11,17 @@ import { PREVIEW_EXTENSIONS, type PreviewKind } from "./preview-kind";
 // Left out on purpose: HTML, SVG and XML (a browser, which runs their
 // scripts), every script language a common installer registers to run on a
 // double-click (.py, .js, .rb, .pl, .php, .ps1, .sh, ...), the Office types
-// that carry macros (.docm, .xlsm, .pptm, ...), and anything with no
-// extension. A type missing here only hides the row.
+// that carry macros (.docm, .xlsm, .pptm, ...), the slide show .ppsx, and
+// anything with no extension. A type missing here only hides the row.
 
 const VIEWER_KINDS: readonly PreviewKind[] = ["image", "pdf", "video", "audio", "docx", "pptx", "spreadsheet"];
 
-/** Office types that can carry macros. Office asks before running them, but the row never relies on that. */
-const MACRO_TYPES = new Set(["docm", "dotm", "pptm", "ppsm", "potm", "xlsm", "xltm"]);
+/**
+ * Office types left out: those that can carry macros (Office asks before
+ * running them, but the row never relies on that), and .ppsx, which opens
+ * straight into a slide show where a shape can run a program on mouse-over.
+ */
+const MACRO_TYPES = new Set(["docm", "dotm", "pptm", "ppsm", "ppsx", "potm", "xlsm", "xltm"]);
 
 /**
  * Text and source types: no common system or installer opens these by
@@ -34,7 +38,7 @@ const TEXT_TYPES = [
   "diff", "patch", "rst",
 ] as const;
 
-export const OPEN_IN_APP_EXTENSIONS: ReadonlySet<string> = new Set([
+const OPEN_IN_APP_EXTENSIONS: ReadonlySet<string> = new Set([
   ...VIEWER_KINDS.flatMap((kind) => PREVIEW_EXTENSIONS[kind]).filter((ext) => !MACRO_TYPES.has(ext)),
   ...TEXT_TYPES,
 ]);

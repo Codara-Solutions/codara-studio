@@ -89,7 +89,8 @@ async function main() {
     await test("each of the ten file types opens, and the system gets the file's own path", async () => {
       const names = ["notes.md", "main.ts", "report.pdf", "table.csv", "book.xlsx", "letter.docx", "deck.pptx", "photo.png", "clip.mp4", "tone.mp3"];
       for (const name of names) {
-        const at = file(name, "content\n");
+        // Office Open XML files are zips; the others need no particular start.
+        const at = file(name, /\.(xlsx|docx|pptx)$/.test(name) ? Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14]) : "content\n");
         const { result, opened } = await open(at);
         assert.deepEqual(result, { ok: true }, name);
         assert.deepEqual(opened, [fs.realpathSync(at)], name);
@@ -106,7 +107,7 @@ async function main() {
         "desktop", "app", "command", "tool", "terminal", "appimage", "run", "sh", "bash", "zsh", "fish",
         "jar", "py", "pyw", "rb", "pl", "php", "lua", "applescript", "scpt", "workflow", "dll",
         "html", "htm", "xhtml", "mht", "svg", "xml", "xsl",
-        "docm", "dotm", "xlsm", "xltm", "pptm", "ppsm", "potm", "coraboard",
+        "docm", "dotm", "xlsm", "xltm", "pptm", "ppsm", "ppsx", "potm", "coraboard",
       ];
       for (const ext of types) {
         const at = file(`thing.${ext}`, "@echo off\n");
@@ -132,6 +133,17 @@ async function main() {
       await refused(file("linux.png", Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1])), "program");
       await refused(file("mac.mp4", Buffer.from([0xcf, 0xfa, 0xed, 0xfe])), "program");
       await refused(file("fat.mp3", Buffer.from([0xca, 0xfe, 0xba, 0xbe])), "program");
+      // An old binary Office file or RTF carries macros whatever its name, and
+      // Office opens it by its content.
+      const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+      await refused(file("old.xlsx", ole), "program");
+      await refused(file("old.docx", ole), "program");
+      await refused(file("old.csv", ole), "program");
+      await refused(file("rich.docx", "{\\rtf1\\ansi x}"), "program");
+      await refused(file("rich.csv", "{\\rtf1\\ansi x}"), "program");
+      // An Office Open XML name must hold a zip.
+      for (const name of ["plain.xlsx", "plain.docx", "plain.pptx", "plain.dotx", "plain.potx", "plain.xltx"]) await refused(file(name, "a,b\n"), "program");
+      assert.deepEqual((await open(file("real.xlsx", Buffer.from([0x50, 0x4b, 0x03, 0x04])))).result, { ok: true });
       // A file shorter than any signature, or empty, is fine.
       assert.deepEqual((await open(file("one.txt", "#"))).result, { ok: true });
       assert.deepEqual((await open(file("empty.txt", ""))).result, { ok: true });
@@ -147,6 +159,14 @@ async function main() {
       const { result, opened } = await open(path.join(dir, "alias.pdf"));
       assert.deepEqual(result, { ok: true });
       assert.deepEqual(opened, [fs.realpathSync(real)]);
+      // A link whose target is a network path is refused like the path itself.
+      const realpath = fs.promises.realpath;
+      fs.promises.realpath = async () => "//server/share/report.pdf";
+      try {
+        await refused(path.join(dir, "alias.pdf"), "remote");
+      } finally {
+        fs.promises.realpath = realpath;
+      }
       // A link with a script's name stays refused even when it reaches a PDF.
       fs.symlinkSync(real, path.join(dir, "start.bat"));
       await refused(path.join(dir, "start.bat"), "type");

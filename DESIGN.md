@@ -2416,8 +2416,8 @@ tab's file in the system's app for its type. No key, chooser or setting.
 - The types are an allow list in one shared table
   (`src/shared/open-in-app.ts`), read by the renderer to show the row and
   by main before opening: the previewers' picture, PDF, video, sound and
-  Office types less those that carry macros (.docm, .xlsm, .pptm, ...),
-  and text and source types.
+  Office types less those that carry macros (.docm, .xlsm, .pptm, ...)
+  and the slide show .ppsx, and text and source types.
 - Source types: one is on the list only when no common system or
   installer registers it to run on a double-click. So .ts, .rs, .go, .c,
   .java, .kt, .swift, .cs, .sql, .css and .txt, .md, .json, .yaml, .csv
@@ -2429,9 +2429,14 @@ tab's file in the system's app for its type. No key, chooser or setting.
 - Main opens only an existing regular file of a listed type under its own
   name and under the file a link reaches (which is what opens), with no
   executable bit (not checked on Windows) and first bytes that are not a
-  program or a script (`#!`, Windows, ELF, Mach-O). A Windows name ending
-  in a dot or a space or naming a stream, a network path and a path the
-  app may not read are refused.
+  program or a script (`#!`, Windows, ELF, Mach-O), nor an old binary
+  Office file or RTF (Office opens those by content, macros included); a
+  .docx, .xlsx or .pptx must be a zip. A Windows name ending in a dot or
+  a space or naming a stream, a network path (asked or reached through a
+  link) and a path the app may not read are refused.
+- Known limit: a macOS per-file "open with" attribute
+  (`com.apple.LaunchServices.OpenWith`) is not checked; git does not keep
+  it, and an agent that could set it can already run code.
 - A refusal says why on View: "Not opened: could run code", "File not
   found", "No app for this file type".
 - Not on HTML (it has Open in browser), a board, the browser pane or an

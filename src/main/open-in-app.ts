@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { isAbsolute } from "node:path";
-import { openInAppAllowed, type OpenInAppRefusal, type OpenInAppResult } from "@shared/open-in-app";
+import { openInAppAllowed, openInAppExtension, type OpenInAppRefusal, type OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 
 // "Open in default app": the check before a file goes to the operating
@@ -9,7 +9,8 @@ import { isRemotePath } from "@shared/remote";
 // workspace. A file opens only when it exists, is a regular file, its type is
 // on the shared allow list (src/shared/open-in-app.ts) under both the asked
 // name and the name it links to, it has no executable bit, and its first
-// bytes are not a program or a script. Anything else comes back as a reason
+// bytes are not a program, a script or a document format Office would run
+// macros from under another name. Anything else comes back as a reason
 // the bar can say, and nothing is opened.
 
 /**
@@ -19,14 +20,28 @@ import { isRemotePath } from "@shared/remote";
  */
 const PROGRAM_HEADS = ["2321", "4d5a", "7f454c46", "feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe"].map((hex) => Buffer.from(hex, "hex"));
 
-export function looksLikeProgram(head: Uint8Array): boolean {
-  return PROGRAM_HEADS.some((magic) => head.length >= magic.length && magic.every((byte, i) => head[i] === byte));
+/**
+ * First bytes of document formats that carry macros under any name: an old
+ * binary Office file (OLE) and RTF. Office opens these by their content, so
+ * "book.xlsx" holding an old macro workbook still reaches its macros.
+ */
+const MACRO_HEADS = ["d0cf11e0", "7b5c727466"].map((hex) => Buffer.from(hex, "hex"));
+
+/** Office Open XML types: the real file is a zip, so anything else under these names is refused. */
+const ZIP_TYPES = new Set(["docx", "dotx", "pptx", "potx", "xlsx", "xltx"]);
+const ZIP_HEAD = Buffer.from("504b0304", "hex");
+
+const startsWith = (head: Uint8Array, magic: Buffer) => head.length >= magic.length && magic.every((byte, i) => head[i] === byte);
+
+function looksLikeProgram(head: Uint8Array, ext: string | null): boolean {
+  if (PROGRAM_HEADS.some((magic) => startsWith(head, magic)) || MACRO_HEADS.some((magic) => startsWith(head, magic))) return true;
+  return ext !== null && ZIP_TYPES.has(ext) && !startsWith(head, ZIP_HEAD);
 }
 
 async function readHead(path: string): Promise<Uint8Array> {
   const file = await fs.open(path, "r");
   try {
-    const head = new Uint8Array(4);
+    const head = new Uint8Array(5);
     const { bytesRead } = await file.read(head, 0, head.length, 0);
     return head.subarray(0, bytesRead);
   } finally {
@@ -37,7 +52,7 @@ async function readHead(path: string): Promise<Uint8Array> {
 type Checked = { ok: true; path: string } | { ok: false; reason: OpenInAppRefusal };
 
 /** The path the system may open (links resolved), or why not. */
-export async function checkOpenInApp(target: unknown, platform: NodeJS.Platform = process.platform): Promise<Checked> {
+async function checkOpenInApp(target: unknown, platform: NodeJS.Platform = process.platform): Promise<Checked> {
   if (typeof target !== "string" || target.length === 0 || target.includes("\0")) return { ok: false, reason: "remote" };
   // An SSH path is not on this machine, and a Windows network or device path
   // (\\server\share, \\?\, \\.\) is not one the row is for.
@@ -47,11 +62,13 @@ export async function checkOpenInApp(target: unknown, platform: NodeJS.Platform 
     const real = await fs.realpath(target);
     // A link named report.pdf may point at a script: the file it reaches must pass too.
     if (!openInAppAllowed(real)) return { ok: false, reason: "type" };
+    // A link or junction may reach a network share: that is not a local file either.
+    if (/^[\\/]{2}/.test(real)) return { ok: false, reason: "remote" };
     const stat = await fs.stat(real);
     if (!stat.isFile()) return { ok: false, reason: "missing" };
     // Windows has no executable bit; elsewhere a file that has one may run.
     if (platform !== "win32" && (stat.mode & 0o111) !== 0) return { ok: false, reason: "program" };
-    if (looksLikeProgram(await readHead(real))) return { ok: false, reason: "program" };
+    if (looksLikeProgram(await readHead(real), openInAppExtension(real))) return { ok: false, reason: "program" };
     return { ok: true, path: real };
   } catch {
     return { ok: false, reason: "missing" };
