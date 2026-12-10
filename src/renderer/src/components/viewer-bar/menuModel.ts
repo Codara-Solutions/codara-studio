@@ -14,6 +14,7 @@ export interface MenuOption {
   /** Muted text after the label, as "comma" after Auto-detect. */
   hint?: string;
   selected?: boolean;
+  disabled?: boolean;
   onSelect: () => void;
 }
 
@@ -34,6 +35,11 @@ export interface MenuItemRow {
   value?: string;
   /** A list to choose from: the row opens a sub-menu. */
   options?: MenuOption[];
+  /**
+   * Its options are toggles, several on at once (the columns shown): each is
+   * checked or not, and a pick leaves the list open for the next one.
+   */
+  multiple?: boolean;
   disabled?: boolean;
   title?: string;
   /** Leaves the menu open after the row runs (a toggle someone may flip back). */
@@ -85,7 +91,7 @@ export type MenuSection =
 export function menuSections(spec: ViewMenuSpec): MenuSection[] {
   const sections: MenuSection[] = [];
   if (spec.zoom) sections.push({ id: "zoom", zoom: spec.zoom });
-  else if (spec.playback?.length) sections.push({ id: "playback", title: null, rows: spec.playback });
+  else if (spec.playback?.length) sections.push({ id: "playback", title: "Playback", rows: spec.playback });
   if (spec.view?.length) sections.push({ id: "view", title: "View", rows: spec.view });
   if (spec.extra?.rows.length) sections.push({ id: "extra", title: spec.extra.title, rows: spec.extra.rows });
   if (spec.share?.length) sections.push({ id: "share", title: "Share", rows: spec.share });
