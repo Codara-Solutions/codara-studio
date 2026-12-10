@@ -280,6 +280,8 @@ const ROWS = [
   "Find",
 ];
 
+// A slides tab's own rows (viewer-bar-slides.spec.ts runs them).
+const SLIDE_ROWS = [...ROWS.slice(0, 3), "Whole slide", "Full screen", "Copy text", ...ROWS.slice(4)];
 /** A PDF's and a Word document's rows: Whole page in View, the copies first in Share. */
 const documentRows = (markdown: boolean) => [
   "Zoom out",
@@ -559,7 +561,7 @@ test("Slides: slide field, chip, menu zoom, full screen, copy path, reveal and f
     await expect(b.field).toHaveValue("1");
     await page.setViewportSize({ width: 1400, height: 900 });
     if (SHOTS) await shots(page, "pptx");
-    await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet");
+    await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet", SLIDE_ROWS);
   } finally {
     await app.close();
   }

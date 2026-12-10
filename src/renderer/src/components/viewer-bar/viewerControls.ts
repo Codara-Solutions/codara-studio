@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from "reac
 import type { ZoomAction } from "../zoom/zoom-math";
 import type { CsvViewHandle } from "./dataMenus";
 import type { DocumentViewHandle } from "./documentMenus";
+import type { SlidesViewHandle } from "./slidesMenus";
 
 // What a viewer inside a file tab hands up to the tab's bar: its zoom, the
 // tools only it can run (an HTML page's reload and developer tools) and a CSV
@@ -36,7 +37,8 @@ export interface ViewerControls {
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;
-  /** A PDF or Word document's own rows: Whole page. */
+  slides?: SlidesViewHandle;
+  /** A PDF's, Word document's or deck's own rows: Whole page (Whole slide in a deck). */
   document?: DocumentViewHandle;
 }
 

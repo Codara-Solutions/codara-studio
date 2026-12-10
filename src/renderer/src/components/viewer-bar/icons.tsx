@@ -132,3 +132,13 @@ export function ChevronRightIcon({ size = 11 }: IconProps) {
     </Glyph>
   );
 }
+
+/** A slide inside the pane's corners (a slides tab's Whole slide). */
+export function WholeSlideIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="3.4" y="4.4" width="7.2" height="5.2" rx="0.6" />
+      <path d="M1.8 4V1.8H4M10 1.8h2.2V4M12.2 10v2.2H10M4 12.2H1.8V10" />
+    </Glyph>
+  );
+}

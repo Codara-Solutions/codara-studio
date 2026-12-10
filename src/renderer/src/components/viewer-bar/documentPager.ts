@@ -153,22 +153,24 @@ export function usePublishDocumentPager({
 }
 
 /**
- * Hands a PDF's or Word document's own rows up to the tab's bar: Whole page
- * (the zoom's fit to the page, which then shows the page that was being read
- * from its top, and shows it again from its top when the pane is resized)
- * and the copies.
+ * Hands a PDF's, Word document's or deck's own rows up to the tab's bar:
+ * Whole page, Whole slide in a deck (the zoom's fit to the page, which then
+ * shows the page that was being read from its top, and shows it again from
+ * its top when the pane is resized), and a PDF's and Word document's copies.
  */
 export function usePublishDocumentRows({
   ready,
   zoom,
   pager,
+  unit = "page",
   copyText,
   copyMarkdown,
 }: {
   ready: boolean;
   zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
   pager: { page: number; go: (page: number) => void };
-  copyText: () => Promise<string>;
+  unit?: DocumentViewHandle["unit"];
+  copyText?: () => Promise<string>;
   copyMarkdown?: () => Promise<string>;
 }): void {
   const pagerRef = useRef(pager);
@@ -206,8 +208,8 @@ export function usePublishDocumentRows({
     if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
   }, [wholePage, fitPage, apply]);
   const handle = useMemo<DocumentViewHandle | undefined>(
-    () => (ready ? { wholePage, toggleWholePage, copyText, copyMarkdown } : undefined),
-    [ready, wholePage, toggleWholePage, copyText, copyMarkdown],
+    () => (ready ? { unit, wholePage, toggleWholePage, copyText, copyMarkdown } : undefined),
+    [ready, unit, wholePage, toggleWholePage, copyText, copyMarkdown],
   );
   usePublishViewerControl("document", handle);
 }

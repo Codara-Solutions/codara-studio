@@ -2357,3 +2357,24 @@ looks good!").
   opened in another tab starts with the defaults.
 - `tests/e2e/viewer-media-rows.spec.ts` proves each row in the built app,
   the clipboard's picture included, and that it is kept.
+
+### Slides, first new rows (2026-12-10)
+
+The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
+(`viewer-bar/slidesMenus.tsx`).
+
+- View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
+  slide's name and icon, one fit model for the three. On, the zoom fits the
+  whole slide in the pane, not only its width, follows the pane and shows
+  the slide being read from its top. The chip shows its level ("56%"), a
+  zoom step goes on from there and turns it off, and the chip's reset goes
+  back to the width (100%). There is still no Fit button.
+- Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
+  its paragraphs; a table row as `a | b`; chart labels left out), with
+  "Copied" on View, or "No text to copy" and no check mark for a deck with
+  no text, the clipboard left as it was (as a PDF's Copy text does).
+- Whole slide rides on the tab's saved zoom (`page: true`), as Whole page
+  does, so a tab switch, a workspace switch or a restart brings it back.
+- `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits and
+  the saved flag; `tests/e2e/viewer-bar-slides.spec.ts` runs each row in the
+  built app, through a workspace and a tab switch.

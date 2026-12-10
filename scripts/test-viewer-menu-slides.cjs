@@ -1,0 +1,200 @@
+// A slides tab's View menu rows (Whole slide in View, Copy text in Share)
+// and the pure parts behind them: how big a slide is drawn at the width fit
+// and at Whole slide, and the deck's text as Copy text gives it. Whole slide
+// is the zoom's Whole page, the row a PDF has: one handle, one saved flag
+// (the zoom's `page`), no record of its own.
+//
+//   node scripts/test-viewer-menu-slides.cjs
+//
+// The rows working in the built app are tests/e2e/viewer-bar-slides.spec.ts.
+
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const esbuild = require("esbuild");
+
+const ROOT = path.resolve(__dirname, "..");
+const SRC = path.join(ROOT, "src", "renderer", "src");
+
+async function load() {
+  const out = await esbuild.build({
+    stdin: {
+      contents: [
+        'export * from "./components/viewer-bar/menuModel";',
+        'export * from "./components/viewer-bar/documentMenus";',
+        'export * from "./components/file-preview/slides";',
+        'export { sanitizeEditorView, mergeEditorView } from "./tabs/editorView";',
+        'export { ctrl } from "./shortcuts/chord";',
+      ].join("\n"),
+      resolveDir: SRC,
+      loader: "ts",
+    },
+    bundle: true,
+    format: "cjs",
+    platform: "node",
+    jsx: "automatic",
+    external: ["react", "react-dom", "react/jsx-runtime"],
+    loader: { ".css": "empty" },
+    alias: { "@shared": path.join(ROOT, "src", "shared") },
+    write: false,
+    logLevel: "silent",
+  });
+  const mod = { exports: {} };
+  // eslint-disable-next-line no-new-func
+  new Function("module", "exports", "require", out.outputFiles[0].text)(mod, mod.exports, require);
+  return mod.exports;
+}
+
+const tests = [];
+const test = (name, fn) => tests.push({ name, fn });
+const noop = () => {};
+
+function slides(over = {}) {
+  return { text: () => "", ...over };
+}
+
+/** What the deck's rows hook hands up: the zoom's Whole page, as a slide. */
+function doc(over = {}) {
+  return { unit: "slide", wholePage: false, toggleWholePage: noop, ...over };
+}
+
+function input(M, over) {
+  return {
+    zoom: { level: 1, apply: noop, focus: noop },
+    fullscreen: false,
+    findChord: M.ctrl("f"),
+    platform: "Linux x86_64",
+    run: { toggleFullscreen: noop, copyPath: noop, copy: noop, noText: noop, reveal: noop, find: noop },
+    ...over,
+  };
+}
+
+/** Each section drawn: its id, its heading and its rows' words. */
+function drawn(M, spec) {
+  return M.menuSections(spec).map((s) => (s.id === "zoom" ? ["zoom"] : [s.id, s.title, s.rows.map((r) => r.label)]));
+}
+
+test("a slides deck adds its rows to View and Share, in the fixed order", (M) => {
+  assert.deepEqual(drawn(M, M.documentViewMenu(input(M, { slides: slides(), document: doc() }))), [
+    ["zoom"],
+    ["view", "View", ["Whole slide", "Full screen"]],
+    ["share", "Share", ["Copy text", "Copy path", "Reveal in File Manager"]],
+    ["tools", "Tools", ["Find"]],
+  ]);
+});
+
+test("without a deck (PDF, Word, a deck still loading) the menu has no slide row", (M) => {
+  for (const value of [undefined, null]) {
+    const spec = M.documentViewMenu(input(M, { slides: value }));
+    assert.equal(spec.extra, undefined);
+    assert.deepEqual(spec.view.map((r) => r.id), ["fullscreen"]);
+    assert.ok(!M.menuSections(spec).flatMap((s) => (s.rows ?? []).map((r) => r.label)).includes("Whole slide"));
+    assert.deepEqual(spec.share.map((r) => r.id), ["copy-path", "reveal"]);
+  }
+});
+
+test("Whole slide is the Whole page row with a slide's name and icon: a toggle, as in a PDF", (M) => {
+  const off = M.documentViewMenu(input(M, { slides: slides(), document: doc() })).view[0];
+  assert.equal(off.id, "whole-slide");
+  assert.equal(off.checked, false);
+  const on = M.documentViewMenu(input(M, { slides: slides(), document: doc({ wholePage: true }) })).view[0];
+  assert.equal(on.checked, true);
+  // Exactly the PDF's row but for its words and icon: same toggle, no keys,
+  // and it closes the menu as Whole page does.
+  const page = M.documentViewMenu(input(M, { document: doc({ unit: "page", wholePage: true }) })).view[0];
+  assert.equal(page.label, "Whole page");
+  for (const key of ["checked", "keepOpen", "chord"]) assert.equal(on[key], page[key], key);
+  assert.equal(on.keepOpen, undefined);
+  assert.equal(on.chord, undefined);
+  // No Fit anywhere.
+  const labels = M.menuSections(M.documentViewMenu(input(M, { slides: slides(), document: doc() }))).flatMap((s) => (s.rows ?? []).map((r) => r.label));
+  assert.ok(!labels.some((label) => /fit/i.test(label)));
+});
+
+test("each slide row runs its own action; Copy text goes through the tab's copy", (M) => {
+  const ran = [];
+  const copied = [];
+  const handle = slides({ text: () => "Slide 1\nTitle" });
+  const base = input(M, {});
+  const spec = M.documentViewMenu({
+    ...base,
+    slides: handle,
+    document: doc({ toggleWholePage: () => ran.push("whole") }),
+    run: { ...base.run, copy: (text) => copied.push(text) },
+  });
+  spec.view[0].onSelect();
+  spec.share[0].onSelect();
+  assert.deepEqual(ran, ["whole"]);
+  // The tab's copy writes the clipboard and says Copied: the menu adds no second one.
+  assert.deepEqual(copied, ["Slide 1\nTitle"]);
+});
+
+test("a deck with no text keeps the clipboard and says No text to copy, as a PDF does", (M) => {
+  const said = [];
+  const base = input(M, {});
+  const spec = M.documentViewMenu({
+    ...base,
+    slides: slides({ text: () => "" }),
+    document: doc(),
+    run: { ...base.run, copy: () => said.push("Copied"), noText: () => said.push("No text to copy") },
+  });
+  assert.deepEqual(spec.share.map((r) => r.id), ["copy-text", "copy-path", "reveal"], "one Copy text, the deck's");
+  spec.share[0].onSelect();
+  assert.deepEqual(said, ["No text to copy"]);
+});
+
+test("a deck adds no section of its own (Present comes with presenting)", (M) => {
+  const spec = M.documentViewMenu(input(M, { slides: slides() }));
+  assert.equal(spec.extra, undefined);
+  assert.deepEqual(M.menuSections(spec).map((s) => s.id), ["zoom", "view", "share", "tools"]);
+});
+
+test("a slide's width fit is the zoom's 100%, and Whole slide is a zoom from it", (M) => {
+  const slide = { width: 1280, height: 720 };
+  const pad = { x: 24, y: 16 };
+  // Wide and short pane: the width alone would make the slide taller than
+  // the pane; Whole slide is the share of it that fits (the chip's 56%).
+  const wide = M.slideFit({ width: 1328, height: 432 }, slide, pad);
+  assert.equal(wide.scale, 1);
+  assert.equal(wide.whole, 400 / 720);
+  // Tall pane: the width is what limits, so Whole slide is the width fit itself.
+  const tall = M.slideFit({ width: 688, height: 900 }, slide, pad);
+  assert.equal(tall.scale, 0.5);
+  assert.equal(tall.whole, 1);
+  // Not laid out yet: drawn at 1, and no Whole slide level until measured.
+  assert.deepEqual(M.slideFit({ width: 0, height: 0 }, slide, pad), { scale: 1 });
+  // A pane smaller than its padding: never at 0 or below.
+  const tiny = M.slideFit({ width: 20, height: 20 }, slide, pad);
+  assert.ok(tiny.scale > 0 && tiny.whole > 0);
+});
+
+test("Copy text: slide by slide, numbered, a slide without text keeps its number", (M) => {
+  assert.equal(
+    M.deckText([["Title", "  Subtitle "], [], ["A | B", "", "1 | 2"]]),
+    "Slide 1\nTitle\nSubtitle\n\nSlide 2\n\nSlide 3\nA | B\n1 | 2",
+  );
+  assert.equal(M.deckText([]), "");
+});
+
+test("Whole slide is saved as the zoom's page flag, as Whole page is; no slides record", (M) => {
+  const file = "/deck.pptx";
+  const whole = M.mergeEditorView(undefined, file, { zoom: { zoom: 400 / 720, fitted: true, page: true } });
+  assert.deepEqual(whole.zoom, { zoom: 400 / 720, fitted: true, page: true });
+  assert.deepEqual(M.sanitizeEditorView(JSON.parse(JSON.stringify(whole))), whole);
+  // A record a first cut of the deck may have left behind is not read back.
+  assert.equal(M.sanitizeEditorView({ path: file, slides: { whole: true } }).slides, undefined);
+  assert.equal(M.mergeEditorView(whole, file, { slides: { whole: true } }).slides, undefined);
+});
+
+async function main() {
+  const M = await load();
+  for (const { name, fn } of tests) {
+    await fn(M);
+    console.log(`  PASS ${name}`);
+  }
+  console.log(`\n${tests.length} passed`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

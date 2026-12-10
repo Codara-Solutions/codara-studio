@@ -15,8 +15,10 @@
 //     drops what was typed.
 //   - Whole page and the zoom chip agree: the chip shows its level, a zoom
 //     step goes on from what the chip shows, and Whole page comes back.
-//   - With Whole page on, a pane resize shows the page being read from its
-//     top again, not part way down it.
+//   - With Whole page on (Whole slide in a deck), a pane resize shows the
+//     page being read from its top again, not part way down it, and that is
+//     the page read just before the resize: a scroll or a jump since Whole
+//     page was turned on leaves no older page for the resize to go back to.
 //   - A zoom below 50% (Whole page's own floor) comes back at its level when
 //     the tab mounts before the page is measured, and Zoom out never zooms in
 //     once the pane grows and the floor is back at 50%.
@@ -300,6 +302,38 @@ async function main() {
       await frames(5);
       assert.ok(Math.abs((await offset()) - 16) <= 1, `page 3 still shows from its top (at ${await offset()})`);
       await expect(field).toHaveValue("3");
+    });
+
+    await test("with Whole page on, a resize shows the page read just before it, after a scroll or a jump", async () => {
+      await page.goto(url(false, "0.5"));
+      const chip = page.getByTestId("viewer-zoom-level");
+      const offset = (n) =>
+        page.locator(".scroller").evaluate((el, i) => el.querySelectorAll(".page")[i].getBoundingClientRect().top - el.getBoundingClientRect().top, n - 1);
+      await field.fill("3");
+      await field.press("Enter");
+      await page.getByRole("button", { name: "View", exact: true }).click();
+      await page.getByRole("menuitemcheckbox", { name: "Whole page" }).click();
+      await expect(chip).toHaveText("50%");
+      await frames(5);
+      // Scrolled by a script, which none of the scroller's listeners see.
+      await page.locator(".scroller").evaluate((el) => {
+        el.scrollTop += el.querySelectorAll(".page")[4].getBoundingClientRect().top - el.getBoundingClientRect().top - 16;
+      });
+      await expect(field).toHaveValue("5");
+      await page.evaluate(() => window.__setPane({ height: 700, pageZoom: 0.7 }));
+      await expect(chip).toHaveText("70%");
+      await frames(5);
+      await expect(field).toHaveValue("5");
+      assert.ok(Math.abs((await offset(5)) - 16) <= 1, `page 5 shows from its top (at ${await offset(5)})`);
+      // A jump from the bar, then a resize: the page jumped to stays.
+      await field.fill("2");
+      await field.press("Enter");
+      await expect(field).toHaveValue("2");
+      await page.evaluate(() => window.__setPane({ height: 600, pageZoom: 0.6 }));
+      await expect(chip).toHaveText("60%");
+      await frames(5);
+      await expect(field).toHaveValue("2");
+      assert.ok(Math.abs((await offset(2)) - 16) <= 1, `page 2 shows from its top (at ${await offset(2)})`);
     });
 
     await test("a zoom below 50% comes back before the page is measured, and Zoom out never zooms in", async () => {
