@@ -1,15 +1,10 @@
-// "Open in default app" in the View menu: the main-process check that stands
-// between a click and the operating system, and the row on the ten file types
-// that have it.
+// "Open in default app": the main-process check between a click and the
+// system, and the row on the ten file types that have it. Every script and
+// program type must come back refused with nothing opened, and so must a
+// harmless name with an executable bit, a program's first bytes, or a link to
+// a script. The click in the built app is tests/e2e/viewer-open-in-app.spec.ts.
 //
 //   node scripts/test-open-in-app.cjs
-//
-// Opening a file runs whatever the system has registered for its type, and an
-// agent can write any file into a workspace. So every script and program type
-// is tried here and must come back refused with nothing opened, and so must a
-// harmless name on a file that has an executable bit, starts like a program,
-// or is a link to a script. The click in the built app is
-// tests/e2e/viewer-open-in-app.spec.ts.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -215,54 +210,30 @@ async function main() {
     const calls = [];
     const run = (name) => () => calls.push(name);
     const tab = (openInApp) => ({
-      path: "/w/file",
-      platform: "Linux x86_64",
-      shown: true,
-      fullscreen: false,
-      toggleFullscreen: noop,
-      boundsRef: { current: null },
-      notice: null,
-      say: noop,
-      copyPath: noop,
-      copyText: noop,
-      openInApp,
-      reveal: noop,
-      find: noop,
+      path: "/w/file", platform: "Linux x86_64", shown: true, fullscreen: false, toggleFullscreen: noop, boundsRef: { current: null },
+      notice: null, say: noop, copyPath: noop, copyText: noop, openInApp, reveal: noop, find: noop,
     });
     const tail = (rows) => ids(rows).slice(-3);
     const WITH = ["copy-path", "open-in-app", "reveal"];
 
+    const textMenu = (kind, openInApp, patch = {}) =>
+      M.fileViewMenu({
+        kind, preview: kind === "html", zoom: null, fullscreen: null, wrap: null, canShare: false, canCopySource: true, platform: "Linux x86_64", ...patch,
+        run: { copySource: noop, copyRichText: noop, copyPath: noop, reveal: noop, openInBrowser: noop, find: noop, goToLine: noop, openInApp },
+      });
+
     await test("the row: its words, and between Copy path and the reveal row on all ten types", async () => {
-      const file = (kind, patch = {}) =>
-        M.fileViewMenu({
-          kind,
-          preview: false,
-          zoom: null,
-          fullscreen: null,
-          wrap: null,
-          canShare: false,
-          canCopySource: true,
-          platform: "Linux x86_64",
-          ...patch,
-          run: {
-            toggleFullscreen: noop, toggleWrap: noop, toggleOutline: noop, share: noop, copySource: noop, copyRichText: noop,
-            copyPath: noop, reveal: noop, openInBrowser: noop, find: noop, goToLine: noop, openInApp: run("open"),
-          },
-        });
       const doc = M.documentViewMenu({
-        zoom: null,
-        fullscreen: false,
-        platform: "Linux x86_64",
+        zoom: null, fullscreen: false, platform: "Linux x86_64",
         run: { toggleFullscreen: noop, copyPath: noop, copy: noop, noText: noop, reveal: noop, find: noop, openInApp: run("open") },
       });
       const t = tab(run("open"));
       const sheet = { rows: 1, markdown: () => "", freezeTopRow: false, toggleFreezeTopRow: noop };
       const player = (video) => M.playerViewMenu({ video, tab: t, volume: { id: "volume", custom: null }, speed: { rate: 1, set: noop }, loop: { on: false, toggle: noop }, pip: null });
       const menus = {
-        markdown: file("markdown"),
-        code: file("code"),
-        pdf: doc,
-        "word and slides": doc,
+        markdown: textMenu("markdown", run("open")),
+        code: textMenu("code", run("open")),
+        "pdf, word and slides": doc,
         csv: M.csvViewMenu({ table: false, csv: null, zoom: null, tab: t, wrap: null, toggleWrap: noop }),
         spreadsheet: M.sheetViewMenu({ zoom: null, tab: t, table: sheet }),
         image: M.imageViewMenu({ zoom: null, actualPixels: noop, background: "checker", setBackground: noop, copyImage: null, tab: t }),
@@ -280,16 +251,8 @@ async function main() {
     });
 
     await test("absent on HTML, on a board, on a remote file and where the tab does not offer it", async () => {
-      const html = M.fileViewMenu({
-        kind: "html", preview: true, zoom: null, fullscreen: null, wrap: null, canShare: false, canCopySource: true, platform: "Linux x86_64",
-        run: { copyPath: noop, reveal: noop, openInBrowser: noop, find: noop, openInApp: noop },
-      });
-      assert.ok(!ids(html.share).includes("open-in-app"), "HTML");
-      const remote = M.fileViewMenu({
-        kind: "code", preview: false, zoom: null, fullscreen: null, wrap: null, canShare: false, canCopySource: true, remote: true, platform: "Linux x86_64",
-        run: { copyPath: noop, reveal: noop, openInBrowser: noop, find: noop, goToLine: noop, openInApp: noop },
-      });
-      assert.ok(!ids(remote.share).includes("open-in-app"), "remote");
+      assert.ok(!ids(textMenu("html", noop).share).includes("open-in-app"), "HTML");
+      assert.ok(!ids(textMenu("code", noop, { remote: true }).share).includes("open-in-app"), "remote");
       const board = M.boardViewMenu({ zoom: null, tab: tab(noop), markdown: () => "" });
       assert.deepEqual(ids(board.share), ["copy-markdown", "copy-path", "reveal"], "board");
       const image = M.imageViewMenu({ zoom: null, actualPixels: noop, background: "checker", setBackground: noop, copyImage: null, tab: tab(null) });

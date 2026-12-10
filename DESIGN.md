@@ -2402,59 +2402,43 @@ The owner said "yes looks good!" to the page of new rows; a slides tab gets its 
 
 ### Open in default app (2026-12-10)
 
-**Chosen:** one row, **Open in default app**, in Share on ten types:
-Markdown, code and text, PDF, CSV, spreadsheet, Word, slides, image, video
-and audio, from the round 2 list the owner approved ("yes looks good!"). It
-sits between Copy path and the reveal row, in that order on all ten, and
-opens the tab's file in the app the system uses for its type. No key, no
-Open with chooser, no setting.
-
-**Why:** a file read in Studio often needs its own app next (Excel for a
-sheet, Preview or Acrobat for a PDF, an editor for code); Reveal only
-showed it in the file manager.
+**Chosen:** one row in Share on Markdown, code and text, PDF, CSV,
+spreadsheet, Word, slides, image, video and audio (round 2, "yes looks
+good!"), between Copy path and the reveal row on all ten. It opens the
+tab's file in the system's app for its type. No key, chooser or setting.
 
 **Rules it implies:**
 
-- Opening a file runs whatever the system has registered for its type,
-  and an agent can write any file into a workspace, so one click must
-  never run a program or a script. The check is in the main process
-  (`fs:openInDefaultApp`, `src/main/open-in-app.ts`), never only in the
-  renderer.
-- The types are an allow list, not a deny list, in one shared table
-  (`src/shared/open-in-app.ts`) that the renderer reads to show the row
-  and main reads again before opening. A type is on it only when the
-  systems Studio runs on open it in a viewer or an editor: the picture,
-  PDF, video, sound and Office types of the previewers (`preview-kind.ts`)
-  less the Office types that carry macros (.docm, .xlsm, .pptm, ...), and
-  a short list of text and source types.
-- Source files are the hard case: a source file's default app can be an
-  interpreter (Windows runs a .py with Python, a .js with Windows Script
-  Host). The rule: a source type is on the list only when no common system
-  or installer registers it to run on a double-click. So .ts, .tsx, .rs,
-  .go, .c, .cpp, .java, .kt, .swift, .cs, .sql, .css and the data and text
-  types (.txt, .md, .json, .yaml, .toml, .csv, ...) are on it; .py, .js,
-  .rb, .pl, .php, .ps1, .sh and every program type are not, nor HTML, SVG
-  and XML (a browser, which runs their scripts), nor a name with no
-  extension. When in doubt a type is left out: the row missing is fine, a
-  program started is not.
-- Main opens only an existing regular file whose type is on the list
-  under its own name and under the name of the file a link reaches (that
-  real path is what opens), with no executable bit (except on Windows,
-  which has none), and whose first bytes are not a program or a script
-  (`#!`, Windows, ELF and Mach-O headers). A Windows name that ends in a
-  dot or a space, or names a stream (`a.exe:b.txt`), a network path and a
-  path the app may not read are refused too.
-- A refusal comes back as a reason, and View says it for a moment through
-  the tab's notice: "Not opened: could run code", "File not found", "No app
-  for this file type".
-- Not on HTML (its row is Open in browser), on a board (Studio's own
-  file), in the browser pane, or on a file over SSH (it is not on this
-  machine; the row is hidden, as Open in browser is).
-- `scripts/test-open-in-app.cjs` tries every script and program type, an
-  executable bit, program headers, links and odd paths, and the row's
-  place on each type; `tests/e2e/viewer-open-in-app.spec.ts` clicks it on
-  the ten types in the built app with the system's open call replaced,
-  and checks the refusal's notice.
+- Opening a file runs whatever is registered for its type, and an agent
+  can write any file into a workspace, so a click must never run a program
+  or a script. The check is in main (`src/main/open-in-app.ts`), never
+  only in the renderer.
+- The types are an allow list in one shared table
+  (`src/shared/open-in-app.ts`), read by the renderer to show the row and
+  by main before opening: the previewers' picture, PDF, video, sound and
+  Office types less those that carry macros (.docm, .xlsm, .pptm, ...),
+  and text and source types.
+- Source types: one is on the list only when no common system or
+  installer registers it to run on a double-click. So .ts, .rs, .go, .c,
+  .java, .kt, .swift, .cs, .sql, .css and .txt, .md, .json, .yaml, .csv
+  are on it; .py (the Python launcher on Windows), .js (Windows Script
+  Host), .rb, .pl, .php, .ps1, .sh, every program type, HTML, SVG and XML
+  (a browser runs their scripts) and a name with no extension are not.
+  When in doubt a type stays out: a missing row is fine, a started
+  program is not.
+- Main opens only an existing regular file of a listed type under its own
+  name and under the file a link reaches (which is what opens), with no
+  executable bit (not checked on Windows) and first bytes that are not a
+  program or a script (`#!`, Windows, ELF, Mach-O). A Windows name ending
+  in a dot or a space or naming a stream, a network path and a path the
+  app may not read are refused.
+- A refusal says why on View: "Not opened: could run code", "File not
+  found", "No app for this file type".
+- Not on HTML (it has Open in browser), a board, the browser pane or an
+  SSH file.
+- `scripts/test-open-in-app.cjs` tries the script and program types and
+  the cases above; `tests/e2e/viewer-open-in-app.spec.ts` clicks the row
+  on the ten types with the system's open call replaced.
 
 ### Remember the view per file (2026-12-10)
 

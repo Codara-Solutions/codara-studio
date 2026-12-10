@@ -12,17 +12,12 @@ import { isRemotePath } from "@shared/remote";
 // bytes are not a program or a script. Anything else comes back as a reason
 // the bar can say, and nothing is opened.
 
-/** First bytes that make a file a program or a script whatever its name. */
-const PROGRAM_HEADS: readonly (readonly number[])[] = [
-  [0x23, 0x21], // "#!": a script for its interpreter
-  [0x4d, 0x5a], // "MZ": a Windows program
-  [0x7f, 0x45, 0x4c, 0x46], // ELF
-  [0xfe, 0xed, 0xfa, 0xce],
-  [0xfe, 0xed, 0xfa, 0xcf],
-  [0xce, 0xfa, 0xed, 0xfe],
-  [0xcf, 0xfa, 0xed, 0xfe], // Mach-O, both widths and byte orders
-  [0xca, 0xfe, 0xba, 0xbe], // a universal Mach-O, or a Java class
-];
+/**
+ * First bytes that make a file a program or a script whatever its name: "#!"
+ * (a script), "MZ" (Windows), ELF, Mach-O in both widths and byte orders, and
+ * a universal Mach-O (or a Java class).
+ */
+const PROGRAM_HEADS = ["2321", "4d5a", "7f454c46", "feedface", "feedfacf", "cefaedfe", "cffaedfe", "cafebabe"].map((hex) => Buffer.from(hex, "hex"));
 
 export function looksLikeProgram(head: Uint8Array): boolean {
   return PROGRAM_HEADS.some((magic) => head.length >= magic.length && magic.every((byte, i) => head[i] === byte));
@@ -48,31 +43,19 @@ export async function checkOpenInApp(target: unknown, platform: NodeJS.Platform 
   // (\\server\share, \\?\, \\.\) is not one the row is for.
   if (isRemotePath(target) || !isAbsolute(target) || /^[\\/]{2}/.test(target)) return { ok: false, reason: "remote" };
   if (!openInAppAllowed(target)) return { ok: false, reason: "type" };
-  let real: string;
   try {
-    real = await fs.realpath(target);
+    const real = await fs.realpath(target);
+    // A link named report.pdf may point at a script: the file it reaches must pass too.
+    if (!openInAppAllowed(real)) return { ok: false, reason: "type" };
+    const stat = await fs.stat(real);
+    if (!stat.isFile()) return { ok: false, reason: "missing" };
+    // Windows has no executable bit; elsewhere a file that has one may run.
+    if (platform !== "win32" && (stat.mode & 0o111) !== 0) return { ok: false, reason: "program" };
+    if (looksLikeProgram(await readHead(real))) return { ok: false, reason: "program" };
+    return { ok: true, path: real };
   } catch {
     return { ok: false, reason: "missing" };
   }
-  // A link named report.pdf may point at a script: the file it reaches must pass too.
-  if (!openInAppAllowed(real)) return { ok: false, reason: "type" };
-  let stat;
-  try {
-    stat = await fs.stat(real);
-  } catch {
-    return { ok: false, reason: "missing" };
-  }
-  if (!stat.isFile()) return { ok: false, reason: "missing" };
-  // Windows has no executable bit; elsewhere a file that has one may run.
-  if (platform !== "win32" && (stat.mode & 0o111) !== 0) return { ok: false, reason: "program" };
-  let head: Uint8Array;
-  try {
-    head = await readHead(real);
-  } catch {
-    return { ok: false, reason: "missing" };
-  }
-  if (looksLikeProgram(head)) return { ok: false, reason: "program" };
-  return { ok: true, path: real };
 }
 
 export interface OpenInAppDeps {

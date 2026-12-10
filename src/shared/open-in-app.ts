@@ -56,22 +56,14 @@ export function openInAppAllowed(path: string): boolean {
   return ext !== null && OPEN_IN_APP_EXTENSIONS.has(ext);
 }
 
-/** Why the main process did not open a file. */
-export type OpenInAppRefusal =
-  /** The path is on an SSH host, or not a plain absolute local path. */
-  | "remote"
-  /** The type is not on the list (on the asked path or on the file it links to). */
-  | "type"
-  /** The file has an executable bit, or its first bytes are a program or a script. */
-  | "program"
-  /** Outside the folders the app may read. */
-  | "not-allowed"
-  /** No such file, or not a regular file (a folder, a device). */
-  | "missing"
-  /** The system did not open it, most often for want of an app for the type. */
-  | "no-app"
-  /** The open call itself threw. */
-  | "failed";
+/**
+ * Why main did not open a file: not a plain local path (remote), a type off
+ * the list under its name or its link's target (type), an executable bit or
+ * a program's first bytes (program), outside what the app may read
+ * (not-allowed), not an existing regular file (missing), the system's
+ * refusal (no-app), or the open call threw (failed).
+ */
+export type OpenInAppRefusal = "remote" | "type" | "program" | "not-allowed" | "missing" | "no-app" | "failed";
 
 export type OpenInAppResult = { ok: true } | { ok: false; reason: OpenInAppRefusal };
 
