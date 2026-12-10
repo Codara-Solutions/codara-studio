@@ -16,6 +16,7 @@ import {
   applyNodeChanges,
   useReactFlow,
   useNodesInitialized,
+  useStore,
 } from "@xyflow/react";
 import type {
   Connection,
@@ -31,6 +32,7 @@ import { arrangeWhiteboard } from "@shared/whiteboard-layout";
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isShown, registerFindTarget } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
+import { usePublishViewerControl, type ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { DocumentFindContext } from "../find/useFindSession";
 import type {
   CoraWhiteboard,
@@ -69,6 +71,9 @@ interface Props {
   // board's own fit (so the next mount fits whatever the board is then).
   // Not called when the board was never framed on screen.
   onLeaveViewport?: (viewport: Viewport | null) => void;
+  // A .coraboard tab: its zoom is on the tab's bar (the chip and the View
+  // menu), so the canvas draws no plus, minus and fit buttons of its own.
+  zoomOnBar?: boolean;
 }
 
 const NODE_KINDS: CoraWhiteboardNodeKind[] = [
@@ -472,6 +477,31 @@ export default function CoraWhiteboardCanvas(props: Props) {
   );
 }
 
+// The board's zoom on its tab's bar: the level (100% is one board pixel per
+// screen pixel), the steps of the zoom keys, and fit as the reset. Its own
+// component, so a zoom re-renders it and not the whole canvas.
+function PublishBoardZoom({ rootRef }: { rootRef: React.RefObject<HTMLDivElement | null> }) {
+  const level = useStore((state) => Math.round(state.transform[2] * 100) / 100);
+  const { zoomIn, zoomOut, fitView } = useReactFlow();
+  const handle = useMemo<ViewerZoomHandle>(
+    () => ({
+      level,
+      apply: (action) => {
+        if (action === "in") void zoomIn({ duration: 150 });
+        else if (action === "out") void zoomOut({ duration: 150 });
+        else void fitView({ padding: 0.18, duration: 300 });
+      },
+      focus: () => {
+        const root = rootRef.current;
+        if (root && !root.contains(document.activeElement)) root.focus({ preventScroll: true });
+      },
+    }),
+    [level, zoomIn, zoomOut, fitView, rootRef],
+  );
+  usePublishViewerControl("zoom", handle);
+  return null;
+}
+
 type ZoomBand = "near" | "mid" | "far";
 
 function zoomBandFor(zoom: number): ZoomBand {
@@ -489,6 +519,7 @@ function WhiteboardCanvasInner({
   onReady,
   initialViewport = null,
   onLeaveViewport,
+  zoomOnBar = false,
 }: Props) {
   const [openingViewport] = useState(initialViewport);
   const [nodes, setNodes] = useState<BoardFlowNode[]>(() => flowNodes(board, editable));
@@ -1648,15 +1679,17 @@ function WhiteboardCanvasInner({
             </button>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => void fitView({ padding: 0.18, duration: 300 })}
-          title="Fit the whole board in view"
-          aria-label="Fit board"
-        >
-          <ToolbarIcon path="M2 5V2.6h2.4M12 5V2.6H9.6M2 9v2.4h2.4M12 9v2.4H9.6" />
-          <span className="cora-board-editor__btn-label">Fit board</span>
-        </button>
+        {!zoomOnBar && (
+          <button
+            type="button"
+            onClick={() => void fitView({ padding: 0.18, duration: 300 })}
+            title="Fit the whole board in view"
+            aria-label="Fit board"
+          >
+            <ToolbarIcon path="M2 5V2.6h2.4M12 5V2.6H9.6M2 9v2.4h2.4M12 9v2.4H9.6" />
+            <span className="cora-board-editor__btn-label">Fit board</span>
+          </button>
+        )}
         {onAskCora && (
           <button
             type="button"
@@ -1739,7 +1772,7 @@ function WhiteboardCanvasInner({
             maskStrokeWidth={1}
             offsetScale={8}
           />
-          <Controls showInteractive={false} />
+          {zoomOnBar ? <PublishBoardZoom rootRef={rootRef} /> : <Controls showInteractive={false} />}
         </ReactFlow>
         {guides.length > 0 && (
           <svg className="cora-board-guides" aria-hidden>
