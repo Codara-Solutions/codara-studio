@@ -1,0 +1,78 @@
+/* A slides tab's strip and show (DESIGN.md, "Viewer bar and View menu",
+   slides). The strip uses the app's own surfaces; the show is black around
+   the slide, as the deck itself draws between slides. */
+
+.slide-strip {
+  position: relative;
+  flex: 0 0 auto;
+  width: 164px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 12px 8px 12px 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-right: 1px solid var(--rule);
+  background: var(--panel-2);
+  outline: none;
+}
+.slide-strip__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+}
+.slide-strip__number {
+  width: 16px;
+  flex: 0 0 auto;
+  padding-top: 2px;
+  text-align: right;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.slide-strip__frame {
+  display: block;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--rule);
+  pointer-events: none;
+}
+.slide-strip__item:hover .slide-strip__frame {
+  box-shadow: 0 0 0 1px var(--ink-dim);
+}
+.slide-strip__item[aria-selected="true"] .slide-strip__number {
+  color: var(--accent-text);
+}
+.slide-strip__item[aria-selected="true"] .slide-strip__frame {
+  box-shadow: 0 0 0 2px var(--accent-edge);
+}
+.slide-strip:focus-visible .slide-strip__item[aria-selected="true"] .slide-strip__frame {
+  box-shadow: var(--focus-ring);
+}
+
+.slide-show {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  outline: none;
+  cursor: default;
+}
+.slide-show__frame {
+  overflow: hidden;
+}
+.slide-show__count {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  color: rgba(255, 255, 255, 0.45);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}

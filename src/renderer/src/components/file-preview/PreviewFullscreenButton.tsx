@@ -17,10 +17,14 @@ export function usePreviewFullscreen(enabled: boolean) {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       // An open View menu or Share prompt takes this Escape for itself, even
-      // in the frame before focus has moved into it.
-      if (document.querySelector(".view-menu, .share-pop")) return;
+      // in the frame before focus has moved into it; so does a slide show,
+      // which leaves the tab in full screen as it found it.
+      if (document.querySelector(".view-menu, .share-pop, .slide-show")) return;
       // A page field drops what was typed in it first.
       if (event.target instanceof Element && event.target.closest(".viewer-pager__field")) return;
+      // In a code editor Escape is the editor's (Vim, completion, and its find
+      // bar, drawn beside the editor in its host); F11 leaves.
+      if (event.target instanceof Element && event.target.closest(".cm-editor, .codara-editor-host")) return;
       event.preventDefault();
       event.stopPropagation();
       setFullscreen(false);

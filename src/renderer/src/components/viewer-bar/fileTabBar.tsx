@@ -5,7 +5,7 @@ import { zoomPercent } from "../zoom/zoom-math";
 import { revealLabel } from "./fileMenus";
 import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec, type ZoomRowSpec } from "./menuModel";
-import ViewerBar, { ZoomChip } from "./ViewerBar";
+import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
 import type { ViewerZoomHandle } from "./viewerControls";
 import "./file-tab-bar.css";
 
@@ -24,7 +24,9 @@ export interface FileTabBar {
   /** The pane, which a sub-menu stays inside. */
   boundsRef: RefObject<HTMLElement | null>;
   /** "Copied", for a moment after a copy. */
-  notice: string | null;
+  notice: BarNotice | null;
+  /** Puts a word on View for a moment; the tab owns it, so two copies in a row share one timer. */
+  say: (text: string, ok: boolean) => void;
   menuZIndex?: number;
   copyPath: () => void;
   /** Puts this text on the clipboard; the bar says "Copied" as for Copy path. */

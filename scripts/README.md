@@ -700,15 +700,26 @@ saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
-runs the bar and menu on Markdown, HTML and code tabs in the built app),
+runs the bar and menu on Markdown, HTML and code tabs in the built app, and
+`tests/e2e/viewer-code-rows.spec.ts` the code editor's text size, full
+screen, Copy source and Go to line, the size kept through tab and workspace
+switches, with `VIEWER_CODE_SHOTS=<folder>` for its screenshots, and
+`tests/e2e/viewer-markdown-rows.spec.ts` the Markdown Outline, kept through
+the same switches, and Copy as rich text, with `VIEWER_MARKDOWN_SHOTS`),
 `test-viewer-menu-data` (the CSV table's and the workbook's View menus: the
 old View settings panel as rows, reading rows locked while a cell is edited,
 one column always shown, Source rows, rows and columns on a workbook's bar;
 `tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
 `test-viewer-menu-media` (the image's, players' and board's View menus: what
 their bars say, Playback in place of Zoom, no full screen for a sound, the
-volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
-built app),
+volume row's steps, an image's Background and Copy image, a player's Speed
+and Loop; `tests/e2e/viewer-bar-media.spec.ts` runs them in the built app,
+and `tests/e2e/viewer-media-rows.spec.ts` proves the new rows there, the
+copied picture on the clipboard, and that what they set is kept through a
+tab and a workspace switch),
+`test-copy-image` (Copy image: a PNG copied as its own bytes, another type
+drawn to a PNG, a picture over 40 megapixels refused before any canvas, a
+failed read rejecting),
 `test-viewer-menu-copy` (the new data and board rows: Copy as Markdown table
 on a CSV table and a sheet, with pipes, line breaks, empty cells and the
 row and size caps; Copy as Markdown on a board, linked and unlinked cards;
@@ -722,11 +733,24 @@ app), `test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
 Markdown and HTML straight in the chosen mode, with no flash of the other,
 before its own preferences load),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
-these tabs had before and no new one, and the page field's page from the
-scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+these tabs had before, PDF's and Word's Whole page and copy rows, and the
+page field's page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts`
+runs them in the built app, Whole page kept across a tab and a workspace
+switch too), `test-document-text` (the text of Copy text on a PDF or Word
+tab and of Word's Copy as Markdown: headings, lists, tables, bold, links),
+`test-viewer-menu-slides` (a slides tab's rows: Slide strip, Whole slide,
+which is Whole page under a slide's name, From the start on F5 and Copy
+text, F5 shown only while no shortcut takes it, the width and whole-slide fits, the strip's and the show's keys, the strip's record on the tab and Whole
+slide saved as the zoom's page flag;
+`tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
+workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
-back in the document, so Escape leaves full screen),
+back in the document, so Escape leaves full screen; with Whole page on, a
+pane resize shows the page being read from its top, and the one read just
+before it after a scroll or a jump, but never while a saved scroll restores
+or has just come back; a zoom below 50% comes back at its level and Zoom out
+never zooms in, nor from a lowest zoom below 10%),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
