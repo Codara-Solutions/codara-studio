@@ -17,8 +17,8 @@ import type { ViewerZoomHandle } from "./viewerControls";
 export type FileMenuKind = "markdown" | "html" | "code";
 
 /** The editor's keys for full screen and Go to line (its keymap in EditorPane). */
-export const EDITOR_FULLSCREEN_CHORD: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "F11" };
-export const GO_TO_LINE_CHORD: Chord = ctrl("g");
+const EDITOR_FULLSCREEN_CHORD: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "F11" };
+const GO_TO_LINE_CHORD: Chord = ctrl("g");
 
 export interface FileMenuInput {
   kind: FileMenuKind;

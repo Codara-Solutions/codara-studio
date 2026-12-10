@@ -15,13 +15,13 @@ import { clampZoom, stepZoom, wheelPixels, wheelStep, type ZoomAction } from "..
 // switch. It lives in refs and the tab's controls store, not in React state,
 // so a step re-renders the bar and not the editor pane.
 
-export const EDITOR_ZOOM_MIN = 0.5;
-export const EDITOR_ZOOM_MAX = 3;
+const EDITOR_ZOOM_MIN = 0.5;
+const EDITOR_ZOOM_MAX = 3;
 
 export const editorZoomCompartment = new Compartment();
 
 /** The size the shared theme reads (extensions.ts: 13 px times this). */
-export function editorZoomExtension(zoom: number): Extension {
+function editorZoomExtension(zoom: number): Extension {
   return EditorView.editorAttributes.of({ style: `--codara-editor-zoom: ${zoom}` });
 }
 
