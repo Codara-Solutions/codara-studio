@@ -85,6 +85,35 @@ async function test(name, fn) {
     );
   });
 
+  await test("an image's background and a player's speed and loop merge into the record, each kept", () => {
+    const first = view.mergeEditorView(undefined, "/p/a.png", { media: { background: "dark" } });
+    assert.deepEqual(first, { path: "/p/a.png", media: { background: "dark" } });
+    const zoomed = view.mergeEditorView(first, "/p/a.png", { zoom: { zoom: 2, fitted: false } });
+    assert.deepEqual(zoomed.media, { background: "dark" }, "a zoom save keeps the background");
+    assert.equal(view.mergeEditorView(zoomed, "/p/a.png", { media: { background: "dark" } }), zoomed);
+    const clip = view.mergeEditorView(undefined, "/p/c.webm", { media: { speed: 1.5, loop: true } });
+    const slower = view.mergeEditorView(clip, "/p/c.webm", { media: { speed: 0.5 } });
+    assert.deepEqual(slower.media, { speed: 0.5, loop: true });
+    assert.equal(view.mergeEditorView(slower, "/p/c.webm", { media: { speed: 0.5, loop: true } }), slower);
+    assert.equal(view.mergeEditorView(slower, "/p/d.webm", { mode: "preview" }).media, undefined, "another file starts fresh");
+  });
+
+  await test("a saved media record keeps only a known background, a speed a player can play at, and a loop", () => {
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/c.webm", media: { background: "light", speed: 2, loop: false } }),
+      { path: "/p/c.webm", media: { background: "light", speed: 2, loop: false } },
+    );
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/c.webm", media: { background: "pink", speed: 0, loop: "yes" } }),
+      { path: "/p/c.webm" },
+    );
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/c.webm", media: { speed: 99, loop: true } }), {
+      path: "/p/c.webm",
+      media: { loop: true },
+    });
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/c.webm", media: "fast" }), { path: "/p/c.webm" });
+  });
+
   await test("the quit-time save takes every held view until it is released", () => {
     const flushed = [];
     const releaseA = view.holdEditorView(() => flushed.push("a"));

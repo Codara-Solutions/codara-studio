@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileTabViewerBar, type FileTabBar } from "../viewer-bar/fileTabBar";
 import { formatTime, playerViewMenu, SpeedChip, typeAndSize, volumeRow } from "../viewer-bar/mediaMenus";
+import { useViewerMemory } from "../viewerMemory";
 
 // A video or a sound in a file tab: the player's own controls under the
 // picture, and the tab's bar above it. The bar says where the player is and
 // what the file is, its chip the speed (a click goes back to 1×), and its
-// View menu holds the volume, picture in picture and full screen.
+// View menu holds the volume, speed, loop, picture in picture and full
+// screen. The speed and loop ride on the tab's view record, so they are
+// still set when the tab or its workspace is shown again.
 
 interface Props {
   kind: "video" | "audio";
@@ -21,16 +24,39 @@ export default function MediaPreview({ kind, path, src, size, onError, tab }: Pr
   const playerRef = useRef<HTMLVideoElement & HTMLAudioElement>(null);
   const [time, setTime] = useState({ at: 0, length: 0 });
   const [frame, setFrame] = useState<{ w: number; h: number } | null>(null);
-  const [rate, setRate] = useState(1);
+  const memory = useViewerMemory();
+  // What the tab keeps: always both, since a save replaces the media record it holds.
+  const kept = useRef<{ speed: number; loop: boolean } | null>(null);
+  if (!kept.current) {
+    const saved = memory?.read()?.media;
+    kept.current = { speed: saved?.speed ?? 1, loop: saved?.loop ?? false };
+  }
+  const keep = useCallback(
+    (patch: Partial<{ speed: number; loop: boolean }>) => {
+      kept.current = { ...kept.current!, ...patch };
+      memory?.save({ media: { ...kept.current } });
+    },
+    [memory],
+  );
+  const [rate, setRate] = useState(kept.current.speed);
+  const [loop, setLoop] = useState(kept.current.loop);
   const [volume, setVolume] = useState(1);
   const [pip, setPip] = useState(false);
 
   useEffect(() => {
     const player = playerRef.current;
     if (!player) return;
+    // A load sets the speed back to the default one: the kept speed is both.
+    player.defaultPlaybackRate = kept.current!.speed;
+    player.playbackRate = kept.current!.speed;
     const read = () => {
       setTime({ at: player.currentTime, length: Number.isFinite(player.duration) ? player.duration : 0 });
       setRate(player.playbackRate);
+      // From the View menu, the chip or the player's own menu alike.
+      if (player.playbackRate !== kept.current!.speed) {
+        player.defaultPlaybackRate = player.playbackRate;
+        keep({ speed: player.playbackRate });
+      }
       setVolume(player.muted ? 0 : player.volume);
       if (video && player.videoWidth) setFrame({ w: player.videoWidth, h: player.videoHeight });
     };
@@ -45,7 +71,7 @@ export default function MediaPreview({ kind, path, src, size, onError, tab }: Pr
       player.removeEventListener("enterpictureinpicture", onPip);
       player.removeEventListener("leavepictureinpicture", onPip);
     };
-  }, [src, video]);
+  }, [src, video, keep]);
 
   const player = () => playerRef.current;
   const facts = [
@@ -63,11 +89,12 @@ export default function MediaPreview({ kind, path, src, size, onError, tab }: Pr
       key={src}
       src={src}
       controls
+      loop={loop}
       onError={onError}
       style={{ maxWidth: "100%", maxHeight: "100%", borderRadius: 4, outline: "none" }}
     />
   ) : (
-    <audio ref={playerRef} key={src} src={src} controls onError={onError} style={{ width: "min(480px, 100%)" }} />
+    <audio ref={playerRef} key={src} src={src} controls loop={loop} onError={onError} style={{ width: "min(480px, 100%)" }} />
   );
 
   return (
@@ -97,6 +124,20 @@ export default function MediaPreview({ kind, path, src, size, onError, tab }: Pr
               current.volume = value;
               if (value > 0) current.muted = false;
             }),
+            speed: {
+              rate,
+              set: (next) => {
+                const current = player();
+                if (current) current.playbackRate = next;
+              },
+            },
+            loop: {
+              on: loop,
+              toggle: () => {
+                setLoop(!loop);
+                keep({ loop: !loop });
+              },
+            },
             pip: canPip
               ? {
                   on: pip,
