@@ -16,6 +16,7 @@ import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import {
   findNext,
   findPrevious,
+  gotoLine,
   SearchQuery,
   setSearchQuery,
 } from "@codemirror/search";
@@ -30,6 +31,7 @@ import {
   wrapCompartment,
 } from "./editor-cm/extensions";
 import { EDITOR_THEME_EXT } from "./editor-cm/themes";
+import { editorZoomCompartment, useEditorZoom } from "./editor-cm/editorZoom";
 import { resolveWordWrap } from "./editor-cm/wordWrap";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
@@ -297,10 +299,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [preferences.keybindings],
   );
   const previewVisible = secretKnown && (previewOnly || (hasViewToggle && viewMode === "preview"));
-  const { fullscreen, toggleFullscreen } = usePreviewFullscreen(active && previewVisible);
-  const fullscreenAction = previewVisible ? (
-    <PreviewFullscreenButton fullscreen={fullscreen} onToggle={toggleFullscreen} />
-  ) : null;
 
   const { doc, dirty, conflict, onChange, save, reload, flush } = useDocument({
     path,
@@ -317,6 +315,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     syncContent: isCsv,
   });
   const codeVisible = doc.status === "ready" && (!hasViewToggle || viewMode === "edit");
+  // The code editor of a tab with the viewer bar: a code file, or Markdown and
+  // HTML in Edit. It has full screen (F11), Go to line and its text size.
+  const barEditor = barKind !== null && codeVisible;
+  const fullscreenOffered = previewVisible || barEditor;
+  const { fullscreen, toggleFullscreen } = usePreviewFullscreen(active && fullscreenOffered);
+  const fullscreenAction = previewVisible ? (
+    <PreviewFullscreenButton fullscreen={fullscreen} onToggle={toggleFullscreen} />
+  ) : null;
 
   // Find in the editor: the bar floats over the CodeMirror host and drives
   // CodeMirror's search state (editor-cm/find.ts).
@@ -376,6 +382,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
 
   const prefsRef = useRef(preferences);
   prefsRef.current = preferences;
+  // F11 in the editor; null where the tab offers no full screen for it.
+  const editorFullscreenRef = useRef<(() => void) | null>(null);
+  editorFullscreenRef.current = barEditor ? toggleFullscreen : null;
 
   // Whiteboard (.coraboard) tabs render an editable board through FilePreview;
   // these adapters map its dirty/saved reports onto the editor-tab callbacks
@@ -430,6 +439,24 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         getLanguage: () => languageLabelRef.current,
         onStatus: (s) => aiStatusRef.current(s),
       }),
+      editorZoomCompartment.of([]),
+      // The editor's own keys, so they act only while it has focus and never
+      // reach past it: a terminal keeps Ctrl+G (an agent CLI's external
+      // editor) and a browser tab keeps F11. Above the find bar's Ctrl+G
+      // (find next on Windows and Linux, where F3 and Enter still do it).
+      Prec.highest(
+        keymap.of([
+          { key: "Ctrl-g", run: gotoLine, preventDefault: true },
+          {
+            key: "F11",
+            run: () => {
+              const toggle = editorFullscreenRef.current;
+              toggle?.();
+              return toggle !== null;
+            },
+          },
+        ]),
+      ),
       keymap.of([
         {
           key: "Mod-s",
@@ -461,19 +488,32 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     });
   }, [preferences.vimMode]);
 
+  const stopEditScrollRestoreRef = useRef<() => void>(() => undefined);
+  const editorZoom = useEditorZoom({
+    path,
+    getView,
+    hostRef: editorHostRef,
+    memory: viewMemory,
+    store: controlsStore,
+    enabled: barEditor,
+    onMove: () => stopEditScrollRestoreRef.current(),
+  });
+
   // A view is built from the seed above, which knows neither the saved
   // preference nor the file, and it appears a frame after its props change, so
-  // it takes its wrap when it is created. The effect below keeps it current.
+  // it takes its wrap and text size when it is created. The effects below keep
+  // them current.
   const onCreateEditor = useCallback(
     (view: EditorView) => {
       view.dispatch({
         effects: wrapCompartment.reconfigure(wrapOnRef.current ? EditorView.lineWrapping : []),
       });
       editorFind.onViewCreated();
+      editorZoom.attach(view);
       cmScrollerRef.current = view.scrollDOM;
       setCmViews((count) => count + 1);
     },
-    [editorFind.onViewCreated],
+    [editorFind.onViewCreated, editorZoom.attach],
   );
   // The editor's own scroll, beside the preview's.
   const cmScrollerRef = useRef<HTMLElement | null>(null);
@@ -486,6 +526,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     instance: cmViews,
     memory: viewMemory,
   });
+  stopEditScrollRestoreRef.current = stopEditScrollRestore;
 
   // Word wrap follows the preference, or the file type while it is "auto".
   useEffect(() => {
@@ -698,7 +739,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const menuInput: Omit<FileMenuInput, "zoom" | "reload" | "devTools"> | null = barKind && {
     kind: barKind,
     preview: previewVisible,
-    fullscreen: previewVisible ? fullscreen : null,
+    fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
     findChord: FIND_CHORD,
     canShare: shareReady && sharePrompt.available,
@@ -714,6 +755,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
       openInBrowser: () => void window.spark.openInNewPreview(pathToFileUrl(path)).catch(() => {}),
       find: () => openFindIn(paneRef.current),
+      goToLine: () => {
+        const view = cmRef.current?.view;
+        if (view) gotoLine(view);
+      },
     },
   };
   // What the tab gives a viewer that draws its own bar (fileTabBar.tsx).
@@ -1185,7 +1230,7 @@ function FileBar({
   shown: boolean;
 }) {
   const controls = useViewerControls(store);
-  const zoom = menu.preview ? controls.zoom : undefined;
+  const zoom = menu.preview ? controls.zoom : menu.wrap ? controls.editorZoom : undefined;
   return (
     <ViewerBar
       control={control}

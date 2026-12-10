@@ -1,27 +1,36 @@
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
-import type { Chord } from "../../shortcuts/chord";
-import { FolderIcon, LinkIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
+import { ctrl, type Chord } from "../../shortcuts/chord";
+import { FolderIcon, GoToLineIcon, LinkIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 
 // The View menus of the file tabs that carry the new bar so far: Markdown,
-// HTML files, and code and text. Each holds only what the tab could already
-// do (the design page's EXISTS rows); a row appears when its action works in
-// the mode on screen, and keys are shown only where they work today.
+// HTML files, and code and text. A row appears when its action works in the
+// mode on screen, and keys are shown only where they work. The code editor
+// (a code file, or Markdown and HTML in Edit) has its text size, full screen
+// on F11 and Go to line on Ctrl G; these keys are the editor's own, so they
+// act only while it has focus.
 
 export type FileMenuKind = "markdown" | "html" | "code";
+
+/** The editor's keys for full screen and Go to line (its keymap in EditorPane). */
+export const EDITOR_FULLSCREEN_CHORD: Chord = { ctrl: false, meta: false, alt: false, shift: false, key: "F11" };
+export const GO_TO_LINE_CHORD: Chord = ctrl("g");
 
 export interface FileMenuInput {
   kind: FileMenuKind;
   /** The rendered preview is on screen (Markdown and HTML in Preview). */
   preview: boolean;
-  /** The preview's zoom, once the preview has handed it up. */
+  /**
+   * The zoom of what is on screen, once it has handed it up: the preview's,
+   * or the code editor's text size.
+   */
   zoom: ViewerZoomHandle | null;
-  /** Full screen: null where it is not offered (the editor). */
+  /** Full screen: null where it is not offered. */
   fullscreen: boolean | null;
-  /** Word wrap and its bound keys: null where there is no editor on screen. */
+  /** Word wrap and its bound keys: null where there is no code editor on screen. */
   wrap: { on: boolean; chord?: Chord } | null;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
@@ -44,6 +53,7 @@ export interface FileMenuInput {
     reveal: () => void;
     openInBrowser: () => void;
     find: () => void;
+    goToLine: () => void;
   };
 }
 
@@ -66,6 +76,7 @@ export function fileBarShown(kind: FileMenuKind, docStatus: string, preview: boo
 
 export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   const { kind, run } = input;
+  const editor = input.wrap !== null;
   const view: MenuItemRow[] = [];
   if (input.wrap) {
     view.push({
@@ -78,11 +89,13 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
     });
   }
   if (input.fullscreen !== null) {
+    // In the editor, Escape stays the editor's (Vim, find, completion), so
+    // F11 enters and leaves; a preview leaves on Escape.
     view.push({
       id: "fullscreen",
       icon: input.fullscreen ? <ExitFullScreenIcon size={13} /> : <FullScreenIcon size={13} />,
       label: input.fullscreen ? "Leave full screen" : "Full screen",
-      chord: input.fullscreen ? ESCAPE : undefined,
+      chord: editor ? EDITOR_FULLSCREEN_CHORD : input.fullscreen ? ESCAPE : undefined,
       onSelect: run.toggleFullscreen,
     });
   }
@@ -91,7 +104,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   if (kind !== "code" && input.canShare) {
     share.push({ id: "share", icon: <ShareIcon />, label: "Share as link", onSelect: run.share });
   }
-  if (kind !== "code" && input.canCopySource) {
+  if (input.canCopySource) {
     share.push({ id: "copy-source", icon: <CopyIcon size={13} />, label: "Copy source", onSelect: run.copySource });
   }
   share.push({ id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath });
@@ -103,6 +116,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   const tools: MenuItemRow[] = [
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];
+  if (editor) {
+    tools.push({ id: "goto-line", icon: <GoToLineIcon />, label: "Go to line", chord: GO_TO_LINE_CHORD, onSelect: run.goToLine });
+  }
   if (kind === "html" && input.preview && input.reload) {
     tools.push({ id: "reload", icon: <ReloadIcon size={13} />, label: "Reload", onSelect: input.reload });
   }
@@ -110,7 +126,7 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
     tools.push({ id: "devtools", icon: <DevToolsIcon size={13} />, label: "Developer tools", onSelect: input.devTools });
   }
 
-  const zoom = input.preview ? input.zoom : null;
+  const zoom = input.preview || editor ? input.zoom : null;
   return {
     zoom: zoom
       ? {

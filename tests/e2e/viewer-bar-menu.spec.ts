@@ -166,11 +166,22 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     const b = bar(page);
     await open("guide.md");
     await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
-    // In Edit: no zoom; word wrap, share and find.
-    await expect(b.chip).toHaveCount(0);
+    // In Edit: the editor's text size, word wrap, full screen, share, find
+    // and Go to line.
+    await expect(b.chip).toHaveText("100%");
     await b.open();
-    await expect(b.menu.getByRole("group", { name: "Zoom" })).toHaveCount(0);
-    expect(await b.rows()).toEqual(["Word wrap", "Copy source", "Copy path", expect.stringMatching(/^Reveal in /), "Find"]);
+    expect(await b.rows()).toEqual([
+      "Zoom out",
+      "Zoom 100%, reset",
+      "Zoom in",
+      "Word wrap",
+      "Full screen",
+      "Copy source",
+      "Copy path",
+      expect.stringMatching(/^Reveal in /),
+      "Find",
+      "Go to line",
+    ]);
     const wrap = b.toggle("Word wrap");
     const wrapped = await wrap.getAttribute("aria-checked");
     await wrap.click();
@@ -262,10 +273,10 @@ test("Markdown: mode switch, chip, menu zoom, wrap, full screen, copy and find",
     await expect(find.getByRole("status")).toHaveText(/ of 1$/);
     await page.keyboard.press("Escape");
 
-    // Back to Edit with the switch.
+    // Back to Edit with the switch: the chip is the editor's text size again.
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(page.locator(".cm-content:visible")).toBeVisible();
-    await expect(b.chip).toHaveCount(0);
+    await expect(b.chip).toHaveText("100%");
   } finally {
     await app.close();
   }
@@ -357,10 +368,10 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
     await expect(page.locator(".codara-find:visible")).toHaveAttribute("aria-label", "Find in page");
     await page.keyboard.press("Escape");
 
-    // Edit shows the source, with word wrap and no zoom.
+    // Edit shows the source, with word wrap and the editor's text size.
     await page.getByRole("button", { name: "Edit", exact: true }).click();
     await expect(page.locator(".cm-content:visible")).toContainText("Sample page", { timeout: 15_000 });
-    await expect(b.chip).toHaveCount(0);
+    await expect(b.chip).toHaveText("100%");
     await b.open();
     await expect(b.toggle("Word wrap")).toBeVisible();
     await expect(b.row("Reload")).toHaveCount(0);
@@ -404,9 +415,9 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     const b = bar(page);
     await open("lines.ts");
     await expect(page.locator(".cm-content:visible")).toBeVisible({ timeout: 15_000 });
-    // No mode switch and no zoom: code has none today.
+    // No mode switch; the chip is the editor's text size.
     await expect(page.getByRole("group", { name: "File view mode" })).toHaveCount(0);
-    await expect(b.chip).toHaveCount(0);
+    await expect(b.chip).toHaveText("100%");
     // The old status-line Wrap button moved into the menu.
     await expect(page.getByRole("button", { name: "Word wrap" })).toHaveCount(0);
     if (SHOTS) await shots(page, "code");
@@ -415,7 +426,20 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await b.view.focus();
     await page.keyboard.press("Enter");
     await expect(b.menu).toBeVisible();
-    expect(await b.rows()).toEqual(["Word wrap", "Copy path", expect.stringMatching(/^Reveal in /), "Find"]);
+    expect(await b.rows()).toEqual([
+      "Zoom out",
+      "Zoom 100%, reset",
+      "Zoom in",
+      "Word wrap",
+      "Full screen",
+      "Copy source",
+      "Copy path",
+      expect.stringMatching(/^Reveal in /),
+      "Find",
+      "Go to line",
+    ]);
+    await expect(b.row("Zoom out")).toBeFocused();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowDown");
     const wrap = b.toggle("Word wrap");
     await expect(wrap).toBeFocused();
     const wrapped = await wrap.getAttribute("aria-checked");
@@ -425,7 +449,7 @@ test("code file: word wrap, copy path, find, and the menu by keyboard", async ()
     await expect(b.menu).toHaveCount(0);
     await expect.poll(lines).toBe(wrapped !== "true");
     await b.open();
-    await page.keyboard.press("ArrowDown");
+    await b.row("Copy path").focus();
     await expect(b.row("Copy path")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect.poll(() => clipboardText(app)).toBe(join(cwd, "lines.ts"));

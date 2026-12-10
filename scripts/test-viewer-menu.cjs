@@ -137,6 +137,7 @@ async function main() {
       reveal: noop,
       openInBrowser: noop,
       find: noop,
+      goToLine: noop,
     },
     ...patch,
   });
@@ -156,19 +157,37 @@ async function main() {
     });
   });
 
-  test("Markdown edit: word wrap with its keys, no zoom; no share when the service is off", () => {
+  test("Markdown edit: the editor's text size, word wrap with its keys, full screen, Go to line; no share when the service is off", () => {
     const altZ = chord("z", { alt: true });
-    const spec = M.fileViewMenu(input({ preview: false, fullscreen: null, wrap: { on: true, chord: altZ }, canShare: false }));
-    assert.deepEqual(ids(spec), { zoom: null, view: ["wrap"], share: ["copy-source", "copy-path", "reveal"], tools: ["find"] });
+    const editorZoom = { level: 1.25, apply: noop, focus: noop };
+    const spec = M.fileViewMenu(input({ preview: false, zoom: editorZoom, wrap: { on: true, chord: altZ }, canShare: false }));
+    assert.deepEqual(ids(spec), {
+      zoom: "125%",
+      view: ["wrap", "fullscreen"],
+      share: ["copy-source", "copy-path", "reveal"],
+      tools: ["find", "goto-line"],
+    });
     assert.deepEqual(spec.view[0].chord, altZ);
     assert.equal(spec.view[0].checked, true);
   });
 
-  test("full screen shows no key to enter (F11 is not bound for files) and Esc to leave", () => {
+  test("a preview's full screen shows no key to enter and Esc to leave; the editor's is F11 both ways", () => {
     assert.equal(M.fileViewMenu(input({})).view[0].chord, undefined);
     const leaving = M.fileViewMenu(input({ fullscreen: true })).view[0];
     assert.equal(leaving.label, "Leave full screen");
     assert.deepEqual(M.rowShortcut(leaving.chord, false), { caps: ["Esc"], aria: "Escape" });
+    for (const on of [false, true]) {
+      const row = M.fileViewMenu(input({ kind: "code", preview: false, fullscreen: on, wrap: { on: false } })).view[1];
+      assert.equal(row.id, "fullscreen");
+      assert.deepEqual(M.rowShortcut(row.chord, false), { caps: ["F11"], aria: "F11" }, String(on));
+    }
+  });
+
+  test("Go to line shows Ctrl G, the editor's own key, on a Mac too", () => {
+    const row = M.fileViewMenu(input({ kind: "code", preview: false, wrap: { on: false } })).tools[1];
+    assert.equal(row.label, "Go to line");
+    assert.deepEqual(M.rowShortcut(row.chord, false), { caps: ["Ctrl", "G"], aria: "Control+G" });
+    assert.deepEqual(M.rowShortcut(row.chord, true).aria, "Control+G");
   });
 
   test("HTML preview: open in browser, and reload and developer tools once the page is ready", () => {
@@ -198,11 +217,20 @@ async function main() {
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", remote: true }))).share, ["share", "copy-source", "copy-path", "reveal"]);
   });
 
-  test("code: word wrap, copy path, reveal and find; nothing it never had", () => {
+  test("code: text size, word wrap, full screen, copy source and path, reveal, find and Go to line; no share", () => {
     const spec = M.fileViewMenu(
-      input({ kind: "code", preview: false, zoom: null, fullscreen: null, wrap: { on: false } }),
+      input({ kind: "code", preview: false, zoom: { level: 1, apply: noop, focus: noop }, fullscreen: false, wrap: { on: false } }),
     );
-    assert.deepEqual(ids(spec), { zoom: null, view: ["wrap"], share: ["copy-path", "reveal"], tools: ["find"] });
+    assert.deepEqual(ids(spec), {
+      zoom: "100%",
+      view: ["wrap", "fullscreen"],
+      share: ["copy-source", "copy-path", "reveal"],
+      tools: ["find", "goto-line"],
+    });
+    // The text size waits for the editor to hand it up.
+    assert.equal(M.fileViewMenu(input({ kind: "code", preview: false, zoom: null, wrap: { on: false } })).zoom, null);
+    // No editor on screen (a preview): no text size, no Go to line.
+    assert.deepEqual(ids(M.fileViewMenu(input({}))).tools, ["find"]);
   });
 
   test("the same action has the same words in every type", () => {
