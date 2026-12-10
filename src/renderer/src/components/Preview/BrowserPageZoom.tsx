@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { isFreshPartition } from "@shared/browser-partition";
+import type { BrowserZoomScope } from "@shared/browser-zoom";
 import { isShown } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
 import { stepZoom, zoomPercent, type ZoomAction } from "../zoom/zoom-math";
 import { createPageZoomPeers, type PageZoomPeer } from "./page-zoom-peers";
+import {
+  createSiteZoomStore,
+  MAX_PAGE_ZOOM as MAX,
+  MIN_PAGE_ZOOM as MIN,
+  resetLevel,
+  siteLevel,
+  type SiteZoomStore,
+} from "./site-zoom";
 
 // A browser tab's own zoom, as in a browser: Ctrl+wheel and pinch in the page,
 // Ctrl+= / Ctrl+- / Ctrl+0 with focus anywhere in the tab (the page, the
 // address bar, the toolbar), and the steps and level it hands up to the bar's
-// zoom chip and View menu. The level belongs to the tab and stays across its navigations;
+// zoom chip and View menu. By default the level belongs to the tab and stays across its navigations;
 // a browser tab saves it with its record, so it comes back after a restart.
+// With the browser's zoom set to the whole site, the level belongs to the
+// page's site instead: kept per site (session and host, Chromium's own key),
+// read again on each navigation and whenever the tab is shown. A reset goes
+// to the default level.
 //
 // Chromium keeps one zoom per site (all file:// pages count as one) for every
 // tab in a session, and Electron sets every guest to the window's zoom when
@@ -21,10 +35,30 @@ import { createPageZoomPeers, type PageZoomPeer } from "./page-zoom-peers";
 // too and their chips agree. Loaded on its own (BrowserPane and HtmlPreview
 // import it lazily), like the find bar.
 
-const MIN = 0.25;
-const MAX = 5;
-
 const onScreen = createPageZoomPeers();
+
+const SITE_ZOOM_KEY = "codara.browserSiteZoom";
+let siteLevels: SiteZoomStore | null = null;
+
+function siteZoomStore(): SiteZoomStore {
+  if (siteLevels) return siteLevels;
+  let storage: Storage | null = null;
+  try {
+    storage = window.localStorage;
+  } catch {
+    // No storage: the levels last for this run.
+  }
+  const store = createSiteZoomStore({
+    storage,
+    key: SITE_ZOOM_KEY,
+    persist: (site) => !isFreshPartition(site.slice(0, site.indexOf(" "))),
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key === SITE_ZOOM_KEY) store.reload();
+  });
+  siteLevels = store;
+  return store;
+}
 
 /**
  * Chromium's zoom key for a page: its session, and its host (or its scheme
@@ -48,6 +82,8 @@ export default function BrowserPageZoom({
   onZoomChange,
   onLevel,
   levelBeforeReady = false,
+  defaultZoom = 1,
+  scope = "tab",
 }: {
   rootRef: RefObject<HTMLElement>;
   webviewRef: RefObject<Electron.WebviewTag | null>;
@@ -69,11 +105,17 @@ export default function BrowserPageZoom({
    * there resets the saved level for the next load.
    */
   levelBeforeReady?: boolean;
+  /** The level a reset goes to, and a site with no level of its own shows. */
+  defaultZoom?: number;
+  /** Whether the level belongs to the tab or to the page's site. */
+  scope?: BrowserZoomScope;
 }) {
   const [zoom, setZoom] = useState(() => Math.min(MAX, Math.max(MIN, initialZoom)));
   const latest = useRef({ zoom, ready, shown });
   const self = useRef<PageZoomPeer | null>(null);
   latest.current = { zoom, ready, shown };
+  const settings = useRef({ defaultZoom, scope });
+  settings.current = { defaultZoom, scope };
 
   const onZoomChangeRef = useRef(onZoomChange);
   onZoomChangeRef.current = onZoomChange;
@@ -94,6 +136,14 @@ export default function BrowserPageZoom({
     // A hidden tab (a background browser tab, an editor tab not in front)
     // would take its site's zoom from the tab on screen.
     if (!webview || !visible()) return;
+    const site = siteOf(webview);
+    if (settings.current.scope === "site" && site) {
+      const level = siteLevel(siteZoomStore().get(site), settings.current.defaultZoom);
+      if (Math.abs(level - latest.current.zoom) > 1e-4) {
+        latest.current.zoom = level;
+        setZoom(level);
+      }
+    }
     try {
       // Only a change is written: the observers fire often (every resize),
       // and a write the page does not need still reaches the guest.
@@ -103,12 +153,12 @@ export default function BrowserPageZoom({
       // The guest is between loads; the next navigation applies it.
       return;
     }
-    onScreen.share(self.current, siteOf(webview), latest.current.zoom);
+    onScreen.share(self.current, site, latest.current.zoom);
   }, [webviewRef, visible]);
 
   useEffect(() => {
     applyToPage();
-  }, [ready, shown, zoom, applyToPage]);
+  }, [ready, shown, zoom, scope, defaultZoom, applyToPage]);
 
   useEffect(() => {
     const entry: PageZoomPeer = {
@@ -165,9 +215,14 @@ export default function BrowserPageZoom({
   const act = useCallback(
     (action: ZoomAction) => {
       const current = latest.current.zoom;
-      const next = action === "reset" ? 1 : stepZoom(current, action === "in" ? 1 : -1, MIN, MAX);
+      const reset = action === "reset";
+      const next = reset ? resetLevel(settings.current.defaultZoom) : stepZoom(current, action === "in" ? 1 : -1, MIN, MAX);
       latest.current.zoom = next;
       setZoom(next);
+      // Before the page is ready its address is the last one or a blank page,
+      // not the site the step is meant for.
+      const own = settings.current.scope === "site" && latest.current.ready ? siteOf(webviewRef.current) : null;
+      if (own) siteZoomStore().set(own, reset ? null : next);
       onScreen.share(self.current, visible() ? siteOf(webviewRef.current) : null, next);
     },
     [visible, webviewRef],

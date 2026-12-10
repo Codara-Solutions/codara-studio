@@ -61,6 +61,9 @@ import { IS_MAC } from "../shortcuts/platform";
 import { isRecording } from "../shortcuts/recording";
 import { useOpenAiFastMode } from "../lib/useOpenAiFastMode";
 import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
+import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
+import { zoomPercent } from "./zoom/zoom-math";
+import { defaultZoomDesc } from "./Preview/site-zoom";
 import {
   AGENT_HIBERNATION_MAX_MINUTES,
   AGENT_HIBERNATION_PRESETS,
@@ -1580,6 +1583,32 @@ function BrowserSettings() {
             title="Open local dev servers automatically"
             desc="Opens a localhost URL an agent or terminal prints in a browser tab. Off shows a link chip instead."
             {...bindToggle("autoOpenPreview", preferences, setPreference)}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {hydrated ? (
+        <SettingsSection title="Zoom">
+          <SelectRow
+            title="Default zoom"
+            desc={defaultZoomDesc(commandHint(preferences.keybindings, "view.zoomReset"))}
+            setting="browser-default-zoom"
+            width={120}
+            value={String(normalizeBrowserDefaultZoom(preferences.browserDefaultZoom))}
+            options={BROWSER_DEFAULT_ZOOMS.map((level) => ({ value: String(level), label: zoomPercent(level) }))}
+            onChange={(v) => void setPreference("browserDefaultZoom", normalizeBrowserDefaultZoom(Number(v)))}
+          />
+          <SelectRow
+            title="A zoom applies to"
+            desc="This tab: the level stays with the tab, on every page it opens. The whole site: the level stays with the site, in every tab and after a restart."
+            setting="browser-zoom-scope"
+            width={150}
+            value={normalizeBrowserZoomScope(preferences.browserZoomScope)}
+            options={[
+              { value: "tab", label: "This tab" },
+              { value: "site", label: "The whole site" },
+            ]}
+            onChange={(v) => void setPreference("browserZoomScope", normalizeBrowserZoomScope(v))}
           />
         </SettingsSection>
       ) : null}

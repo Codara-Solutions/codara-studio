@@ -90,6 +90,7 @@ import {
 } from "./tabLinks";
 import { resolveBootActiveTabId } from "./bootSelection";
 import { mergeSessionStart, type SessionStartRecord } from "../components/Terminal/resume-policy";
+import { mergePreviewView } from "../components/Preview/site-zoom";
 import { runtimeFromAgentSessionLaunchCommand } from "../workers/launch-commands";
 import {
   DOCKABLE_KINDS,
@@ -4723,13 +4724,9 @@ export function useTabs(
 
   const setPreviewView = useCallback((id: TabId, view: PreviewTabView) => {
     updatePreviewTab(id, (tab) => {
-      const merged: PreviewTabView = { ...tab.view, ...view };
-      const next: PreviewTabView = {
-        ...(merged.zoom !== undefined && Math.abs(merged.zoom - 1) > 1e-3 ? { zoom: merged.zoom } : {}),
-        ...(merged.responsive ? { responsive: true } : {}),
-      };
-      if (next.zoom === tab.view?.zoom && next.responsive === tab.view?.responsive) return null;
-      return { ...tab, view: Object.keys(next).length ? next : undefined };
+      const next = mergePreviewView(tab.view, view);
+      if (next?.zoom === tab.view?.zoom && next?.responsive === tab.view?.responsive) return null;
+      return { ...tab, view: next };
     });
   }, [updatePreviewTab]);
 

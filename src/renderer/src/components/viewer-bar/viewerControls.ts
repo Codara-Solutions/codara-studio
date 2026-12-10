@@ -15,6 +15,8 @@ export interface ViewerZoomHandle {
   apply: (action: ZoomAction) => void;
   /** Gives the viewer focus back, so the zoom keys reach it after a click on the bar. */
   focus: () => void;
+  /** The level a reset goes to, where it is a fixed level (a browser tab's default). */
+  resetTo?: number;
 }
 
 /** A paged document's place: the page (or slide) at the top of the pane. */

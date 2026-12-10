@@ -9,6 +9,7 @@ import type { WorkflowCallMarker, WorkflowRunInfo } from "./workflow";
 import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
 import type { SessionSearchPreferences } from "./session-search";
 import type { ForecastIdeas } from "./usage-forecast";
+import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
 export type ShellId = string;
 
@@ -1435,6 +1436,12 @@ export interface AppPreferences {
   // follow it; explicit "open in Codara browser" actions, agent browser tools
   // and sign-in flows keep their fixed destination (src/main/link-routing.ts).
   linkOpenTarget?: LinkOpenTarget;
+  // The level a new Codara browser tab opens at, and the one its zoom
+  // resets to (0.9, 1, 1.1 or 1.25). Default 1.
+  browserDefaultZoom?: BrowserDefaultZoom;
+  // Whether a browser zoom stays with its tab ("tab", the default) or with
+  // the page's site, for every tab and after a restart ("site").
+  browserZoomScope?: BrowserZoomScope;
   // A plain click on a terminal link opens a small menu (Codara browser,
   // default browser, copy); Ctrl or Cmd+click opens it per linkOpenTarget.
   // Off: a plain click opens it straight away. Default on.
@@ -1703,6 +1710,8 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   usageForecast: true,
   autoOpenPreview: false,
   linkOpenTarget: "system",
+  browserDefaultZoom: 1,
+  browserZoomScope: "tab",
   terminalLinkMenu: true,
   quickOpenAnywhere: true,
   rememberFileViews: true,

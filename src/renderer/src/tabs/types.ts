@@ -356,7 +356,8 @@ export interface PreviewTab extends BaseTab {
   // empty partition again, so the tab comes back logged out.
   partition?: string;
   // How the person left the tab's view, restored after a restart: its own
-  // page zoom (absent at 100%) and the Phone, tablet and desktop view.
+  // page zoom (absent until the tab first saved one: it then opens at the
+  // browser's default level) and the Phone, tablet and desktop view.
   view?: PreviewTabView;
 }
 
