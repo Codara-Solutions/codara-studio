@@ -700,7 +700,12 @@ saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
-runs the bar and menu on Markdown, HTML and code tabs in the built app),
+runs the bar and menu on Markdown, HTML and code tabs in the built app, and
+`tests/e2e/viewer-code-rows.spec.ts` the code editor's text size, full
+screen, Copy source and Go to line, the size kept through tab and workspace
+switches, with `VIEWER_CODE_SHOTS=<folder>` for its screenshots, and
+`tests/e2e/viewer-markdown-rows.spec.ts` the Markdown Outline, kept through
+the same switches, and Copy as rich text, with `VIEWER_MARKDOWN_SHOTS`),
 `test-viewer-menu-data` (the CSV table's and the workbook's View menus: the
 old View settings panel as rows, reading rows locked while a cell is edited,
 one column always shown, Source rows, rows and columns on a workbook's bar;
@@ -709,6 +714,11 @@ one column always shown, Source rows, rows and columns on a workbook's bar;
 their bars say, Playback in place of Zoom, no full screen for a sound, the
 volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
 built app),
+`test-viewer-menu-copy` (the new data and board rows: Copy as Markdown table
+on a CSV table and a sheet, with pipes, line breaks, empty cells and the
+row and size caps; Copy as Markdown on a board, linked and unlinked cards;
+Freeze top row on a sheet; `tests/e2e/viewer-bar-data-copy.spec.ts` runs
+them in the built app, Freeze top row across a tab and a workspace switch),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
 these tabs had before, PDF's and Word's Whole page and copy rows, and the
 page field's page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts`
@@ -723,7 +733,7 @@ scroll restores or has just come back; a zoom below 50% comes back at its
 level and Zoom out never zooms in, nor from a lowest zoom below 10%),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
-only),
+only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage

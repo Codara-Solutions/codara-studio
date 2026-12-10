@@ -141,7 +141,7 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
     const level = pane.getByTestId("viewer-zoom-level");
     const windowWidth = () => page.evaluate(() => window.innerWidth);
     const baseWidth = await windowWidth();
-    await expect(pane.getByTestId("page-zoom")).toHaveCount(0);
+    await expect(level).toHaveText("100%");
 
     // Keys typed in the page zoom the page, not the window.
     // A click in the page puts the app's focus on the tab's <webview>.
@@ -205,13 +205,13 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
     const browserTabs = page.locator('[role="tab"][data-tab-id]').filter({ hasText: /localhost/ });
     await expect(browserTabs).toHaveCount(2);
     await expect.poll(() => guestZoom(app, "Zoom two"), { timeout: 15_000 }).toBe(1);
-    await expect(pane.getByTestId("page-zoom")).toHaveCount(0);
+    await expect(level).toHaveText("100%");
     await browserTabs.nth(0).click();
     await expect(pane).toHaveCount(1);
     await expect(level).toHaveText("125%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
     await browserTabs.nth(1).click();
-    await expect(pane.getByTestId("page-zoom")).toHaveCount(0);
+    await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom two")).toBe(1);
     await browserTabs.nth(0).click();
     await expect(level).toHaveText("125%");
@@ -254,16 +254,16 @@ test("a browser tab zooms on its own and keeps its level across navigations", as
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1.25);
 
     // The chip resets the tab.
-    await pane.getByTestId("page-zoom").click();
-    await expect(pane.getByTestId("page-zoom")).toHaveCount(0);
+    await level.click();
+    await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1);
     await pageKey(app, "Zoom one", "-");
     await expect(level).toHaveText("90%");
 
-    // From the address bar, Ctrl+0 resets the tab and its chip goes away.
+    // From the address bar, Ctrl+0 resets the tab and its chip says 100%.
     await address.click();
     await page.keyboard.press("Control+0");
-    await expect(pane.getByTestId("page-zoom")).toHaveCount(0);
+    await expect(level).toHaveText("100%");
     await expect.poll(() => guestZoom(app, "Zoom one")).toBe(1);
     expect(await windowWidth()).toBe(baseWidth);
   } finally {
