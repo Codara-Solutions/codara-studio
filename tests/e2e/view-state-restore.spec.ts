@@ -137,10 +137,9 @@ test("a browser tab keeps its zoom and device view after a restart", async () =>
     const tab = () => page.locator('[role="tab"][data-tab-id]').filter({ hasText: /127\.0\.0\.1|Restore page/ }).first();
     const pane = () => page.locator("[data-browser-pane]:visible");
     const level = () => pane().getByTestId("viewer-zoom-level");
-    const chip = () => pane().getByTestId("page-zoom");
     const deviceView = () => page.getByTestId("responsive-view");
     const toggleDeviceView = async () => {
-      await pane().getByRole("button", { name: "More browser tools" }).click();
+      await pane().locator(".viewer-bar__view").click();
       await page.getByRole("menuitemcheckbox", { name: "Phone, tablet and desktop" }).click();
     };
     // The tab's own page, not one of the device view's frames.
@@ -185,8 +184,8 @@ test("a browser tab keeps its zoom and device view after a restart", async () =>
     await expect(deviceView()).toBeVisible();
 
     // Back to 100% and the device view off: that is what the next start shows.
-    await chip().click();
-    await expect(chip()).toHaveCount(0);
+    await level().click();
+    await expect(level()).toHaveText("100%");
     await toggleDeviceView();
     await expect(deviceView()).toHaveCount(0);
     await app.close();
@@ -195,7 +194,7 @@ test("a browser tab keeps its zoom and device view after a restart", async () =>
     await tab().click();
     await expect(pane()).toHaveCount(1);
     await expect.poll(pageZoom).toBe(1);
-    await expect(chip()).toHaveCount(0);
+    await expect(level()).toHaveText("100%");
     await expect(deviceView()).toHaveCount(0);
   } finally {
     await app?.close();

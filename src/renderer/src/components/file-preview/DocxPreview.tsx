@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { renderAsync } from "docx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { docxText, readDocxParts } from "./documentText";
 
 // The scroller's padding, both sides together: Whole page leaves it free,
 // and docx-preview's wrapper adds its own 30 px (zoomed) above the first page.
@@ -126,10 +127,25 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
     layout: zoom,
     stopScrollRestore,
   });
+  // The copies read the package again rather than the drawn pages, which
+  // carry headers, footers and list numbers only as styling. The file is read
+  // from disk at each copy, so an open tab does not hold its bytes.
+  const copyAs = useCallback(
+    async (format: "markdown" | "text") => {
+      const parse = (xml: string) => new DOMParser().parseFromString(xml, "application/xml");
+      const parts = await readDocxParts(await window.spark.fs.readFileBytes(path), parse);
+      return docxText(parts, parse, format);
+    },
+    [path],
+  );
+  const copyText = useCallback(() => copyAs("text"), [copyAs]);
+  const copyMarkdown = useCallback(() => copyAs("markdown"), [copyAs]);
   usePublishDocumentRows({
     ready: !loading && error === null && pageZoom !== undefined,
     zoom: viewerZoom,
     pager,
+    copyText,
+    copyMarkdown,
   });
 
   if (error) {

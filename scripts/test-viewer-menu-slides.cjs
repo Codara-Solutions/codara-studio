@@ -64,7 +64,7 @@ function input(M, over) {
     fullscreen: false,
     findChord: M.ctrl("f"),
     platform: "Linux x86_64",
-    run: { toggleFullscreen: noop, copyPath: noop, copyText: noop, reveal: noop, find: noop },
+    run: { toggleFullscreen: noop, copyPath: noop, copy: noop, noText: noop, reveal: noop, find: noop },
     ...over,
   };
 }
@@ -135,14 +135,28 @@ test("each slide row runs its own action; Copy text goes through the tab's copy"
     ...base,
     slides: handle,
     document: doc({ toggleWholePage: () => ran.push("whole") }),
-    run: { ...base.run, copyText: (text) => copied.push(text) },
+    run: { ...base.run, copy: (text) => copied.push(text) },
   });
   spec.view[0].onSelect();
   spec.view[1].onSelect();
   spec.share[0].onSelect();
   assert.deepEqual(ran, ["strip", "whole"]);
-  // The tab's copyText writes the clipboard and says Copied: the menu adds no second one.
+  // The tab's copy writes the clipboard and says Copied: the menu adds no second one.
   assert.deepEqual(copied, ["Slide 1\nTitle"]);
+});
+
+test("a deck with no text keeps the clipboard and says No text to copy, as a PDF does", (M) => {
+  const said = [];
+  const base = input(M, {});
+  const spec = M.documentViewMenu({
+    ...base,
+    slides: slides({ text: () => "" }),
+    document: doc(),
+    run: { ...base.run, copy: () => said.push("Copied"), noText: () => said.push("No text to copy") },
+  });
+  assert.deepEqual(spec.share.map((r) => r.id), ["copy-text", "copy-path", "reveal"], "one Copy text, the deck's");
+  spec.share[0].onSelect();
+  assert.deepEqual(said, ["No text to copy"]);
 });
 
 test("a deck adds no section of its own (Present comes with presenting)", (M) => {

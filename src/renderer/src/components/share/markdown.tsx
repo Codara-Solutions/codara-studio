@@ -28,11 +28,11 @@ function placeholderNonce(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export async function renderMarkdownDocument(
-  text: string,
-  title: string,
-  renderMermaid?: MermaidRenderer,
-): Promise<string> {
+/**
+ * The rendered document as an HTML fragment (no page, no styles). Without
+ * `renderMermaid`, diagrams stay as their source in a code block.
+ */
+export async function renderMarkdownBody(text: string, renderMermaid?: MermaidRenderer): Promise<string> {
   // One synchronous pass: a grammar still loading when it runs would leave
   // that language's code uncoloured in the published page.
   await ensureHighlightLanguages(text);
@@ -74,6 +74,15 @@ export async function renderMarkdownDocument(
     const marker = `<span data-share-diagram="${nonce}-${i}"></span>`;
     html = html.replace(`<pre>${marker}</pre>`, replacement).replace(marker, replacement);
   }
+  return html;
+}
+
+export async function renderMarkdownDocument(
+  text: string,
+  title: string,
+  renderMermaid?: MermaidRenderer,
+): Promise<string> {
+  const html = await renderMarkdownBody(text, renderMermaid);
   return [
     "<!doctype html>",
     '<html lang="en">',

@@ -12,6 +12,7 @@ import { usePdfFind } from "./usePdfFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { joinPages, pdfPageText } from "./documentText";
 import "./pdf-text-layer.css";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -144,7 +145,18 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
     layout: zoom * containerWidth,
     stopScrollRestore,
   });
-  usePublishDocumentRows({ ready: doc !== null && pageZoom !== undefined, zoom: viewerZoom, pager });
+  const copyText = useCallback(async () => {
+    if (!doc) return "";
+    // One page after another, as Find reads them: a long PDF does not ask
+    // pdf.js for every page at once.
+    const pages: string[] = [];
+    for (let page = 1; page <= doc.numPages; page++) {
+      const content = await getTextContent(page);
+      pages.push(pdfPageText(content.items as Array<{ str?: string; hasEOL?: boolean }>));
+    }
+    return joinPages(pages);
+  }, [doc, getTextContent]);
+  usePublishDocumentRows({ ready: doc !== null && pageZoom !== undefined, zoom: viewerZoom, pager, copyText });
 
   if (error) {
     return (
