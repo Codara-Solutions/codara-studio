@@ -8,6 +8,17 @@ export type SlideMove = "next" | "previous" | "first" | "last";
 export const SLIDE_SELECTOR = ".pptx-preview-slide-wrapper";
 
 /**
+ * The 1-based slide a node is drawn on, from its slide's numbered class
+ * (`pptx-preview-slide-wrapper-0` is slide 1); null outside a slide.
+ */
+export function slideOf(node: Node): number | null {
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  const slide = el?.closest(SLIDE_SELECTOR);
+  const number = slide && /(?:^|\s)pptx-preview-slide-wrapper-(\d+)(?:\s|$)/.exec(slide.className);
+  return number ? Number(number[1]) + 1 : null;
+}
+
+/**
  * How a slide of `slide` CSS px is drawn in a pane of `pane` px, less `pad`
  * px on each side. `scale` fits its width: the zoom's 100%, the deck
  * scrolls. `whole` is the zoom, as a share of that, that fits the whole

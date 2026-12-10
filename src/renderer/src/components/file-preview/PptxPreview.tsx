@@ -10,7 +10,7 @@ import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import type { EditorViewSlides } from "../../tabs/editorView";
 import SlideShow from "./SlideShow";
 import SlideStrip from "./SlideStrip";
-import { deckText, moveSlide, slideFit, slideLines, SLIDE_SELECTOR, stripMove } from "./slides";
+import { deckText, moveSlide, slideFit, slideLines, slideOf, SLIDE_SELECTOR, stripMove } from "./slides";
 
 interface Props {
   path: string;
@@ -61,14 +61,6 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   const findHostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const stageId = useId();
-  const find = useDomFind({
-    hostRef: findHostRef,
-    contentRef: hostRef,
-    scrollerRef: scrollRef,
-    enabled: error === null,
-    label: "Find in presentation",
-  });
-
   // Slide strip and the slide picked ride on the tab, as the zoom does
   // (Whole slide rides on the zoom itself).
   const memory = useViewerMemory();
@@ -196,6 +188,35 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         : null,
     [strip, current, slideCount, pickSlide],
   );
+
+  // In the strip only the slide picked is drawn: a match on another slide
+  // picks that one, and Find scrolls to the match once it is drawn.
+  const stripAt = useRef({ strip, current });
+  stripAt.current = { strip, current };
+  const afterPick = useRef<(() => void) | null>(null);
+  const showMatch = useCallback(
+    (range: Range, reveal: () => void) => {
+      const slide = stripAt.current.strip ? slideOf(range.startContainer) : null;
+      if (slide === null || slide === stripAt.current.current) return false;
+      afterPick.current = reveal;
+      pickSlide(slide);
+      return true;
+    },
+    [pickSlide],
+  );
+  useLayoutEffect(() => {
+    const reveal = afterPick.current;
+    afterPick.current = null;
+    reveal?.();
+  }, [current]);
+  const find = useDomFind({
+    hostRef: findHostRef,
+    contentRef: hostRef,
+    scrollerRef: scrollRef,
+    enabled: error === null,
+    label: "Find in presentation",
+    showMatch,
+  });
   const pager = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: SLIDE_SELECTOR,
@@ -236,6 +257,8 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
       toggleStrip: () => {
         const slide = showing.current;
         if (stripOn) leaving.current = slide;
+        // The large slide opens at its top, not where the column was.
+        else if (scrollRef.current) scrollRef.current.scrollTop = 0;
         setView((prev) => ({ ...prev, strip: !stripOn, slide }));
       },
       presentFromStart: () => setPresenting(1),

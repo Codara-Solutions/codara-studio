@@ -267,6 +267,42 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
     await page.keyboard.press("ArrowLeft");
     await expect(d.field).toHaveValue("3");
 
+    // Find starts on the slide shown, and a match on another slide picks it.
+    // "er" is in "Numbers" on slide 3 and "render" on slide 1.
+    await page.keyboard.press("Control+f");
+    const find = page.locator(".codara-find:visible");
+    const query = find.getByRole("textbox", { name: "Find", exact: true });
+    await query.fill("er");
+    await expect(find.getByRole("status")).toContainText("of");
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(d.shown).toEqual([3]);
+    await page.keyboard.press("Shift+Enter");
+    await expect(d.field).toHaveValue("1");
+    await expect.poll(d.shown).toEqual([1]);
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 1");
+    await query.fill("Closing");
+    await expect(find.getByRole("status")).toHaveText("1 of 1");
+    await expect(d.field).toHaveValue("5");
+    await expect.poll(d.shown).toEqual([5]);
+    // The match is drawn inside the stage, not off in a hidden slide.
+    await expect
+      .poll(() =>
+        d.scroller.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const text = Array.from(el.querySelectorAll<HTMLElement>(".pptx-preview-slide-wrapper p")).find((p) =>
+            p.textContent?.includes("Closing"),
+          );
+          const at = text?.getBoundingClientRect();
+          return !!at && at.height > 0 && at.top >= box.top && at.bottom <= box.bottom;
+        }),
+      )
+      .toBe(true);
+    await query.fill("Uptime");
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(d.shown).toEqual([3]);
+    await page.keyboard.press("Escape");
+    await expect(find).toHaveCount(0);
+
     // Whole slide holds in the strip: the large slide fits a short stage.
     await page.setViewportSize({ width: 1400, height: 560 });
     await d.open();
