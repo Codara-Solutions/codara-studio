@@ -96,6 +96,35 @@ export function SearchIcon({ size }: IconProps) {
   );
 }
 
+/** Go to line: an arrow pointing at one of the lines. */
+export function GoToLineIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M7.5 3.5 H12.5 M7.5 7 H12.5 M7.5 10.5 H12.5" />
+      <path d="M1.5 7 H5.3 M3.8 5.5 L5.3 7 L3.8 8.5" />
+    </Glyph>
+  );
+}
+
+/** Outline: headings at their levels. */
+export function OutlineIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M2 3 H12 M4.5 6 H12 M4.5 9 H10.5 M2 12 H12" />
+    </Glyph>
+  );
+}
+
+/** Copy as rich text: a letter beside its lines of text. */
+export function RichTextIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M1.8 3 H7.8 M4.8 3 V11.5" />
+      <path d="M9.5 7 H12.5 M9.5 9.5 H12.5 M9.5 12 H12.5" />
+    </Glyph>
+  );
+}
+
 export function ChevronRightIcon({ size = 11 }: IconProps) {
   return (
     <Glyph size={size} stroke={1.4}>

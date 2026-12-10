@@ -8,6 +8,13 @@ import { focusToReturn, RESET_TO_OPENED, type ViewMenuSpec } from "./menuModel";
 import "../Preview/browser-pane.css";
 import "./viewer-bar.css";
 
+/** A word the View button shows for a moment after a row ran: "Copied", or "Copy failed". */
+export interface BarNotice {
+  text: string;
+  /** Whether the row did what it said; only then does View show a check mark. */
+  ok: boolean;
+}
+
 // The one bar every viewer has (DESIGN.md, "Viewer bar and View menu"):
 // what the file is on the left, then on the right the type's own control,
 // the zoom chip and View, which opens the View menu. 32px, one line. Docked,
@@ -33,8 +40,7 @@ export default function ViewerBar({
   viewButtonRef?: RefObject<HTMLButtonElement>;
   /** The pane, which a sub-menu stays inside. */
   boundsRef?: RefObject<HTMLElement | null>;
-  /** A word the View button shows for a moment after a row ran ("Copied"). */
-  notice?: string | null;
+  notice?: BarNotice | null;
   forceLocal?: boolean;
   menuZIndex?: number;
   /**
@@ -77,7 +83,7 @@ export function ViewMenuButton({
   menu: ViewMenuSpec;
   viewButtonRef?: RefObject<HTMLButtonElement>;
   boundsRef?: RefObject<HTMLElement | null>;
-  notice?: string | null;
+  notice?: BarNotice | null;
   menuZIndex?: number;
   /** Whether its tab is on screen: the menu closes as the tab hides. */
   shown: boolean;
@@ -142,12 +148,12 @@ export function ViewMenuButton({
           setOpen(!open);
         }}
       >
-        {notice ? <CheckIcon size={13} /> : <ViewIcon size={13} />}
-        <span className="bp-tool__label">{notice ?? "View"}</span>
+        {notice?.ok ? <CheckIcon size={13} /> : <ViewIcon size={13} />}
+        <span className="bp-tool__label">{notice?.text ?? "View"}</span>
         <ChevronDownIcon size={10} />
       </button>
       <span className="spark-sr-only" aria-live="polite">
-        {notice ?? ""}
+        {notice?.text ?? ""}
       </span>
       <AnchoredMenu
         anchorRef={anchorRef}

@@ -1,11 +1,11 @@
 import { createContext, useContext, type ReactNode, type RefObject } from "react";
-import { ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
+import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { FIND_CHORD } from "../find/find-router";
 import { zoomPercent } from "../zoom/zoom-math";
 import { revealLabel } from "./fileMenus";
 import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec, type ZoomRowSpec } from "./menuModel";
-import ViewerBar, { ZoomChip } from "./ViewerBar";
+import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
 import type { ViewerZoomHandle } from "./viewerControls";
 import "./file-tab-bar.css";
 
@@ -24,9 +24,13 @@ export interface FileTabBar {
   /** The pane, which a sub-menu stays inside. */
   boundsRef: RefObject<HTMLElement | null>;
   /** "Copied", for a moment after a copy. */
-  notice: string | null;
+  notice: BarNotice | null;
+  /** Puts a word on View for a moment; the tab owns it, so two copies in a row share one timer. */
+  say: (text: string, ok: boolean) => void;
   menuZIndex?: number;
   copyPath: () => void;
+  /** Puts this text on the clipboard; the bar says "Copied" as for Copy path. */
+  copyText: (text: string) => void;
   reveal: () => void;
   find: () => void;
 }
@@ -50,6 +54,11 @@ export function fullscreenRow(on: boolean, toggle: () => void): MenuItemRow {
 
 export function copyPathRow(copy: () => void): MenuItemRow {
   return { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: copy };
+}
+
+/** Copy as Markdown and Copy as Markdown table, first in Share. */
+export function copyMarkdownRow(id: string, label: string, copy: () => void): MenuItemRow {
+  return { id, icon: <CopyIcon size={13} />, label, onSelect: copy };
 }
 
 export function revealRow(platform: string, reveal: () => void): MenuItemRow {

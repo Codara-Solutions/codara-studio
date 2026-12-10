@@ -28,7 +28,8 @@ export function buildSharedExtensions(): Extension[] {
       },
       ".cm-scroller": {
         fontFamily: "var(--font-mono)",
-        fontSize: "13px",
+        // The file tab's text size (editorZoom.ts) scales it; 1 elsewhere.
+        fontSize: "calc(13px * var(--codara-editor-zoom, 1))",
         lineHeight: "1.55",
         backgroundColor: "transparent !important",
       },
@@ -109,6 +110,51 @@ export function buildSharedExtensions(): Extension[] {
         color: "var(--ink)",
         borderColor: "var(--rule-soft)",
       },
+      // Go to line (Ctrl+G) asks in CodeMirror's dialog: its field and button
+      // take the find bar's look.
+      ".cm-panels-bottom": { borderTop: "1px solid var(--rule-soft)" },
+      ".cm-dialog": {
+        padding: "6px 36px 6px 12px",
+        fontFamily: "var(--font-sans)",
+        fontSize: "12px",
+      },
+      ".cm-dialog form": { display: "flex", alignItems: "center", gap: "6px" },
+      ".cm-dialog label": { display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "var(--muted)" },
+      ".cm-dialog .cm-textfield": {
+        width: "120px",
+        height: "24px",
+        margin: "0",
+        padding: "0 8px",
+        border: "1px solid var(--rule)",
+        borderRadius: "var(--radius-control, 7px)",
+        background: "var(--bg)",
+        boxShadow: "var(--well)",
+        color: "var(--ink)",
+        font: "12px var(--font-mono)",
+        outline: "none",
+      },
+      ".cm-dialog .cm-textfield:focus": { borderColor: "var(--accent-edge)", boxShadow: "var(--focus-ring)" },
+      ".cm-dialog .cm-button": {
+        height: "24px",
+        margin: "0",
+        padding: "0 12px",
+        border: "1px solid var(--rule)",
+        borderRadius: "var(--radius-control, 7px)",
+        backgroundImage: "none",
+        backgroundColor: "var(--panel-3, var(--panel-2))",
+        boxShadow: "var(--lift-hi)",
+        color: "var(--ink)",
+        font: "500 11px var(--font-sans)",
+      },
+      ".cm-dialog .cm-dialog-close": {
+        top: "50%",
+        right: "12px",
+        transform: "translateY(-50%)",
+        color: "var(--muted)",
+        fontSize: "16px",
+        cursor: "default",
+      },
     }),
+    EditorState.phrases.of({ go: "Go" }),
   ];
 }

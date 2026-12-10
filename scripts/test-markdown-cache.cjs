@@ -20,7 +20,8 @@
 //   - A settled reply renders once and is then served from the rendered
 //     cache; when a lazy grammar it needed arrives, only that entry renders
 //     again, now coloured.
-//   - Share's one-pass render waits for the grammars its code needs.
+//   - Share's one-pass render waits for the grammars its code needs, and so
+//     does Copy as rich text, which uses it.
 //   - Code that embeds a lazy grammar (a gql`...` query in JS/TS, ERB in
 //     YAML, PHP in a PHP template) waits for it and is not cached half
 //     coloured.
@@ -62,6 +63,7 @@ const ENTRY = `
     MAX_RENDERED_MARKDOWN_BYTES,
   } from "./src/renderer/src/components/chat/Markdown";
   export { renderMarkdownDocument } from "./src/renderer/src/components/share/markdown";
+  export { copyMarkdownAsRichText } from "./src/renderer/src/components/markdown-preview/richText";
   import { rehypeHighlightShared } from "./src/renderer/src/lib/rehype-highlight-shared";
   export { React, renderToStaticMarkup };
   const fresh = rehypeHighlight();
@@ -291,6 +293,42 @@ async function main() {
     assert.match(html, /<span class="hljs-keyword">public<\/span>/);
     assert.match(html, /<span class="hljs-keyword">namespace<\/span>/, "a fence inside a list counts");
     assert.match(html, /<span class="hljs-keyword">let<\/span>/, "raw HTML code blocks count too");
+  });
+
+  await test("Copy as rich text waits for the lazy grammars too, with the source as plain text", async () => {
+    const C = await load();
+    assert.equal(C.Highlight.isHighlightLanguageLoaded("java"), false, "a fresh copy has no java yet");
+    const written = [];
+    class ClipboardItem {
+      constructor(items) {
+        this.items = items;
+      }
+    }
+    const navigator = globalThis.navigator;
+    const before = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const hadItem = "ClipboardItem" in globalThis;
+    const item = globalThis.ClipboardItem;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { write: async (items) => written.push(...items), writeText: async () => assert.fail("fell back to plain text") },
+    });
+    globalThis.ClipboardItem = ClipboardItem;
+    try {
+      const text = `# Copied\n\n${fence("java", "public class Main { int count = 1; }")}\n\n${fence("mermaid", "graph TD; A-->B")}`;
+      await C.copyMarkdownAsRichText(text);
+      assert.equal(written.length, 1);
+      const html = await written[0].items["text/html"].text();
+      assert.match(html, /<h1>Copied<\/h1>/);
+      assert.match(html, /<span class="hljs-keyword">public<\/span>/, "the java grammar was loaded first");
+      assert.match(html, /<code class="[^"]*language-mermaid">graph TD; A--&gt;B\n<\/code>/, "a diagram stays as its source");
+      assert.doesNotMatch(html, /<html|<style/, "a fragment, not a page");
+      assert.equal(await written[0].items["text/plain"].text(), text);
+    } finally {
+      if (before) Object.defineProperty(navigator, "clipboard", before);
+      else delete navigator.clipboard;
+      if (hadItem) globalThis.ClipboardItem = item;
+      else delete globalThis.ClipboardItem;
+    }
   });
 
   await test("a grammar that fails to import is logged once and not imported again", async () => {

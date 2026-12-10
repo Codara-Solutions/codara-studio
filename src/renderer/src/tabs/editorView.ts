@@ -1,8 +1,9 @@
 // What a person set in a file tab's viewer: Preview or Edit (Table or Source
-// for a CSV), the zoom, and where each surface was scrolled. It rides on the
-// editor tab itself (EditorTab.view), so it lives as long as the tab: through
-// tab and workspace switches, which unmount the viewer, and through a restart,
-// since the tab layout is persisted.
+// for a CSV), the zoom, the code editor's text size, an image's background or
+// a player's speed and loop, where each surface was scrolled, and a sheet's
+// frozen top row. It rides on the editor tab itself (EditorTab.view), so it
+// lives as long as the tab: through tab and workspace switches, which unmount
+// the viewer, and through a restart, since the tab layout is persisted.
 
 export type EditorViewMode = "edit" | "preview";
 export type EditorViewSurface = "edit" | "preview";
@@ -23,12 +24,32 @@ export interface EditorViewZoom {
   page?: boolean;
 }
 
+export type ImageBackground = "checker" | "light" | "dark";
+
+/** The View rows of an image (its background) and of a player (its speed and loop). */
+export interface EditorViewMedia {
+  background?: ImageBackground;
+  speed?: number;
+  loop?: boolean;
+}
+
+/** The speeds a player may keep: the range a media element accepts, wider than any menu offers. */
+const MIN_SPEED = 0.0625;
+const MAX_SPEED = 16;
+
 export interface EditorViewState {
   /** The file it was set for: a reused preview tab showing another file starts fresh. */
   path: string;
   mode?: EditorViewMode;
   zoom?: EditorViewZoom;
+  /** The code editor's text size, as a factor of its 13 px. */
+  editorZoom?: number;
+  /** The Markdown preview shows its outline (the headings) beside the text. */
+  outline?: boolean;
+  media?: EditorViewMedia;
   scroll?: Partial<Record<EditorViewSurface, EditorViewScroll>>;
+  /** A spreadsheet's first row stays in view (its View menu's Freeze top row). */
+  freezeTopRow?: boolean;
 }
 
 export type EditorViewPatch = Partial<Omit<EditorViewState, "path" | "scroll">> & {
@@ -56,6 +77,11 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   if (zoom && typeof zoom === "object" && finite(zoom.zoom) && zoom.zoom > 0 && typeof zoom.fitted === "boolean") {
     view.zoom = { zoom: zoom.zoom, fitted: zoom.fitted, ...(zoom.page === true ? { page: true } : {}) };
   }
+  if (finite(raw.editorZoom) && raw.editorZoom > 0) view.editorZoom = raw.editorZoom;
+  if (raw.outline === true) view.outline = true;
+  const media = sanitizeMedia(raw.media);
+  if (media) view.media = media;
+  if (typeof raw.freezeTopRow === "boolean") view.freezeTopRow = raw.freezeTopRow;
   const scroll = raw.scroll as Record<string, unknown> | undefined;
   if (scroll && typeof scroll === "object") {
     const edit = sanitizeScroll(scroll.edit);
@@ -65,6 +91,16 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   return view;
 }
 
+function sanitizeMedia(value: unknown): EditorViewMedia | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const raw = value as Record<string, unknown>;
+  const media: EditorViewMedia = {};
+  if (raw.background === "checker" || raw.background === "light" || raw.background === "dark") media.background = raw.background;
+  if (finite(raw.speed) && raw.speed >= MIN_SPEED && raw.speed <= MAX_SPEED) media.speed = raw.speed;
+  if (typeof raw.loop === "boolean") media.loop = raw.loop;
+  return Object.keys(media).length ? media : undefined;
+}
+
 /** The record for `path` (or none, when it was set for another file). */
 export function editorViewFor(view: EditorViewState | undefined, path: string): EditorViewState | undefined {
   return view && view.path === path ? view : undefined;
@@ -72,6 +108,10 @@ export function editorViewFor(view: EditorViewState | undefined, path: string): 
 
 function sameScroll(a: EditorViewScroll | undefined, b: EditorViewScroll | undefined): boolean {
   return a === b || (!!a && !!b && a.top === b.top && a.left === b.left && a.height === b.height && a.width === b.width);
+}
+
+function sameMedia(a: EditorViewMedia | undefined, b: EditorViewMedia | undefined): boolean {
+  return a === b || (!!a && !!b && a.background === b.background && a.speed === b.speed && a.loop === b.loop);
 }
 
 /**
@@ -86,12 +126,20 @@ export function mergeEditorView(
   const base: EditorViewState = editorViewFor(current, path) ?? { path };
   const mode = patch.mode ?? base.mode;
   const zoom = patch.zoom ?? base.zoom;
+  const editorZoom = patch.editorZoom ?? base.editorZoom;
+  const outline = patch.outline ?? base.outline;
+  const media = patch.media ? { ...base.media, ...patch.media } : base.media;
   const scroll = patch.scroll ? { ...base.scroll, ...patch.scroll } : base.scroll;
+  const freezeTopRow = patch.freezeTopRow ?? base.freezeTopRow;
   const unchanged =
     base === current &&
     mode === base.mode &&
+    freezeTopRow === base.freezeTopRow &&
     (zoom === base.zoom ||
       (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted && !zoom.page === !base.zoom.page)) &&
+    editorZoom === base.editorZoom &&
+    !!outline === !!base.outline &&
+    sameMedia(media, base.media) &&
     sameScroll(scroll?.edit, base.scroll?.edit) &&
     sameScroll(scroll?.preview, base.scroll?.preview);
   if (unchanged) return base;
@@ -99,7 +147,11 @@ export function mergeEditorView(
     path,
     ...(mode ? { mode } : {}),
     ...(zoom ? { zoom } : {}),
+    ...(editorZoom ? { editorZoom } : {}),
+    ...(outline ? { outline } : {}),
+    ...(media ? { media } : {}),
     ...(scroll ? { scroll } : {}),
+    ...(freezeTopRow !== undefined ? { freezeTopRow } : {}),
   };
 }
 
