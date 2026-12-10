@@ -98,17 +98,23 @@ function zip(files: Record<string, string>): Buffer {
 
 /** A two-page Word memo: a page break, and the needle on page 2. */
 function docx(): Buffer {
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const p = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
   const filler = (from: number) =>
     Array.from({ length: 12 }, (_, i) => p(`Point ${from + i}. A made-up paragraph of ordinary text for the memo.`));
-  const body = [
-    p("Quarterly memo"),
-    ...filler(1),
-    '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
-    p("Second page. A needle sits here."),
-    ...filler(13),
-  ].join("");
+  return wordFile(
+    [
+      p("Quarterly memo"),
+      ...filler(1),
+      '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+      p("Second page. A needle sits here."),
+      ...filler(13),
+    ].join(""),
+  );
+}
+
+/** A one-section Word file around `body`. */
+function wordFile(body: string): Buffer {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const rels = "http://schemas.openxmlformats.org/package/2006/relationships";
   return zip({
     "[Content_Types].xml":
@@ -172,6 +178,8 @@ async function studio(): Promise<{
   await writeFile(join(cwd, "report.pdf"), pdf(6));
   await writeFile(join(cwd, "memo.docx"), docx());
   await writeFile(join(cwd, "plan.docx"), richDocx());
+  // A page with no text, as a Word file of pictures only reads.
+  await writeFile(join(cwd, "blank.docx"), wordFile("<w:p/>"));
   await copyFile(join(__dirname, "fixtures", "sample-deck.pptx"), join(cwd, "deck.pptx"));
   await writeFile(join(away, "other.txt"), "the other workspace\n");
   await writeFile(
@@ -824,6 +832,16 @@ test("Word: Whole page, Copy text and Copy as Markdown, kept across a tab and a 
       ].join("\n"),
       SHOTS ? { cwd, file: "docx-copied-markdown.md", open } : undefined,
     );
+
+    // No text: the clipboard keeps what it held, and the bar says so instead of Copied.
+    await open("blank.docx");
+    await expect(scroller().locator("section.docx")).toHaveCount(1, { timeout: 20_000 });
+    const b = bar(page);
+    await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+    await b.open();
+    await b.row("Copy text").click();
+    await expect(b.view).toContainText("No text to copy");
+    expect(await clipboardText(app)).toBe("before");
   } finally {
     await app.close();
   }

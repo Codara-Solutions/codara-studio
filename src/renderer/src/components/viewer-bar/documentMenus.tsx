@@ -43,6 +43,8 @@ export interface DocumentMenuInput {
     copyPath: () => void;
     /** Puts text on the clipboard and says Copied on the bar. */
     copy: (text: string) => void;
+    /** Says on the bar that the document has no text, the clipboard left as it was. */
+    noText: () => void;
     reveal: () => void;
     find: () => void;
   };
@@ -62,7 +64,10 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
   const share: MenuItemRow[] = [];
   if (doc) {
     view.unshift({ id: "whole-page", icon: <WholePageIcon />, label: "Whole page", checked: doc.wholePage, onSelect: doc.toggleWholePage });
-    const copyFrom = (make: () => Promise<string>) => () => void make().then(run.copy, () => undefined);
+    // A scanned PDF or a Word file of pictures has no text: the clipboard keeps
+    // what it held rather than being emptied under a Copied.
+    const copyFrom = (make: () => Promise<string>) => () =>
+      void make().then((text) => (text ? run.copy(text) : run.noText()), () => undefined);
     share.push({ id: "copy-text", icon: <CopyIcon size={13} />, label: "Copy text", onSelect: copyFrom(doc.copyText) });
     if (doc.copyMarkdown) {
       share.push({ id: "copy-markdown", icon: <MarkdownIcon />, label: "Copy as Markdown", onSelect: copyFrom(doc.copyMarkdown) });

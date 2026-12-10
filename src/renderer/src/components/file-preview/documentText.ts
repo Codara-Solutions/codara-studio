@@ -1,5 +1,3 @@
-import JSZip from "jszip";
-
 // The text behind a PDF's and a Word document's Copy text and Copy as
 // Markdown rows. The XML parser comes in as an argument, so
 // scripts/test-document-text.cjs runs it without a browser.
@@ -139,6 +137,8 @@ interface Context {
   list: (numId: string, level: number) => ListLevel;
   links: Map<string, string>;
   counters: Map<string, number[]>;
+  /** The levels of the list items the next item could sit under; empty after any other block. */
+  open: number[];
 }
 
 /** The runs of a paragraph, a link or a tracked insertion, in order. */
@@ -185,7 +185,25 @@ function spans(el: Element, ctx: Context, out: Span[], href?: string): Span[] {
   return out;
 }
 
-const escapeText = (text: string, table: boolean) => text.replace(table ? /[\\`*_[\]|]/g : /[\\`*_[\]]/g, "\\$&");
+// A `<` that opens a tag or an autolink and an `&` that starts an entity are
+// escaped too, so text such as "<div>" or "&copy;" stays as written.
+const escapeText = (text: string, table: boolean) =>
+  text
+    .replace(table ? /[\\`*_[\]|]/g : /[\\`*_[\]]/g, "\\$&")
+    .replace(/<(?=[A-Za-z/!?])|&(?=#?\w+;)/g, "\\$&");
+
+/**
+ * A line that Markdown would read as a block (a heading, a list item, a
+ * quote, a rule, a heading's underline, a fence or, by its leading spaces,
+ * code) stays text.
+ */
+function escapeLine(line: string): string {
+  const text = line.replace(/^\s+/, "");
+  const ordered = /^(\d{1,9})([.)])(?=\s|$)/.exec(text);
+  if (ordered) return `${ordered[1]}\\${text.slice(ordered[1].length)}`;
+  return /^(#{1,6}(?=\s|$)|[-+](?=\s|$)|>|[-=]+\s*$|~~~)/.test(text) ? `\\${text}` : text;
+}
+const escapeLines = (text: string) => text.split("\n").map(escapeLine).join("\n");
 
 /** Spans as Markdown: one emphasis for a stretch of runs alike, a link around its runs. */
 function renderSpans(list: Span[], ctx: Context, table = false): string {
@@ -207,7 +225,9 @@ function renderSpans(list: Span[], ctx: Context, table = false): string {
     }
     // Brackets and spaces would end the link's address early.
     const address = href?.replace(/[()\s]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
-    out += href ? `[${inner.trim()}](${address})` : inner;
+    // Spaces at either end of a link's text stay outside it, between the words.
+    const [, lead, core, trail] = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner)!;
+    out += href && core ? `${lead}[${core}](${address})${trail}` : inner;
   }
   return out;
 }
@@ -230,9 +250,13 @@ function paragraph(p: Element, ctx: Context): Block | null {
     (styleId === "Title" ? 1 : Number(/^Heading([1-6])$/i.exec(styleId ?? "")?.[1]) || undefined);
   if (level) return { text: ctx.markdown ? `${"#".repeat(level)} ${body.replace(/\n/g, " ")}` : body, item: false };
   const numPr = kid(pPr, "numPr");
+  const fromStyle = inherited(ctx.styles, styleId, "num");
   const num = numPr
-    ? { id: val(kid(numPr, "numId")) ?? "0", level: Number(val(kid(numPr, "ilvl")) ?? 0) }
-    : inherited(ctx.styles, styleId, "num");
+    ? {
+        id: val(kid(numPr, "numId")) ?? fromStyle?.id ?? "0",
+        level: Number(val(kid(numPr, "ilvl")) ?? fromStyle?.level ?? 0),
+      }
+    : fromStyle;
   if (num && num.id !== "0") {
     const format = ctx.list(num.id, num.level);
     const counts = ctx.counters.get(num.id) ?? [];
@@ -240,11 +264,16 @@ function paragraph(p: Element, ctx: Context): Block | null {
     counts[num.level] = (counts[num.level] ?? format.start - 1) + 1;
     ctx.counters.set(num.id, counts);
     const marker = format.ordered ? `${counts[num.level]}.` : ctx.markdown ? "-" : "•";
-    const indent = (ctx.markdown ? "    " : "  ").repeat(num.level);
-    return { text: `${indent}${marker} ${body.replace(/\n/g, `\n${indent}  `)}`, item: true };
+    // One level deeper than the item before at most: a list that starts at
+    // level 1, or skips a level, would otherwise read as code in Markdown.
+    while (ctx.open.length && ctx.open[ctx.open.length - 1] >= num.level) ctx.open.pop();
+    const depth = ctx.open.length;
+    ctx.open.push(num.level);
+    const indent = (ctx.markdown ? "    " : "  ").repeat(depth);
+    const text = ctx.markdown ? escapeLines(body) : body;
+    return { text: `${indent}${marker} ${text.replace(/\n/g, `\n${indent}  `)}`, item: true };
   }
-  // A line that would read as a heading, a list or a quote stays text.
-  return { text: ctx.markdown ? body.replace(/^(#{1,6}\s|[-+>]\s|\d+[.)]\s)/, "\\$1") : body, item: false };
+  return { text: ctx.markdown ? escapeLines(body) : body, item: false };
 }
 
 function table(tbl: Element, ctx: Context): Block | null {
@@ -271,9 +300,11 @@ function blocks(container: Element, ctx: Context, out: Block[]): Block[] {
     if (isW(node, "p")) {
       const block = paragraph(node, ctx);
       if (block) out.push(block);
+      if (block && !block.item) ctx.open = [];
     } else if (isW(node, "tbl")) {
       const block = table(node, ctx);
       if (block) out.push(block);
+      if (block) ctx.open = [];
     } else if (isW(node, "sdt")) {
       const content = kid(node, "sdtContent");
       if (content) blocks(content, ctx, out);
@@ -297,6 +328,8 @@ function partPath(dir: string, target: string): string {
 
 /** Reads the parts docxText needs out of a .docx package, as its relationships name them. */
 export async function readDocxParts(bytes: Uint8Array, parse: Parse): Promise<DocxParts> {
+  // Loaded here, not at the top: a PDF tab imports this file for its page text.
+  const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(bytes);
   const read = (name: string) => zip.file(name)?.async("string");
   const target = (xml: string | undefined, type: string) =>
@@ -333,6 +366,7 @@ export function docxText(parts: DocxParts, parse: Parse, format: "markdown" | "t
     list: readNumbering(parts.numbering ? parse(parts.numbering) : undefined),
     links: readLinks(parts.rels ? parse(parts.rels) : undefined),
     counters: new Map(),
+    open: [],
   };
   const list = blocks(body, ctx, []);
   let out = "";

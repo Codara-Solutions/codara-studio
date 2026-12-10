@@ -61,7 +61,7 @@ async function main() {
     fullscreen: false,
     findChord: M.ctrl("f"),
     platform: "Linux x86_64",
-    run: { toggleFullscreen: noop, copyPath: noop, copy: noop, reveal: noop, find: noop },
+    run: { toggleFullscreen: noop, copyPath: noop, copy: noop, noText: noop, reveal: noop, find: noop },
     ...over,
   });
   const ids = (spec) => ({
@@ -168,7 +168,7 @@ async function main() {
   const spec = M.documentViewMenu(
     input({
       document: handle({ copyText: async () => "all the text", copyMarkdown: async () => "**bold**" }),
-      run: { toggleFullscreen: noop, copyPath: noop, copy: (text) => copied.push(text), reveal: noop, find: noop },
+      run: { toggleFullscreen: noop, copyPath: noop, copy: (text) => copied.push(text), noText: noop, reveal: noop, find: noop },
     }),
   );
   spec.share[0].onSelect();
@@ -178,13 +178,38 @@ async function main() {
   passed += 1;
   console.log("  PASS Copy text and Copy as Markdown put the viewer's text on the clipboard");
   const failing = M.documentViewMenu(
-    input({ document: handle({ copyText: async () => Promise.reject(new Error("unreadable")) }), run: { toggleFullscreen: noop, copyPath: noop, copy: (text) => copied.push(text), reveal: noop, find: noop } }),
+    input({ document: handle({ copyText: async () => Promise.reject(new Error("unreadable")) }), run: { toggleFullscreen: noop, copyPath: noop, copy: (text) => copied.push(text), noText: noop, reveal: noop, find: noop } }),
   );
   failing.share[0].onSelect();
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(copied.length, 2, "a copy that fails copies nothing and throws nothing");
   passed += 1;
   console.log("  PASS a copy that fails leaves the clipboard alone");
+  let clipboard = "before";
+  const said = [];
+  const blank = M.documentViewMenu(
+    input({
+      document: handle({ copyText: async () => "", copyMarkdown: async () => "" }),
+      run: {
+        toggleFullscreen: noop,
+        copyPath: noop,
+        copy: (text) => {
+          clipboard = text;
+          said.push("Copied");
+        },
+        noText: () => said.push("No text to copy"),
+        reveal: noop,
+        find: noop,
+      },
+    }),
+  );
+  blank.share[0].onSelect();
+  blank.share[1].onSelect();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(clipboard, "before", "a document with no text leaves the clipboard as it was");
+  assert.deepEqual(said, ["No text to copy", "No text to copy"]);
+  passed += 1;
+  console.log("  PASS a document with no text keeps the clipboard and says so instead of Copied");
 
   // Pages of 1000 px from 16 px down, 16 px apart, in a 600 px pane.
   const pages = [16, 1032, 2048, 3064].map((top) => ({ top, bottom: top + 1000 }));

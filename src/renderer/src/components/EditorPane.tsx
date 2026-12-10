@@ -283,7 +283,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   useEffect(() => {
     setViewModeState(viewMemory.read()?.mode ?? defaultMode);
   }, [path, defaultMode, viewMemory]);
-  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ word: string; at: number } | null>(null);
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
   const cmRef = useRef<ReactCodeMirrorRef>(null);
@@ -634,18 +634,21 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // Copy to the system clipboard. The 1200ms "Copied" is long enough to
   // confirm but short enough not to linger if the user immediately switches
   // modes.
+  const flash = useCallback((word: string) => {
+    setNotice({ word, at: Date.now() });
+    window.setTimeout(() => {
+      setNotice((prev) => (prev && Date.now() - prev.at >= 1200 ? null : prev));
+    }, 1300);
+  }, []);
   const copyText = useCallback(async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedAt(Date.now());
-      window.setTimeout(() => {
-        setCopiedAt((prev) => (prev && Date.now() - prev >= 1200 ? null : prev));
-      }, 1300);
+      flash("Copied");
     } catch {
       // Clipboard may be unavailable in some Electron contexts; fail quietly
       // rather than throwing into the React tree.
     }
-  }, []);
+  }, [flash]);
   const handleCopy = useCallback(async () => {
     if (doc.status === "ready") await copyText(doc.content);
   }, [doc, copyText]);
@@ -724,7 +727,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen,
     toggleFullscreen,
     boundsRef: paneRef,
-    notice: copiedAt !== null ? "Copied" : null,
+    notice: notice?.word ?? null,
     menuZIndex: fullscreen ? FULLSCREEN_MENU_Z : undefined,
     copyPath: () => void copyText(path),
     reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
@@ -772,7 +775,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             }
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
-            notice={copiedAt !== null ? "Copied" : null}
+            notice={notice?.word ?? null}
             fullscreen={fullscreen}
             shown={active}
           />
@@ -788,13 +791,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
                 toggleFullscreen,
                 copyPath: () => void copyText(path),
                 copy: (text) => void copyText(text),
+                noText: () => flash("No text to copy"),
                 reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
                 find: () => openFindIn(paneRef.current),
               },
             }}
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
-            notice={copiedAt !== null ? "Copied" : null}
+            notice={notice?.word ?? null}
             fullscreen={fullscreen}
             menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
             shown={active}
@@ -823,7 +827,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         {!menuInput && !isCsv && hasViewToggle && doc.status === "ready" && (
           <MarkdownToolbar
             mode={viewMode}
-            copied={copiedAt !== null}
+            copied={notice?.word === "Copied"}
             onCopy={handleCopy}
             onSetMode={setViewMode}
             fullscreenAction={viewMode === "preview" ? fullscreenAction : null}

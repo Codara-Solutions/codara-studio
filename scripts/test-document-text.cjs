@@ -6,7 +6,7 @@
 //
 // The module takes its XML parser as an argument; here it is @xmldom/xmldom,
 // in the app the browser's DOMParser. The rows on screen are
-// tests/e2e/viewer-bar-documents-new.spec.ts.
+// tests/e2e/viewer-bar-documents.spec.ts.
 
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -195,6 +195,54 @@ const BODY = [
         "The end.",
       ].join("\n"),
     );
+  });
+
+  const md = (body) => M.docxText({ document: doc(body), numbering: NUMBERING }, parse, "markdown");
+
+  await test("a list that starts below level 0 or skips a level nests one step at a time, never as code", () => {
+    assert.equal(md(`${para(run("Intro"))}${item(1, 1, "Starts at level 1")}${item(1, 1, "Same level")}`), "Intro\n\n1. Starts at level 1\n2. Same level");
+    assert.equal(md(`${item(1, 0, "Top")}${item(1, 2, "Jumps two")}${item(1, 2, "Stays")}${item(1, 0, "Back")}`), "- Top\n    - Jumps two\n    - Stays\n- Back");
+    assert.equal(md(`${styled("Heading1", "Head")}${item(1, 1, "Under a heading")}`), "# Head\n\n1. Under a heading");
+    assert.equal(
+      M.docxText({ document: doc(`${para(run("Intro"))}${item(1, 1, "Starts at level 1")}`), numbering: NUMBERING }, parse, "text"),
+      "Intro\n1. Starts at level 1",
+    );
+  });
+
+  await test("a numbered paragraph with only its level takes the list from its style", () => {
+    const body = para(run("From the style"), '<w:pStyle w:val="Bullets"/><w:numPr><w:ilvl w:val="0"/></w:numPr>');
+    assert.equal(M.docxText({ document: doc(body), styles: STYLES, numbering: NUMBERING }, parse, "markdown"), "- From the style");
+  });
+
+  await test("text that Markdown would read as a block or as HTML stays text, on every line", () => {
+    const br = (...lines) => para(`<w:r>${lines.map((line) => `<w:t xml:space="preserve">${line}</w:t>`).join("<w:br/>")}</w:r>`);
+    assert.equal(md(para(run("---"))), "\\---");
+    assert.equal(md(br("Totals", "---")), "Totals\n\\---");
+    assert.equal(md(br("Totals", "===")), "Totals\n\\===");
+    assert.equal(md(br("Intro", "# x", "- y", "+ z", "1986. A year", "2) two")), "Intro\n\\# x\n\\- y\n\\+ z\n1986\\. A year\n2\\) two");
+    assert.equal(md(para(run(">quote"))), "\\>quote");
+    assert.equal(md(para(run("    four spaces"))), "four spaces");
+    assert.equal(md(para(run("~~~"))), "\\~~~");
+    assert.equal(md(para(run("A &lt;div&gt; and &amp;copy; and a &lt; b &amp; c"))), "A \\<div> and \\&copy; and a < b & c");
+    assert.equal(md(item(1, 0, "# not a heading")), "- \\# not a heading");
+    assert.equal(md(`<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Item</w:t><w:br/><w:t>- inner</w:t></w:r></w:p>`), "- Item\n  \\- inner");
+    assert.equal(
+      M.docxText({ document: doc(`<w:tbl><w:tr>${cell("&lt;b&gt;")}${cell("&amp;amp;")}</w:tr></w:tbl>`) }, parse, "markdown"),
+      "| \\<b> | \\&amp; |\n| --- | --- |",
+    );
+    // Plain text is left as written.
+    assert.equal(M.docxText({ document: doc(br("---", "# x")) }, parse, "text"), "---\n# x");
+  });
+
+  await test("a link's text keeps the spaces at its ends outside the brackets", () => {
+    const linkRels = RELS;
+    const body = para(`${run("Details on")}<w:hyperlink r:id="rLink">${run(" the site ")}</w:hyperlink>${run("or not.")}`);
+    assert.equal(
+      M.docxText({ document: doc(body), rels: linkRels }, parse, "markdown"),
+      "Details on [the site](https://example.com/a%20%28b%29) or not.",
+    );
+    const bold = para(`${run("See")}<w:hyperlink r:id="rLink">${run(" bold ", "<w:b/>")}</w:hyperlink>${run("now")}`);
+    assert.equal(M.docxText({ document: doc(bold), rels: linkRels }, parse, "markdown"), "See [**bold**](https://example.com/a%20%28b%29) now");
   });
 
   await test("an empty body is empty", () => {

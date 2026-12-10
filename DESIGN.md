@@ -2191,6 +2191,7 @@ is shown while there is room).
   fitted width, a Word page's own size). It rides on the tab's saved zoom
   (`page: true`), so a tab or workspace switch and a restart keep it. Below
   50% the zoom out stops at Whole page. No key is shown: none is bound.
+  `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
 - **Copy text** heads Share on both, and Word adds **Copy as Markdown**
   under it; both sit above Copy path and say Copied as it does. Copy text is
   the whole document: a PDF's pages one blank line apart, a Word document's
@@ -2199,7 +2200,10 @@ is shown while there is room).
   pages: headings (from the style's name or outline level), bullet and
   numbered lists nested by level, tables with the first row as header, bold,
   italic and outside links; headers, footers, notes and pictures are left
-  out. `scripts/test-document-text.cjs` checks both texts;
+  out. A document with no text (a scanned PDF, a Word file of pictures)
+  leaves the clipboard as it was and the bar says No text to copy. The file
+  is read again at each copy, so an open tab keeps no copy of its bytes.
+  `scripts/test-document-text.cjs` checks both texts;
   `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old

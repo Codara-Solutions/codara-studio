@@ -147,11 +147,13 @@ export default function PdfPreview({ path, mtimeMs }: Props) {
   });
   const copyText = useCallback(async () => {
     if (!doc) return "";
-    const pages = await Promise.all(
-      Array.from({ length: doc.numPages }, (_, i) =>
-        getTextContent(i + 1).then((content) => pdfPageText(content.items as Array<{ str?: string; hasEOL?: boolean }>)),
-      ),
-    );
+    // One page after another, as Find reads them: a long PDF does not ask
+    // pdf.js for every page at once.
+    const pages: string[] = [];
+    for (let page = 1; page <= doc.numPages; page++) {
+      const content = await getTextContent(page);
+      pages.push(pdfPageText(content.items as Array<{ str?: string; hasEOL?: boolean }>));
+    }
     return joinPages(pages);
   }, [doc, getTextContent]);
   usePublishDocumentRows({ ready: doc !== null && pageZoom !== undefined, zoom: viewerZoom, pager, copyText });
