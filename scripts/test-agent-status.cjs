@@ -164,6 +164,27 @@ function perAgentState(mod) {
   assert.equal(withRun["ws-a"][0].state, "working");
 }
 
+// The rail keeps a prompt's "needs you" until its tab is opened; the Catch-up
+// panel shows what the agent does now, so its card goes once the agent took
+// its answer, works again or ended its turn.
+function terminalPromptInCatchUp(mod) {
+  const at = (state, extra = {}) =>
+    lines(mod, { activity: [activity("p1", state, extra)], unseen: { p1: "blocked" } })["ws-a"][0];
+  const asking = at("blocked", { question: "Allow npm test?" });
+  assert.equal(asking.state, "needs-you");
+  assert.equal(asking.ownState, undefined, "a prompt still up is the line's own state");
+  assert.deepEqual(mod.catchUpLiveLines([asking]).map((entry) => [entry.kind, entry.text]), [["asking", "Allow npm test?"]]);
+
+  const back = at("working", { workingSince: NOW - MIN });
+  assert.equal(back.state, "needs-you", "the rail: the prompt stays until its tab is opened");
+  assert.equal(back.ownState, "working");
+  assert.deepEqual(mod.catchUpLiveLines([back]).map((entry) => entry.kind), ["running"], "the panel: it works again");
+
+  const ended = at("idle", { message: "All four tests pass." });
+  assert.equal(ended.state, "needs-you");
+  assert.deepEqual(mod.catchUpLiveLines([ended]), [], "its turn ended with a new message: no card");
+}
+
 function notesStayOnTheirOwnLine(mod) {
   const notes = {
     "pane:w1": note("pane:w1", "ws-a", "Wiring the store"),
@@ -581,11 +602,17 @@ async function closedPaneDropsItsNote(status) {
 (async () => {
   try {
     const mod = await bundle(
-      [`export * from "./agent-status";`, `export { buildAgentBoard } from "./agent-board";`].join("\n"),
+      [
+        `export * from "./agent-status";`,
+        `export { buildAgentBoard } from "./agent-board";`,
+        `export { catchUpLiveLines } from "./catch-up";`,
+      ].join("\n"),
       "agent-status",
     );
     perAgentState(mod);
     console.log("per-agent state: ok");
+    terminalPromptInCatchUp(mod);
+    console.log("a terminal prompt's Catch-up card follows the agent, the rail's line waits for its tab: ok");
     notesStayOnTheirOwnLine(mod);
     console.log("notes on their own line: ok");
     summaryMergesAgentsAndTasks(mod);

@@ -15,8 +15,21 @@ export interface ViewerZoomHandle {
   focus: () => void;
 }
 
+/** A paged document's place: the page (or slide) at the top of the pane. */
+export interface ViewerPagerHandle {
+  unit: "page" | "slide";
+  /** 1-based. */
+  current: number;
+  count: number;
+  /** Scrolls to that page's top. */
+  go: (page: number) => void;
+  /** Gives the document focus back after the pager took it. */
+  focus: () => void;
+}
+
 export interface ViewerControls {
   zoom?: ViewerZoomHandle;
+  pager?: ViewerPagerHandle;
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;

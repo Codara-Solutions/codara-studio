@@ -20,6 +20,8 @@ import { UsageForecastSection } from "./UsageForecast";
 import { useUsageForecast } from "./useUsageForecast";
 import { usePreferences } from "../../preferences/usePreferences";
 import { SparkIcon } from "../icons";
+import { useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
+import type { UsageTabView } from "../../tabs/types";
 import {
   formatCount,
   formatDayRange,
@@ -65,6 +67,9 @@ const WINDOW_OPTIONS: ReadonlyArray<{ days: number; label: string }> = [
 ];
 
 const LONGEST_WINDOW_DAYS = 365;
+
+// The page is machine-wide: one record whatever the workspace.
+const USAGE_SCOPE = "usage";
 
 // How many trailing days the intensity grid shows at most.
 const INTENSITY_DAYS = 42;
@@ -181,13 +186,38 @@ const NOTE: React.CSSProperties = {
   color: "var(--muted)",
 };
 
-export default function UsagePage() {
+export default function UsagePage({
+  view,
+  onViewChange,
+  active = true,
+}: {
+  /** The window, metric and breakdown saved on the tab (UsageTab.view), and where changes go. */
+  view?: UsageTabView;
+  onViewChange?: (scope: string, patch: TabViewPatch<UsageTabView>) => void;
+  active?: boolean;
+} = {}) {
   const { preferences } = usePreferences();
   const forecastOn = preferences.usageForecast !== false;
   const forecast = useUsageForecast(forecastOn);
-  const [windowDays, setWindowDays] = useState<number>(30);
-  const [metric, setMetric] = useState<UsageMetric>("cost");
-  const [breakdown, setBreakdown] = useState<UsageBreakdown>("model");
+  // A workspace switch unmounts this page: what was chosen comes back from
+  // the tab, written at once since each is a click.
+  const memory = useTabViewMemory({ scope: USAGE_SCOPE, view, save: onViewChange, active });
+  const [windowDays, setWindowDays] = useState<number>(() => {
+    const saved = memory.read()?.windowDays;
+    return WINDOW_OPTIONS.some((option) => option.days === saved) ? (saved as number) : 30;
+  });
+  const [metric, setMetric] = useState<UsageMetric>(() => (memory.read()?.metric === "tokens" ? "tokens" : "cost"));
+  const [breakdown, setBreakdown] = useState<UsageBreakdown>(() => {
+    const saved = memory.read()?.breakdown;
+    return saved === "project" || saved === "day" ? saved : "model";
+  });
+  const chosen = useRef({ windowDays, metric, breakdown });
+  useEffect(() => {
+    const last = chosen.current;
+    if (last.windowDays === windowDays && last.metric === metric && last.breakdown === breakdown) return;
+    chosen.current = { windowDays, metric, breakdown };
+    memory.write({ windowDays, metric, breakdown });
+  }, [windowDays, metric, breakdown, memory]);
   const [summary, setSummary] = useState<UsageSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);

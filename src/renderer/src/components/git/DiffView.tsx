@@ -7,6 +7,8 @@ interface Props {
   staged: boolean;
   diff: GitDiff | null;
   loading: boolean;
+  /** `diff` is the one before a change and a newer one loads: nothing may act on it. */
+  refreshing?: boolean;
   onBack: () => void;
   onOpenFile: () => void;
   // Threaded for the diff/staging agent (A5): the repo cwd, whether this is an
@@ -21,6 +23,8 @@ interface Props {
   // (no hunk staging / discard — history has no working or staged side) and
   // badge the header with the short hash instead of Staged/Working.
   commitHash?: string;
+  /** The element that scrolls the diff, for the tab's scroll memory. */
+  scrollerRef?: React.Ref<HTMLDivElement>;
 }
 
 // Per-line treatment. Adds / deletes get a faint tinted band the full width of
@@ -197,12 +201,14 @@ export default function DiffView({
   staged,
   diff,
   loading,
+  refreshing = false,
   onBack,
   onOpenFile,
   cwd,
   untracked,
   onChanged,
   commitHash,
+  scrollerRef,
 }: Props): React.ReactElement {
   const { dir, name } = splitPath(path);
   // The in-flight op id (e.g. `hunk:3:stageHunk`) — disables every action and
@@ -211,6 +217,9 @@ export default function DiffView({
   const [error, setError] = useState<string | null>(null);
   // Which hunk's discard is armed (two-step confirm). Only one at a time.
   const [confirmDiscard, setConfirmDiscard] = useState<number | null>(null);
+  // An action in flight, or a diff on screen that a reload is replacing:
+  // its hunks may be gone or staged already, so every action waits.
+  const locked = busy !== null || refreshing;
 
   const structure = useMemo(
     () => (diff && !diff.binary ? parseDiffStructure(diff) : null),
@@ -248,7 +257,7 @@ export default function DiffView({
   }, [renderLines]);
 
   async function runApply(id: string, fn: () => Promise<{ ok: boolean; error?: string }>) {
-    if (busy) return;
+    if (locked) return;
     setBusy(id);
     setError(null);
     try {
@@ -412,6 +421,7 @@ export default function DiffView({
       {conflicted && !commitHash && (
         <ConflictBar
           busy={busy}
+          disabled={locked}
           onOurs={() => resolve("ours")}
           onTheirs={() => resolve("theirs")}
         />
@@ -423,7 +433,7 @@ export default function DiffView({
           staged={staged}
           hunkCount={hunkCount}
           busy={headerBusy}
-          disabled={busy !== null}
+          disabled={locked}
           confirmDiscardAll={confirmDiscard === -1}
           onStageAll={() => applyAll("stageHunk")}
           onUnstageAll={() => applyAll("unstageHunk")}
@@ -436,7 +446,7 @@ export default function DiffView({
 
       {error && <ApplyError text={error} onDismiss={() => setError(null)} />}
 
-      <div style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
+      <div ref={scrollerRef} style={{ flex: 1, minHeight: 0, overflow: "auto" }}>
         {loading ? (
           <DiffHint>
             <Spinner /> <span style={{ marginLeft: 8 }}>Loading diff…</span>
@@ -460,7 +470,7 @@ export default function DiffView({
                   showActions={canPartialStage}
                   gutterWidth={gutterWidth}
                   busy={busy}
-                  anyBusy={busy !== null}
+                  anyBusy={locked}
                   confirmDiscard={confirmDiscard}
                   onStage={(h) => applyHunk(h, "stageHunk")}
                   onUnstage={(h) => applyHunk(h, "unstageHunk")}
@@ -814,16 +824,17 @@ function TextAction({
 
 function ConflictBar({
   busy,
+  disabled,
   onOurs,
   onTheirs,
 }: {
   busy: string | null;
+  disabled: boolean;
   onOurs: () => void;
   onTheirs: () => void;
 }): React.ReactElement {
   const oursBusy = busy === "conflict:ours";
   const theirsBusy = busy === "conflict:theirs";
-  const disabled = busy !== null;
   return (
     <div
       style={{

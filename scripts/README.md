@@ -506,6 +506,9 @@ the current Firefox and on ESR 153.
 `test-ipc-gate-default`, `test-trusted-sender`, `test-fs-sandbox`,
 `test-navigation-allowlist`, `test-declared-deps` (every module the main and
 preload bundles load at runtime is a declared dependency),
+`test-lockfile-security-floors` (every copy of a package with a fixed
+security advisory, in both lockfiles, is at or above the fixed version, and
+the overrides that hold Pi's pinned copies up are still there),
 `test-bundled-resources`, `test-renderer-chunks.mjs` (size budget of the
 renderer's JavaScript), `test-appimage-launch` (only the process running
 from an AppImage's mount keeps its APPIMAGE, so electron-updater cannot
@@ -706,6 +709,12 @@ one column always shown, Source rows, rows and columns on a workbook's bar;
 their bars say, Playback in place of Zoom, no full screen for a sound, the
 volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
 built app),
+`test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
+these tabs had before and no new one, and the page field's page from the
+scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+`test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
+a saved-scroll restore still running, and after Next or Previous focus is
+back in the document, so Escape leaves full screen),
 `test-run-graph-layout`, `test-overlay-performance`,
 `test-renderer-boot-ready`, `test-onboarding`, `test-usage-analytics`,
 `test-usage-roster` (who is behind each provider in the title bar's usage
