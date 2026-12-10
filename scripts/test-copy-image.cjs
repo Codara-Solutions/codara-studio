@@ -2,10 +2,11 @@
 //
 //   node scripts/test-copy-image.cjs
 //
-// Pinned: a PNG goes on as its own bytes, with nothing decoded or drawn (a
-// large PNG must not stall the window); another type is drawn and encoded to
-// a PNG; a picture over the pixel cap is refused before any canvas is made;
-// a read that fails rejects. The browser's clipboard, decoder and canvas are
+// Pinned: a PNG goes on as its own bytes, with nothing decoded or drawn;
+// another type is drawn and encoded to a PNG; a picture of any type over the
+// pixel cap is refused (before its file is read when the viewer knows its
+// size, from its header for a PNG, and after decoding as a backstop); a read
+// that fails rejects. The browser's clipboard, decoder and canvas are
 // stand-ins here; tests/e2e/viewer-media-rows.spec.ts copies a real picture.
 
 const assert = require("node:assert/strict");
@@ -30,7 +31,18 @@ async function load() {
   return mod.exports;
 }
 
-const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+// A PNG's signature and IHDR chunk, enough for its header to say its size.
+function png(width, height) {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+const PNG = png(6000, 4000);
+const SMALL = { w: 640, h: 480 };
+const HUGE = { w: 10_000, h: 8_000 };
 const JPEG = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
 
 // Stand-ins for the browser: what was decoded, which canvases were made, and
@@ -82,8 +94,8 @@ async function main() {
   const { copyImageFile } = await load();
 
   await test("a PNG goes on the clipboard as its own bytes, nothing decoded or drawn", async () => {
-    const seen = browser({ width: 10_000, height: 8_000 });
-    await copyImageFile("/work/big.png", async () => PNG);
+    const seen = browser({ width: 6000, height: 4000 });
+    await copyImageFile("/work/big.png", async () => PNG, { w: 6000, h: 4000 });
     assert.equal(seen.decoded, 0);
     assert.deepEqual(seen.canvases, []);
     assert.equal(seen.written.type, "image/png");
@@ -95,13 +107,13 @@ async function main() {
     pool.set(PNG, 16);
     const slice = pool.subarray(16, 16 + PNG.length);
     const seen = browser();
-    await copyImageFile("/work/pooled.png", async () => slice);
+    await copyImageFile("/work/pooled.png", async () => slice, SMALL);
     assert.deepEqual(new Uint8Array(await seen.written.arrayBuffer()), PNG);
   });
 
   await test("another type is drawn and encoded to a PNG", async () => {
     const seen = browser({ width: 640, height: 480 });
-    await copyImageFile("/work/photo.jpg", async () => JPEG);
+    await copyImageFile("/work/photo.jpg", async () => JPEG, SMALL);
     assert.equal(seen.decoded, 1);
     assert.deepEqual(seen.canvases, [[640, 480]]);
     assert.equal(seen.closed, 1);
@@ -109,9 +121,36 @@ async function main() {
     assert.equal(await seen.written.text(), "encoded");
   });
 
-  await test("a picture over 40 megapixels that is not a PNG is refused before any canvas", async () => {
+  await test("a picture the viewer knows is over 40 megapixels is refused before its file is read", async () => {
+    for (const file of ["/work/huge.png", "/work/huge.jpg"]) {
+      const seen = browser({ width: 10_000, height: 8_000 });
+      let reads = 0;
+      await assert.rejects(
+        copyImageFile(
+          file,
+          async () => {
+            reads += 1;
+            return JPEG;
+          },
+          HUGE,
+        ),
+      );
+      assert.equal(reads, 0, file);
+      assert.equal(seen.decoded, 0, file);
+      assert.equal(seen.written, null, file);
+    }
+  });
+
+  await test("a PNG whose header says it is over 40 megapixels is refused, nothing decoded", async () => {
     const seen = browser({ width: 10_000, height: 8_000 });
-    await assert.rejects(copyImageFile("/work/huge.jpg", async () => JPEG));
+    await assert.rejects(copyImageFile("/work/huge.png", async () => png(10_000, 8_000), SMALL));
+    assert.equal(seen.decoded, 0);
+    assert.equal(seen.written, null);
+  });
+
+  await test("another type that decodes to over 40 megapixels is refused before any canvas", async () => {
+    const seen = browser({ width: 10_000, height: 8_000 });
+    await assert.rejects(copyImageFile("/work/huge.jpg", async () => JPEG, SMALL));
     assert.deepEqual(seen.canvases, []);
     assert.equal(seen.closed, 1, "the decoded picture is released");
   });
@@ -121,7 +160,7 @@ async function main() {
     await assert.rejects(
       copyImageFile("/work/gone.png", async () => {
         throw new Error("file too large to read");
-      }),
+      }, SMALL),
     );
   });
 

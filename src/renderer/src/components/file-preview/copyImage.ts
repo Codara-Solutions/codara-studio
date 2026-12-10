@@ -6,26 +6,45 @@
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 /**
- * The most pixels a picture that is not already a PNG is redrawn for. The
- * canvas draw and the PNG encode run on the window's own thread, and past
- * this size they stall it for seconds.
+ * The most pixels a picture is copied for, of any type. Past this size the
+ * work stalls the app for seconds: the canvas draw and encode of a picture
+ * that is not a PNG run on the window's own thread, and even a PNG's own
+ * bytes are decoded by the browser and encoded again by the app's main
+ * process before other apps can paste them.
  */
 const MAX_COPY_PIXELS = 40_000_000;
 
+function tooLarge(size: { w: number; h: number }): boolean {
+  return size.w * size.h > MAX_COPY_PIXELS;
+}
+
 function isPng(bytes: Uint8Array): boolean {
   return PNG_SIGNATURE.every((byte, index) => bytes[index] === byte);
+}
+
+/** A PNG's size from its header (the IHDR chunk right after the signature). */
+function pngSize(bytes: Uint8Array): { w: number; h: number } | null {
+  if (bytes.length < 24) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { w: view.getUint32(16), h: view.getUint32(20) };
 }
 
 async function toPng(bytes: Uint8Array): Promise<Blob> {
   // The view itself, not its buffer: the bytes may be a slice of a larger one.
   // They come from a file read, never from shared memory.
   const part = bytes as Uint8Array<ArrayBuffer>;
-  // A PNG is already what the clipboard takes: its bytes go as they are, at
-  // any size, with nothing decoded or encoded on the window's thread.
-  if (isPng(bytes)) return new Blob([part], { type: "image/png" });
+  // A PNG is already what the clipboard takes: its bytes go as they are,
+  // with nothing decoded or encoded on the window's thread. Its header says
+  // its size, so a huge one is refused without decoding it.
+  if (isPng(bytes)) {
+    const size = pngSize(bytes);
+    if (size && tooLarge(size)) throw new Error("picture too large to copy");
+    return new Blob([part], { type: "image/png" });
+  }
   const bitmap = await createImageBitmap(new Blob([part]));
   try {
-    if (bitmap.width * bitmap.height > MAX_COPY_PIXELS) throw new Error("picture too large to copy");
+    // A backstop: the size the viewer knew is checked before the read.
+    if (tooLarge({ w: bitmap.width, h: bitmap.height })) throw new Error("picture too large to copy");
     const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
     const context = canvas.getContext("2d");
     if (!context) throw new Error("no 2d canvas");
@@ -36,11 +55,21 @@ async function toPng(bytes: Uint8Array): Promise<Blob> {
   }
 }
 
-/** Puts the image file at `path` on the clipboard; rejects when it cannot. */
-export function copyImageFile(path: string, read: (path: string) => Promise<Uint8Array>): Promise<void> {
+/**
+ * Puts the image file at `path` on the clipboard; rejects when it cannot.
+ * `size` is the picture's size as the viewer shows it: one over the cap is
+ * refused before its file is read or decoded.
+ */
+export function copyImageFile(
+  path: string,
+  read: (path: string) => Promise<Uint8Array>,
+  size: { w: number; h: number },
+): Promise<void> {
   // The write starts now, inside the click, with the picture still to come:
   // the clipboard takes a promise, so the time spent decoding does not cost
   // the page its right to write.
-  const png = read(path).then(toPng);
+  const png = tooLarge(size)
+    ? Promise.reject(new Error("picture too large to copy"))
+    : read(path).then(toPng);
   return navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
 }

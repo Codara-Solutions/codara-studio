@@ -2197,9 +2197,9 @@ rows the owner approved on the round 2 page ("yes looks good!").
 - Image: **Copy image** first in Share: the picture itself as a PNG (drawn
   from the file's bytes, so a remote file copies too), and View says
   "Copied" with a check mark, or "Copy failed" without one, through the
-  tab's one notice as the other copies do. A PNG goes on as its own bytes
-  at any size; another type over 40 megapixels is refused rather than
-  stall the window. Off until the image has loaded.
+  tab's one notice as the other copies do. A PNG goes on as its own bytes;
+  a picture of any type over 40 megapixels is refused, before its file is
+  read, rather than stall the app. Off until the image has loaded.
 - Video and audio: **Speed** (a sub-menu of 0.5× to 2×, the value shown on
   the row and on the speed chip) and **Loop** (a toggle) in Playback, after
   the volume. A speed set in the player's own menu or by the chip is the

@@ -71,12 +71,12 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
   const tabPath = tab?.path;
   const say = tab?.say;
   const copyImage = useCallback(() => {
-    if (!tabPath || !say) return;
-    copyImageFile(tabPath, (file) => window.spark.fs.readFileBytes(file)).then(
+    if (!tabPath || !say || !natural) return;
+    copyImageFile(tabPath, (file) => window.spark.fs.readFileBytes(file), natural).then(
       () => say("Copied", true),
       () => say("Copy failed", false),
     );
-  }, [tabPath, say]);
+  }, [tabPath, say, natural]);
 
   useEffect(() => {
     const el = scrollerRef.current;
