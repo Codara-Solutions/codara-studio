@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import type { ZoomAction } from "../zoom/zoom-math";
 import type { CsvViewHandle } from "./dataMenus";
+import type { DocumentViewHandle } from "./documentMenus";
 
 // What a viewer inside a file tab hands up to the tab's bar: its zoom, the
 // tools only it can run (an HTML page's reload and developer tools) and a CSV
@@ -29,10 +30,14 @@ export interface ViewerPagerHandle {
 
 export interface ViewerControls {
   zoom?: ViewerZoomHandle;
+  /** The code editor's text size, while the editor is on screen. */
+  editorZoom?: ViewerZoomHandle;
   pager?: ViewerPagerHandle;
   reload?: () => void;
   devTools?: () => void;
   csv?: CsvViewHandle;
+  /** A PDF or Word document's own rows: Whole page. */
+  document?: DocumentViewHandle;
 }
 
 export interface ViewerControlsStore {

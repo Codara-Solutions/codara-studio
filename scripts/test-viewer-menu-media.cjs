@@ -201,7 +201,7 @@ async function main() {
 
   test("a board: Zoom, Full screen, Share and Find", () => {
     const calls = [];
-    const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls) });
+    const spec = M.boardViewMenu({ zoom: { level: 1, apply: noop, focus: noop }, tab: tab(calls), markdown: () => "" });
     assert.deepEqual(titles(M, spec), ["zoom", "View", "Share", "Tools"]);
     assert.equal(spec.zoom.text, "100%");
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
@@ -211,10 +211,10 @@ async function main() {
   });
 
   test("full screen on: the row leaves it, with Escape on it", () => {
-    const spec = M.boardViewMenu({ zoom: null, tab: tab([], { fullscreen: true }) });
+    const spec = M.boardViewMenu({ zoom: null, tab: tab([], { fullscreen: true }), markdown: () => "" });
     assert.equal(spec.view[0].label, "Leave full screen");
     assert.ok(spec.view[0].chord, "Escape is shown on the row");
-    assert.equal(M.boardViewMenu({ zoom: null, tab: tab([]) }).view[0].chord, undefined);
+    assert.equal(M.boardViewMenu({ zoom: null, tab: tab([]), markdown: () => "" }).view[0].chord, undefined);
   });
 
   test("the volume row steps by 5% from the player's volume now, and stays within 0 and 100%", () => {
@@ -269,6 +269,15 @@ async function main() {
     assert.doesNotMatch(source, /noticeTimer|NOTICE_MS|\.\.\.tab, notice/);
     assert.match(source, /say\("Copied", true\)/);
     assert.match(source, /say\("Copy failed", false\)/);
+  });
+
+  test("every copy in a file tab speaks through the one notice, and No text to copy has no check mark", () => {
+    const pane = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "EditorPane.tsx"), "utf8");
+    assert.doesNotMatch(pane, /\bflash\(|notice\?\.word|\{ word: string; at: number \}/, "no second notice beside say");
+    assert.match(pane, /say\("Copied", true\)/);
+    assert.match(pane, /noText: \(\) => say\("No text to copy", false\)/);
+    const bar = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "viewer-bar", "ViewerBar.tsx"), "utf8");
+    assert.doesNotMatch(bar, /notice\?: string/, "View takes the notice with its ok, never a bare word");
   });
 
   test("the volume row's slider is the settings slider, kept out of the keys and the screen reader", () => {

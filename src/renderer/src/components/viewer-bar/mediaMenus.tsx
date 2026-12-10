@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { RangeControl } from "../settings/SettingsPrimitives";
-import { copyPathRow, findRow, fullscreenRow, revealRow, zoomRow, type FileTabBar } from "./fileTabBar";
+import { copyMarkdownRow, copyPathRow, findRow, fullscreenRow, revealRow, zoomRow, type FileTabBar } from "./fileTabBar";
 import type { MenuCustomRow, MenuItemRow, ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 import type { ImageBackground } from "../../tabs/editorView";
@@ -163,11 +163,27 @@ export function playerViewMenu({ video, tab, volume, speed, loop, pip }: PlayerM
   };
 }
 
-export function boardViewMenu({ zoom, tab }: { zoom: ViewerZoomHandle | null; tab: FileTabBar }): ViewMenuSpec {
+export function boardViewMenu({
+  zoom,
+  tab,
+  markdown,
+}: {
+  zoom: ViewerZoomHandle | null;
+  tab: FileTabBar;
+  /** The board's cards and links as an outline (boardMarkdown). */
+  markdown: () => string;
+}): ViewMenuSpec {
   return {
     zoom: zoomRow(zoom),
     view: [fullscreenRow(tab.fullscreen, tab.toggleFullscreen)],
-    share: [copyPathRow(tab.copyPath), revealRow(tab.platform, tab.reveal)],
+    share: [
+      {
+        ...copyMarkdownRow("copy-markdown", "Copy as Markdown", () => tab.copyText(markdown())),
+        title: "The cards and their links as an outline, for an agent or a note",
+      },
+      copyPathRow(tab.copyPath),
+      revealRow(tab.platform, tab.reveal),
+    ],
     tools: [findRow(tab.find)],
   };
 }

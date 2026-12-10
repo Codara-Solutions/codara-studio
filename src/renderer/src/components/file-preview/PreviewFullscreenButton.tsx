@@ -21,6 +21,9 @@ export function usePreviewFullscreen(enabled: boolean) {
       if (document.querySelector(".view-menu, .share-pop")) return;
       // A page field drops what was typed in it first.
       if (event.target instanceof Element && event.target.closest(".viewer-pager__field")) return;
+      // In a code editor Escape is the editor's (Vim, completion, and its find
+      // bar, drawn beside the editor in its host); F11 leaves.
+      if (event.target instanceof Element && event.target.closest(".cm-editor, .codara-editor-host")) return;
       event.preventDefault();
       event.stopPropagation();
       setFullscreen(false);

@@ -1,15 +1,15 @@
-import { ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
+import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
 import type { Chord } from "../../shortcuts/chord";
 import { revealLabel } from "./fileMenus";
-import { FolderIcon, LinkIcon, SearchIcon } from "./icons";
+import { FolderIcon, Glyph, LinkIcon, SearchIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 
-// The View menu of the paged documents: PDF, Word and slides. Each holds only
-// what these tabs could already do (the design page's EXISTS rows): the zoom
-// steps, full screen, copy path, reveal and find. Whole page, Whole slide and
-// the Present section are new actions and come with their own change.
+// The View menu of the paged documents: PDF, Word and slides. Each holds what
+// these tabs could already do (the zoom steps, full screen, copy path, reveal
+// and find) and, once a PDF or Word viewer hands up its document handle, its
+// new rows: Whole page, Copy text and, for Word, Copy as Markdown.
 
 export type DocumentKind = "pdf" | "docx" | "pptx";
 
@@ -17,9 +17,23 @@ export function documentKind(previewKind: string | null): DocumentKind | null {
   return previewKind === "pdf" || previewKind === "docx" || previewKind === "pptx" ? previewKind : null;
 }
 
+/** What a PDF or Word viewer hands up for its own rows. */
+export interface DocumentViewHandle {
+  /** The zoom shows the whole page and follows the pane. */
+  wholePage: boolean;
+  /** Fits the whole page; when it already does, back to the width the file opened at. */
+  toggleWholePage: () => void;
+  /** The whole document's text. */
+  copyText: () => Promise<string>;
+  /** The document as Markdown (Word): headings, lists, tables, bold and links. */
+  copyMarkdown?: () => Promise<string>;
+}
+
 export interface DocumentMenuInput {
   /** The viewer's zoom, once the document has loaded and handed it up. */
   zoom: ViewerZoomHandle | null;
+  /** The viewer's own rows, once it has loaded. */
+  document?: DocumentViewHandle | null;
   fullscreen: boolean;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
@@ -27,13 +41,17 @@ export interface DocumentMenuInput {
   run: {
     toggleFullscreen: () => void;
     copyPath: () => void;
+    /** Puts text on the clipboard and says Copied on the bar. */
+    copy: (text: string) => void;
+    /** Says on the bar that the document has no text, the clipboard left as it was. */
+    noText: () => void;
     reveal: () => void;
     find: () => void;
   };
 }
 
 export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
-  const { run, zoom } = input;
+  const { run, zoom, document: doc } = input;
   const view: MenuItemRow[] = [
     {
       id: "fullscreen",
@@ -43,10 +61,22 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
       onSelect: run.toggleFullscreen,
     },
   ];
-  const share: MenuItemRow[] = [
+  const share: MenuItemRow[] = [];
+  if (doc) {
+    view.unshift({ id: "whole-page", icon: <WholePageIcon />, label: "Whole page", checked: doc.wholePage, onSelect: doc.toggleWholePage });
+    // A scanned PDF or a Word file of pictures has no text: the clipboard keeps
+    // what it held rather than being emptied under a Copied.
+    const copyFrom = (make: () => Promise<string>) => () =>
+      void make().then((text) => (text ? run.copy(text) : run.noText()), () => undefined);
+    share.push({ id: "copy-text", icon: <CopyIcon size={13} />, label: "Copy text", onSelect: copyFrom(doc.copyText) });
+    if (doc.copyMarkdown) {
+      share.push({ id: "copy-markdown", icon: <MarkdownIcon />, label: "Copy as Markdown", onSelect: copyFrom(doc.copyMarkdown) });
+    }
+  }
+  share.push(
     { id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath },
     { id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal },
-  ];
+  );
   const tools: MenuItemRow[] = [
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];
@@ -64,4 +94,25 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
     share,
     tools,
   };
+}
+
+/** A page inside the pane's corners. */
+function WholePageIcon() {
+  return (
+    <Glyph>
+      <rect x="4.5" y="3.5" width="5" height="7" rx="0.7" />
+      <path d="M1.5 3.6 V1.5 H3.6 M10.4 1.5 H12.5 V3.6 M12.5 10.4 V12.5 H10.4 M3.6 12.5 H1.5 V10.4" />
+    </Glyph>
+  );
+}
+
+/** The Markdown mark: an M and a down arrow in a box. */
+function MarkdownIcon() {
+  return (
+    <Glyph>
+      <rect x="1" y="3.2" width="12" height="7.6" rx="1.2" />
+      <path d="M3.4 8.6 V5.4 L5 7.2 L6.6 5.4 V8.6" />
+      <path d="M9.8 5.4 V8.4 M8.5 7.2 L9.8 8.5 L11.1 7.2" />
+    </Glyph>
+  );
 }
