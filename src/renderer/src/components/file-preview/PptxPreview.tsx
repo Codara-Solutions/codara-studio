@@ -8,6 +8,7 @@ import { usePublishDocumentPager } from "../viewer-bar/documentPager";
 import type { SlidesViewHandle } from "../viewer-bar/slidesMenus";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import type { EditorViewSlides } from "../../tabs/editorView";
+import SlideShow from "./SlideShow";
 import SlideStrip from "./SlideStrip";
 import { deckText, moveSlide, slideFit, slideLines, SLIDE_SELECTOR, stripMove } from "./slides";
 
@@ -79,6 +80,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     memory?.save({ slides: view });
   }, [memory, view]);
   const whole = view.whole ?? false;
+  const [presenting, setPresenting] = useState<number | null>(null);
 
   useEffect(() => {
     liveDecks += 1;
@@ -244,6 +246,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         keepSlide.current = stripOn ? null : showing.current;
         setView((prev) => ({ ...prev, whole: !(prev.whole ?? false) }));
       },
+      presentFromStart: () => setPresenting(1),
       copyText: async () => {
         const slides = Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines);
         try {
@@ -257,9 +260,28 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   }, [ready, stripOn, whole]);
   usePublishViewerControl("slides", handle);
 
-  // In the strip the arrows, Page Up and Down, Home and End pick the slide.
+  const leaveShow = useCallback(
+    (slide: number) => {
+      setPresenting(null);
+      // Back where the show ended, in the layout it left.
+      if (stripOn) pickSlide(slide);
+      else columnRef.current.go(slide);
+      scrollRef.current?.focus({ preventScroll: true });
+    },
+    [stripOn, pickSlide],
+  );
+
+  // F5 is the deck's own key: bound here, it only runs while focus is in this
+  // tab's slides, never in a terminal, an editor or the browser pane. In the
+  // strip the arrows, Page Up and Down, Home and End pick the slide.
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (!strip || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!ready || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.key === "F5") {
+      event.preventDefault();
+      setPresenting(1);
+      return;
+    }
+    if (!strip) return;
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, [contenteditable='true'], .codara-find")) return;
     const move = stripMove(event.key);
@@ -325,6 +347,16 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         </div>
         {find.bar && <FindBar {...find.bar} />}
       </div>
+      {presenting !== null && ready && (
+        <SlideShow
+          sourceRef={hostRef}
+          baseWidth={BASE_WIDTH}
+          slideHeight={slideHeight}
+          count={slideCount}
+          start={presenting}
+          onLeave={leaveShow}
+        />
+      )}
     </div>
   );
 }

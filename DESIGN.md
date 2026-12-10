@@ -2199,6 +2199,15 @@ the page of new rows; a slides tab gets its first cut of them
 - View, **Whole slide** (a toggle): the whole slide fits the pane, not only
   its width. The zoom steps from there, and the chip's reset goes back to
   it. There is still no Fit button.
+- A new **Present** section (the type's own section, between View and
+  Share), **From the start**, F5: the slides full screen, one at a time,
+  over the whole window. The arrows, Space, Enter and a click go on;
+  Backspace and a right click go back. Escape leaves, and the tab is as it
+  was (layout, zoom, its own full screen) on the slide the show ended on, as
+  PowerPoint does. F5 is bound by the deck itself, on its own keydown, so it
+  runs only while a slides tab has focus and never takes the key from a
+  terminal, an editor or the browser pane; the menu shows it because it is
+  really bound.
 - Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
   its paragraphs; a table row as `a | b`; chart labels left out), with
   "Copied" on View.

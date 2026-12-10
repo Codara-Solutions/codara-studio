@@ -211,7 +211,7 @@ const ROWS = [
 ];
 
 // A slides tab's own rows (viewer-bar-slides.spec.ts runs them).
-const SLIDE_ROWS = [...ROWS.slice(0, 3), "Slide strip", "Whole slide", "Full screen", "Copy text", ...ROWS.slice(4)];
+const SLIDE_ROWS = [...ROWS.slice(0, 3), "Slide strip", "Whole slide", "Full screen", "From the start", "Copy text", ...ROWS.slice(4)];
 
 // As preview-zoom.spec.ts sets it: the theme classes on the root.
 async function setTheme(page: Page, mode: "dark" | "light") {

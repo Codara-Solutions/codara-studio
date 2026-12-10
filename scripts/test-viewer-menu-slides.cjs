@@ -1,8 +1,8 @@
-// A slides tab's own View menu rows (Slide strip and Whole slide in View,
-// Copy text in Share) and the pure parts behind them: how big a slide is
-// drawn, which key moves where in the strip, the deck's text as Copy text
-// gives it, and the tab's record that keeps the toggles through a tab or
-// workspace switch.
+// A slides tab's own View menu rows: Slide strip and Whole slide in View, the
+// Present section with From the start on F5, and Copy text in Share. Also the
+// pure parts behind them: how big a slide is drawn, which key moves where in
+// the strip and in the show, the deck's text as Copy text gives it, and the
+// tab's record that keeps the toggles through a tab or workspace switch.
 //
 //   node scripts/test-viewer-menu-slides.cjs
 //
@@ -21,6 +21,7 @@ async function load() {
       contents: [
         'export * from "./components/viewer-bar/menuModel";',
         'export * from "./components/viewer-bar/documentMenus";',
+        'export { PRESENT_CHORD } from "./components/viewer-bar/slidesMenus";',
         'export * from "./components/file-preview/slides";',
         'export { sanitizeEditorView, mergeEditorView } from "./tabs/editorView";',
         'export { ctrl } from "./shortcuts/chord";',
@@ -50,7 +51,7 @@ const noop = () => {};
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function slides(over = {}) {
-  return { strip: false, whole: false, toggleStrip: noop, toggleWhole: noop, copyText: async () => true, ...over };
+  return { strip: false, whole: false, toggleStrip: noop, toggleWhole: noop, presentFromStart: noop, copyText: async () => true, ...over };
 }
 
 function input(M, over) {
@@ -69,10 +70,11 @@ function drawn(M, spec) {
   return M.menuSections(spec).map((s) => (s.id === "zoom" ? ["zoom"] : [s.id, s.title, s.rows.map((r) => r.label)]));
 }
 
-test("a slides deck adds its rows to View and Share, in the fixed order", (M) => {
+test("a slides deck adds its rows in the fixed section order: View, Present, Share", (M) => {
   assert.deepEqual(drawn(M, M.documentViewMenu(input(M, { slides: slides() }))), [
     ["zoom"],
     ["view", "View", ["Slide strip", "Whole slide", "Full screen"]],
+    ["extra", "Present", ["From the start"]],
     ["share", "Share", ["Copy text", "Copy path", "Reveal in File Manager"]],
     ["tools", "Tools", ["Find"]],
   ]);
@@ -106,12 +108,20 @@ test("Slide strip and Whole slide are toggles that show their state, stay open a
   assert.ok(!labels.some((label) => /fit/i.test(label)));
 });
 
+test("From the start shows F5, said as its shortcut, and F5 is bound with no modifier", (M) => {
+  const row = M.documentViewMenu(input(M, { slides: slides() })).extra.rows[0];
+  assert.deepEqual(row.chord, M.PRESENT_CHORD);
+  assert.deepEqual(M.rowShortcut(row.chord, false), { caps: ["F5"], aria: "F5" });
+  assert.deepEqual(M.PRESENT_CHORD, { ctrl: false, meta: false, alt: false, shift: false, key: "F5" });
+});
+
 test("each slide row runs its own action; Copy text says Copied only once copied", async (M) => {
   const ran = [];
   let copied = 0;
   const handle = slides({
     toggleStrip: () => ran.push("strip"),
     toggleWhole: () => ran.push("whole"),
+    presentFromStart: () => ran.push("present"),
     copyText: async () => {
       ran.push("copy");
       return true;
@@ -120,9 +130,10 @@ test("each slide row runs its own action; Copy text says Copied only once copied
   const spec = M.documentViewMenu(input(M, { slides: handle, onCopied: () => (copied += 1) }));
   spec.view[0].onSelect();
   spec.view[1].onSelect();
+  spec.extra.rows[0].onSelect();
   spec.share[0].onSelect();
   await tick();
-  assert.deepEqual(ran, ["strip", "whole", "copy"]);
+  assert.deepEqual(ran, ["strip", "whole", "present", "copy"]);
   assert.equal(copied, 1);
   const refused = M.documentViewMenu(input(M, { slides: slides({ copyText: async () => false }), onCopied: () => (copied += 1) }));
   refused.share[0].onSelect();
@@ -159,6 +170,15 @@ test("in the strip the arrows walk the slides, Home and End jump, and a move sta
   assert.equal(M.moveSlide(3, "first", 5), 1);
   assert.equal(M.moveSlide(3, "last", 5), 5);
   assert.equal(M.moveSlide(1, "next", 0), 0);
+});
+
+test("in the show Space, Enter and N go on, Backspace and P go back, the arrows as in the strip", (M) => {
+  for (const key of [" ", "Enter", "n", "N", "ArrowRight", "ArrowDown", "PageDown"]) assert.equal(M.showMove(key), "next", key);
+  for (const key of ["Backspace", "p", "P", "ArrowLeft", "ArrowUp", "PageUp"]) assert.equal(M.showMove(key), "previous", key);
+  assert.equal(M.showMove("Home"), "first");
+  assert.equal(M.showMove("End"), "last");
+  // Escape leaves and F5 is swallowed, both by the show itself.
+  for (const key of ["Escape", "F5", "a"]) assert.equal(M.showMove(key), null, key);
 });
 
 test("Copy text: slide by slide, numbered, a slide without text keeps its number", (M) => {

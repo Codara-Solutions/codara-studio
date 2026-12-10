@@ -69,6 +69,7 @@ function deck(page: Page) {
     slides,
     scroller,
     strip: page.getByRole("listbox", { name: "Slide strip" }),
+    show: page.locator(".slide-show"),
     /** The 1-based numbers of the slides drawn large, as the stage shows them. */
     shown: () =>
       slides.evaluateAll((els) => els.flatMap((el, i) => (getComputedStyle(el).display === "none" ? [] : [i + 1]))),
@@ -133,19 +134,24 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     await d.open();
     const rows = await d.menu
       .locator('[role="menuitem"], [role="menuitemcheckbox"]')
-      .evaluateAll((els) => els.map((el) => [el.getAttribute("aria-label"), el.getAttribute("aria-checked")]));
+      .evaluateAll((els) =>
+        els.map((el) => [el.getAttribute("aria-label"), el.getAttribute("aria-keyshortcuts"), el.getAttribute("aria-checked")]),
+      );
+    // The fixed section order, with F5 on From the start only.
     expect(rows).toEqual([
-      ["Zoom out", null],
-      ["Zoom 100%, reset", null],
-      ["Zoom in", null],
-      ["Slide strip", "false"],
-      ["Whole slide", "false"],
-      ["Full screen", null],
-      ["Copy text", null],
-      ["Copy path", null],
-      [expect.stringMatching(/^Reveal in /), null],
-      ["Find", null],
+      ["Zoom out", null, null],
+      ["Zoom 100%, reset", null, null],
+      ["Zoom in", null, null],
+      ["Slide strip", null, "false"],
+      ["Whole slide", null, "false"],
+      ["Full screen", null, null],
+      ["From the start", "F5", null],
+      ["Copy text", null, null],
+      ["Copy path", null, null],
+      [expect.stringMatching(/^Reveal in /), null, null],
+      ["Find", expect.stringMatching(/F$/), null],
     ]);
+    await expect(d.menu.getByRole("group", { name: "Present" })).toBeVisible();
     await expect(d.menu.getByText("Fit", { exact: true })).toHaveCount(0);
 
     // Copy text: every slide's text, slide by slide, and Copied on View.
@@ -317,6 +323,106 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
         await d.open();
         await d.toggle("Slide strip").click();
         await d.close();
+      },
+    );
+  } finally {
+    await app.close();
+  }
+});
+
+test("Slides: From the start presents full screen on F5, only while the deck has focus", async () => {
+  test.setTimeout(180_000);
+  const { app, page, open } = await studio();
+  try {
+    const d = deck(page);
+
+    // F5 in an editor is the editor's, and in a terminal the terminal's.
+    await open("notes.md");
+    await page.locator(".cm-content:visible").first().click();
+    await page.keyboard.press("F5");
+    await page.waitForTimeout(300);
+    await expect(d.show).toHaveCount(0);
+    await page.getByRole("tab", { name: "terminals" }).click();
+    const terminal = page.locator(".xterm:visible").first();
+    await expect(terminal).toBeVisible({ timeout: 15_000 });
+    await terminal.click();
+    await page.keyboard.press("F5");
+    await page.waitForTimeout(300);
+    await expect(d.show).toHaveCount(0);
+    await page.getByRole("tab", { name: "deck.pptx" }).click();
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+
+    // From the strip, with a zoom step: F5 shows one slide over the whole window.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.scroller.focus();
+    await page.keyboard.press("Control+=");
+    await expect(d.chip).toHaveText("110%");
+    await d.strip.getByRole("option", { name: "Slide 3" }).click();
+    await page.keyboard.press("F5");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
+    expect(await d.show.boundingBox()).toEqual({ x: 0, y: 0, width: 1400, height: 900 });
+    // Arrows, Space and a click go on; the left arrow goes back.
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 2 of 5");
+    await page.keyboard.press(" ");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+    await d.show.click();
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 4 of 5");
+    await page.keyboard.press("ArrowLeft");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 5 of 5");
+    await expect(d.show.getByText("Closing statement")).toBeVisible();
+    // Escape: the tab as it was, on the slide the show ended on.
+    await page.keyboard.press("Escape");
+    await expect(d.show).toHaveCount(0);
+    await expect(d.strip).toBeVisible();
+    await expect(d.field).toHaveValue("5");
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 5");
+    await expect(d.chip).toHaveText("110%");
+
+    // From the menu, in the tab's full screen: Escape leaves the show only.
+    await d.open();
+    await d.row("Full screen").click();
+    await d.open();
+    await d.row("From the start").click();
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 1 of 5");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(d.show).toHaveCount(0);
+    await expect(d.field).toHaveValue("2");
+    await d.open();
+    await d.row("Leave full screen").click();
+    await expect(d.menu).toHaveCount(0);
+
+    // In the column the show ends where the field and the scroll land too.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await expect(d.strip).toHaveCount(0);
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    await expect(d.show).toBeVisible();
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Escape");
+    await expect(d.field).toHaveValue("4");
+    await expect(d.scroller).toBeFocused();
+
+    await d.chip.click();
+    await shots(
+      page,
+      "present",
+      async () => {
+        await d.scroller.focus();
+        await page.keyboard.press("F5");
+        await page.keyboard.press("ArrowRight");
+        await expect(d.show).toBeVisible();
+      },
+      async () => {
+        await page.keyboard.press("Escape");
+        await expect(d.show).toHaveCount(0);
       },
     );
   } finally {
