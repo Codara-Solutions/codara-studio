@@ -185,6 +185,18 @@ test("in the strip the arrows walk the slides, Home and End jump, and a move sta
   assert.equal(M.moveSlide(1, "next", 0), 0);
 });
 
+test("Find knows the slide a match is on, from its slide's numbered class", (M) => {
+  const slide = (className) => ({ closest: (selector) => (selector === M.SLIDE_SELECTOR ? { className } : null) });
+  const text = (parent) => ({ nodeType: 3, parentElement: parent });
+  assert.equal(M.slideOf(text(slide("pptx-preview-slide-wrapper pptx-preview-slide-wrapper-3"))), 4);
+  assert.equal(M.slideOf(text(slide("pptx-preview-slide-wrapper-0 pptx-preview-slide-wrapper"))), 1);
+  assert.equal(M.slideOf({ nodeType: 1, ...slide("pptx-preview-slide-wrapper pptx-preview-slide-wrapper-12") }), 13);
+  // Another class that only starts like the number, or no slide at all.
+  assert.equal(M.slideOf(text(slide("pptx-preview-slide-wrapper pptx-preview-slide-wrapper-3x"))), null);
+  assert.equal(M.slideOf(text({ closest: () => null })), null);
+  assert.equal(M.slideOf(text(null)), null);
+});
+
 test("Copy text: slide by slide, numbered, a slide without text keeps its number", (M) => {
   assert.equal(
     M.deckText([["Title", "  Subtitle "], [], ["A | B", "", "1 | 2"]]),
