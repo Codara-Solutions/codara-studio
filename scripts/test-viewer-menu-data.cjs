@@ -104,7 +104,7 @@ async function main() {
     assert.equal(spec.zoom.text, "108%");
     assert.deepEqual(ids(spec.view), ["wrap", "rowNumbers", "stripes", "freeze", "density", "fit-columns", "fullscreen"]);
     assert.deepEqual(ids(spec.extra.rows), ["header", "separator", "columns"]);
-    assert.deepEqual(ids(spec.share), ["copy-path", "reveal"]);
+    assert.deepEqual(ids(spec.share), ["copy-markdown-table", "copy-path", "reveal"]);
     assert.deepEqual(ids(spec.tools), ["find", "reset"]);
     assert.equal(spec.note, "Saved for this file. Display only: the file is not changed.");
   });

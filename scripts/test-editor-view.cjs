@@ -85,6 +85,17 @@ async function test(name, fn) {
     );
   });
 
+  await test("a sheet's Freeze top row is kept with the record, off as well as on, and only as a boolean", () => {
+    const record = { path: "/p/a.xlsx", zoom: { zoom: 1.1, fitted: false } };
+    const frozen = view.mergeEditorView(record, "/p/a.xlsx", { freezeTopRow: true });
+    assert.deepEqual(frozen, { ...record, freezeTopRow: true });
+    assert.equal(view.mergeEditorView(frozen, "/p/a.xlsx", { freezeTopRow: true }), frozen, "no change, same record");
+    assert.deepEqual(view.mergeEditorView(frozen, "/p/a.xlsx", { freezeTopRow: false }).freezeTopRow, false);
+    assert.equal(view.mergeEditorView(frozen, "/p/a.xlsx", { zoom: { zoom: 1.2, fitted: false } }).freezeTopRow, true);
+    assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(frozen))), frozen);
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.xlsx", freezeTopRow: "yes" }), { path: "/p/a.xlsx" });
+  });
+
   await test("the quit-time save takes every held view until it is released", () => {
     const flushed = [];
     const releaseA = view.holdEditorView(() => flushed.push("a"));
