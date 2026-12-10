@@ -944,10 +944,12 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           />
         )}
         {/* Drawn on the page body, a hidden tab's prompt would float over the
-            tab in front and take its Escape; it waits until its tab is shown. */}
-        {active && shareReady && sharePrompt.available && sharePrompt.open && (
+            tab in front and take its Escape: it stays mounted, keeping where
+            it was (a link already made), and is drawn only while its tab is shown. */}
+        {shareReady && sharePrompt.available && sharePrompt.open && (
           <SharePrompt
             key={path}
+            shown={active}
             anchorRef={viewButtonRef}
             path={path}
             getText={getShareText}

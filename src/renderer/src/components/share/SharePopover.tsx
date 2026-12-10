@@ -37,6 +37,8 @@ const LEFT_OUT_REASON: Record<string, string> = {
 };
 
 interface Props {
+  /** False while its tab is hidden: drawn nowhere and deaf to keys, its stage kept. */
+  shown: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
   path: string;
   getText: () => string;
@@ -45,7 +47,7 @@ interface Props {
   zIndex?: number;
 }
 
-export default function SharePopover({ anchorRef, path, getText, onClose, zIndex }: Props) {
+export default function SharePopover({ shown, anchorRef, path, getText, onClose, zIndex }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: "preparing" });
   const [ttlDays, setTtlDays] = useState<ShareExpiryDays>(SHARE_DEFAULT_EXPIRY_DAYS);
   // The text as it was when the prompt opened: the page the user is looking
@@ -105,7 +107,7 @@ export default function SharePopover({ anchorRef, path, getText, onClose, zIndex
   return (
     <AnchoredMenu
       anchorRef={anchorRef}
-      open
+      open={shown}
       onClose={onClose}
       className="spark-menu share-pop"
       role="dialog"

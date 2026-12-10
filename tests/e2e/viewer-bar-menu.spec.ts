@@ -580,12 +580,18 @@ test("Share as link: shown on Markdown and HTML, and its prompt sits above full 
     await b.open();
     await b.row("Share as link").click();
     await expect(prompt).toBeVisible();
+    // A choice made in the prompt is still there when its tab comes back: the
+    // prompt keeps its progress (a link already made) while hidden.
+    const week = prompt.getByRole("radio", { name: "7 days" });
+    await week.click({ timeout: 15_000 });
+    await expect(week).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Control+PageDown");
     await expect(guideTab).toHaveAttribute("aria-selected", "true");
     await expect(prompt).toHaveCount(0);
     await page.keyboard.press("Control+PageUp");
     await expect(guideTab).toHaveAttribute("aria-selected", "false");
     await expect(prompt).toBeVisible();
+    await expect(week).toHaveAttribute("aria-checked", "true");
     await page.keyboard.press("Escape");
     await expect(prompt).toHaveCount(0);
     await guideTab.click();
