@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
 import FindBar from "../find/FindBar";
+import { isShown } from "../find/find-router";
 import { useDomFind } from "../find/useDomFind";
+import { DocumentFindContext } from "../find/useFindSession";
 import { useViewerMemory } from "../viewerMemory";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
-import type { SlidesViewHandle } from "../viewer-bar/slidesMenus";
+import { PRESENT_CHORD, shownPresentChord, type SlidesViewHandle } from "../viewer-bar/slidesMenus";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { useBindingTable } from "../../shortcuts/BindingTableContext";
+import { chordMatches } from "../../shortcuts/chord";
 import type { EditorViewSlides } from "../../tabs/editorView";
 import SlideShow from "./SlideShow";
 import SlideStrip from "./SlideStrip";
@@ -248,6 +252,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     });
   }, [strip, measurePane]);
 
+  const presentChord = shownPresentChord(useBindingTable());
   const showing = useRef<number>(1);
   showing.current = strip ? current : pager.page || 1;
   const handle = useMemo<SlidesViewHandle | undefined>(() => {
@@ -261,34 +266,48 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         else if (scrollRef.current) scrollRef.current.scrollTop = 0;
         setView((prev) => ({ ...prev, strip: !stripOn, slide }));
       },
-      presentFromStart: () => setPresenting(1),
+      presentChord,
+      presentFromStart: () => showSlideRef.current(1),
       text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)),
     };
-  }, [ready, stripOn]);
+  }, [ready, stripOn, presentChord]);
   usePublishViewerControl("slides", handle);
 
-  const leaveShow = useCallback(
+  // The deck follows the show, in the layout it was in: whatever ends the
+  // show (Escape, the tab hidden, a workspace switch that unmounts the deck)
+  // leaves it on the slide shown, and a reload brings the show back there.
+  const showSlide = useCallback(
     (slide: number) => {
-      setPresenting(null);
-      // Back where the show ended, in the layout it left.
+      setPresenting(slide);
       if (stripOn) pickSlide(slide);
       else pager.go(slide);
-      scrollRef.current?.focus({ preventScroll: true });
     },
     [stripOn, pickSlide, pager.go],
   );
+  const showSlideRef = useRef(showSlide);
+  showSlideRef.current = showSlide;
+  const leaveShow = useCallback(() => {
+    setPresenting(null);
+    // Focus comes back only to a deck still on screen, never to a hidden tab's.
+    if (isShown(rootRef.current)) scrollRef.current?.focus({ preventScroll: true });
+  }, []);
+  // A tab no longer in front (Ctrl+Tab, a file an agent opens) ends its show.
+  const { active } = useContext(DocumentFindContext);
+  useEffect(() => {
+    if (!active) leaveShow();
+  }, [active, leaveShow]);
 
   // F5 is the deck's own key: bound here, it only runs while focus is in this
   // tab's slides, never in a terminal, an editor or the browser pane. In the
   // strip the arrows, Page Up and Down, Home and End pick the slide.
   const onKeyDown = (event: React.KeyboardEvent) => {
-    if (!ready || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    if (event.key === "F5") {
+    if (!ready) return;
+    if (chordMatches(PRESENT_CHORD, event.nativeEvent)) {
       event.preventDefault();
-      setPresenting(1);
+      showSlide(1);
       return;
     }
-    if (!strip) return;
+    if (!strip || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     const target = event.target as HTMLElement;
     if (target.closest("input, textarea, [contenteditable='true'], .codara-find")) return;
     const move = stripMove(event.key);
@@ -360,7 +379,8 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
           baseWidth={BASE_WIDTH}
           slideHeight={slideHeight}
           count={slideCount}
-          start={presenting}
+          slide={Math.min(presenting, slideCount)}
+          onMove={showSlide}
           onLeave={leaveShow}
         />
       )}

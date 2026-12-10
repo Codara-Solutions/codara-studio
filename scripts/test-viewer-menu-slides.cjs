@@ -23,7 +23,9 @@ async function load() {
       contents: [
         'export * from "./components/viewer-bar/menuModel";',
         'export * from "./components/viewer-bar/documentMenus";',
-        'export { PRESENT_CHORD } from "./components/viewer-bar/slidesMenus";',
+        'export { PRESENT_CHORD, shownPresentChord } from "./components/viewer-bar/slidesMenus";',
+        'export { buildBindingTable } from "./shortcuts/bindings";',
+        'export { chordMatches } from "./shortcuts/chord";',
         'export * from "./components/file-preview/slides";',
         'export { sanitizeEditorView, mergeEditorView } from "./tabs/editorView";',
         'export { ctrl } from "./shortcuts/chord";',
@@ -130,10 +132,30 @@ test("Whole slide is the Whole page row with a slide's name and icon: a toggle, 
 });
 
 test("From the start shows F5, said as its shortcut, and F5 is bound with no modifier", (M) => {
-  const row = M.documentViewMenu(input(M, { slides: slides() })).extra.rows[0];
+  const chord = M.shownPresentChord(M.buildBindingTable({}));
+  const row = M.documentViewMenu(input(M, { slides: slides({ presentChord: chord }) })).extra.rows[0];
   assert.deepEqual(row.chord, M.PRESENT_CHORD);
   assert.deepEqual(M.rowShortcut(row.chord, false), { caps: ["F5"], aria: "F5" });
   assert.deepEqual(M.PRESENT_CHORD, { ctrl: false, meta: false, alt: false, shift: false, key: "F5" });
+});
+
+test("the key the deck and the show check is the chord the row shows", (M) => {
+  const press = (key, mods = {}) => ({ key, code: key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods });
+  assert.equal(M.chordMatches(M.PRESENT_CHORD, press("F5")), true);
+  for (const mods of [{ ctrlKey: true }, { shiftKey: true }, { altKey: true }, { metaKey: true }]) {
+    assert.equal(M.chordMatches(M.PRESENT_CHORD, press("F5", mods)), false, JSON.stringify(mods));
+  }
+  assert.equal(M.chordMatches(M.PRESENT_CHORD, press("F6")), false);
+});
+
+test("F5 bound to a command in the shortcuts table: the app takes it, so the row shows no key", (M) => {
+  const taken = M.shownPresentChord(M.buildBindingTable({ "shortcuts.open": "F5" }));
+  assert.equal(taken, undefined);
+  const row = M.documentViewMenu(input(M, { slides: slides({ presentChord: taken }) })).extra.rows[0];
+  assert.equal(row.label, "From the start");
+  assert.equal(row.chord, undefined);
+  // Bound with a modifier, F5 alone is still the deck's.
+  assert.deepEqual(M.shownPresentChord(M.buildBindingTable({ "shortcuts.open": "shift+F5" })), M.PRESENT_CHORD);
 });
 
 test("each slide row runs its own action; Copy text goes through the tab's copy", (M) => {

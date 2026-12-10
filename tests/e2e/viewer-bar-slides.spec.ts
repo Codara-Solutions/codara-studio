@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./viewer-bar-kit";
 
@@ -468,6 +468,82 @@ test("Slides: From the start presents full screen on F5, only while the deck has
         await expect(d.show).toHaveCount(0);
       },
     );
+  } finally {
+    await app.close();
+  }
+});
+
+test("Slides: a show ends when its tab leaves the front, on the slide shown, and a reload keeps it", async () => {
+  test.setTimeout(180_000);
+  const { app, page, cwd, open } = await slidesStudio();
+  try {
+    const d = deck(page);
+    await open("notes.md");
+    await page.getByRole("tab", { name: "deck.pptx" }).click();
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+
+    // The file is saved again on disk, written aside and moved over it as
+    // editors do: the deck draws again and the show comes back on its slide.
+    await d.slides.first().evaluate((el) => el.setAttribute("data-before-reload", ""));
+    const saved = join(cwd, "deck.pptx.saving");
+    await writeFile(saved, await readFile(join(cwd, "deck.pptx")));
+    await rename(saved, join(cwd, "deck.pptx"));
+    await expect(page.locator(".pptx-preview-slide-wrapper[data-before-reload]")).toHaveCount(0, { timeout: 15_000 });
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 4 of 5");
+
+    // The next tab from the keyboard: the show is gone and its keys are the note's.
+    await page.keyboard.press("Control+PageDown");
+    await expect(d.show).toHaveCount(0);
+    await expect(page.locator(".pptx-preview-slide-wrapper:visible")).toHaveCount(0);
+    const note = page.locator(".cm-content:visible").first();
+    await note.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Typed.");
+    await expect(note).toContainText("Typed.");
+    await page.getByRole("tab", { name: "deck.pptx" }).click();
+    await expect(d.field).toHaveValue("4");
+
+    // A workspace switch during a show, in the strip: back on the slide shown.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 2 of 5");
+    await page.locator('[data-workspace-id="ws-other"]').first().dispatchEvent("click");
+    await expect(d.show).toHaveCount(0);
+    await expect(page.locator(".pptx-preview-slide-wrapper:visible")).toHaveCount(0);
+    await page.keyboard.press("ArrowRight");
+    await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await expect(d.show).toHaveCount(0);
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 2");
+    await expect(d.field).toHaveValue("2");
+
+    // And in the column.
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.scroller.focus();
+    await page.keyboard.press("F5");
+    for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
+    await expect(d.show).toHaveAttribute("aria-label", "Presenting, slide 5 of 5");
+    // The column keeps its place as any scroll does, on the scroll event a frame later.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await page.locator('[data-workspace-id="ws-other"]').first().dispatchEvent("click");
+    await expect(d.show).toHaveCount(0);
+    await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
+    await expect(d.slides).toHaveCount(5, { timeout: 30_000 });
+    await expect(d.field).toHaveValue("5");
   } finally {
     await app.close();
   }

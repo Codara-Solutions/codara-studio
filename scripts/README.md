@@ -715,7 +715,7 @@ page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in
 the built app, Whole page kept across a tab and a workspace switch too),
 `test-viewer-menu-slides` (a slides tab's rows: Slide strip, Whole slide,
 which is Whole page under a slide's name, From the start on F5 and Copy
-text, the width and whole-slide fits, the strip's and the show's keys, the strip's record on the tab and Whole
+text, F5 shown only while no shortcut takes it, the width and whole-slide fits, the strip's and the show's keys, the strip's record on the tab and Whole
 slide saved as the zoom's page flag;
 `tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
 workspace and a tab switch),

@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
+import { isShown } from "../find/find-router";
+import { PRESENT_CHORD } from "../viewer-bar/slidesMenus";
+import { chordMatches } from "../../shortcuts/chord";
 import { copySlide, moveSlide, showMove, slideFit, SLIDE_SELECTOR } from "./slides";
 import "./slides.css";
 
@@ -16,21 +19,27 @@ export default function SlideShow({
   baseWidth,
   slideHeight,
   count,
-  start,
+  slide,
+  onMove,
   onLeave,
 }: {
+  /** The deck's drawing; the show ends once it is no longer on screen. */
   sourceRef: RefObject<HTMLElement>;
   baseWidth: number;
   slideHeight: number;
   count: number;
-  /** 1-based. */
-  start: number;
-  /** With the slide shown last, 1-based. */
-  onLeave: (slide: number) => void;
+  /**
+   * 1-based. The deck holds it, so a reload (the file changed on disk) that
+   * takes the show down for a moment brings it back on the same slide.
+   */
+  slide: number;
+  onMove: (slide: number) => void;
+  onLeave: () => void;
 }) {
-  const [slide, setSlide] = useState(start);
   const slideRef = useRef(slide);
   slideRef.current = slide;
+  const moveRef = useRef(onMove);
+  moveRef.current = onMove;
   const leaveRef = useRef(onLeave);
   leaveRef.current = onLeave;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -48,19 +57,26 @@ export default function SlideShow({
     // Capturing on the window, ahead of the app's shortcuts: while the show
     // is up its keys are its own.
     const onKeyDown = (event: KeyboardEvent) => {
+      // A deck no longer on screen (its tab hidden, as the deck itself also
+      // sees) has no show: the key is the tab's in front.
+      if (!isShown(sourceRef.current)) {
+        leaveRef.current();
+        return;
+      }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
-        leaveRef.current(slideRef.current);
+        leaveRef.current();
         return;
       }
-      // F5 again keeps the show as it is.
-      const move = event.key === "F5" ? null : showMove(event.key);
-      if (!move && event.key !== "F5") return;
+      // Present's key again keeps the show as it is.
+      const again = chordMatches(PRESENT_CHORD, event);
+      const move = again ? null : showMove(event.key);
+      if (!move && !again) return;
       event.preventDefault();
       event.stopPropagation();
-      if (move) setSlide((current) => moveSlide(current, move, count));
+      if (move) moveRef.current(moveSlide(slideRef.current, move, count));
     };
     window.addEventListener("resize", onResize);
     window.addEventListener("keydown", onKeyDown, true);
@@ -68,7 +84,7 @@ export default function SlideShow({
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKeyDown, true);
     };
-  }, [count]);
+  }, [sourceRef, count]);
 
   // The whole slide fits the window: the width fit, times Whole slide's share of it.
   const fit = slideFit(size, { width: baseWidth, height: slideHeight }, { x: 0, y: 0 });
@@ -82,10 +98,10 @@ export default function SlideShow({
       aria-label={`Presenting, slide ${slide} of ${count}`}
       tabIndex={-1}
       style={{ zIndex: SHOW_Z }}
-      onClick={() => setSlide((current) => moveSlide(current, "next", count))}
+      onClick={() => onMove(moveSlide(slide, "next", count))}
       onContextMenu={(event) => {
         event.preventDefault();
-        setSlide((current) => moveSlide(current, "previous", count));
+        onMove(moveSlide(slide, "previous", count));
       }}
     >
       <div className="slide-show__frame" style={{ width: baseWidth * scale, height: slideHeight * scale }}>

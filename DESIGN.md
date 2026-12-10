@@ -2223,7 +2223,11 @@ the page of new rows; a slides tab gets its first cut of them
   PowerPoint does. F5 is bound by the deck itself, on its own keydown, so it
   runs only while a slides tab has focus and never takes the key from a
   terminal, an editor or the browser pane; the menu shows it because it is
-  really bound.
+  really bound, and shows no key once the shortcuts table binds F5 to a
+  command (the app then takes it first). The deck follows the show, so a
+  show whose tab leaves the front (the next tab, a workspace switch, a file
+  an agent opens) ends with the deck on the slide shown, and a reload of the
+  file keeps the slide.
 - Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
   its paragraphs; a table row as `a | b`; chart labels left out), with
   "Copied" on View.
