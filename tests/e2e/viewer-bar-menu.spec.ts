@@ -301,6 +301,7 @@ test("HTML file: chip and menu zoom, reload, developer tools, open in browser, c
       "Zoom out",
       "Zoom 100%, reset",
       "Zoom in",
+      "Phone, tablet and desktop",
       "Full screen",
       "Copy source",
       "Copy path",

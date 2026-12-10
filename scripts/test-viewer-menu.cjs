@@ -21,6 +21,7 @@ async function load() {
       contents: [
         'export * from "./menuModel";',
         'export * from "./fileMenus";',
+        'export { browserViewMenu } from "./browserMenu";',
         'export { Submenu, SUB_START, default as ViewMenu } from "./ViewMenu";',
         'export { ZoomChip } from "./ViewerBar";',
         'export { menuRoom } from "../chat/composer/AnchoredMenu";',
@@ -169,6 +170,38 @@ async function main() {
     assert.equal(M.fileViewMenu(input({ outline: false })).view[0].checked, false);
     assert.deepEqual(ids(M.fileViewMenu(input({ outline: null }))).view, ["fullscreen"]);
     assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", outline: true }))).view, ["fullscreen"]);
+  });
+
+  test("HTML preview: Phone, tablet and desktop is a checked row before full screen, in Preview only, with no key", () => {
+    let toggled = 0;
+    const html = (patch) => input({ kind: "html", run: { ...input({}).run, toggleResponsive: () => toggled++ }, ...patch });
+    const spec = M.fileViewMenu(html({ responsive: false }));
+    assert.deepEqual(ids(spec).view, ["responsive", "fullscreen"]);
+    const row = spec.view[0];
+    // The browser pane's own words for its row.
+    const browser = M.browserViewMenu({
+      hasPage: true,
+      tabId: null,
+      zoom: null,
+      responsive: false,
+      scheme: "auto",
+      fullScreen: false,
+      run: { toggleResponsive: noop, chooseScheme: noop, toggleFullScreen: noop, copyTabId: noop, openExternal: noop, find: noop, hardReload: noop, devTools: noop },
+    });
+    assert.equal(row.label, browser.view.find((r) => r.id === "responsive").label);
+    assert.equal(row.label, "Phone, tablet and desktop");
+    assert.equal(row.checked, false);
+    assert.equal(row.chord, undefined);
+    row.onSelect();
+    assert.equal(toggled, 1);
+    assert.equal(M.fileViewMenu(html({ responsive: true })).view[0].checked, true);
+    // The zoom chip and its row stay, as the browser pane keeps them in its sizes view.
+    assert.equal(M.fileViewMenu(html({ responsive: true })).zoom.text, "110%");
+    assert.deepEqual(ids(M.fileViewMenu(html({ responsive: null }))).view, ["fullscreen"]);
+    assert.deepEqual(ids(M.fileViewMenu(html({ preview: false, responsive: true, wrap: { on: false } }))).view, ["wrap", "fullscreen"]);
+    for (const kind of ["markdown", "code"]) {
+      assert.equal(ids(M.fileViewMenu(input({ kind, responsive: true }))).view.includes("responsive"), false, kind);
+    }
   });
 
   test("Copy as rich text is a Markdown row only, after Copy source, and needs the text", () => {

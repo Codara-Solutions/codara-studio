@@ -1,6 +1,7 @@
 // What a person set in a file tab's viewer: Preview or Edit (Table or Source
 // for a CSV), the zoom, the code editor's text size, an image's background or
-// a player's speed and loop, a slides tab's strip, where each surface was
+// a player's speed and loop, a slides tab's strip, an HTML page shown at
+// phone, tablet and desktop widths, where each surface was
 // scrolled, and a sheet's frozen top row. It rides on the editor tab itself
 // (EditorTab.view), so it lives as long as the tab: through tab and workspace
 // switches, which unmount the viewer, and through a restart, since the tab
@@ -55,6 +56,8 @@ export interface EditorViewState {
   editorZoom?: number;
   /** The Markdown preview shows its outline (the headings) beside the text. */
   outline?: boolean;
+  /** An HTML preview shows the page at phone, tablet and desktop widths (the browser's sizes view). */
+  responsive?: boolean;
   media?: EditorViewMedia;
   slides?: EditorViewSlides;
   scroll?: Partial<Record<EditorViewSurface, EditorViewScroll>>;
@@ -89,6 +92,7 @@ export function sanitizeEditorView(value: unknown): EditorViewState | undefined 
   }
   if (finite(raw.editorZoom) && raw.editorZoom > 0) view.editorZoom = raw.editorZoom;
   if (raw.outline === true) view.outline = true;
+  if (raw.responsive === true) view.responsive = true;
   const media = sanitizeMedia(raw.media);
   if (media) view.media = media;
   if (typeof raw.freezeTopRow === "boolean") view.freezeTopRow = raw.freezeTopRow;
@@ -153,6 +157,7 @@ export function mergeEditorView(
   const zoom = patch.zoom ?? base.zoom;
   const editorZoom = patch.editorZoom ?? base.editorZoom;
   const outline = patch.outline ?? base.outline;
+  const responsive = patch.responsive ?? base.responsive;
   const media = patch.media ? { ...base.media, ...patch.media } : base.media;
   // A deck saves its whole record each time.
   const slides = patch.slides ?? base.slides;
@@ -166,6 +171,7 @@ export function mergeEditorView(
       (!!zoom && !!base.zoom && zoom.zoom === base.zoom.zoom && zoom.fitted === base.zoom.fitted && !zoom.page === !base.zoom.page)) &&
     editorZoom === base.editorZoom &&
     !!outline === !!base.outline &&
+    !!responsive === !!base.responsive &&
     sameMedia(media, base.media) &&
     sameSlides(slides, base.slides) &&
     sameScroll(scroll?.edit, base.scroll?.edit) &&
@@ -177,6 +183,7 @@ export function mergeEditorView(
     ...(zoom ? { zoom } : {}),
     ...(editorZoom ? { editorZoom } : {}),
     ...(outline ? { outline } : {}),
+    ...(responsive ? { responsive } : {}),
     ...(media ? { media } : {}),
     ...(slides ? { slides } : {}),
     ...(scroll ? { scroll } : {}),

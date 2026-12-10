@@ -327,6 +327,22 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     viewMemory.save({ outline: next });
     flushView();
   }, [viewMemory, flushView]);
+  // An HTML preview at phone, tablet and desktop widths (View, Phone, tablet
+  // and desktop), the browser pane's sizes view, kept on the tab the same way.
+  const [responsiveOn, setResponsiveOn] = useState(() => viewMemory.read()?.responsive === true);
+  useEffect(() => {
+    setResponsiveOn(viewMemory.read()?.responsive === true);
+  }, [path, viewMemory]);
+  const setResponsive = useCallback(
+    (next: boolean) => {
+      setResponsiveOn(next);
+      viewMemory.save({ responsive: next });
+      flushView();
+    },
+    [viewMemory, flushView],
+  );
+  const toggleResponsive = useCallback(() => setResponsive(viewMemory.read()?.responsive !== true), [setResponsive, viewMemory]);
+  const closeResponsive = useCallback(() => setResponsive(false), [setResponsive]);
   // The word View shows after a copy, this tab's own and only one: a second
   // copy replaces the first and restarts its timer.
   const [notice, setNotice] = useState<BarNotice | null>(null);
@@ -349,6 +365,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [preferences.keybindings],
   );
   const previewVisible = secretKnown && (previewOnly || (hasViewToggle && viewMode === "preview"));
+  const htmlResponsiveOffered = previewKind === "html" && previewVisible && !isRemotePath(path);
 
   const { doc, dirty, conflict, onChange, save, reload, flush } = useDocument({
     path,
@@ -797,6 +814,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
     outline: isMarkdown && previewVisible ? outlineOn : null,
+    // A page over SSH has no preview to show at other widths.
+    responsive: htmlResponsiveOffered ? responsiveOn : null,
     findChord: FIND_CHORD,
     canShare: shareReady && sharePrompt.available,
     canCopySource: doc.status === "ready",
@@ -809,6 +828,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       copySource: () => void handleCopy(),
       copyRichText: () => void copyRichText(),
       toggleOutline,
+      toggleResponsive,
       copyPath: () => void copyText(path),
       reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
       openInBrowser: () => void window.spark.openInNewPreview(pathToFileUrl(path)).catch(() => {}),
@@ -947,7 +967,13 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           />
         )}
         {toggleKind && secretKnown && viewMode === "preview" && (
-          <FilePreview path={path} kind={previewKind!} />
+          <FilePreview
+            path={path}
+            kind={previewKind!}
+            // Mounted only while the tab is on screen, as in the browser pane,
+            // so a hidden tab runs no extra pages.
+            htmlResponsive={htmlResponsiveOffered && responsiveOn && active ? { onClose: closeResponsive } : undefined}
+          />
         )}
         {doc.status === "ready" && conflict && (
           <div
