@@ -247,6 +247,21 @@ test("one scroll: the Your move cards end the thread's own scroll, and it opens 
   await page.close();
 });
 
+test("one scroll: an ask swapped for a longer one, the count unchanged, still brings the panel to its end", async (browser, directory) => {
+  const long = Array.from({ length: 8 }, (_, n) => exchange(`ask@l${n}`, `Question ${n}?`, `Answer ${n}. ${"More words about it. ".repeat(8)}`, now - (20 - n) * MIN));
+  const page = await openPage(browser, directory, [pane("a", long, [ASK])]);
+  const thread = page.locator('[data-testid="catch-up-thread"]');
+  await thread.locator('[data-testid="catch-up-move"]').waitFor({ timeout: 5_000 });
+  const swapped = { ...ASK, key: "q2", text: `Approve the rollback of 2.4? ${"It drains every worker first and then restarts them. ".repeat(8)}` };
+  await page.evaluate((panes) => window.__push(panes), [pane("a", long, [swapped])]);
+  await thread.locator('[data-testid="catch-up-move"]', { hasText: "rollback" }).waitFor({ timeout: 5_000 });
+  await page.waitForTimeout(100);
+  assert.equal(await thread.locator('[data-testid="catch-up-move"]').count(), 1);
+  const [view, last] = await Promise.all([thread.boundingBox(), thread.locator('[data-testid="catch-up-move"]').last().boundingBox()]);
+  assert.ok(last.y + last.height <= view.y + view.height + 1, "the new card's end is in view");
+  await page.close();
+});
+
 test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
   const updates = [
     { at: now - 6 * MIN, line: "The search index is built too." },

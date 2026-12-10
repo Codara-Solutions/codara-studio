@@ -178,7 +178,10 @@ export default function CatchUpPanel({
   // it as it grows, unless the user is in the panel.
   const sessionKey = scope.session?.paneId ?? "";
   const lastItem = thread.items[thread.items.length - 1];
-  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${asks}\u0000${mark?.key ?? ""}`;
+  // The cards end the scroll: a new or longer ask moves it too, even with the
+  // count unchanged. Not their age (meta), which changes with nothing new to show.
+  const movesTail = thread.moves.map((move) => [move.key, move.title, ...move.lines, move.pick ?? ""].join("\u0002")).join("\u0001");
+  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${movesTail}\u0000${mark?.key ?? ""}`;
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
     if (!scroll || heldRef.current) return;
