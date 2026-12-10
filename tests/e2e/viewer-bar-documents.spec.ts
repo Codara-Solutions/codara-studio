@@ -118,20 +118,33 @@ function docx(): Buffer {
   });
 }
 
-async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
+async function studio(): Promise<{
+  app: ElectronApplication;
+  page: Page;
+  cwd: string;
+  open: (name: string) => Promise<void>;
+  /** To the second workspace, which shows none of these tabs, and back to `name`. */
+  awayAndBack: (name: string) => Promise<void>;
+}> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-docs-"));
   const home = join(root, "home");
   const cwd = join(root, "files");
+  const away = join(root, "away");
   await mkdir(home, { recursive: true });
   await mkdir(cwd, { recursive: true });
+  await mkdir(away, { recursive: true });
   await writeFile(join(cwd, "report.pdf"), pdf(6));
   await writeFile(join(cwd, "memo.docx"), docx());
   await copyFile(join(__dirname, "fixtures", "sample-deck.pptx"), join(cwd, "deck.pptx"));
+  await writeFile(join(away, "other.txt"), "the other workspace\n");
   await writeFile(
     join(home, "spark-state.json"),
     JSON.stringify({
       activeWorkspaceId: "ws-docs",
-      workspaces: [{ id: "ws-docs", name: "Docs", cwd, color: "#42D6C7", workers: [] }],
+      workspaces: [
+        { id: "ws-docs", name: "Docs", cwd, color: "#42D6C7", workers: [] },
+        { id: "ws-away", name: "Away", cwd: away, color: "#E2A33B", workers: [] },
+      ],
     }),
   );
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
@@ -167,7 +180,17 @@ async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: st
     await expect(page.getByRole("tab", { name })).toBeVisible();
     await page.getByRole("tab", { name }).dblclick();
   };
-  return { app, page, cwd, open };
+  const awayAndBack = async (name: string) => {
+    await page.locator('[data-workspace-id="ws-away"]').click();
+    await expect(page.getByRole("tab", { name })).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(`[data-fs-path="${join(away, "other.txt").replace(/\\/g, "\\\\")}"]`)).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.locator('[data-workspace-id="ws-docs"]').click();
+    await expect(page.getByRole("tab", { name })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("tab", { name }).click();
+  };
+  return { app, page, cwd, open, awayAndBack };
 }
 
 const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
@@ -185,6 +208,8 @@ function bar(page: Page) {
     field: pager.getByRole("textbox"),
     chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
     row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
+    /** A toggle row, which says whether it is on. */
+    check: (name: string) => menu.getByRole("menuitemcheckbox", { name }),
     async open() {
       await view.click();
       await expect(menu).toBeVisible();
@@ -212,6 +237,17 @@ const ROWS = [
 
 // A slides tab's own rows (viewer-bar-slides.spec.ts runs them).
 const SLIDE_ROWS = [...ROWS.slice(0, 3), "Whole slide", "Full screen", "Copy text", ...ROWS.slice(4)];
+/** A PDF's and a Word document's rows: Whole page heads View. */
+const DOCUMENT_ROWS = [
+  "Zoom out",
+  "Zoom 100%, reset",
+  "Zoom in",
+  "Whole page",
+  "Full screen",
+  "Copy path",
+  expect.stringMatching(/^Reveal in /),
+  "Find",
+];
 
 // As preview-zoom.spec.ts sets it: the theme classes on the root.
 async function setTheme(page: Page, mode: "dark" | "light") {
@@ -410,7 +446,7 @@ test("PDF: page field, chip, menu zoom, full screen, copy path, reveal and find"
       await shots(page, "pdf");
       await b.chip.click();
     }
-    await commonActions(app, page, scroller, join(cwd, "report.pdf"), "Find in PDF", "needle");
+    await commonActions(app, page, scroller, join(cwd, "report.pdf"), "Find in PDF", "needle", DOCUMENT_ROWS);
   } finally {
     await app.close();
   }
@@ -434,7 +470,7 @@ test("Word: page field, chip, menu zoom, full screen, copy path, reveal and find
     await b.pager.getByRole("button", { name: "Previous page" }).click();
     await expect(b.field).toHaveValue("1");
     if (SHOTS) await shots(page, "docx");
-    await commonActions(app, page, scroller, join(cwd, "memo.docx"), "Find in document", "needle");
+    await commonActions(app, page, scroller, join(cwd, "memo.docx"), "Find in document", "needle", DOCUMENT_ROWS);
   } finally {
     await app.close();
   }
@@ -546,6 +582,149 @@ test("documents: the menu by keyboard, a hidden tab takes its menu, and the page
     await next.click();
     await expect(band.locator(".viewer-pager").getByRole("textbox")).toHaveValue("2");
     await expect(band.locator(".viewer-bar__chip")).toHaveText("100%");
+  } finally {
+    await app.close();
+  }
+});
+
+const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const percent = async (chip: Locator) => Number((await chip.textContent())?.replace("%", ""));
+
+/**
+ * Whole page on the document in `scroller`: the page being read fits the pane
+ * and the chip shows the level that takes; a zoom step goes on from it and
+ * Whole page again comes back to it; it is still set after a tab switch to
+ * `otherTab` and after a workspace switch; the chip resets to the width.
+ */
+async function wholePageRow(
+  page: Page,
+  scroller: () => Locator,
+  selector: string,
+  tab: string,
+  otherTab: string,
+  awayAndBack: (name: string) => Promise<void>,
+  shotName: string,
+) {
+  const b = bar(page);
+  const firstWidth = () =>
+    scroller().evaluate((el, sel) => el.querySelector(sel)!.getBoundingClientRect().width, selector);
+  /** The nth page's box inside the scroller's visible box. */
+  const inView = (n: number) =>
+    scroller().evaluate(
+      (el, [sel, nth]) => {
+        const pane = el.getBoundingClientRect();
+        const box = el.querySelectorAll(sel)[nth - 1].getBoundingClientRect();
+        return box.top >= pane.top - 1 && box.bottom <= pane.top + el.clientHeight + 1 && box.height > 100;
+      },
+      [selector, n] as const,
+    );
+  await expect(b.chip).toHaveText("100%");
+  const width100 = await firstWidth();
+  await b.pager.getByRole("button", { name: "Next page" }).click();
+  await expect(b.field).toHaveValue("2");
+
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "false");
+  await expect(b.check("Whole page")).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+  await b.check("Whole page").click();
+  await expect(b.menu).toHaveCount(0);
+  // The chip says the level Whole page gives: the page's width against 100%,
+  // once the pane has settled (a scrollbar that goes moves the fit a hair).
+  let level = 0;
+  await expect
+    .poll(async () => {
+      const before = await percent(b.chip);
+      await page.waitForTimeout(300);
+      level = await percent(b.chip);
+      return level === before && level === Math.round(((await firstWidth()) / width100) * 100);
+    })
+    .toBe(true);
+  expect(level).toBeLessThan(100);
+  await expect(b.field).toHaveValue("2");
+  await expect.poll(() => inView(2)).toBe(true);
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
+  if (SHOTS) {
+    await page.keyboard.press("Escape");
+    await shots(page, `${shotName}-whole-page`);
+    await b.open();
+  }
+
+  // A zoom step goes on from that level, and leaves Whole page.
+  await b.row("Zoom in").click();
+  const next = ZOOM_STEPS.find((step) => step * 100 > level + 0.5)!;
+  await expect(b.chip).toHaveText(`${Math.round(next * 100)}%`);
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "false");
+  // Whole page again comes back to it.
+  await b.check("Whole page").click();
+  await expect(b.chip).toHaveText(`${level}%`);
+
+  // Still set after a tab switch and a workspace switch, which unmount the viewer.
+  await page.getByRole("tab", { name: otherTab }).click();
+  await expect(page.getByRole("tab", { name: otherTab })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: tab }).click();
+  await expect(b.chip).toHaveText(`${level}%`, { timeout: 20_000 });
+  // The saved scroll comes back on the page being read, not on page 1.
+  await expect(b.field).toHaveValue("2");
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await awayAndBack(tab);
+  await expect(b.chip).toHaveText(`${level}%`, { timeout: 20_000 });
+  await expect(b.field).toHaveValue("2");
+  await expect.poll(async () => (await percent(b.chip)) === Math.round(((await firstWidth()) / width100) * 100)).toBe(true);
+  // Drawn again at that zoom, the page is still in the middle of the pane.
+  const offCentre = () =>
+    scroller().evaluate((el, sel) => {
+      const pane = el.getBoundingClientRect();
+      const box = el.querySelector(sel)!.getBoundingClientRect();
+      return Math.abs(box.left - pane.left - (pane.left + el.clientWidth - box.right));
+    }, selector);
+  await expect.poll(offCentre).toBeLessThan(3);
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+
+  // Whole page again while it is on, or the chip: back to the width.
+  await b.open();
+  await b.check("Whole page").click();
+  await expect(b.chip).toHaveText("100%");
+  await b.open();
+  await b.check("Whole page").click();
+  await expect(b.chip).toHaveText(`${level}%`);
+  await b.chip.click();
+  await expect(b.chip).toHaveText("100%");
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Escape");
+}
+
+test("PDF: Whole page, kept across a tab and a workspace switch", async () => {
+  test.setTimeout(240_000);
+  const { app, page, open, awayAndBack } = await studio();
+  try {
+    await open("memo.docx");
+    await expect(page.locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
+    await open("report.pdf");
+    const scroller = () =>
+      page.locator(".codara-find-scroller:visible").filter({ has: page.locator("[data-pdf-page]") });
+    await expect(scroller().locator('[data-pdf-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
+    await wholePageRow(page, scroller, "[data-pdf-page]", "report.pdf", "memo.docx", awayAndBack, "pdf");
+  } finally {
+    await app.close();
+  }
+});
+
+test("Word: Whole page, kept across a tab and a workspace switch", async () => {
+  test.setTimeout(240_000);
+  const { app, page, open, awayAndBack } = await studio();
+  try {
+    await open("report.pdf");
+    await expect(page.locator('[data-pdf-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
+    await open("memo.docx");
+    const scroller = () => page.locator(".codara-find-scroller:visible").filter({ has: page.locator("section.docx") });
+    await expect(scroller().locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
+    await wholePageRow(page, scroller, "section.docx", "memo.docx", "report.pdf", awayAndBack, "docx");
   } finally {
     await app.close();
   }

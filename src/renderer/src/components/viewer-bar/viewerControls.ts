@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import type { ZoomAction } from "../zoom/zoom-math";
 import type { CsvViewHandle } from "./dataMenus";
+import type { DocumentViewHandle } from "./documentMenus";
 import type { SlidesViewHandle } from "./slidesMenus";
 
 // What a viewer inside a file tab hands up to the tab's bar: its zoom, the
@@ -35,6 +36,8 @@ export interface ViewerControls {
   devTools?: () => void;
   csv?: CsvViewHandle;
   slides?: SlidesViewHandle;
+  /** A PDF or Word document's own rows: Whole page. */
+  document?: DocumentViewHandle;
 }
 
 export interface ViewerControlsStore {

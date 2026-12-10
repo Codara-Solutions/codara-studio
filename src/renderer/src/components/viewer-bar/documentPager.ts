@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { ScrollRestore } from "../viewerMemory";
+import type { DocumentViewHandle } from "./documentMenus";
 import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControls";
 
 // The page field of a paged document (PDF, Word, slides): which page is being
@@ -62,7 +64,8 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
- * Returns `keep`: the page being read comes back once a layout change it is
+ * Returns the page being read and the jump, so Whole page can show that page,
+ * and `keep`: the page being read comes back once a layout change it is
  * called before (Whole slide) has resized the pages.
  */
 export function usePublishDocumentPager({
@@ -79,7 +82,7 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
-}): { keep: () => void } {
+}): { page: number; go: (page: number) => void; keep: () => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
   // for stays shown until someone scrolls away from where the jump left it.
@@ -198,5 +201,60 @@ export function usePublishDocumentPager({
     [ready, unit, place, jump, focus],
   );
   usePublishViewerControl("pager", handle);
-  return { keep };
+  return { page: place.current, go, keep };
+}
+
+/**
+ * Hands a PDF's or Word document's own rows up to the tab's bar: Whole page
+ * (the zoom's fit to the page, which then shows the page that was being read
+ * from its top, and shows it again from its top when the pane is resized).
+ */
+export function usePublishDocumentRows({
+  ready,
+  zoom,
+  pager,
+}: {
+  ready: boolean;
+  zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
+  pager: { page: number; go: (page: number) => void };
+}): void {
+  const pagerRef = useRef(pager);
+  pagerRef.current = pager;
+  const { zoom: level, wholePage, fitPage, apply, stopScrollRestore } = zoom;
+
+  // Whole page follows the pane: a resize changes its level and every page's
+  // size, but not the scroll, which would leave the view part way down the
+  // page. The page read before the resize is shown from its top again. Only
+  // a change of a level Whole page already showed counts (not the first
+  // measure of a tab that reopens in it), and never while a saved scroll is
+  // restoring: the page read then is not the saved one yet, and a scrollbar
+  // that comes with the pages moves the level without resizing them.
+  const shown = useRef<{ level: number; page: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = ready && wholePage ? { level, page: pager.page } : null;
+    if (!before || !shown.current || before.level === level || before.page < 1 || stopScrollRestore.restoring()) return;
+    const page = before.page;
+    shown.current = { level, page };
+    // Booked here, before the pager books its own frame to read the page, so
+    // the pager reads the page this jump holds. Never cancelled: the next
+    // render may already carry the page the resize scrolled to.
+    requestAnimationFrame(() => pagerRef.current.go(page));
+  }, [ready, wholePage, level, pager.page, stopScrollRestore]);
+
+  const toggleWholePage = useCallback(() => {
+    if (wholePage) {
+      apply("reset");
+      return;
+    }
+    const page = pagerRef.current.page;
+    fitPage();
+    // After the render that sizes the pages to the new zoom.
+    if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
+  }, [wholePage, fitPage, apply]);
+  const handle = useMemo<DocumentViewHandle | undefined>(
+    () => (ready ? { wholePage, toggleWholePage } : undefined),
+    [ready, wholePage, toggleWholePage],
+  );
+  usePublishViewerControl("document", handle);
 }
