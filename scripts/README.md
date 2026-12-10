@@ -703,7 +703,9 @@ gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.s
 runs the bar and menu on Markdown, HTML and code tabs in the built app, and
 `tests/e2e/viewer-code-rows.spec.ts` the code editor's text size, full
 screen, Copy source and Go to line, the size kept through tab and workspace
-switches, with `VIEWER_CODE_SHOTS=<folder>` for its screenshots),
+switches, with `VIEWER_CODE_SHOTS=<folder>` for its screenshots, and
+`tests/e2e/viewer-markdown-rows.spec.ts` the Markdown Outline, kept through
+the same switches, and Copy as rich text, with `VIEWER_MARKDOWN_SHOTS`),
 `test-viewer-menu-data` (the CSV table's and the workbook's View menus: the
 old View settings panel as rows, reading rows locked while a cell is edited,
 one column always shown, Source rows, rows and columns on a workbook's bar;

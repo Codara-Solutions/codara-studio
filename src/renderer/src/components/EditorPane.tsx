@@ -302,6 +302,17 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   useEffect(() => {
     setViewModeState(viewMemory.read()?.mode ?? defaultMode);
   }, [path, defaultMode, viewMemory]);
+  // The Markdown preview's outline (View, Outline), kept on the tab like its mode.
+  const [outlineOn, setOutlineOn] = useState(() => viewMemory.read()?.outline === true);
+  useEffect(() => {
+    setOutlineOn(viewMemory.read()?.outline === true);
+  }, [path, viewMemory]);
+  const toggleOutline = useCallback(() => {
+    const next = viewMemory.read()?.outline !== true;
+    setOutlineOn(next);
+    viewMemory.save({ outline: next });
+    flushView();
+  }, [viewMemory, flushView]);
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
@@ -692,9 +703,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   // Copy to the system clipboard. The 1200ms "Copied" is long enough to
   // confirm but short enough not to linger if the user immediately switches
   // modes.
-  const copyText = useCallback(async (text: string) => {
+  const copyWith = useCallback(async (write: () => Promise<unknown>) => {
     try {
-      await navigator.clipboard.writeText(text);
+      await write();
       setCopiedAt(Date.now());
       window.setTimeout(() => {
         setCopiedAt((prev) => (prev && Date.now() - prev >= 1200 ? null : prev));
@@ -704,6 +715,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       // rather than throwing into the React tree.
     }
   }, []);
+  const copyText = useCallback((text: string) => copyWith(() => navigator.clipboard.writeText(text)), [copyWith]);
   // What the editor holds when it is on screen: `doc.content` is the text as
   // loaded (typed text only reaches it for a CSV) until a save reloads it.
   const handleCopy = useCallback(async () => {
@@ -711,6 +723,11 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     const view = cmRef.current?.view;
     await copyText(view ? view.state.doc.toString() : doc.content);
   }, [doc, copyText]);
+  const copyRichText = useCallback(async () => {
+    if (doc.status !== "ready") return;
+    const text = doc.content;
+    await copyWith(async () => (await import("./markdown-preview/richText")).copyMarkdownAsRichText(text));
+  }, [doc, copyWith]);
 
   const focusEditor = useCallback(() => {
     cmRef.current?.view?.focus();
@@ -762,6 +779,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     preview: previewVisible,
     fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
+    outline: isMarkdown && previewVisible ? outlineOn : null,
     findChord: FIND_CHORD,
     canShare: shareReady && sharePrompt.available,
     canCopySource: doc.status === "ready",
@@ -772,6 +790,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       toggleWrap,
       share: sharePrompt.show,
       copySource: () => void handleCopy(),
+      copyRichText: () => void copyRichText(),
+      toggleOutline,
       copyPath: () => void copyText(path),
       reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
       openInBrowser: () => void window.spark.openInNewPreview(pathToFileUrl(path)).catch(() => {}),
@@ -964,7 +984,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (

@@ -69,6 +69,18 @@ async function test(name, fn) {
     }
   });
 
+  await test("the Markdown outline is kept when on, can be turned off, and only true is read back", () => {
+    const record = view.mergeEditorView({ path: "/p/a.md", mode: "preview" }, "/p/a.md", { outline: true });
+    assert.deepEqual(record, { path: "/p/a.md", mode: "preview", outline: true });
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { outline: true }), record);
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { editorZoom: 1.5 }).outline, true);
+    assert.deepEqual(view.mergeEditorView(record, "/p/a.md", { outline: false }), { path: "/p/a.md", mode: "preview" });
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.md", outline: true }), { path: "/p/a.md", outline: true });
+    for (const bad of [false, "true", 1, null]) {
+      assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.md", outline: bad }), { path: "/p/a.md" }, String(bad));
+    }
+  });
+
   await test("a record set for another file is not this file's (a reused preview tab)", () => {
     const record = { path: "/p/a.md", mode: "preview", zoom: { zoom: 2, fitted: false } };
     assert.equal(view.editorViewFor(record, "/p/b.md"), undefined);

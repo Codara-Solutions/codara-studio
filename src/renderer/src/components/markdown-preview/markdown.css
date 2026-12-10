@@ -312,3 +312,58 @@
 .spark-markdown .hljs-strong {
   font-weight: 700;
 }
+
+/* The frame holds the outline (View, Outline) beside the scrolling text. */
+.spark-markdown-frame {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.spark-markdown-outline {
+  flex: 0 0 clamp(140px, 26%, 220px);
+  overflow-y: auto;
+  padding: 16px 6px 24px;
+  border-right: 1px solid var(--rule-soft);
+  background: var(--bg);
+  font-family: var(--font-sans, sans-serif);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.spark-markdown-outline__item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px 4px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.spark-markdown-outline__item:hover {
+  background: var(--panel-2);
+  color: var(--ink);
+}
+
+.spark-markdown-outline__item:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.spark-markdown-outline__item[aria-current="location"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.spark-markdown-outline__empty {
+  margin: 4px 10px;
+  color: var(--muted);
+}
