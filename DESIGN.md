@@ -2431,12 +2431,18 @@ tab's file in the system's app for its type. No key, chooser or setting.
   executable bit (not checked on Windows) and first bytes that are not a
   program or a script (`#!`, Windows, ELF, Mach-O), nor an old binary
   Office file or RTF (Office opens those by content, macros included); a
-  .docx, .xlsx or .pptx must be a zip. A Windows name ending in a dot or
+  .docx, .xlsx or .pptx must be a zip, and a .csv or .tsv must not start
+  with "ID" (Excel reads that as SYLK, which can carry macros, so a table
+  whose first header is "ID" is refused too). A Windows name ending in a dot or
   a space or naming a stream, a network path (asked or reached through a
   link) and a path the app may not read are refused.
 - Known limit: a macOS per-file "open with" attribute
   (`com.apple.LaunchServices.OpenWith`) is not checked; git does not keep
   it, and an agent that could set it can already run code.
+- Known limit: a .csv cell holding a DDE formula (`=cmd|' /c calc'!A0`)
+  can start a program from Excel, behind Excel's own prompts. Catching it
+  needs the whole file read, not its first bytes; dropping .csv from the
+  list is the owner's call.
 - A refusal says why on View: "Not opened: could run code", "File not
   found", "No app for this file type".
 - Not on HTML (it has Open in browser), a board, the browser pane or an

@@ -22,10 +22,18 @@ const PROGRAM_HEADS = ["2321", "4d5a", "7f454c46", "feedface", "feedfacf", "cefa
 
 /**
  * First bytes of document formats that carry macros under any name: an old
- * binary Office file (OLE) and RTF. Office opens these by their content, so
- * "book.xlsx" holding an old macro workbook still reaches its macros.
+ * binary Office file (OLE) and RTF ("{\rt", all Word's reader needs). Office
+ * opens these by their content, so "book.xlsx" holding an old macro workbook
+ * still reaches its macros.
  */
-const MACRO_HEADS = ["d0cf11e0", "7b5c727466"].map((hex) => Buffer.from(hex, "hex"));
+const MACRO_HEADS = ["d0cf11e0", "7b5c7274"].map((hex) => Buffer.from(hex, "hex"));
+
+/**
+ * Excel reads a .csv or .tsv starting with "ID" as SYLK, which can carry
+ * Excel 4.0 macros. A real table whose first header is "ID" is refused too.
+ */
+const SYLK_TYPES = new Set(["csv", "tsv"]);
+const SYLK_HEAD = Buffer.from("4944", "hex");
 
 /** Office Open XML types: the real file is a zip, so anything else under these names is refused. */
 const ZIP_TYPES = new Set(["docx", "dotx", "pptx", "potx", "xlsx", "xltx"]);
@@ -35,6 +43,7 @@ const startsWith = (head: Uint8Array, magic: Buffer) => head.length >= magic.len
 
 function looksLikeProgram(head: Uint8Array, ext: string | null): boolean {
   if (PROGRAM_HEADS.some((magic) => startsWith(head, magic)) || MACRO_HEADS.some((magic) => startsWith(head, magic))) return true;
+  if (ext !== null && SYLK_TYPES.has(ext) && startsWith(head, SYLK_HEAD)) return true;
   return ext !== null && ZIP_TYPES.has(ext) && !startsWith(head, ZIP_HEAD);
 }
 

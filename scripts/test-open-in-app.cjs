@@ -141,6 +141,15 @@ async function main() {
       await refused(file("old.csv", ole), "program");
       await refused(file("rich.docx", "{\\rtf1\\ansi x}"), "program");
       await refused(file("rich.csv", "{\\rtf1\\ansi x}"), "program");
+      // Word reads any "{\rt" start as RTF, not only "{\rtf".
+      await refused(file("loose.md", "{\\rt1 x}"), "program");
+      // Excel reads a .csv or .tsv starting "ID" as SYLK, which can carry macros.
+      await refused(file("sylk.csv", "ID;P\nC;X1;Y1;EEXEC(\"calc\")\n"), "program");
+      await refused(file("sylk.tsv", "ID;P\n"), "program");
+      await refused(file("header.csv", "ID,name\n1,a\n"), "program");
+      // Elsewhere "ID" is just text, and lower case "id" is not SYLK.
+      assert.deepEqual((await open(file("ids.txt", "ID;P\n"))).result, { ok: true });
+      assert.deepEqual((await open(file("lower.csv", "id,name\n"))).result, { ok: true });
       // An Office Open XML name must hold a zip.
       for (const name of ["plain.xlsx", "plain.docx", "plain.pptx", "plain.dotx", "plain.potx", "plain.xltx"]) await refused(file(name, "a,b\n"), "program");
       assert.deepEqual((await open(file("real.xlsx", Buffer.from([0x50, 0x4b, 0x03, 0x04])))).result, { ok: true });
