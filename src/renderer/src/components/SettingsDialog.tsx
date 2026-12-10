@@ -62,6 +62,7 @@ import { useOpenAiFastMode } from "../lib/useOpenAiFastMode";
 import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
 import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { zoomPercent } from "./zoom/zoom-math";
+import { defaultZoomDesc } from "./Preview/site-zoom";
 import {
   AGENT_HIBERNATION_MAX_MINUTES,
   AGENT_HIBERNATION_PRESETS,
@@ -1589,7 +1590,7 @@ function BrowserSettings() {
         <SettingsSection title="Zoom">
           <SelectRow
             title="Default zoom"
-            desc={`The level a new browser tab opens at. A reset (${IS_MAC ? "Cmd" : "Ctrl"}+0, or a click on the zoom level) goes back to it. Open tabs keep their level.`}
+            desc={defaultZoomDesc(commandHint(preferences.keybindings, "view.zoomReset"))}
             setting="browser-default-zoom"
             width={120}
             value={String(normalizeBrowserDefaultZoom(preferences.browserDefaultZoom))}

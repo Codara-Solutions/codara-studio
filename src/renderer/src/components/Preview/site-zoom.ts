@@ -2,8 +2,9 @@
 // the levels kept per site when a zoom belongs to the whole site. Pure (the
 // storage is handed in), so scripts/test-browser-default-zoom.cjs runs it.
 
-import type { BrowserZoomScope } from "@shared/browser-zoom";
+import type { PreviewTabView } from "../../tabs/types";
 
+/** The levels a browser tab's page can show (BrowserPageZoom steps within them). */
 export const MIN_PAGE_ZOOM = 0.25;
 export const MAX_PAGE_ZOOM = 5;
 /** Sites kept; the one set longest ago goes first. */
@@ -25,18 +26,32 @@ export function resetLevel(defaultLevel: number): number {
   return defaultLevel;
 }
 
+/** With the zoom per site, the level a page shows: its site's, or the default for a site with none. */
+export function siteLevel(saved: number | undefined, defaultLevel: number): number {
+  return saved ?? defaultLevel;
+}
+
 /**
- * The level a page shows. With the zoom per tab, the tab's own. With the
- * zoom per site, the site's, or the default for a site with none of its own.
+ * A browser tab's saved view after a change. 100% is kept too: a tab keeps
+ * its level when the default level (Settings, Browser) changes, and only a
+ * tab with none saved opens at the default.
  */
-export function pageLevel(input: {
-  scope: BrowserZoomScope;
-  tabLevel: number;
-  defaultLevel: number;
-  siteLevel: number | undefined;
-}): number {
-  if (input.scope === "tab") return input.tabLevel;
-  return input.siteLevel ?? input.defaultLevel;
+export function mergePreviewView(saved: PreviewTabView | undefined, change: PreviewTabView): PreviewTabView | undefined {
+  const merged: PreviewTabView = { ...saved, ...change };
+  const next: PreviewTabView = {
+    ...(merged.zoom !== undefined ? { zoom: merged.zoom } : {}),
+    ...(merged.responsive ? { responsive: true } : {}),
+  };
+  return Object.keys(next).length ? next : undefined;
+}
+
+/**
+ * Settings, Browser, Default zoom's description. It names the Reset zoom
+ * keys only while they are bound: Keyboard shortcuts can change or clear them.
+ */
+export function defaultZoomDesc(resetKeys: string): string {
+  const reset = resetKeys ? `A reset (${resetKeys}, or a click on the zoom level)` : "A reset (a click on the zoom level)";
+  return `The level a new browser tab opens at. ${reset} goes back to it. Open tabs keep their level.`;
 }
 
 export interface SiteZoomStorage {

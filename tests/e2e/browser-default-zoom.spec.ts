@@ -10,7 +10,8 @@ import { join } from "node:path";
 // on its chip and in the page, and a reset goes back to 110%. An agent's
 // screenshot and a click at a point in it are not shifted by that zoom. With
 // a zoom applying to this tab, a second tab on the same site opens at the
-// default. With the whole site, a level set on a site is there in a new tab
+// default, and a tab keeps its own level (100% too) when the default changes
+// and after a restart. With the whole site, a level set on a site is there in a new tab
 // on it and after a restart, and another site opens at the default.
 //
 // BROWSER_ZOOM_SETTINGS_SHOTS=<dir> also saves the Settings rows, dark and
@@ -100,12 +101,12 @@ async function showTab(page: Page, tabId: string): Promise<void> {
   await expect(page.locator(`[role="tab"][data-tab-id="${tabId}"]`)).toHaveAttribute("aria-selected", "true");
 }
 
-async function zoomIn(page: Page, tabId: string, level: string): Promise<void> {
+async function zoomIn(page: Page, tabId: string, level: string, row: "Zoom in" | "Zoom out" = "Zoom in"): Promise<void> {
   const toolbar = page.locator(`[data-tab-content="${tabId}"]`).getByTestId("preview-toolbar");
   const menu = page.getByRole("menu", { name: "View" });
   await toolbar.locator(".viewer-bar__view").click();
   await expect(menu).toBeVisible();
-  await menu.getByRole("menuitem", { name: "Zoom in" }).click();
+  await menu.getByRole("menuitem", { name: row }).click();
   await expect(chipOf(page, tabId)).toHaveText(level);
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
@@ -268,6 +269,36 @@ test("a browser tab opens at the default zoom, resets to it, and a zoom can belo
     const b = await openBrowserTab(app, page, `${siteOne}/b`, "Page /b");
     await expect(chipOf(page, b)).toHaveText("110%");
     await expect.poll(() => guestZoom(app, "Page /b")).toBe(1.1);
+    await showTab(page, a);
+    await expect(chipOf(page, a)).toHaveText("125%");
+    await expect.poll(() => guestZoom(app, "Page /a")).toBe(1.25);
+
+    // A tab that has its own level keeps it when the default changes, 100%
+    // too; only a new tab opens at the new default.
+    await showTab(page, b);
+    await zoomIn(page, b, "100%", "Zoom out");
+    await choose(page, "browser-default-zoom", "125%", "browserDefaultZoom", 1.25);
+    await expect(chipOf(page, b)).toHaveText("100%");
+    await expect.poll(() => guestZoom(app, "Page /b")).toBe(1);
+    await expect(chipOf(page, b)).toHaveAttribute("title", /Click to reset to 125%$/);
+    const h = await openBrowserTab(app, page, `${siteTwo}/h`, "Page /h");
+    await expect(chipOf(page, h)).toHaveText("125%");
+    await expect.poll(() => guestZoom(app, "Page /h")).toBe(1.25);
+    await choose(page, "browser-default-zoom", "110%", "browserDefaultZoom", 1.1);
+    await expect(chipOf(page, h)).toHaveText("125%");
+
+    // After a restart each tab comes back at its own level, 100% included,
+    // not at the default.
+    await app.close();
+    launched = null;
+    launched = await launch(home);
+    ({ app, page } = launched);
+    await showTab(page, b);
+    await expect(chipOf(page, b)).toHaveText("100%");
+    await expect.poll(() => guestZoom(app, "Page /b")).toBe(1);
+    await showTab(page, h);
+    await expect(chipOf(page, h)).toHaveText("125%");
+    await expect.poll(() => guestZoom(app, "Page /h")).toBe(1.25);
     await showTab(page, a);
     await expect(chipOf(page, a)).toHaveText("125%");
     await expect.poll(() => guestZoom(app, "Page /a")).toBe(1.25);

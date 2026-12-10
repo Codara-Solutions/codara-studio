@@ -1,6 +1,6 @@
 // The browser's zoom settings (Settings, Browser): which level a browser tab
 // opens at, where a reset goes, which level a page shows with the zoom per
-// tab or per site, and the per-site store (bounded, only a site key and a
+// site, that a tab's saved view keeps 100%, the Default zoom text, and the per-site store (bounded, only a site key and a
 // level, a logged-out tab's session kept for the run only).
 //
 //   node scripts/test-browser-default-zoom.cjs
@@ -71,10 +71,39 @@ const test = (name, fn) => tests.push({ name, fn });
     assert.equal(Z.resetLevel(1), 1);
   });
 
-  test("per tab the tab's level shows; per site the site's, else the default", () => {
-    assert.equal(Z.pageLevel({ scope: "tab", tabLevel: 1.5, defaultLevel: 1.1, siteLevel: 2 }), 1.5);
-    assert.equal(Z.pageLevel({ scope: "site", tabLevel: 1.5, defaultLevel: 1.1, siteLevel: 2 }), 2);
-    assert.equal(Z.pageLevel({ scope: "site", tabLevel: 1.5, defaultLevel: 1.1, siteLevel: undefined }), 1.1);
+  test("per site a page shows its site's level, else the default", () => {
+    assert.equal(Z.siteLevel(2, 1.1), 2);
+    assert.equal(Z.siteLevel(undefined, 1.1), 1.1);
+  });
+
+  test("a tab's saved view keeps 100%, so a new default does not move it", () => {
+    // A tab left at 100% keeps that level; only a tab with none opens at the default.
+    assert.deepEqual(Z.mergePreviewView(undefined, { zoom: 1 }), { zoom: 1 });
+    assert.deepEqual(Z.mergePreviewView({ zoom: 1.25 }, { zoom: 1 }), { zoom: 1 });
+    assert.equal(Z.openingLevel(Z.mergePreviewView({ zoom: 1.25 }, { zoom: 1 }).zoom, 1.1), 1);
+    assert.deepEqual(Z.mergePreviewView({ zoom: 1, responsive: true }, { responsive: false }), { zoom: 1 });
+    assert.equal(Z.mergePreviewView(undefined, { responsive: false }), undefined);
+  });
+
+  test("the Default zoom text names the reset keys only while they are bound", () => {
+    assert.equal(
+      Z.defaultZoomDesc("Ctrl+0"),
+      "The level a new browser tab opens at. A reset (Ctrl+0, or a click on the zoom level) goes back to it. Open tabs keep their level.",
+    );
+    assert.equal(
+      Z.defaultZoomDesc(""),
+      "The level a new browser tab opens at. A reset (a click on the zoom level) goes back to it. Open tabs keep their level.",
+    );
+  });
+
+  test("the pane's zoom bounds are the store's", () => {
+    const pane = require("node:fs").readFileSync(
+      path.join(__dirname, "..", "src", "renderer", "src", "components", "Preview", "BrowserPageZoom.tsx"),
+      "utf8",
+    );
+    assert.match(pane, /MIN_PAGE_ZOOM as MIN/);
+    assert.match(pane, /MAX_PAGE_ZOOM as MAX/);
+    assert.doesNotMatch(pane, /const (MIN|MAX) =/);
   });
 
   test("the store keeps a level per site, across a reload, and forgets a reset site", () => {

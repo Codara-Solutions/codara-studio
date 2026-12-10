@@ -5,7 +5,14 @@ import { isShown } from "../find/find-router";
 import { registerZoomTarget } from "../zoom/zoom-router";
 import { stepZoom, zoomPercent, type ZoomAction } from "../zoom/zoom-math";
 import { createPageZoomPeers, type PageZoomPeer } from "./page-zoom-peers";
-import { createSiteZoomStore, pageLevel, resetLevel, type SiteZoomStore } from "./site-zoom";
+import {
+  createSiteZoomStore,
+  MAX_PAGE_ZOOM as MAX,
+  MIN_PAGE_ZOOM as MIN,
+  resetLevel,
+  siteLevel,
+  type SiteZoomStore,
+} from "./site-zoom";
 
 // A browser tab's own zoom, as in a browser: Ctrl+wheel and pinch in the page,
 // Ctrl+= / Ctrl+- / Ctrl+0 with focus anywhere in the tab (the page, the
@@ -27,9 +34,6 @@ import { createSiteZoomStore, pageLevel, resetLevel, type SiteZoomStore } from "
 // (a zoom, a navigation, the pointer coming in) the other takes that level
 // too and their chips agree. Loaded on its own (BrowserPane and HtmlPreview
 // import it lazily), like the find bar.
-
-const MIN = 0.25;
-const MAX = 5;
 
 const onScreen = createPageZoomPeers();
 
@@ -134,12 +138,7 @@ export default function BrowserPageZoom({
     if (!webview || !visible()) return;
     const site = siteOf(webview);
     if (settings.current.scope === "site" && site) {
-      const level = pageLevel({
-        scope: "site",
-        tabLevel: latest.current.zoom,
-        defaultLevel: settings.current.defaultZoom,
-        siteLevel: siteZoomStore().get(site),
-      });
+      const level = siteLevel(siteZoomStore().get(site), settings.current.defaultZoom);
       if (Math.abs(level - latest.current.zoom) > 1e-4) {
         latest.current.zoom = level;
         setZoom(level);

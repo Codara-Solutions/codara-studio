@@ -10,8 +10,6 @@ export type BrowserDefaultZoom = (typeof BROWSER_DEFAULT_ZOOMS)[number];
 /** "tab": the level stays with the tab across its pages. "site": with the page's site, for every tab. */
 export type BrowserZoomScope = "tab" | "site";
 
-export const BROWSER_ZOOM_SCOPES: readonly BrowserZoomScope[] = ["tab", "site"];
-
 export function normalizeBrowserDefaultZoom(value: unknown): BrowserDefaultZoom {
   return BROWSER_DEFAULT_ZOOMS.find((level) => typeof value === "number" && Math.abs(level - value) < 1e-6) ?? 1;
 }
