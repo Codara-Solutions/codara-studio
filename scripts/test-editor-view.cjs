@@ -132,6 +132,68 @@ async function test(name, fn) {
     assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.xlsx", freezeTopRow: "yes" }), { path: "/p/a.xlsx" });
   });
 
+  await test("an image's background and a player's speed and loop merge into the record, each kept", () => {
+    const first = view.mergeEditorView(undefined, "/p/a.png", { media: { background: "dark" } });
+    assert.deepEqual(first, { path: "/p/a.png", media: { background: "dark" } });
+    const zoomed = view.mergeEditorView(first, "/p/a.png", { zoom: { zoom: 2, fitted: false } });
+    assert.deepEqual(zoomed.media, { background: "dark" }, "a zoom save keeps the background");
+    assert.equal(view.mergeEditorView(zoomed, "/p/a.png", { media: { background: "dark" } }), zoomed);
+    const clip = view.mergeEditorView(undefined, "/p/c.webm", { media: { speed: 1.5, loop: true } });
+    const slower = view.mergeEditorView(clip, "/p/c.webm", { media: { speed: 0.5 } });
+    assert.deepEqual(slower.media, { speed: 0.5, loop: true });
+    assert.equal(view.mergeEditorView(slower, "/p/c.webm", { media: { speed: 0.5, loop: true } }), slower);
+    assert.equal(view.mergeEditorView(slower, "/p/d.webm", { mode: "preview" }).media, undefined, "another file starts fresh");
+  });
+
+  await test("a saved media record keeps only a known background, a speed a player can play at, and a loop", () => {
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/c.webm", media: { background: "light", speed: 2, loop: false } }),
+      { path: "/p/c.webm", media: { background: "light", speed: 2, loop: false } },
+    );
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/c.webm", media: { background: "pink", speed: 0, loop: "yes" } }),
+      { path: "/p/c.webm" },
+    );
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/c.webm", media: { speed: 99, loop: true } }), {
+      path: "/p/c.webm",
+      media: { loop: true },
+    });
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/c.webm", media: "fast" }), { path: "/p/c.webm" });
+  });
+
+  await test("a record holding every field survives a save that changes nothing and a reload", () => {
+    const record = {
+      path: "/p/a.md",
+      mode: "preview",
+      zoom: { zoom: 0.8, fitted: true, page: true },
+      editorZoom: 1.25,
+      outline: true,
+      media: { background: "dark", speed: 1.5, loop: true },
+      scroll: { preview: scroll },
+      freezeTopRow: false,
+    };
+    assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(record))), record);
+    const same = {
+      mode: "preview",
+      zoom: { zoom: 0.8, fitted: true, page: true },
+      editorZoom: 1.25,
+      outline: true,
+      media: { background: "dark", speed: 1.5, loop: true },
+      scroll: { preview: { ...scroll } },
+      freezeTopRow: false,
+    };
+    assert.equal(view.mergeEditorView(record, "/p/a.md", same), record);
+    for (const [patch, field] of [
+      [{ editorZoom: 1.5 }, "editorZoom"],
+      [{ outline: false }, "outline"],
+      [{ media: { loop: false } }, "media"],
+      [{ freezeTopRow: true }, "freezeTopRow"],
+      [{ zoom: { zoom: 0.8, fitted: true } }, "zoom"],
+    ]) {
+      assert.notEqual(view.mergeEditorView(record, "/p/a.md", patch), record, field);
+    }
+  });
+
   await test("the quit-time save takes every held view until it is released", () => {
     const flushed = [];
     const releaseA = view.holdEditorView(() => flushed.push("a"));

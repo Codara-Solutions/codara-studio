@@ -23,6 +23,10 @@ async function load() {
         'export * from "./mediaMenus";',
         'export { menuSections } from "./menuModel";',
         'export { RangeControl } from "../settings/SettingsPrimitives";',
+        'export { default as ViewerBar } from "./ViewerBar";',
+        'export { CheckIcon } from "../Preview/toolbar/icons";',
+        'export { renderToStaticMarkup } from "react-dom/server";',
+        'export { createElement } from "react";',
       ].join("\n"),
       resolveDir: BAR,
       loader: "ts",
@@ -62,6 +66,7 @@ function tab(calls, patch = {}) {
     toggleFullscreen: run("fullscreen"),
     boundsRef: { current: null },
     notice: null,
+    say: noop,
     copyPath: run("copy-path"),
     reveal: run("reveal"),
     find: run("find"),
@@ -96,43 +101,101 @@ async function main() {
     assert.equal(M.formatSpeed(0.25), "0.25×");
   });
 
-  test("an image: Zoom, Actual pixels and Full screen, Share", () => {
-    const calls = [];
-    const spec = M.imageViewMenu({
+  const image = (calls, patch = {}) =>
+    M.imageViewMenu({
       zoom: { level: 0.5, apply: noop, focus: noop },
       actualPixels: () => calls.push("actual"),
+      background: "checker",
+      setBackground: (next) => calls.push(`background:${next}`),
+      copyImage: () => calls.push("copy-image"),
       tab: tab(calls),
+      ...patch,
     });
+
+  test("an image: Zoom, Actual pixels, Background and Full screen, then Copy image first in Share", () => {
+    const calls = [];
+    const spec = image(calls);
     assert.deepEqual(titles(M, spec), ["zoom", "View", "Share"]);
     assert.equal(spec.zoom.text, "50%");
-    assert.deepEqual(ids(spec.view), ["actual-pixels", "fullscreen"]);
-    assert.deepEqual(ids(spec.share), ["copy-path", "reveal"]);
+    assert.deepEqual(ids(spec.view), ["actual-pixels", "background", "fullscreen"]);
+    assert.deepEqual(ids(spec.share), ["copy-image", "copy-path", "reveal"]);
     spec.view[0].onSelect();
-    spec.view[1].onSelect();
-    assert.deepEqual(calls, ["actual", "fullscreen"]);
+    spec.view[2].onSelect();
+    spec.share[0].onSelect();
+    assert.deepEqual(calls, ["actual", "fullscreen", "copy-image"]);
   });
 
-  test("a video: Playback (the volume) in place of Zoom, picture in picture and full screen", () => {
+  test("an image's Background: Checkerboard by default, light and dark, the one in use ticked and shown", () => {
     const calls = [];
-    const volume = M.volumeRow(1, noop);
-    const spec = M.playerViewMenu({ video: true, tab: tab(calls), volume, pip: { on: true, toggle: () => calls.push("pip") } });
+    const row = image(calls).view[1];
+    assert.equal(row.label, "Background");
+    assert.equal(row.value, "Checkerboard");
+    assert.deepEqual(row.options.map((option) => option.label), ["Checkerboard", "Light", "Dark"]);
+    assert.deepEqual(row.options.map((option) => Boolean(option.selected)), [true, false, false]);
+    row.options[2].onSelect();
+    assert.deepEqual(calls, ["background:dark"]);
+    const dark = image([], { background: "dark" }).view[1];
+    assert.equal(dark.value, "Dark");
+    assert.deepEqual(dark.options.map((option) => Boolean(option.selected)), [false, false, true]);
+  });
+
+  test("Copy image waits for the image: off until it has loaded", () => {
+    const row = image([], { copyImage: null }).share[0];
+    assert.equal(row.label, "Copy image");
+    assert.equal(row.disabled, true);
+    assert.equal(image([]).share[0].disabled, false);
+  });
+
+  const player = (calls, patch = {}) =>
+    M.playerViewMenu({
+      video: true,
+      tab: tab(calls),
+      volume: M.volumeRow(1, noop),
+      speed: { rate: 1, set: (rate) => calls.push(`speed:${rate}`) },
+      loop: { on: false, toggle: () => calls.push("loop") },
+      pip: { on: true, toggle: () => calls.push("pip") },
+      ...patch,
+    });
+
+  test("a video: Playback (volume, speed, loop) in place of Zoom, picture in picture and full screen", () => {
+    const calls = [];
+    const spec = player(calls);
     assert.deepEqual(titles(M, spec), ["Playback", "View", "Share"]);
     assert.equal(spec.zoom, undefined);
-    assert.deepEqual(ids(spec.playback), ["volume"]);
+    assert.deepEqual(ids(spec.playback), ["volume", "speed", "loop"]);
     assert.deepEqual(ids(spec.view), ["pip", "fullscreen"]);
     assert.equal(spec.view[0].checked, true);
     spec.view[0].onSelect();
     assert.deepEqual(calls, ["pip"]);
   });
 
-  test("a sound: no full screen and no picture in picture", () => {
-    const spec = M.playerViewMenu({ video: false, tab: tab([]), volume: M.volumeRow(1, noop), pip: null });
+  test("Speed lists the player's speeds, the one in use ticked and shown; Loop is a toggle", () => {
+    const calls = [];
+    const [, speed, loop] = player(calls, { speed: { rate: 1.5, set: (rate) => calls.push(`speed:${rate}`) } }).playback;
+    assert.equal(speed.value, "1.5×");
+    assert.deepEqual(speed.options.map((option) => option.label), ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"]);
+    assert.deepEqual(speed.options.filter((option) => option.selected).map((option) => option.label), ["1.5×"]);
+    speed.options[0].onSelect();
+    assert.equal(loop.label, "Loop");
+    assert.equal(loop.checked, false);
+    loop.onSelect();
+    assert.deepEqual(calls, ["speed:0.5", "loop"]);
+    assert.equal(player([], { loop: { on: true, toggle: noop } }).playback[2].checked, true);
+    // A speed only the player's own menu has (1.75×) is shown, with no option ticked.
+    const odd = player([], { speed: { rate: 1.75, set: noop } }).playback[1];
+    assert.equal(odd.value, "1.75×");
+    assert.equal(odd.options.some((option) => option.selected), false);
+  });
+
+  test("a sound: Speed and Loop too, but no full screen and no picture in picture", () => {
+    const spec = player([], { video: false, pip: null });
     assert.deepEqual(titles(M, spec), ["Playback", "Share"]);
+    assert.deepEqual(ids(spec.playback), ["volume", "speed", "loop"]);
     assert.deepEqual(spec.view, []);
   });
 
   test("a video where picture in picture is off: no row for it", () => {
-    const spec = M.playerViewMenu({ video: true, tab: tab([]), volume: M.volumeRow(1, noop), pip: null });
+    const spec = player([], { pip: null });
     assert.deepEqual(ids(spec.view), ["fullscreen"]);
   });
 
@@ -175,6 +238,46 @@ async function main() {
     assert.equal(volume, 0);
     press("Enter");
     assert.equal(volume, 0);
+  });
+
+  test("View says Copied with a check mark, and Copy failed without one", () => {
+    // The menu's layout effects only run in a window; on this server render
+    // React warns that they do nothing, which is expected here.
+    const bar = (notice) => {
+      const warn = console.error;
+      console.error = (message, ...rest) => {
+        if (!String(message).includes("useLayoutEffect does nothing on the server")) warn(message, ...rest);
+      };
+      try {
+        return M.renderToStaticMarkup(M.createElement(M.ViewerBar, { menu: image([]), notice, shown: true }));
+      } finally {
+        console.error = warn;
+      }
+    };
+    const check = M.renderToStaticMarkup(M.createElement(M.CheckIcon, { size: 13 }));
+    const copied = bar({ text: "Copied", ok: true });
+    assert.match(copied, />Copied</);
+    assert.ok(copied.includes(check), "a copy that worked shows the check mark");
+    const failed = bar({ text: "Copy failed", ok: false });
+    assert.match(failed, />Copy failed</);
+    assert.ok(!failed.includes(check), "a copy that failed shows no check mark");
+    assert.match(bar(null), />View</);
+  });
+
+  test("Copy image's word on View is the tab's one notice, not a second one in the image viewer", () => {
+    const source = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", "ImagePreview.tsx"), "utf8");
+    assert.doesNotMatch(source, /noticeTimer|NOTICE_MS|\.\.\.tab, notice/);
+    assert.match(source, /say\("Copied", true\)/);
+    assert.match(source, /say\("Copy failed", false\)/);
+  });
+
+  test("every copy in a file tab speaks through the one notice, and No text to copy has no check mark", () => {
+    const pane = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "EditorPane.tsx"), "utf8");
+    assert.doesNotMatch(pane, /\bflash\(|notice\?\.word|\{ word: string; at: number \}/, "no second notice beside say");
+    assert.match(pane, /say\("Copied", true\)/);
+    assert.match(pane, /noText: \(\) => say\("No text to copy", false\)/);
+    const bar = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "viewer-bar", "ViewerBar.tsx"), "utf8");
+    assert.doesNotMatch(bar, /notice\?: string/, "View takes the notice with its ok, never a bare word");
   });
 
   test("the volume row's slider is the settings slider, kept out of the keys and the screen reader", () => {
