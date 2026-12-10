@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
@@ -27,8 +27,6 @@ interface Props {
 const BASE_WIDTH = 1280;
 /** The scroller's padding: a fitted slide keeps it clear on each side. */
 const PAD = { x: 24, y: 16 };
-/** How long after a layout change the column still brings its slide back. */
-const KEEP_SLIDE_MS = 400;
 
 // pptx-preview's "destroy" event bus is MODULE-global and preview() emits on it
 // before every render, disposing the echarts instances behind EVERY mounted
@@ -186,7 +184,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         : null,
     [strip, current, slideCount, pickSlide],
   );
-  const column = usePublishDocumentPager({
+  const { current: reading, go: goColumn, keep } = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: SLIDE_SELECTOR,
     unit: "slide",
@@ -196,42 +194,8 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     pick,
   });
 
-  // A change of layout moves the slide being read: the column scrolls back to
-  // it once the pane has its new size (the strip leaving widens the pane a
-  // frame later), unless someone scrolls first.
-  const keepSlide = useRef<number | null>(null);
-  const columnRef = useRef(column);
-  columnRef.current = column;
-  useLayoutEffect(() => {
-    const slide = keepSlide.current;
-    if (slide === null || strip || !ready) return;
-    const frame = requestAnimationFrame(() => columnRef.current.go(slide));
-    const settled = window.setTimeout(() => {
-      keepSlide.current = null;
-    }, KEEP_SLIDE_MS);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.clearTimeout(settled);
-    };
-  }, [strip, ready, fitScale]);
-  useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
-    const release = () => {
-      keepSlide.current = null;
-    };
-    root.addEventListener("wheel", release, { capture: true, passive: true });
-    root.addEventListener("pointerdown", release, true);
-    root.addEventListener("keydown", release, true);
-    return () => {
-      root.removeEventListener("wheel", release, true);
-      root.removeEventListener("pointerdown", release, true);
-      root.removeEventListener("keydown", release, true);
-    };
-  }, []);
-
   const showing = useRef<number>(1);
-  showing.current = strip ? current : column.current || 1;
+  showing.current = strip ? current : reading || 1;
   const handle = useMemo<SlidesViewHandle | undefined>(() => {
     if (!ready) return undefined;
     return {
@@ -239,25 +203,20 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
       whole,
       toggleStrip: () => {
         const slide = showing.current;
-        keepSlide.current = stripOn ? slide : null;
+        // Leaving the strip, the column comes back on the slide picked once
+        // the pane has its new width.
+        if (stripOn) keep(slide);
         setView((prev) => ({ ...prev, strip: !stripOn, slide }));
       },
       toggleWhole: () => {
-        keepSlide.current = stripOn ? null : showing.current;
+        // The slide being read stays in view once the slides have their new size.
+        if (!stripOn) keep();
         setView((prev) => ({ ...prev, whole: !(prev.whole ?? false) }));
       },
       presentFromStart: () => setPresenting(1),
-      copyText: async () => {
-        const slides = Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines);
-        try {
-          await navigator.clipboard.writeText(deckText(slides));
-          return true;
-        } catch {
-          return false;
-        }
-      },
+      text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)),
     };
-  }, [ready, stripOn, whole]);
+  }, [ready, stripOn, whole, keep]);
   usePublishViewerControl("slides", handle);
 
   const leaveShow = useCallback(
@@ -265,10 +224,10 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
       setPresenting(null);
       // Back where the show ended, in the layout it left.
       if (stripOn) pickSlide(slide);
-      else columnRef.current.go(slide);
+      else goColumn(slide);
       scrollRef.current?.focus({ preventScroll: true });
     },
-    [stripOn, pickSlide],
+    [stripOn, pickSlide, goColumn],
   );
 
   // F5 is the deck's own key: bound here, it only runs while focus is in this

@@ -48,10 +48,9 @@ async function load() {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 const noop = () => {};
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function slides(over = {}) {
-  return { strip: false, whole: false, toggleStrip: noop, toggleWhole: noop, presentFromStart: noop, copyText: async () => true, ...over };
+  return { strip: false, whole: false, toggleStrip: noop, toggleWhole: noop, presentFromStart: noop, text: () => "", ...over };
 }
 
 function input(M, over) {
@@ -60,7 +59,7 @@ function input(M, over) {
     fullscreen: false,
     findChord: M.ctrl("f"),
     platform: "Linux x86_64",
-    run: { toggleFullscreen: noop, copyPath: noop, reveal: noop, find: noop },
+    run: { toggleFullscreen: noop, copyPath: noop, copyText: noop, reveal: noop, find: noop },
     ...over,
   };
 }
@@ -115,30 +114,24 @@ test("From the start shows F5, said as its shortcut, and F5 is bound with no mod
   assert.deepEqual(M.PRESENT_CHORD, { ctrl: false, meta: false, alt: false, shift: false, key: "F5" });
 });
 
-test("each slide row runs its own action; Copy text says Copied only once copied", async (M) => {
+test("each slide row runs its own action; Copy text goes through the tab's copy", (M) => {
   const ran = [];
-  let copied = 0;
+  const copied = [];
   const handle = slides({
     toggleStrip: () => ran.push("strip"),
     toggleWhole: () => ran.push("whole"),
     presentFromStart: () => ran.push("present"),
-    copyText: async () => {
-      ran.push("copy");
-      return true;
-    },
+    text: () => "Slide 1\nTitle",
   });
-  const spec = M.documentViewMenu(input(M, { slides: handle, onCopied: () => (copied += 1) }));
+  const base = input(M, {});
+  const spec = M.documentViewMenu({ ...base, slides: handle, run: { ...base.run, copyText: (text) => copied.push(text) } });
   spec.view[0].onSelect();
   spec.view[1].onSelect();
   spec.extra.rows[0].onSelect();
   spec.share[0].onSelect();
-  await tick();
-  assert.deepEqual(ran, ["strip", "whole", "present", "copy"]);
-  assert.equal(copied, 1);
-  const refused = M.documentViewMenu(input(M, { slides: slides({ copyText: async () => false }), onCopied: () => (copied += 1) }));
-  refused.share[0].onSelect();
-  await tick();
-  assert.equal(copied, 1);
+  assert.deepEqual(ran, ["strip", "whole", "present"]);
+  // The tab's copyText writes the clipboard and says Copied: the menu adds no second one.
+  assert.deepEqual(copied, ["Slide 1\nTitle"]);
 });
 
 test("a slide fits the pane's width, or with Whole slide the whole pane", (M) => {

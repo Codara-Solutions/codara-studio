@@ -10,6 +10,10 @@
 //     (a tab remounted after a workspace switch or a restart, its pages not
 //     yet at their saved height): the bar sits outside the viewer, so its
 //     clicks do not stop the restore through the viewer's own listeners.
+//   - keep() before a layout change (Whole slide) brings the page being read
+//     back once the pages have their new size, and only then: a keep() that
+//     changed nothing, or one followed by a jump from the bar, leaves no mark
+//     for a later resize to jump back to.
 //   - After Next or Previous, Escape leaves full screen and focus is back in
 //     the document, where the zoom keys work; Escape in the field still only
 //     drops what was typed.
@@ -45,7 +49,7 @@ async function launchBrowser() {
 // Pages of mixed heights, so the scroll height never matches the saved one
 // and the restore keeps writing for its whole run (about 1.5 s).
 const HARNESS = `
-  import React, { useMemo, useRef } from "react";
+  import React, { useMemo, useRef, useState } from "react";
   import { createRoot } from "react-dom/client";
   import DocumentBar from "./src/renderer/src/components/viewer-bar/DocumentBar";
   import { usePublishDocumentPager } from "./src/renderer/src/components/viewer-bar/documentPager";
@@ -66,13 +70,17 @@ const HARNESS = `
     const scrollRef = useRef(null);
     const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: 0.5, max: 3 });
     usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
-    usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
+    // A layout change as Whole slide makes one: every page drawn at another size.
+    const [scale, setScale] = useState(1);
+    const { keep } = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom * scale, stopScrollRestore });
     window.__zoom = zoom;
+    window.__keep = keep;
+    window.__scale = setScale;
     return (
       <div ref={rootRef} className="viewer-root" style={{ height: 500 }}>
         <div ref={scrollRef} className="scroller" tabIndex={-1} style={{ height: 500, overflow: "auto", paddingTop: 16 }}>
           {HEIGHTS.map((h, i) => (
-            <div key={i} className="page" style={{ height: h * zoom, marginBottom: 16, background: "#ddd" }}>page {i + 1}</div>
+            <div key={i} className="page" style={{ height: h * zoom * scale, marginBottom: 16, background: "#ddd" }}>page {i + 1}</div>
           ))}
         </div>
       </div>
@@ -201,6 +209,54 @@ async function main() {
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "true");
       await page.keyboard.press("Escape");
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "false");
+    });
+
+    // Where a jump to page n leaves the scroll: the page's top, less the scroller's padding.
+    const pageTop = (n) =>
+      page.locator(".page").nth(n - 1).evaluate((el) => {
+        const scroller = el.parentElement;
+        return el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 16;
+      });
+
+    await test("keep() before a layout change brings the page being read back", async () => {
+      await page.goto(url(false));
+      await field.fill("3");
+      await field.press("Enter");
+      await expect(field).toHaveValue("3");
+      await page.evaluate(() => {
+        window.__keep();
+        window.__scale(0.5);
+      });
+      await frames(10);
+      assert.equal(await scrollTop(), await pageTop(3));
+      await expect(field).toHaveValue("3");
+    });
+
+    await test("a keep() that changed nothing is gone before a later resize", async () => {
+      await page.goto(url(false));
+      await expect(field).toHaveValue("1");
+      await page.evaluate(() => window.__keep());
+      await page.waitForTimeout(600);
+      // Moved by a script, which none of the scroller's listeners see.
+      await page.locator(".scroller").evaluate((el, top) => {
+        el.scrollTop = top;
+      }, await pageTop(4));
+      await expect(field).toHaveValue("4");
+      await page.evaluate(() => window.__scale(0.5));
+      await frames(10);
+      await expect(field).not.toHaveValue("1");
+    });
+
+    await test("a jump from the bar drops what keep() marked", async () => {
+      await page.goto(url(false));
+      await expect(field).toHaveValue("1");
+      await page.evaluate(() => window.__keep());
+      await field.fill("4");
+      await field.press("Enter");
+      await expect(field).toHaveValue("4");
+      await page.evaluate(() => window.__scale(0.5));
+      await frames(10);
+      await expect(field).not.toHaveValue("1");
     });
 
     assert.deepEqual(errors, []);

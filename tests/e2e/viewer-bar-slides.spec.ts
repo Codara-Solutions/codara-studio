@@ -1,63 +1,25 @@
-import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
-import { _electron as electron } from "playwright";
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { test, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bar, clipboardText, narrowPane, setTheme, SHOTS } from "./viewer-bar-kit";
+import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./viewer-bar-kit";
 
 // A slides tab's own View menu rows in the built app. What a row sets is
 // still set after a workspace switch and a tab switch. With VIEWER_BAR_SHOTS
 // set to a folder, it saves each row's result in dark and light, at the
 // default width and with a 480 px pane.
 
-/** Studio on a deck and a note, beside a second workspace to switch to. */
-async function studio(): Promise<{ app: ElectronApplication; page: Page; open: (name: string) => Promise<void> }> {
-  const root = await mkdtemp(join(tmpdir(), "codara-viewer-slides-"));
-  const home = join(root, "home");
-  const cwd = join(root, "files");
-  const other = join(root, "other");
-  for (const dir of [home, cwd, other]) await mkdir(dir, { recursive: true });
+/** Studio on a deck, a note and a terminal, beside a second workspace to switch to. */
+async function slidesStudio(): Promise<Studio> {
   // Five slides: title, bullets, table, chart and a coloured textbox.
-  await copyFile(join(__dirname, "fixtures", "sample-deck.pptx"), join(cwd, "deck.pptx"));
-  await writeFile(join(cwd, "notes.md"), "# Notes\n\nPlain text, made up.\n");
-  await writeFile(join(other, "elsewhere.txt"), "another workspace\n");
-  await writeFile(
-    join(home, "spark-state.json"),
-    JSON.stringify({
-      activeWorkspaceId: "ws-slides",
-      workspaces: [
-        { id: "ws-slides", name: "Slides", cwd, color: "#42D6C7", workers: [] },
-        { id: "ws-other", name: "Other", cwd: other, color: "#78A8FF", workers: [] },
-      ],
-    }),
+  const pptx = await readFile(join(__dirname, "fixtures", "sample-deck.pptx"));
+  const launched = await studio(
+    { "deck.pptx": pptx, "notes.md": "# Notes\n\nPlain text, made up.\n" },
+    // The terminal is where F5 must stay the terminal's (From the start).
+    { other: { "elsewhere.txt": "another workspace\n" }, terminal: true },
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
-  const app = await electron.launch({
-    args: ["."],
-    env: {
-      ...process.env,
-      CODARA_HOME_DIR: home,
-      SPARK_HOME_DIR: home,
-      SPARK_USER_DATA_DIR: home,
-      SPARK_SKIP_LEGACY_MIGRATION: "1",
-      SPARK_NO_SHELL_INTEGRATION: "1",
-      SPARK_ALLOW_MULTI: "1",
-      CODARA_E2E_SEED_TERMINAL: "1",
-    },
-  });
-  const page = await app.firstWindow();
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await expect(page.locator('[data-workspace-id="ws-slides"]')).toBeVisible({ timeout: 30_000 });
-  const open = async (name: string) => {
-    const row = page.locator(`[data-fs-path="${join(cwd, name).replace(/\\/g, "\\\\")}"]`);
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.dispatchEvent("click");
-    await expect(page.getByRole("tab", { name })).toBeVisible();
-    await page.getByRole("tab", { name }).dblclick();
-  };
-  await open("deck.pptx");
-  await expect(page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
-  return { app, page, open };
+  await launched.open("deck.pptx");
+  await expect(launched.page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
+  return launched;
 }
 
 function deck(page: Page) {
@@ -92,7 +54,7 @@ function deck(page: Page) {
 async function switchAway(page: Page, open: (name: string) => Promise<void>, check: (where: string) => Promise<void>) {
   await page.locator('[data-workspace-id="ws-other"]').first().dispatchEvent("click");
   await expect(page.locator(".pptx-preview-slide-wrapper:visible")).toHaveCount(0);
-  await page.locator('[data-workspace-id="ws-slides"]').first().dispatchEvent("click");
+  await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
   await expect(page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
   await check("after a workspace switch");
   await open("notes.md");
@@ -104,31 +66,24 @@ async function switchAway(page: Page, open: (name: string) => Promise<void>, che
 
 /** Saves what `draw` leaves on screen, dark and light, wide and at a 480 px pane; `undo` after each. */
 async function shots(page: Page, name: string, draw: () => Promise<void>, undo?: () => Promise<void>, height = 900) {
-  if (!SHOTS) return;
-  await mkdir(SHOTS, { recursive: true });
-  for (const mode of ["dark", "light"] as const) {
-    await setTheme(page, mode);
-    for (const width of ["default", "480"] as const) {
-      await page.setViewportSize({ width: 1400, height: 900 });
-      if (width === "480") await narrowPane(page);
-      const size = page.viewportSize()!;
-      await page.setViewportSize({ width: size.width, height });
+  await eachLook(
+    page,
+    async (folder, look) => {
       await page.waitForTimeout(400);
       // Over the status bar, where no tooltip opens.
       await page.mouse.move(700, height - 6);
       await draw();
       await page.waitForTimeout(200);
-      await page.screenshot({ path: join(SHOTS, `slides-${name}-${mode}-${width}.png`) });
+      await page.screenshot({ path: join(folder, `slides-${name}-${look}.png`) });
       await undo?.();
-    }
-  }
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await setTheme(page, "dark");
+    },
+    height,
+  );
 }
 
 test("Slides: Whole slide and Copy text, kept through a workspace and a tab switch", async () => {
   test.setTimeout(180_000);
-  const { app, page, open } = await studio();
+  const { app, page, open } = await slidesStudio();
   try {
     const d = deck(page);
     await d.open();
@@ -161,6 +116,9 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
     const text = await clipboardText(app);
     for (const words of ["Chasqui Deck", "Second bullet", "Uptime | 99.9%", "Closing statement"]) expect(text).toContain(words);
     expect(text.match(/^Slide \d+$/gm)).toEqual(["Slide 1", "Slide 2", "Slide 3", "Slide 4", "Slide 5"]);
+    // Slide 4's chart: its title is the slide's, its category and series labels are not.
+    expect(text).toContain("Growth");
+    for (const label of ["Revenue", "Q1", "Q2", "Q3"]) expect(text).not.toContain(label);
     expect(text.indexOf("Chasqui Deck")).toBeLessThan(text.indexOf("Closing statement"));
     await shots(page, "copied", async () => {
       await d.open();
@@ -233,7 +191,7 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
 
 test("Slides: the Slide strip picks one slide, and keeps it through a workspace and a tab switch", async () => {
   test.setTimeout(180_000);
-  const { app, page, open } = await studio();
+  const { app, page, open } = await slidesStudio();
   try {
     const d = deck(page);
     // The strip opens on the slide that was being read.
@@ -332,7 +290,7 @@ test("Slides: the Slide strip picks one slide, and keeps it through a workspace 
 
 test("Slides: From the start presents full screen on F5, only while the deck has focus", async () => {
   test.setTimeout(180_000);
-  const { app, page, open } = await studio();
+  const { app, page, open } = await slidesStudio();
   try {
     const d = deck(page);
 
