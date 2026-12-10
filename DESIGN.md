@@ -2181,6 +2181,17 @@ is shown while there is room).
   (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
 - Rows are only actions the tab already has; a new action is its own
   decision, added to the type's section or Tools in this order.
+- PDF and Word (first new rows, 2026-12-10): **Whole page** heads View,
+  above Full screen. It is a toggle: on, the zoom fits the whole first page
+  in the pane (height and width, the pane's padding kept free), follows the
+  pane as the width fit does, and shows the page being read from its top.
+  The chip shows the level it gives ("62%"); a zoom step goes on from that
+  level and turns it off; Whole page again comes back to it; Whole page while
+  on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
+  fitted width, a Word page's own size). It rides on the tab's saved zoom
+  (`page: true`), so a tab or workspace switch and a restart keep it. Below
+  50% the zoom out stops at Whole page. No key is shown: none is bound.
+  `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
@@ -2196,9 +2207,12 @@ the page of new rows; a slides tab gets its first cut of them
   picks too). It opens on the slide being read; turned off, the column comes
   back on the slide picked. The large slide is the deck's own drawing with
   the others hidden, so Find and the zoom work on it unchanged.
-- View, **Whole slide** (a toggle): the whole slide fits the pane, not only
-  its width. The zoom steps from there, and the chip's reset goes back to
-  it. There is still no Fit button.
+- View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
+  slide's name and icon, one fit model for the three. On, the zoom fits the
+  whole slide in the pane, not only its width, follows the pane and shows
+  the slide being read from its top. The chip shows its level ("56%"), a
+  zoom step goes on from there and turns it off, and the chip's reset goes
+  back to the width (100%). There is still no Fit button.
 - A new **Present** section (the type's own section, between View and
   Share), **From the start**, F5: the slides full screen, one at a time,
   over the whole window. The arrows, Space, Enter and a click go on;
@@ -2211,8 +2225,10 @@ the page of new rows; a slides tab gets its first cut of them
 - Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
   its paragraphs; a table row as `a | b`; chart labels left out), with
   "Copied" on View.
-- What a row sets, and the slide picked in the strip, rides on the tab with its zoom (`EditorViewState.slides`),
-  so a tab switch, a workspace switch or a restart brings it back.
-- `scripts/test-viewer-menu-slides.cjs` checks the rows, the fit and the
-  saved record; `tests/e2e/viewer-bar-slides.spec.ts` runs each row in the
-  built app, through a workspace and a tab switch.
+- Whole slide rides on the tab's saved zoom (`page: true`), as Whole page
+  does; the strip and the slide picked in it ride on the tab beside it
+  (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
+  workspace switch or a restart brings both back.
+- `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
+  strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
+  runs each row in the built app, through a workspace and a tab switch.

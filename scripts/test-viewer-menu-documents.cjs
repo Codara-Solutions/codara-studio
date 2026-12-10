@@ -1,7 +1,7 @@
 // The PDF, Word and slides bar: the View menu holds what these tabs had
-// before (zoom, full screen, copy path, reveal, find) and nothing new, and
-// the page field reads the page being read from the scroll and keeps a
-// typed page inside the document.
+// before (zoom, full screen, copy path, reveal, find), plus Whole page once a
+// PDF or Word viewer hands up its rows; the page field reads the page being
+// read from the scroll and keeps a typed page inside the document.
 //
 //   node scripts/test-viewer-menu-documents.cjs
 //
@@ -127,6 +127,33 @@ async function main() {
     const spec = M.documentViewMenu(input({ run }));
     for (const row of [...spec.view, ...spec.share, ...spec.tools]) row.onSelect();
     assert.deepEqual(ran, ["fullscreen", "copy-path", "reveal", "find"]);
+  });
+
+  const handle = (over) => ({
+    wholePage: false,
+    toggleWholePage: noop,
+    ...over,
+  });
+  test("a PDF's or Word document's rows: Whole page first in View", () => {
+    const spec = M.documentViewMenu(input({ document: handle({}) }));
+    assert.deepEqual(ids(spec), {
+      zoom: "110%",
+      view: ["whole-page", "fullscreen"],
+      extra: [],
+      share: ["copy-path", "reveal"],
+      tools: ["find"],
+    });
+    assert.equal(spec.view[0].label, "Whole page");
+    assert.equal(spec.view[0].chord, undefined, "no key is bound to Whole page");
+  });
+
+  test("Whole page is a toggle: checked while the page fits, and its row runs the viewer's toggle", () => {
+    let toggled = 0;
+    const off = M.documentViewMenu(input({ document: handle({ toggleWholePage: () => (toggled += 1) }) })).view[0];
+    assert.equal(off.checked, false);
+    off.onSelect();
+    assert.equal(toggled, 1);
+    assert.equal(M.documentViewMenu(input({ document: handle({ wholePage: true }) })).view[0].checked, true);
   });
 
   // Pages of 1000 px from 16 px down, 16 px apart, in a 600 px pane.

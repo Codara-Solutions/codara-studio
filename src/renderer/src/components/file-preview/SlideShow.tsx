@@ -70,7 +70,9 @@ export default function SlideShow({
     };
   }, [count]);
 
-  const scale = slideFit(size, { width: baseWidth, height: slideHeight }, { x: 0, y: 0 }, true);
+  // The whole slide fits the window: the width fit, times Whole slide's share of it.
+  const fit = slideFit(size, { width: baseWidth, height: slideHeight }, { x: 0, y: 0 });
+  const scale = fit.scale * (fit.whole ?? 1);
   return createPortal(
     <div
       ref={rootRef}

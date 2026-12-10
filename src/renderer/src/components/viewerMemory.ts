@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, type RefObject } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { EditorViewPatch, EditorViewState, EditorViewSurface } from "../tabs/editorView";
 
 // The way a viewer inside an editor tab reads and saves what the person set
@@ -20,6 +20,9 @@ export function useViewerMemory(): ViewerMemory | null {
 // size (a PDF's pages placed, a lazy chunk rendered) before it settles for the
 // same proportion of whatever size it has.
 const RESTORE_FRAMES = 90;
+
+/** Stops a restore still running; `restoring` says whether one is. */
+export type ScrollRestore = (() => void) & { restoring: () => boolean };
 
 /**
  * Puts `scrollerRef` back where it was saved for `surface` once `enabled`, and
@@ -44,10 +47,11 @@ export function useScrollMemory({
   instance?: unknown;
   /** For the component that provides the memory, which cannot read it from context. */
   memory?: ViewerMemory;
-}): () => void {
+}): ScrollRestore {
   const provided = useViewerMemory();
   const memory = own ?? provided;
   const stopRef = useRef<() => void>(() => {});
+  const restoringRef = useRef<() => boolean>(() => false);
   useEffect(() => {
     const root = rootRef.current;
     if (!memory || !enabled || !root) return;
@@ -63,6 +67,7 @@ export function useScrollMemory({
       observer = null;
     };
     stopRef.current = stop;
+    restoringRef.current = () => restoring;
     const restore = () => {
       const scroller = scrollerRef.current;
       if (!restoring || !saved) return;
@@ -119,11 +124,12 @@ export function useScrollMemory({
     return () => {
       stop();
       stopRef.current = () => {};
+      restoringRef.current = () => false;
       root.removeEventListener("wheel", takeOver, true);
       root.removeEventListener("pointerdown", takeOver, true);
       root.removeEventListener("keydown", takeOver, true);
       root.removeEventListener("scroll", onScroll, true);
     };
   }, [memory, enabled, rootRef, scrollerRef, surface, instance]);
-  return useCallback(() => stopRef.current(), []);
+  return useMemo(() => Object.assign(() => stopRef.current(), { restoring: () => restoringRef.current() }), []);
 }
