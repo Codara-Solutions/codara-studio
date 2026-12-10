@@ -17,21 +17,27 @@ export interface Studio {
   open: (name: string) => Promise<void>;
 }
 
-/** Studio on a new folder holding these files, with one workspace on it. */
-export async function studio(files: Record<string, string | Buffer>): Promise<Studio> {
+type Files = Record<string, string | Buffer>;
+
+/**
+ * Studio on a new folder holding these files, with one workspace on it.
+ * `other` adds a second workspace ("ws-other") on a folder of its own, to
+ * switch to and back.
+ */
+export async function studio(files: Files, { other }: { other?: Files } = {}): Promise<Studio> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-bar-"));
   const home = join(root, "home");
   const cwd = join(root, "files");
+  const otherCwd = join(root, "other");
   await mkdir(home, { recursive: true });
-  await mkdir(cwd, { recursive: true });
-  for (const [name, body] of Object.entries(files)) await writeFile(join(cwd, name), body);
-  await writeFile(
-    join(home, "spark-state.json"),
-    JSON.stringify({
-      activeWorkspaceId: "ws-viewer",
-      workspaces: [{ id: "ws-viewer", name: "Viewer", cwd, color: "#42D6C7", workers: [] }],
-    }),
-  );
+  for (const [dir, list] of [[cwd, files], [otherCwd, other]] as const) {
+    if (!list) continue;
+    await mkdir(dir, { recursive: true });
+    for (const [name, body] of Object.entries(list)) await writeFile(join(dir, name), body);
+  }
+  const workspaces = [{ id: "ws-viewer", name: "Viewer", cwd, color: "#42D6C7", workers: [] }];
+  if (other) workspaces.push({ id: "ws-other", name: "Other", cwd: otherCwd, color: "#78A8FF", workers: [] });
+  await writeFile(join(home, "spark-state.json"), JSON.stringify({ activeWorkspaceId: "ws-viewer", workspaces }));
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
   const app = await electron.launch({
     args: ["."],
@@ -121,33 +127,45 @@ export async function narrowPane(page: Page) {
   await page.waitForTimeout(300);
 }
 
-/** Saves the bar and the open View menu, dark and light, wide and at a 480 px pane. */
-export async function shots(page: Page, name: string, sub?: string) {
+/**
+ * Runs `look` in dark and light, at the default width and with a 480 px pane,
+ * the window `height` tall; `look` gets the folder and the look's name
+ * ("dark-default"). Nothing runs without VIEWER_BAR_SHOTS.
+ */
+export async function eachLook(page: Page, look: (folder: string, name: string) => Promise<void>, height = 900) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
-  const b = bar(page);
   for (const mode of ["dark", "light"] as const) {
     await setTheme(page, mode);
     for (const width of ["default", "480"] as const) {
       await page.setViewportSize({ width: 1400, height: 900 });
       if (width === "480") await narrowPane(page);
-      await page.waitForTimeout(300);
-      await page.mouse.move(0, 0);
-      await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-bar.png`) });
-      await b.open();
-      await page.waitForTimeout(150);
-      await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-menu.png`) });
-      if (sub) {
-        await b.row(new RegExp(`^${sub}, `)).click();
-        await expect(b.sub(sub)).toBeVisible();
-        await page.waitForTimeout(150);
-        await page.screenshot({ path: join(SHOTS, `${name}-${mode}-${width}-${sub.toLowerCase()}.png`) });
-      }
-      await b.close();
+      if (height !== 900) await page.setViewportSize({ width: page.viewportSize()!.width, height });
+      await look(SHOTS, `${mode}-${width}`);
     }
   }
   await page.setViewportSize({ width: 1400, height: 900 });
   await setTheme(page, "dark");
+}
+
+/** Saves the bar and the open View menu, dark and light, wide and at a 480 px pane. */
+export async function shots(page: Page, name: string, sub?: string) {
+  const b = bar(page);
+  await eachLook(page, async (folder, look) => {
+    await page.waitForTimeout(300);
+    await page.mouse.move(0, 0);
+    await page.screenshot({ path: join(folder, `${name}-${look}-bar.png`) });
+    await b.open();
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: join(folder, `${name}-${look}-menu.png`) });
+    if (sub) {
+      await b.row(new RegExp(`^${sub}, `)).click();
+      await expect(b.sub(sub)).toBeVisible();
+      await page.waitForTimeout(150);
+      await page.screenshot({ path: join(folder, `${name}-${look}-${sub.toLowerCase()}.png`) });
+    }
+    await b.close();
+  });
 }
 
 /** Full screen spans the window: View sits at its right edge. */

@@ -1,9 +1,7 @@
-import { test, expect, type ElectronApplication, type Locator, type Page } from "@playwright/test";
-import { _electron as electron } from "playwright";
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { test, expect, type Locator, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { bar, clipboardText, narrowPane, setTheme, SHOTS } from "./viewer-bar-kit";
+import { bar, clipboardText, eachLook, SHOTS, studio, type Studio } from "./viewer-bar-kit";
 
 // A slides tab's own View menu rows in the built app. Whole slide is the
 // zoom's Whole page, as in a PDF: the chip shows its level, a zoom step
@@ -13,53 +11,16 @@ import { bar, clipboardText, narrowPane, setTheme, SHOTS } from "./viewer-bar-ki
 // default width and with a 480 px pane.
 
 /** Studio on a deck and a note, beside a second workspace to switch to. */
-async function studio(): Promise<{ app: ElectronApplication; page: Page; open: (name: string) => Promise<void> }> {
-  const root = await mkdtemp(join(tmpdir(), "codara-viewer-slides-"));
-  const home = join(root, "home");
-  const cwd = join(root, "files");
-  const other = join(root, "other");
-  for (const dir of [home, cwd, other]) await mkdir(dir, { recursive: true });
+async function slidesStudio(): Promise<Studio> {
   // Five slides: title, bullets, table, chart and a coloured textbox.
-  await copyFile(join(__dirname, "fixtures", "sample-deck.pptx"), join(cwd, "deck.pptx"));
-  await writeFile(join(cwd, "notes.md"), "# Notes\n\nPlain text, made up.\n");
-  await writeFile(join(other, "elsewhere.txt"), "another workspace\n");
-  await writeFile(
-    join(home, "spark-state.json"),
-    JSON.stringify({
-      activeWorkspaceId: "ws-slides",
-      workspaces: [
-        { id: "ws-slides", name: "Slides", cwd, color: "#42D6C7", workers: [] },
-        { id: "ws-other", name: "Other", cwd: other, color: "#78A8FF", workers: [] },
-      ],
-    }),
+  const pptx = await readFile(join(__dirname, "fixtures", "sample-deck.pptx"));
+  const launched = await studio(
+    { "deck.pptx": pptx, "notes.md": "# Notes\n\nPlain text, made up.\n" },
+    { other: { "elsewhere.txt": "another workspace\n" } },
   );
-  await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
-  const app = await electron.launch({
-    args: ["."],
-    env: {
-      ...process.env,
-      CODARA_HOME_DIR: home,
-      SPARK_HOME_DIR: home,
-      SPARK_USER_DATA_DIR: home,
-      SPARK_SKIP_LEGACY_MIGRATION: "1",
-      SPARK_NO_SHELL_INTEGRATION: "1",
-      SPARK_ALLOW_MULTI: "1",
-      CODARA_E2E_SEED_TERMINAL: "1",
-    },
-  });
-  const page = await app.firstWindow();
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await expect(page.locator('[data-workspace-id="ws-slides"]')).toBeVisible({ timeout: 30_000 });
-  const open = async (name: string) => {
-    const row = page.locator(`[data-fs-path="${join(cwd, name).replace(/\\/g, "\\\\")}"]`);
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.dispatchEvent("click");
-    await expect(page.getByRole("tab", { name })).toBeVisible();
-    await page.getByRole("tab", { name }).dblclick();
-  };
-  await open("deck.pptx");
-  await expect(page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
-  return { app, page, open };
+  await launched.open("deck.pptx");
+  await expect(launched.page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
+  return launched;
 }
 
 function deck(page: Page) {
@@ -70,6 +31,10 @@ function deck(page: Page) {
     field: page.locator(".viewer-pager:visible").getByRole("textbox"),
     slides,
     scroller,
+    strip: page.getByRole("listbox", { name: "Slide strip" }),
+    /** The 1-based numbers of the slides drawn large, as the stage shows them. */
+    shown: () =>
+      slides.evaluateAll((els) => els.flatMap((el, i) => (getComputedStyle(el).display === "none" ? [] : [i + 1]))),
     /** Whether the first slide drawn fits inside the scroller's padding. */
     fits: () =>
       scroller.evaluate((el) => {
@@ -92,7 +57,7 @@ const percent = async (chip: Locator) => Number((await chip.textContent())?.repl
 async function switchAway(page: Page, open: (name: string) => Promise<void>, check: (where: string) => Promise<void>) {
   await page.locator('[data-workspace-id="ws-other"]').first().dispatchEvent("click");
   await expect(page.locator(".pptx-preview-slide-wrapper:visible")).toHaveCount(0);
-  await page.locator('[data-workspace-id="ws-slides"]').first().dispatchEvent("click");
+  await page.locator('[data-workspace-id="ws-viewer"]').first().dispatchEvent("click");
   await expect(page.locator(".pptx-preview-slide-wrapper")).toHaveCount(5, { timeout: 30_000 });
   await check("after a workspace switch");
   await open("notes.md");
@@ -104,31 +69,24 @@ async function switchAway(page: Page, open: (name: string) => Promise<void>, che
 
 /** Saves what `draw` leaves on screen, dark and light, wide and at a 480 px pane; `undo` after each. */
 async function shots(page: Page, name: string, draw: () => Promise<void>, undo?: () => Promise<void>, height = 900) {
-  if (!SHOTS) return;
-  await mkdir(SHOTS, { recursive: true });
-  for (const mode of ["dark", "light"] as const) {
-    await setTheme(page, mode);
-    for (const width of ["default", "480"] as const) {
-      await page.setViewportSize({ width: 1400, height: 900 });
-      if (width === "480") await narrowPane(page);
-      const size = page.viewportSize()!;
-      await page.setViewportSize({ width: size.width, height });
+  await eachLook(
+    page,
+    async (folder, look) => {
       await page.waitForTimeout(400);
       // Over the status bar, where no tooltip opens.
       await page.mouse.move(700, height - 6);
       await draw();
       await page.waitForTimeout(200);
-      await page.screenshot({ path: join(SHOTS, `slides-${name}-${mode}-${width}.png`) });
+      await page.screenshot({ path: join(folder, `slides-${name}-${look}.png`) });
       await undo?.();
-    }
-  }
-  await page.setViewportSize({ width: 1400, height: 900 });
-  await setTheme(page, "dark");
+    },
+    height,
+  );
 }
 
 test("Slides: Whole slide and Copy text, kept through a workspace and a tab switch", async () => {
   test.setTimeout(180_000);
-  const { app, page, open } = await studio();
+  const { app, page, open } = await slidesStudio();
   try {
     const d = deck(page);
     await d.open();
@@ -139,6 +97,7 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
       ["Zoom out", null],
       ["Zoom 100%, reset", null],
       ["Zoom in", null],
+      ["Slide strip", "false"],
       ["Whole slide", "false"],
       ["Full screen", null],
       ["Copy text", null],
@@ -249,6 +208,159 @@ test("Slides: Whole slide and Copy text, kept through a workspace and a tab swit
       560,
     );
     await shots(page, "menu", () => d.open(), () => d.close());
+  } finally {
+    await app.close();
+  }
+});
+
+test("Slides: the Slide strip picks one slide, and keeps it through a workspace and a tab switch", async () => {
+  test.setTimeout(180_000);
+  const { app, page, open } = await slidesStudio();
+  try {
+    const d = deck(page);
+    // The strip opens on the slide that was being read.
+    await d.field.click();
+    await page.keyboard.type("2");
+    await page.keyboard.press("Enter");
+    await expect(d.field).toHaveValue("2");
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await expect(d.toggle("Slide strip")).toHaveAttribute("aria-checked", "true");
+    await d.close();
+    await expect(d.strip.getByRole("option")).toHaveCount(5);
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 2");
+    await expect.poll(d.shown).toEqual([2]);
+
+    // A click picks, then the keys walk it; the page field follows.
+    await d.strip.getByRole("option", { name: "Slide 3" }).click();
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(d.shown).toEqual([3]);
+    await expect(d.strip).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(d.field).toHaveValue("4");
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await expect(d.field).toHaveValue("2");
+    await page.keyboard.press("End");
+    await expect(d.field).toHaveValue("5");
+    await expect.poll(d.shown).toEqual([5]);
+    await page.keyboard.press("Home");
+    await expect(d.field).toHaveValue("1");
+    // The page field picks a slide in the strip too.
+    await d.field.click();
+    await d.field.fill("");
+    await page.keyboard.type("3");
+    await page.keyboard.press("Enter");
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 3");
+    await expect.poll(d.shown).toEqual([3]);
+    // The large slide's own arrows, with the stage focused.
+    await d.scroller.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(d.field).toHaveValue("4");
+    await page.keyboard.press("ArrowLeft");
+    await expect(d.field).toHaveValue("3");
+
+    // Find starts on the slide shown, and a match on another slide picks it.
+    // "er" is in "Numbers" on slide 3 and "render" on slide 1.
+    await page.keyboard.press("Control+f");
+    const find = page.locator(".codara-find:visible");
+    const query = find.getByRole("textbox", { name: "Find", exact: true });
+    await query.fill("er");
+    await expect(find.getByRole("status")).toContainText("of");
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(d.shown).toEqual([3]);
+    await page.keyboard.press("Shift+Enter");
+    await expect(d.field).toHaveValue("1");
+    await expect.poll(d.shown).toEqual([1]);
+    await expect(d.strip.getByRole("option", { selected: true })).toHaveAccessibleName("Slide 1");
+    await query.fill("Closing");
+    await expect(find.getByRole("status")).toHaveText("1 of 1");
+    await expect(d.field).toHaveValue("5");
+    await expect.poll(d.shown).toEqual([5]);
+    // The match is drawn inside the stage, not off in a hidden slide.
+    await expect
+      .poll(() =>
+        d.scroller.evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          const text = Array.from(el.querySelectorAll<HTMLElement>(".pptx-preview-slide-wrapper p")).find((p) =>
+            p.textContent?.includes("Closing"),
+          );
+          const at = text?.getBoundingClientRect();
+          return !!at && at.height > 0 && at.top >= box.top && at.bottom <= box.bottom;
+        }),
+      )
+      .toBe(true);
+    await query.fill("Uptime");
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(d.shown).toEqual([3]);
+    await page.keyboard.press("Escape");
+    await expect(find).toHaveCount(0);
+
+    // Whole slide holds in the strip: the large slide fits a short stage.
+    await page.setViewportSize({ width: 1400, height: 560 });
+    await d.open();
+    await d.toggle("Whole slide").click();
+    await d.close();
+    await expect.poll(d.fits).toBe(true);
+
+    await switchAway(page, open, async (where) => {
+      await expect(d.strip, where).toBeVisible();
+      await expect(d.strip.getByRole("option", { selected: true }), where).toHaveAccessibleName("Slide 3");
+      await expect(d.field, where).toHaveValue("3");
+      await expect.poll(d.shown, { message: where }).toEqual([3]);
+      await expect.poll(d.fits, { message: where }).toBe(true);
+      await d.open();
+      await expect(d.toggle("Slide strip"), where).toHaveAttribute("aria-checked", "true");
+      await expect(d.toggle("Whole slide"), where).toHaveAttribute("aria-checked", "true");
+      await d.close();
+    });
+
+    // Strip off: the column comes back on the slide picked, from its top,
+    // with Whole slide on and with it off.
+    const fromTop = (n: number) =>
+      d.scroller.evaluate(
+        (el, i) => Math.abs(el.querySelectorAll(".pptx-preview-slide-wrapper")[i].getBoundingClientRect().top - el.getBoundingClientRect().top - 16) <= 2,
+        n - 1,
+      );
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await expect(d.strip).toHaveCount(0);
+    await expect.poll(d.shown).toEqual([1, 2, 3, 4, 5]);
+    await expect(d.field).toHaveValue("3");
+    await expect.poll(() => fromTop(3)).toBe(true);
+    // Whole slide off, back to the width.
+    await d.open();
+    await d.toggle("Whole slide").click();
+    await d.close();
+    await expect(d.chip).toHaveText("100%");
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await d.strip.getByRole("option", { name: "Slide 4" }).click();
+    await d.open();
+    await d.toggle("Slide strip").click();
+    await d.close();
+    await expect(d.strip).toHaveCount(0);
+    await expect(d.field).toHaveValue("4");
+    await expect.poll(() => fromTop(4)).toBe(true);
+
+    await shots(
+      page,
+      "strip",
+      async () => {
+        await d.open();
+        await d.toggle("Slide strip").click();
+        await d.close();
+        await d.strip.getByRole("option", { name: "Slide 4" }).click();
+      },
+      async () => {
+        await d.open();
+        await d.toggle("Slide strip").click();
+        await d.close();
+      },
+    );
   } finally {
     await app.close();
   }

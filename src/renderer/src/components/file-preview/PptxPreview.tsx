@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { init } from "pptx-preview";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
+import { useViewerMemory } from "../viewerMemory";
 import { useViewerZoom } from "../zoom/useViewerZoom";
 import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
 import type { SlidesViewHandle } from "../viewer-bar/slidesMenus";
 import { usePublishViewerControl } from "../viewer-bar/viewerControls";
-import { deckText, slideFit, slideLines, SLIDE_SELECTOR } from "./slides";
+import type { EditorViewSlides } from "../../tabs/editorView";
+import SlideStrip from "./SlideStrip";
+import { deckText, moveSlide, slideFit, slideLines, slideOf, SLIDE_SELECTOR, stripMove } from "./slides";
 
 interface Props {
   path: string;
@@ -38,8 +41,9 @@ let liveDecks = 0;
 let renderGeneration = 0;
 
 // The slide field, zoom and menu are on the tab's bar (viewer-bar/DocumentBar.tsx).
-// Whole slide is the zoom's Whole page, as in a PDF: each slide fits the pane,
-// not only its width.
+// The deck shows as one long column, or (Slide strip) as small slides beside
+// one large one. Whole slide is the zoom's Whole page, as in a PDF: each slide
+// fits the pane, not only its width.
 export default function PptxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -55,13 +59,17 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   const renderedGeneration = useRef(0);
   const findHostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
-  const find = useDomFind({
-    hostRef: findHostRef,
-    contentRef: hostRef,
-    scrollerRef: scrollRef,
-    enabled: error === null,
-    label: "Find in presentation",
-  });
+  const stageId = useId();
+  // Slide strip and the slide picked ride on the tab, as the zoom does
+  // (Whole slide rides on the zoom itself).
+  const memory = useViewerMemory();
+  const [view, setView] = useState<EditorViewSlides>(() => memory?.read()?.slides ?? {});
+  const savedView = useRef(view);
+  useEffect(() => {
+    if (savedView.current === view) return;
+    savedView.current = view;
+    memory?.save({ slides: view });
+  }, [memory, view]);
 
   useEffect(() => {
     liveDecks += 1;
@@ -114,15 +122,18 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     };
   }, [path, mtimeMs, recoverNonce]);
 
+  const measurePane = useCallback(() => {
+    const el = scrollRef.current;
+    if (el) setPane({ width: el.clientWidth, height: el.clientHeight });
+  }, []);
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const measure = () => setPane({ width: el.clientWidth, height: el.clientHeight });
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(measurePane);
     ro.observe(el);
-    measure();
+    measurePane();
     return () => ro.disconnect();
-  }, []);
+  }, [measurePane]);
 
   // Charts are the only thing a foreign render can break. echarts stamps its
   // host element with `_echarts_instance_` (it renders slides charts as SVG,
@@ -160,24 +171,109 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   );
 
   const ready = !loading && error === null && slideCount > 0;
+  const stripOn = view.strip ?? false;
+  const strip = stripOn && ready;
+  const current = Math.min(Math.max(1, view.slide ?? 1), Math.max(1, slideCount));
+
+  const pickSlide = useCallback((slide: number) => {
+    setView((prev) => (prev.slide === slide ? prev : { ...prev, slide }));
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, []);
+  const pick = useMemo(
+    () =>
+      strip
+        ? { current, count: slideCount, go: (slide: number) => pickSlide(Math.min(slideCount, Math.max(1, slide))) }
+        : null,
+    [strip, current, slideCount, pickSlide],
+  );
+
+  // In the strip only the slide picked is drawn: a match on another slide
+  // picks that one, and Find scrolls to the match once it is drawn.
+  const stripAt = useRef({ strip, current });
+  stripAt.current = { strip, current };
+  const afterPick = useRef<(() => void) | null>(null);
+  const showMatch = useCallback(
+    (range: Range, reveal: () => void) => {
+      const slide = stripAt.current.strip ? slideOf(range.startContainer) : null;
+      if (slide === null || slide === stripAt.current.current) return false;
+      afterPick.current = reveal;
+      pickSlide(slide);
+      return true;
+    },
+    [pickSlide],
+  );
+  useLayoutEffect(() => {
+    const reveal = afterPick.current;
+    afterPick.current = null;
+    reveal?.();
+  }, [current]);
+  const find = useDomFind({
+    hostRef: findHostRef,
+    contentRef: hostRef,
+    scrollerRef: scrollRef,
+    enabled: error === null,
+    label: "Find in presentation",
+    showMatch,
+  });
   const pager = usePublishDocumentPager({
     scrollerRef: scrollRef,
     selector: SLIDE_SELECTOR,
     unit: "slide",
-    ready,
+    ready: ready && !strip,
     layout: zoom * fit.scale,
     stopScrollRestore,
+    pick,
   });
-  usePublishDocumentRows({ ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager, unit: "slide" });
 
-  const handle = useMemo<SlidesViewHandle | undefined>(
-    () =>
-      ready
-        ? { text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)) }
-        : undefined,
-    [ready],
-  );
+  // Leaving the strip: the slide picked, until the column shows it.
+  const leaving = useRef<number | null>(null);
+  // In the strip Whole slide shows the slide picked; leaving it, the slide
+  // picked is the one the column shows next.
+  const pagerRef = useRef(pager);
+  pagerRef.current = pager;
+  const rowsPager = strip ? { page: current, go: pickSlide } : { page: leaving.current ?? pager.page, go: pager.go };
+  usePublishDocumentRows({ ready: ready && fit.whole !== undefined, zoom: viewerZoom, pager: rowsPager, unit: "slide" });
+
+  // The strip gone, the pane is wider: measured now, so the slides take their
+  // new size before the next frame, which then shows the slide picked.
+  useLayoutEffect(() => {
+    const slide = leaving.current;
+    if (strip || slide === null) return;
+    measurePane();
+    requestAnimationFrame(() => {
+      leaving.current = null;
+      pagerRef.current.go(slide);
+    });
+  }, [strip, measurePane]);
+
+  const showing = useRef<number>(1);
+  showing.current = strip ? current : pager.page || 1;
+  const handle = useMemo<SlidesViewHandle | undefined>(() => {
+    if (!ready) return undefined;
+    return {
+      strip: stripOn,
+      toggleStrip: () => {
+        const slide = showing.current;
+        if (stripOn) leaving.current = slide;
+        // The large slide opens at its top, not where the column was.
+        else if (scrollRef.current) scrollRef.current.scrollTop = 0;
+        setView((prev) => ({ ...prev, strip: !stripOn, slide }));
+      },
+      text: () => deckText(Array.from(hostRef.current?.querySelectorAll(SLIDE_SELECTOR) ?? [], slideLines)),
+    };
+  }, [ready, stripOn]);
   usePublishViewerControl("slides", handle);
+
+  // In the strip the arrows, Page Up and Down, Home and End pick the slide.
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (!strip || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("input, textarea, [contenteditable='true'], .codara-find")) return;
+    const move = stripMove(event.key);
+    if (!move) return;
+    event.preventDefault();
+    pickSlide(moveSlide(current, move, slideCount));
+  };
 
   if (error) {
     return (
@@ -191,18 +287,40 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   }
 
   return (
-    <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
+    <div
+      ref={rootRef}
+      style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
+      onKeyDown={onKeyDown}
+    >
+      <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown} style={{ flexDirection: "row" }}>
         {loading && <div style={loadingStyle}>Loading presentation…</div>}
+        {strip && (
+          <SlideStrip
+            sourceRef={hostRef}
+            baseWidth={BASE_WIDTH}
+            slideHeight={slideHeight}
+            count={slideCount}
+            current={current}
+            onPick={pickSlide}
+          />
+        )}
+        {/* In the strip, the large slide is the deck's own drawing with the
+            others hidden, so Find and the zoom work on it unchanged. */}
+        {strip && (
+          <style>{`[data-slide-stage="${stageId}"] ${SLIDE_SELECTOR}:not(.pptx-preview-slide-wrapper-${current - 1}) { display: none; }
+[data-slide-stage="${stageId}"] ${SLIDE_SELECTOR} { margin: 0 auto !important; }`}</style>
+        )}
         <div
           ref={scrollRef}
           className="codara-find-scroller"
+          data-slide-stage={stageId}
           // Focusable so a click inside makes Ctrl+F find in this deck.
           tabIndex={-1}
           onPointerEnter={recoverCharts}
           style={{
             flex: 1,
             minHeight: 0,
+            minWidth: 0,
             overflow: "auto",
             padding: `${PAD.y}px ${PAD.x}px`,
             background: "var(--bg)",

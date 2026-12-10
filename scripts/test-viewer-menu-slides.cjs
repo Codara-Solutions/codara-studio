@@ -1,8 +1,9 @@
-// A slides tab's View menu rows (Whole slide in View, Copy text in Share)
-// and the pure parts behind them: how big a slide is drawn at the width fit
-// and at Whole slide, and the deck's text as Copy text gives it. Whole slide
-// is the zoom's Whole page, the row a PDF has: one handle, one saved flag
-// (the zoom's `page`), no record of its own.
+// A slides tab's View menu rows (Slide strip and Whole slide in View, Copy
+// text in Share) and the pure parts behind them: how big a slide is drawn at
+// the width fit and at Whole slide, which key moves where in the strip, the
+// deck's text as Copy text gives it, and the tab's record that keeps the
+// strip through a tab or workspace switch. Whole slide is the zoom's Whole
+// page, the row a PDF has: one handle, one saved flag (the zoom's `page`).
 //
 //   node scripts/test-viewer-menu-slides.cjs
 //
@@ -49,7 +50,7 @@ const test = (name, fn) => tests.push({ name, fn });
 const noop = () => {};
 
 function slides(over = {}) {
-  return { text: () => "", ...over };
+  return { strip: false, toggleStrip: noop, text: () => "", ...over };
 }
 
 /** What the deck's rows hook hands up: the zoom's Whole page, as a slide. */
@@ -76,7 +77,7 @@ function drawn(M, spec) {
 test("a slides deck adds its rows to View and Share, in the fixed order", (M) => {
   assert.deepEqual(drawn(M, M.documentViewMenu(input(M, { slides: slides(), document: doc() }))), [
     ["zoom"],
-    ["view", "View", ["Whole slide", "Full screen"]],
+    ["view", "View", ["Slide strip", "Whole slide", "Full screen"]],
     ["share", "Share", ["Copy text", "Copy path", "Reveal in File Manager"]],
     ["tools", "Tools", ["Find"]],
   ]);
@@ -92,11 +93,26 @@ test("without a deck (PDF, Word, a deck still loading) the menu has no slide row
   }
 });
 
-test("Whole slide is the Whole page row with a slide's name and icon: a toggle, as in a PDF", (M) => {
+test("Slide strip is a toggle that shows its state, stays open and has no keys", (M) => {
   const off = M.documentViewMenu(input(M, { slides: slides(), document: doc() })).view[0];
+  assert.equal(off.id, "slide-strip");
+  assert.equal(off.checked, false);
+  const on = M.documentViewMenu(input(M, { slides: slides({ strip: true }), document: doc() })).view[0];
+  assert.equal(on.checked, true);
+  assert.equal(on.keepOpen, true);
+  assert.equal(on.chord, undefined);
+  // Each by itself.
+  assert.deepEqual(
+    M.documentViewMenu(input(M, { slides: slides(), document: doc({ wholePage: true }) })).view.slice(0, 2).map((r) => r.checked),
+    [false, true],
+  );
+});
+
+test("Whole slide is the Whole page row with a slide's name and icon: a toggle, as in a PDF", (M) => {
+  const off = M.documentViewMenu(input(M, { slides: slides(), document: doc() })).view[1];
   assert.equal(off.id, "whole-slide");
   assert.equal(off.checked, false);
-  const on = M.documentViewMenu(input(M, { slides: slides(), document: doc({ wholePage: true }) })).view[0];
+  const on = M.documentViewMenu(input(M, { slides: slides(), document: doc({ wholePage: true }) })).view[1];
   assert.equal(on.checked, true);
   // Exactly the PDF's row but for its words and icon: same toggle, no keys,
   // and it closes the menu as Whole page does.
@@ -113,7 +129,7 @@ test("Whole slide is the Whole page row with a slide's name and icon: a toggle, 
 test("each slide row runs its own action; Copy text goes through the tab's copy", (M) => {
   const ran = [];
   const copied = [];
-  const handle = slides({ text: () => "Slide 1\nTitle" });
+  const handle = slides({ toggleStrip: () => ran.push("strip"), text: () => "Slide 1\nTitle" });
   const base = input(M, {});
   const spec = M.documentViewMenu({
     ...base,
@@ -122,8 +138,9 @@ test("each slide row runs its own action; Copy text goes through the tab's copy"
     run: { ...base.run, copy: (text) => copied.push(text) },
   });
   spec.view[0].onSelect();
+  spec.view[1].onSelect();
   spec.share[0].onSelect();
-  assert.deepEqual(ran, ["whole"]);
+  assert.deepEqual(ran, ["strip", "whole"]);
   // The tab's copy writes the clipboard and says Copied: the menu adds no second one.
   assert.deepEqual(copied, ["Slide 1\nTitle"]);
 });
@@ -167,6 +184,33 @@ test("a slide's width fit is the zoom's 100%, and Whole slide is a zoom from it"
   assert.ok(tiny.scale > 0 && tiny.whole > 0);
 });
 
+test("in the strip the arrows walk the slides, Home and End jump, and a move stays in the deck", (M) => {
+  for (const key of ["ArrowDown", "ArrowRight", "PageDown"]) assert.equal(M.stripMove(key), "next", key);
+  for (const key of ["ArrowUp", "ArrowLeft", "PageUp"]) assert.equal(M.stripMove(key), "previous", key);
+  assert.equal(M.stripMove("Home"), "first");
+  assert.equal(M.stripMove("End"), "last");
+  // Space and Enter keep their own meaning for a focused control.
+  for (const key of [" ", "Enter", "a", "F5", "Escape"]) assert.equal(M.stripMove(key), null, key);
+  assert.equal(M.moveSlide(2, "next", 5), 3);
+  assert.equal(M.moveSlide(5, "next", 5), 5);
+  assert.equal(M.moveSlide(1, "previous", 5), 1);
+  assert.equal(M.moveSlide(3, "first", 5), 1);
+  assert.equal(M.moveSlide(3, "last", 5), 5);
+  assert.equal(M.moveSlide(1, "next", 0), 0);
+});
+
+test("Find knows the slide a match is on, from its slide's numbered class", (M) => {
+  const slide = (className) => ({ closest: (selector) => (selector === M.SLIDE_SELECTOR ? { className } : null) });
+  const text = (parent) => ({ nodeType: 3, parentElement: parent });
+  assert.equal(M.slideOf(text(slide("pptx-preview-slide-wrapper pptx-preview-slide-wrapper-3"))), 4);
+  assert.equal(M.slideOf(text(slide("pptx-preview-slide-wrapper-0 pptx-preview-slide-wrapper"))), 1);
+  assert.equal(M.slideOf({ nodeType: 1, ...slide("pptx-preview-slide-wrapper pptx-preview-slide-wrapper-12") }), 13);
+  // Another class that only starts like the number, or no slide at all.
+  assert.equal(M.slideOf(text(slide("pptx-preview-slide-wrapper pptx-preview-slide-wrapper-3x"))), null);
+  assert.equal(M.slideOf(text({ closest: () => null })), null);
+  assert.equal(M.slideOf(text(null)), null);
+});
+
 test("Copy text: slide by slide, numbered, a slide without text keeps its number", (M) => {
   assert.equal(
     M.deckText([["Title", "  Subtitle "], [], ["A | B", "", "1 | 2"]]),
@@ -175,14 +219,35 @@ test("Copy text: slide by slide, numbered, a slide without text keeps its number
   assert.equal(M.deckText([]), "");
 });
 
-test("Whole slide is saved as the zoom's page flag, as Whole page is; no slides record", (M) => {
+test("the strip's record rides on the tab's record, and a bad field is dropped", (M) => {
   const file = "/deck.pptx";
-  const whole = M.mergeEditorView(undefined, file, { zoom: { zoom: 400 / 720, fitted: true, page: true } });
+  const record = { strip: true, slide: 3 };
+  const set = M.mergeEditorView(undefined, file, { slides: record });
+  assert.deepEqual(set.slides, record);
+  // A zoom saved later keeps the slides record, and the same save is a no-op.
+  const zoomed = M.mergeEditorView(set, file, { zoom: { zoom: 1.1, fitted: false } });
+  assert.deepEqual(zoomed.slides, record);
+  assert.equal(M.mergeEditorView(zoomed, file, { slides: { ...record } }), zoomed);
+  assert.deepEqual(M.mergeEditorView(zoomed, file, { slides: { ...record, slide: 4 } }).slides.slide, 4);
+  // Another file in the same preview tab starts fresh.
+  assert.equal(M.mergeEditorView(zoomed, "/other.pptx", { mode: "preview" }).slides, undefined);
+  // Through the saved layout.
+  assert.deepEqual(M.sanitizeEditorView(JSON.parse(JSON.stringify(zoomed))).slides, record);
+  // A bad field goes, the good ones stay.
+  assert.deepEqual(M.sanitizeEditorView({ path: file, slides: { strip: true, slide: 0 } }).slides, { strip: true });
+  for (const bad of [{ strip: "yes" }, { slide: -1 }, { slide: 2.5 }, {}, "strip", null]) {
+    assert.equal(M.sanitizeEditorView({ path: file, slides: bad }).slides, undefined, JSON.stringify(bad));
+  }
+});
+
+test("Whole slide is saved as the zoom's page flag, as Whole page is, not in the strip's record", (M) => {
+  const file = "/deck.pptx";
+  const whole = M.mergeEditorView(undefined, file, { zoom: { zoom: 400 / 720, fitted: true, page: true }, slides: { strip: true } });
   assert.deepEqual(whole.zoom, { zoom: 400 / 720, fitted: true, page: true });
   assert.deepEqual(M.sanitizeEditorView(JSON.parse(JSON.stringify(whole))), whole);
-  // A record a first cut of the deck may have left behind is not read back.
+  // A whole flag a first cut of the deck may have left in the record is not read back.
+  assert.deepEqual(M.sanitizeEditorView({ path: file, slides: { strip: true, whole: true } }).slides, { strip: true });
   assert.equal(M.sanitizeEditorView({ path: file, slides: { whole: true } }).slides, undefined);
-  assert.equal(M.mergeEditorView(whole, file, { slides: { whole: true } }).slides, undefined);
 });
 
 async function main() {

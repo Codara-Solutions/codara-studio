@@ -95,7 +95,11 @@ export function documentViewMenu(input: DocumentMenuInput): ViewMenuSpec {
   );
   // A deck with no text keeps the clipboard as it was, as a PDF does.
   const slides = input.slides ? slidesMenuRows(input.slides, (text) => (text ? run.copy(text) : run.noText())) : null;
-  if (slides) share.unshift(...slides.share);
+  if (slides) {
+    // Above Whole slide: Slide strip, then Whole slide, then Full screen.
+    view.unshift(...slides.view);
+    share.unshift(...slides.share);
+  }
   const tools: MenuItemRow[] = [
     { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
   ];

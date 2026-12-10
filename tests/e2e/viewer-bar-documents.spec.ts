@@ -281,7 +281,7 @@ const ROWS = [
 ];
 
 // A slides tab's own rows (viewer-bar-slides.spec.ts runs them).
-const SLIDE_ROWS = [...ROWS.slice(0, 3), "Whole slide", "Full screen", "Copy text", ...ROWS.slice(4)];
+const SLIDE_ROWS = [...ROWS.slice(0, 3), "Slide strip", "Whole slide", "Full screen", "Copy text", ...ROWS.slice(4)];
 /** A PDF's and a Word document's rows: Whole page in View, the copies first in Share. */
 const documentRows = (markdown: boolean) => [
   "Zoom out",

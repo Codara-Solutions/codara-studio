@@ -169,6 +169,7 @@ async function test(name, fn) {
       editorZoom: 1.25,
       outline: true,
       media: { background: "dark", speed: 1.5, loop: true },
+      slides: { strip: true, slide: 3 },
       scroll: { preview: scroll },
       freezeTopRow: false,
     };
@@ -179,6 +180,7 @@ async function test(name, fn) {
       editorZoom: 1.25,
       outline: true,
       media: { background: "dark", speed: 1.5, loop: true },
+      slides: { strip: true, slide: 3 },
       scroll: { preview: { ...scroll } },
       freezeTopRow: false,
     };
@@ -188,6 +190,7 @@ async function test(name, fn) {
       [{ outline: false }, "outline"],
       [{ media: { loop: false } }, "media"],
       [{ freezeTopRow: true }, "freezeTopRow"],
+      [{ slides: { strip: true, slide: 4 } }, "slides"],
       [{ zoom: { zoom: 0.8, fitted: true } }, "zoom"],
     ]) {
       assert.notEqual(view.mergeEditorView(record, "/p/a.md", patch), record, field);

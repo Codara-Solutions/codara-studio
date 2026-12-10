@@ -2363,6 +2363,12 @@ looks good!").
 The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
 (`viewer-bar/slidesMenus.tsx`).
 
+- View, **Slide strip** (a toggle): small slides beside one large slide, in
+  place of the long column. A click, the arrow keys, Page Up and Down, Home
+  and End pick the slide, and the page field follows it (typing in the field
+  picks too). It opens on the slide being read; turned off, the column comes
+  back on the slide picked. The large slide is the deck's own drawing with
+  the others hidden, so Find and the zoom work on it unchanged.
 - View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
   slide's name and icon, one fit model for the three. On, the zoom fits the
   whole slide in the pane, not only its width, follows the pane and shows
@@ -2374,7 +2380,9 @@ The owner said "yes looks good!" to the page of new rows; a slides tab gets its 
   "Copied" on View, or "No text to copy" and no check mark for a deck with
   no text, the clipboard left as it was (as a PDF's Copy text does).
 - Whole slide rides on the tab's saved zoom (`page: true`), as Whole page
-  does, so a tab switch, a workspace switch or a restart brings it back.
-- `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits and
-  the saved flag; `tests/e2e/viewer-bar-slides.spec.ts` runs each row in the
-  built app, through a workspace and a tab switch.
+  does; the strip and the slide picked in it ride on the tab beside it
+  (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
+  workspace switch or a restart brings both back.
+- `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
+  strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
+  runs each row in the built app, through a workspace and a tab switch.

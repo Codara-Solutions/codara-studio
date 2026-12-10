@@ -731,9 +731,10 @@ page field's page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts`
 runs them in the built app, Whole page kept across a tab and a workspace
 switch too), `test-document-text` (the text of Copy text on a PDF or Word
 tab and of Word's Copy as Markdown: headings, lists, tables, bold, links),
-`test-viewer-menu-slides` (a slides tab's rows: Whole slide, which is Whole
-page under a slide's name, and Copy text, the width and whole-slide fits,
-and Whole slide saved as the zoom's page flag;
+`test-viewer-menu-slides` (a slides tab's rows: Slide strip, Whole slide,
+which is Whole page under a slide's name, and Copy text, the width and
+whole-slide fits, the strip's keys, the strip's record on the tab and Whole
+slide saved as the zoom's page flag;
 `tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
 workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
