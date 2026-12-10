@@ -2,7 +2,7 @@ import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
 import { ctrl, type Chord } from "../../shortcuts/chord";
-import { FolderIcon, GoToLineIcon, LinkIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
+import { FolderIcon, GoToLineIcon, LinkIcon, OutlineIcon, RichTextIcon, SearchIcon, ShareIcon, WrapIcon } from "./icons";
 import { ESCAPE, type MenuItemRow, type ViewMenuSpec } from "./menuModel";
 import type { ViewerZoomHandle } from "./viewerControls";
 
@@ -11,7 +11,8 @@ import type { ViewerZoomHandle } from "./viewerControls";
 // mode on screen, and keys are shown only where they work. The code editor
 // (a code file, or Markdown and HTML in Edit) has its text size, full screen
 // on F11 and Go to line on Ctrl G; these keys are the editor's own, so they
-// act only while it has focus.
+// act only while it has focus. A Markdown preview adds its Outline, and any
+// Markdown tab Copy as rich text.
 
 export type FileMenuKind = "markdown" | "html" | "code";
 
@@ -32,6 +33,8 @@ export interface FileMenuInput {
   fullscreen: boolean | null;
   /** Word wrap and its bound keys: null where there is no code editor on screen. */
   wrap: { on: boolean; chord?: Chord } | null;
+  /** The Markdown preview's outline beside the text: null where it is not offered. */
+  outline?: boolean | null;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
   /** Share as link is set up and the file may be shared. */
@@ -47,8 +50,10 @@ export interface FileMenuInput {
   run: {
     toggleFullscreen: () => void;
     toggleWrap: () => void;
+    toggleOutline: () => void;
     share: () => void;
     copySource: () => void;
+    copyRichText: () => void;
     copyPath: () => void;
     reveal: () => void;
     openInBrowser: () => void;
@@ -88,6 +93,9 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
       onSelect: run.toggleWrap,
     });
   }
+  if (kind === "markdown" && input.preview && input.outline != null) {
+    view.push({ id: "outline", icon: <OutlineIcon />, label: "Outline", checked: input.outline, onSelect: run.toggleOutline });
+  }
   if (input.fullscreen !== null) {
     // In the editor, Escape stays the editor's (Vim, find, completion), so
     // F11 enters and leaves; a preview leaves on Escape.
@@ -106,6 +114,10 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   }
   if (input.canCopySource) {
     share.push({ id: "copy-source", icon: <CopyIcon size={13} />, label: "Copy source", onSelect: run.copySource });
+  }
+  if (kind === "markdown" && input.canCopySource) {
+    // The rendered document for mail and documents, plain text beside it.
+    share.push({ id: "copy-rich", icon: <RichTextIcon />, label: "Copy as rich text", onSelect: run.copyRichText });
   }
   share.push({ id: "copy-path", icon: <LinkIcon />, label: "Copy path", onSelect: run.copyPath });
   if (kind === "html" && !input.remote) {

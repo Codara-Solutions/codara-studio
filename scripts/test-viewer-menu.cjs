@@ -138,6 +138,8 @@ async function main() {
       openInBrowser: noop,
       find: noop,
       goToLine: noop,
+      toggleOutline: noop,
+      copyRichText: noop,
     },
     ...patch,
   });
@@ -152,19 +154,39 @@ async function main() {
     assert.deepEqual(ids(M.fileViewMenu(input({}))), {
       zoom: "110%",
       view: ["fullscreen"],
-      share: ["share", "copy-source", "copy-path", "reveal"],
+      share: ["share", "copy-source", "copy-rich", "copy-path", "reveal"],
       tools: ["find"],
     });
+  });
+
+  test("Markdown preview: Outline is a checked row before full screen, once the preview hands it up", () => {
+    const spec = M.fileViewMenu(input({ outline: true }));
+    assert.deepEqual(ids(spec).view, ["outline", "fullscreen"]);
+    assert.equal(spec.view[0].label, "Outline");
+    assert.equal(spec.view[0].checked, true);
+    assert.equal(spec.view[0].chord, undefined);
+    assert.equal(M.fileViewMenu(input({ outline: false })).view[0].checked, false);
+    assert.deepEqual(ids(M.fileViewMenu(input({ outline: null }))).view, ["fullscreen"]);
+    assert.deepEqual(ids(M.fileViewMenu(input({ kind: "html", outline: true }))).view, ["fullscreen"]);
+  });
+
+  test("Copy as rich text is a Markdown row only, after Copy source, and needs the text", () => {
+    const row = M.fileViewMenu(input({})).share.find((r) => r.id === "copy-rich");
+    assert.equal(row.label, "Copy as rich text");
+    assert.equal(ids(M.fileViewMenu(input({ canCopySource: false }))).share.includes("copy-rich"), false);
+    for (const kind of ["html", "code"]) {
+      assert.equal(ids(M.fileViewMenu(input({ kind }))).share.includes("copy-rich"), false, kind);
+    }
   });
 
   test("Markdown edit: the editor's text size, word wrap with its keys, full screen, Go to line; no share when the service is off", () => {
     const altZ = chord("z", { alt: true });
     const editorZoom = { level: 1.25, apply: noop, focus: noop };
-    const spec = M.fileViewMenu(input({ preview: false, zoom: editorZoom, wrap: { on: true, chord: altZ }, canShare: false }));
+    const spec = M.fileViewMenu(input({ preview: false, zoom: editorZoom, wrap: { on: true, chord: altZ }, canShare: false, outline: true }));
     assert.deepEqual(ids(spec), {
       zoom: "125%",
       view: ["wrap", "fullscreen"],
-      share: ["copy-source", "copy-path", "reveal"],
+      share: ["copy-source", "copy-rich", "copy-path", "reveal"],
       tools: ["find", "goto-line"],
     });
     assert.deepEqual(spec.view[0].chord, altZ);

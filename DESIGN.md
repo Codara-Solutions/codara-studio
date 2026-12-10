@@ -2219,3 +2219,33 @@ select all; CodeMirror's Go to line was bound to a chord nobody knew.
 - `tests/e2e/viewer-code-rows.spec.ts` proves each row, the level through
   tab and workspace switches, the window's own zoom keys, and that a
   terminal still receives Ctrl G and F11.
+
+### New rows: the Markdown preview (2026-12-10)
+
+**Chosen:** the Markdown rows of the same first cut. **Outline** in View
+(the preview only): the headings of the rendered document as a list beside
+the text; a click scrolls to one, and the one at the top of the view is
+marked. **Copy as rich text** in Share (any Markdown tab): the rendered
+document as HTML for mail and documents.
+
+**Why:** a long document had no map and no way to jump; pasting a Markdown
+file into mail gave its raw marks.
+
+**Rules it implies:**
+
+- Outline is kept per tab (`EditorTab.view.outline`), so it is back after a
+  tab or workspace switch and a restart; it has no key.
+- Its list is read from the rendered headings (h1 to h6, so headings in raw
+  HTML count too) and read again when the text changes. The read is a
+  passive effect: when a tab comes back from another workspace, React
+  re-attaches the text's ref after the outline's layout effects.
+- The outline uses the preview's tokens only (`--rule-soft`, `--panel-2`,
+  `--accent-soft`, `--accent-text`, `--focus-ring`); the current heading is
+  `aria-current="location"`.
+- Copy as rich text renders with the preview's plugins and sanitizer, with no
+  page styles (mail and documents bring their own), and puts the Markdown
+  source beside it as the plain text; where the clipboard takes no HTML it
+  copies the source alone. Diagrams stay as their source and local images
+  keep their relative paths.
+- `tests/e2e/viewer-markdown-rows.spec.ts` proves both rows, the outline
+  through tab and workspace switches, and the clipboard's HTML and text.
