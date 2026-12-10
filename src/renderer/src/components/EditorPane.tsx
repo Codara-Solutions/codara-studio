@@ -793,6 +793,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     notice: copiedAt !== null ? "Copied" : null,
     menuZIndex: fullscreen ? FULLSCREEN_MENU_Z : undefined,
     copyPath: () => void copyText(path),
+    copyText: (text) => void copyText(text),
     reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
     find: () => openFindIn(paneRef.current),
   };

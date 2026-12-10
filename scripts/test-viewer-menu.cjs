@@ -21,7 +21,8 @@ async function load() {
       contents: [
         'export * from "./menuModel";',
         'export * from "./fileMenus";',
-        'export { Submenu, SUB_START } from "./ViewMenu";',
+        'export { Submenu, SUB_START, default as ViewMenu } from "./ViewMenu";',
+        'export { ZoomChip } from "./ViewerBar";',
         'export { menuRoom } from "../chat/composer/AnchoredMenu";',
         'export { ctrl } from "../../shortcuts/chord";',
         'export { openFindIn, registerFindTarget } from "../find/find-router";',      ].join("\n"),
@@ -286,6 +287,37 @@ async function main() {
     assert.doesNotMatch(html, /visibility:\s*hidden/);
     assert.match(html, /opacity:\s*0/);
     assert.match(html, /id="sub-1"/);
+  });
+
+  const render = (component, props) => {
+    const { renderToStaticMarkup } = require("react-dom/server");
+    const { createElement } = require("react");
+    return renderToStaticMarkup(createElement(component, props));
+  };
+
+  test("the chip and the zoom level say what a click resets to: how the file opened, unless the viewer says otherwise", () => {
+    const zoom = { text: "125%", onZoomOut: noop, onZoomIn: noop, onReset: noop };
+    const fileMenu = render(M.ViewMenu, { spec: { zoom }, onDone: noop });
+    assert.match(fileMenu, /title="Zoom level\. Click to go back to how the file opened"/);
+    const fileChip = render(M.ZoomChip, { text: "125%", onReset: noop });
+    assert.match(fileChip, /title="Zoom\. Ctrl \+ wheel, Ctrl \+ and Ctrl −\. Click to go back to how the file opened"/);
+    const own = "Click to reset to 100%";
+    assert.match(render(M.ViewMenu, { spec: { zoom: { ...zoom, resetHint: own } }, onDone: noop }), /title="Zoom level\. Click to reset to 100%"/);
+    assert.match(render(M.ZoomChip, { text: "125%", onReset: noop, resetHint: own }), /title="Zoom\. Ctrl \+ wheel, Ctrl \+ and Ctrl −\. Click to reset to 100%"/);
+  });
+
+  test("a row's hint shows after its label as a muted monospace value, cut short when long, and is said after its name", () => {
+    const spec = { share: [{ id: "copy", icon: null, label: "Copy tab id", hint: "preview-abc", onSelect: noop }] };
+    const html = render(M.ViewMenu, { spec, onDone: noop });
+    // The name stays the action, so the row is found by it as before.
+    assert.match(html, /aria-label="Copy tab id"/);
+    assert.match(html, /aria-description="preview-abc"/);
+    assert.match(html, /<span class="view-menu__value is-mono">preview-abc<\/span>/);
+    const css = require("node:fs").readFileSync(path.join(BAR, "viewer-bar.css"), "utf8");
+    const mono = css.match(/\.view-menu__value\.is-mono\s*\{([^}]*)\}/)[1];
+    for (const rule of [/font-family:\s*var\(--font-mono\)/, /text-overflow:\s*ellipsis/, /overflow:\s*hidden/, /min-width:\s*0/]) {
+      assert.match(mono, rule);
+    }
   });
 
   test("the bar's menu closes when its tab hides, and gives focus back to View only after Escape", () => {

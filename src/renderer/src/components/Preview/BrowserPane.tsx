@@ -5,10 +5,14 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
+import { openFindIn } from "../find/find-router";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import type { ZoomAction } from "../zoom/zoom-math";
 import { isFreshPartition } from "@shared/browser-partition";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
@@ -247,6 +251,33 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const onViewChangeRef = useRef(onViewChange);
   onViewChangeRef.current = onViewChange;
   const saveZoom = useCallback((zoom: number) => onViewChangeRef.current?.({ zoom }), []);
+  // The page's zoom as BrowserPageZoom hands it up, for the chip and the
+  // View menu: while the tab has an address, ready page or not, so the bar
+  // does not shift as the page loads.
+  const [pageZoom, setPageZoom] = useState<{ level: number; apply: (action: ZoomAction) => void } | null>(null);
+  const focusPage = useCallback(() => {
+    try {
+      webviewRef.current?.focus();
+    } catch {
+      /* not attached */
+    }
+  }, []);
+  const hasUrl = Boolean(url);
+  // Steps taken on the chip or the menu before BrowserPageZoom has loaded (a
+  // separate chunk, which a busy machine can hold for a second): run once it
+  // hands its level up, in order, so no click is lost.
+  const waitingZoom = useRef<ZoomAction[]>([]);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(() => {
+    if (pageZoom) return { ...pageZoom, focus: focusPage };
+    // BrowserPageZoom is still loading: the saved level, which it starts at.
+    if (!hasUrl) return null;
+    return { level: savedZoom ?? 1, apply: (action) => void waitingZoom.current.push(action), focus: focusPage };
+  }, [pageZoom, focusPage, hasUrl, savedZoom]);
+  useEffect(() => {
+    if (!hasUrl) waitingZoom.current = [];
+    if (!pageZoom) return;
+    for (const action of waitingZoom.current.splice(0)) pageZoom.apply(action);
+  }, [pageZoom, hasUrl]);
   const savedResponsiveRef = useRef(savedResponsive);
   useEffect(() => {
     if (savedResponsiveRef.current === responsive) return;
@@ -296,8 +327,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   // must NOT re-run on every url change or unrelated parent re-render —
   // navigation and readiness are handled by the separate effects below.
   // Reacting to the empty -> non-empty flip lets a pane that mounted with
-  // no url still get its webview created when one finally arrives.
-  const hasUrl = Boolean(url);
+  // no url still get its webview created when one finally arrives (hasUrl).
   // Wait for the inspector preload URL to resolve before creating the
   // webview. The IPC roundtrip is sub-millisecond after main is ready, and
   // gating here means we never end up with a webview that silently lacks
@@ -983,6 +1013,10 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         onTogglePoint={() => startPointing("pick")}
         onToggleComment={() => startPointing("comment")}
         onCopyTabId={(detail) => void copyTabReference(detail)}
+        onFind={() => openFindIn(paneRef.current)}
+        zoom={zoomHandle}
+        shown={visible}
+        boundsRef={paneRef}
         zoomTool={
           url ? (
             <Suspense fallback={null}>
@@ -993,6 +1027,8 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
                 shown={visible}
                 initialZoom={savedZoom}
                 onZoomChange={saveZoom}
+                onLevel={setPageZoom}
+                levelBeforeReady
               />
             </Suspense>
           ) : null
