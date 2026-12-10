@@ -19,6 +19,7 @@ import type {
   AppSettings,
   EditorThemeId,
   EditorWordWrap,
+  MarkupOpenMode,
   LinkOpenTarget,
   NativeCliAccountsInspection,
   PiSubscriptionOverview,
@@ -2038,6 +2039,29 @@ function EditorSettings() {
             }
           />
         </Advanced>
+      </SettingsSection>
+
+      <SettingsSection title="Opening files">
+        <ToggleRow
+          title="Remember the view per file"
+          desc="A file opens again with the mode, zoom, View toggles and place it was left with, after its tab closed and after a restart. Off, files open fresh and what was kept is forgotten."
+          {...bindToggle("rememberFileViews", preferences, setPreference)}
+        />
+        <SelectRow
+          title="Markdown and HTML open in"
+          desc={
+            preferences.rememberFileViews === false
+              ? "Every time a Markdown, HTML or SVG file opens. Automatic opens Markdown in Edit and HTML in Preview."
+              : "The first time a Markdown, HTML or SVG file opens. Automatic opens Markdown in Edit and HTML in Preview."
+          }
+          value={preferences.markupOpenMode}
+          options={[
+            { value: "auto", label: "Automatic" },
+            { value: "preview", label: "Preview" },
+            { value: "edit", label: "Edit" },
+          ]}
+          onChange={(v) => void setPreference("markupOpenMode", v as MarkupOpenMode)}
+        />
       </SettingsSection>
 
       <SettingsSection title="Quick Open">

@@ -220,14 +220,22 @@ export function selectRange(range: Range | null): void {
 export function firstVisibleOffset(index: TextIndex<Text>, scroller: Element, topInset = 0): number {
   const top = scroller.getBoundingClientRect().top + topInset;
   const { nodes, starts } = index;
+  // A node that is not drawn (a slide the strip hides) has no box, so no
+  // place of its own: it sides with the drawn node before it, or with the
+  // nodes above the view when none is. That keeps the search's order.
+  const above = (i: number): boolean | null => {
+    const parent = nodes[i].parentElement;
+    if (!parent) return true;
+    if (parent.getClientRects().length === 0) return null;
+    return parent.getBoundingClientRect().bottom < top;
+  };
   let lo = 0;
   let hi = nodes.length;
   while (lo < hi) {
     const mid = (lo + hi) >>> 1;
-    const node = nodes[mid];
-    const parent = node.parentElement;
-    const rect = parent ? parent.getBoundingClientRect() : null;
-    if (!rect || rect.bottom < top) lo = mid + 1;
+    let side = above(mid);
+    for (let i = mid - 1; side === null && i >= lo; i--) side = above(i);
+    if (side ?? true) lo = mid + 1;
     else hi = mid;
   }
   return lo < nodes.length ? starts[lo] : 0;

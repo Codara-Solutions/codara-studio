@@ -5,6 +5,9 @@ import ZoomControl from "../zoom/ZoomControl";
 import { FileTabViewerBar, zoomChip, type FileTabBar } from "../viewer-bar/fileTabBar";
 import { imageViewMenu } from "../viewer-bar/mediaMenus";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import { useViewerMemory } from "../viewerMemory";
+import type { ImageBackground } from "../../tabs/editorView";
+import { copyImageFile } from "./copyImage";
 
 interface Props {
   src: string;
@@ -31,6 +34,15 @@ const CHECKER_BG: React.CSSProperties = {
   backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
 };
 
+// View, Background: the checkerboard, or plain white and black, so a
+// transparent picture can be judged on the page it will sit on. These are the
+// picture's ground, not the app's, so they stay the same in either theme.
+const BACKGROUNDS: Record<ImageBackground, React.CSSProperties> = {
+  checker: CHECKER_BG,
+  light: { backgroundColor: "#fff" },
+  dark: { backgroundColor: "#000" },
+};
+
 const PADDING = 24;
 
 // An image or SVG that fits the pane, never upscaled, until zoomed: Ctrl+wheel
@@ -45,6 +57,26 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
   const [viewport, setViewport] = useState({ w: 0, h: 0 });
   const drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const [dragging, setDragging] = useState(false);
+
+  // In a file tab, the background comes back with the tab (its view record).
+  const memory = useViewerMemory();
+  const [background, setBackgroundState] = useState<ImageBackground>(() => memory?.read()?.media?.background ?? "checker");
+  const setBackground = useCallback(
+    (next: ImageBackground) => {
+      setBackgroundState(next);
+      memory?.save({ media: { background: next } });
+    },
+    [memory],
+  );
+  const tabPath = tab?.path;
+  const say = tab?.say;
+  const copyImage = useCallback(() => {
+    if (!tabPath || !say || !natural) return;
+    copyImageFile(tabPath, (file) => window.spark.fs.readFileBytes(file), natural).then(
+      () => say("Copied", true),
+      () => say("Copy failed", false),
+    );
+  }, [tabPath, say, natural]);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -154,6 +186,9 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
               zoomTo(1);
               focusImage();
             },
+            background,
+            setBackground,
+            copyImage: natural ? copyImage : null,
             tab,
           })}
         />
@@ -201,6 +236,7 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
       >
         <img
           ref={imageRef}
+          data-image-background={background}
           src={src}
           alt={alt}
           draggable={false}
@@ -225,7 +261,7 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
             // Zoomed far in, show the pixels rather than a blur. The zoom alone
             // decides: on a HiDPI screen 100% must still look smooth.
             imageRendering: zoom >= 2 ? "pixelated" : "auto",
-            ...CHECKER_BG,
+            ...BACKGROUNDS[background],
           }}
         />
       </div>

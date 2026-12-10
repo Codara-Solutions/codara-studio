@@ -2173,8 +2173,8 @@ is shown while there is room).
   Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
   Explorer / File Manager, Find, Reload, Developer tools).
 - A row shows its keys right-aligned, one cap per key, only where those keys
-  work in that tab today (no F11 or F12 for a file, no Ctrl R for an HTML
-  file's page). A row carries its binding's chord, and the shortcuts
+  work in that tab today (F11 only in the code editor, no F12 for a file,
+  no Ctrl R for an HTML file's page). A row carries its binding's chord, and the shortcuts
   table's helpers (`chordToDisplay`, `chordToAria`) give both the caps and
   the `aria-keyshortcuts` screen readers hear.
 - A right end column holds a toggle's check mark and a sub-menu's arrow, so
@@ -2199,6 +2199,30 @@ is shown while there is room).
   (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
 - Rows are only actions the tab already has; a new action is its own
   decision, added to the type's section or Tools in this order.
+- PDF and Word (first new rows, 2026-12-10): **Whole page** heads View,
+  above Full screen. It is a toggle: on, the zoom fits the whole first page
+  in the pane (height and width, the pane's padding kept free), follows the
+  pane as the width fit does, and shows the page being read from its top.
+  The chip shows the level it gives ("62%"); a zoom step goes on from that
+  level and turns it off; Whole page again comes back to it; Whole page while
+  on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
+  fitted width, a Word page's own size). It rides on the tab's saved zoom
+  (`page: true`), so a tab or workspace switch and a restart keep it. Below
+  50% the zoom out stops at Whole page. No key is shown: none is bound.
+  `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
+- **Copy text** heads Share on both, and Word adds **Copy as Markdown**
+  under it; both sit above Copy path and say Copied as it does. Copy text is
+  the whole document: a PDF's pages one blank line apart, a Word document's
+  paragraphs one per line (bullets and numbers kept, a table's cells a tab
+  apart). Copy as Markdown reads the .docx package itself, not the drawn
+  pages: headings (from the style's name or outline level), bullet and
+  numbered lists nested by level, tables with the first row as header, bold,
+  italic and outside links; headers, footers, notes and pictures are left
+  out. A document with no text (a scanned PDF, a Word file of pictures)
+  leaves the clipboard as it was and the bar says No text to copy. The file
+  is read again at each copy, so an open tab keeps no copy of its bytes.
+  `scripts/test-document-text.cjs` checks both texts;
+  `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
 - `scripts/test-viewer-menu.cjs` checks the order, the placement and the
   rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
   action on Markdown, HTML and code tabs is in the bar or menu and works,
@@ -2242,6 +2266,186 @@ CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
 - `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
   `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
   checks Freeze top row across a tab and a workspace switch.
+
+### New rows: the code editor (2026-12-10)
+
+**Chosen:** the first cut of new rows the owner approved for code and
+text (the round 2 page, "yes looks good!"). Wherever the code editor is on
+screen in a tab with the bar (a code or text file, and Markdown or HTML in
+Edit), its menu adds: the **Zoom** row and the chip, which size the
+editor's text (100% is its 13 px); **Full screen** in View on F11; **Copy
+source** in Share; **Go to line** in Tools on Ctrl G.
+
+**Why:** the text was fixed at 13 px and only the whole window zoomed; code
+had no full screen while every other viewer had one; copying a file meant
+select all; CodeMirror's Go to line was bound to a chord nobody knew.
+
+**Rules it implies:**
+
+- The text size is kept per tab (`EditorTab.view.editorZoom`, beside the
+  preview's `zoom`), so it is back after a tab or workspace switch and a
+  restart. Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel size the text only while
+  focus is in the editor; with focus elsewhere they zoom the window as
+  before (`zoom-router`).
+- F11 and Ctrl G are the editor's own keys (its keymap), so they act only
+  in the focused editor: a terminal keeps Ctrl G (an agent CLI's external
+  editor) and both keys, a browser tab keeps F11. Ctrl G sits above the
+  find bar's Ctrl G (find next on Windows and Linux, where F3 and Enter
+  still do it); on a Mac Cmd G stays find next.
+- In the editor's full screen, Escape stays the editor's (Vim, find,
+  completion, the Go to line field) and F11 leaves; its row shows F11 both
+  ways. A preview's full screen still leaves on Escape.
+- Go to line asks in CodeMirror's own dialog under the text, drawn with the
+  find bar's field and button tokens.
+- `tests/e2e/viewer-code-rows.spec.ts` proves each row, the level through
+  tab and workspace switches, the window's own zoom keys, and that a
+  terminal still receives Ctrl G and F11.
+
+### New rows: the Markdown preview (2026-12-10)
+
+**Chosen:** the Markdown rows of the same first cut. **Outline** in View
+(the preview only): the headings of the rendered document as a list beside
+the text; a click scrolls to one, and the one at the top of the view is
+marked. **Copy as rich text** in Share (any Markdown tab): the rendered
+document as HTML for mail and documents.
+
+**Why:** a long document had no map and no way to jump; pasting a Markdown
+file into mail gave its raw marks.
+
+**Rules it implies:**
+
+- Outline is kept per tab (`EditorTab.view.outline`), so it is back after a
+  tab or workspace switch and a restart; it has no key.
+- Its list is read from the rendered headings (h1 to h6, so headings in raw
+  HTML count too) and read again when the text changes. The read is a
+  passive effect: when a tab comes back from another workspace, React
+  re-attaches the text's ref after the outline's layout effects.
+- The outline uses the preview's tokens only (`--rule-soft`, `--panel-2`,
+  `--accent-soft`, `--accent-text`, `--focus-ring`); the current heading is
+  `aria-current="location"`.
+- Copy as rich text renders with the preview's plugins and sanitizer, with no
+  page styles (mail and documents bring their own), and puts the Markdown
+  source beside it as the plain text; where the clipboard takes no HTML it
+  copies the source alone. Diagrams stay as their source and local images
+  keep their relative paths.
+- `tests/e2e/viewer-markdown-rows.spec.ts` proves both rows, the outline
+  through tab and workspace switches, and the clipboard's HTML and text.
+
+### New rows on images, video and audio (2026-12)
+
+The first cut of new rows the owner approved on the round 2 page ("yes
+looks good!").
+
+- Image: **Background** in View, after Actual pixels, a sub-menu of
+  Checkerboard (the default, as before), Light (white) and Dark (black), so
+  a transparent picture can be judged on the page it will sit on. These two
+  are the picture's ground, not the app's: they stay white and black in
+  either theme, and only the image's own box takes them.
+- Image: **Copy image** first in Share: the picture itself as a PNG (drawn
+  from the file's bytes, so a remote file copies too), and View says
+  "Copied" with a check mark, or "Copy failed" without one, through the
+  tab's one notice as the other copies do. A PNG goes on as its own bytes;
+  a picture of any type over 40 megapixels is refused, before its file is
+  read, rather than stall the app. Off until the image has loaded.
+- Video and audio: **Speed** (a sub-menu of 0.5× to 2×, the value shown on
+  the row and on the speed chip) and **Loop** (a toggle) in Playback, after
+  the volume. A speed set in the player's own menu or by the chip is the
+  same speed, and is kept the same way.
+- What these rows set rides on the tab's view record (`EditorViewState.media`
+  in `tabs/editorView.ts`), as the zoom does: it is still set after the tab
+  is left and after a workspace switch, which unmount the viewer. A file
+  opened in another tab starts with the defaults.
+- `tests/e2e/viewer-media-rows.spec.ts` proves each row in the built app,
+  the clipboard's picture included, and that it is kept.
+
+### Slides, first new rows (2026-12-10)
+
+The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
+(`viewer-bar/slidesMenus.tsx`).
+
+- View, **Slide strip** (a toggle): small slides beside one large slide, in
+  place of the long column. A click, the arrow keys, Page Up and Down, Home
+  and End pick the slide, and the page field follows it (typing in the field
+  picks too). It opens on the slide being read; turned off, the column comes
+  back on the slide picked. The large slide is the deck's own drawing with
+  the others hidden, so Find and the zoom work on it unchanged.
+- View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
+  slide's name and icon, one fit model for the three. On, the zoom fits the
+  whole slide in the pane, not only its width, follows the pane and shows
+  the slide being read from its top. The chip shows its level ("56%"), a
+  zoom step goes on from there and turns it off, and the chip's reset goes
+  back to the width (100%). There is still no Fit button.
+- A new **Present** section (the type's own section, between View and
+  Share), **From the start**, F5: the slides full screen, one at a time,
+  over the whole window. The arrows, Space, Enter and a click go on;
+  Backspace and a right click go back. Escape leaves, and the tab is as it
+  was (layout, zoom, its own full screen) on the slide the show ended on, as
+  PowerPoint does. F5 is bound by the deck itself, on its own keydown, so it
+  runs only while a slides tab has focus and never takes the key from a
+  terminal, an editor or the browser pane; the menu shows it because it is
+  really bound, and shows no key once the shortcuts table binds F5 to a
+  command (the app then takes it first). The deck follows the show, so a
+  show whose tab leaves the front (the next tab, a workspace switch, a file
+  an agent opens) ends with the deck on the slide shown, and a reload of the
+  file keeps the slide.
+- Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
+  its paragraphs; a table row as `a | b`; chart labels left out), with
+  "Copied" on View, or "No text to copy" and no check mark for a deck with
+  no text, the clipboard left as it was (as a PDF's Copy text does).
+- Whole slide rides on the tab's saved zoom (`page: true`), as Whole page
+  does; the strip and the slide picked in it ride on the tab beside it
+  (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
+  workspace switch or a restart brings both back.
+- `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
+  strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
+  runs each row in the built app, through a workspace and a tab switch.
+
+### Remember the view per file (2026-12-10)
+
+**Chosen:** two rows in Settings, Editor, a new **Opening files** section,
+from the round 2 list the owner approved ("yes looks good!"). **Remember
+the view per file** (on by default): a file whose tab was closed opens
+again with the view it was left with, in the same workspace, another one
+or after a restart. **Markdown and HTML open in** Automatic, Preview or
+Edit: the first open of a file, or every open when remembering is off.
+Automatic is what the app did before (Markdown in Edit, HTML and SVG in
+Preview), so nothing changes until someone picks.
+
+**Why:** the owner read a Markdown file in Preview, zoomed, and found it
+back in Edit at 100% (2026-12-09). The view already rode on the tab, so a
+tab and workspace switch kept it; a closed tab took it away.
+
+**Rules it implies:**
+
+- What is remembered is the tab's whole record (`EditorTab.view`, through
+  `sanitizeEditorView`): mode, zoom, View toggles such as Freeze top row,
+  and where each surface was scrolled. A field a viewer adds to that record
+  is remembered with it, with no change to the store. It never holds what
+  the file contains.
+- The scroll is remembered too, as an editor keeps it: the file is the same
+  file, and the restore already lands by proportion when its length
+  changed. A link to a line still wins over it.
+- It covers every file type with a saved view, since they all keep it on
+  the editor tab: Markdown, HTML, SVG, code and text, CSV, PDF, Word,
+  slides, spreadsheets and images. Video and audio keep none.
+- A new tab, or a preview tab taken over for the file, starts with the
+  file's record; a tab already open keeps its own. A tab that closes, or a
+  preview tab taken over for another file, hands its record to the store
+  even when nothing changed since (a tab set before this setting existed).
+- A record with no mode follows **Markdown and HTML open in** as it is
+  now: a file read in the mode it opened in, without touching the mode
+  button, keeps no mode of its own. Each pane gets the choice from the
+  window, already loaded, so a file never shows the other mode first.
+- The store is one list in `localStorage` (`spark.fileViews`), beside the
+  tab layouts, for every workspace (`tabs/fileViews.ts`). It keeps 500
+  files; the one set longest ago goes first. A file over SSH keeps its host
+  in its path, so it never shares a local file's record.
+- Off, nothing is read or written, and what was remembered is dropped. A
+  tab still keeps its own view through switches and a restart.
+- `scripts/test-file-views.cjs` checks the store and the preferences;
+  `scripts/test-editor-open-mode-ui.cjs` that a new pane opens straight in
+  the chosen mode; `tests/e2e/file-views-remembered.spec.ts` runs it in the
+  built app.
 
 ### Browser default zoom (2026-12, round 2)
 

@@ -1,7 +1,7 @@
 import { useState, type RefObject } from "react";
 import { zoomPercent } from "../zoom/zoom-math";
 import { ChevronRightIcon } from "./icons";
-import ViewerBar, { ZoomChip } from "./ViewerBar";
+import ViewerBar, { ZoomChip, type BarNotice } from "./ViewerBar";
 import { documentViewMenu, type DocumentMenuInput } from "./documentMenus";
 import { parsePage } from "./documentPager";
 import { useViewerControls, type ViewerControlsStore, type ViewerPagerHandle } from "./viewerControls";
@@ -22,15 +22,15 @@ export default function DocumentBar({
   shown,
 }: {
   store: ViewerControlsStore;
-  menu: Omit<DocumentMenuInput, "zoom">;
+  menu: Omit<DocumentMenuInput, "zoom" | "slides" | "document">;
   viewButtonRef: RefObject<HTMLButtonElement>;
   boundsRef: RefObject<HTMLElement | null>;
-  notice: string | null;
+  notice: BarNotice | null;
   fullscreen: boolean;
   menuZIndex?: number;
   shown: boolean;
 }) {
-  const { zoom, pager } = useViewerControls(store);
+  const { zoom, pager, slides, document } = useViewerControls(store);
   return (
     <ViewerBar
       left={pager ? <DocumentPager pager={pager} /> : null}
@@ -45,7 +45,7 @@ export default function DocumentBar({
           />
         ) : null
       }
-      menu={documentViewMenu({ ...menu, zoom: zoom ?? null })}
+      menu={documentViewMenu({ ...menu, zoom: zoom ?? null, slides: slides ?? null, document: document ?? null })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}
       notice={notice}

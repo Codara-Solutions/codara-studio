@@ -14,10 +14,12 @@ import {
   EDITOR_WORD_WRAP_VALUES,
   LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS,
   LINK_OPEN_TARGETS,
+  MARKUP_OPEN_MODES,
   type AppPreferences,
   type EditorThemeId,
   type EditorWordWrap,
   type LinkOpenTarget,
+  type MarkupOpenMode,
   type NotificationChannelsPref,
   type PrefKey,
   type ThemePref,
@@ -353,6 +355,13 @@ function normalize(
       typeof src.quickOpenAnywhere === "boolean"
         ? src.quickOpenAnywhere
         : DEFAULT_PREFERENCES.quickOpenAnywhere,
+    rememberFileViews:
+      typeof src.rememberFileViews === "boolean"
+        ? src.rememberFileViews
+        : DEFAULT_PREFERENCES.rememberFileViews,
+    markupOpenMode: (MARKUP_OPEN_MODES as readonly unknown[]).includes(src.markupOpenMode)
+      ? (src.markupOpenMode as MarkupOpenMode)
+      : DEFAULT_PREFERENCES.markupOpenMode,
     copyBranchSetupCommandByRepo: normalizeStringMap(
       src.copyBranchSetupCommandByRepo,
     ),

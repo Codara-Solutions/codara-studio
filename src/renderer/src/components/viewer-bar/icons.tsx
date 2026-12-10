@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 
 type IconProps = { size?: number };
 
-function Glyph({
+export function Glyph({
   size = 13,
   box = 14,
   stroke = 1.2,
@@ -96,10 +96,72 @@ export function SearchIcon({ size }: IconProps) {
   );
 }
 
+/** Go to line: an arrow pointing at one of the lines. */
+export function GoToLineIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M7.5 3.5 H12.5 M7.5 7 H12.5 M7.5 10.5 H12.5" />
+      <path d="M1.5 7 H5.3 M3.8 5.5 L5.3 7 L3.8 8.5" />
+    </Glyph>
+  );
+}
+
+/** Outline: headings at their levels. */
+export function OutlineIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M2 3 H12 M4.5 6 H12 M4.5 9 H10.5 M2 12 H12" />
+    </Glyph>
+  );
+}
+
+/** Copy as rich text: a letter beside its lines of text. */
+export function RichTextIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <path d="M1.8 3 H7.8 M4.8 3 V11.5" />
+      <path d="M9.5 7 H12.5 M9.5 9.5 H12.5 M9.5 12 H12.5" />
+    </Glyph>
+  );
+}
+
 export function ChevronRightIcon({ size = 11 }: IconProps) {
   return (
     <Glyph size={size} stroke={1.4}>
       <path d="M5.4 3 L9.4 7 L5.4 11" />
+    </Glyph>
+  );
+}
+
+/** Small slides beside a large one (a slides tab's Slide strip). */
+export function StripIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="1.8" y="2.2" width="2.6" height="2.2" rx="0.4" />
+      <rect x="1.8" y="5.9" width="2.6" height="2.2" rx="0.4" />
+      <rect x="1.8" y="9.6" width="2.6" height="2.2" rx="0.4" />
+      <rect x="6" y="3.2" width="6.2" height="7.6" rx="0.8" />
+    </Glyph>
+  );
+}
+
+/** A screen playing, on its stand (a slides tab's From the start). */
+export function PresentIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="1.8" y="2.2" width="10.4" height="7.4" rx="0.8" />
+      <path d="M6 4.3v3.2L8.6 5.9Z" fill="currentColor" stroke="none" />
+      <path d="M7 9.6v2.2M5 11.8h4" />
+    </Glyph>
+  );
+}
+
+/** A slide inside the pane's corners (a slides tab's Whole slide). */
+export function WholeSlideIcon({ size }: IconProps) {
+  return (
+    <Glyph size={size}>
+      <rect x="3.4" y="4.4" width="7.2" height="5.2" rx="0.6" />
+      <path d="M1.8 4V1.8H4M10 1.8h2.2V4M12.2 10v2.2H10M4 12.2H1.8V10" />
     </Glyph>
   );
 }

@@ -16,11 +16,12 @@ import { githubDark, githubLight } from "@uiw/codemirror-theme-github";
 import {
   findNext,
   findPrevious,
+  gotoLine,
   SearchQuery,
   setSearchQuery,
 } from "@codemirror/search";
 import { vim } from "@replit/codemirror-vim";
-import type { FsEntry } from "@shared/types";
+import type { FsEntry, MarkupOpenMode } from "@shared/types";
 
 import {
   buildSharedExtensions,
@@ -30,6 +31,7 @@ import {
   wrapCompartment,
 } from "./editor-cm/extensions";
 import { EDITOR_THEME_EXT } from "./editor-cm/themes";
+import { editorZoomCompartment, useEditorZoom } from "./editor-cm/editorZoom";
 import { resolveWordWrap } from "./editor-cm/wordWrap";
 import { buildBindingTable, commandHint } from "../shortcuts/bindings";
 import { initVimGlobals, vimHandlersExtension } from "./editor-cm/vim";
@@ -60,7 +62,7 @@ import { isRemotePath } from "@shared/remote";
 import { isSecretFilePath } from "@shared/secret-files";
 import { shareableKind } from "@shared/share";
 import { SharePrompt, useSharePrompt } from "./share/ShareButton";
-import ViewerBar, { ZoomChip } from "./viewer-bar/ViewerBar";
+import ViewerBar, { ZoomChip, type BarNotice } from "./viewer-bar/ViewerBar";
 import { fileBarShown, fileViewMenu, type FileMenuInput, type FileMenuKind } from "./viewer-bar/fileMenus";
 import { FileTabBarContext, type FileTabBar } from "./viewer-bar/fileTabBar";
 import { CsvBar } from "./viewer-bar/dataMenus";
@@ -82,6 +84,7 @@ import {
   type EditorViewPatch,
   type EditorViewState,
 } from "../tabs/editorView";
+import { firstOpenMode } from "../tabs/fileViews";
 
 // Path-based detection used to decide whether to expose the "Preview" toggle
 // and listen for the markdown.togglePreview shortcut. Keeping this co-located
@@ -123,9 +126,34 @@ interface Props {
   // The view set in this tab before (EditorTab.view), and where changes go.
   view?: EditorViewState;
   onViewChange?: (path: string, patch: EditorViewPatch) => void;
+  // Settings, "Markdown and HTML open in", as the window has already loaded
+  // it: this pane's own preferences start from the defaults until they load,
+  // and a file would first open in the other mode.
+  markupOpenMode?: MarkupOpenMode;
 }
 
 const VIEW_SAVE_DELAY_MS = 250;
+
+// How long View says "Copied": long enough to confirm, short enough not to
+// linger if the user switches modes at once.
+const NOTICE_MS = 1200;
+
+// One object for the editor's life: @uiw/react-codemirror reconfigures the
+// whole state whenever this prop's identity changes, which drops what was
+// added on top (Go to line's open dialog) at every render of the pane.
+const BASIC_SETUP = {
+  lineNumbers: true,
+  highlightActiveLineGutter: true,
+  foldGutter: true,
+  bracketMatching: true,
+  closeBrackets: true,
+  autocompletion: true,
+  highlightActiveLine: true,
+  highlightSelectionMatches: true,
+  // The find bar replaces the stock search panel and its keys
+  // (editor-cm/find.ts).
+  searchKeymap: false,
+};
 
 // Full screen, the preview is a fixed layer over the whole renderer; the menus
 // it opens (View, the Share prompt) are drawn on the page body and go above it.
@@ -139,7 +167,7 @@ function formatBytes(n: number): string {
 }
 
 const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
-  { file, onDirtyChange, onSaved, onClose, active = true, focused = active, view, onViewChange },
+  { file, onDirtyChange, onSaved, onClose, active = true, focused = active, view, onViewChange, markupOpenMode },
   ref,
 ) {
   const path = file.path;
@@ -252,9 +280,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     };
   }, [flushView]);
 
-  // Data and visual documents open in preview; markdown opens in the editor,
-  // unless the person chose otherwise in this tab.
-  const defaultMode: ViewMode = toggleKind || isCsv ? "preview" : "edit";
+  // Data and visual documents open in preview; Markdown, HTML and SVG as
+  // Settings says (markupOpenMode), unless the person chose otherwise for
+  // this file.
+  const { preferences, setPreference } = usePreferences();
+  const defaultMode: ViewMode = firstOpenMode(
+    isCsv ? "csv" : isMarkdown ? "markdown" : toggleKind ? "markup" : "other",
+    markupOpenMode ?? preferences.markupOpenMode,
+  );
   const [viewMode, setViewModeState] = useState<ViewMode>(() => viewMemory.read()?.mode ?? defaultMode);
   const viewModeRef = useRef(viewMode);
   viewModeRef.current = viewMode;
@@ -283,11 +316,30 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   useEffect(() => {
     setViewModeState(viewMemory.read()?.mode ?? defaultMode);
   }, [path, defaultMode, viewMemory]);
-  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  // The Markdown preview's outline (View, Outline), kept on the tab like its mode.
+  const [outlineOn, setOutlineOn] = useState(() => viewMemory.read()?.outline === true);
+  useEffect(() => {
+    setOutlineOn(viewMemory.read()?.outline === true);
+  }, [path, viewMemory]);
+  const toggleOutline = useCallback(() => {
+    const next = viewMemory.read()?.outline !== true;
+    setOutlineOn(next);
+    viewMemory.save({ outline: next });
+    flushView();
+  }, [viewMemory, flushView]);
+  // The word View shows after a copy, this tab's own and only one: a second
+  // copy replaces the first and restarts its timer.
+  const [notice, setNotice] = useState<BarNotice | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+  const say = useCallback((text: string, ok: boolean) => {
+    setNotice({ text, ok });
+    window.clearTimeout(noticeTimer.current);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
+  }, []);
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
   const cmRef = useRef<ReactCodeMirrorRef>(null);
-  const { preferences, setPreference } = usePreferences();
   const wrapOn = resolveWordWrap(preferences.editorWordWrap, path);
   const wrapOnRef = useRef(wrapOn);
   wrapOnRef.current = wrapOn;
@@ -297,10 +349,6 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     [preferences.keybindings],
   );
   const previewVisible = secretKnown && (previewOnly || (hasViewToggle && viewMode === "preview"));
-  const { fullscreen, toggleFullscreen } = usePreviewFullscreen(active && previewVisible);
-  const fullscreenAction = previewVisible ? (
-    <PreviewFullscreenButton fullscreen={fullscreen} onToggle={toggleFullscreen} />
-  ) : null;
 
   const { doc, dirty, conflict, onChange, save, reload, flush } = useDocument({
     path,
@@ -317,6 +365,14 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     syncContent: isCsv,
   });
   const codeVisible = doc.status === "ready" && (!hasViewToggle || viewMode === "edit");
+  // The code editor of a tab with the viewer bar: a code file, or Markdown and
+  // HTML in Edit. It has full screen (F11), Go to line and its text size.
+  const barEditor = barKind !== null && codeVisible;
+  const fullscreenOffered = previewVisible || barEditor;
+  const { fullscreen, toggleFullscreen } = usePreviewFullscreen(active && fullscreenOffered);
+  const fullscreenAction = previewVisible ? (
+    <PreviewFullscreenButton fullscreen={fullscreen} onToggle={toggleFullscreen} />
+  ) : null;
 
   // Find in the editor: the bar floats over the CodeMirror host and drives
   // CodeMirror's search state (editor-cm/find.ts).
@@ -376,6 +432,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
 
   const prefsRef = useRef(preferences);
   prefsRef.current = preferences;
+  // F11 in the editor; null where the tab offers no full screen for it.
+  const editorFullscreenRef = useRef<(() => void) | null>(null);
+  editorFullscreenRef.current = barEditor ? toggleFullscreen : null;
 
   // Whiteboard (.coraboard) tabs render an editable board through FilePreview;
   // these adapters map its dirty/saved reports onto the editor-tab callbacks
@@ -430,6 +489,24 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         getLanguage: () => languageLabelRef.current,
         onStatus: (s) => aiStatusRef.current(s),
       }),
+      editorZoomCompartment.of([]),
+      // The editor's own keys, so they act only while it has focus and never
+      // reach past it: a terminal keeps Ctrl+G (an agent CLI's external
+      // editor) and a browser tab keeps F11. Above the find bar's Ctrl+G
+      // (find next on Windows and Linux, where F3 and Enter still do it).
+      Prec.highest(
+        keymap.of([
+          { key: "Ctrl-g", run: gotoLine, preventDefault: true },
+          {
+            key: "F11",
+            run: () => {
+              const toggle = editorFullscreenRef.current;
+              toggle?.();
+              return toggle !== null;
+            },
+          },
+        ]),
+      ),
       keymap.of([
         {
           key: "Mod-s",
@@ -461,19 +538,32 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     });
   }, [preferences.vimMode]);
 
+  const stopEditScrollRestoreRef = useRef<() => void>(() => undefined);
+  const editorZoom = useEditorZoom({
+    path,
+    getView,
+    hostRef: editorHostRef,
+    memory: viewMemory,
+    store: controlsStore,
+    enabled: barEditor,
+    onMove: () => stopEditScrollRestoreRef.current(),
+  });
+
   // A view is built from the seed above, which knows neither the saved
   // preference nor the file, and it appears a frame after its props change, so
-  // it takes its wrap when it is created. The effect below keeps it current.
+  // it takes its wrap and text size when it is created. The effects below keep
+  // them current.
   const onCreateEditor = useCallback(
     (view: EditorView) => {
       view.dispatch({
         effects: wrapCompartment.reconfigure(wrapOnRef.current ? EditorView.lineWrapping : []),
       });
       editorFind.onViewCreated();
+      editorZoom.attach(view);
       cmScrollerRef.current = view.scrollDOM;
       setCmViews((count) => count + 1);
     },
-    [editorFind.onViewCreated],
+    [editorFind.onViewCreated, editorZoom.attach],
   );
   // The editor's own scroll, beside the preview's.
   const cmScrollerRef = useRef<HTMLElement | null>(null);
@@ -486,6 +576,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     instance: cmViews,
     memory: viewMemory,
   });
+  stopEditScrollRestoreRef.current = stopEditScrollRestore;
 
   // Word wrap follows the preference, or the file type while it is "auto".
   useEffect(() => {
@@ -631,24 +722,29 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
 
   const sharePrompt = useSharePrompt(path, shareReady);
 
-  // Copy to the system clipboard. The 1200ms "Copied" is long enough to
-  // confirm but short enough not to linger if the user immediately switches
-  // modes.
-  const copyText = useCallback(async (text: string) => {
+  // Copy to the system clipboard.
+  const copyWith = useCallback(async (write: () => Promise<unknown>) => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedAt(Date.now());
-      window.setTimeout(() => {
-        setCopiedAt((prev) => (prev && Date.now() - prev >= 1200 ? null : prev));
-      }, 1300);
+      await write();
+      say("Copied", true);
     } catch {
       // Clipboard may be unavailable in some Electron contexts; fail quietly
       // rather than throwing into the React tree.
     }
-  }, []);
+  }, [say]);
+  const copyText = useCallback((text: string) => copyWith(() => navigator.clipboard.writeText(text)), [copyWith]);
+  // What the editor holds when it is on screen: `doc.content` is the text as
+  // loaded (typed text only reaches it for a CSV) until a save reloads it.
   const handleCopy = useCallback(async () => {
-    if (doc.status === "ready") await copyText(doc.content);
+    if (doc.status !== "ready") return;
+    const view = cmRef.current?.view;
+    await copyText(view ? view.state.doc.toString() : doc.content);
   }, [doc, copyText]);
+  const copyRichText = useCallback(async () => {
+    if (doc.status !== "ready") return;
+    const text = doc.content;
+    await copyWith(async () => (await import("./markdown-preview/richText")).copyMarkdownAsRichText(text));
+  }, [doc, copyWith]);
 
   const focusEditor = useCallback(() => {
     cmRef.current?.view?.focus();
@@ -698,8 +794,9 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const menuInput: Omit<FileMenuInput, "zoom" | "reload" | "devTools"> | null = barKind && {
     kind: barKind,
     preview: previewVisible,
-    fullscreen: previewVisible ? fullscreen : null,
+    fullscreen: fullscreenOffered ? fullscreen : null,
     wrap: codeVisible ? { on: wrapOn, chord: wrapChord } : null,
+    outline: isMarkdown && previewVisible ? outlineOn : null,
     findChord: FIND_CHORD,
     canShare: shareReady && sharePrompt.available,
     canCopySource: doc.status === "ready",
@@ -710,10 +807,16 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
       toggleWrap,
       share: sharePrompt.show,
       copySource: () => void handleCopy(),
+      copyRichText: () => void copyRichText(),
+      toggleOutline,
       copyPath: () => void copyText(path),
       reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
       openInBrowser: () => void window.spark.openInNewPreview(pathToFileUrl(path)).catch(() => {}),
       find: () => openFindIn(paneRef.current),
+      goToLine: () => {
+        const view = cmRef.current?.view;
+        if (view) gotoLine(view);
+      },
     },
   };
   // What the tab gives a viewer that draws its own bar (fileTabBar.tsx).
@@ -724,7 +827,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     fullscreen,
     toggleFullscreen,
     boundsRef: paneRef,
-    notice: copiedAt !== null ? "Copied" : null,
+    notice,
+    say,
     menuZIndex: fullscreen ? FULLSCREEN_MENU_Z : undefined,
     copyPath: () => void copyText(path),
     copyText: (text) => void copyText(text),
@@ -773,7 +877,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             }
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
-            notice={copiedAt !== null ? "Copied" : null}
+            notice={notice}
             fullscreen={fullscreen}
             shown={active}
           />
@@ -788,13 +892,15 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
               run: {
                 toggleFullscreen,
                 copyPath: () => void copyText(path),
+                copy: (text) => void copyText(text),
+                noText: () => say("No text to copy", false),
                 reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
                 find: () => openFindIn(paneRef.current),
               },
             }}
             viewButtonRef={viewButtonRef}
             boundsRef={paneRef}
-            notice={copiedAt !== null ? "Copied" : null}
+            notice={notice}
             fullscreen={fullscreen}
             menuZIndex={fullscreen ? FULLSCREEN_MENU_Z : undefined}
             shown={active}
@@ -823,7 +929,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         {!menuInput && !isCsv && hasViewToggle && doc.status === "ready" && (
           <MarkdownToolbar
             mode={viewMode}
-            copied={copiedAt !== null}
+            copied={notice?.ok === true}
             onCopy={handleCopy}
             onSetMode={setViewMode}
             fullscreenAction={viewMode === "preview" ? fullscreenAction : null}
@@ -898,7 +1004,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
         )}
         {doc.status === "ready" && isMarkdown && secretKnown && viewMode === "preview" && (
           <Suspense fallback={null}>
-            <MarkdownPreview key={path} text={doc.content} basePath={path} />
+            <MarkdownPreview key={path} text={doc.content} basePath={path} outline={outlineOn} />
           </Suspense>
         )}
         {doc.status === "ready" && isCsv && secretKnown && (
@@ -924,7 +1030,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
           <div aria-hidden style={{ position: "absolute", inset: 0, zIndex: 5, background: "var(--bg)" }} />
         )}
         {codeVisible && (
-          <div ref={editorHostRef} className="codara-find-host">
+          <div ref={editorHostRef} className="codara-find-host codara-editor-host">
             <CodeMirror
               ref={cmRef}
               value={doc.content}
@@ -934,19 +1040,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
               theme="none"
               height="100%"
               style={{ flex: 1, minHeight: 0, height: "100%" }}
-              basicSetup={{
-                lineNumbers: true,
-                highlightActiveLineGutter: true,
-                foldGutter: true,
-                bracketMatching: true,
-                closeBrackets: true,
-                autocompletion: true,
-                highlightActiveLine: true,
-                highlightSelectionMatches: true,
-                // The find bar replaces the stock search panel and its keys
-                // (editor-cm/find.ts).
-                searchKeymap: false,
-              }}
+              basicSetup={BASIC_SETUP}
             />
             {editorFind.bar && <FindBar {...editorFind.bar} />}
           </div>
@@ -1181,12 +1275,12 @@ function FileBar({
   control: React.ReactNode;
   viewButtonRef: React.RefObject<HTMLButtonElement>;
   boundsRef: React.RefObject<HTMLElement | null>;
-  notice: string | null;
+  notice: BarNotice | null;
   fullscreen: boolean;
   shown: boolean;
 }) {
   const controls = useViewerControls(store);
-  const zoom = menu.preview ? controls.zoom : undefined;
+  const zoom = menu.preview ? controls.zoom : menu.wrap ? controls.editorZoom : undefined;
   return (
     <ViewerBar
       control={control}

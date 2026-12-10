@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { ScrollRestore } from "../viewerMemory";
+import type { DocumentViewHandle } from "./documentMenus";
 import { usePublishViewerControl, type ViewerPagerHandle } from "./viewerControls";
 
 // The page field of a paged document (PDF, Word, slides): which page is being
@@ -60,6 +62,9 @@ function measure(scroller: HTMLElement, selector: string): PageBox[] {
  * changes whenever the pages change size (the zoom). `stopScrollRestore` is
  * the viewer's (useViewerZoom): the field sits outside the viewer, so a jump
  * must stop a saved-scroll restore that would otherwise write over it.
+ * `pick` replaces the scroll with a slide picked one at a time (the slide
+ * strip). Returns the page the scroll reads and the jump, so Whole page can
+ * show that page.
  */
 export function usePublishDocumentPager({
   scrollerRef,
@@ -68,6 +73,7 @@ export function usePublishDocumentPager({
   ready,
   layout,
   stopScrollRestore,
+  pick,
 }: {
   scrollerRef: RefObject<HTMLElement>;
   selector: string;
@@ -75,7 +81,8 @@ export function usePublishDocumentPager({
   ready: boolean;
   layout: unknown;
   stopScrollRestore: () => void;
-}): void {
+  pick?: { current: number; count: number; go: (page: number) => void } | null;
+}): { page: number; go: (page: number) => void } {
   const [place, setPlace] = useState({ current: 0, count: 0 });
   // A jump to a short last page cannot bring it to the top: the page asked
   // for stays shown until someone scrolls away from where the jump left it.
@@ -141,9 +148,72 @@ export function usePublishDocumentPager({
   );
   const focus = useCallback(() => scrollerRef.current?.focus({ preventScroll: true }), [scrollerRef]);
 
-  const handle = useMemo<ViewerPagerHandle | undefined>(
-    () => (ready && place.count > 0 ? { unit, current: place.current, count: place.count, go, focus } : undefined),
-    [ready, unit, place, go, focus],
-  );
+  const handle = useMemo<ViewerPagerHandle | undefined>(() => {
+    if (pick) return pick.count > 0 ? { unit, current: pick.current, count: pick.count, go: pick.go, focus } : undefined;
+    return ready && place.count > 0 ? { unit, current: place.current, count: place.count, go, focus } : undefined;
+  }, [pick, ready, unit, place, go, focus]);
   usePublishViewerControl("pager", handle);
+  return { page: place.current, go };
+}
+
+/**
+ * Hands a PDF's, Word document's or deck's own rows up to the tab's bar:
+ * Whole page, Whole slide in a deck (the zoom's fit to the page, which then
+ * shows the page that was being read from its top, and shows it again from
+ * its top when the pane is resized), and a PDF's and Word document's copies.
+ */
+export function usePublishDocumentRows({
+  ready,
+  zoom,
+  pager,
+  unit = "page",
+  copyText,
+  copyMarkdown,
+}: {
+  ready: boolean;
+  zoom: { zoom: number; wholePage: boolean; fitPage: () => void; apply: (action: "reset") => void; stopScrollRestore: ScrollRestore };
+  pager: { page: number; go: (page: number) => void };
+  unit?: DocumentViewHandle["unit"];
+  copyText?: () => Promise<string>;
+  copyMarkdown?: () => Promise<string>;
+}): void {
+  const pagerRef = useRef(pager);
+  pagerRef.current = pager;
+  const { zoom: level, wholePage, fitPage, apply, stopScrollRestore } = zoom;
+
+  // Whole page follows the pane: a resize changes its level and every page's
+  // size, but not the scroll, which would leave the view part way down the
+  // page. The page read before the resize is shown from its top again. Only
+  // a change of a level Whole page already showed counts (not the first
+  // measure of a tab that reopens in it), and never while a saved scroll is
+  // restoring: the page read then is not the saved one yet, and a scrollbar
+  // that comes with the pages moves the level without resizing them.
+  const shown = useRef<{ level: number; page: number } | null>(null);
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = ready && wholePage ? { level, page: pager.page } : null;
+    if (!before || !shown.current || before.level === level || before.page < 1 || stopScrollRestore.restoring()) return;
+    const page = before.page;
+    shown.current = { level, page };
+    // Booked here, before the pager books its own frame to read the page, so
+    // the pager reads the page this jump holds. Never cancelled: the next
+    // render may already carry the page the resize scrolled to.
+    requestAnimationFrame(() => pagerRef.current.go(page));
+  }, [ready, wholePage, level, pager.page, stopScrollRestore]);
+
+  const toggleWholePage = useCallback(() => {
+    if (wholePage) {
+      apply("reset");
+      return;
+    }
+    const page = pagerRef.current.page;
+    fitPage();
+    // After the render that sizes the pages to the new zoom.
+    if (page > 0) requestAnimationFrame(() => pagerRef.current.go(page));
+  }, [wholePage, fitPage, apply]);
+  const handle = useMemo<DocumentViewHandle | undefined>(
+    () => (ready ? { unit, wholePage, toggleWholePage, copyText, copyMarkdown } : undefined),
+    [ready, unit, wholePage, toggleWholePage, copyText, copyMarkdown],
+  );
+  usePublishViewerControl("document", handle);
 }

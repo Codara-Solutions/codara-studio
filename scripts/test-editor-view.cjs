@@ -58,6 +58,29 @@ async function test(name, fn) {
     assert.notEqual(view.mergeEditorView(record, "/p/a.md", { scroll: { preview: { ...scroll, top: 401 } } }), record);
   });
 
+  await test("the code editor's text size rides beside the preview's zoom, and a bad one is dropped", () => {
+    const record = view.mergeEditorView({ path: "/p/a.md", zoom: { zoom: 2, fitted: false } }, "/p/a.md", { editorZoom: 1.25 });
+    assert.deepEqual(record, { path: "/p/a.md", zoom: { zoom: 2, fitted: false }, editorZoom: 1.25 });
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { editorZoom: 1.25 }), record);
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { mode: "edit" }).editorZoom, 1.25);
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.ts", editorZoom: 1.5 }), { path: "/p/a.ts", editorZoom: 1.5 });
+    for (const bad of [0, -1, "2", Infinity]) {
+      assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.ts", editorZoom: bad }), { path: "/p/a.ts" }, String(bad));
+    }
+  });
+
+  await test("the Markdown outline is kept when on, can be turned off, and only true is read back", () => {
+    const record = view.mergeEditorView({ path: "/p/a.md", mode: "preview" }, "/p/a.md", { outline: true });
+    assert.deepEqual(record, { path: "/p/a.md", mode: "preview", outline: true });
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { outline: true }), record);
+    assert.equal(view.mergeEditorView(record, "/p/a.md", { editorZoom: 1.5 }).outline, true);
+    assert.deepEqual(view.mergeEditorView(record, "/p/a.md", { outline: false }), { path: "/p/a.md", mode: "preview" });
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.md", outline: true }), { path: "/p/a.md", outline: true });
+    for (const bad of [false, "true", 1, null]) {
+      assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.md", outline: bad }), { path: "/p/a.md" }, String(bad));
+    }
+  });
+
   await test("a record set for another file is not this file's (a reused preview tab)", () => {
     const record = { path: "/p/a.md", mode: "preview", zoom: { zoom: 2, fitted: false } };
     assert.equal(view.editorViewFor(record, "/p/b.md"), undefined);
@@ -85,6 +108,19 @@ async function test(name, fn) {
     );
   });
 
+  await test("Whole page rides on the zoom: kept, compared and sanitized with it", () => {
+    const page = { path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true, page: true } };
+    assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(page))), page);
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true, page: "yes" } }),
+      { path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true } },
+    );
+    assert.equal(view.mergeEditorView(page, "/p/a.pdf", { zoom: { zoom: 0.54, fitted: true, page: true } }), page);
+    const width = view.mergeEditorView(page, "/p/a.pdf", { zoom: { zoom: 0.54, fitted: true } });
+    assert.notEqual(width, page, "leaving Whole page for the width fit is a change");
+    assert.deepEqual(width.zoom, { zoom: 0.54, fitted: true });
+  });
+
   await test("a sheet's Freeze top row is kept with the record, off as well as on, and only as a boolean", () => {
     const record = { path: "/p/a.xlsx", zoom: { zoom: 1.1, fitted: false } };
     const frozen = view.mergeEditorView(record, "/p/a.xlsx", { freezeTopRow: true });
@@ -94,6 +130,71 @@ async function test(name, fn) {
     assert.equal(view.mergeEditorView(frozen, "/p/a.xlsx", { zoom: { zoom: 1.2, fitted: false } }).freezeTopRow, true);
     assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(frozen))), frozen);
     assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.xlsx", freezeTopRow: "yes" }), { path: "/p/a.xlsx" });
+  });
+
+  await test("an image's background and a player's speed and loop merge into the record, each kept", () => {
+    const first = view.mergeEditorView(undefined, "/p/a.png", { media: { background: "dark" } });
+    assert.deepEqual(first, { path: "/p/a.png", media: { background: "dark" } });
+    const zoomed = view.mergeEditorView(first, "/p/a.png", { zoom: { zoom: 2, fitted: false } });
+    assert.deepEqual(zoomed.media, { background: "dark" }, "a zoom save keeps the background");
+    assert.equal(view.mergeEditorView(zoomed, "/p/a.png", { media: { background: "dark" } }), zoomed);
+    const clip = view.mergeEditorView(undefined, "/p/c.webm", { media: { speed: 1.5, loop: true } });
+    const slower = view.mergeEditorView(clip, "/p/c.webm", { media: { speed: 0.5 } });
+    assert.deepEqual(slower.media, { speed: 0.5, loop: true });
+    assert.equal(view.mergeEditorView(slower, "/p/c.webm", { media: { speed: 0.5, loop: true } }), slower);
+    assert.equal(view.mergeEditorView(slower, "/p/d.webm", { mode: "preview" }).media, undefined, "another file starts fresh");
+  });
+
+  await test("a saved media record keeps only a known background, a speed a player can play at, and a loop", () => {
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/c.webm", media: { background: "light", speed: 2, loop: false } }),
+      { path: "/p/c.webm", media: { background: "light", speed: 2, loop: false } },
+    );
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/c.webm", media: { background: "pink", speed: 0, loop: "yes" } }),
+      { path: "/p/c.webm" },
+    );
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/c.webm", media: { speed: 99, loop: true } }), {
+      path: "/p/c.webm",
+      media: { loop: true },
+    });
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/c.webm", media: "fast" }), { path: "/p/c.webm" });
+  });
+
+  await test("a record holding every field survives a save that changes nothing and a reload", () => {
+    const record = {
+      path: "/p/a.md",
+      mode: "preview",
+      zoom: { zoom: 0.8, fitted: true, page: true },
+      editorZoom: 1.25,
+      outline: true,
+      media: { background: "dark", speed: 1.5, loop: true },
+      slides: { strip: true, slide: 3 },
+      scroll: { preview: scroll },
+      freezeTopRow: false,
+    };
+    assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(record))), record);
+    const same = {
+      mode: "preview",
+      zoom: { zoom: 0.8, fitted: true, page: true },
+      editorZoom: 1.25,
+      outline: true,
+      media: { background: "dark", speed: 1.5, loop: true },
+      slides: { strip: true, slide: 3 },
+      scroll: { preview: { ...scroll } },
+      freezeTopRow: false,
+    };
+    assert.equal(view.mergeEditorView(record, "/p/a.md", same), record);
+    for (const [patch, field] of [
+      [{ editorZoom: 1.5 }, "editorZoom"],
+      [{ outline: false }, "outline"],
+      [{ media: { loop: false } }, "media"],
+      [{ freezeTopRow: true }, "freezeTopRow"],
+      [{ slides: { strip: true, slide: 4 } }, "slides"],
+      [{ zoom: { zoom: 0.8, fitted: true } }, "zoom"],
+    ]) {
+      assert.notEqual(view.mergeEditorView(record, "/p/a.md", patch), record, field);
+    }
   });
 
   await test("the quit-time save takes every held view until it is released", () => {

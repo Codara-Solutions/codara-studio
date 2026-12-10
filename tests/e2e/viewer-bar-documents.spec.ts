@@ -98,17 +98,23 @@ function zip(files: Record<string, string>): Buffer {
 
 /** A two-page Word memo: a page break, and the needle on page 2. */
 function docx(): Buffer {
-  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const p = (text: string) => `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
   const filler = (from: number) =>
     Array.from({ length: 12 }, (_, i) => p(`Point ${from + i}. A made-up paragraph of ordinary text for the memo.`));
-  const body = [
-    p("Quarterly memo"),
-    ...filler(1),
-    '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
-    p("Second page. A needle sits here."),
-    ...filler(13),
-  ].join("");
+  return wordFile(
+    [
+      p("Quarterly memo"),
+      ...filler(1),
+      '<w:p><w:r><w:br w:type="page"/></w:r></w:p>',
+      p("Second page. A needle sits here."),
+      ...filler(13),
+    ].join(""),
+  );
+}
+
+/** A one-section Word file around `body`. */
+function wordFile(body: string): Buffer {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
   const rels = "http://schemas.openxmlformats.org/package/2006/relationships";
   return zip({
     "[Content_Types].xml":
@@ -118,20 +124,72 @@ function docx(): Buffer {
   });
 }
 
-async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: string; open: (name: string) => Promise<void> }> {
+/** A Word file with a title, a heading, bold, a link, a nested list and a table. */
+function richDocx(): Buffer {
+  const W =
+    'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  const run = (text: string, bold = false) =>
+    `<w:r>${bold ? "<w:rPr><w:b/></w:rPr>" : ""}<w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const p = (inner: string, pPr = "") => `<w:p>${pPr ? `<w:pPr>${pPr}</w:pPr>` : ""}${inner}</w:p>`;
+  const styled = (style: string, text: string) => p(run(text), `<w:pStyle w:val="${style}"/>`);
+  const item = (level: number, text: string) =>
+    p(run(text), `<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="1"/></w:numPr>`);
+  const cell = (text: string) => `<w:tc>${p(run(text))}</w:tc>`;
+  const body = [
+    styled("Title", "Launch plan"),
+    styled("Heading1", "Goals"),
+    p(`${run("Ship the ")}${run("first cut", true)}${run(" by Friday. Details on ")}<w:hyperlink r:id="rId9">${run("the site")}</w:hyperlink>${run(".")}`),
+    item(0, "Write the notes"),
+    item(1, "Check the numbers"),
+    item(0, "Send the memo"),
+    `<w:tbl><w:tr>${cell("Owner")}${cell("Task")}</w:tr><w:tr>${cell("Ana")}${cell("Draft")}</w:tr></w:tbl>`,
+    p(run("Thanks.")),
+  ].join("");
+  const rels = "http://schemas.openxmlformats.org/package/2006/relationships";
+  const officeRel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+  const style = (id: string, name: string) =>
+    `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/><w:rPr><w:b/><w:sz w:val="${id === "Title" ? 48 : 32}"/></w:rPr></w:style>`;
+  return zip({
+    "[Content_Types].xml":
+      '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${rels}"><Relationship Id="rId1" Type="${officeRel}/officeDocument" Target="word/document.xml"/></Relationships>`,
+    "word/_rels/document.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${rels}"><Relationship Id="rId1" Type="${officeRel}/styles" Target="styles.xml"/><Relationship Id="rId2" Type="${officeRel}/numbering" Target="numbering.xml"/><Relationship Id="rId9" Type="${officeRel}/hyperlink" Target="https://example.com/plan" TargetMode="External"/></Relationships>`,
+    "word/styles.xml": `<?xml version="1.0" encoding="UTF-8"?><w:styles ${W}>${style("Title", "Title")}${style("Heading1", "heading 1")}</w:styles>`,
+    "word/numbering.xml": `<?xml version="1.0" encoding="UTF-8"?><w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl><w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%2."/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
+    "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?><w:document ${W}><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+  });
+}
+
+async function studio(): Promise<{
+  app: ElectronApplication;
+  page: Page;
+  cwd: string;
+  open: (name: string) => Promise<void>;
+  /** To the second workspace, which shows none of these tabs, and back to `name`. */
+  awayAndBack: (name: string) => Promise<void>;
+}> {
   const root = await mkdtemp(join(tmpdir(), "codara-viewer-docs-"));
   const home = join(root, "home");
   const cwd = join(root, "files");
+  const away = join(root, "away");
   await mkdir(home, { recursive: true });
   await mkdir(cwd, { recursive: true });
+  await mkdir(away, { recursive: true });
   await writeFile(join(cwd, "report.pdf"), pdf(6));
   await writeFile(join(cwd, "memo.docx"), docx());
+  await writeFile(join(cwd, "plan.docx"), richDocx());
+  // A page with no text, as a Word file of pictures only reads.
+  await writeFile(join(cwd, "blank.docx"), wordFile("<w:p/>"));
   await copyFile(join(__dirname, "fixtures", "sample-deck.pptx"), join(cwd, "deck.pptx"));
+  await writeFile(join(away, "other.txt"), "the other workspace\n");
   await writeFile(
     join(home, "spark-state.json"),
     JSON.stringify({
       activeWorkspaceId: "ws-docs",
-      workspaces: [{ id: "ws-docs", name: "Docs", cwd, color: "#42D6C7", workers: [] }],
+      workspaces: [
+        { id: "ws-docs", name: "Docs", cwd, color: "#42D6C7", workers: [] },
+        { id: "ws-away", name: "Away", cwd: away, color: "#E2A33B", workers: [] },
+      ],
     }),
   );
   await writeFile(join(home, "spark-preferences.json"), JSON.stringify({ theme: "dark" }));
@@ -167,7 +225,17 @@ async function studio(): Promise<{ app: ElectronApplication; page: Page; cwd: st
     await expect(page.getByRole("tab", { name })).toBeVisible();
     await page.getByRole("tab", { name }).dblclick();
   };
-  return { app, page, cwd, open };
+  const awayAndBack = async (name: string) => {
+    await page.locator('[data-workspace-id="ws-away"]').click();
+    await expect(page.getByRole("tab", { name })).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(`[data-fs-path="${join(away, "other.txt").replace(/\\/g, "\\\\")}"]`)).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.locator('[data-workspace-id="ws-docs"]').click();
+    await expect(page.getByRole("tab", { name })).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("tab", { name }).click();
+  };
+  return { app, page, cwd, open, awayAndBack };
 }
 
 const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
@@ -185,6 +253,8 @@ function bar(page: Page) {
     field: pager.getByRole("textbox"),
     chip: page.getByTestId("viewer-zoom-level").filter({ visible: true }),
     row: (name: string | RegExp) => menu.getByRole("menuitem", { name }),
+    /** A toggle row, which says whether it is on. */
+    check: (name: string) => menu.getByRole("menuitemcheckbox", { name }),
     async open() {
       await view.click();
       await expect(menu).toBeVisible();
@@ -205,6 +275,22 @@ const ROWS = [
   "Zoom 100%, reset",
   "Zoom in",
   "Full screen",
+  "Copy path",
+  expect.stringMatching(/^Reveal in /),
+  "Find",
+];
+
+// A slides tab's own rows (viewer-bar-slides.spec.ts runs them).
+const SLIDE_ROWS = [...ROWS.slice(0, 3), "Slide strip", "Whole slide", "Full screen", "From the start", "Copy text", ...ROWS.slice(4)];
+/** A PDF's and a Word document's rows: Whole page in View, the copies first in Share. */
+const documentRows = (markdown: boolean) => [
+  "Zoom out",
+  "Zoom 100%, reset",
+  "Zoom in",
+  "Whole page",
+  "Full screen",
+  "Copy text",
+  ...(markdown ? ["Copy as Markdown"] : []),
   "Copy path",
   expect.stringMatching(/^Reveal in /),
   "Find",
@@ -269,11 +355,12 @@ async function commonActions(
   file: string,
   findLabel: string,
   query: string,
+  rows: unknown[] = ROWS,
 ) {
   const b = bar(page);
   await expect(b.chip).toHaveText("100%");
   await b.open();
-  expect(await b.rows()).toEqual(ROWS);
+  expect(await b.rows()).toEqual(rows);
   await b.row("Zoom in").click();
   await expect(b.chip).toHaveText("110%");
   // A zoom step keeps the menu open.
@@ -406,7 +493,7 @@ test("PDF: page field, chip, menu zoom, full screen, copy path, reveal and find"
       await shots(page, "pdf");
       await b.chip.click();
     }
-    await commonActions(app, page, scroller, join(cwd, "report.pdf"), "Find in PDF", "needle");
+    await commonActions(app, page, scroller, join(cwd, "report.pdf"), "Find in PDF", "needle", documentRows(false));
   } finally {
     await app.close();
   }
@@ -430,7 +517,7 @@ test("Word: page field, chip, menu zoom, full screen, copy path, reveal and find
     await b.pager.getByRole("button", { name: "Previous page" }).click();
     await expect(b.field).toHaveValue("1");
     if (SHOTS) await shots(page, "docx");
-    await commonActions(app, page, scroller, join(cwd, "memo.docx"), "Find in document", "needle");
+    await commonActions(app, page, scroller, join(cwd, "memo.docx"), "Find in document", "needle", documentRows(true));
   } finally {
     await app.close();
   }
@@ -474,7 +561,7 @@ test("Slides: slide field, chip, menu zoom, full screen, copy path, reveal and f
     await expect(b.field).toHaveValue("1");
     await page.setViewportSize({ width: 1400, height: 900 });
     if (SHOTS) await shots(page, "pptx");
-    await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet");
+    await commonActions(app, page, scroller, join(cwd, "deck.pptx"), "Find in presentation", "Second bullet", SLIDE_ROWS);
   } finally {
     await app.close();
   }
@@ -542,6 +629,224 @@ test("documents: the menu by keyboard, a hidden tab takes its menu, and the page
     await next.click();
     await expect(band.locator(".viewer-pager").getByRole("textbox")).toHaveValue("2");
     await expect(band.locator(".viewer-bar__chip")).toHaveText("100%");
+  } finally {
+    await app.close();
+  }
+});
+
+const ZOOM_STEPS = [0.1, 0.25, 0.33, 0.5, 0.67, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const percent = async (chip: Locator) => Number((await chip.textContent())?.replace("%", ""));
+
+/**
+ * Whole page on the document in `scroller`: the page being read fits the pane
+ * and the chip shows the level that takes; a zoom step goes on from it and
+ * Whole page again comes back to it; it is still set after a tab switch to
+ * `otherTab` and after a workspace switch; the chip resets to the width.
+ */
+async function wholePageRow(
+  page: Page,
+  scroller: () => Locator,
+  selector: string,
+  tab: string,
+  otherTab: string,
+  awayAndBack: (name: string) => Promise<void>,
+  shotName: string,
+) {
+  const b = bar(page);
+  const firstWidth = () =>
+    scroller().evaluate((el, sel) => el.querySelector(sel)!.getBoundingClientRect().width, selector);
+  /** The nth page's box inside the scroller's visible box. */
+  const inView = (n: number) =>
+    scroller().evaluate(
+      (el, [sel, nth]) => {
+        const pane = el.getBoundingClientRect();
+        const box = el.querySelectorAll(sel)[nth - 1].getBoundingClientRect();
+        return box.top >= pane.top - 1 && box.bottom <= pane.top + el.clientHeight + 1 && box.height > 100;
+      },
+      [selector, n] as const,
+    );
+  await expect(b.chip).toHaveText("100%");
+  const width100 = await firstWidth();
+  await b.pager.getByRole("button", { name: "Next page" }).click();
+  await expect(b.field).toHaveValue("2");
+
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "false");
+  await expect(b.check("Whole page")).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+  await b.check("Whole page").click();
+  await expect(b.menu).toHaveCount(0);
+  // The chip says the level Whole page gives: the page's width against 100%,
+  // once the pane has settled (a scrollbar that goes moves the fit a hair).
+  let level = 0;
+  await expect
+    .poll(async () => {
+      const before = await percent(b.chip);
+      await page.waitForTimeout(300);
+      level = await percent(b.chip);
+      return level === before && level === Math.round(((await firstWidth()) / width100) * 100);
+    })
+    .toBe(true);
+  expect(level).toBeLessThan(100);
+  await expect(b.field).toHaveValue("2");
+  await expect.poll(() => inView(2)).toBe(true);
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
+  if (SHOTS) {
+    await page.keyboard.press("Escape");
+    await shots(page, `${shotName}-whole-page`);
+    await b.open();
+  }
+
+  // A zoom step goes on from that level, and leaves Whole page.
+  await b.row("Zoom in").click();
+  const next = ZOOM_STEPS.find((step) => step * 100 > level + 0.5)!;
+  await expect(b.chip).toHaveText(`${Math.round(next * 100)}%`);
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "false");
+  // Whole page again comes back to it.
+  await b.check("Whole page").click();
+  await expect(b.chip).toHaveText(`${level}%`);
+
+  // Still set after a tab switch and a workspace switch, which unmount the viewer.
+  await page.getByRole("tab", { name: otherTab }).click();
+  await expect(page.getByRole("tab", { name: otherTab })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: tab }).click();
+  await expect(b.chip).toHaveText(`${level}%`, { timeout: 20_000 });
+  // The saved scroll comes back on the page being read, not on page 1.
+  await expect(b.field).toHaveValue("2");
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+  await awayAndBack(tab);
+  await expect(b.chip).toHaveText(`${level}%`, { timeout: 20_000 });
+  await expect(b.field).toHaveValue("2");
+  await expect.poll(async () => (await percent(b.chip)) === Math.round(((await firstWidth()) / width100) * 100)).toBe(true);
+  // Drawn again at that zoom, the page is still in the middle of the pane.
+  const offCentre = () =>
+    scroller().evaluate((el, sel) => {
+      const pane = el.getBoundingClientRect();
+      const box = el.querySelector(sel)!.getBoundingClientRect();
+      return Math.abs(box.left - pane.left - (pane.left + el.clientWidth - box.right));
+    }, selector);
+  await expect.poll(offCentre).toBeLessThan(3);
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "true");
+  await page.keyboard.press("Escape");
+
+  // Whole page again while it is on, or the chip: back to the width.
+  await b.open();
+  await b.check("Whole page").click();
+  await expect(b.chip).toHaveText("100%");
+  await b.open();
+  await b.check("Whole page").click();
+  await expect(b.chip).toHaveText(`${level}%`);
+  await b.chip.click();
+  await expect(b.chip).toHaveText("100%");
+  await b.open();
+  await expect(b.check("Whole page")).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Escape");
+}
+
+/** Runs a copy row; the clipboard then holds `expected` and View says Copied. */
+async function copyRow(app: ElectronApplication, page: Page, row: string, expected: string, shot?: { cwd: string; file: string; open: (name: string) => Promise<void> }) {
+  const b = bar(page);
+  await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+  await b.open();
+  await b.row(row).click();
+  await expect.poll(() => clipboardText(app)).toBe(expected);
+  await expect(b.view).toContainText("Copied");
+  if (SHOTS && shot) {
+    await mkdir(SHOTS, { recursive: true });
+    await page.screenshot({ path: join(SHOTS, `${shot.file}-copied.png`) });
+    // What landed on the clipboard, opened as a file in Studio.
+    await writeFile(join(shot.cwd, shot.file), expected);
+    await shot.open(shot.file);
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: join(SHOTS, `${shot.file}-pasted.png`) });
+  }
+}
+
+test("PDF: Whole page and Copy text, kept across a tab and a workspace switch", async () => {
+  test.setTimeout(240_000);
+  const { app, page, cwd, open, awayAndBack } = await studio();
+  try {
+    await open("memo.docx");
+    await expect(page.locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
+    await open("report.pdf");
+    const scroller = () =>
+      page.locator(".codara-find-scroller:visible").filter({ has: page.locator("[data-pdf-page]") });
+    await expect(scroller().locator('[data-pdf-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
+    await wholePageRow(page, scroller, "[data-pdf-page]", "report.pdf", "memo.docx", awayAndBack, "pdf");
+    const pages = Array.from({ length: 6 }, (_, i) => `Page ${i + 1}\n${i === 2 ? "A needle on this page." : "Plain text, made up."}`);
+    await copyRow(app, page, "Copy text", pages.join("\n\n"), SHOTS ? { cwd, file: "pdf-copied-text.txt", open } : undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+test("Word: Whole page, Copy text and Copy as Markdown, kept across a tab and a workspace switch", async () => {
+  test.setTimeout(240_000);
+  const { app, page, cwd, open, awayAndBack } = await studio();
+  try {
+    await open("report.pdf");
+    await expect(page.locator('[data-pdf-page="1"] canvas')).toBeVisible({ timeout: 20_000 });
+    await open("memo.docx");
+    const scroller = () => page.locator(".codara-find-scroller:visible").filter({ has: page.locator("section.docx") });
+    await expect(scroller().locator("section.docx")).toHaveCount(2, { timeout: 20_000 });
+    await wholePageRow(page, scroller, "section.docx", "memo.docx", "report.pdf", awayAndBack, "docx");
+
+    await open("plan.docx");
+    await expect(scroller().locator("section.docx")).toHaveCount(1, { timeout: 20_000 });
+    await copyRow(
+      app,
+      page,
+      "Copy text",
+      [
+        "Launch plan",
+        "Goals",
+        "Ship the first cut by Friday. Details on the site.",
+        "• Write the notes",
+        "  1. Check the numbers",
+        "• Send the memo",
+        "Owner\tTask",
+        "Ana\tDraft",
+        "Thanks.",
+      ].join("\n"),
+      SHOTS ? { cwd, file: "docx-copied-text.txt", open } : undefined,
+    );
+    if (SHOTS) await page.getByRole("tab", { name: "plan.docx" }).click();
+    await copyRow(
+      app,
+      page,
+      "Copy as Markdown",
+      [
+        "# Launch plan",
+        "",
+        "# Goals",
+        "",
+        "Ship the **first cut** by Friday. Details on [the site](https://example.com/plan).",
+        "",
+        "- Write the notes",
+        "    1. Check the numbers",
+        "- Send the memo",
+        "",
+        "| Owner | Task |",
+        "| --- | --- |",
+        "| Ana | Draft |",
+        "",
+        "Thanks.",
+      ].join("\n"),
+      SHOTS ? { cwd, file: "docx-copied-markdown.md", open } : undefined,
+    );
+
+    // No text: the clipboard keeps what it held, and the bar says so instead of Copied.
+    await open("blank.docx");
+    await expect(scroller().locator("section.docx")).toHaveCount(1, { timeout: 20_000 });
+    const b = bar(page);
+    await app.evaluate(({ clipboard }) => clipboard.writeText("before"));
+    await b.open();
+    await b.row("Copy text").click();
+    await expect(b.view).toContainText("No text to copy");
+    expect(await clipboardText(app)).toBe("before");
   } finally {
     await app.close();
   }

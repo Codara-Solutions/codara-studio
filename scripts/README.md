@@ -155,7 +155,7 @@ Most suites need only `npm install`. These are the exceptions:
 | A build in `out/` | `test-agent-socket.cjs`, `test-app-exit-electron.cjs` | Launches `out/main/index.js` under Electron with a temporary home. Run `npm run build` (which runs `electron-vite build` with a 4 GB heap) first. Without a build the app never writes its handshake file and the suite fails. |
 | The Electron binary | `test-agent-socket.cjs`, `test-trusted-sender.cjs` | Both boot a headless Electron from `node_modules`. |
 | `dbus-daemon`, `libnotify4`, `python3-gi`, Xvfb (Linux) | `test-notify-linux-click.cjs` | Runs a private bus with a fake notification server. Prints SKIP without them, and fails on CI. |
-| Playwright's Chromium | `test-chat-surface-routing.cjs`, `test-csv-preview-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
+| Playwright's Chromium | `test-chat-surface-routing.cjs`, `test-csv-preview-ui.cjs`, `test-editor-open-mode-ui.cjs`, `test-browser-cdp-session.cjs`, `test-browser-screenshot-locator.cjs`, `test-browser-devtools.cjs`, `test-browser-cdp-access.cjs`, `test-browser-insight.cjs`, `test-browser-capture-chromium.cjs`, `test-preview-waits.cjs`, `test-preview-dialogs.cjs`, `test-preview-find-outline.cjs`, `test-preview-console-filter.cjs`, `test-studio-csp.cjs`, `test-browser-code.cjs`, `test-git-read-pacing.cjs`, `test-git-panel-repo-switch.cjs` | Install it with `npx playwright install chromium`. Without it they print SKIP for the real-page checks. |
 | Real `git` | `test-worktrees.cjs`, `test-agent-worktrees.cjs`, `test-agent-worktree-base.cjs`, `test-agent-worktree-differential.cjs`, `test-worktree-cleanup.cjs`, `test-worktree-cleanup-agent.cjs`, `test-worktree-setup.cjs`, `test-git-auto-fetch-git.cjs`, `test-dev-update-hint.cjs`, `test-git-split-commits.cjs`, `test-git-optional-locks.cjs`, `test-git-stash.cjs`, `test-github-pull-request-git.cjs`, `test-review-diff.cjs`, `test-result-manifest.cjs`, `test-worker-diff.cjs`, `test-browser-storage-boundary.cjs`, `test-git-checkout-remote.cjs`, `test-rail-discovery-reads.cjs` | Most create throwaway repositories in a temp dir. `test-browser-storage-boundary.cjs` runs `git ls-files` on this checkout, so it needs a git clone. |
 | POSIX tools | `test-owned-process-tree-descendants.cjs` (needs `ps`), `test-pty-inherited-env.cjs` (skips its zsh probes without `/bin/zsh`), `test-ssh-keys.cjs` (skips key generation without `ssh-keygen`) | On Windows they run a reduced set of checks. |
 | A `codara-mobile` checkout next to this repo | `test-cora-history-interop.cjs`, `test-cora-run-interop.cjs`, and some checks in `test-remote-access.cjs` | They print `SKIP` when the sibling repo is missing, as on CI. |
@@ -700,26 +700,57 @@ saved groups), `test-workspace-reorder`, `test-workbench-routing`, `test-editor-
 `test-viewer-menu` (the viewer bar's View menu: its fixed section order,
 where a sub-menu opens in a wide and a 480 px pane, the rows each file type
 gets, and Find reaching the document inside a pane; `tests/e2e/viewer-bar-menu.spec.ts`
-runs the bar and menu on Markdown, HTML and code tabs in the built app),
+runs the bar and menu on Markdown, HTML and code tabs in the built app, and
+`tests/e2e/viewer-code-rows.spec.ts` the code editor's text size, full
+screen, Copy source and Go to line, the size kept through tab and workspace
+switches, with `VIEWER_CODE_SHOTS=<folder>` for its screenshots, and
+`tests/e2e/viewer-markdown-rows.spec.ts` the Markdown Outline, kept through
+the same switches, and Copy as rich text, with `VIEWER_MARKDOWN_SHOTS`),
 `test-viewer-menu-data` (the CSV table's and the workbook's View menus: the
 old View settings panel as rows, reading rows locked while a cell is edited,
 one column always shown, Source rows, rows and columns on a workbook's bar;
 `tests/e2e/viewer-bar-data.spec.ts` runs them in the built app),
 `test-viewer-menu-media` (the image's, players' and board's View menus: what
 their bars say, Playback in place of Zoom, no full screen for a sound, the
-volume row's steps; `tests/e2e/viewer-bar-media.spec.ts` runs them in the
-built app),
+volume row's steps, an image's Background and Copy image, a player's Speed
+and Loop; `tests/e2e/viewer-bar-media.spec.ts` runs them in the built app,
+and `tests/e2e/viewer-media-rows.spec.ts` proves the new rows there, the
+copied picture on the clipboard, and that what they set is kept through a
+tab and a workspace switch),
+`test-copy-image` (Copy image: a PNG copied as its own bytes, another type
+drawn to a PNG, a picture over 40 megapixels refused before any canvas, a
+failed read rejecting),
 `test-viewer-menu-copy` (the new data and board rows: Copy as Markdown table
 on a CSV table and a sheet, with pipes, line breaks, empty cells and the
 row and size caps; Copy as Markdown on a board, linked and unlinked cards;
 Freeze top row on a sheet; `tests/e2e/viewer-bar-data-copy.spec.ts` runs
 them in the built app, Freeze top row across a tab and a workspace switch),
+`test-file-views` (Settings, Editor, Remember the view per file: the store
+of each file's last view, its 500-file cap, SSH and local keys, what a
+hand-edited list keeps, the off switch, and the Preview or Edit choice for a
+first open; `tests/e2e/file-views-remembered.spec.ts` runs it in the built
+app), `test-editor-open-mode-ui` (heavy, Chromium: a new editor pane opens
+Markdown and HTML straight in the chosen mode, with no flash of the other,
+before its own preferences load),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
-these tabs had before and no new one, and the page field's page from the
-scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+these tabs had before, PDF's and Word's Whole page and copy rows, and the
+page field's page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts`
+runs them in the built app, Whole page kept across a tab and a workspace
+switch too), `test-document-text` (the text of Copy text on a PDF or Word
+tab and of Word's Copy as Markdown: headings, lists, tables, bold, links),
+`test-viewer-menu-slides` (a slides tab's rows: Slide strip, Whole slide,
+which is Whole page under a slide's name, From the start on F5 and Copy
+text, F5 shown only while no shortcut takes it, the width and whole-slide fits, the strip's and the show's keys, the strip's record on the tab and Whole
+slide saved as the zoom's page flag;
+`tests/e2e/viewer-bar-slides.spec.ts` runs them in the built app, through a
+workspace and a tab switch),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
-back in the document, so Escape leaves full screen),
+back in the document, so Escape leaves full screen; with Whole page on, a
+pane resize shows the page being read from its top, and the one read just
+before it after a scroll or a jump, but never while a saved scroll restores
+or has just come back; a zoom below 50% comes back at its level and Zoom out
+never zooms in, nor from a lowest zoom below 10%),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),
