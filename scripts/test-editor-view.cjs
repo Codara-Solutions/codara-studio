@@ -81,6 +81,19 @@ async function test(name, fn) {
     }
   });
 
+  await test("an HTML page's Phone, tablet and desktop is kept when on, can be turned off, and only true is read back", () => {
+    const record = view.mergeEditorView({ path: "/p/a.html", mode: "preview" }, "/p/a.html", { responsive: true });
+    assert.deepEqual(record, { path: "/p/a.html", mode: "preview", responsive: true });
+    assert.equal(view.mergeEditorView(record, "/p/a.html", { responsive: true }), record);
+    assert.equal(view.mergeEditorView(record, "/p/a.html", { zoom: { zoom: 1.1, fitted: false } }).responsive, true);
+    assert.equal(view.mergeEditorView(record, "/p/a.html", { mode: "edit" }).responsive, true, "kept for the next Preview");
+    assert.deepEqual(view.mergeEditorView(record, "/p/a.html", { responsive: false }), { path: "/p/a.html", mode: "preview" });
+    assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.html", responsive: true }), { path: "/p/a.html", responsive: true });
+    for (const bad of [false, "true", 1, null, {}]) {
+      assert.deepEqual(view.sanitizeEditorView({ path: "/p/a.html", responsive: bad }), { path: "/p/a.html" }, String(bad));
+    }
+  });
+
   await test("a record set for another file is not this file's (a reused preview tab)", () => {
     const record = { path: "/p/a.md", mode: "preview", zoom: { zoom: 2, fitted: false } };
     assert.equal(view.editorViewFor(record, "/p/b.md"), undefined);
@@ -168,6 +181,7 @@ async function test(name, fn) {
       zoom: { zoom: 0.8, fitted: true, page: true },
       editorZoom: 1.25,
       outline: true,
+      responsive: true,
       media: { background: "dark", speed: 1.5, loop: true },
       slides: { strip: true, slide: 3 },
       scroll: { preview: scroll },
@@ -179,6 +193,7 @@ async function test(name, fn) {
       zoom: { zoom: 0.8, fitted: true, page: true },
       editorZoom: 1.25,
       outline: true,
+      responsive: true,
       media: { background: "dark", speed: 1.5, loop: true },
       slides: { strip: true, slide: 3 },
       scroll: { preview: { ...scroll } },
@@ -188,6 +203,7 @@ async function test(name, fn) {
     for (const [patch, field] of [
       [{ editorZoom: 1.5 }, "editorZoom"],
       [{ outline: false }, "outline"],
+      [{ responsive: false }, "responsive"],
       [{ media: { loop: false } }, "media"],
       [{ freezeTopRow: true }, "freezeTopRow"],
       [{ slides: { strip: true, slide: 4 } }, "slides"],

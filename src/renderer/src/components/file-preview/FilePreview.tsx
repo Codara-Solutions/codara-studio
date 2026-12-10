@@ -26,6 +26,8 @@ interface Props {
   // tab (dirty dot in the strip, git refresh on save).
   onWhiteboardDirtyChange?: (dirty: boolean) => void;
   onWhiteboardSaved?: (path: string) => void;
+  // HTML-only: the page at phone, tablet and desktop widths, while set.
+  htmlResponsive?: { onClose: () => void };
 }
 
 // FilePreview — visual host for image / svg / pdf / video / audio / docx files.
@@ -39,6 +41,7 @@ export default function FilePreview({
   forceLocalToolbar,
   onWhiteboardDirtyChange,
   onWhiteboardSaved,
+  htmlResponsive,
 }: Props) {
   const [stat, setStat] = useState<{ size: number; mtimeMs: number } | null>(null);
   const [missing, setMissing] = useState(false);
@@ -196,7 +199,7 @@ export default function FilePreview({
             </div>
           }
         >
-          <HtmlPreview path={path} mtimeMs={stat?.mtimeMs ?? 0} />
+          <HtmlPreview path={path} mtimeMs={stat?.mtimeMs ?? 0} responsive={htmlResponsive} />
         </Suspense>
       </div>
     );

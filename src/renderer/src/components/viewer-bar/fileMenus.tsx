@@ -1,4 +1,5 @@
 import { DevToolsIcon, ExternalLinkIcon, ReloadIcon } from "../icons";
+import { DevicesIcon } from "../Preview/capture/icons";
 import { CopyIcon, ExitFullScreenIcon, FullScreenIcon } from "../Preview/toolbar/icons";
 import { zoomPercent } from "../zoom/zoom-math";
 import { ctrl, type Chord } from "../../shortcuts/chord";
@@ -12,7 +13,8 @@ import type { ViewerZoomHandle } from "./viewerControls";
 // (a code file, or Markdown and HTML in Edit) has its text size, full screen
 // on F11 and Go to line on Ctrl G; these keys are the editor's own, so they
 // act only while it has focus. A Markdown preview adds its Outline, and any
-// Markdown tab Copy as rich text.
+// Markdown tab Copy as rich text. An HTML preview adds Phone, tablet and
+// desktop, the browser pane's sizes view on the file.
 
 export type FileMenuKind = "markdown" | "html" | "code";
 
@@ -35,6 +37,8 @@ export interface FileMenuInput {
   wrap: { on: boolean; chord?: Chord } | null;
   /** The Markdown preview's outline beside the text: null where it is not offered. */
   outline?: boolean | null;
+  /** An HTML preview at phone, tablet and desktop widths (the browser's sizes view): null where it is not offered. */
+  responsive?: boolean | null;
   /** Find's bound keys; none when the user unbound them. */
   findChord?: Chord;
   /** Share as link is set up and the file may be shared. */
@@ -51,6 +55,7 @@ export interface FileMenuInput {
     toggleFullscreen: () => void;
     toggleWrap: () => void;
     toggleOutline: () => void;
+    toggleResponsive: () => void;
     share: () => void;
     copySource: () => void;
     copyRichText: () => void;
@@ -95,6 +100,15 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   }
   if (kind === "markdown" && input.preview && input.outline != null) {
     view.push({ id: "outline", icon: <OutlineIcon />, label: "Outline", checked: input.outline, onSelect: run.toggleOutline });
+  }
+  if (kind === "html" && input.preview && input.responsive != null) {
+    view.push({
+      id: "responsive",
+      icon: <DevicesIcon size={13} />,
+      label: "Phone, tablet and desktop",
+      checked: input.responsive,
+      onSelect: run.toggleResponsive,
+    });
   }
   if (input.fullscreen !== null) {
     // In the editor, Escape stays the editor's (Vim, find, completion), so

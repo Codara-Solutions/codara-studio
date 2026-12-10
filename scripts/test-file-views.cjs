@@ -138,6 +138,15 @@ async function test(name, fn) {
     assert.ok(!JSON.stringify(files).includes("contents"), "no file contents in the store");
   });
 
+  await test("an HTML page's Phone, tablet and desktop is remembered with its record, through a saved list", () => {
+    const page = { path: "/p/page.html", mode: "preview", responsive: true };
+    const files = views.rememberFileView([], page);
+    assert.deepEqual(views.recallFileView(files, "/p/page.html"), page);
+    const saved = views.sanitizeFileViews(JSON.parse(JSON.stringify({ files })));
+    assert.deepEqual(views.recallFileView(saved, "/p/page.html"), page);
+    assert.deepEqual(views.rememberFileView([], { path: "/p/page.html", responsive: "yes" }), []);
+  });
+
   await test("a saved list keeps only well-formed records, one per file, at most the cap", () => {
     assert.deepEqual(views.sanitizeFileViews(null), []);
     assert.deepEqual(views.sanitizeFileViews({ files: "x" }), []);
