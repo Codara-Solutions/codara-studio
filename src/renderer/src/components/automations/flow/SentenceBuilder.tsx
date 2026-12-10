@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CreateScheduledJobInput, ScheduledJob } from "@shared/types";
 import { costForecast } from "../cost-forecast";
 import { MoneyText } from "../MoneyText";
@@ -53,6 +53,8 @@ export default function SentenceBuilder({
   onCreate,
   onCancel,
   onOpenFlow,
+  initialDraft,
+  onDraftChange,
 }: {
   workspaceId: string;
   workspaceName: string;
@@ -60,8 +62,15 @@ export default function SentenceBuilder({
   onCreate: (input: CreateScheduledJobInput) => void;
   onCancel: () => void;
   onOpenFlow: (from: { seed?: ScheduledJob; preset?: LoomPreset; name?: string }) => void;
+  /** The form as it was left, before a workspace switch unmounted it. */
+  initialDraft?: SentenceDraft;
+  /** Every state of the form, kept so a workspace switch does not lose it. */
+  onDraftChange?: (draft: SentenceDraft) => void;
 }): React.ReactElement {
-  const [draft, setDraft] = useState<SentenceDraft>(emptySentence);
+  const [draft, setDraft] = useState<SentenceDraft>(() => ({ ...emptySentence(), ...initialDraft }));
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
+  useEffect(() => onDraftChangeRef.current?.(draft), [draft]);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const set = (patch: Partial<SentenceDraft>): void => setDraft((d) => ({ ...d, ...patch }));
   const ctx = { workspaceId, workspaceName, cwd };
