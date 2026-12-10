@@ -720,11 +720,15 @@ row and size caps; Copy as Markdown on a board, linked and unlinked cards;
 Freeze top row on a sheet; `tests/e2e/viewer-bar-data-copy.spec.ts` runs
 them in the built app, Freeze top row across a tab and a workspace switch),
 `test-viewer-menu-documents` (the PDF, Word and slides bar: the menu rows
-these tabs had before and no new one, and the page field's page from the
-scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in the built app),
+these tabs had before, PDF's and Word's Whole page, and the page field's
+page from the scroll; `tests/e2e/viewer-bar-documents.spec.ts` runs them in
+the built app, Whole page kept across a tab and a workspace switch too),
 `test-document-pager-ui` (heavy, Chromium: a page jump from the bar wins over
 a saved-scroll restore still running, and after Next or Previous focus is
-back in the document, so Escape leaves full screen),
+back in the document, so Escape leaves full screen; with Whole page on, a
+pane resize shows the page being read from its top, but never while a saved
+scroll restores or has just come back; a zoom below 50% comes back at its
+level and Zoom out never zooms in, nor from a lowest zoom below 10%),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),

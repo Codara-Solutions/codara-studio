@@ -22,7 +22,7 @@ export default function DocumentBar({
   shown,
 }: {
   store: ViewerControlsStore;
-  menu: Omit<DocumentMenuInput, "zoom">;
+  menu: Omit<DocumentMenuInput, "zoom" | "document">;
   viewButtonRef: RefObject<HTMLButtonElement>;
   boundsRef: RefObject<HTMLElement | null>;
   notice: string | null;
@@ -30,7 +30,7 @@ export default function DocumentBar({
   menuZIndex?: number;
   shown: boolean;
 }) {
-  const { zoom, pager } = useViewerControls(store);
+  const { zoom, pager, document } = useViewerControls(store);
   return (
     <ViewerBar
       left={pager ? <DocumentPager pager={pager} /> : null}
@@ -45,7 +45,7 @@ export default function DocumentBar({
           />
         ) : null
       }
-      menu={documentViewMenu({ ...menu, zoom: zoom ?? null })}
+      menu={documentViewMenu({ ...menu, zoom: zoom ?? null, document: document ?? null })}
       viewButtonRef={viewButtonRef}
       boundsRef={boundsRef}
       notice={notice}

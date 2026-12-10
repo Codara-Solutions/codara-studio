@@ -13,6 +13,17 @@
 //   - After Next or Previous, Escape leaves full screen and focus is back in
 //     the document, where the zoom keys work; Escape in the field still only
 //     drops what was typed.
+//   - Whole page and the zoom chip agree: the chip shows its level, a zoom
+//     step goes on from what the chip shows, and Whole page comes back.
+//   - With Whole page on, a pane resize shows the page being read from its
+//     top again, not part way down it.
+//   - A zoom below 50% (Whole page's own floor) comes back at its level when
+//     the tab mounts before the page is measured, and Zoom out never zooms in
+//     once the pane grows and the floor is back at 50%.
+//   - A tab reopened in Whole page keeps its saved scroll when the level moves
+//     while that scroll restores (a scrollbar that comes with the pages).
+//   - A viewer whose lowest zoom is below 10% (a very wide image's fit) keeps
+//     it: Zoom out never zooms in from there.
 //
 //   node scripts/test-document-pager-ui.cjs
 
@@ -45,10 +56,10 @@ async function launchBrowser() {
 // Pages of mixed heights, so the scroll height never matches the saved one
 // and the restore keeps writing for its whole run (about 1.5 s).
 const HARNESS = `
-  import React, { useMemo, useRef } from "react";
+  import React, { useEffect, useMemo, useRef, useState } from "react";
   import { createRoot } from "react-dom/client";
   import DocumentBar from "./src/renderer/src/components/viewer-bar/DocumentBar";
-  import { usePublishDocumentPager } from "./src/renderer/src/components/viewer-bar/documentPager";
+  import { usePublishDocumentPager, usePublishDocumentRows } from "./src/renderer/src/components/viewer-bar/documentPager";
   import { createViewerControlsStore, usePublishViewerControl, ViewerControlsContext } from "./src/renderer/src/components/viewer-bar/viewerControls";
   import { useViewerZoom } from "./src/renderer/src/components/zoom/useViewerZoom";
   import { ViewerMemoryContext } from "./src/renderer/src/components/viewerMemory";
@@ -56,21 +67,57 @@ const HARNESS = `
 
   const HEIGHTS = [900, 500, 1300, 700, 1100, 600];
   const params = new URLSearchParams(location.search);
+  // A zoom saved on the tab, without Whole page.
+  const savedZoom = params.get("zoom") ? Number(params.get("zoom")) : undefined;
+  // saved=1: a saved scroll; saved=2: the same, on a tab saved in Whole page;
+  // saved=3: as 2, but saved at the size the document has now, so the restore
+  // ends at once. As in the PDF viewer, the page field is ready (and reads
+  // page 1) before the restore may start (window.__restore), and the level
+  // moves right behind the restore (bump, in Viewer).
+  const savedScroll = { preview: { top: 3000, left: 0, height: 5000, width: 800 } };
+  const wholePageZoom = { zoom: 1, fitted: true, page: true };
   const saved = params.get("saved") === "1"
-    ? { scroll: { preview: { top: 3000, left: 0, height: 5000, width: 800 } } }
-    : undefined;
-  const memory = { read: () => saved, save: () => {} };
+    ? { scroll: savedScroll }
+    : params.get("saved") === "2"
+      ? { scroll: savedScroll, zoom: wholePageZoom }
+      : savedZoom !== undefined
+        ? { zoom: { zoom: savedZoom, fitted: false } }
+        : undefined;
+  const bump = params.get("saved") === "3";
+  const savedNow = () => {
+    const el = document.querySelector(".scroller");
+    return { scroll: { preview: { top: 1000, left: 0, height: el ? el.scrollHeight : 5000, width: el ? el.scrollWidth : 800 } }, zoom: wholePageZoom };
+  };
+  // The viewer's lowest zoom, as an image passes it (its fit, when below 10%).
+  const minZoom = params.get("min") ? Number(params.get("min")) : undefined;
+  const memory = { read: () => (bump ? savedNow() : saved), save: () => {} };
+  // A Whole page level the chip rounds to a zoom step (66.6% shows as 67%).
+  // window.__setPane resizes the pane and gives Whole page's level for it,
+  // as the PDF and Word viewers measure it (undefined: not measured yet).
+  const startPageZoom = params.get("page") ? Number(params.get("page")) : undefined;
 
   function Viewer() {
     const rootRef = useRef(null);
     const scrollRef = useRef(null);
-    const { zoom, apply, focus, stopScrollRestore } = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: 0.5, max: 3 });
+    const [pane, setPane] = useState({ height: 500, pageZoom: startPageZoom });
+    window.__setPane = setPane;
+    const { pageZoom } = pane;
+    // As PdfPreview and DocxPreview: Whole page can fit below 50%.
+    const [enabled, setEnabled] = useState(!bump);
+    window.__restore = () => setEnabled(true);
+    const viewerZoom = useViewerZoom({ rootRef, scrollerRef: scrollRef, min: minZoom ?? Math.min(0.5, pageZoom ?? 0.5), max: 3, pageZoom, enabled });
+    const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
     usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
-    usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
+    const pager = usePublishDocumentPager({ scrollerRef: scrollRef, selector: ".page", unit: "page", ready: true, layout: zoom, stopScrollRestore });
+    usePublishDocumentRows({ ready: pageZoom !== undefined, zoom: viewerZoom, pager });
+    // After the hooks above, so it runs right behind the restore's own effect.
+    useEffect(() => {
+      if (bump && enabled) setPane({ height: 500, pageZoom: 0.52 });
+    }, [enabled]);
     window.__zoom = zoom;
     return (
-      <div ref={rootRef} className="viewer-root" style={{ height: 500 }}>
-        <div ref={scrollRef} className="scroller" tabIndex={-1} style={{ height: 500, overflow: "auto", paddingTop: 16 }}>
+      <div ref={rootRef} className="viewer-root" style={{ height: pane.height }}>
+        <div ref={scrollRef} className="scroller" tabIndex={-1} style={{ height: pane.height, overflow: "auto", paddingTop: 16 }}>
           {HEIGHTS.map((h, i) => (
             <div key={i} className="page" style={{ height: h * zoom, marginBottom: 16, background: "#ddd" }}>page {i + 1}</div>
           ))}
@@ -140,7 +187,8 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    const url = (saved) => `file://${path.join(directory, "index.html")}?saved=${saved ? 1 : 0}`;
+    const url = (saved, wholePage = "", zoom = "", min = "") =>
+      `file://${path.join(directory, "index.html")}?saved=${typeof saved === "number" ? saved : saved ? 1 : 0}&page=${wholePage}&zoom=${zoom}&min=${min}`;
     const field = page.getByRole("textbox", { name: /^Page, of 6$/ });
     const scrollTop = () => page.locator(".scroller").evaluate((el) => el.scrollTop);
     const frames = (n) =>
@@ -201,6 +249,118 @@ async function main() {
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "true");
       await page.keyboard.press("Escape");
       await expect(page.locator("[data-fullscreen]")).toHaveAttribute("data-fullscreen", "false");
+    });
+
+    await test("Whole page and the chip agree: its level, a step on from it, and back to it", async () => {
+      await page.goto(url(false, "0.666"));
+      const chip = page.getByTestId("viewer-zoom-level");
+      const view = page.getByRole("button", { name: "View", exact: true });
+      const wholePage = page.getByRole("menuitemcheckbox", { name: "Whole page" });
+      await expect(chip).toHaveText("100%");
+      await view.click();
+      await expect(wholePage).toHaveAttribute("aria-checked", "false");
+      await wholePage.click();
+      await expect(chip).toHaveText("67%");
+      // 66.6% rounds to the 67% step: Zoom in goes on to 80%, not to "67%" again.
+      await view.click();
+      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await expect(chip).toHaveText("80%");
+      // A zoom row leaves the menu open.
+      await expect(wholePage).toHaveAttribute("aria-checked", "false");
+      await wholePage.click();
+      await expect(chip).toHaveText("67%");
+      // Zoom out from it goes to the step below what the chip shows.
+      await view.click();
+      await page.getByRole("menuitem", { name: "Zoom out" }).click();
+      await expect(chip).toHaveText("50%");
+      await wholePage.click();
+      await expect(chip).toHaveText("67%");
+      // Choosing it while it is on goes back to the width.
+      await view.click();
+      await wholePage.click();
+      await expect(chip).toHaveText("100%");
+    });
+
+    await test("with Whole page on, a pane resize shows the page being read from its top", async () => {
+      await page.goto(url(false, "0.5"));
+      const view = page.getByRole("button", { name: "View", exact: true });
+      await field.fill("3");
+      await field.press("Enter");
+      await view.click();
+      await page.getByRole("menuitemcheckbox", { name: "Whole page" }).click();
+      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("50%");
+      await frames(5);
+      // Page 3's top below the scroller's top padding.
+      const offset = () =>
+        page.locator(".scroller").evaluate((el) => el.querySelectorAll(".page")[2].getBoundingClientRect().top - el.getBoundingClientRect().top);
+      assert.ok(Math.abs((await offset()) - 16) <= 1, "page 3 shows from its top");
+      // The pane grows: Whole page follows it, every page grows with it.
+      await page.evaluate(() => window.__setPane({ height: 700, pageZoom: 0.7 }));
+      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("70%");
+      await frames(5);
+      assert.ok(Math.abs((await offset()) - 16) <= 1, `page 3 still shows from its top (at ${await offset()})`);
+      await expect(field).toHaveValue("3");
+    });
+
+    await test("a zoom below 50% comes back before the page is measured, and Zoom out never zooms in", async () => {
+      const chip = page.getByTestId("viewer-zoom-level");
+      const view = page.getByRole("button", { name: "View", exact: true });
+      const zoomOut = page.getByRole("menuitem", { name: "Zoom out" });
+      // The tab mounts again (a tab or workspace switch) at 40%, saved while
+      // Whole page gave 40%, and its page is not measured yet.
+      await page.goto(url(false, "", "0.4"));
+      await expect(chip).toHaveText("40%");
+      // The page is measured in a pane where Whole page fits at 70%: the
+      // floor is back at 50%, and Zoom out stays where it is.
+      await page.evaluate(() => window.__setPane({ height: 500, pageZoom: 0.7 }));
+      await view.click();
+      await zoomOut.click();
+      await expect(chip).toHaveText("40%");
+      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await expect(chip).toHaveText("50%");
+      await zoomOut.click();
+      await expect(chip).toHaveText("50%");
+    });
+
+    await test("a tab reopened in Whole page keeps its saved scroll when the level moves while it restores", async () => {
+      // A scrollbar that comes with the pages moves Whole page's level while
+      // the saved scroll is still restoring; no jump to a page may stop it.
+      await page.goto(url(2, "0.5"));
+      await expect(field).toBeVisible();
+      await page.evaluate(() => window.__setPane({ height: 500, pageZoom: 0.52 }));
+      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("52%");
+      await frames(5);
+      const { top, height } = await page.locator(".scroller").evaluate((el) => ({ top: el.scrollTop, height: el.scrollHeight }));
+      assert.ok(Math.abs(top - (3000 / 5000) * height) <= 2, `the saved place is still restoring (at ${top} of ${height})`);
+    });
+
+    await test("a tab reopened in Whole page keeps its saved scroll when the level moves right after the restore", async () => {
+      // The restore ends as soon as the pages have their saved size. The
+      // scrollbar that comes with them moves the level in that same frame,
+      // before the page field has read the place: no jump to page 1.
+      await page.goto(url(3, "0.5"));
+      await expect(field).toHaveValue("1");
+      await page.evaluate(() => window.__restore());
+      await expect(page.getByTestId("viewer-zoom-level")).toHaveText("52%");
+      await frames(10);
+      assert.ok((await scrollTop()) >= 900, `the saved place is kept (at ${await scrollTop()})`);
+      await expect(field).not.toHaveValue("1");
+    });
+
+    await test("an image whose fit is below 10% keeps that fit as its lowest zoom", async () => {
+      const chip = page.getByTestId("viewer-zoom-level");
+      const view = page.getByRole("button", { name: "View", exact: true });
+      const zoomOut = page.getByRole("menuitem", { name: "Zoom out" });
+      // As ImagePreview: min is the fit (5%), and the saved zoom sits at it.
+      await page.goto(url(false, "", "0.05", "0.05"));
+      await expect(chip).toHaveText("5%");
+      await view.click();
+      await zoomOut.click();
+      await expect(chip).toHaveText("5%");
+      await page.getByRole("menuitem", { name: "Zoom in" }).click();
+      await expect(chip).toHaveText("10%");
+      await zoomOut.click();
+      await expect(chip).toHaveText("5%");
     });
 
     assert.deepEqual(errors, []);

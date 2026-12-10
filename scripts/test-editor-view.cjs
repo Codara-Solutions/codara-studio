@@ -108,6 +108,19 @@ async function test(name, fn) {
     );
   });
 
+  await test("Whole page rides on the zoom: kept, compared and sanitized with it", () => {
+    const page = { path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true, page: true } };
+    assert.deepEqual(view.sanitizeEditorView(JSON.parse(JSON.stringify(page))), page);
+    assert.deepEqual(
+      view.sanitizeEditorView({ path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true, page: "yes" } }),
+      { path: "/p/a.pdf", zoom: { zoom: 0.54, fitted: true } },
+    );
+    assert.equal(view.mergeEditorView(page, "/p/a.pdf", { zoom: { zoom: 0.54, fitted: true, page: true } }), page);
+    const width = view.mergeEditorView(page, "/p/a.pdf", { zoom: { zoom: 0.54, fitted: true } });
+    assert.notEqual(width, page, "leaving Whole page for the width fit is a change");
+    assert.deepEqual(width.zoom, { zoom: 0.54, fitted: true });
+  });
+
   await test("a sheet's Freeze top row is kept with the record, off as well as on, and only as a boolean", () => {
     const record = { path: "/p/a.xlsx", zoom: { zoom: 1.1, fitted: false } };
     const frozen = view.mergeEditorView(record, "/p/a.xlsx", { freezeTopRow: true });
