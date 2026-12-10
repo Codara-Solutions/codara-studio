@@ -30,6 +30,8 @@ export interface ViewerPagerHandle {
 
 export interface ViewerControls {
   zoom?: ViewerZoomHandle;
+  /** The code editor's text size, while the editor is on screen. */
+  editorZoom?: ViewerZoomHandle;
   pager?: ViewerPagerHandle;
   reload?: () => void;
   devTools?: () => void;
