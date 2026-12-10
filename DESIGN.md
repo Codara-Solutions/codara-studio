@@ -1932,11 +1932,13 @@ terminal, where the agent is.
   answer and works again, ends its turn or its pane closes, not a minute
   later, and an alert for it he has not seen keeps the rail's needs you but
   not the card (9 Dec 2026: a trust question answered at once stayed a card,
-  counted in the header, while the agent answered prompts). The cards sit
-  above the thread, not in it, so they stay in view while the thread keeps its
-  newest end in view; past 45% of the panel they scroll on their own. With no
-  card, one quiet line says "Nothing needs you in this tab."; with no card and
-  no thread, a calm card says "You're caught up".
+  counted in the header, while the agent answered prompts). The panel has one
+  scroll (10 Dec 2026: the cards sat above the thread with a scroll of their
+  own, and the owner wanted "all one single scroll"): the cards end the
+  thread, after its newest exchange, which is where the thread opens, and the
+  header's count says how many there are when they are out of view. With no
+  card, one quiet line there says "Nothing needs you in this tab."; with no
+  card and no thread, a calm card says "You're caught up".
 - An ask stays open until it is settled (9 Dec 2026: agents reprinted every
   open ask in every message, 3.4 times per ask, because a report that left
   one out closed it). A report adds its asks and never closes one by leaving

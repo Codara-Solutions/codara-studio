@@ -33,6 +33,8 @@ export interface MenuItemRow {
   checked?: boolean;
   /** The current choice of a list, shown before its sub-menu arrow. */
   value?: string;
+  /** Muted monospace text after the label, cut short when long, as the id a row copies. */
+  hint?: string;
   /** A list to choose from: the row opens a sub-menu. */
   options?: MenuOption[];
   /**
@@ -63,12 +65,17 @@ export interface ZoomRowSpec {
   onZoomIn: () => void;
   /** Back to how the file opened. */
   onReset: () => void;
+  /** What a click on the level does, for its tooltip; a browser tab says "Click to reset to 100%". */
+  resetHint?: string;
   /**
    * Gives the zoomed viewer focus. Called as the menu closes after a step, so
    * the zoom keys reach the document and not the whole window.
    */
   focus?: () => void;
 }
+
+/** What a click on a file's zoom level does: the chip's and the zoom row's tooltip. */
+export const RESET_TO_OPENED = "Click to go back to how the file opened";
 
 export interface ViewMenuSpec {
   zoom?: ZoomRowSpec | null;
