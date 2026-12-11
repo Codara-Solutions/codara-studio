@@ -46,7 +46,7 @@ import { nativeGrokProfileStore } from "./native-grok-profile-runtime";
  * with the header first, then at most one line per CLI. A CLI on the System
  * login omits its line (absence is the value): the hook unsets what it set,
  * and the CLI uses its own home as in any other terminal app. The dialog
- * line only follows a Claude line, while "Continue after an account switch"
+ * line only follows a Claude line, while "Continue Claude sessions after a switch"
  * is on (claude-cli-profile-environment.ts says why). The hooks
  * accept version 1 files too; the header version is informational. The revision
  * strictly increases on every write, so a shell that missed an intermediate

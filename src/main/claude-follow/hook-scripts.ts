@@ -63,7 +63,7 @@ export interface ClaudeFollowHookInput {
   /** The live slot, spelled exactly as Codara's own panes pass it. */
   liveConfigDir: string;
   /**
-   * "Continue after an account switch" is on: the live-slot branch also sets
+   * "Continue Claude sessions after a switch" is on: the live-slot branch also sets
    * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 for that child, unless the person
    * set it (claude-cli-profile-environment.ts says why).
    */

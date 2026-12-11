@@ -107,12 +107,8 @@ export function buildClaudeCliProfileEnvironment(
 export const CLAUDE_ACCOUNT_DIALOG_ENV = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
 export const CLAUDE_ACCOUNT_DIALOG_MARK_ENV = "SPARK_CLAUDE_ACCOUNT_DIALOG_SET";
 
-/**
- * The environment with the dialog turned off when `on` (a launch in the live
- * slot with the setting on). A value the person set wins, and a value an
- * outer Codara pane set (a Studio started from one) is dropped first: it is
- * not the person's. The caller's object is never mutated.
- */
+/** The dialog off when `on`. A value the person set wins; one an outer Codara
+ * pane marked is dropped first. The caller's object is never mutated. */
 export function withClaudeAccountDialogOff(
   baseEnv: NodeJS.ProcessEnv,
   on: boolean,

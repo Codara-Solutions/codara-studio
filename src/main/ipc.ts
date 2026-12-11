@@ -1474,9 +1474,8 @@ export function registerIpc(): void {
           .then(({ applyClaudeFollowSetting }) => applyClaudeFollowSetting())
           .catch(() => undefined);
       }
-      // "Continue after an account switch" reaches open Codara shells through
-      // the pointer and terminals outside Codara through their scripts; a
-      // Claude Code already running keeps the environment it started with.
+      // Open Codara shells follow through the pointer, terminals outside Codara
+      // through their scripts; a running Claude Code keeps its environment.
       if (args.key === "claudeSkipAccountPrompt") {
         void import("./orchestration/active-cli-env-pointer")
           .then(({ refreshActiveCliEnvPointer }) => refreshActiveCliEnvPointer())

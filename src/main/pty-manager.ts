@@ -48,10 +48,7 @@ import { buildCodexCliSharedEnvironment } from "./orchestration/codex-cli-profil
 import { inspectNativeCliProcesses, nativeCliPtyRoots } from "./orchestration/native-cli-process-shutdown";
 import { isCodaraManagedCliPath } from "./orchestration/codara-managed-cli-roots";
 import { buildGrokCliProfileEnvironment } from "./orchestration/grok-cli-profile-execution";
-import {
-  buildClaudeCliProfileEnvironment,
-  withClaudeAccountDialogOff,
-} from "./orchestration/claude-cli-profile-environment";
+import { buildClaudeCliProfileEnvironment, withClaudeAccountDialogOff } from "./orchestration/claude-cli-profile-environment";
 import {
   acquireNativeCodexProfileLease,
   resolveFrozenNativeCodexProfile,
@@ -251,7 +248,7 @@ function createSessionGeneration(id: string): string {
   return `${id}:${Date.now().toString(36)}:${nextSessionGeneration.toString(36)}`;
 }
 
-/** Settings, Accounts, "Continue after an account switch"; on unless turned off. */
+/** Settings, Accounts, "Continue Claude sessions after a switch"; on unless turned off. */
 async function claudeSkipAccountPromptSetting(): Promise<boolean> {
   const preferences = await loadPreferences().catch(() => null);
   return preferences?.claudeSkipAccountPrompt !== false;
@@ -543,11 +540,8 @@ export interface SpawnOptions {
    * worker, agent and caller-selected panes never carry it.
    */
   plainShellFollowsActiveAccount?: boolean;
-  /**
-   * The pane runs Claude Code in Codara's live slot with "Continue after an
-   * account switch" on: it gets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless
-   * the person set that variable. Set by spawn() itself, never accepted over IPC.
-   */
+  /** Codara's live slot with "Continue Claude sessions after a switch" on: the pane gets
+   * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless the person set it. Set by spawn(), never over IPC. */
   claudeAccountDialogOff?: boolean;
   /**
    * A user-launched agent pane (a Claude/Codex/Grok autorun, a restore, or a
