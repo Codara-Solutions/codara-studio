@@ -16018,6 +16018,14 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
     return;
   }
   const run = await requireRun(runId);
+  // A copied or renamed folder keeps the id of the run it came from. Every
+  // step below acts on that id, so it would delete the other run: remove only
+  // the folder asked for, which nothing else reads or writes.
+  if (run.id !== runId) {
+    if (basename(runId) !== runId || runId.startsWith(".")) throw new Error(`Not a run folder: ${runId}`);
+    await rmRunDirHard(runDir(runId));
+    return;
+  }
   if (run.workflow && workflowRunControls) await workflowRunControls.discard(run.id);
   const sandboxBlockers = unreconciledSandboxAttempts(run);
   if (sandboxBlockers.length > 0) {
