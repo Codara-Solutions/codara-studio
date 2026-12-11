@@ -1691,7 +1691,11 @@ export function noteTerminalHookEvent(
           now,
         );
         if (scheduledNote) tanLog(`pane=${w.paneId} ${scheduledNote}`);
-        saveCronHolds(w, now, sessionId);
+        // A tool hook left from before a restart, replayed before the pane's
+        // resume, must not forget the holds that resume will need.
+        if (w.scheduledSession !== null && !(Number.isFinite(hookAt) && hookAt < w.scheduledSessionAt)) {
+          saveCronHolds(w, now, sessionId);
+        }
       }
       // The board shows the tool running now, not the last one that ran.
       if (w.pendingToolCalls === 0 && w.activity.tool !== null) noteActivity(w, { tool: null });

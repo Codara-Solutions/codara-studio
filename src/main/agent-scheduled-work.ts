@@ -168,7 +168,7 @@ export interface SavedCronHold {
 }
 
 /** Until when a cron keeps the pane awake. */
-export function cronHoldUntil(cron: Omit<SavedCronHold, "id">): number {
+function cronHoldUntil(cron: Omit<SavedCronHold, "id">): number {
   if (cron.recurring) return cron.createdAt + RECURRING_CRON_HOLD_MS;
   if (cron.fireAt === null) return cron.createdAt + ONE_SHOT_UNKNOWN_HOLD_MS;
   // A time already past when the answer arrives matches again a day or a
@@ -182,7 +182,7 @@ export function cronHoldUntil(cron: Omit<SavedCronHold, "id">): number {
  * closed and a recurring job past the runtime's 7-day expiry are not held:
  * nothing is left for them to fire.
  */
-export function restorableCrons(
+function restorableCrons(
   saved: readonly SavedCronHold[],
   now: number,
 ): { kept: SavedCronHold[]; dropped: Array<{ id: string; why: string }> } {

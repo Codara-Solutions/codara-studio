@@ -2294,6 +2294,10 @@ async function main() {
     const judged = (pane) => shared.judgeAgentEvidence({ ...after.terminalAgentHibernationEvidence(pane), chipState: "idle" }, "claude");
     check("a restored pane holds nothing before its session is back", ids.every((pane) => held(pane) === null));
 
+    // A tool the quit interrupted, replayed from the hook backlog before r1's resume.
+    after.noteTerminalHookEvent("r1", "PostToolUseFailure", { session_id: "s-r1", tool_name: "Bash", tool_input: { command: "sleep 100" } }, iso(T));
+    check("a tool hook replayed before the resume keeps the saved holds", saved.has("r1"));
+
     // r1: resumed; its transcript has a CronDelete from before the save only.
     const r1Transcript = transcript("s-r1", cronDeleteLines(T - 2 * 60 * MIN, "cron-r1"));
     after.noteTerminalHookEvent("r1", "SessionStart", { session_id: "s-r1", source: "resume", transcript_path: r1Transcript }, iso(T + MIN));
