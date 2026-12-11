@@ -321,6 +321,10 @@ function normalize(
       typeof src.claudeFollowsActiveAccount === "boolean"
         ? src.claudeFollowsActiveAccount
         : DEFAULT_PREFERENCES.claudeFollowsActiveAccount,
+    claudeSkipAccountPrompt:
+      typeof src.claudeSkipAccountPrompt === "boolean"
+        ? src.claudeSkipAccountPrompt
+        : DEFAULT_PREFERENCES.claudeSkipAccountPrompt,
     keepAwakeMode: normalizeKeepAwakeMode(src.keepAwakeMode),
     keepAwakeLidClosed:
       typeof src.keepAwakeLidClosed === "boolean"
@@ -520,6 +524,13 @@ export async function loadPreferences(): Promise<AppPreferences> {
       loading = null;
     });
   return loading;
+}
+
+/** Settings, Accounts, "Continue Claude sessions after a switch": on unless
+ * the person turned it off. Every launch path reads it here. */
+export async function claudeSkipAccountPrompt(): Promise<boolean> {
+  const preferences = await loadPreferences().catch(() => null);
+  return preferences?.claudeSkipAccountPrompt !== false;
 }
 
 type PreferenceListener = (key: PrefKey, prefs: AppPreferences) => void;

@@ -71,6 +71,7 @@ const DIALOG_FUNCTION_TABS = {
   FastModeRow: "agents",
   TerminalAccountLeftoverNote: "agents",
   ClaudeFollowSetting: "agents",
+  ClaudeAccountSwitchSetting: "agents",
   PiRuntimeInstallRow: "agents",
   PiLoginPanel: "agents",
   UsageForecastSettings: "agents",

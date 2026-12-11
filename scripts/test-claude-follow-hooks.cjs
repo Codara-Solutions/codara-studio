@@ -83,6 +83,7 @@ if [ "\${1-}" = watch ]; then
   exit 0
 fi
 printf 'CONFIG=%s\\n' "\${CLAUDE_CONFIG_DIR-unset}"
+printf 'DIALOG=%s\\n' "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"
 for arg in "$@"; do printf 'ARG=[%s]\\n' "$arg"; done
 if [ -n "\${FAKE_CLAUDE_STDIN-}" ]; then IFS= read -r line; printf 'STDIN=%s\\n' "$line"; fi
 exit "\${FAKE_CLAUDE_EXIT-0}"
@@ -133,6 +134,17 @@ function sq(value) {
 function configOf(stdout) {
   const line = stdout.split("\n").find((entry) => entry.startsWith("CONFIG="));
   return line ? line.slice("CONFIG=".length) : null;
+}
+
+function dialogsOf(stdout) {
+  return stdout
+    .split("\n")
+    .filter((entry) => entry.startsWith("DIALOG="))
+    .map((line) => line.slice("DIALOG=".length));
+}
+
+function dialogOf(stdout) {
+  return dialogsOf(stdout)[0] ?? null;
 }
 
 async function main() {
@@ -215,6 +227,56 @@ async function main() {
   await h.writeClaudeFollowFlag(paths, true);
   pass("with the System login active, claude runs untouched");
 
+  // "Continue Claude sessions after a switch": the live-slot branch alone
+  // carries CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1, while the dialog flag
+  // exists; a value of the user's wins. The scripts test the flag on every
+  // call, so a terminal already open follows the setting.
+  for (const shell of ["zsh", "bash"]) {
+    const run = runShell(shell, "claude");
+    assert.equal(configOf(run.stdout), live);
+    assert.equal(dialogOf(run.stdout), "unset", `${shell}: setting off, nothing is set`);
+  }
+  const scriptsBefore = ["zsh", "bash"].map((shell) => fs.readFileSync(paths.script(shell), "utf8"));
+  assert.equal(await h.writeClaudeFollowDialogFlag(paths, true), true);
+  for (const shell of ["zsh", "bash"]) {
+    let run = runShell(shell, 'claude; echo "AFTER=${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"');
+    assert.equal(run.stderr, "", `${shell}: silent with the dialog off`);
+    assert.equal(configOf(run.stdout), live);
+    assert.equal(dialogOf(run.stdout), "1", `${shell}: the live slot runs without the dialog`);
+    assert.match(run.stdout, /AFTER=unset/, `${shell}: the shell itself never gets the variable`);
+    run = runShell(shell, shell === "zsh" ? "setopt nounset errexit; claude" : "set -eu; claude");
+    assert.equal(run.stderr, "", `${shell}: silent under set -u -e`);
+    assert.equal(dialogOf(run.stdout), "1");
+    run = runShell(shell, "claude", { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "0" });
+    assert.equal(dialogOf(run.stdout), "0", `${shell}: the user's own value wins`);
+    run = runShell(shell, "claude", { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "" });
+    assert.equal(dialogOf(run.stdout), "", `${shell}: the user's own empty value wins`);
+    run = runShell(shell, "claude", { CLAUDE_CONFIG_DIR: path.join(TMP, "mine") });
+    assert.equal(dialogOf(run.stdout), "unset", `${shell}: not on the user's own Claude home`);
+    run = runShell(shell, "claude", { ANTHROPIC_API_KEY: "sk-test" });
+    assert.equal(dialogOf(run.stdout), "unset", `${shell}: not with the user's own API key`);
+    // The setting flipped while this shell runs, the script read once.
+    run = runShell(shell, `claude; mv ${sq(paths.dialogFlagFile)} ${sq(`${paths.dialogFlagFile}.off`)}; claude; mv ${sq(`${paths.dialogFlagFile}.off`)} ${sq(paths.dialogFlagFile)}; claude`);
+    assert.equal(run.stderr, "", `${shell}: silent across the flip`);
+    assert.deepEqual(dialogsOf(run.stdout), ["1", "unset", "1"], `${shell}: an open terminal follows the setting`);
+  }
+  assert.deepEqual(
+    ["zsh", "bash"].map((shell) => fs.readFileSync(paths.script(shell), "utf8")),
+    scriptsBefore,
+    "the setting never rewrites the scripts",
+  );
+  await h.writeClaudeFollowFlag(paths, false);
+  for (const shell of ["zsh", "bash"]) {
+    assert.equal(dialogOf(runShell(shell, "claude").stdout), "unset", `${shell}: not on the System login`);
+  }
+  await h.writeClaudeFollowFlag(paths, true);
+  const fishText = h.renderClaudeFollowScript("fish", { platform: "linux", appPath: "/a", flagFile: "/f", dialogFlagFile: "/d", liveConfigDir: "/l" });
+  assert.match(fishText, /set -lx CLAUDE_CONFIG_DIR '\/l'\n {16}test -f '\/d'; and not set -q CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; and set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1\n {16}command claude \$argv\n {12}else\n {16}command claude \$argv\n/);
+  assert.equal(await h.writeClaudeFollowDialogFlag(paths, false), false);
+  assert.equal(fs.existsSync(paths.dialogFlagFile), false);
+  assert.equal(dialogOf(runShell("bash", "claude").stdout), "unset", "the setting off: nothing is set");
+  pass("the dialog variable rides the live-slot branch only, while the dialog flag exists, never over the user's value");
+
   // The user's own alias or function, before or after Codara's line.
   for (const [shell, rc, mine] of [
     ["zsh", ".zshrc", "alias claude='echo USER-ALIAS'"],
@@ -294,7 +356,7 @@ async function main() {
   {
     const bundle = path.join(APPS, "Codara Studio.app");
     fs.mkdirSync(path.join(bundle, "Contents", "MacOS"), { recursive: true });
-    const script = h.renderClaudeFollowScript("zsh", { platform: "darwin", appPath: bundle, flagFile: paths.flagFile, liveConfigDir: live });
+    const script = h.renderClaudeFollowScript("zsh", { platform: "darwin", appPath: bundle, flagFile: paths.flagFile, dialogFlagFile: paths.dialogFlagFile, liveConfigDir: live });
     fs.writeFileSync(path.join(TMP, "mac.zsh"), script);
     const run = spawnSync("zsh", ["-f", "-c", `. ${sq(path.join(TMP, "mac.zsh"))}; claude`], { env: baseEnv(), encoding: "utf8" });
     assert.equal(configOf(run.stdout), live);
@@ -356,7 +418,7 @@ async function main() {
 
   // PowerShell 7, when installed: the same rules through the profile line.
   if (PWSH) {
-    const psScript = h.renderClaudeFollowScript("powershell", { platform: "linux", appPath: APP, flagFile: paths.flagFile, liveConfigDir: live });
+    const psScript = h.renderClaudeFollowScript("powershell", { platform: "linux", appPath: APP, flagFile: paths.flagFile, dialogFlagFile: paths.dialogFlagFile, liveConfigDir: live });
     fs.writeFileSync(paths.script("powershell"), psScript);
     const profileFile = path.join(TMP, "profile.ps1");
     const line = h.renderClaudeFollowBlock("powershell", { platform: "linux", homeDir: HOME, scriptPath: paths.script("powershell") });
@@ -390,6 +452,20 @@ async function main() {
     await h.writeClaudeFollowFlag(paths, false);
     assert.equal(configOf(ps("claude").stdout), "unset");
     await h.writeClaudeFollowFlag(paths, true);
+    assert.equal(dialogOf(ps("claude").stdout), "unset", "setting off: no dialog variable");
+    await h.writeClaudeFollowDialogFlag(paths, true);
+    run = ps("claude; \"AFTER=$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\"");
+    assert.equal(run.stderr, "");
+    assert.equal(dialogOf(run.stdout), "1", "the live slot runs without the dialog");
+    assert.match(run.stdout, /AFTER=\n/, "the dialog variable is removed again after the call");
+    run = ps("claude; \"AFTER=$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\"", { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "0" });
+    assert.equal(dialogOf(run.stdout), "0", "the user's own value wins");
+    assert.match(run.stdout, /AFTER=0\n/, "and stays after the call");
+    assert.equal(dialogOf(ps("claude", { CLAUDE_CONFIG_DIR: path.join(TMP, "mine") }).stdout), "unset");
+    run = ps(`claude; Rename-Item -LiteralPath '${paths.dialogFlagFile}' -NewName 'off'; claude`);
+    assert.equal(run.stderr, "");
+    assert.deepEqual(dialogsOf(run.stdout), ["1", "unset"], "an open PowerShell follows the setting");
+    fs.rmSync(path.join(path.dirname(paths.dialogFlagFile), "off"));
     fs.rmSync(paths.script("powershell"));
     run = ps("claude; 'OK'");
     assert.equal(run.stderr, "");
@@ -413,22 +489,24 @@ async function main() {
       platform: "win32",
       appPath: "C:\\Users\\u\\AppData\\Local\\Programs\\codara-studio\\Codara Studio.exe",
       flagFile: "C:\\Users\\u\\.codarastudio\\shell\\claude-follow.on",
+      dialogFlagFile: "C:\\Users\\u\\.codarastudio\\shell\\claude-follow-no-account-dialog.on",
       liveConfigDir: "C:\\Users\\u\\.codarastudio\\claude-cli\\live\\home",
     });
     assert.ok(gitBash.includes("[ -e '/c/Users/u/AppData/Local/Programs/codara-studio/Codara Studio.exe' ]"), "Git Bash tests MSYS paths");
+    assert.ok(gitBash.includes("[ -f '/c/Users/u/.codarastudio/shell/claude-follow-no-account-dialog.on' ]"), "Git Bash tests the dialog flag's MSYS path");
     assert.ok(gitBash.includes("CLAUDE_CONFIG_DIR='C:\\Users\\u\\.codarastudio\\claude-cli\\live\\home' command claude"), "Claude Code gets the Windows path");
-    const ps = h.renderClaudeFollowScript("powershell", { platform: "win32", appPath: "C:\\A\\Codara Studio.exe", flagFile: "C:\\f", liveConfigDir: "C:\\l" });
+    const ps = h.renderClaudeFollowScript("powershell", { platform: "win32", appPath: "C:\\A\\Codara Studio.exe", flagFile: "C:\\f", dialogFlagFile: "/d", liveConfigDir: "C:\\l" });
     assert.ok(ps.includes("\r\n") && !/[^\r]\n/.test(ps), "the PowerShell script has CRLF line endings");
-    const bash = h.renderClaudeFollowScript("bash", { platform: "darwin", appPath: "/Applications/Codara Studio.app", flagFile: "/f", liveConfigDir: "/l" });
+    const bash = h.renderClaudeFollowScript("bash", { platform: "darwin", appPath: "/Applications/Codara Studio.app", flagFile: "/f", dialogFlagFile: "/d", liveConfigDir: "/l" });
     assert.doesNotMatch(bash, /\[\[|declare -g|local -n|mapfile|readarray|\$\{[A-Za-z_]+,,|\$\{[A-Za-z_]+\^\^|;&|\|&/, "bash 3.2 has none of these");
-    const fish = h.renderClaudeFollowScript("fish", { platform: "linux", appPath: "/a/b's", flagFile: "/f", liveConfigDir: "/l" });
+    const fish = h.renderClaudeFollowScript("fish", { platform: "linux", appPath: "/a/b's", flagFile: "/f", dialogFlagFile: "/d", liveConfigDir: "/l" });
     assert.match(fish, /^if status is-interactive; and test -z "\$SPARK_AGENT_PANE_ID\$SPARK_AGENT_ARGS_DIR"; and test -e '\/a\/b\\'s'$/m);
-    assert.match(fish, /set -lx CLAUDE_CONFIG_DIR '\/l'\n {16}command claude \$argv/);
+    assert.match(fish, /set -lx CLAUDE_CONFIG_DIR '\/l'\n {16}test -f '\/d'; [^\n]*\n {16}command claude \$argv/);
     assert.match(fish, /if not functions -q claude; or set -q __codara_claude_follow/);
     const dropIn = h.renderClaudeFollowFishDropIn({ platform: "linux", homeDir: "/home/u", scriptPath: "/home/u/.codarastudio/shell/claude-follow.fish" });
     assert.match(dropIn, /^# codara studio claude \(generated by Codara Studio\)\n/);
     assert.match(dropIn, /\ntest -f "\$HOME\/\.codarastudio\/shell\/claude-follow\.fish"; and source "\$HOME\/\.codarastudio\/shell\/claude-follow\.fish"\n$/);
-    assert.throws(() => h.renderClaudeFollowScript("zsh", { platform: "linux", appPath: "/a\nb", flagFile: "/f", liveConfigDir: "/l" }));
+    assert.throws(() => h.renderClaudeFollowScript("zsh", { platform: "linux", appPath: "/a\nb", flagFile: "/f", dialogFlagFile: "/d", liveConfigDir: "/l" }));
   }
   pass("static: PowerShell line is ASCII with $env:USERPROFILE, Git Bash uses MSYS tests, bash 3.2 safe, fish script shape");
 
@@ -439,6 +517,7 @@ async function main() {
   assert.equal(fs.readFileSync(path.join(HOME, ".bashrc"), "utf8"), userBashrc, "the added newline goes too");
   for (const shell of ["zsh", "bash", "fish", "powershell"]) assert.equal(fs.existsSync(paths.script(shell)), false);
   assert.equal(fs.existsSync(paths.flagFile), false);
+  assert.equal(fs.existsSync(paths.dialogFlagFile), false, "removal deletes the dialog flag too");
   assert.equal(fs.existsSync(paths.manifestFile), false);
   for (const shell of ["zsh", "bash"]) assert.equal(configOf(runShell(shell, "claude").stdout), "unset");
   pass("removal restores both startup files byte for byte and deletes the scripts, flag and manifest");
