@@ -313,6 +313,10 @@ export default function DiffView({
     });
   }
 
+  // resolveConflict reads `path` from the repository root, while this tab's
+  // path is from the workspace folder. They differ only in a workspace below
+  // the root; the banner cannot show today (git diff never starts a line with
+  // a marker), but make the path a root path before it can.
   function resolve(side: GitConflictSide): void {
     void runApply(`conflict:${side}`, () => window.spark.git.resolveConflict(cwd, path, side));
   }
