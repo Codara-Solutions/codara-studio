@@ -243,6 +243,36 @@ async function main() {
       await page.waitForTimeout(300);
       await expect(show).toHaveCount(0);
 
+      // A slide moved to while the file is read: once the deck has drawn
+      // again the show is still on it, and Escape leaves the deck there, not
+      // on the slide the reload began on.
+      await page.locator(".codara-find-scroller").focus();
+      await page.keyboard.press("F5");
+      await page.keyboard.press("ArrowRight");
+      await expect(show).toHaveAttribute("aria-label", "Presenting, slide 2 of 5");
+      await page.evaluate(() => window.__hold());
+      await write("pptx", deck);
+      await expect.poll(reads).toBe(4);
+      await expect(page.getByText("Loading presentation…")).toBeVisible();
+      await page.keyboard.press("ArrowRight");
+      await expect(show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+      await page.evaluate(() => window.__release());
+      await expect(page.getByText("Loading presentation…")).toHaveCount(0, { timeout: 30_000 });
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await expect(show).toHaveAttribute("aria-label", "Presenting, slide 3 of 5");
+      await page.keyboard.press("Escape");
+      await expect(show).toHaveCount(0);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      const atTop = await page.evaluate(() => {
+        const scroller = document.querySelector(".codara-find-scroller");
+        const top = scroller.getBoundingClientRect().top;
+        const wrappers = Array.from(document.querySelectorAll(".pptx-preview-slide-wrapper"));
+        // The slide whose top is nearest the scroller's top.
+        const gaps = wrappers.map((el) => Math.abs(el.getBoundingClientRect().top - top));
+        return gaps.indexOf(Math.min(...gaps)) + 1;
+      });
+      assert.equal(atTop, 3);
+
       // A reload that fails ends the show: the file fixed later draws the
       // deck, with no show coming back over it.
       await page.locator(".codara-find-scroller").focus();

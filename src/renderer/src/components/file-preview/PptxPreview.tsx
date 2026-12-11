@@ -96,9 +96,6 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     if (!host) return;
     setLoading(true);
     setFailure(null);
-    // A recovery re-render rebuilds identical DOM, so the scroll offset is
-    // still meaningful — restore it rather than snapping the user to slide 1.
-    const scrollTop = scrollRef.current?.scrollTop ?? 0;
     let previewer: ReturnType<typeof init> | null = null;
     void (async () => {
       try {
@@ -110,6 +107,10 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
           bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
             ? (bytes.buffer as ArrayBuffer)
             : (bytes.slice().buffer as ArrayBuffer);
+        // A recovery re-render rebuilds identical DOM, so the scroll offset is
+        // still meaningful — restore it rather than snapping the user to slide 1.
+        // Taken now, not when the read began: a show may have moved the deck since.
+        const scrollTop = scrollRef.current?.scrollTop ?? 0;
         host.replaceChildren();
         previewer = init(host, { width: BASE_WIDTH, mode: "list" });
         await previewer.preview(buffer);
@@ -120,6 +121,8 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         const drawn = parseFloat(host.querySelector<HTMLElement>(SLIDE_SELECTOR)?.style.height ?? "");
         if (drawn > 0) setSlideHeight(drawn);
         setSlideCount(previewer.slideCount);
+        // A deck with no slides has no show, and a later fix does not bring one back.
+        if (previewer.slideCount === 0) setPresenting(null);
         setDrawing((n) => n + 1);
         if (scrollRef.current && scrollTop > 0) scrollRef.current.scrollTop = scrollTop;
       } catch (e: unknown) {
@@ -297,6 +300,18 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   );
   const showSlideRef = useRef(showSlide);
   showSlideRef.current = showSlide;
+  // The deck drawn again during a show goes to the show's slide: a move made
+  // while the file was read (or while the deck was drawing) is kept when the
+  // show ends. The strip already keeps it in the slide picked.
+  const presentingRef = useRef(presenting);
+  presentingRef.current = presenting;
+  useEffect(() => {
+    const slide = presentingRef.current;
+    if (slide === null || stripOn || slideCount === 0) return;
+    pagerRef.current.go(Math.min(slide, slideCount));
+    // Only a new drawing moves the deck; the show's own moves call go themselves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing]);
   const leaveShow = useCallback((focusDeck = true) => {
     setPresenting(null);
     // Focus comes back only to a deck still on screen, never to a hidden tab's.
