@@ -55,6 +55,51 @@ async function toPng(bytes: Uint8Array): Promise<Blob> {
   }
 }
 
+/** A copy still running after this says "Copying..." on View. */
+const COPY_SLOW_MS = 400;
+/**
+ * Past this many pixels a copy takes long enough to say "Copying..." at
+ * once. A 39-megapixel PNG took 1.2 to 3.4 s in the built app, the first
+ * copy the longest, and the window's thread can stall for most of that, so
+ * a word put up by a timer would show only as the copy ends.
+ */
+const LARGE_COPY_PIXELS = 10_000_000;
+/** How long "Copying..." stays if the copy never settles. */
+const COPYING_MS = 60_000;
+
+/** When a copy of a picture this size says "Copying...": at once (0) for a large one. */
+export function copyingNoticeAfter(size: { w: number; h: number }): number {
+  return size.w * size.h > LARGE_COPY_PIXELS ? 0 : COPY_SLOW_MS;
+}
+
+/**
+ * Says how a copy went on View: "Copied" or "Copy failed". A copy not done
+ * after `slowMs` (at once when 0) says "Copying..." until its result takes
+ * the word's place.
+ */
+export function copyWithNotice(
+  copy: Promise<void>,
+  say: (text: string, ok: boolean, ms?: number) => void,
+  slowMs = COPY_SLOW_MS,
+): Promise<void> {
+  let done = false;
+  const copying = () => {
+    if (!done) say("Copying...", false, COPYING_MS);
+  };
+  // Said now, the word is drawn before the read and the decode can hold the thread.
+  if (slowMs <= 0) copying();
+  const slow = slowMs > 0 ? setTimeout(copying, slowMs) : undefined;
+  const settle = (text: string, ok: boolean) => {
+    done = true;
+    clearTimeout(slow);
+    say(text, ok);
+  };
+  return copy.then(
+    () => settle("Copied", true),
+    () => settle("Copy failed", false),
+  );
+}
+
 /**
  * Puts the image file at `path` on the clipboard; rejects when it cannot.
  * `size` is the picture's size as the viewer shows it: one over the cap is

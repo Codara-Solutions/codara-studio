@@ -50,12 +50,16 @@ interface Props {
 export default function SharePopover({ shown, anchorRef, path, getText, onClose, zIndex }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: "preparing" });
   const [ttlDays, setTtlDays] = useState<ShareExpiryDays>(SHARE_DEFAULT_EXPIRY_DAYS);
-  // The text as it was when the prompt opened: the page the user is looking
-  // at, even if they keep typing behind the prompt.
+  // The text as it was when the prompt first showed: the page the user is
+  // looking at, even if they keep typing behind the prompt. An agent's offer
+  // for a tab in the background waits for that tab: an edit made before it
+  // comes to the front is in what the prompt packages, sizes and shares.
   const textRef = useRef<string | null>(null);
-  textRef.current ??= getText();
+  if (shown) textRef.current ??= getText();
+  const taken = textRef.current !== null;
 
   useEffect(() => {
+    if (!taken) return;
     let cancelled = false;
     void packageForShare(
       { path, text: textRef.current ?? "", workspaceRoots: shareWorkspaceRoots() },
@@ -71,7 +75,7 @@ export default function SharePopover({ shown, anchorRef, path, getText, onClose,
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [path, taken]);
 
   const share = async (page: PackagedShare) => {
     setStage({ kind: "uploading", page });
