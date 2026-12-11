@@ -374,7 +374,10 @@ async function main() {
   feed("h1", "✻ Pondering… (9s · ↓ 90 tokens)");
   // A nested `claude -p` run inside the pane shares the pane id; its Stop
   // belongs to another session.
-  mod.noteTerminalHookEvent("h1", "Stop", { session_id: "22222222-bbbb", last_assistant_message: "one-shot output" });
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+    const origin = mod.noteTerminalHookEvent("h1", event, { session_id: "22222222-bbbb", last_assistant_message: "one-shot output" });
+    check("hooks: nested " + event + " must not replace the lead transcript", origin === "nested");
+  }
   await sleep(1000);
   check("hooks: a nested claude -p session's Stop is not the user's turn", alertCount() === beforeHookTurn);
   mod.noteTerminalHookEvent("h1", "Stop", {

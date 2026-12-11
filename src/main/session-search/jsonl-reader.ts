@@ -17,6 +17,8 @@ export interface JsonlReadResult {
 }
 
 export interface JsonlReadOptions {
+  /** Start is inside an incomplete line. Discard through its first newline. */
+  skipInitialFragment?: boolean;
   /** Read no further than this, even if the file has grown since it was measured. */
   end: number;
   maxLineBytes?: number;
@@ -44,8 +46,7 @@ export async function readJsonlLines(
   // Pieces of the line being assembled, and their total size.
   let pieces: Buffer[] = [];
   let pieceBytes = 0;
-  // True while dropping the rest of an over-long line.
-  let skipping = false;
+  let skipping = options.skipInitialFragment === true;
   let position = start;
   let committed = start;
   let lines = 0;

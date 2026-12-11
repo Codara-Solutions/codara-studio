@@ -30,6 +30,7 @@ async function inspect(target: PaneChatTarget, commit?: (snapshot: PaneChatSnaps
   const { paneId, runtime, sessionId } = target;
   const pane = pty.hibernationSessionInfo(paneId);
   if (!pane || pane.remote || pane.pid <= 0) return unavailable;
+  if (process.platform === "win32") return { ...unavailable, refusal: "Read-only transcript. Send messages in Terminal." };
   const pid = await foregroundProcessGroup(pane.pid);
   if (!pid || pid === pane.pid) return unavailable;
   let conversation: string | null = null;

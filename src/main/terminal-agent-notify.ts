@@ -1576,7 +1576,7 @@ export function noteTerminalHookEvent(
   payload: Record<string, unknown> | null = null,
   // The hook's own ISO stamp, from when the CLI wrote it.
   writtenAt: string | null = null,
-): void {
+): "nested" | void {
   const w = watchers.get(paneId);
   if (!w || w.excluded) return;
   const now = Date.now();
@@ -1587,7 +1587,7 @@ export function noteTerminalHookEvent(
   }
   // Claude hooks only. A pane running another agent can still host a nested
   // `claude -p` (a tool call, a script); its hooks say nothing about that agent.
-  if (w.runtime !== null && w.runtime !== "claude") return;
+  if (w.runtime !== null && w.runtime !== "claude") return "nested";
   w.lastHookEventAt = now;
   if (!w.signals.hooks) {
     w.signals.hooks = true;
@@ -1600,7 +1600,7 @@ export function noteTerminalHookEvent(
   // The lead's own hooks count also when a one-shot's prompt opened the turn.
   const nested =
     sessionId !== null && sessionId !== w.leadSessionId && turnActive(w) && w.turn?.sessionId != null && sessionId !== w.turn.sessionId;
-  if (nested) return;
+  if (nested) return "nested";
   // The first session seen leads the pane until it ends.
   if (!agentId && hookName !== "SessionEnd") w.leadSessionId ??= sessionId;
   // Every hook a background agent fires shows it still works.

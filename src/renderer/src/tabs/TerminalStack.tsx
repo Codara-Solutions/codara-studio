@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { isRemotePath } from "@shared/remote";
+import { IS_WINDOWS } from "../shortcuts/platform";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
 import "../components/Terminal/pane-chat.css";
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
@@ -1121,7 +1123,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
           );
         const workerChip = visibleWorkerChip(leaf.worker);
         const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : undefined;
-        const switchable = runtime && !overlay && !leaf.hibernation;
+        const switchable = runtime && !overlay && !leaf.hibernation && !isRemotePath(leaf.cwd);
         const chat = !!switchable && leaf.agentView === "chat";
         const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
@@ -1407,7 +1409,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               <div className="pane-view-bar">
                 <div role="group" aria-label="Agent view">
                   <button type="button" aria-pressed={!chat} onClick={() => onPaneAgentView(leaf.paneId, "terminal")}>Terminal</button>
-                  <button type="button" aria-pressed={chat} onClick={() => onPaneAgentView(leaf.paneId, "chat")}>Chat</button>
+                  <button type="button" aria-pressed={chat} onClick={() => onPaneAgentView(leaf.paneId, "chat")}>
+                    {IS_WINDOWS ? "Transcript" : "Chat"}
+                  </button>
                 </div>
                 {workerChip && <WorkerChip worker={workerChip} />}
               </div>

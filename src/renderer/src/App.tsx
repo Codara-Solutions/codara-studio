@@ -2464,32 +2464,25 @@ export default function App() {
     return () => off?.();
   }, []);
 
-  // Live pane → session-identity updates from the SessionStart hook. This is
-  // what keeps a pane's restore pointer tracking in-TUI `/resume` and `/clear`
-  // — both swap the session id with no filesystem signal, so the discovery
-  // capture below never sees them and the pointer would go stale until the
-  // next boot's registry heal. Panes in hidden workspace layers miss this
-  // write (setLeafAgentSession only reaches the active workspace); their
-  // pointers heal from the registry at next mount instead.
+  // A mounted workspace can receive its only session binding while hidden.
+  // Keep the pointer current there too, including in-CLI /resume and /clear.
   useEffect(() => {
     const off = window.spark.agentSession.onStarted?.((rec) => {
       const t = tabsRef.current;
-      for (const tab of t.tabs) {
-        if (tab.kind !== "terminal") continue;
-        const leaf = findLeafByPaneId(tab.root, rec.paneId);
-        if (!leaf) continue;
-        const healed = mergeSessionStart(leaf.agentSession ?? null, rec);
-        if (healed) {
-          t.setLeafAgentSession(tab.id, rec.paneId, {
-            ...healed,
-            // Process tracking and the quit census override renderer liveness.
-            active: rec.active !== undefined
-              ? rec.active
-              : paneRuntimeRef.current.get(rec.paneId)?.altScreenActive === true || healed.active === true,
-          });
-        }
-        return;
-      }
+      const active = t.tabs.find((tab) => tab.kind === "terminal" && findLeafByPaneId(tab.root, rec.paneId));
+      const leaf = active?.kind === "terminal"
+        ? findLeafByPaneId(active.root, rec.paneId)
+        : t.findTerminalPaneInInactiveWorkspaces(rec.paneId)?.leaf;
+      if (!leaf) return;
+      const healed = mergeSessionStart(leaf.agentSession ?? null, rec);
+      if (!healed) return;
+      t.setPaneAgentSession(rec.paneId, {
+        ...healed,
+        // Process tracking and the quit census override renderer liveness.
+        active: rec.active !== undefined
+          ? rec.active
+          : paneRuntimeRef.current.get(rec.paneId)?.altScreenActive === true || healed.active === true,
+      });
     });
     return () => off?.();
   }, []);
@@ -7068,7 +7061,7 @@ export default function App() {
         }
       } else if (
         state.running &&
-        (state.runtime === "claude" || state.runtime === "codex" || state.runtime === "pi" || state.runtime === "antigravity") &&
+        (state.runtime === "claude" || state.runtime === "codex" || state.runtime === "grok" || state.runtime === "pi" || state.runtime === "antigravity") &&
         leaf.agentSession?.sessionId &&
         leaf.agentSession.runtime === state.runtime &&
         leaf.agentSession.active !== true

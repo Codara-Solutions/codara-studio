@@ -87,6 +87,11 @@ async function check() {
       assert.deepEqual(await paneChatMessages("demo", runtime, "../elsewhere"), []);
       fs.writeFileSync(file, user + "\n");
       assert.equal((await paneChatMessages("demo", runtime, id)).length, 1, "truncation drops the older tail");
+      if (runtime === "claude") {
+        fs.writeFileSync(file, JSON.stringify({ type: "tool", text: "z".repeat(5 * 1024 * 1024) }) + "\n" + assistant + "\n");
+        assert.deepEqual((await paneChatMessages("demo", runtime, id)).map(m => m.text), [reply],
+          "the first complete answer survives a seek into an oversized tool event");
+      }
     }
     const { identity } = await readPaneChat(target);
     assert.ok(identity, runtime);

@@ -6,7 +6,7 @@ import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import { isSafeSessionId } from "@shared/session-search";
 import { latestSessionStart } from "./agent-session-registry";
 import { extractSessionUuid } from "./orchestration/codex-sessions";
-import { readJsonlLines } from "./session-search/jsonl-reader";
+import { endsWithNewlineAt, readJsonlLines } from "./session-search/jsonl-reader";
 import {
   initialTranscriptState, parseClaudeLine, parseCodexLine, parseGrokLine, parsePiLine,
   type IndexedMessage,
@@ -30,13 +30,11 @@ export async function readPaneTranscript(path: string, runtime: FileRuntime, ses
   const messages = append ? prior.messages.slice() : [];
   const state = initialTranscriptState();
   state.preserveFormatting = true;
-  let partial = !append && start > 0;
   const { offset } = await readJsonlLines(path, start, {
     end: file.size,
+    skipInitialFragment: !append && start > 0 && !(await endsWithNewlineAt(path, start)),
     onLine(line) {
-      // The initial seek may be in the middle of a tool result.
-      if (!partial) parsers[runtime](line, state, (message) => messages.push(message));
-      partial = false;
+      parsers[runtime](line, state, (message) => messages.push(message));
     },
   });
   if (state.rejected || (state.sessionId && state.sessionId !== sessionId)) return [];

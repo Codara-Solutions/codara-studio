@@ -807,7 +807,7 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
   // the run-store dispatch below, but their turn boundaries (UserPromptSubmit,
   // Stop, permission prompts) are what the terminal-agent notifier announces.
   // Excluded (orchestrated) panes are ignored inside the notifier.
-  noteTerminalHookEvent(
+  const origin = noteTerminalHookEvent(
     envelope.paneId,
     envelope.hookName,
     envelope.payload && typeof envelope.payload === "object" && !Array.isArray(envelope.payload)
@@ -831,16 +831,13 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
   // session id on startup, `--resume`, in-TUI `/resume`, and `/clear` — the
   // flows the filesystem-discovery heuristic can't see (they append to an
   // old transcript or swap ids without creating a file). UserPromptSubmit and
-  // Stop feed the same map so the binding tracks the session the user is
-  // ACTUALLY talking to: a `claude -p` one-shot spawned inside the pane (an
-  // agent's Bash tool, a quick question) fires its own SessionStart with the
-  // same SPARK_PANE_ID, but the interactive session's next prompt/turn-end
-  // re-binds the pane, so the one-shot can't permanently steal restore.
-  if (
+  // Stop also refresh the binding. Nested processes inherit SPARK_PANE_ID.
+  // Even a temporary rebind would replace the visible transcript and pin.
+  if (origin !== "nested" && !stringField(payloadObj, ["agent_id", "agentId"]) && (
     envelope.hookName === "SessionStart" ||
     envelope.hookName === "UserPromptSubmit" ||
     envelope.hookName === "Stop"
-  ) {
+  )) {
     const boundSessionId = stringField(payloadObj, ["session_id", "sessionId", "id"]);
     if (boundSessionId) {
       const transcriptPath = stringField(payloadObj, ["transcript_path", "transcriptPath"]);
