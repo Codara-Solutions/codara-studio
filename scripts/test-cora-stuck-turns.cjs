@@ -340,10 +340,17 @@ function readRun(runId) {
   return JSON.parse(fs.readFileSync(path.join(HOME, "runs", runId, "run.json"), "utf8"));
 }
 
+function completeLines(text) {
+  return text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter(Boolean);
+}
+
 function readEvents(runId) {
   const file = path.join(HOME, "runs", runId, "events.jsonl");
   if (!fs.existsSync(file)) return [];
-  return fs.readFileSync(file, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  // The run appends while a check polls this file: a last line without its
+  // newline is still being written and is read on the next poll.
+  const text = fs.readFileSync(file, "utf8");
+  return completeLines(text).map((line) => JSON.parse(line));
 }
 
 function writeRun(run) {
@@ -419,6 +426,17 @@ function managedRun(id, overrides = {}) {
 async function main() {
   fs.mkdirSync(path.join(HOME, "runs"), { recursive: true });
   const store = await bundle();
+
+  check(
+    "0: an event line still being written is left for the next read",
+    JSON.stringify(completeLines('{"a":1}\n{"b":2}\n{"c":"ha')) === '["{\\"a\\":1}","{\\"b\\":2}"]' && completeLines('{"c":"ha').length === 0 && completeLines("").length === 0,
+  );
+  {
+    const tornRun = "run-torn-event-line";
+    fs.mkdirSync(path.join(HOME, "runs", tornRun), { recursive: true });
+    fs.writeFileSync(path.join(HOME, "runs", tornRun, "events.jsonl"), '{"a":1}\n{"b":2}\n{"c":"ha');
+    check("0: the event reader itself skips it instead of throwing", JSON.stringify(readEvents(tornRun)) === '[{"a":1},{"b":2}]');
+  }
 
   // ── 1. A message sent while a manager turn runs ──────────────────────────
   {

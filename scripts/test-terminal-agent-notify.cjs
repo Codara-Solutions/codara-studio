@@ -47,7 +47,10 @@ const harnessPlugin = {
         "globalThis.__TAN ??= { taps: new Map(), exits: new Map(), tails: new Map(), alerts: [], chips: [], writes: [], rearmed: [], focusedWindow: null, activeContext: { workspaceId: null, tabId: null, paneId: null } };\n";
       if (args.path === "./agent-session-registry") {
         return {
-          contents: init + "export function latestSessionStart(id){ return globalThis.__TAN.sessions?.get(id) ?? null; }\n",
+          contents:
+            init +
+            "export function latestSessionStart(id){ return globalThis.__TAN.sessions?.get(id) ?? null; }\n" +
+            "export function saveSessionCronHolds(){}\nexport function savedSessionCronHolds(){ return null; }\n",
           loader: "js",
         };
       }

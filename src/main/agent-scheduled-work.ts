@@ -14,10 +14,29 @@ export const SCHEDULED_WAKE_MARGIN_MS = 2 * 60_000;
 // The runtime clamps a ScheduleWakeup delay to this range.
 export const WAKE_MIN_MS = 60_000;
 export const WAKE_MAX_MS = 3_600_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 // A one-shot cron whose fire time cannot be computed.
-export const ONE_SHOT_UNKNOWN_HOLD_MS = 24 * 3_600_000;
-// A recurring cron: until CronDelete or the session ends, and at most this.
-export const RECURRING_CRON_HOLD_MS = 7 * 24 * 3_600_000;
+export const ONE_SHOT_UNKNOWN_HOLD_MS = 24 * HOUR_MS;
+// A one-shot cron that fires further away than this keeps the pane awake
+// this long at most.
+export const ONE_SHOT_MAX_HOLD_MS = 7 * DAY_MS;
+// A recurring cron: until CronDelete or the session ends, and at most this,
+// the runtime's own expiry. Claude Code 2.1.330 raised it from 7 days to 30,
+// and a task created by an older version still ends at 7. Hooks do not say
+// which version runs, so every session gets 30: holding too long keeps an
+// idle session awake, holding too short lets its task go unfired.
+export const RECURRING_CRON_HOLD_MS = 30 * DAY_MS;
+// At its expiry the runtime fires a recurring task one last time, and a
+// recurring run can start up to half an hour late: the hold outlasts the
+// expiry by this much, or that last run falls on a pane already asleep.
+export const RECURRING_LAST_RUN_MARGIN_MS = HOUR_MS;
+// The longest any cron is held, and so the oldest saved hold worth keeping.
+export const LONGEST_CRON_HOLD_MS = Math.max(
+  RECURRING_CRON_HOLD_MS + RECURRING_LAST_RUN_MARGIN_MS,
+  ONE_SHOT_MAX_HOLD_MS + SCHEDULED_WAKE_MARGIN_MS,
+  ONE_SHOT_UNKNOWN_HOLD_MS,
+);
 // How far ahead a one-shot cron's fire time is searched.
 const CRON_SEARCH_DAYS = 400;
 
@@ -81,7 +100,9 @@ export function nextCronFire(expression: string, now: number): number | null {
   const hours = cronField(fields[1], 0, 23);
   const days = cronField(fields[2], 1, 31);
   const months = cronField(fields[3], 1, 12);
-  const weekdays = cronField(fields[4].replace(/\b7\b/g, "0"), 0, 6);
+  // Sunday is 0 or 7, so a range may end in 7 ("1-7").
+  const weekdays = cronField(fields[4], 0, 7);
+  if (weekdays?.delete(7)) weekdays.add(0);
   if (!minutes || !hours || !days || !months || !weekdays) return null;
   // Day of month and day of week, both restricted: either one matches.
   const domAny = fields[2] === "*";
@@ -146,12 +167,111 @@ export function cronId(...sources: unknown[]): string | null {
   return null;
 }
 
+/** A hold's length for a log line, from its constant: "30 days", "24 h". */
+export function holdLength(ms: number): string {
+  if (ms % DAY_MS === 0 && ms >= 2 * DAY_MS) return `${ms / DAY_MS} days`;
+  if (ms % HOUR_MS === 0) return `${ms / HOUR_MS} h`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
 function clockTime(at: number): string {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-interface HeldCron {
+/**
+ * A cron job held for a session, in the form saved with the pane's session
+ * record so a restart can hold it again (agent-session-registry.ts). The hold
+ * is computed from these fields alone: a saved copy cannot hold longer than
+ * the live one would have.
+ */
+export interface SavedCronHold {
+  id: string;
+  createdAt: number;
+  recurring: boolean;
+  /** A one-shot's fire time; null when it could not be computed, and for a recurring job. */
+  fireAt: number | null;
+}
+
+/** Until when a cron keeps the pane awake. */
+function cronHoldUntil(cron: Omit<SavedCronHold, "id">): number {
+  if (cron.recurring) return cron.createdAt + RECURRING_CRON_HOLD_MS + RECURRING_LAST_RUN_MARGIN_MS;
+  if (cron.fireAt === null) return cron.createdAt + ONE_SHOT_UNKNOWN_HOLD_MS;
+  // A time already past when the answer arrives matches again a day or a
+  // year later: a far one is held ONE_SHOT_MAX_HOLD_MS at most.
+  return Math.min(cron.fireAt, cron.createdAt + ONE_SHOT_MAX_HOLD_MS) + SCHEDULED_WAKE_MARGIN_MS;
+}
+
+/**
+ * Which saved holds a resumed session still has. Claude Code restores a
+ * session's crons on --resume; a one-shot whose time passed while it was
+ * closed and a recurring job past the runtime's expiry are not held:
+ * nothing is left for them to fire.
+ */
+function restorableCrons(
+  saved: readonly SavedCronHold[],
+  now: number,
+): { kept: SavedCronHold[]; dropped: Array<{ id: string; why: string }> } {
+  const kept: SavedCronHold[] = [];
+  const dropped: Array<{ id: string; why: string }> = [];
+  for (const cron of saved) {
+    if (!cron.recurring && cron.fireAt !== null && cron.fireAt <= now) dropped.push({ id: cron.id, why: "its time passed" });
+    else if (cron.recurring && cronHoldUntil(cron) <= now) dropped.push({ id: cron.id, why: `expired after ${holdLength(RECURRING_CRON_HOLD_MS)}` });
+    else if (cronHoldUntil(cron) <= now) dropped.push({ id: cron.id, why: "its hold ended" });
+    else kept.push(cron);
+  }
+  return { kept, dropped };
+}
+
+/**
+ * The CronDelete calls a session's transcript (JSONL) records after `since`:
+ * the session ran somewhere Studio did not see (Studio closed, a
+ * `claude --resume` in another terminal) and deleted them there. Only a call
+ * whose result is in the transcript and is no error counts: a delete the user
+ * denied or interrupted is written too. `unnamed` counts deletes whose id
+ * could not be read.
+ */
+export function cronDeletesInTranscript(text: string, since: number): { ids: string[]; unnamed: number } {
+  const contentOf = (line: string): unknown[] | null => {
+    try {
+      const entry = asFields(JSON.parse(line));
+      const at = typeof entry?.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+      if (!Number.isFinite(at) || at <= since) return null;
+      const content = asFields(entry?.message)?.content;
+      return Array.isArray(content) ? content : null;
+    } catch {
+      return null;
+    }
+  };
+  const lines = text.split("\n");
+  // By tool_use id: the cron id it deletes, or null when unreadable.
+  const calls = new Map<string, string | null>();
+  for (const line of lines) {
+    if (!line.includes('"CronDelete"')) continue;
+    for (const block of contentOf(line) ?? []) {
+      const fields = asFields(block);
+      if (fields?.type === "tool_use" && fields.name === "CronDelete" && typeof fields.id === "string") calls.set(fields.id, cronId(fields.input));
+    }
+  }
+  const ids: string[] = [];
+  let unnamed = 0;
+  if (calls.size === 0) return { ids, unnamed };
+  for (const line of lines) {
+    if (!line.includes('"tool_result"') || ![...calls.keys()].some((callId) => line.includes(callId))) continue;
+    for (const block of contentOf(line) ?? []) {
+      const fields = asFields(block);
+      if (fields?.type !== "tool_result" || typeof fields.tool_use_id !== "string" || !calls.has(fields.tool_use_id)) continue;
+      const id = calls.get(fields.tool_use_id) ?? null;
+      calls.delete(fields.tool_use_id);
+      if (fields.is_error === true) continue;
+      if (id) ids.push(id);
+      else unnamed += 1;
+    }
+  }
+  return { ids, unnamed };
+}
+
+interface HeldCron extends Omit<SavedCronHold, "id"> {
   until: number;
 }
 
@@ -164,6 +284,8 @@ export class ScheduledWork {
   // permission prompt or interrupted gets no Post hook: the turn's end drops it.
   private pendingCreates: Array<{ input: unknown; at: number }> = [];
   private standIns = 0;
+  // Lines worth logging that describe() found; takeNotes() hands them over.
+  private notes: string[] = [];
 
   /** A tool call starting. Returns a line worth logging, or null. */
   toolStarted(tool: string, input: unknown, now: number): string | null {
@@ -192,33 +314,72 @@ export class ScheduledWork {
       if (failed) return null;
       const fields = asFields(input);
       const recurring = fields?.recurring !== false;
-      let until: number;
+      let fireAt: number | null = null;
       let note: string | null = null;
-      if (recurring) until = now + RECURRING_CRON_HOLD_MS;
-      else {
+      if (!recurring) {
         const expression = cronExpression(input);
-        const fire = expression ? nextCronFire(expression, now) : null;
-        if (fire === null) {
-          until = now + ONE_SHOT_UNKNOWN_HOLD_MS;
-          note = "one-shot cron time unreadable: kept awake 24 h at most";
-        } else {
-          // A time already past when the answer arrives matches again a day
-          // or a year later: never hold longer than a recurring cron would.
-          until = Math.min(fire, now + RECURRING_CRON_HOLD_MS) + SCHEDULED_WAKE_MARGIN_MS;
-          if (fire > now + RECURRING_CRON_HOLD_MS) note = "one-shot cron fires more than a week away: kept awake a week at most";
+        fireAt = expression ? nextCronFire(expression, now) : null;
+        if (fireAt === null) note = `one-shot cron time unreadable: kept awake ${holdLength(ONE_SHOT_UNKNOWN_HOLD_MS)} at most`;
+        else if (fireAt > now + ONE_SHOT_MAX_HOLD_MS) {
+          note = `one-shot cron fires more than ${holdLength(ONE_SHOT_MAX_HOLD_MS)} away: kept awake ${holdLength(ONE_SHOT_MAX_HOLD_MS)} at most`;
         }
       }
-      const id = cronId(response, asFields(response)?.content, asFields(response)?.data) ?? `unnamed-${++this.standIns}`;
-      this.crons.set(id, { until });
+      let id = cronId(response, asFields(response)?.content, asFields(response)?.data);
+      // A restored hold may already use a stand-in key.
+      while (id === null || (id.startsWith("unnamed-") && this.crons.has(id))) id = `unnamed-${++this.standIns}`;
+      this.hold(id, { createdAt: now, recurring, fireAt });
       return note;
     }
-    if (tool === "CronDelete" && !failed) {
-      const id = cronId(input);
-      if (id && this.crons.delete(id)) return null;
-      // An id this side never learned: with one cron held, it is that one.
-      if (this.crons.size === 1) this.crons.clear();
-    }
+    if (tool === "CronDelete" && !failed) this.deleted(cronId(input));
     return null;
+  }
+
+  private hold(id: string, cron: Omit<SavedCronHold, "id">): void {
+    this.crons.set(id, { ...cron, until: cronHoldUntil(cron) });
+  }
+
+  // A CronDelete. An id this side never learned: with one cron held, it is that one.
+  private deleted(id: string | null): void {
+    if (id && this.crons.delete(id)) return;
+    if (this.crons.size === 1) this.crons.clear();
+  }
+
+  /** The crons held now, to save with the pane's session record. */
+  savedCrons(now: number): SavedCronHold[] {
+    const out: SavedCronHold[] = [];
+    for (const [id, cron] of this.crons) {
+      if (cron.until > now) out.push({ id, createdAt: cron.createdAt, recurring: cron.recurring, fireAt: cron.fireAt });
+    }
+    return out;
+  }
+
+  /**
+   * A restart: hold again what the session held when Studio saved it, as far
+   * as restorableCrons allows. Returns a line worth logging, or null.
+   */
+  restore(saved: readonly SavedCronHold[], now: number): string | null {
+    const { kept, dropped } = restorableCrons(
+      saved.filter((cron) => !this.crons.has(cron.id)),
+      now,
+    );
+    if (kept.length === 0 && dropped.length === 0) return null;
+    for (const cron of kept) this.hold(cron.id, cron);
+    const parts = [`held again after a restart: ${kept.length} cron job${kept.length === 1 ? "" : "s"}`];
+    for (const { id, why } of dropped) parts.push(`${id} dropped (${why})`);
+    return parts.join(", ");
+  }
+
+  /**
+   * CronDelete calls the session made where Studio did not see them (read
+   * from its transcript after a restart). Returns a line worth logging, or null.
+   */
+  deletedElsewhere(found: { ids: string[]; unnamed: number }): string | null {
+    const before = this.crons.size;
+    // A named id not held was created there too: it says nothing of ours.
+    for (const id of found.ids) this.crons.delete(id);
+    for (let i = 0; i < found.unnamed; i += 1) this.deleted(null);
+    const gone = before - this.crons.size;
+    return gone > 0 ? `${gone} cron job${gone === 1 ? "" : "s"} deleted while Studio was closed: no longer held` : null;
   }
 
   /** The turn ended: a CronCreate still unanswered was denied or interrupted. */
@@ -250,9 +411,23 @@ export class ScheduledWork {
   describe(now: number): string | null {
     const parts: string[] = [];
     if (this.wakeUntil > now) parts.push(`a wake-up by ${clockTime(this.wakeUntil)}`);
-    for (const [id, cron] of this.crons) if (cron.until <= now) this.crons.delete(id);
+    for (const [id, cron] of this.crons) {
+      if (cron.until > now) continue;
+      this.crons.delete(id);
+      const cap = cron.recurring ? RECURRING_CRON_HOLD_MS : ONE_SHOT_MAX_HOLD_MS;
+      // A one-shot that fired just before the cap was not cut short by it.
+      const capped = cron.recurring || (cron.fireAt !== null && cron.fireAt > cron.createdAt + cap);
+      if (capped && cron.until >= cron.createdAt + cap) this.notes.push(`cron ${id} held for ${holdLength(cap)}: no longer held`);
+    }
     const crons = this.crons.size + this.pendingCreates.length;
     if (crons > 0) parts.push(crons === 1 ? "a cron job" : `${crons} cron jobs`);
     return parts.length > 0 ? parts.join(" and ") : null;
+  }
+
+  /** Lines describe() found worth logging (a hold that hit its cap), once each. */
+  takeNotes(): string[] {
+    const notes = this.notes;
+    this.notes = [];
+    return notes;
   }
 }
