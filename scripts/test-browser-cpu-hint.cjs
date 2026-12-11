@@ -184,7 +184,10 @@ async function sampler(outDir) {
     for (let i = 0; i < times; i += 1) for (const fn of [...timers.values()]) fn();
   };
   const fresh = () => {
-    delete require.cache[outfile];
+    // The cache is keyed by the real path, and macOS's temp folder is a link:
+    // by the path as written nothing is deleted and one module's state
+    // (the line already shown) runs through every case.
+    delete require.cache[require.resolve(outfile)];
     const world = fakeWorld();
     globalThis.__cpuHintWorld = world;
     timers.clear();
