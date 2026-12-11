@@ -24,6 +24,32 @@ Open **Run history** from the + menu to read past runs even if session
 search is off. Transcripts are read-only. Their boards, whiteboards and
 worker history remain accessible.
 
+## Accounts in local sessions
+
+Open **Settings > Accounts** to check the Antigravity login and remaining
+quota. **Refresh** runs the CLI's login and usage checks. To switch Google
+accounts, run `agy logout` and `agy login` in a terminal, then refresh.
+
+**Pi session account** applies the next time Studio starts or resumes Pi in
+a local bash, zsh, sh or fish shell. Open panes keep their current login.
+
+- **Pi settings and providers** keeps Pi's own credentials and extensions.
+  Under **Pi providers**, choose **Show models** to ask a configured provider
+  for its catalog. Filter the list or add missing models. Removing a provider
+  changes the local configuration. Studio asks for confirmation and saves a
+  private backup beside `models.json`. Separately stored keys stay in place.
+- Choose a connected ChatGPT or SuperGrok subscription to use it without
+  signing in again. Only accounts with a compatible Pi login appear here.
+  Each pane gets a temporary copy of the access token. The refresh token stays
+  in Studio. The session keeps its normal history directory. Close the pane
+  and reopen the conversation if the temporary login expires. Use Pi's
+  `/model` command to change models.
+
+Commands you type yourself in a shell use that shell's settings. Windows and
+SSH sessions use their own Pi login. Bundled Pi updates with Studio. The
+**Update automatically** switch manages supported installations of Claude Code,
+Codex and Grok while idle. Use `agy update` for Antigravity.
+
 ## Finding a session
 
 Open the session picker: **Resume a session...** in the tab strip's + menu,

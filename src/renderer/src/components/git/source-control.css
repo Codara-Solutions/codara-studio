@@ -140,6 +140,60 @@
   display: none;
 }
 
+.scm-recovery {
+  padding: 0 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.scm-recovery-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.scm-recovery-toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  border: none;
+  border-radius: 4px;
+  padding: 0;
+  background: transparent;
+  color: var(--ink-dim);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.scm-recovery-toggle:hover {
+  color: var(--ink);
+}
+
+.scm-recovery-toggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.scm-recovery-list {
+  padding: 2px 2px 6px 18px;
+  line-height: 1.45;
+}
+
+.scm-recovery-row {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.scm-recovery-path {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* The two halves of the Commit button. The panel's focus ring is an outer
    shadow, which the button's rounded clip would cut off and which would be
    accent on accent anyway, so focus shows as an inset ring in the ink the

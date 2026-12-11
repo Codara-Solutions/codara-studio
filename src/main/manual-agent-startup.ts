@@ -17,7 +17,7 @@ export interface ManualAgentStartup {
 }
 
 export function formatManualAgentStartup(
-  startup: ManualAgentStartup,
+  startup: ManualAgentStartup | { runtime: "pi"; childArgv: string[] },
   binary: string,
   family: ShellInfo["family"],
 ): string {
@@ -97,6 +97,19 @@ export function parseManualAgentStartupCommand(
   if (tokens[0] === "grok" && validGrokArgs(flags)) {
     return { runtime: "grok", childArgv: tokens };
   }
+  return null;
+}
+
+/** Only the four Pi commands Studio can construct. Typed commands keep the shell's account. */
+export function parsePiStartup(command?: string): string[] | null {
+  if (!command || command.length > MAX_STARTUP_COMMAND_LENGTH) return null;
+  const tokens = tokenizeKnownStartup(command.trim());
+  if (!tokens || tokens[0] !== "pi") return null;
+  if (tokens.length === 1) return [];
+  const [, flag, value] = tokens;
+  if (tokens.length !== 3) return null;
+  if (flag === "--" && validPrompt(value)) return tokens.slice(1);
+  if ((flag === "--session" || flag === "--fork") && /^[a-z0-9][a-z0-9_-]{0,127}$/i.test(value)) return tokens.slice(1);
   return null;
 }
 

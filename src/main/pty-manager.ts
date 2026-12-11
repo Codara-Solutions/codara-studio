@@ -40,6 +40,7 @@ import { claudeSkipAccountPrompt, loadPreferences } from "./preferences-store";
 import {
   formatManualAgentStartup,
   parseManualAgentStartupCommand,
+  parsePiStartup,
   startupCommandRunsClaude,
   startupCommandRunsUserAgent,
 } from "./manual-agent-startup";
@@ -108,6 +109,7 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
   Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser">>;
 
 interface Session {
+  releasePiSession?: () => Promise<void>;
   id: string;
   // Process-generation fence. A same-id respawn receives a new value so a
   // diagnostic sweep can never act on a replacement process using stale data.
@@ -253,6 +255,8 @@ function createSessionGeneration(id: string): string {
 }
 
 function releaseNativeProfileSessionLeases(session: Session): void {
+  void session.releasePiSession?.();
+  session.releasePiSession = undefined;
   const release = session.releaseNativeCodexProfileLease;
   session.releaseNativeCodexProfileLease = undefined;
   release?.();
@@ -458,6 +462,7 @@ const TERMINAL_ICONS_CACHE_DIR =
 let profileCacheRepairPromise: Promise<void> | null = null;
 
 export interface SpawnOptions {
+  releasePiSession?: () => Promise<void>;
   id: string;
   shell: ShellInfo;
   cwd: string;
@@ -827,6 +832,18 @@ async function spawnWithSessionLock(
   await integrationFilesReady();
   let preparedOpts = opts;
   let resolvedStartup = opts.startupCommand;
+  const piArgs = parsePiStartup(opts.startupCommand);
+  if (piArgs) {
+    const id = (await loadPreferences()).piSessionProfileId ?? "";
+    const binary = await resolveBinary("pi");
+    if (id || (!binary && ["bash", "zsh", "sh", "fish"].includes(opts.shell.family))) {
+      const { piSessionLaunch } = await import("./pi-session-launch");
+      const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs,
+        plainAgentLaunchArgs("pi", { userArgs: piArgs }), binary);
+      resolvedStartup = launch.command;
+      preparedOpts = { ...preparedOpts, releasePiSession: launch.release };
+    }
+  }
   if (parsedStartup) {
     const binary = await resolveBinary(parsedStartup.runtime);
     if (!binary) {
@@ -1009,6 +1026,7 @@ async function spawnWithSessionLock(
     spawnOpts.releaseNativeCodexProfileLease?.();
     spawnOpts.releaseNativeClaudeProfileLease?.();
     spawnOpts.releaseNativeGrokProfileLease?.();
+    await spawnOpts.releasePiSession?.();
     throw err;
   }
 }
@@ -1652,6 +1670,7 @@ function doSpawn(
     releaseNativeClaudeProfileLease: opts.releaseNativeClaudeProfileLease,
     nativeGrokProfileId: opts.nativeGrokProfileId,
     releaseNativeGrokProfileLease: opts.releaseNativeGrokProfileLease,
+    releasePiSession: opts.releasePiSession,
     revokePaneAccess: paneAccess?.revoke,
   };
 

@@ -310,6 +310,8 @@ function normalize(
       typeof src.keepRunningInBackground === "boolean"
         ? src.keepRunningInBackground
         : DEFAULT_PREFERENCES.keepRunningInBackground,
+    piSessionProfileId: typeof src.piSessionProfileId === "string" && /^[a-f0-9-]{36}$/.test(src.piSessionProfileId)
+      ? src.piSessionProfileId : "",
     agentCliAutoUpdate:
       typeof src.agentCliAutoUpdate === "boolean"
         ? src.agentCliAutoUpdate

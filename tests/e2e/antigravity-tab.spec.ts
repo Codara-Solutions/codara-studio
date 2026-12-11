@@ -123,6 +123,7 @@ test("Antigravity opens in its own tab, shows its state, and comes back after a 
 
     // agy quit before Codara did: nothing comes back after the next restart.
     await expect(page.getByRole("status", { name: "ANTIGRAVITY ready" })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Terminal", exact: true }).click();
     const agyInput = page.locator(".xterm-helper-textarea:visible").first();
     await agyInput.focus();
     await agyInput.pressSequentially("/quit", { delay: 5 });

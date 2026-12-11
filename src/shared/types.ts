@@ -1395,6 +1395,8 @@ export interface AppPreferences {
   // itself once a newer version is out, only while none of that tool's
   // sessions run (src/main/agent-cli-updates/). Pi is never updated.
   agentCliAutoUpdate?: boolean;
+  /** A selected Studio Pi login. Empty keeps the CLI's own config and providers. */
+  piSessionProfileId?: string;
   // Opt-in (default off): draw with the graphics card on native Wayland,
   // where Codara otherwise draws on the CPU. Read before app ready, so it
   // applies at the next start; CODARA_WAYLAND_HARDWARE_ACCELERATION wins over
@@ -1713,6 +1715,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   glassChroma: 100,
   keepRunningInBackground: true,
   agentCliAutoUpdate: true,
+  piSessionProfileId: "",
   waylandHardwareAcceleration: false,
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,

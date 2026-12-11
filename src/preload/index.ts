@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
+import type { PiProviderEdit, PiProviderList, PiProviderTarget } from "@shared/pi-providers";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -475,6 +477,13 @@ const api = {
       return () => ipcRenderer.off("pi-runtime:install-event", listener);
     },
   },
+  piProviders: {
+    list: (): Promise<PiProviderList> => ipcRenderer.invoke("pi-providers:list"),
+    refresh: (input: PiProviderTarget): Promise<PiProviderList> =>
+      ipcRenderer.invoke("pi-providers:refresh", input),
+    edit: (input: PiProviderEdit & { confirmed: true }): Promise<PiProviderList> =>
+      ipcRenderer.invoke("pi-providers:edit", input),
+  },
   workerModels: {
     catalog: (force = false): Promise<WorkerModelCatalog> =>
       ipcRenderer.invoke("worker-models:catalog", { force }),
@@ -920,6 +929,11 @@ const api = {
     /** Deletes a folded folder's new files, only if they are still exactly `files`. */
     discardFolder: (cwd: string, dir: string, files: string[]): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:discardFolder", { cwd, dir, files }),
+    hasDiscardCheckpointTool: (): Promise<boolean> => ipcRenderer.invoke("git:hasDiscardCheckpointTool"),
+    listDiscardCheckpoints: (cwd: string): Promise<DiscardCheckpoint[] | null> =>
+      ipcRenderer.invoke("git:listDiscardCheckpoints", cwd),
+    restoreDiscardCheckpoint: (cwd: string, id: string): Promise<GitOpResult> =>
+      ipcRenderer.invoke("git:restoreDiscardCheckpoint", cwd, id),
     commit: (cwd: string, message: string, amend?: boolean): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:commit", { cwd, message, amend }),
     generateCommitMessage: (cwd: string): Promise<GitCommitMessageResult> =>

@@ -286,6 +286,8 @@ calls.
 
 | Suites | Covers |
 |---|---|
+| `test-session-accounts` | Antigravity sign-in and quota parsing, isolated Pi logins and restoring another provider's session with the pinned CLI in offline mode. |
+| `test-pi-providers` | Native Pi's custom providers in a temporary home. A loopback server lists models, the offline Pi runtime reads additions, and file checks cover confirmation, backups, stale edits, and other CLIs' protected homes. |
 | `test-accounts-no-global-writes`, `test-outside-write-guard`, `test-system-cli-login`, `test-cli-account-homes` | The user's CLI homes stay untouched: a whole account lifecycle leaves them byte-identical, every write helper refuses them, the System login is read for its identity only, and managed homes link only allowlisted shared state. |
 | `test-claude-cli-live-login`, `test-claude-login-keeper`, `test-claude-cli-credentials`, `test-claude-cli-account-profiles`, `test-claude-cli-profile-execution`, `test-transcript-repair` | Claude Code accounts: Codara's live slot and the saved logins, the one refresher, the Keychain or file credential store. |
 | `test-codex-cli-*` (account-profiles, profile-execution), `test-codex-accounts`, `test-codex-credential-codec`, `test-codex-home-routing`, `test-native-codex-profile-runtime` | Codex accounts: one `CODEX_HOME` per managed account, converting credentials, restored panes of a deleted account. |
@@ -612,6 +614,9 @@ state back, at most 64 entries, expired entries dropped on every write),
 its failure or a generated message lands only in the repository it started
 in, a failed commit comes back with its message, Amend rewords a clean tree
 and unticks when HEAD moves),
+`test-git-discard-checkpoints` (the optional helper's location, environment,
+workspace checks and refusal of stale checkpoints, with the Source Control
+buttons covered by `tests/e2e/git-discard-checkpoints.spec.ts`),
 `test-git-untracked-stats` (line counts of untracked files read in 64 KiB
 chunks match a whole-file read: CRLF, chunk edges, a NUL in a later chunk,
 folders, links, unreadable files and seeded random files),

@@ -43,7 +43,7 @@ export function AgentToolsSection() {
     >
       <ToggleRow
         title="Update automatically"
-        desc="Updates a tool only while none of its sessions are running, then checks the new version and puts the previous one back if it fails."
+        desc="Studio updates Claude Code, Codex and Grok when idle and rolls back a failed update. Bundled Pi updates with Studio. To update Antigravity, run agy update in a terminal."
         {...bindToggle("agentCliAutoUpdate", preferences, setPreference)}
       />
       {snapshot.tools.map((tool) => (

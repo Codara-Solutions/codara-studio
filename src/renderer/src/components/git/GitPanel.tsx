@@ -26,6 +26,7 @@ import CommitComposer, { GitSyncButtons, GitSyncNote } from "./CommitComposer";
 import CommitDetail from "./CommitDetail";
 import SplitCommitsDialog from "./SplitCommitsDialog";
 import CommitHistory from "./CommitHistory";
+import DiscardRecovery from "./DiscardRecovery";
 import GitHubSection from "./GitHubSection";
 import StashSection from "./StashSection";
 import SourceControlTabs, { tabPanelProps, type SourceControlTab } from "./SourceControlTabs";
@@ -1022,6 +1023,10 @@ export default function GitPanel({
                         )}
 
                         {changeCount === 0 && <CleanState />}
+
+                        {!prefix && workspaces.some((w) => !w.remote && w.cwd === cwd) && (
+                          <DiscardRecovery key={cwd} cwd={cwd} disabled={disabled} runAction={runAction} />
+                        )}
 
                         <CommitHistory
                           cwd={cwd}

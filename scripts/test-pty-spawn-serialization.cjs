@@ -233,6 +233,13 @@ function stubPlugin() {
         return controller.missingBinary ? null : "/installed tools/bin/" + name;
       }
     `,
+    "./pi-session-launch": `
+      export async function piSessionLaunch(id) {
+        const harness = globalThis.__codaraPtySpawnHarness;
+        harness.piLaunches.push(id);
+        return { command: "pi", release: async () => { harness.piReleases.push(id); } };
+      }
+    `,
     "./hook-rpc": "export function getHookRpcEnvSafe() { return null; }",
     "./codara-home": "export function codaraHome() { return '/tmp/codara-pty-test'; }",
     "./orchestration/native-codex-profile-runtime": `
@@ -439,6 +446,26 @@ async function main() {
     assert.equal(controller.localSpawnCalls.length, 0);
     assert.equal(controller.activeProfileLeases.size, 0);
     controller.missingBinary = false;
+
+    // The pane holds a temporary Pi login until exit. A failed spawn must
+    // release it too, and a reattach must not create another copy.
+    controller.piLaunches = [];
+    controller.piReleases = [];
+    controller.preferences = { piSessionProfileId: "test-plan" };
+    const pi = { ...localOptions("pi-login"), startupCommand: "pi",
+      shell: { id: "zsh", label: "zsh", exe: "/bin/zsh", args: [], family: "zsh" } };
+    const startedPi = await pty.spawn(pi);
+    assert.equal((await pty.spawn(pi)).attached, true);
+    assert.deepEqual(controller.piLaunches, ["test-plan"]);
+    assert.deepEqual(controller.piReleases, []);
+    controller.exitLocal(startedPi.pid);
+    pty.dispose(pi.id);
+    assert.deepEqual(controller.piReleases, ["test-plan"]);
+    controller.failNextLocalSpawn = true;
+    await assert.rejects(pty.spawn({ ...pi, id: "pi-error" }), /synthetic local spawn failure/);
+    assert.deepEqual(controller.piReleases, ["test-plan", "test-plan"]);
+    delete controller.preferences;
+
     for (const runtime of ["codex", "claude", "grok"]) {
       const options = runtime === "codex" ? localCodexOptions(runtime)
         : runtime === "claude" ? localClaudeOptions(runtime) : localGrokOptions(runtime);

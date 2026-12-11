@@ -1232,6 +1232,9 @@ export function registerIpc(): void {
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable
   // everywhere at once.
+  handle("pi-providers:list", async () => (await import("./pi-providers")).piProviders.list());
+  handle("pi-providers:refresh", async (_, input) => (await import("./pi-providers")).piProviders.refresh(input));
+  handle("pi-providers:edit", async (_, input) => (await import("./pi-providers")).piProviders.edit(input));
   handle("pi-models:catalog", async (_event, input?: { force?: unknown }) => {
     const { inspectUnifiedPiModelCatalog } = await import("./orchestration/worker-model-catalog");
     return inspectUnifiedPiModelCatalog(input?.force === true);
@@ -2627,6 +2630,19 @@ export function registerIpc(): void {
       return discardNewFolder(input.cwd, input.dir, input.files);
     },
   );
+
+  handle("git:hasDiscardCheckpointTool", async () => {
+    const { hasDiscardCheckpointTool } = await import("./git-discard-checkpoints");
+    return hasDiscardCheckpointTool();
+  });
+  handle("git:listDiscardCheckpoints", async (_e, cwd: unknown) => {
+    const { listDiscardCheckpoints } = await import("./git-discard-checkpoints");
+    return listDiscardCheckpoints(cwd, (await loadState()).workspaces);
+  });
+  handle("git:restoreDiscardCheckpoint", async (_e, cwd: unknown, id: unknown) => {
+    const { restoreDiscardCheckpoint } = await import("./git-discard-checkpoints");
+    return restoreDiscardCheckpoint(cwd, id, (await loadState()).workspaces);
+  });
 
   handle(
     "git:commit",
