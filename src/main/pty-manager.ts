@@ -536,7 +536,11 @@ export interface SpawnOptions {
   plainShellFollowsActiveAccount?: boolean;
   /** A Claude pane in Codara's live slot with "Continue Claude sessions after a switch" on gets
    * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless the person set it; a plain shell never does (its
-   * `claude` wrapper adds it per call). Set by spawn(), never over IPC. */
+   * `claude` wrapper adds it per call). "Set" means in the environment Codara gets: an agent pane
+   * reads no rc file before the agent, so a value only in ~/.bashrc or ~/.zshrc is not seen (the
+   * Settings switch turns it off). The prompt hooks drop the pair from the shell left after the
+   * agent once it leaves the live slot (bash and zsh; pwsh and fish agent panes load no hook).
+   * Set by spawn(), never over IPC. */
   claudeAccountDialogOff?: boolean;
   /**
    * A user-launched agent pane (a Claude/Codex/Grok autorun, a restore, or a

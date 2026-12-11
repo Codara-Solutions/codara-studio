@@ -20,6 +20,10 @@
 // so they always survive.
 
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import {
+  CLAUDE_ACCOUNT_DIALOG_ENV,
+  CLAUDE_ACCOUNT_DIALOG_MARK_ENV,
+} from "./orchestration/claude-cli-profile-environment";
 
 // Exact-name nesting markers that don't share the CLAUDE_CODE_ prefix.
 const NESTED_AGENT_ENV_EXACT = new Set([
@@ -35,7 +39,7 @@ const NESTED_AGENT_ENV_EXACT = new Set([
 export function isNestedAgentEnvKey(key: string): boolean {
   // The person's choice about Claude Code's account dialog, not a nesting
   // marker: it reaches the pane, where it wins over Codara's own value.
-  if (key === "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG") return false;
+  if (key === CLAUDE_ACCOUNT_DIALOG_ENV) return false;
   return key.startsWith("CLAUDE_CODE_") || NESTED_AGENT_ENV_EXACT.has(key);
 }
 
@@ -52,10 +56,10 @@ export function sanitizeNestedAgentEnv(env: Record<string, string>): void {
   // The account dialog "1" an outer Codara pane set carries Codara's mark
   // (claude-cli-profile-environment.ts): it is Codara's, not the person's,
   // so it goes like a marker and never reaches a child on their own login.
-  if (env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET === "1" && env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG === "1") {
-    delete env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG;
+  if (env[CLAUDE_ACCOUNT_DIALOG_MARK_ENV] === "1" && env[CLAUDE_ACCOUNT_DIALOG_ENV] === "1") {
+    delete env[CLAUDE_ACCOUNT_DIALOG_ENV];
   }
-  delete env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET;
+  delete env[CLAUDE_ACCOUNT_DIALOG_MARK_ENV];
 }
 
 // electron-vite dev wiring.

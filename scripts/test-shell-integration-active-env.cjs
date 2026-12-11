@@ -392,10 +392,68 @@ const DIALOG_STEPS = (own, live) => {
 };
 
 async function dialogScenario(shell) {
+  await runDialogSteps(shell, DIALOG_SPAWN_ENV, DIALOG_STEPS(JSON.stringify(USER_OWN), JSON.stringify(CLAUDE_LIVE)));
+  pass(`${shell.label}: Codara never exports the dialog variable; its claude wrapper adds it to one call in the live slot`);
+}
+
+// The shell left in an agent pane after Claude Code exits inherits the
+// pane's whole environment: Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
+// and its mark. The follow hook drops that pair once the shell is off the
+// slot the pointer allows or has a login of the person's own, so a `claude
+// -c` there after a switch to the System login, with the setting off, or on
+// an own key asks again. Each list starts a fresh agent shell.
+const AGENT_LEFTOVER_ENV = {
+  ...DIALOG_SPAWN_ENV,
+  SPARK_NO_SHELL_INTEGRATION: "1",
+  CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1",
+  SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1",
+};
+const AGENT_LEFTOVER_STEPS = (own) => [
+  [
+    [DIALOG_ON, "env", "1", "the agent's value stays while the shell is in the live slot with the setting on"],
+    [null, "command claude", "1", "and a claude there keeps it"],
+    [{}, "claude", "unset", "claude -c after a switch to the System login"],
+    [null, "command claude", "unset", "command claude after that switch"],
+    [null, "env", "unset", "the shell no longer carries Codara's value"],
+    [DIALOG_ON, "env", "unset", "a switch back does not export it again"],
+    [null, "claude", "1", "the wrapper adds it to one call again"],
+  ],
+  [
+    [{ claude: CLAUDE_LIVE }, "claude", "unset", "claude after the setting is turned off"],
+    [null, "command claude", "unset", "command claude with the setting off"],
+  ],
+  [
+    [DIALOG_ON, "env", "1", "kept before the own key"],
+    [null, "export ANTHROPIC_API_KEY=sk-test"],
+    [null, "command claude", "unset", "command claude on the person's own key"],
+    [null, "unset ANTHROPIC_API_KEY"],
+    [null, "claude", "1", "the wrapper decides once the key is gone"],
+  ],
+  [
+    [DIALOG_ON, "env", "1", "kept before the own home"],
+    [null, `export CLAUDE_CONFIG_DIR=${own}`],
+    [null, "command claude", "unset", "command claude on the person's own home"],
+  ],
+];
+
+async function agentLeftoverScenario(shell) {
+  for (const steps of AGENT_LEFTOVER_STEPS(JSON.stringify(USER_OWN))) await runDialogSteps(shell, AGENT_LEFTOVER_ENV, steps);
+  // An integrated pane loads this file before the agent starts (zsh -ic):
+  // the agent's value is kept there.
+  const { SPARK_NO_SHELL_INTEGRATION: _off, ...integrated } = AGENT_LEFTOVER_ENV;
+  await runDialogSteps(shell, integrated, AGENT_LEFTOVER_STEPS(JSON.stringify(USER_OWN))[0]);
+  await runDialogSteps(shell, { ...AGENT_LEFTOVER_ENV, CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "0" }, [
+    [{}, "env", "0", "a value the person changed stays; only the mark goes"],
+    [null, "claude", "0", "and claude sees it"],
+  ]);
+  pass(`${shell.label}: the shell left after an agent drops Codara's dialog value once it is off the allowed slot`);
+}
+
+async function runDialogSteps(shell, env, steps) {
   writePointer(DIALOG_ON);
-  const driver = new ShellDriver(shell.exe, shell.args, baseEnv({ ...shell.env, ...DIALOG_SPAWN_ENV }));
+  const driver = new ShellDriver(shell.exe, shell.args, baseEnv({ ...shell.env, ...env }));
   try {
-    for (const [i, [pointer, line, want, why]] of DIALOG_STEPS(JSON.stringify(USER_OWN), JSON.stringify(CLAUDE_LIVE)).entries()) {
+    for (const [i, [pointer, line, want, why]] of steps.entries()) {
       if (pointer) writePointer(pointer);
       if (want === undefined) {
         await driver.sendAndSettle(line);
@@ -410,7 +468,6 @@ async function dialogScenario(shell) {
   } finally {
     await driver.close();
   }
-  pass(`${shell.label}: Codara never exports the dialog variable; its claude wrapper adds it to one call in the live slot`);
 }
 
 // The wrapper's list of variables that pick the person's own Claude login is
@@ -422,8 +479,8 @@ function ownLoginNamesScenario() {
   assert.ok(want.length > 30, "the TypeScript list was read");
   const between = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
   for (const [file, start, end, pattern] of [
-    ["bashrc.bash", "_spark_claude_no_dialog() {", "\n}", /\$\{([A-Z_]+)-\}/g],
-    ["zshrc.zsh", "_spark_claude_no_dialog() {", "\n}", /\$\{([A-Z_]+)-\}/g],
+    ["bashrc.bash", "_spark_claude_own_login() {", "\n}", /\$\{([A-Z_]+)-\}/g],
+    ["zshrc.zsh", "_spark_claude_own_login() {", "\n}", /\$\{([A-Z_]+)-\}/g],
     ["spark.ps1", "$Global:__SparkClaudeOwnLoginNames = @(", ")", /'([A-Z_]+)'/g],
   ]) {
     const body = between(fs.readFileSync(path.join(INTEGRATION, file), "utf8"), start, end);
@@ -648,6 +705,22 @@ function pwshScenario() {
 // claude -CommandType Application)` skips the wrapper as `command claude`
 // does, and a value set for one call is set and removed around it.
 function pwshDialogScenario(quote, pointer) {
+  pwshDialogRun(quote, pointer, "dialog", {}, DIALOG_STEPS(quote(USER_OWN), quote(CLAUDE_LIVE)), false);
+  pass("pwsh: Codara never sets the dialog variable in the shell; its claude wrapper adds it to one call in the live slot");
+  // pwsh agent panes never load spark.ps1; a pane that loads it (the agent
+  // typed into an integrated pane) keeps the pair until the same drop.
+  const { SPARK_NO_SHELL_INTEGRATION: _off, ...leftover } = AGENT_LEFTOVER_ENV;
+  AGENT_LEFTOVER_STEPS(quote(USER_OWN)).forEach((steps, n) => pwshDialogRun(quote, pointer, `leftover${n}`, leftover, steps, true));
+  pwshDialogRun(quote, pointer, "leftover-own", { ...leftover, CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "0" }, [
+    [{}, "env", "0", "a value the person changed stays; only the mark goes"],
+    [null, "claude", "0", "and claude sees it"],
+  ], true);
+  pass("pwsh: an agent's dialog value goes once the shell is off the allowed slot");
+}
+
+// promptEach: call Prompt before every step, as an interactive shell does
+// after each command line.
+function pwshDialogRun(quote, pointer, tag, extraEnv, steps, promptEach) {
   const own = quote(USER_OWN);
   const live = quote(CLAUDE_LIVE);
   const once = (name, value, line) => `$env:${name} = ${value}; ${line}; Remove-Item Env:${name}`;
@@ -664,10 +737,13 @@ function pwshDialogScenario(quote, pointer) {
       "ANTHROPIC_API_KEY=sk-test claude": once("ANTHROPIC_API_KEY", "'sk-test'", claude),
       [`export CLAUDE_CONFIG_DIR=${own}; claude`]: `$env:CLAUDE_CONFIG_DIR = ${own}; ${claude}`,
       [`export CLAUDE_CONFIG_DIR=${live}`]: `$env:CLAUDE_CONFIG_DIR = ${live}`,
+      [`export CLAUDE_CONFIG_DIR=${own}`]: `$env:CLAUDE_CONFIG_DIR = ${own}`,
       "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0 claude": once("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG", "'0'", claude),
       "export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0": "$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '0'",
       "export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1": "$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1'",
       "unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG": "Remove-Item Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG",
+      "export ANTHROPIC_API_KEY=sk-test": "$env:ANTHROPIC_API_KEY = 'sk-test'",
+      "unset ANTHROPIC_API_KEY": "Remove-Item Env:ANTHROPIC_API_KEY",
       'claude() { command claude "$@"; }': "function Global:claude { & (Get-Command claude -CommandType Application | Select-Object -First 1) @args }",
     };
     assert.ok(line in forms, `pwsh: no PowerShell form for ${line}`);
@@ -677,19 +753,19 @@ function pwshDialogScenario(quote, pointer) {
     ...(selectors.claude ? [`CLAUDE_CONFIG_DIR=${selectors.claude}`] : []),
     ...(selectors.dialog ? ["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"] : []),
   ];
-  const steps = DIALOG_STEPS(own, live);
   const script = [
     `$ErrorActionPreference = 'Continue'`,
-    `Remove-Item Env:SPARK_NO_SHELL_INTEGRATION,Env:SPARK_SHELL_INTEGRATION_LOADED,Env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR,Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue`,
+    `Remove-Item Env:SPARK_NO_SHELL_INTEGRATION,Env:SPARK_SHELL_INTEGRATION_LOADED,Env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR,Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG,Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET,Env:ANTHROPIC_API_KEY -ErrorAction SilentlyContinue`,
     `$env:SPARK_HOME_DIR = ${quote(CODARA)}`,
-    ...Object.entries(DIALOG_SPAWN_ENV).map(([k, v]) => `$env:${k} = ${quote(v)}`),
+    ...Object.entries({ ...DIALOG_SPAWN_ENV, ...extraEnv }).map(([k, v]) => `$env:${k} = ${quote(v)}`),
     `. ${quote(PS1)}`,
     ...steps.flatMap(([selectors, line, want], i) => [
-      ...(selectors ? [pointer(201 + i, lines(selectors)), "Prompt | Out-Null"] : []),
+      ...(selectors ? [pointer(201 + i, lines(selectors))] : []),
+      ...(selectors || promptEach ? ["Prompt | Out-Null"] : []),
       want === undefined ? pwshLine(line) : pwshLine(line, `q${i}`),
     ]),
   ].join("\n");
-  const driverFile = path.join(TMP, "powershell", "drive-dialog.ps1");
+  const driverFile = path.join(TMP, "powershell", `drive-${tag}.ps1`);
   fs.writeFileSync(driverFile, `${script}\n`);
   const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverFile], {
     cwd: HOME,
@@ -702,9 +778,8 @@ function pwshDialogScenario(quote, pointer) {
     if (want === undefined) continue;
     const match = out.match(new RegExp(`@@q${i}:([^@]*)@@`));
     assert.ok(match, `pwsh: probe q${i} missing:\n${out}`);
-    assert.equal(match[1], want, `pwsh: ${why}`);
+    assert.equal(match[1], want, `pwsh ${tag}: ${why}`);
   }
-  pass("pwsh: Codara never sets the dialog variable in the shell; its claude wrapper adds it to one call in the live slot");
 }
 
 // ---------------------------------------------------------------------------
@@ -781,6 +856,7 @@ async function main() {
   for (const shell of SHELLS) {
     await followScenario(shell);
     await dialogScenario(shell);
+    await agentLeftoverScenario(shell);
     await codexScenario(shell);
     await customPersonalScenario(shell);
     await noFlagScenario(shell);

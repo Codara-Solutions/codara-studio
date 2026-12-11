@@ -393,6 +393,9 @@ async function main() {
       // Code the same live slot path the runtime does.
       "src/main/claude-follow/claude-follow-service.ts",
       "src/main/claude-follow/hook-scripts.ts",
+      // The nested-agent cleanup names the account dialog variable and its
+      // mark to keep the person's value and drop Codara's; it launches nothing.
+      "src/main/env-sanitize.ts",
       // The unified account service, its Claude adapter, the startup pass
       // and the credential mirror own the two halves of an account; they
       // read the store's directories and never launch anything.

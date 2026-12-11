@@ -299,7 +299,7 @@ function stubPlugin() {
       }
     `,
     "./orchestration/claude-cli-profile-environment": `
-      export { withClaudeAccountDialogOff } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "claude-cli-profile-environment.ts"))};
+      export { withClaudeAccountDialogOff, CLAUDE_ACCOUNT_DIALOG_ENV, CLAUDE_ACCOUNT_DIALOG_MARK_ENV } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "claude-cli-profile-environment.ts"))};
       export function buildClaudeCliProfileEnvironment(baseEnv, configDir) {
         const env = {};
         for (const [key, value] of Object.entries(baseEnv)) {
