@@ -425,12 +425,12 @@ export async function listJobs(): Promise<ScheduledJob[]> {
 
 // Both public entry points use this boundary. Legacy jobs retain the original
 // worker on edits, but new nodes and new jobs must select a CLI.
-function checkWorkers(input: CreateScheduledJobInput | UpdateScheduledJobInput, prior?: ScheduledJob): void {
+function normalizeWorkers<T extends CreateScheduledJobInput | UpdateScheduledJobInput>(input: T, prior?: ScheduledJob): T {
   if (input.worker === null || input.graph === null) throw new Error("Invalid automation worker or graph.");
-  if (prior && !input.worker && !input.graph) return;
+  if (prior && !input.worker && !input.graph && !input.prompt) return input;
   const graph = input.graph ?? prior?.graph;
   const nodes = graph?.nodes.filter((node) => node.kind === "worker");
-  if (nodes?.length === 0) return;
+  if (nodes?.length === 0) return input;
   const check = (worker?: LoomWorkerConfig, legacy = false, access?: string, blocked?: string[]): void => {
     if (legacy && worker?.harness === undefined) return;
     const problem = nativeWorkerProblem(worker ?? {}, access, blocked);
@@ -441,23 +441,22 @@ function checkWorkers(input: CreateScheduledJobInput | UpdateScheduledJobInput, 
     const old = prior?.graph?.nodes.find((n) => n.id === node.id);
     check(node.worker, old?.kind === "worker" && old.worker.harness === undefined, node.access, node.blockedTools);
   }
-  // The single-node driver reads the flat fields. Keep them synchronized for
-  // graph-only edits and for callers updating just the flat worker.
-  const only = graph?.nodes.length === 1 ? graph.nodes[0] : undefined;
-  if (only?.kind !== "worker") return;
+  // The single-node driver reads the flat fields. A replacement graph owns
+  // both values. A flat patch must also reach the editor's copy in the graph.
+  if (graph?.nodes.length !== 1 || graph.nodes[0].kind !== "worker") return input;
+  const only = graph.nodes[0];
   if (input.graph) {
     if (input.worker && input.worker.harness !== only.worker.harness) throw new Error("Worker harness differs from the graph.");
-    input.worker = only.worker;
-    if (!input.prompt?.template) input.prompt = { template: only.prompt };
-  } else if (input.worker) {
-    check(input.worker, prior?.worker.harness === undefined, only.access, only.blockedTools);
-    input.graph = { ...graph!, nodes: [{ ...only, worker: input.worker }] };
+    return { ...input, worker: only.worker, prompt: { template: only.prompt } };
   }
+  const worker = input.worker ?? prior?.worker ?? only.worker;
+  const prompt = input.prompt?.template ?? prior?.prompt?.template ?? prior?.input.initialUserNote ?? "";
+  check(worker, prior?.worker.harness === undefined, only.access, only.blockedTools);
+  return { ...input, worker, prompt: { template: prompt }, graph: { ...graph, nodes: [{ ...only, worker, prompt }] } };
 }
 
 export async function createAutomation(input: CreateScheduledJobInput): Promise<ScheduledJob> {
-  checkWorkers(input);
-  return createJob(input);
+  return createJob(normalizeWorkers(input));
 }
 
 export async function createJob(input: CreateScheduledJobInput): Promise<ScheduledJob> {
@@ -516,11 +515,27 @@ export async function createJob(input: CreateScheduledJobInput): Promise<Schedul
 // Edit an automation's definition (name / trigger / input / loop / prompt). Live
 // state + history are NOT touched here. Re-arms when the trigger or enabled flag
 // is affected so a changed schedule takes effect immediately.
-export async function updateJob(input: UpdateScheduledJobInput): Promise<ScheduledJob> {
+export async function updateJob(patch: UpdateScheduledJobInput): Promise<ScheduledJob> {
+  const jobs = cache ?? (await loadJobs());
+  const target = jobs.find((job) => job.id === patch.id);
+  if (!target) throw new Error(`Scheduled job not found: ${patch.id}`);
+  return prepareJobUpdate(target, patch).apply();
+}
+
+// Hold the exact patch shown in chat across the consent wait. A concurrent
+// edit can invalidate that approval, but a loop checkpoint must survive it.
+export function prepareJobUpdate(target: ScheduledJob, patch: UpdateScheduledJobInput) {
+  const update = normalizeWorkers(structuredClone(patch), target);
+  return { update, apply: () => applyJobUpdate(target, update) };
+}
+
+async function applyJobUpdate(before: ScheduledJob, input: UpdateScheduledJobInput): Promise<ScheduledJob> {
   const jobs = cache ?? (await loadJobs());
   const target = jobs.find((job) => job.id === input.id);
-  if (!target) throw new Error(`Scheduled job not found: ${input.id}`);
-  checkWorkers(input, target);
+  const fields = Object.keys(input) as (keyof UpdateScheduledJobInput)[];
+  if (!target || target.id !== before.id || fields.some((key) => target[key] !== before[key])) {
+    throw new Error("The automation changed while awaiting approval. Review the current automation before editing it.");
+  }
   // normalizeJob re-runs on the merged result so a caller-supplied partial
   // shape (e.g. a loop without stop) can't re-introduce a malformed record.
   const updated: ScheduledJob = normalizeJob({

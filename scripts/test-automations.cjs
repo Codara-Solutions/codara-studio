@@ -526,7 +526,10 @@ async function main() {
   // module instance (the job cache and home dir are per instance).
   const bundleScheduler = (outfile) =>
     esbuild.build({
-      entryPoints: [SCHEDULER_TS],
+      stdin: {
+        contents: 'export * from "./scheduler"; export { describeWorkerChanges } from "@shared/automation-harness";',
+        resolveDir: path.dirname(SCHEDULER_TS),
+      },
       bundle: true,
       platform: "node",
       format: "cjs",
@@ -573,6 +576,51 @@ async function main() {
     assert.deepStrictEqual(converted.history, history);
     fs.rmSync(home, { recursive: true, force: true });
     console.log("  PASS native harness persistence, legacy history and tool restrictions");
+    passed++;
+  }
+
+  {
+    const { home, sched: jobs } = await freshScheduler();
+    const worker = { harness: "codex", model: "test-model", effort: "medium" };
+    const node = { kind: "worker", id: "review", worker, prompt: "Review the changes." };
+    const graph = { version: 1, nodes: [node], edges: [], entryNodeIds: [node.id] };
+    const job = await jobs.createAutomation({
+      name: "Review", trigger: { kind: "manual" }, input: fakeInput, graph, worker,
+      prompt: { template: "Ignored when a graph supplies the instructions." },
+    });
+    assert.equal(job.prompt.template, node.prompt);
+    const replacement = {
+      ...node, worker: { harness: "pi", model: "Provider/Other", effort: "high" },
+      prompt: "Review the changes. ".repeat(10) + "Include the final instruction.",
+    };
+    const patch = { id: job.id, graph: { ...graph, nodes: [replacement] } };
+    const prepared = jobs.prepareJobUpdate(job, patch);
+    const question = jobs.describeWorkerChanges(job, prepared.update).join("\n");
+    assert.match(question, /review.*Codex.*test-model.*medium.*→.*Pi CLI.*Provider\/Other.*high/);
+    assert.ok(question.includes(node.prompt) && question.includes(replacement.prompt));
+    assert.equal(patch.worker, undefined);
+    assert.deepStrictEqual(await jobs.getJob(job.id), job);
+    patch.graph.nodes[0] = node;
+    await jobs.patchJob(job.id, (current) => ({ ...current, lastRunAt: "2026-01-01T00:00:00Z" }));
+    const saved = await prepared.apply();
+    assert.equal(saved.lastRunAt, "2026-01-01T00:00:00Z");
+    assert.deepStrictEqual(saved.worker, replacement.worker);
+    assert.equal(saved.prompt.template, replacement.prompt);
+    assert.deepStrictEqual(saved.graph.nodes, [replacement]);
+    const extra = { ...node, id: "summary", prompt: "Write a summary." };
+    const multi = jobs.prepareJobUpdate(saved, {
+      id: job.id, graph: { ...graph, nodes: [node, extra], entryNodeIds: [node.id, extra.id] },
+    });
+    const changes = jobs.describeWorkerChanges(saved, multi.update).join("\n");
+    assert.match(changes, /review.*Pi CLI.*→.*Codex/);
+    assert.match(changes, /summary.*Codex.*test-model/);
+    assert.ok(changes.includes(extra.prompt));
+    const edited = await jobs.updateJob({ id: job.id, prompt: { template: "Changed in the editor." } });
+    assert.equal(edited.graph.nodes[0].prompt, edited.prompt.template);
+    await assert.rejects(multi.apply(), /changed while awaiting approval/);
+    assert.deepStrictEqual(await jobs.getJob(job.id), edited);
+    fs.rmSync(home, { recursive: true, force: true });
+    console.log("  PASS graph-only approval shows and saves each effective worker and full prompt");
     passed++;
   }
 

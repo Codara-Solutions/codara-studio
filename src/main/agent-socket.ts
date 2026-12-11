@@ -192,7 +192,8 @@ import {
   type CrossWorkspaceDecision,
 } from "./cross-workspace-terminals";
 import { crossWorkspaceApprover } from "./cross-workspace-ipc";
-import { nativeWorkerProblem } from "@shared/automation-harness";
+import { describeWorkerChanges, nativeWorkerProblem } from "@shared/automation-harness";
+import { fence } from "@shared/git-fix";
 import type { CrossWorkspaceAction } from "@shared/cross-workspace";
 import {
   CODEX_MODEL_CATALOG,
@@ -7588,7 +7589,8 @@ async function handleAutomationCreate(
   // Looms v3: with a graph, every worker node carries its own prompt and a
   // steps-only graph has nothing to prompt at all; prompt_template is only
   // required for the single-worker (no graph) shape.
-  const promptTemplate = stringParam(params, "prompt_template") ?? "";
+  const only = graph?.nodes.length === 1 ? graph.nodes[0] : undefined;
+  const promptTemplate = only?.kind === "worker" ? only.prompt : stringParam(params, "prompt_template") ?? "";
   if (!promptTemplate && !graph) {
     return errorResponse(id, ERR_INVALID_PARAMS, "prompt_template is required when no graph is given");
   }
@@ -7673,26 +7675,7 @@ function describeUpdate(existing: ScheduledJob, update: UpdateScheduledJobInput)
   if (update.loop !== undefined) {
     lines.push(`loop: ${summarizeLoop(existing.loop)} → ${summarizeLoop(update.loop)}`);
   }
-  if (update.prompt !== undefined) {
-    // Show actual content, not just "updated" - the user is approving a
-    // prompt rewrite and must be able to see what it becomes (a blind
-    // "prompt template updated" line makes malicious rewrites invisible).
-    const clip = (s: string | undefined): string => {
-      const one = (s ?? "").replace(/\s+/g, " ").trim();
-      if (!one) return "(empty)";
-      return one.length > 140 ? `${one.slice(0, 137)}...` : one;
-    };
-    const oldTemplate = existing.prompt?.template;
-    const newTemplate = update.prompt?.template;
-    lines.push(`prompt: "${clip(oldTemplate)}" → "${clip(newTemplate)}"`);
-  }
-  if (update.worker !== undefined) {
-    const w = update.worker;
-    const ew = existing.worker;
-    const fmt = (x?: LoomWorkerConfig): string =>
-      x ? [x.harness ?? "Bundled Pi", x.model, x.effort].filter(Boolean).join("/") : "(unset)";
-    lines.push(`worker: ${fmt(ew)} → ${fmt(w)}`);
-  }
+  lines.push(...describeWorkerChanges(existing, update));
   if (update.precheck !== undefined) {
     // The command runs on the user's machine before each pass: show it whole.
     lines.push(
@@ -7756,7 +7739,7 @@ async function handleAutomationUpdate(
   const promptTemplate = stringParam(params, "prompt_template");
   const gate = paramGate(params);
   if ("error" in gate) return errorResponse(id, ERR_INVALID_PARAMS, gate.error);
-  const update: UpdateScheduledJobInput = {
+  const patch: UpdateScheduledJobInput = {
     id: automationId,
     ...(gate.precheck !== undefined ? { precheck: gate.precheck } : {}),
     ...(gate.missedRuns !== undefined ? { missedRuns: gate.missedRuns } : {}),
@@ -7777,8 +7760,16 @@ async function handleAutomationUpdate(
 
   // Consent gate: editing an EXISTING loom requires explicit user approval,
   // enforced here so the model cannot bypass it.
-  const changeLines = describeUpdate(existing, update);
-  const changeSummary = changeLines.length > 0 ? changeLines.map((l) => `• ${l}`).join("\n") : "(no field changes detected)";
+  const { prepareJobUpdate } = await getScheduler();
+  let prepared: ReturnType<typeof prepareJobUpdate>;
+  try {
+    prepared = prepareJobUpdate(existing, patch);
+  } catch (err) {
+    return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
+  }
+  const changeLines = describeUpdate(existing, prepared.update);
+  // Prompts and node ids are untrusted Markdown. Show them literally, in full.
+  const changeSummary = changeLines.length > 0 ? fence(changeLines.map((l) => `• ${l}`).join("\n")) : "(no field changes detected)";
   const runStore = await getRunStore();
   const consent = await requestUserConsent({
     runStore,
@@ -7793,8 +7784,7 @@ async function handleAutomationUpdate(
   if (!consent.approved) return consent.response;
 
   try {
-    const { updateJob } = await getScheduler();
-    const job = await updateJob(update);
+    const job = await prepared.apply();
     return successResponse(id, {
       updated: summarizeJob(job),
       approved: true,
