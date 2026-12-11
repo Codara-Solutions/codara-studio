@@ -414,11 +414,13 @@ async function inChromium(lib) {
     assert.ok((Array.isArray(raw) ? raw : raw.traceEvents).length > 100, "the trace file holds the events");
     assert.ok(load.trace.mainThread && load.trace.mainThread.busyMs > 100, JSON.stringify(load.trace));
     assert.ok(load.trace.longTasks.count >= 1, "the 120 ms script is a long task");
-    // Among the longest, not the longest: on a slow runner the navigation's
-    // own commit ran longer than the 120 ms script and took the first place.
+    // Among the longest, not the longest: on a slow runner a navigation
+    // commit can run longer than the 120 ms script and take first place.
+    // The whole list goes in the message: one long commit task and no script
+    // entry would mean the script ran inside the commit, a causeOf problem.
     assert.ok(
       load.trace.longTasks.longest.some((task) => /^script \/perf/.test(task.cause)),
-      `the inline script, not the parser around it: ${JSON.stringify(load.trace.longTasks.longest.map((task) => task.cause))}`,
+      `the inline script, not the parser around it: ${JSON.stringify(load.trace.longTasks)}`,
     );
     assert.equal((load.summary.match(/long tasks? blocking/g) ?? []).length, 1, "long tasks are reported once");
     assert.ok(load.lcp && load.ttfb && load.fcp, JSON.stringify(load));
