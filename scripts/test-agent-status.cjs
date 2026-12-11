@@ -532,7 +532,7 @@ const notifierStubs = {
       const init = "globalThis.__AS ??= { taps: new Map(), exits: new Map() };\n";
       const stubs = {
         electron: "export const BrowserWindow = { getFocusedWindow: () => null };\n",
-        "./agent-session-registry": "export function latestSessionStart(){ return null; }\n",
+        "./agent-session-registry": "export function latestSessionStart(){ return null; }\nexport function saveSessionCronHolds(){}\nexport function savedSessionCronHolds(){ return null; }\n",
         "./orchestration/usage-activity-refresh": "export function nudgeUsageRefresh() {}\n",
         "./owned-process-tree":
           "export function descendantsStartedAfter(){ return []; }\n" +

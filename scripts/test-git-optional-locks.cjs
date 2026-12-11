@@ -171,7 +171,7 @@ async function main() {
     expectAllUnlocked("a checkpoint snapshot", calls());
 
     const gitApply = await load(path.join(ROOT, "src", "main", "git-apply.ts"), {
-      "./git-ops": "export const invalidateGitCache = () => {};",
+      "./git-ops": "export const invalidateGitCache = () => {}; export const exactPath = (path) => `:(top,literal)${path}`;",
       "./remote/remote-git": "export const runRemoteGit = async () => { throw new Error('remote'); };",
     });
     const patch = realGit(repo, "diff", "--", "a.txt") + "\n";
