@@ -62,6 +62,19 @@ export interface ClaudeFollowHookInput {
   flagFile: string;
   /** The live slot, spelled exactly as Codara's own panes pass it. */
   liveConfigDir: string;
+  /**
+   * "Continue after an account switch" is on: the live-slot branch also sets
+   * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 for that child, unless the person
+   * set it (claude-cli-profile-environment.ts says why).
+   */
+  accountDialogOff?: boolean;
+}
+
+const DIALOG = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+
+/** The POSIX prefix assignment; `${VAR-1}` keeps a value the person set. */
+function shDialogPrefix(input: ClaudeFollowHookInput): string {
+  return input.accountDialogOff ? `${DIALOG}=\${${DIALOG}-1} ` : "";
 }
 
 function assertSafeText(value: string, what: string): void {
@@ -121,7 +134,7 @@ function zshScript(input: ClaudeFollowHookInput): string {
     "  function claude {",
     "    emulate -L zsh",
     `    if [[ -z "${own}${pane}" && -f ${flag} && -e ${app} && -d ${live} ]]; then`,
-    `      CLAUDE_CONFIG_DIR=${live} command claude "$@"`,
+    `      CLAUDE_CONFIG_DIR=${live} ${shDialogPrefix(input)}command claude "$@"`,
     "    else",
     '      command claude "$@"',
     "    fi",
@@ -152,7 +165,7 @@ function bashScript(input: ClaudeFollowHookInput): string {
     "  __codara_claude_follow=1",
     "  function claude {",
     `    if [ -z "${own}${pane}" ] && [ -f ${flag} ] && [ -e ${app} ] && [ -d ${liveTest} ]; then`,
-    `      CLAUDE_CONFIG_DIR=${live} command claude \${1+"$@"}`,
+    `      CLAUDE_CONFIG_DIR=${live} ${shDialogPrefix(input)}command claude \${1+"$@"}`,
     "    else",
     '      command claude ${1+"$@"}',
     "    fi",
@@ -179,6 +192,7 @@ function fishScript(input: ClaudeFollowHookInput): string {
     "        function claude",
     `            if test -z "${own}${pane}"; and test -f ${flag}; and test -e ${app}; and test -d ${live}`,
     `                set -lx CLAUDE_CONFIG_DIR ${live}`,
+    ...(input.accountDialogOff ? [`                set -q ${DIALOG}; or set -lx ${DIALOG} 1`] : []),
     "                command claude $argv",
     "            else",
     "                command claude $argv",
@@ -217,10 +231,19 @@ function powershellScript(input: ClaudeFollowHookInput): string {
     "            return",
     "        }",
     `        $env:CLAUDE_CONFIG_DIR = ${live}`,
+    ...(input.accountDialogOff
+      ? [
+          `        $dialog = $null -eq $env:${DIALOG}`,
+          `        if ($dialog) { $env:${DIALOG} = '1' }`,
+        ]
+      : []),
     "        try {",
     "            if ($MyInvocation.ExpectingInput) { $input | & $target @args } else { & $target @args }",
     "        } finally {",
     "            Remove-Item -Path Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue",
+    ...(input.accountDialogOff
+      ? [`            if ($dialog) { Remove-Item -Path Env:${DIALOG} -ErrorAction SilentlyContinue }`]
+      : []),
     "        }",
     "    }",
     "}",

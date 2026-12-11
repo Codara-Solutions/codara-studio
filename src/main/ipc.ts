@@ -1474,6 +1474,19 @@ export function registerIpc(): void {
           .then(({ applyClaudeFollowSetting }) => applyClaudeFollowSetting())
           .catch(() => undefined);
       }
+      // "Continue after an account switch" reaches open Codara shells through
+      // the pointer and terminals outside Codara through their scripts; a
+      // Claude Code already running keeps the environment it started with.
+      if (args.key === "claudeSkipAccountPrompt") {
+        void import("./orchestration/active-cli-env-pointer")
+          .then(({ refreshActiveCliEnvPointer }) => refreshActiveCliEnvPointer())
+          .catch(() => undefined);
+        if (next.claudeFollowsActiveAccount !== false) {
+          void import("./claude-follow/claude-follow-service")
+            .then(({ applyClaudeFollowSetting }) => applyClaudeFollowSetting())
+            .catch(() => undefined);
+        }
+      }
       // New sessions follow "Keep agents in your Chrome": the launch flags
       // are rewritten with or without the browser tools it turns off.
       if (args.key === "keepAgentsInYourChrome") {

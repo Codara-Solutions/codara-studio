@@ -190,6 +190,23 @@ function Global:__Spark-FollowVar {
     }
 }
 
+# CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 while this shell runs Claude Code in
+# Codara's live slot and the setting is on. Set only when unset, and taken
+# back only while SPARK_CLAUDE_ACCOUNT_DIALOG_SET (Codara's mark) says the
+# value is Codara's: a value the person set is never touched.
+function Global:__Spark-FollowDialog {
+    param([bool]$on)
+    $current = [System.Environment]::GetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG')
+    if ($on) {
+        if ($null -ne $current) { return }
+        [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', '1')
+        [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '1')
+    } elseif ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1') {
+        if ($current -eq '1') { [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', $null) }
+        [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', $null)
+    }
+}
+
 function Global:__Spark-FollowActiveAccount {
     if ($env:SPARK_FOLLOW_ACTIVE_ACCOUNT -ne '1') { return }
     try {
@@ -219,8 +236,10 @@ function Global:__Spark-FollowActiveAccount {
         $claude = ''
         $codex = ''
         $grok = ''
+        $dialog = $false
         foreach ($line in @($lines)) {
             $text = [string]$line
+            if ($text -ceq 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1') { $dialog = $true; continue }
             $eq = $text.IndexOf('=')
             if ($eq -lt 1) { continue }
             $key = $text.Substring(0, $eq)
@@ -238,6 +257,8 @@ function Global:__Spark-FollowActiveAccount {
         __Spark-FollowVar 'CLAUDE_CONFIG_DIR' $claudeRoot $claude $cmp $env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR
         __Spark-FollowVar 'CODEX_HOME' $codexRoot $codex $cmp $env:SPARK_PERSONAL_CODEX_HOME
         __Spark-FollowVar 'GROK_HOME' $grokRoot $grok $cmp $env:SPARK_PERSONAL_GROK_HOME
+        $inSlot = $claude -and [string]::Equals($env:CLAUDE_CONFIG_DIR, $claude, $cmp)
+        __Spark-FollowDialog ($dialog -and $inSlot)
         $Global:__SparkActiveEnvRev = $rev
     } catch {
         # Silent by contract: the environment is left alone.

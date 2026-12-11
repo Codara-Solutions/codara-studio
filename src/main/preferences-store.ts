@@ -320,6 +320,10 @@ function normalize(
       typeof src.claudeFollowsActiveAccount === "boolean"
         ? src.claudeFollowsActiveAccount
         : DEFAULT_PREFERENCES.claudeFollowsActiveAccount,
+    claudeSkipAccountPrompt:
+      typeof src.claudeSkipAccountPrompt === "boolean"
+        ? src.claudeSkipAccountPrompt
+        : DEFAULT_PREFERENCES.claudeSkipAccountPrompt,
     keepAwakeMode: normalizeKeepAwakeMode(src.keepAwakeMode),
     keepAwakeLidClosed:
       typeof src.keepAwakeLidClosed === "boolean"

@@ -89,6 +89,7 @@ function context(): ClaudeFollowContext {
     env: process.env,
     loginShell: loginShell(),
     liveConfigDir: nativeClaudeProfileStore.liveConfigDir,
+    accountDialogOff: getPreferenceCached("claudeSkipAccountPrompt") !== false,
     log,
   };
 }

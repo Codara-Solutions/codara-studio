@@ -37,10 +37,11 @@ _spark_follow_active_account() {
   local claude_root="$home/claude-cli/"
   local codex_root="$home/codex-cli/accounts/"
   local grok_root="$home/grok-cli/accounts/"
-  local line value claude="" codex="" grok=""
+  local line value claude="" codex="" grok="" dialog=""
   {
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
+        CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1) dialog=1; continue ;;
         CLAUDE_CONFIG_DIR=*|CODEX_HOME=*|GROK_HOME=*) ;;
         *) continue ;;
       esac
@@ -61,7 +62,23 @@ _spark_follow_active_account() {
   _spark_follow_var CLAUDE_CONFIG_DIR "$claude_root" "$claude" "${SPARK_PERSONAL_CLAUDE_CONFIG_DIR-}"
   _spark_follow_var CODEX_HOME "$codex_root" "$codex" "${SPARK_PERSONAL_CODEX_HOME-}"
   _spark_follow_var GROK_HOME "$grok_root" "$grok" "${SPARK_PERSONAL_GROK_HOME-}"
+  [ -n "$claude" ] && [ "${CLAUDE_CONFIG_DIR-}" = "$claude" ] || dialog=""
+  _spark_follow_dialog "$dialog"
   __SPARK_ACTIVE_ENV_REV="$rev"
+}
+
+# CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 while this shell runs Claude Code in
+# Codara's live slot and the setting is on. Set only when unset, and taken
+# back only while SPARK_CLAUDE_ACCOUNT_DIALOG_SET (Codara's mark) says the
+# value is Codara's: a value the person set is never touched.
+_spark_follow_dialog() {
+  if [ -n "$1" ]; then
+    [ -n "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG+x}" ] && return 0
+    export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1
+  elif [ "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" = 1 ]; then
+    if [ "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-}" = 1 ]; then unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; fi
+    unset SPARK_CLAUDE_ACCOUNT_DIALOG_SET
+  fi
 }
 
 # Write one selector: only when the current value is unset, empty, or

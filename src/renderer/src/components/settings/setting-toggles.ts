@@ -46,6 +46,7 @@ export const PREFERENCE_TOGGLES = {
   askBeforeAgentFeedback: defaultOn("askBeforeAgentFeedback"),
   worktreeAutoRemoveMerged: defaultOn("worktreeAutoRemoveMerged"),
   closeTabsOnMiddleClick: defaultOff("closeTabsOnMiddleClick"),
+  claudeSkipAccountPrompt: defaultOn("claudeSkipAccountPrompt"),
   notifyInApp: channel("inApp"),
   notifyNative: channel("native"),
   notifySound: channel("sound"),

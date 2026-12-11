@@ -237,6 +237,8 @@ export interface ClaudeFollowContext {
   loginShell: string | null;
   /** The live slot, spelled exactly as Codara's panes pass it. */
   liveConfigDir: string;
+  /** Settings, Accounts, "Continue after an account switch". */
+  accountDialogOff?: boolean;
   resolveZdotdir?: () => Promise<string | null>;
   probePowerShell?: (edition: StartupEdition) => Promise<PowerShellProbe | null>;
   now?: () => Date;
@@ -320,6 +322,7 @@ export async function installClaudeFollow(
         appPath,
         flagFile: paths.flagFile,
         liveConfigDir: context.liveConfigDir,
+        accountDialogOff: context.accountDialogOff === true,
       }),
     );
   }

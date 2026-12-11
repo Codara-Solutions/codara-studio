@@ -48,7 +48,10 @@ import { buildCodexCliSharedEnvironment } from "./orchestration/codex-cli-profil
 import { inspectNativeCliProcesses, nativeCliPtyRoots } from "./orchestration/native-cli-process-shutdown";
 import { isCodaraManagedCliPath } from "./orchestration/codara-managed-cli-roots";
 import { buildGrokCliProfileEnvironment } from "./orchestration/grok-cli-profile-execution";
-import { buildClaudeCliProfileEnvironment } from "./orchestration/claude-cli-profile-environment";
+import {
+  buildClaudeCliProfileEnvironment,
+  withClaudeAccountDialogOff,
+} from "./orchestration/claude-cli-profile-environment";
 import {
   acquireNativeCodexProfileLease,
   resolveFrozenNativeCodexProfile,
@@ -246,6 +249,12 @@ let nextSessionGeneration = 0;
 function createSessionGeneration(id: string): string {
   nextSessionGeneration += 1;
   return `${id}:${Date.now().toString(36)}:${nextSessionGeneration.toString(36)}`;
+}
+
+/** Settings, Accounts, "Continue after an account switch"; on unless turned off. */
+async function claudeSkipAccountPromptSetting(): Promise<boolean> {
+  const preferences = await loadPreferences().catch(() => null);
+  return preferences?.claudeSkipAccountPrompt !== false;
 }
 
 function releaseNativeProfileSessionLeases(session: Session): void {
@@ -534,6 +543,12 @@ export interface SpawnOptions {
    * worker, agent and caller-selected panes never carry it.
    */
   plainShellFollowsActiveAccount?: boolean;
+  /**
+   * The pane runs Claude Code in Codara's live slot with "Continue after an
+   * account switch" on: it gets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless
+   * the person set that variable. Set by spawn() itself, never accepted over IPC.
+   */
+  claudeAccountDialogOff?: boolean;
   /**
    * A user-launched agent pane (a Claude/Codex/Grok autorun, a restore, or a
    * frozen account picked for this pane) also exports
@@ -883,6 +898,7 @@ async function spawnWithSessionLock(
       nativeClaudeProfileId: execution.profileId,
       nativeClaudeConfigDirEnv: execution.env.CLAUDE_CONFIG_DIR ?? null,
       releaseNativeClaudeProfileLease,
+      claudeAccountDialogOff: execution.managed && (await claudeSkipAccountPromptSetting()),
     };
   }
   // Nobody can answer Claude Code's folder trust prompt in a pane Codara or
@@ -945,7 +961,9 @@ async function spawnWithSessionLock(
     preparedOpts = {
       ...preparedOpts,
       plainShellFollowsActiveAccount: true,
-      ...(selectors?.claudeConfigDir ? { plainShellClaudeConfigDir: selectors.claudeConfigDir } : {}),
+      ...(selectors?.claudeConfigDir
+        ? { plainShellClaudeConfigDir: selectors.claudeConfigDir, claudeAccountDialogOff: await claudeSkipAccountPromptSetting() }
+        : {}),
       ...(selectors?.codexHome ? { plainShellCodexHome: selectors.codexHome } : {}),
       ...(selectors?.grokHome ? { plainShellGrokHome: selectors.grokHome } : {}),
     };
@@ -1512,6 +1530,9 @@ function doSpawn(
   if (codexHome) plainShellSelections.push((base) => buildCodexCliSharedEnvironment(base, codexHome));
   const grokHome = opts.plainShellGrokHome;
   if (grokHome) plainShellSelections.push((base) => buildGrokCliProfileEnvironment(base, grokHome));
+  // Every pane, so a value an outer Codara pane set never reaches a pane on
+  // the person's own login.
+  plainShellSelections.push((base) => withClaudeAccountDialogOff(base, opts.claudeAccountDialogOff === true));
   for (const select of plainShellSelections) {
     const selectedEnv = select(env);
     for (const key of Object.keys(env)) delete env[key];

@@ -95,3 +95,36 @@ export function buildClaudeCliProfileEnvironment(
   if (exactConfigDir !== null) env.CLAUDE_CONFIG_DIR = exactConfigDir;
   return env;
 }
+
+/**
+ * Claude Code asks "This session belongs to another account" when a session
+ * continues on another login than it started on, and a headless one stops.
+ * In Codara's live slot that is every open session after a switch in
+ * Codara, so a launch there carries this variable (Settings, Accounts). The
+ * mark names the value as Codara's: the prompt hooks only ever take back a
+ * value that carries it.
+ */
+export const CLAUDE_ACCOUNT_DIALOG_ENV = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+export const CLAUDE_ACCOUNT_DIALOG_MARK_ENV = "SPARK_CLAUDE_ACCOUNT_DIALOG_SET";
+
+/**
+ * The environment with the dialog turned off when `on` (a launch in the live
+ * slot with the setting on). A value the person set wins, and a value an
+ * outer Codara pane set (a Studio started from one) is dropped first: it is
+ * not the person's. The caller's object is never mutated.
+ */
+export function withClaudeAccountDialogOff(
+  baseEnv: NodeJS.ProcessEnv,
+  on: boolean,
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  const keys = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name);
+  if (keys(CLAUDE_ACCOUNT_DIALOG_MARK_ENV).some((key) => env[key] === "1")) {
+    for (const key of keys(CLAUDE_ACCOUNT_DIALOG_ENV)) if (env[key] === "1") delete env[key];
+  }
+  for (const key of keys(CLAUDE_ACCOUNT_DIALOG_MARK_ENV)) delete env[key];
+  if (!on || keys(CLAUDE_ACCOUNT_DIALOG_ENV).length > 0) return env;
+  env[CLAUDE_ACCOUNT_DIALOG_ENV] = "1";
+  env[CLAUDE_ACCOUNT_DIALOG_MARK_ENV] = "1";
+  return env;
+}
