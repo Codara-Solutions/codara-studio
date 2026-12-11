@@ -207,6 +207,9 @@ function stubPlugin() {
       export async function loadPreferences() {
         return globalThis.__codaraPtySpawnHarness?.preferences ?? {};
       }
+      export async function claudeSkipAccountPrompt() {
+        return (await loadPreferences()).claudeSkipAccountPrompt !== false;
+      }
     `,
     "./connections": `
       export function shQuote(value) {

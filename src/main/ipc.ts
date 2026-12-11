@@ -1172,6 +1172,19 @@ export function registerIpc(): void {
     }
     return overview;
   });
+  // Open Codara shells follow "Continue Claude sessions after a switch"
+  // through the pointer, terminals outside Codara through the dialog flag
+  // their scripts test on every call; a running Claude Code keeps its
+  // environment. Here, not in preferences:set, so every writer reaches it.
+  onPreferenceChange((key) => {
+    if (key !== "claudeSkipAccountPrompt") return;
+    void import("./orchestration/active-cli-env-pointer")
+      .then(({ refreshActiveCliEnvPointer }) => refreshActiveCliEnvPointer())
+      .catch(() => undefined);
+    void import("./claude-follow/claude-follow-service")
+      .then(({ refreshClaudeFollowFlag }) => refreshClaudeFollowFlag())
+      .catch(() => undefined);
+  });
   onPreferenceChange((key, prefs) => {
     if (key !== "usageForecast" || prefs.usageForecast === true) return;
     void import("./usage-analytics")
@@ -1473,18 +1486,6 @@ export function registerIpc(): void {
         void import("./claude-follow/claude-follow-service")
           .then(({ applyClaudeFollowSetting }) => applyClaudeFollowSetting())
           .catch(() => undefined);
-      }
-      // Open Codara shells follow through the pointer, terminals outside Codara
-      // through their scripts; a running Claude Code keeps its environment.
-      if (args.key === "claudeSkipAccountPrompt") {
-        void import("./orchestration/active-cli-env-pointer")
-          .then(({ refreshActiveCliEnvPointer }) => refreshActiveCliEnvPointer())
-          .catch(() => undefined);
-        if (next.claudeFollowsActiveAccount !== false) {
-          void import("./claude-follow/claude-follow-service")
-            .then(({ applyClaudeFollowSetting }) => applyClaudeFollowSetting())
-            .catch(() => undefined);
-        }
       }
       // New sessions follow "Keep agents in your Chrome": the launch flags
       // are rewritten with or without the browser tools it turns off.

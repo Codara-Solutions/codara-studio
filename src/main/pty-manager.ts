@@ -36,7 +36,7 @@ import {
   remoteAgentRuntime,
 } from "./remote/remote-agents";
 import { createRemotePtyHandle, remoteAgentKillSettled, remoteExitStatus, type RemotePtyHandle } from "./remote/remote-pty";
-import { loadPreferences } from "./preferences-store";
+import { claudeSkipAccountPrompt, loadPreferences } from "./preferences-store";
 import {
   formatManualAgentStartup,
   parseManualAgentStartupCommand,
@@ -246,12 +246,6 @@ let nextSessionGeneration = 0;
 function createSessionGeneration(id: string): string {
   nextSessionGeneration += 1;
   return `${id}:${Date.now().toString(36)}:${nextSessionGeneration.toString(36)}`;
-}
-
-/** Settings, Accounts, "Continue Claude sessions after a switch"; on unless turned off. */
-async function claudeSkipAccountPromptSetting(): Promise<boolean> {
-  const preferences = await loadPreferences().catch(() => null);
-  return preferences?.claudeSkipAccountPrompt !== false;
 }
 
 function releaseNativeProfileSessionLeases(session: Session): void {
@@ -892,7 +886,7 @@ async function spawnWithSessionLock(
       nativeClaudeProfileId: execution.profileId,
       nativeClaudeConfigDirEnv: execution.env.CLAUDE_CONFIG_DIR ?? null,
       releaseNativeClaudeProfileLease,
-      claudeAccountDialogOff: execution.managed && (await claudeSkipAccountPromptSetting()),
+      claudeAccountDialogOff: execution.managed && (await claudeSkipAccountPrompt()),
     };
   }
   // Nobody can answer Claude Code's folder trust prompt in a pane Codara or
@@ -956,7 +950,7 @@ async function spawnWithSessionLock(
       ...preparedOpts,
       plainShellFollowsActiveAccount: true,
       ...(selectors?.claudeConfigDir
-        ? { plainShellClaudeConfigDir: selectors.claudeConfigDir, claudeAccountDialogOff: await claudeSkipAccountPromptSetting() }
+        ? { plainShellClaudeConfigDir: selectors.claudeConfigDir, claudeAccountDialogOff: await claudeSkipAccountPrompt() }
         : {}),
       ...(selectors?.codexHome ? { plainShellCodexHome: selectors.codexHome } : {}),
       ...(selectors?.grokHome ? { plainShellGrokHome: selectors.grokHome } : {}),

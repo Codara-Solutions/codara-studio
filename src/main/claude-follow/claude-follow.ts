@@ -58,6 +58,8 @@ export interface ClaudeFollowPaths {
   shellDir: string;
   /** Exists while a Codara-managed Claude account is active. */
   flagFile: string;
+  /** Exists while "Continue Claude sessions after a switch" is on. */
+  dialogFlagFile: string;
   manifestFile: string;
   /** config-sync.ts's record of what both .claude.json files last agreed on. */
   syncBaseFile: string;
@@ -72,6 +74,7 @@ export function claudeFollowPaths(codaraHome: string): ClaudeFollowPaths {
   return {
     shellDir,
     flagFile: join(shellDir, "claude-follow.on"),
+    dialogFlagFile: join(shellDir, "claude-follow-no-account-dialog.on"),
     manifestFile: join(shellDir, "claude-follow.json"),
     syncBaseFile: join(shellDir, "claude-follow-sync.json"),
     backupDir: join(home, "backups", "claude-follow"),
@@ -214,13 +217,25 @@ export async function writeClaudeFollowManifest(
 
 /** Create or remove the flag; answers whether it now exists. */
 export async function writeClaudeFollowFlag(paths: ClaudeFollowPaths, on: boolean): Promise<boolean> {
-  assertCodaraOwnedWrite(paths.flagFile);
+  return writeFlagFile(paths.flagFile, on);
+}
+
+/**
+ * The dialog flag: "Continue Claude sessions after a switch". The scripts
+ * test it on every call, so a terminal already open follows the setting.
+ */
+export async function writeClaudeFollowDialogFlag(paths: ClaudeFollowPaths, on: boolean): Promise<boolean> {
+  return writeFlagFile(paths.dialogFlagFile, on);
+}
+
+async function writeFlagFile(file: string, on: boolean): Promise<boolean> {
+  assertCodaraOwnedWrite(file);
   if (on) {
-    const exists = await fs.lstat(paths.flagFile).catch(() => null);
-    if (!exists?.isFile()) await atomicWritePrivateFile(paths.flagFile, "1\n");
+    const exists = await fs.lstat(file).catch(() => null);
+    if (!exists?.isFile()) await atomicWritePrivateFile(file, "1\n");
     return true;
   }
-  await fs.rm(paths.flagFile, { force: true });
+  await fs.rm(file, { force: true });
   return false;
 }
 
@@ -237,8 +252,6 @@ export interface ClaudeFollowContext {
   loginShell: string | null;
   /** The live slot, spelled exactly as Codara's panes pass it. */
   liveConfigDir: string;
-  /** Settings, Accounts, "Continue Claude sessions after a switch". */
-  accountDialogOff?: boolean;
   resolveZdotdir?: () => Promise<string | null>;
   probePowerShell?: (edition: StartupEdition) => Promise<PowerShellProbe | null>;
   now?: () => Date;
@@ -321,8 +334,8 @@ export async function installClaudeFollow(
         platform: context.platform,
         appPath,
         flagFile: paths.flagFile,
+        dialogFlagFile: paths.dialogFlagFile,
         liveConfigDir: context.liveConfigDir,
-        accountDialogOff: context.accountDialogOff === true,
       }),
     );
   }
@@ -419,6 +432,7 @@ export async function removeClaudeFollow(
 
   // The flag and scripts first: every line is inert from this moment on.
   await writeClaudeFollowFlag(paths, false).catch(() => undefined);
+  await writeClaudeFollowDialogFlag(paths, false).catch(() => undefined);
   for (const shell of SHELLS) {
     const script = paths.script(shell);
     assertCodaraOwnedWrite(script);

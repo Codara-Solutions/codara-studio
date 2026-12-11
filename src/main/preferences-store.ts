@@ -525,6 +525,13 @@ export async function loadPreferences(): Promise<AppPreferences> {
   return loading;
 }
 
+/** Settings, Accounts, "Continue Claude sessions after a switch": on unless
+ * the person turned it off. Every launch path reads it here. */
+export async function claudeSkipAccountPrompt(): Promise<boolean> {
+  const preferences = await loadPreferences().catch(() => null);
+  return preferences?.claudeSkipAccountPrompt !== false;
+}
+
 type PreferenceListener = (key: PrefKey, prefs: AppPreferences) => void;
 const preferenceListeners = new Set<PreferenceListener>();
 

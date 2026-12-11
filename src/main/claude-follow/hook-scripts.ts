@@ -63,18 +63,29 @@ export interface ClaudeFollowHookInput {
   /** The live slot, spelled exactly as Codara's own panes pass it. */
   liveConfigDir: string;
   /**
-   * "Continue Claude sessions after a switch" is on: the live-slot branch also sets
+   * Exists while "Continue Claude sessions after a switch" is on. Tested on
+   * every call, like the flag: the live-slot branch then also sets
    * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 for that child, unless the person
-   * set it (claude-cli-profile-environment.ts says why).
+   * set it (claude-cli-profile-environment.ts says why). The script text is
+   * the same either way, so a terminal already open follows the setting.
    */
-  accountDialogOff?: boolean;
+  dialogFlagFile: string;
 }
 
 const DIALOG = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
 
-/** The POSIX prefix assignment; `${VAR-1}` keeps a value the person set. */
-function shDialogPrefix(input: ClaudeFollowHookInput): string {
-  return input.accountDialogOff ? `${DIALOG}=\${${DIALOG}-1} ` : "";
+/**
+ * The POSIX live-slot branch: with the dialog flag, `${VAR-1}` sets the
+ * variable for the child only and keeps a value the person set.
+ */
+function shLiveBranch(dialogFlagTest: string, live: string, args: string): string[] {
+  return [
+    `      if ${dialogFlagTest}; then`,
+    `        CLAUDE_CONFIG_DIR=${live} ${DIALOG}=\${${DIALOG}-1} command claude ${args}`,
+    "      else",
+    `        CLAUDE_CONFIG_DIR=${live} command claude ${args}`,
+    "      fi",
+  ];
 }
 
 function assertSafeText(value: string, what: string): void {
@@ -115,6 +126,7 @@ export function msysPath(windowsPath: string): string {
 function zshScript(input: ClaudeFollowHookInput): string {
   const app = shSingleQuote(input.appPath);
   const flag = shSingleQuote(input.flagFile);
+  const dialogFlag = shSingleQuote(input.dialogFlagFile);
   const live = shSingleQuote(input.liveConfigDir);
   const own = CLAUDE_FOLLOW_USER_ENV_NAMES.map((name) => `\${${name}-}`).join("");
   const pane = CODARA_PANE_ENV_NAMES.map((name) => `\${${name}-}`).join("");
@@ -134,7 +146,7 @@ function zshScript(input: ClaudeFollowHookInput): string {
     "  function claude {",
     "    emulate -L zsh",
     `    if [[ -z "${own}${pane}" && -f ${flag} && -e ${app} && -d ${live} ]]; then`,
-    `      CLAUDE_CONFIG_DIR=${live} ${shDialogPrefix(input)}command claude "$@"`,
+    ...shLiveBranch(`[[ -f ${dialogFlag} ]]`, live, '"$@"'),
     "    else",
     '      command claude "$@"',
     "    fi",
@@ -151,6 +163,7 @@ function bashScript(input: ClaudeFollowHookInput): string {
   const test = (value: string) => shSingleQuote(windows ? msysPath(value) : value);
   const app = test(input.appPath);
   const flag = test(input.flagFile);
+  const dialogFlag = test(input.dialogFlagFile);
   const liveTest = test(input.liveConfigDir);
   const live = shSingleQuote(input.liveConfigDir);
   const own = CLAUDE_FOLLOW_USER_ENV_NAMES.map((name) => `\${${name}-}`).join("");
@@ -165,7 +178,7 @@ function bashScript(input: ClaudeFollowHookInput): string {
     "  __codara_claude_follow=1",
     "  function claude {",
     `    if [ -z "${own}${pane}" ] && [ -f ${flag} ] && [ -e ${app} ] && [ -d ${liveTest} ]; then`,
-    `      CLAUDE_CONFIG_DIR=${live} ${shDialogPrefix(input)}command claude \${1+"$@"}`,
+    ...shLiveBranch(`[ -f ${dialogFlag} ]`, live, '${1+"$@"}'),
     "    else",
     '      command claude ${1+"$@"}',
     "    fi",
@@ -178,11 +191,13 @@ function bashScript(input: ClaudeFollowHookInput): string {
 function fishScript(input: ClaudeFollowHookInput): string {
   const app = fishSingleQuote(input.appPath);
   const flag = fishSingleQuote(input.flagFile);
+  const dialogFlag = fishSingleQuote(input.dialogFlagFile);
   const live = fishSingleQuote(input.liveConfigDir);
   const own = CLAUDE_FOLLOW_USER_ENV_NAMES.map((name) => `$${name}`).join("");
   const pane = CODARA_PANE_ENV_NAMES.map((name) => `$${name}`).join("");
   // `set -lx` inside the if block scopes the variable to that block, so
-  // only the child sees it; older fish lacks the `VAR=value cmd` form.
+  // only the child sees it; older fish lacks the `VAR=value cmd` form. The
+  // dialog line is one `and` chain, not a nested if, for that same scope.
   return [
     "# Codara Studio: a plain `claude` follows the account active in Codara.",
     "# Generated at every Codara start and removed with Settings > Accounts.",
@@ -192,7 +207,7 @@ function fishScript(input: ClaudeFollowHookInput): string {
     "        function claude",
     `            if test -z "${own}${pane}"; and test -f ${flag}; and test -e ${app}; and test -d ${live}`,
     `                set -lx CLAUDE_CONFIG_DIR ${live}`,
-    ...(input.accountDialogOff ? [`                set -q ${DIALOG}; or set -lx ${DIALOG} 1`] : []),
+    `                test -f ${dialogFlag}; and not set -q ${DIALOG}; and set -lx ${DIALOG} 1`,
     "                command claude $argv",
     "            else",
     "                command claude $argv",
@@ -207,6 +222,7 @@ function fishScript(input: ClaudeFollowHookInput): string {
 function powershellScript(input: ClaudeFollowHookInput): string {
   const app = psSingleQuote(input.appPath);
   const flag = psSingleQuote(input.flagFile);
+  const dialogFlag = psSingleQuote(input.dialogFlagFile);
   const live = psSingleQuote(input.liveConfigDir);
   const own = CLAUDE_FOLLOW_USER_ENV_NAMES.map((name) => `$env:${name}`).join(" -or ");
   const pane = CODARA_PANE_ENV_NAMES.map((name) => `$env:${name}`).join(" -or ");
@@ -231,19 +247,13 @@ function powershellScript(input: ClaudeFollowHookInput): string {
     "            return",
     "        }",
     `        $env:CLAUDE_CONFIG_DIR = ${live}`,
-    ...(input.accountDialogOff
-      ? [
-          `        $dialog = $null -eq $env:${DIALOG}`,
-          `        if ($dialog) { $env:${DIALOG} = '1' }`,
-        ]
-      : []),
+    `        $dialog = $null -eq $env:${DIALOG} -and [System.IO.File]::Exists(${dialogFlag})`,
+    `        if ($dialog) { $env:${DIALOG} = '1' }`,
     "        try {",
     "            if ($MyInvocation.ExpectingInput) { $input | & $target @args } else { & $target @args }",
     "        } finally {",
     "            Remove-Item -Path Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue",
-    ...(input.accountDialogOff
-      ? [`            if ($dialog) { Remove-Item -Path Env:${DIALOG} -ErrorAction SilentlyContinue }`]
-      : []),
+    `            if ($dialog) { Remove-Item -Path Env:${DIALOG} -ErrorAction SilentlyContinue }`,
     "        }",
     "    }",
     "}",
@@ -255,6 +265,7 @@ function powershellScript(input: ClaudeFollowHookInput): string {
 export function renderClaudeFollowScript(shell: ClaudeFollowShell, input: ClaudeFollowHookInput): string {
   assertSafeText(input.appPath, "The app path");
   assertSafeText(input.flagFile, "The flag file");
+  assertSafeText(input.dialogFlagFile, "The dialog flag file");
   assertSafeText(input.liveConfigDir, "The live slot");
   switch (shell) {
     case "zsh":

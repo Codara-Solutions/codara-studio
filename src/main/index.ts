@@ -33,6 +33,7 @@ import { ensureCodaraHomeSync, codaraHome } from "./codara-home";
 import { describeMainThreadBeforeQuit, startCrashReporterEarly, startDiagnostics } from "./diagnostics";
 import { flush, loadSettings, loadState } from "./storage";
 import {
+  claudeSkipAccountPrompt,
   flushPreferences,
   getPreferenceCached,
   getPreferenceSync,
@@ -1293,7 +1294,7 @@ function createWindow(): void {
 }
 
 // Before any account refresh writes the shell pointer.
-setClaudeSkipAccountPromptReader(async () => (await loadPreferences()).claudeSkipAccountPrompt !== false);
+setClaudeSkipAccountPromptReader(claudeSkipAccountPrompt);
 
 app.whenReady().then(async () => {
   // Lost the single-instance lock: another Codara Studio owns it. Unless that
