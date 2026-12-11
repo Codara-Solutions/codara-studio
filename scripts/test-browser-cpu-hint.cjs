@@ -71,14 +71,10 @@ function decisions(mod) {
   check("the switch on in this run", !shouldShowCpuHint(gate({ status: { activeNow: true }, preference: true }), heavy));
   check("the variable set to off", !shouldShowCpuHint(gate({ status: { envOverride: "off" } }), heavy));
   check("the variable set to on", !shouldShowCpuHint(gate({ status: { envOverride: "on", activeNow: true } }), heavy));
-  check(
-    "Codara turned it off after a graphics crash",
-    !shouldShowCpuHint(gate({ status: { turnedOff: { reason: "gpu-crash", at: "2026-12-10T10:00:00.000Z" } } }), heavy),
-  );
-  check(
-    "Codara turned it off after an unclean exit",
-    !shouldShowCpuHint(gate({ status: { turnedOff: { reason: "unclean-exit", at: "2026-12-10T10:00:00.000Z" } } }), heavy),
-  );
+  for (const reason of ["gpu-crash", "unclean-exit"]) {
+    const turnedOff = { reason, at: "2026-12-10T10:00:00.000Z" };
+    check(`Codara turned it off (${reason})`, !shouldShowCpuHint(gate({ status: { turnedOff } }), heavy));
+  }
   check("the switch turned on, waiting for a restart", !shouldShowCpuHint(gate({ preference: true }), heavy));
   check("dismissed once", !shouldShowCpuHint(gate({ dismissed: true }), heavy));
   check("already shown in this run", !shouldShowCpuHint(gate({ shownThisRun: true }), heavy));
@@ -110,25 +106,16 @@ function sourceChecks(mod) {
   check("main runs nothing in the page", !/executeJavaScript|insertCSS|setFrameRate|setBackgroundThrottling/.test(main));
   check("main never turns the switch on", !/setPreference\("waylandHardwareAcceleration"/.test(main));
   check("the channels are registered through the gated handle", /registerCpuDrawingHintIpc\(handle\);/.test(read("src", "main", "ipc.ts")));
-  const types = read("src", "shared", "types.ts");
-  check("not dismissed by default", /browserCpuHintDismissed: false,/.test(types));
-  check(
-    "only a stored true counts as dismissed",
-    /browserCpuHintDismissed: src\.browserCpuHintDismissed === true,/.test(read("src", "main", "preferences-store.ts")),
-  );
-  const row = read("src", "renderer", "src", "components", "settings", "GpuDrawingRow.tsx");
-  check("the setting's help text no longer says slower computers", !/slower computers/i.test(row));
+  check("not dismissed by default", /browserCpuHintDismissed: false,/.test(read("src", "shared", "types.ts")));
+  const store = read("src", "main", "preferences-store.ts");
+  check("only a stored true counts as dismissed", /browserCpuHintDismissed: src\.browserCpuHintDismissed === true,/.test(store));
+  const settings = (file) => read("src", "renderer", "src", "components", "settings", file);
+  const row = settings("GpuDrawingRow.tsx");
+  check("the help text no longer says slower computers", !/slower computers/i.test(row + settings("settings-index.ts")));
   // Literal, so the Settings search tests can see the row renders it.
   const titles = row.match(/title="[^"]+"/g) ?? [];
-  check(
-    "every title of the row is the anchor the line opens",
-    titles.length === 3 && titles.every((t) => t === `title="${mod.GPU_DRAWING_SETTING_TITLE}"`),
-    titles.join(", "),
-  );
-  check(
-    "the search entry says it too",
-    !/slower computers/i.test(read("src", "renderer", "src", "components", "settings", "settings-index.ts")),
-  );
+  const anchor = `title="${mod.GPU_DRAWING_SETTING_TITLE}"`;
+  check("every title of the row is the anchor the line opens", titles.length === 3 && titles.every((t) => t === anchor), titles.join(", "));
 }
 
 (async () => {
