@@ -6,10 +6,9 @@ import type { AutomationHarness, WorkerTask } from "@shared/types";
 import { resolveBinary } from "../binary-resolver";
 import { processEnvWithoutElectronViteDev, sanitizeNestedAgentEnv } from "../env-sanitize";
 import { injectEnrichedPath } from "../path-reconstruction";
-import { activeCliEnvSelectors } from "./active-cli-env-pointer";
-import { buildClaudeCliProfileEnvironment } from "./claude-cli-profile-environment";
-import { buildCodexCliSharedEnvironment } from "./codex-cli-profile-execution";
-import { buildGrokCliProfileEnvironment } from "./grok-cli-profile-execution";
+import { resolveNewNativeClaudeProfile } from "./native-claude-profile-runtime";
+import { resolveNewNativeCodexProfile } from "./native-codex-profile-runtime";
+import { resolveNewNativeGrokProfile } from "./native-grok-profile-runtime";
 import { killPrecheckTree } from "./automation-precheck";
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
@@ -65,12 +64,10 @@ export async function runAutomationCli(
   for (const key of Object.keys(env)) {
     if (/^SPARK_(RUN|MCP|PANE|AGENT|HOOK)_/.test(key)) delete env[key];
   }
-  if (harness === "claude" || harness === "codex" || harness === "grok") {
-    const active = await activeCliEnvSelectors();
-    if (harness === "claude" && active.claudeConfigDir) env = buildClaudeCliProfileEnvironment(env, active.claudeConfigDir);
-    if (harness === "codex" && active.codexHome) env = buildCodexCliSharedEnvironment(env, active.codexHome);
-    if (harness === "grok" && active.grokHome) env = buildGrokCliProfileEnvironment(env, active.grokHome);
-  }
+  // Use the same startup barrier and credential reconciliation as a new terminal.
+  if (harness === "claude") env = (await resolveNewNativeClaudeProfile(env)).env;
+  if (harness === "codex") env = (await resolveNewNativeCodexProfile(env)).env;
+  if (harness === "grok") env = (await resolveNewNativeGrokProfile(env)).env;
   const argv = argumentsFor(harness, model, effort);
   if (harness === "pi" && !binary) {
     // Run the plain CLI entry point under Electron's Node, without the app's
