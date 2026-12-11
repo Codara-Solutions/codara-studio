@@ -89,7 +89,7 @@ function decisions(mod) {
 
   console.log("Electron's reading is of every core together");
   const { oneCorePercent } = mod;
-  // Measured in the e2e spec: one busy core of 24 read 4.2 in getAppMetrics and 101% in /proc.
+  // Measured: one busy core of 24 read 4.2 in getAppMetrics and 101% in /proc.
   check("one busy core of 24 is a full core", Math.round(oneCorePercent(4.2, 24)) === 101);
   check("and so is over the line", shouldShowCpuHint(gate(), Array(CPU_HINT_HEAVY_SAMPLES).fill(oneCorePercent(4.2, 24))));
   check("read raw it would never be", !shouldShowCpuHint(gate(), Array(CPU_HINT_HEAVY_SAMPLES).fill(4.2)));

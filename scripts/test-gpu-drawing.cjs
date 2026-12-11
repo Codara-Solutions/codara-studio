@@ -265,15 +265,11 @@ function sourceChecks() {
   check("the Vulkan features stay disabled on native Wayland", /if \(usesNativeWayland\) \{[\s\S]*?disabledChromiumFeatures\.add\("Vulkan"\);\s*disabledChromiumFeatures\.add\("DefaultANGLEVulkan"\);\s*disabledChromiumFeatures\.add\("VulkanFromANGLE"\);/.test(index));
   check("the ANGLE pin stays", /app\.commandLine\.appendSwitch\("use-gl", "angle"\);\s*app\.commandLine\.appendSwitch\("use-angle", "gl"\);/.test(index));
   const override = index.indexOf("app.setPath(\"userData\", safeUserDataDir)");
-  const decide = index.indexOf("const gpuDrawing = decideGpuDrawingAtStartup(usesNativeWayland || gpuDrawingOptInForE2e);");
+  const decide = index.indexOf("const gpuDrawing = decideGpuDrawingAtStartup(usesNativeWayland);");
   const ready = index.indexOf("app.whenReady()");
   check("the decision runs after the userData override and before ready", override > 0 && decide > override && ready > decide);
-  check("only the decision disables acceleration", (index.match(/app\.disableHardwareAcceleration\(\)/g) ?? []).length === 1 && /const gpuDrawing = decideGpuDrawingAtStartup\(usesNativeWayland \|\| gpuDrawingOptInForE2e\);\s*if \(!gpuDrawing\.hardware\) \{[\s\S]{0,300}app\.disableHardwareAcceleration\(\);/.test(index));
+  check("only the decision disables acceleration", (index.match(/app\.disableHardwareAcceleration\(\)/g) ?? []).length === 1 && /const gpuDrawing = decideGpuDrawingAtStartup\(usesNativeWayland\);\s*if \(!gpuDrawing\.hardware\) \{[\s\S]{0,300}app\.disableHardwareAcceleration\(\);/.test(index));
   check("the old env-only gate is gone", !/CODARA_WAYLAND_HARDWARE_ACCELERATION !== "1"/.test(index));
-  check(
-    "only an e2e run can plan as on native Wayland",
-    /const gpuDrawingOptInForE2e = E2E_BACKGROUND && process\.env\.CODARA_E2E_GPU_DRAWING_OPT_IN === "1";/.test(index),
-  );
   const lockGate = index.indexOf("if (!ownsSingleInstanceLock) {", ready);
   const safety = index.indexOf("startGpuDrawingSafetyNet();");
   check("the safety net starts only once the lock is owned", lockGate > ready && safety > lockGate);
