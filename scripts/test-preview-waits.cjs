@@ -285,12 +285,15 @@ async function inChromium() {
     const stillBusy = await wait({ load: "networkidle", timeoutMs: 300 });
     assert.match(stillBusy.error, /^Timed out after 300 ms waiting for networkidle\. Seen: 1 request in flight \(http:\/\/127\.0\.0\.1:\d+\/delay\?ms=3000\)\.$/);
     // The same wait on a page too busy to answer a read (a slow CI runner):
-    // it still names the request and still ends near its own timeout.
-    await target.evaluate("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1000); }, 0)");
+    // it still names the request and still ends near its own timeout. A read
+    // may run 250 ms past the timeout by design, so the limit sits between
+    // that and the 1.5 s an uncapped read would take on a page busy for 2 s:
+    // a limit at 250 ms exactly failed on a runner whose timer fired 1 ms late.
+    await target.evaluate("setTimeout(() => { const t = Date.now(); while (Date.now() - t < 2000); }, 0)");
     await sleep(50);
     const frozen = await wait({ load: "networkidle", timeoutMs: 300 });
     assert.match(frozen.error, /^Timed out after 300 ms waiting for networkidle\. Seen: 1 request in flight \(http:\/\/127\.0\.0\.1:\d+\/delay\?ms=3000\)\.$/);
-    assert.ok(frozen.waitedMs < 300 + 250, `a busy page does not stretch the wait (${frozen.waitedMs} ms)`);
+    assert.ok(frozen.waitedMs < 300 + 250 + 400, `a busy page does not stretch the wait (${frozen.waitedMs} ms)`);
     // An open EventSource never ends, and does not count.
     await navigate(target, server.url("/stream"));
     const streaming = await wait({ load: "networkidle", timeoutMs: 3000 });
