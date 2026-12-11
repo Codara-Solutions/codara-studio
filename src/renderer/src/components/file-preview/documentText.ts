@@ -194,13 +194,14 @@ const escapeText = (text: string, table: boolean) =>
 
 /**
  * A line that Markdown would read as a block (a heading, a list item, a
- * quote, a rule, a heading's underline, a fence or, by its leading spaces,
- * code) stays text.
+ * quote, a rule, a heading's underline, a fence, a table's row of dashes
+ * under a line with pipes or, by its leading spaces, code) stays text.
  */
 function escapeLine(line: string): string {
   const text = line.replace(/^\s+/, "");
   const ordered = /^(\d{1,9})([.)])(?=\s|$)/.exec(text);
   if (ordered) return `${ordered[1]}\\${text.slice(ordered[1].length)}`;
+  if (/^[|:\s-]*\|[|:\s-]*$/.test(text) && text.includes("-")) return `\\${text}`;
   return /^(#{1,6}(?=\s|$)|[-+](?=\s|$)|>|[-=]+\s*$|~~~)/.test(text) ? `\\${text}` : text;
 }
 const escapeLines = (text: string) => text.split("\n").map(escapeLine).join("\n");

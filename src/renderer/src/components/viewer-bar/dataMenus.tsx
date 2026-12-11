@@ -40,7 +40,7 @@ export interface CsvViewHandle {
   columns: { index: number; letter: string; name: string; shown: boolean }[];
   /** A cell is open for editing: how the file is read cannot change under it. */
   editing: boolean;
-  /** Rows the table shows now (after a search). */
+  /** Rows the table holds now: after a search, those it shows; else the file's, past the preview's limit too. */
   shownRows: number;
   /** The table as shown (its columns, search and sort), as Markdown. */
   markdown: () => string;
@@ -223,7 +223,7 @@ function copyTableRow(rows: number, copy: () => void, disabled = false): MenuIte
 export interface SheetTableHandle {
   freezeTopRow: boolean;
   toggleFreezeTopRow: () => void;
-  /** Rows under the first, which is the table's header. */
+  /** Rows under the first, which is the table's header: the sheet's own, loaded or not. */
   rows: number;
   markdown: () => string;
 }

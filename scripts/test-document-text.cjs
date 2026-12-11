@@ -223,6 +223,10 @@ const BODY = [
     assert.equal(md(para(run(">quote"))), "\\>quote");
     assert.equal(md(para(run("    four spaces"))), "four spaces");
     assert.equal(md(para(run("~~~"))), "\\~~~");
+    // A row of dashes and pipes under a line with pipes would make a table.
+    assert.equal(md(br("a | b", "--- | ---")), "a | b\n\\--- | ---");
+    assert.equal(md(br("| a | b |", "|:--|--:|")), "| a | b |\n\\|:--|--:|");
+    assert.equal(md(br("a | b", "x | y")), "a | b\nx | y");
     assert.equal(md(para(run("A &lt;div&gt; and &amp;copy; and a &lt; b &amp; c"))), "A \\<div> and \\&copy; and a < b & c");
     assert.equal(md(item(1, 0, "# not a heading")), "- \\# not a heading");
     assert.equal(md(`<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Item</w:t><w:br/><w:t>- inner</w:t></w:r></w:p>`), "- Item\n  \\- inner");

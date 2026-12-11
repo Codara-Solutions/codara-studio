@@ -17,10 +17,11 @@ const count = (value: number) => value.toLocaleString("en-US");
  * renderers draw. Leading and trailing spaces are dropped by every renderer.
  */
 function markdownCell(value: string): string {
-  return value
-    .replace(/[\\`*_[\]<>|]/g, (mark) => `\\${mark}`)
-    .replace(/\r\n|\r|\n/g, "<br>");
+  return escapeEntities(value.replace(/[\\`*_[\]<>|~]/g, (mark) => `\\${mark}`)).replace(/\r\n|\r|\n/g, "<br>");
 }
+
+/** An `&` that starts an entity (`&amp;`, `&copy;`), which a renderer would turn into its character. */
+const escapeEntities = (text: string) => text.replace(/&(?=#?\w+;)/g, "\\&");
 
 /** The muted words on the row when the table is longer than a copy holds. */
 export function markdownTableLimitValue(total: number): string | undefined {
@@ -29,13 +30,15 @@ export function markdownTableLimitValue(total: number): string | undefined {
 
 /**
  * A Markdown table of `header` and `rows`, as many rows as the limits allow;
- * a cut copy ends with a line saying how many rows it holds. A short row
+ * a cut copy ends with a line saying how many rows it holds, of `total`: the
+ * table's own count where the viewer loaded only its first rows. A short row
  * gets empty cells.
  */
 export function markdownTable(
   header: string[],
   rows: string[][],
   limits: { rows: number; chars: number } = { rows: MARKDOWN_TABLE_ROW_LIMIT, chars: MARKDOWN_TABLE_CHAR_LIMIT },
+  total = rows.length,
 ): string {
   const width = header.length;
   const line = (cells: string[]) =>
@@ -52,16 +55,19 @@ export function markdownTable(
     copied += 1;
   }
   let text = lines.join("\n");
-  if (copied < rows.length) text += `\n\n_First ${count(copied)} of ${count(rows.length)} rows._`;
+  const of = Math.max(total, rows.length);
+  if (copied < of) text += `\n\n_First ${count(copied)} of ${count(of)} rows._`;
   return `${text}\n`;
 }
 
 /** A title or a link's words on one line, with Markdown's own marks shown as text. */
 function inline(value: string): string {
-  return value
-    .replace(/\s+/g, " ")
-    .trim()
-    .replace(/[\\`*_[\]<>]/g, (mark) => `\\${mark}`);
+  return escapeEntities(
+    value
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/[\\`*_[\]<>~]/g, (mark) => `\\${mark}`),
+  );
 }
 
 /**

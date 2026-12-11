@@ -35,12 +35,15 @@ export function useSharePrompt(path: string, shareable: boolean) {
 }
 
 export function SharePrompt({
+  shown,
   anchorRef,
   path,
   getText,
   onClose,
   zIndex,
 }: {
+  /** False while the prompt's tab is hidden: nothing is drawn, its progress is kept. */
+  shown: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
   path: string;
   getText: () => string;
@@ -49,7 +52,7 @@ export function SharePrompt({
 }) {
   return (
     <Suspense fallback={null}>
-      <SharePopover anchorRef={anchorRef} path={path} getText={getText} onClose={onClose} zIndex={zIndex} />
+      <SharePopover shown={shown} anchorRef={anchorRef} path={path} getText={getText} onClose={onClose} zIndex={zIndex} />
     </Suspense>
   );
 }

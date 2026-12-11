@@ -34,7 +34,8 @@ export default function SlideShow({
    */
   slide: number;
   onMove: (slide: number) => void;
-  onLeave: () => void;
+  /** `focusDeck` false when focus already went somewhere else. */
+  onLeave: (focusDeck?: boolean) => void;
 }) {
   const slideRef = useRef(slide);
   slideRef.current = slide;
@@ -54,8 +55,9 @@ export default function SlideShow({
   useEffect(() => {
     rootRef.current?.focus({ preventScroll: true });
     const onResize = () => setSize({ width: window.innerWidth, height: window.innerHeight });
-    // Capturing on the window, ahead of the app's shortcuts: while the show
-    // is up its keys are its own.
+    // Capturing on the window, after the app's shortcuts (added there first):
+    // a key bound to a command never reaches the show, which is why Present's
+    // row shows F5 only while no command is bound to it (shownPresentChord).
     const onKeyDown = (event: KeyboardEvent) => {
       // A deck no longer on screen (its tab hidden, as the deck itself also
       // sees) has no show: the key is the tab's in front.
@@ -64,6 +66,12 @@ export default function SlideShow({
         return;
       }
       if (event.ctrlKey || event.metaKey || event.altKey) return;
+      // The show is the only thing on screen: Tab stays in it, so no key
+      // lands out of sight behind it.
+      if (event.key === "Tab") {
+        event.preventDefault();
+        return;
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -78,11 +86,19 @@ export default function SlideShow({
       event.stopPropagation();
       if (move) moveRef.current(moveSlide(slideRef.current, move, count));
     };
+    // Focus taken elsewhere (a shortcut that opens Settings, say) ends the
+    // show, so what took it is on screen; the deck leaves that focus alone.
+    const onFocusIn = (event: FocusEvent) => {
+      const root = rootRef.current;
+      if (root && event.target instanceof Node && !root.contains(event.target)) leaveRef.current(false);
+    };
     window.addEventListener("resize", onResize);
     window.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("focusin", onFocusIn, true);
     return () => {
       window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
     };
   }, [sourceRef, count]);
 

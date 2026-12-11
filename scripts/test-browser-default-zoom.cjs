@@ -104,6 +104,13 @@ const test = (name, fn) => tests.push({ name, fn });
     assert.match(pane, /MIN_PAGE_ZOOM as MIN/);
     assert.match(pane, /MAX_PAGE_ZOOM as MAX/);
     assert.doesNotMatch(pane, /const (MIN|MAX) =/);
+    // A browser tab's saved zoom is read back with the same bounds.
+    const stack = require("node:fs").readFileSync(
+      path.join(__dirname, "..", "src", "renderer", "src", "tabs", "PreviewStack.tsx"),
+      "utf8",
+    );
+    assert.match(stack, /usablePageZoom\(zoom\)/);
+    assert.doesNotMatch(stack, /zoom >= 0\.25|zoom <= 5/);
   });
 
   test("the store keeps a level per site, across a reload, and forgets a reset site", () => {

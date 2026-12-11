@@ -9,6 +9,7 @@ import {
   updatePreviewTabUrl,
 } from "../components/Preview/registry";
 import { setBrowserFullScreen, useAnyBrowserFullScreen } from "../components/Preview/fullScreen";
+import { usablePageZoom } from "../components/Preview/site-zoom";
 import type { PreviewTab, PreviewTabView, Tab, TabId } from "./types";
 import type { DockRef } from "./dock";
 import {
@@ -65,7 +66,7 @@ interface Props {
 function savedView(view: PreviewTabView | undefined): PreviewTabView {
   const zoom = view?.zoom;
   return {
-    zoom: typeof zoom === "number" && Number.isFinite(zoom) && zoom >= 0.25 && zoom <= 5 ? zoom : undefined,
+    zoom: usablePageZoom(zoom) ? zoom : undefined,
     responsive: view?.responsive === true,
   };
 }

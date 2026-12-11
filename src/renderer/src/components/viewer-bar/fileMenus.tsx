@@ -45,7 +45,7 @@ export interface FileMenuInput {
   canShare: boolean;
   /** The file's text is loaded. */
   canCopySource: boolean;
-  /** The file lives on an SSH host, which a browser tab cannot load. */
+  /** The file lives on an SSH host, which a browser tab and the file manager cannot reach. */
   remote?: boolean;
   /** An HTML page's own tools, once its page is ready. */
   reload?: () => void;
@@ -156,11 +156,14 @@ export function fileViewMenu(input: FileMenuInput): ViewMenuSpec {
   }
   // An HTML file opens in a browser, which runs its scripts: never offered there.
   if (kind !== "html" && !input.remote && run.openInApp) share.push(openInAppRow(run.openInApp));
-  share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
+  // The file manager cannot show a file on an SSH host.
+  if (!input.remote) share.push({ id: "reveal", icon: <FolderIcon />, label: revealLabel(input.platform), onSelect: run.reveal });
 
-  const tools: MenuItemRow[] = [
-    { id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find },
-  ];
+  // A remote page has no preview to search: it shows a notice, not the page.
+  const tools: MenuItemRow[] =
+    kind === "html" && input.preview && input.remote
+      ? []
+      : [{ id: "find", icon: <SearchIcon />, label: "Find", chord: input.findChord, onSelect: run.find }];
   if (editor) {
     tools.push({ id: "goto-line", icon: <GoToLineIcon />, label: "Go to line", chord: GO_TO_LINE_CHORD, onSelect: run.goToLine });
   }

@@ -221,6 +221,15 @@ test("video: time and size, the speed chip, Playback and every View row, by keyb
     });
     await b.open();
     await expect(b.row("Volume, 40%")).toBeVisible();
+    // A click on the slider sets the volume and leaves focus on the row, so
+    // the arrows walk on from there instead of jumping to the first row.
+    const slider = b.menu.locator('input[type="range"]');
+    const track = (await slider.boundingBox())!;
+    await page.mouse.click(track.x + track.width * 0.9, track.y + track.height / 2);
+    await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.volume)).toBeGreaterThan(0.6);
+    await expect(b.menu.locator(".view-menu__slider")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(b.menu.locator(":focus")).toHaveAccessibleName(/^Speed/);
     await b.close();
 
     if (pip) {

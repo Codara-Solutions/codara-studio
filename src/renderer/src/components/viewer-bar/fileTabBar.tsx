@@ -33,7 +33,8 @@ export interface FileTabBar {
   copyText: (text: string) => void;
   /** Open in default app: null for a remote file or a type not on the allow list. */
   openInApp: (() => void) | null;
-  reveal: () => void;
+  /** Reveal in the file manager: null for a remote file, which it cannot show. */
+  reveal: (() => void) | null;
   find: () => void;
 }
 
@@ -71,7 +72,7 @@ export function revealRow(platform: string, reveal: () => void): MenuItemRow {
 export function fileShareRows(tab: FileTabBar): MenuItemRow[] {
   const rows = [copyPathRow(tab.copyPath)];
   if (tab.openInApp) rows.push(openInAppRow(tab.openInApp));
-  rows.push(revealRow(tab.platform, tab.reveal));
+  if (tab.reveal) rows.push(revealRow(tab.platform, tab.reveal));
   return rows;
 }
 

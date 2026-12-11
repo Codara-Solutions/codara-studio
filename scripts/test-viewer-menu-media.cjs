@@ -119,6 +119,8 @@ async function main() {
     assert.equal(spec.zoom.text, "50%");
     assert.deepEqual(ids(spec.view), ["actual-pixels", "background", "fullscreen"]);
     assert.deepEqual(ids(spec.share), ["copy-image", "copy-path", "reveal"]);
+    // A remote file has no Reveal: the tab gives none.
+    assert.deepEqual(ids(image([], { tab: tab([], { reveal: null }) }).share), ["copy-image", "copy-path"]);
     spec.view[0].onSelect();
     spec.view[2].onSelect();
     spec.share[0].onSelect();

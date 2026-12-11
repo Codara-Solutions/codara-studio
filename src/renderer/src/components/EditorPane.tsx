@@ -762,6 +762,8 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     );
   }, [path, say]);
   const offerOpenInApp = !isRemotePath(path) && openInAppAllowed(path);
+  // Main ignores a remote path, so the row is not offered for one.
+  const reveal = isRemotePath(path) ? null : () => void window.spark.fs.revealInOS(path).catch(() => {});
   // What the editor holds when it is on screen: `doc.content` is the text as
   // loaded (typed text only reaches it for a CSV) until a save reloads it.
   const handleCopy = useCallback(async () => {
@@ -866,7 +868,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
     copyPath: () => void copyText(path),
     copyText: (text) => void copyText(text),
     openInApp: offerOpenInApp ? openInApp : null,
-    reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
+    reveal,
     find: () => openFindIn(paneRef.current),
   };
 
@@ -929,7 +931,7 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
                 copy: (text) => void copyText(text),
                 noText: () => say("No text to copy", false),
                 openInApp: offerOpenInApp ? openInApp : undefined,
-                reveal: () => void window.spark.fs.revealInOS(path).catch(() => {}),
+                reveal: reveal ?? undefined,
                 find: () => openFindIn(paneRef.current),
               },
             }}
@@ -941,9 +943,13 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
             shown={active}
           />
         )}
+        {/* Drawn on the page body, a hidden tab's prompt would float over the
+            tab in front and take its Escape: it stays mounted, keeping where
+            it was (a link already made), and is drawn only while its tab is shown. */}
         {shareReady && sharePrompt.available && sharePrompt.open && (
           <SharePrompt
             key={path}
+            shown={active}
             anchorRef={viewButtonRef}
             path={path}
             getText={getShareText}

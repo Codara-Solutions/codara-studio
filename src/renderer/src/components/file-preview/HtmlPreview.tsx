@@ -50,6 +50,7 @@ const SCROLL_SCRIPT = `(() => {
     }, 150);
   };
   addEventListener("scroll", report, { passive: true });
+  window.__codaraHtmlReport = report;
   // Until the page reaches its saved size (images, late layout), or the
   // person takes over: then the same proportion of whatever size it has.
   window.__codaraHtmlRestore = (saved) => {
@@ -131,15 +132,16 @@ export default function HtmlPreview({ path, mtimeMs, responsive }: Props) {
     webview.style.background = "#fff";
 
     // The first load of this mount goes back to the saved place; a reload
-    // keeps its own, as in a browser.
+    // keeps its own, as in a browser. A load with nothing to restore reports
+    // where it is (a reload, a file changed on disk, both often at the top),
+    // since no scroll event says so: the saved place would be the old one.
     let restore = memoryRef.current?.read()?.scroll?.preview;
     const onDomReady = () => {
       setDomReady(true);
       const target = restore && (restore.top > 0 || restore.left > 0) ? restore : null;
       restore = undefined;
-      void webview
-        .executeJavaScript(`${SCROLL_SCRIPT}${target ? `;window.__codaraHtmlRestore(${JSON.stringify(target)})` : ""}`)
-        .catch(() => undefined);
+      const then = target ? `window.__codaraHtmlRestore(${JSON.stringify(target)})` : "window.__codaraHtmlReport()";
+      void webview.executeJavaScript(`${SCROLL_SCRIPT};${then}`).catch(() => undefined);
     };
     const onConsole = (event: Electron.ConsoleMessageEvent) => {
       const message = event.message ?? "";

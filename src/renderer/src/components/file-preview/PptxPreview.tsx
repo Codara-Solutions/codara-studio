@@ -286,10 +286,10 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   );
   const showSlideRef = useRef(showSlide);
   showSlideRef.current = showSlide;
-  const leaveShow = useCallback(() => {
+  const leaveShow = useCallback((focusDeck = true) => {
     setPresenting(null);
     // Focus comes back only to a deck still on screen, never to a hidden tab's.
-    if (isShown(rootRef.current)) scrollRef.current?.focus({ preventScroll: true });
+    if (focusDeck && isShown(rootRef.current)) scrollRef.current?.focus({ preventScroll: true });
   }, []);
   // A tab no longer in front (Ctrl+Tab, a file an agent opens) ends its show.
   const { active } = useContext(DocumentFindContext);
