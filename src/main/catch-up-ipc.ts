@@ -14,13 +14,15 @@ import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, ty
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
 import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
+import { subscribeSessionBinds } from "./agent-session-registry";
+import { antigravityPaneConversation } from "./antigravity-cli";
 import { leaveInPaneMailbox } from "./pane-mailbox-live";
 import { createAgentPaneDelivery, createAgentPaneTyper } from "./ci-agent-nudge";
 import { activeWindow } from "./notify/deliver";
-import { provideCatchUpRead } from "./preview-tools/catch-up";
+import { provideCatchUpPin, provideCatchUpRead } from "./preview-tools/catch-up";
 import * as pty from "./pty-manager";
 import { loadPreferences, onPreferenceChange } from "./preferences-store";
-import { noteTerminalUserInput, onTerminalAgentReport, onTerminalAgentTurnEnded, terminalAgentHibernationEvidence, type TerminalNotifyPaneEntry } from "./terminal-agent-notify";
+import { noteTerminalUserInput, onTerminalAgentReport, onTerminalAgentTurnEnded, onTerminalPaneRemoved, terminalAgentHibernationEvidence, type TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import { foregroundProcessGroup } from "./terminal-foreground";
 import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
 
@@ -74,11 +76,15 @@ export function forgetCatchUpPane(paneId: string): void {
 export function registerCatchUpIpc(handle: IpcHandle): void {
   store = new CatchUpStore({
     file: join(codaraHome(), CATCH_UP_FILE),
+    conversation: antigravityPaneConversation,
     messages: (paneId, runtime, sessionId) => messages?.(paneId, runtime, sessionId) ?? Promise.resolve([]),
     subscribe: (listener) => {
       const reports = onTerminalAgentReport(listener);
-      const turns = onTerminalAgentTurnEnded(({ paneId }) => void store?.refresh(paneId));
-      return () => { reports(); turns(); };
+      const turns = onTerminalAgentTurnEnded(({ paneId, message }) => void store?.refresh(paneId, message));
+      // Cold restore can publish the layout before the CLI binds its transcript.
+      const binds = subscribeSessionBinds(({ paneId, active }) => { if (active) void store?.refresh(paneId); });
+      const removed = onTerminalPaneRemoved(forgetCatchUpPane);
+      return () => { reports(); turns(); binds(); removed(); };
     },
     changed: (workspaceId) => {
       const win = activeWindow();
@@ -99,6 +105,7 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
     log: (line) => logMain("catch-up", line),
   });
   const live = store;
+  provideCatchUpPin((...args) => live.pin(...args));
   provideCatchUpRead((paneId, sessionId) => live.readNotes(paneId, sessionId));
   void loadPreferences()
     .then((prefs) => live.setEnabled(prefs.catchUpPanel !== false))

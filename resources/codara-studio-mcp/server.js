@@ -543,6 +543,21 @@ const CATCH_UP_READ_TOOL = {
   inputSchema: { type: "object", properties: {}, additionalProperties: false },
 };
 
+const CATCH_UP_PIN_TOOL = {
+  name: "codara_catch_up_pin",
+  description: "Pin one note to this session. Send text unless clearing. copy adds literal text to copy.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      kind: { type: "string", enum: ["decision", "blocker", "next", "snippet", "clear"] },
+      text: { type: "string", maxLength: 400 },
+      copy: { type: "string", maxLength: 2048 },
+    },
+    required: ["kind"],
+    additionalProperties: false,
+  },
+};
+
 // An agent that wrote a page meant for someone else can offer to share it.
 // The call only shows the user Codara's Share prompt for the file; nothing is
 // uploaded unless the user clicks Share there.
@@ -2135,6 +2150,7 @@ if (IS_AUTOMATION_MODE) {
     ...SESSION_RELAY_TOOLS,
     SESSION_SEARCH_TOOL,
     CATCH_UP_READ_TOOL,
+    CATCH_UP_PIN_TOOL,
     SHARE_TOOL,
     OPEN_FILE_TOOL,
     FEEDBACK_TOOL,
@@ -2149,6 +2165,7 @@ if (IS_AUTOMATION_MODE) {
     ...SESSION_RELAY_TOOL_TO_RPC,
     codara_session_search: "session.search",
     codara_catch_up_read: "catchUp.read",
+    codara_catch_up_pin: "catchUp.pin",
     codara_share_offer: "share.offer",
     codara_open_file: "file.open",
     codara_feedback_send: "feedback.send",
@@ -2485,6 +2502,7 @@ const CALLER_LOCATED_RPCS = new Set([
   "workspace.status",
   "session.search",
   "catchUp.read",
+  "catchUp.pin",
   "share.offer",
   "file.open",
   "task.add",
@@ -3292,7 +3310,7 @@ function toolManifest() {
     orchestration: names(EXECUTE_TOOLS),
     automation: names(AUTOMATION_TOOLS),
     workflow: names(WORKFLOW_TOOLS),
-    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, CATCH_UP_READ_TOOL]),
+    sessions: names([...SESSION_TOOLS, ...SESSION_RELAY_TOOLS, SESSION_SEARCH_TOOL, CATCH_UP_READ_TOOL, CATCH_UP_PIN_TOOL]),
   };
 }
 

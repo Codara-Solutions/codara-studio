@@ -414,7 +414,7 @@ export interface TerminalNotifyPaneEntry {
   tabId: string;
   tabTitle: string;
   excluded: boolean;
-  catchUpSession?: import("@shared/catch-up").CatchUpSession;
+  catchUpSession?: import("@shared/catch-up").CatchUpSession | null;
   // Restore already knows which CLI owns this pane from its durable session
   // pointer, which avoids depending on a banner printed before attach.
   runtimeHint?: PublicAgentRuntime | null;
@@ -2010,8 +2010,9 @@ function handleCodexNotify(w: PaneWatcher, now: number, payload: Record<string, 
   // Taken also when the session file reported this turn first.
   const fromAgent = Array.isArray(inputs) && takeAgentInput(w, inputs);
   const newest = Array.isArray(inputs) ? inputs.at(-1) : null;
+  const sessionId = record?.runtime === "codex" && record.active ? record.sessionId : threadId;
   codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent,
-    typeof newest === "string" ? newest : undefined, threadId);
+    typeof newest === "string" ? newest : undefined, sessionId);
 }
 
 function pollCodexRollout(w: PaneWatcher): void {
@@ -3130,7 +3131,7 @@ export interface TerminalAgentReport {
   kind: "report" | "prompt" | "ended";
   sessionId: string | null;
   message: string | null;
-  /** A prompt's text, when the agent's hook says it (Claude's UserPromptSubmit). */
+  /** Claude's UserPromptSubmit, or the typed input reported by Codex with its answer. */
   prompt?: string | null;
   /** The prompt was sent with Enter from the keyboard in the pane, not injected or given on the command line. */
   typed?: boolean;
@@ -3176,9 +3177,6 @@ export function onTerminalAgentTurnEnded(listener: (event: TerminalAgentTurnEnd)
 
 function emitTurnEnded(w: PaneWatcher, failed: boolean, body: string | null, origin: DoneOrigin | null): void {
   const event = { paneId: w.paneId, failed, message: failed ? body : (w.finalMessage ?? body), at: Date.now() };
-  if (w.runtime === "antigravity" && event.message && event.message !== "The agent exited.") {
-    emitAgentReport(w, { kind: "report", sessionId: null, message: event.message });
-  }
   w.lastTurnEnd = { at: event.at, failed, origin: failed ? null : origin };
   stampWork(w, event.at, true);
   for (const listener of turnEndListeners) {

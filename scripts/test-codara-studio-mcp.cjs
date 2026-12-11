@@ -104,6 +104,7 @@ const TERMINAL_STUDIO_TOOLS = [
   "codara_session_relay",
   "codara_session_search",
   "codara_catch_up_read",
+  "codara_catch_up_pin",
   "codara_share_offer",
   "codara_open_file",
   "codara_feedback_send",
@@ -145,8 +146,8 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // codara_worktree_cleanup's reason, about 105 after a shorter description,
 // so the removal dialog shows the rule the user approved; studio by 400 for
 // codara_catch_up_read, about 380, so an agent can see what the user already
-// acknowledged before it repeats it).
-const LIST_BUDGET = { studio: 40_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
+// acknowledged before it repeats it, and by 500 for codara_catch_up_pin).
+const LIST_BUDGET = { studio: 41_050, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
   "codara_spawn_workers",
@@ -1121,6 +1122,13 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    await terminalAgentBridge.callToolByName("codara_catch_up_pin", {
+      kind: "next", text: "Check the output.", callerPid: 1, callerPaneId: "pane-spoofed", workspaceId: "ws-other",
+    });
+    assert.strictEqual(received.at(-1).method, "catchUp.pin");
+    assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
+    assert.strictEqual(received.at(-1).params.callerPid, process.pid);
+    assert.ok(!("workspaceId" in received.at(-1).params));
     // The workspace status follows the caller's pane as well: a workspace or
     // client the call names is never the one used.
     await terminalAgentBridge.callToolByName("codara_workspace_status", {

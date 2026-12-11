@@ -126,6 +126,24 @@ export interface CatchUpSession {
   sessionId: string;
 }
 
+export interface CatchUpPin {
+  key: string;
+  kind: "decision" | "blocker" | "next" | "snippet";
+  text: string;
+  copy?: string;
+  at: number;
+}
+
+/** Plain text only. Refuse invisible control sequences rather than changing the clipboard value. */
+export function catchUpPinContent(value: Record<string, unknown>): Omit<CatchUpPin, "at" | "key"> | null {
+  const { kind, text, copy } = value;
+  const valid = (field: unknown, limit: number): field is string =>
+    typeof field === "string" && field.length <= limit && !!field.trim() && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(field);
+  if (kind !== "decision" && kind !== "blocker" && kind !== "next" && kind !== "snippet") return null;
+  if (!valid(text, 400) || (copy !== undefined && !valid(copy, 2048))) return null;
+  return { kind, text, ...(copy && copy !== text ? { copy } : {}) };
+}
+
 /** A new pane can resume a conversation. A reused pane, or agy's --continue, can point anywhere. */
 export function catchUpSessionKey({ workspaceId, runtime, sessionId }: Pick<CatchUpPane, "workspaceId" | "runtime" | "sessionId">): string | null {
   if (!workspaceId || !isSafeSessionId(sessionId) || !runtime || !KNOWN_PUBLIC_RUNTIMES.has(runtime)) return null;
@@ -140,6 +158,8 @@ export interface CatchUpPane {
   /** The pane's tab, as the agent's name. */
   title: string;
   runtime?: PublicAgentRuntime | null;
+  /** One replaceable, session-local note, never included in the agent's read tool. */
+  pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */
   sessionId: string | null;
   questions: CatchUpQuestion[];

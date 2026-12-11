@@ -1318,9 +1318,41 @@ test("close, restart and resume in a different split: the same session alone kee
     assert.deepEqual(pane.running, [], "old activity stays closed");
   }
   fresh.store.sync("ws-1", [target("pi", "pi", "new-session")]);
+  fresh.emit({ paneId: "pi", runtime: "pi", sessionId: "shared-id", kind: "report", message: "A stale report." });
   assert.equal(fresh.store.list().some((pane) => pane.paneId === "pi"), false, "same-pane replacement clears the rail before its first turn");
   fresh.store.sync("ws-1", [target("pi", "pi")]);
   assert.equal(fresh.store.list().length, runtimes.length);
+  const cold = storeFixture(mod, temp);
+  cold.store.setEnabled(true);
+  cold.store.sync("ws-1", [{ ...target("pi", "pi"), catchUpSession: null }]);
+  assert.equal(cold.store.list().length, runtimes.length - 1, "a shell cannot inherit the last occupant's session after a restart");
+  cold.store.sync("ws-1", [target("pi", "new-pi")]);
+  assert.equal(cold.store.list().find((row) => row.paneId === "new-pi").asked[0].text, "What changed in pi?");
+});
+
+test("Antigravity continue has no durable ID until the process identifies its conversation", async ({ store: mod, temp }) => {
+  let open = null;
+  const file = path.join(temp, "catch-up.json");
+  const store = new mod.CatchUpStore({
+    file, subscribe: () => () => {}, changed: () => {}, conversation: async () => open,
+  });
+  const bind = (paneId) => store.sync("ws", [{ paneId, tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "antigravity", sessionId: "continue" } }]);
+  store.setEnabled(true);
+  bind("a");
+  assert.equal(await store.pin("a", "ws", "antigravity", null, { kind: "next", text: "Check the soil." }), true);
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /continue|soil/);
+  open = "conversation-one";
+  await store.refresh("a");
+  bind("a");
+  assert.equal(store.list()[0].sessionId, "conversation-one");
+  store.forget("a");
+  open = "conversation-two";
+  bind("b");
+  await new Promise(setImmediate);
+  assert.deepEqual(store.list(), []);
+  open = "conversation-one";
+  await store.refresh("b");
+  assert.equal(store.list()[0].pin.text, "Check the soil.");
 });
 
 test("a bounded transcript tail fills a resume; a late response cannot overwrite a new session", async ({ store: mod, temp }) => {

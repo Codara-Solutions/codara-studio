@@ -6,7 +6,7 @@ import type { KeyboardEvent, MouseEvent } from "react";
 // time: a press is one pointer down and its click.
 let terminalBefore: HTMLElement | null = null;
 
-const TERMINAL_INPUT = ".xterm-helper-textarea";
+const TERMINAL_INPUT = "textarea[data-pane-chat-composer], .xterm-helper-textarea";
 
 function paneOf(element: Element): string | null {
   return element.closest("[data-terminal-pane-id]")?.getAttribute("data-terminal-pane-id") ?? null;
@@ -26,7 +26,7 @@ function giveKeysBack(terminal: HTMLElement | null, shownPane: string | null | v
     return;
   }
   for (const input of document.querySelectorAll<HTMLElement>(TERMINAL_INPUT)) {
-    if (paneOf(input) === shownPane && input.isConnected) {
+    if (paneOf(input) === shownPane && input.isConnected && input.getClientRects().length) {
       input.focus({ preventScroll: true });
       return;
     }

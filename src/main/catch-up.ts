@@ -9,6 +9,7 @@
 // scripts/test-catch-up.cjs can run it in plain node.
 
 import * as fs from "node:fs";
+import { randomUUID } from "node:crypto";
 import * as path from "node:path";
 import {
   applyCatchUpExplain,
@@ -20,6 +21,7 @@ import {
   catchUpGotItRecord,
   catchUpGotItTakesNotes,
   catchUpPlainPane,
+  catchUpPinContent,
   catchUpRecordName,
   catchUpSessionKey,
   emptyCatchUpPane,
@@ -28,6 +30,7 @@ import {
   type CatchUpItem,
   type CatchUpNoteRef,
   type CatchUpPane,
+  type CatchUpPin,
   type CatchUpSeen,
   type CatchUpSession,
 } from "@shared/catch-up";
@@ -37,7 +40,7 @@ import { studioTypedMessage } from "@shared/studio-message";
 import type { TerminalAgentReport, TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 
-type BoundSession = Pick<TerminalAgentReport, "workspaceId" | "paneId" | "tabId" | "tabTitle"> & CatchUpSession;
+type BoundSession = Pick<TerminalAgentReport, "workspaceId" | "paneId" | "tabId" | "tabTitle"> & CatchUpSession & { requestedId?: string };
 
 export const CATCH_UP_FILE = "catch-up.json";
 const FILE_VERSION = 1;
@@ -46,7 +49,7 @@ const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 
 /** When the pane last had a report, or a question the user typed: it is as recent as either. */
 function lastActive(pane: CatchUpPane): number {
-  return Math.max(pane.updatedAt, catchUpAskedAt(pane));
+  return Math.max(pane.updatedAt, catchUpAskedAt(pane), pane.pin?.at ?? 0);
 }
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SAVE_MAX_BYTES = 3 * 1024 * 1024;
@@ -65,6 +68,7 @@ export interface CatchUpStoreDeps {
   /** The terminal notifier's report feed (onTerminalAgentReport). */
   subscribe: (listener: (event: TerminalAgentReport) => void) => () => void;
   messages?: (paneId: string, runtime: CatchUpSession["runtime"], sessionId: string) => Promise<IndexedMessage[]>;
+  conversation?: (paneId: string) => Promise<string | null>;
   /** A workspace's panes changed because a turn ended or Got it was pressed. */
   changed: (workspaceId: string) => void;
   /** The folder that holds one workspace's Got it records (workspace-data/<ws>/catch-up). */
@@ -140,6 +144,11 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   );
   if (clean.acks === undefined) delete clean.acks;
   if (clean.asked === undefined) delete clean.asked;
+  else if (clean.sessionId) clean.asked = clean.asked.filter((entry) => !entry.sessionId || entry.sessionId === clean.sessionId);
+  if (clean.pin !== undefined) {
+    const pin = clean.pin;
+    if (!pin || typeof pin.key !== "string" || !pin.key.startsWith("pin:") || !Number.isFinite(pin.at) || !catchUpPinContent({ ...pin })) delete clean.pin;
+  }
   // A pane saved before panes kept when their session began: its earlier
   // reports may be a cleared session's, so the read tool starts at the newest.
   if (clean.sessionSince === undefined) clean.sessionSince = newestNoteAt(clean);
@@ -309,7 +318,11 @@ export class CatchUpStore {
     for (const [paneId, keys] of byPane) {
       const pane = this.panes.get(paneId);
       if (!pane || pane.workspaceId !== workspaceId) continue;
-      const next = applyCatchUpNoteGotIt(pane, keys, at);
+      let next = applyCatchUpNoteGotIt(pane, keys, at);
+      if (pane.pin && keys.includes(pane.pin.key)) {
+        next = { ...next };
+        delete next.pin;
+      }
       if (next === pane) continue;
       this.panes.set(paneId, next);
       touched = true;
@@ -321,6 +334,33 @@ export class CatchUpStore {
     return this.list(workspaceId);
   }
 
+  /** An MCP caller can only replace or clear its own session's single note. */
+  async pin(paneId: string, workspaceId: string, runtime: string, sessionId: string | null, content: Omit<CatchUpPin, "at" | "key"> | null): Promise<boolean> {
+    if (!this.enabled) return false;
+    if (runtime === "antigravity" && !(await this.resolveConversation(paneId))) return false;
+    const pane = this.panes.get(paneId);
+    const binding = this.bindings.get(paneId);
+    const source = binding ?? pane;
+    if (!source || source.workspaceId !== workspaceId || source.runtime !== runtime) return false;
+    // Without a process session registry, require both the verified caller's
+    // pane and its live layout binding, never an old pane on disk.
+    if (sessionId ? source.sessionId !== sessionId : !binding || (runtime !== "grok" && runtime !== "pi" && runtime !== "antigravity")) return false;
+    if (pane && (pane.sessionId !== source.sessionId || pane.runtime !== runtime || pane.workspaceId !== workspaceId)) return false;
+    if (!content && !pane?.pin) return true;
+    if (content && pane?.pin && content.kind === pane.pin.kind && content.text === pane.pin.text && content.copy === pane.pin.copy) return true;
+    const at = this.now();
+    const next = pane ? { ...pane } : {
+      ...emptyCatchUpPane(paneId, workspaceId, source.tabId, binding?.tabTitle ?? "", at),
+      runtime: source.runtime, sessionId: source.sessionId, sessionSince: at,
+    };
+    if (content) next.pin = { ...content, at, key: `pin:${randomUUID()}` };
+    else delete next.pin;
+    this.panes.set(paneId, next);
+    this.save();
+    this.deps.changed(workspaceId);
+    return true;
+  }
+
   /** The layout knows a resumed session before the agent writes its first report. */
   sync(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
     if (!workspaceId || typeof workspaceId !== "string") return;
@@ -328,13 +368,15 @@ export class CatchUpStore {
       if (!entry || !entry.paneId || typeof entry.paneId !== "string") continue;
       const { paneId, tabId, tabTitle, catchUpSession: session } = entry;
       const before = this.bindings.get(paneId);
-      if (entry.excluded || !session || !catchUpSessionKey({ workspaceId, runtime: session.runtime, sessionId: session.sessionId })) {
-        if (before) this.forget(paneId);
+      const continuing = session?.runtime === "antigravity" && session.sessionId === "continue";
+      if (entry.excluded || !session || (!continuing && !catchUpSessionKey({ workspaceId, runtime: session.runtime, sessionId: session.sessionId }))) {
+        if (before || ((entry.excluded || session === null) && this.panes.has(paneId))) this.forget(paneId);
         continue;
       }
-      if (before && before.workspaceId === workspaceId && before.runtime === session.runtime && before.sessionId === session.sessionId &&
-          before.tabId === tabId && before.tabTitle === tabTitle) continue;
-      const binding = { workspaceId, paneId, tabId, tabTitle, runtime: session.runtime, sessionId: session.sessionId };
+      const same = before && before.workspaceId === workspaceId && before.runtime === session.runtime &&
+        (before.requestedId ?? before.sessionId) === session.sessionId;
+      if (same && before.tabId === tabId && before.tabTitle === tabTitle) continue;
+      const binding = same ? { ...before, tabId, tabTitle } : { workspaceId, paneId, tabId, tabTitle, runtime: session.runtime, sessionId: session.sessionId };
       this.bindings.set(paneId, binding);
       if (this.enabled) this.attach(binding);
     }
@@ -343,27 +385,44 @@ export class CatchUpStore {
   private attach(binding: BoundSession): void {
     this.load();
     const { workspaceId, paneId, tabId, tabTitle: title, sessionId, runtime } = binding;
-    const key = catchUpSessionKey(binding)!;
+    const key = catchUpSessionKey(binding);
     const current = this.panes.get(paneId);
-    const same = current && current.workspaceId === workspaceId && (!current.runtime || current.runtime === runtime) &&
+    const same = current && current.workspaceId === workspaceId &&
+      (current.runtime === runtime || (!current.runtime && (!current.sessionId || runtime === "claude"))) &&
       (!current.sessionId || current.sessionId === sessionId);
-    if (same && current.sessionId && current.runtime && current.tabId === tabId && current.title === title) return;
+    if (same && current.sessionId === sessionId && current.runtime && current.tabId === tabId && current.title === title) return;
     if (current && !same) this.detach(current);
     // A restart can leave the old pane in the active portion of the file.
-    const previous = [...this.panes.values()].find((pane) => pane.paneId !== paneId && !this.bindings.has(pane.paneId) && catchUpSessionKey(pane) === key);
+    const previous = key && [...this.panes.values()].find((pane) => pane.paneId !== paneId && !this.bindings.has(pane.paneId) &&
+      catchUpSessionKey(pane.runtime === undefined ? { ...pane, runtime: "claude" } : pane) === key);
     if (previous) this.detach(previous);
-    const restored = this.saved.get(key);
-    this.saved.delete(key);
+    const restored = key ? this.saved.get(key) : undefined;
+    if (key) this.saved.delete(key);
     const pane = restored ?? (same ? current : null);
     if (pane && this.now() - lastActive(pane) <= MAX_AGE_MS) {
-      this.panes.set(paneId, { ...pane, workspaceId, paneId, tabId, title, sessionId, runtime });
+      this.panes.set(paneId, { ...pane, workspaceId, paneId, tabId, title, sessionId, runtime, running: pane.runtime ? pane.running : [] });
     }
     if (current || pane) {
       this.save();
       this.deps.changed(workspaceId);
       if (current && current.workspaceId !== workspaceId) this.deps.changed(current.workspaceId);
     }
-    if (!pane) void this.refresh(paneId);
+    if (!pane && !binding.requestedId) void this.refresh(paneId);
+  }
+
+  /** agy --continue has no ID until exactly one process holds exactly one conversation. */
+  private async resolveConversation(paneId: string): Promise<BoundSession | null> {
+    const binding = this.bindings.get(paneId);
+    if (!binding || binding.runtime !== "antigravity") return null;
+    const sessionId = await this.deps.conversation?.(paneId).catch(() => null);
+    if (!this.enabled || this.bindings.get(paneId) !== binding) return null;
+    if (!sessionId || binding.sessionId === sessionId || !catchUpSessionKey({ ...binding, sessionId })) return binding;
+    const resolved = { ...binding, requestedId: binding.requestedId ?? binding.sessionId, sessionId };
+    const pane = this.panes.get(paneId);
+    if (pane?.sessionId === "continue") this.panes.set(paneId, { ...pane, sessionId: null });
+    this.bindings.set(paneId, resolved);
+    this.attach(resolved);
+    return resolved;
   }
 
   private detach(pane: CatchUpPane): void {
@@ -486,16 +545,22 @@ export class CatchUpStore {
   }
 
   /** A bounded transcript tail fills an empty resume, or a turn without native hooks (Pi and Grok). */
-  async refresh(paneId: string): Promise<void> {
+  async refresh(paneId: string, message?: string | null): Promise<void> {
     const binding = this.bindings.get(paneId);
-    if (!this.enabled || !binding || !this.deps.messages || binding.runtime === "antigravity") return;
+    if (!this.enabled || !binding) return;
+    if (binding.runtime === "antigravity") {
+      const resolved = await this.resolveConversation(paneId);
+      if (resolved && message && message !== "The agent exited.") this.onReport({ ...resolved, kind: "report", message, at: this.now() });
+      return;
+    }
+    if (!this.deps.messages) return;
     const before = this.panes.get(paneId);
     if (before && binding.runtime !== "pi" && binding.runtime !== "grok") return;
     const { workspaceId, runtime, sessionId, tabId, tabTitle } = binding;
     const messages = await this.deps.messages(paneId, runtime, sessionId).catch(() => []);
     // A close, a different session, or a real hook while the transcript was read wins.
     if (!this.enabled || this.bindings.get(paneId) !== binding || this.panes.get(paneId) !== before) return;
-    const since = Math.max(this.now() - MAX_AGE_MS, before ? lastActive(before) : 0);
+    const since = Math.max(this.now() - MAX_AGE_MS, before ? Math.max(before.updatedAt, catchUpAskedAt(before)) : 0);
     let next = before;
     // Keep the final answer in each turn, leaving out in-progress commentary.
     const tail = messages.slice(-40);
@@ -524,6 +589,9 @@ export class CatchUpStore {
     const prior = binding?.workspaceId === workspaceId ? binding : known?.workspaceId === workspaceId ? known : null;
     const runtime = event.runtime ?? prior?.runtime ?? (event.sessionId ? "claude" : null);
     const sessionId = event.sessionId ?? (runtime === prior?.runtime ? prior?.sessionId : null) ?? null;
+    // A turn may finish after a replacement session has already attached.
+    // The registry and layout, or a fresh typed prompt, can change the binding.
+    if (binding && !event.typed && (binding.workspaceId !== workspaceId || binding.runtime !== runtime || binding.sessionId !== sessionId)) return;
     const changed = known && (known.workspaceId !== workspaceId || (known.runtime && runtime !== known.runtime) ||
       (known.sessionId && sessionId !== known.sessionId));
     // One-shot subprocesses in a lead pane cannot end, answer or replace its turn.
@@ -535,7 +603,7 @@ export class CatchUpStore {
     }
     if (kind === "prompt" && this.ownPrompt(event)) return;
     if (changed) this.detach(known);
-    if (changed && binding) this.bindings.delete(paneId);
+    if (binding && (binding.workspaceId !== workspaceId || binding.runtime !== runtime || binding.sessionId !== sessionId)) this.bindings.delete(paneId);
     const key = catchUpSessionKey({ workspaceId, runtime, sessionId });
     const resume = key ? this.saved.get(key) : undefined;
     if (key) this.saved.delete(key);
@@ -693,7 +761,12 @@ export class CatchUpStore {
         if (parsed && parsed.version === FILE_VERSION && Array.isArray(parsed.panes)) {
           // A pane already held (a report that came while the file could not
           // be read) is newer than the file's copy and stays.
-          for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, cleanPane(pane));
+          for (const pane of parsed.panes) {
+            if (!validPane(pane) || this.panes.has(pane.paneId)) continue;
+            // Legacy panes are read intact until a session claims them.
+            const clean = cleanPane(pane);
+            this.panes.set(pane.paneId, clean.runtime ? { ...clean, running: [] } : clean);
+          }
           if (Array.isArray(parsed.saved)) {
             for (const pane of parsed.saved) {
               const key = validPane(pane) && catchUpSessionKey(pane);
@@ -771,7 +844,8 @@ export class CatchUpStore {
     this.prune(this.now());
     this.fit();
     try {
-      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()], saved: [...this.saved.values()] }));
+      const panes = [...this.panes.values()].filter((pane) => pane.runtime !== "antigravity" || catchUpSessionKey(pane));
+      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes, saved: [...this.saved.values()] }));
     } catch (err) {
       this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
     }

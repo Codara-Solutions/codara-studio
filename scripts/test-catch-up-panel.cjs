@@ -7,10 +7,9 @@
 //   - the focused tab's thread alone: Your move on top, his prompts on the
 //     right, one answer per exchange on the left with its label, its verdict
 //     in bold and a "+ New" line, what still runs and the quiet updates;
-//   - nothing in it is a button: it is read, never answered from here;
-//   - switching tab switches the panel; a tab with no agent keeps the last
-//     agent tab, named in the header;
-//   - nothing on it changes while the pointer is in it.
+//   - an agent can leave one copyable pin. The user replies in the session.
+//   - switching tabs or splits follows the session. A file gets an overview.
+//   - within one session, the thread stays put while the pointer is in it.
 // The app's bridge (window.spark) and the rail's agent lines are fakes the
 // test drives. Every text here is invented. Temporary files only.
 //
@@ -79,7 +78,7 @@ async function bundle(directory) {
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
         // The pane in front, as App publishes it; null is a file or a page.
-        window.__focus = (paneId) => publishAgentBoardSources({ workspaces: [], runs: [], layouts: [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: null, branches: {}, closePane: null, worktreeStates: {} });
+        window.__focus = (paneId, tabs) => publishAgentBoardSources({ workspaces: [], runs: [], layouts: tabs ? [{workspaceId: "ws-1", tabs}] : [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__target = target; window.__focus(target.paneId); }, branches: {}, closePane: null, worktreeStates: {} });
         window.__focus("pane-a");
         createRoot(document.getElementById("root")).render(
           <CatchUpPanel workspaceId="ws-1" workspaceName="Release" collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />,
@@ -115,7 +114,12 @@ function fakeSpark() {
     for (const listener of window.__listeners) listener("ws-1");
   };
   window.spark = {
+    clipboard: { writeText: async (literal) => { window.__copied = literal; } },
     catchUp: {
+      noteGotIt: async (workspace, [note]) => {
+        window.__dismissed = [workspace, note];
+        window.__push(window.__panes.map((pane) => pane.paneId === note.paneId ? { ...pane, pin: undefined } : pane));
+      },
       list: async () => window.__panes,
       onChanged: (listener) => {
         window.__listeners.push(listener);
@@ -281,7 +285,7 @@ test("a Failed answer: the + New line that failed is in the danger colour, the o
   await page.close();
 });
 
-test("switching tab switches the panel; a tab with no agent keeps the last agent tab, named", async (browser, directory) => {
+test("switching tabs follows focus, an editor gets the workspace overview, pressing a row returns to its pane", async (browser, directory) => {
   const page = await openPage(browser, directory, [pane("a", A), pane("b", B)]);
   await page.evaluate(([a, b]) => window.__setLines([a, b]), [line("a", "done", "", now), line("b", "done", "", now)]);
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Did the release work?" }).waitFor({ timeout: 5_000 });
@@ -289,10 +293,62 @@ test("switching tab switches the panel; a tab with no agent keeps the last agent
   await page.evaluate(() => window.__focus("pane-b"));
   await page.locator('[data-testid="catch-up-prompt"]', { hasText: "Rename parseRow to readRow." }).waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("Did the release work?").count(), 0);
-  // An editor in front: b stays, named in the header.
   await page.evaluate(() => window.__focus(null));
-  await page.locator('[data-testid="catch-up-scope"]', { hasText: "Claude Code · b" }).waitFor({ timeout: 5_000 });
-  assert.equal(await page.locator('[data-testid="catch-up-prompt"]').allTextContents().then((texts) => texts.join("|")), "Rename parseRow to readRow.");
+  await page.locator('[data-testid="catch-up-scope"]', { hasText: "All sessions" }).waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-prompt"]').count(), 0);
+  assert.equal(await page.locator(".catch-up__session").count(), 2);
+  await page.locator(".catch-up__session", { hasText: "Claude Code · a" }).click();
+  assert.deepEqual(await page.evaluate(() => window.__target), { type: "terminal", workspaceId: "ws-1", tabId: "tab-a", paneId: "pane-a" });
+  await page.getByText("Did the release work?").waitFor({ timeout: 5_000 });
+  await page.close();
+});
+
+test("a split and chat follow focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
+  const leaf = (id, session, view) => ({ kind: "leaf", paneId: id, agentView: view, agentSession: { runtime: "pi", sessionId: session, active: true } });
+  const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
+  const first = leaf("pane-a", "session-a", "terminal");
+  const second = leaf("pane-b", "session-b", "chat");
+  const page = await openPage(browser, directory, [{ ...pane("a", A), runtime: "pi" }, { ...pane("b", B), runtime: "pi" }],
+    { [JSON.stringify(["ws-1", "pi", "session-b"])]: now - 30 * MIN });
+  await page.evaluate((tabs) => window.__focus("pane-a", tabs), tab(first, second));
+  await page.locator('[data-testid="catch-up-thread"]').hover();
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, second));
+  await page.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5_000 });
+  await page.locator('[data-testid="catch-up-away"]').waitFor({ timeout: 5_000 });
+  assert.equal(await page.getByText("Did the release work?").count(), 0);
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
+  await page.locator('[data-testid="catch-up-calm"]').waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator('[data-testid="catch-up-exchange"]').count(), 0);
+  assert.equal(await page.locator('[data-testid="catch-up-away"]').count(), 0);
+  const shell = { ...second, autorun: "pi", agentSession: { ...second.agentSession, active: false } };
+  await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, shell));
+  await page.getByTestId("catch-up-overview").waitFor({ timeout: 5_000 });
+  assert.equal(await page.locator(".catch-up__session").count(), 1, "an exited CLI is a shell even with the original autorun");
+  await page.close();
+});
+
+test("a pin copies only the displayed literal on click and dismisses without sending input", async (browser, directory) => {
+  const pin = { key: "pin:one", kind: "snippet", text: "Run the focused checks", copy: "npm test -- catch-up\n  # local only" };
+  const page = await openPage(browser, directory, [{ ...pane("a", A, [ASK]), title: "Release checks", pin }, { ...pane("b", B), title: "Parser cleanup" }]);
+  const card = page.getByTestId("catch-up-pin");
+  await card.waitFor({ timeout: 5_000 });
+  assert.equal(await card.locator("pre").textContent(), pin.copy);
+  assert.equal(await page.evaluate(() => window.__copied), undefined);
+  if (process.env.CATCH_UP_SHOTS) {
+    await page.addStyleTag({ path: path.join(ROOT, "src/renderer/src/styles.css") });
+    await page.addStyleTag({ content: "#root { background:var(--panel); }" });
+    await page.locator("#root").screenshot({ path: path.join(process.env.CATCH_UP_SHOTS, "session.png") });
+  }
+  await card.getByRole("button", { name: "Copy" }).click();
+  assert.equal(await page.evaluate(() => window.__copied), pin.copy);
+  await card.getByText("Copied").waitFor({ timeout: 5_000 });
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  await card.waitFor({ state: "detached", timeout: 5_000 });
+  assert.deepEqual(await page.evaluate(() => window.__dismissed), ["ws-1", { paneId: "pane-a", key: pin.key }]);
+  assert.deepEqual(await page.evaluate(() => window.__reveals), []);
+  await page.evaluate(() => window.__focus(null));
+  await page.getByTestId("catch-up-overview").waitFor({ timeout: 5_000 });
+  if (process.env.CATCH_UP_SHOTS) await page.locator("#root").screenshot({ path: path.join(process.env.CATCH_UP_SHOTS, "overview.png") });
   await page.close();
 });
 
@@ -340,8 +396,7 @@ test("nothing needs him: the calm card, and the header alone with no agent tab y
   const page = await openPage(browser, directory, [pane("a", [])]);
   await page.locator('[data-testid="catch-up-calm"]', { hasText: "Nothing needs you in this tab." }).waitFor({ timeout: 5_000 });
   await page.evaluate(() => window.__focus("pane-editor"));
-  // pane-a was focused: it stays.
-  await page.locator('[data-testid="catch-up-scope"]').waitFor({ timeout: 5_000 });
+  await page.getByText("Nothing new").waitFor({ timeout: 5_000 });
   await page.close();
   const none = await browser.newPage();
   await none.addInitScript(fakeSpark);

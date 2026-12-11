@@ -2,7 +2,7 @@
 // panel"): "While you were away", at most three existing headlines, shown
 // only after more than ten minutes out of focus, and where the "New since you
 // looked" line goes in the thread. Times come from the stored exchanges and
-// asks; when he last looked is kept per pane in localStorage. No model.
+// asks; when he last looked is kept per session in localStorage. No model.
 // Kept apart from React so scripts/test-catch-up-thread.cjs runs it without
 // the app.
 

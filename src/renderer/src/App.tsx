@@ -164,6 +164,7 @@ import {
   agentWorktreeToast,
 } from "./notifications/agent-worktree-toast";
 import { resolveAgentChordTarget } from "./tabs/agentChordTarget";
+import { catchUpAttachment } from "./components/catch-up/catch-up-scope";
 import {
   agentTerminalAnchor,
   locateCallerPane,
@@ -2985,21 +2986,18 @@ export default function App() {
         tabId: string;
         tabTitle: string;
         excluded: boolean;
-        catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId">;
+        catchUpSession?: Pick<TerminalAgentSession, "runtime" | "sessionId"> | null;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
       }> = [];
       for (const tab of layout.tabs) {
         if (tab.kind !== "terminal") continue;
         const workersTab = tab.scope?.kind === "workers";
         forEachTerminalLeaf(tab.root, (leaf) => {
-          const session = leaf.agentSession;
-          const attached = session && (session.active || leaf.hibernation || leaf.bootResume || leaf.autorun ||
-            (leaf.worker?.runtime === session.runtime && leaf.worker.agentRunning !== false && leaf.worker.state !== "done"));
           panes.push({
             paneId: leaf.paneId,
             tabId: tab.id,
             tabTitle: tab.title,
-            catchUpSession: attached ? { runtime: session.runtime, sessionId: session.sessionId } : undefined,
+            catchUpSession: catchUpAttachment(leaf),
             // Cora-spawned worker panes are excluded from terminal-agent alerts
             // for their WHOLE lifetime, not just while state==="running". The
             // run-store lifecycle already alerts these workers; the pty tap must

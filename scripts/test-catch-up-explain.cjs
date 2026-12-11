@@ -342,6 +342,49 @@ test("codara_catch_up_read: the caller's own notes only, with their state and id
   assert.equal(asked.length, 1);
 });
 
+test("a pin is one optional, bounded note, writable only from the caller's own session", async ({ store, tool, temp }) => {
+  const fx = fixture(store, temp);
+  const bind = (paneId) => [{ paneId, tabId: "tab", tabTitle: "Garden", catchUpSession: { runtime: "claude", sessionId: "s-1" } }];
+  fx.store.sync("ws-1", bind("pane-1"));
+  tool.provideCatchUpPin((...args) => fx.store.pin(...args));
+  const call = (args, callerSessionId = "s-1", runtime = "claude") => tool.catchUpTools["catchUp.pin"].run(
+    { callerPid: 7, callerPaneId: "other", workspaceId: "other", callerSessionId: "other", ...args }, "catchUp.pin",
+    { paneRuntime: () => runtime, scopeToCaller: async (params) => {
+      assert.deepEqual(params, { callerPid: 7 });
+      Object.assign(params, { callerPaneId: "pane-1", workspaceId: "ws-1", callerSessionId });
+    } },
+  );
+  const pin = { kind: "snippet", text: "Filter the list", copy: "filter:green\n  sort:asc" };
+  for (const invalid of [{ runId: "run" }, { callerPid: undefined }, { kind: "other" }, { text: "x".repeat(401) }, { copy: "\x1bBAD" }, { copy: "a".repeat(2049) }]) {
+    assert.equal((await call({ ...pin, ...invalid })).ok, false);
+  }
+  assert.equal((await call(pin, "another-session")).ok, false);
+  assert.equal((await call(pin, "s-1", "codex")).ok, false);
+  assert.deepEqual(fx.store.list(), []);
+  assert.deepEqual(await call(pin), { ok: true });
+  const first = fx.store.list()[0].pin;
+  assert.equal(first.copy, pin.copy);
+  await call(pin);
+  assert.equal(fx.changed.length, 1, "an identical note changes nothing");
+  await call({ kind: "decision", text: "Keep both beds?" });
+  fx.store.noteGotIt("ws-1", [{ paneId: "pane-1", key: first.key }]);
+  assert.equal(fx.store.list()[0].pin.kind, "decision", "a late dismissal cannot clear the new note");
+  assert.deepEqual(fx.store.readNotes("pane-1", "s-1"), { openAsks: [], notes: [] });
+  fx.store.forget("pane-1");
+  const restored = fixture(store, temp);
+  restored.store.sync("ws-1", bind("new"));
+  const { key } = restored.store.list()[0].pin;
+  restored.store.noteGotIt("ws-1", [{ paneId: "new", key }]);
+  assert.equal(restored.store.list()[0].pin, undefined);
+  assert.deepEqual(restored.typed, []);
+  fx.store.sync("ws-1", bind("pane-1"));
+  assert.deepEqual(await call({ kind: "clear" }), { ok: true });
+  assert.equal(fx.store.list()[0].pin, undefined);
+  fx.store.setEnabled(false);
+  assert.equal((await call(pin)).ok, false);
+  assert.deepEqual(fx.typed, []);
+});
+
 test("codara_catch_up_read after /clear or an agent restart: none of the earlier session's notes; a bad file entry is cleaned", async ({ store, temp }) => {
   const fx = fixture(store, temp);
   const old = /seed list|Watered|Approve|Which disk/;

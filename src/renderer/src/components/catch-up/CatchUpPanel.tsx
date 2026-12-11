@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane } from "@shared/catch-up";
+import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
-import { catchUpScope } from "./catch-up-scope";
+import { catchUpRoutes, catchUpScope } from "./catch-up-scope";
 import { catchUpBareText, catchUpThread, type CatchUpMove, type CatchUpThreadItem } from "./catch-up-thread";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
 import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
-import { getAgentBoardSources, useActivePaneOf } from "../agent-board/agentBoardSources";
+import { getAgentBoardSources, useActivePaneOf, useAgentTabs } from "../agent-board/agentBoardSources";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
 import { catchUpAway, catchUpNewMark, type CatchUpNewMark } from "./catch-up-away";
 import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
@@ -21,14 +21,8 @@ import "./catch-up.css";
 // the thread, oldest first, his prompts on the right and one answer per
 // exchange on the left, a "New since you looked" line before what came after
 // he last looked, and one line for what still runs in this tab. Pressing a
-// prompt, an answer or an ask scrolls that tab's terminal to it. A tab with no agent (an editor, a page) keeps the agent tab
-// focused last in this workspace, named in the header.
-// Main sends a new list only when a turn ends or the user writes; the live
-// line changes at most once a minute. While the pointer or the keyboard is
-// in the panel nothing on it changes; what came meanwhile shows once they leave.
-
-// The agent pane focused last in each workspace, for a tab with no agent in front.
-const lastAgentPane = new Map<string, string>();
+// prompt, an answer or an ask scrolls that session to it. Outside a session
+// the panel shows a short overview of open sessions in this workspace.
 
 export default function CatchUpPanel({
   workspaceId,
@@ -47,14 +41,11 @@ export default function CatchUpPanel({
   onEmptyChange: (empty: boolean) => void;
 }) {
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
-  const [shown, setShown] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
   const links = useCatchUpLinks();
   // An open link menu sits outside the panel, and holds it like the pointer.
   const held = pointerIn || focusIn || links.menuOpen;
-  const heldRef = useRef(held);
-  heldRef.current = held;
   const rootRef = useRef<HTMLDivElement>(null);
   // A focused link that goes with the thread it sat in sends no blur, so
   // after each render the hold lets go if focus is no longer inside.
@@ -65,15 +56,16 @@ export default function CatchUpPanel({
 
   useEffect(() => {
     let alive = true;
-    const read = (first: boolean) =>
+    let revision = 0;
+    const read = () => {
+      const current = ++revision;
       void window.spark.catchUp.list(workspaceId).then((panes) => {
-        if (!alive) return;
-        setLatest(panes);
-        if (first || !heldRef.current) setShown(panes);
+        if (alive && current === revision) setLatest(panes.filter((pane) => pane.workspaceId === workspaceId));
       });
-    read(true);
+    };
+    read();
     const off = window.spark.catchUp.onChanged((changed) => {
-      if (changed === workspaceId) read(false);
+      if (changed === workspaceId) read();
     });
     return () => {
       alive = false;
@@ -81,32 +73,33 @@ export default function CatchUpPanel({
     };
   }, [workspaceId]);
 
-  useEffect(() => {
-    if (!held) setShown(latest);
-  }, [held, latest]);
-
   const lines = useWorkspaceAgentLinesWithSteps(workspaceId);
+  const focusPane = useActivePaneOf(workspaceId);
+  const tabs = useAgentTabs(workspaceId);
+  const routes = useMemo(() => catchUpRoutes(tabs, workspaceId), [tabs, workspaceId]);
+  const previousRoutes = useRef(routes);
   const wanted = useMemo(() => catchUpLiveLines(lines), [lines]);
   // What the agents show now, never held: a press asks it whether a prompt is up.
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
   const liveMemo = useRef<CatchUpLiveMemo>({});
   const [liveLatest, setLiveLatest] = useState<CatchUpLive[]>([]);
-  const [liveShown, setLiveShown] = useState<CatchUpLive[]>([]);
   const [wake, setWake] = useState(0);
-  useEffect(() => {
-    const result = throttleCatchUpLive(liveMemo.current, wanted, Date.now());
+  useLayoutEffect(() => {
+    // Throttling belongs to the session. A pane can be reused before the minute is up.
+    const memo = { ...liveMemo.current };
+    for (const key of Object.keys(memo)) {
+      const id = key.slice(5);
+      if (previousRoutes.current?.get(id)?.key !== routes?.get(id)?.key) delete memo[key];
+    }
+    previousRoutes.current = routes;
+    const result = throttleCatchUpLive(memo, wanted, Date.now());
     liveMemo.current = result.memo;
     setLiveLatest(result.shown);
     if (result.wakeAt === null) return;
     const timer = window.setTimeout(() => setWake((value) => value + 1), Math.max(0, result.wakeAt - Date.now()) + 50);
     return () => window.clearTimeout(timer);
-  }, [wanted, wake]);
-  useEffect(() => {
-    if (!held) setLiveShown(liveLatest);
-  }, [held, liveLatest]);
-
-  const focusPane = useActivePaneOf(workspaceId);
+  }, [wanted, wake, routes]);
   // Keyed on its contents: the lines change with every agent's step, the names seldom.
   const namesKey = lines
     .filter((line) => line.key.startsWith("pane:"))
@@ -120,28 +113,33 @@ export default function CatchUpPanel({
     }
     return map;
   }, [namesKey]);
-  const remembered = lastAgentPane.get(workspaceId) ?? null;
-  const scope = useMemo(() => catchUpScope(shown, liveShown, focusPane, remembered, names), [shown, liveShown, focusPane, remembered, names]);
-  const focusedAgent = scope.session && !scope.session.fallback ? scope.session.paneId : null;
-  useEffect(() => {
-    if (focusedAgent) lastAgentPane.set(workspaceId, focusedAgent);
-  }, [focusedAgent, workspaceId]);
+  const current = useMemo(() => catchUpScope(latest.filter((pane) => pane.workspaceId === workspaceId), liveLatest, focusPane, names, routes),
+    [latest, workspaceId, liveLatest, focusPane, names, routes]);
+  // Hold a thread while text is being read or selected, never across focus,
+  // a session replacement, or the arrival of the first restored exchange.
+  const last = useRef(current);
+  const holding = held && current.session && last.current.session === current.session && last.current.key === current.key && last.current.pane && current.pane;
+  const scope = holding ? last.current : current;
+  // Keep the displayed literal stable under Copy. A dismissal still takes effect immediately.
+  const pin = current.pane?.pin && scope.pane?.pin;
+  useLayoutEffect(() => { last.current = scope; }, [scope]);
 
   // `now` is read when what is shown changes; the ages do not tick on their
   // own, and while the panel is held they do not move at all.
   const nowRef = useRef(Date.now());
-  if (!held) nowRef.current = Date.now();
+  if (!holding) nowRef.current = Date.now();
   const thread = useMemo(() => catchUpThread(scope.pane, scope.live, nowRef.current), [scope]);
-  const asks = thread.moves.length;
+  const asks = thread.moves.length + scope.overview.reduce((sum, row) => sum + row.asks, 0);
 
   // When he last looked at this tab: held with the rest while he is in the panel.
-  const latestVisit = useCatchUpVisit(scope.session?.paneId ?? null, focusedAgent !== null);
+  const latestVisit = useCatchUpVisit(scope.key, scope.session !== null);
   const [visit, setVisit] = useState<CatchUpVisit | null>(null);
   useEffect(() => {
     if (!held || visit === null || latestVisit?.paneId !== visit.paneId) setVisit(latestVisit);
   }, [held, latestVisit, visit]);
-  const away = useMemo(() => catchUpAway(scope.pane, visit?.since ?? null, visit?.start ?? 0), [scope.pane, visit]);
-  const mark = useMemo(() => catchUpNewMark(thread, visit?.since ?? null), [thread, visit]);
+  const since = visit?.paneId === scope.key ? visit.since : null;
+  const away = useMemo(() => catchUpAway(scope.pane, since, visit?.start ?? 0), [scope.pane, since, visit]);
+  const mark = useMemo(() => catchUpNewMark(thread, since), [thread, since]);
 
   // Pressing a line: that tab's terminal scrolls to where it was said, or a
   // quiet hint says it is no longer there.
@@ -153,11 +151,15 @@ export default function CatchUpPanel({
   }, [hint]);
   // A full-screen agent answers after turning its view: only the latest press's answer shows.
   const pressRef = useRef(0);
+  useLayoutEffect(() => {
+    pressRef.current++;
+    links.close();
+    setHint(null);
+  }, [scope.key, scope.session, workspaceId]);
   /** Returns the pane it shows, the one his keys go to after the press. */
   const reveal = (key: string, needles: string[]): string | null => {
-    const pane = scope.pane;
     const session = scope.session;
-    if (!pane || !session || !needles.some((needle) => needle.trim())) return null;
+    if (!session || !needles.some((needle) => needle.trim())) return null;
     const press = ++pressRef.current;
     const send = () => {
       let answered = false;
@@ -169,35 +171,29 @@ export default function CatchUpPanel({
         setHint(result === "shown" ? null : { key, offScreen: result === "off-screen" });
       };
       // Asked now and at each step, from the live lines: the held thread can miss a prompt raised since.
-      const still = () => wantedRef.current.some((entry) => entry.kind === "asking" && entry.key === `pane:${session.paneId}`);
-      const detail: TerminalRevealDetail = { paneId: session.paneId, needles, still, reply };
+      const still = () => wantedRef.current.some((entry) => entry.kind === "asking" && entry.key === `pane:${session}`);
+      const detail: TerminalRevealDetail = { paneId: session, needles, still, reply };
       window.dispatchEvent(new CustomEvent(TERMINAL_REVEAL_EVENT, { detail }));
     };
-    if (session.fallback) {
-      // The pane is not the focused one: go to it first, then look once it is drawn.
-      getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: pane.workspaceId, tabId: pane.tabId, paneId: pane.paneId });
-      requestAnimationFrame(() => requestAnimationFrame(send));
-    } else {
-      send();
-    }
-    return session.paneId;
+    send();
+    return session;
   };
 
-  const empty = scope.session === null;
+  const empty = scope.session === null && scope.overview.length === 0;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
 
   // The newest exchange is at the bottom: the thread opens there, and follows
   // it as it grows, unless the user is in the panel.
-  const sessionKey = scope.session?.paneId ?? "";
+  const sessionKey = scope.key ?? "";
   const lastItem = thread.items[thread.items.length - 1];
   // The cards end the scroll: a new or longer ask moves it too, even with the
   // count unchanged. Not their age (meta), which changes with nothing new to show.
   const movesTail = thread.moves.map((move) => [move.key, move.title, ...move.lines, move.pick ?? ""].join("\u0002")).join("\u0001");
-  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${movesTail}\u0000${mark?.key ?? ""}`;
+  const tail = `${sessionKey}\u0000${thread.items.length}\u0000${lastItem?.answer?.updates.length ?? 0}\u0000${lastItem?.answer?.state ?? ""}\u0000${movesTail}\u0000${mark?.key ?? ""}\u0000${pin?.key ?? ""}`;
   useLayoutEffect(() => {
     const scroll = scrollRef.current;
-    if (!scroll || heldRef.current) return;
+    if (!scroll || holding) return;
     // What came since he looked, from its first line when it is taller than the view.
     const since = scroll.querySelector<HTMLElement>('[data-testid="catch-up-since"]');
     const top = since ? since.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop - 6 : null;
@@ -230,9 +226,9 @@ export default function CatchUpPanel({
             <span className="catch-up__quiet">Nothing new</span>
           ) : (
             <>
-              {scope.session?.fallback && (
+              {!scope.session && (
                 <span className="catch-up__quiet catch-up__scope" data-testid="catch-up-scope">
-                  {scope.session.name}
+                  All sessions
                 </span>
               )}
               {asks > 0 && (
@@ -244,7 +240,22 @@ export default function CatchUpPanel({
           )
         }
       />
-      {!folded && (
+      {!folded && !scope.session && (
+        <div className="catch-up__scroll catch-up__overview" data-testid="catch-up-overview">
+          {scope.overview.map(({ paneId, tabId, name, text, asks, working }) => (
+            <div className="catch-up__session" key={paneId} {...pressable(() => {
+              getAgentBoardSources().navigate?.({ type: "terminal", workspaceId, tabId, paneId });
+              return paneId;
+            })}>
+              <span className={`catch-up__dot is-${asks ? "asked" : working ? "working" : "idle"}`} aria-hidden />
+              <strong>{name}</strong>
+              <span>{asks ? `${asks} open` : working ? "Working" : ""}</span>
+              <p>{text}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {!folded && scope.session && (
         <div className="catch-up__body">
           {away && (
             <section className="catch-up__away" data-testid="catch-up-away" aria-label="While you were away">
@@ -260,7 +271,7 @@ export default function CatchUpPanel({
             </section>
           )}
           <div className="catch-up__scroll" ref={scrollRef} data-testid="catch-up-thread">
-            {thread.items.length === 0 && thread.moves.length === 0 ? (
+            {thread.items.length === 0 && thread.moves.length === 0 && !pin ? (
               <div className="catch-up__calm" data-testid="catch-up-calm">
                 <span className="catch-up__calm-mark" aria-hidden>
                   ✓
@@ -284,13 +295,14 @@ export default function CatchUpPanel({
                       <MoveCard key={move.key} move={move} hint={hint?.key === move.key ? hint : null} onPress={() => reveal(move.key, [move.title])} />
                     ))}
                   </section>
-                ) : (
+                ) : pin ? null : (
                   <p className="catch-up__none-needed" data-testid="catch-up-calm">
                     <span aria-hidden>✓</span> Nothing needs you in this tab.
                   </p>
                 )}
               </>
             )}
+            {scope.pane && pin && <Pin key={pin.key} pane={scope.pane} pin={pin} />}
           </div>
           {links.menuNode}
           <div className="catch-up__strip" data-testid="catch-up-running">
@@ -313,6 +325,26 @@ export default function CatchUpPanel({
 }
 
 type OnLink = ComponentProps<typeof CatchUpBody>["onLink"];
+
+const PIN_LABELS = { decision: "Decision", blocker: "Blocker", next: "Next step", snippet: "Snippet" };
+
+function Pin({ pane, pin }: { pane: CatchUpPane; pin: CatchUpPin }) {
+  const [status, setStatus] = useState("");
+  return (
+    <article className="catch-up__pin" data-testid="catch-up-pin">
+      <header>
+        <strong>{PIN_LABELS[pin.kind]}</strong>
+        <button type="button" onClick={() => void window.spark.clipboard.writeText(pin.copy ?? pin.text)
+          .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>Copy</button>
+        <button type="button" onClick={() => void window.spark.catchUp.noteGotIt(pane.workspaceId, [{ paneId: pane.paneId, key: pin.key }])
+          .catch(() => setStatus("Dismiss failed"))}>Dismiss</button>
+      </header>
+      <p>{pin.text}</p>
+      {pin.copy && <pre>{pin.copy}</pre>}
+      <span role="status">{status}</span>
+    </article>
+  );
+}
 
 /** A press that found nothing to show. `offScreen`: an agent that draws its own full screen (Claude Code) keeps what scrolled up inside it. */
 type RevealHint = { key: string; offScreen: boolean };

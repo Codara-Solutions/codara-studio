@@ -1033,94 +1033,33 @@ menu, and Ctrl+Z (⌘Z) takes back the last settle.
 
 ### The Catch-up panel
 
-The Catch-up panel is a section under the Explorer's file tree, on unless you
-turn it off in **Settings, Sessions, Catch-up panel**. Like the other sections
-it folds from its header, moves by dragging the header, and takes its height
-from the line above it (arrow keys too, once focused); with nothing to show it
-is one header line. For the agents of the workspace in view it lists:
+Catch-up follows the focused session, whether you use a terminal or a chat.
+It sits under the Explorer by default. Drag its header to move it, drag
+the divider to resize it, or turn it off in **Settings, Sessions**.
 
-- **Needs you**: what each session asks you. An ask stays until it is
-  settled: a newer report that leaves it out does not close it. It goes when
-  the agent writes `Withdrawn: <the ask>`, when you press its own **Got it**,
-  when you end the session, or when you send that session a message: then
-  it leaves at once, and comes back only if the agent's next report asks it
-  again. A question asked again is one row that says how many times and
-  since when.
-- **Finished**: a short summary of the reports since you last pressed **Got
-  it**, one line per subject with where it stands now ("7 reports from 1
-  session, since 17:12" above them). A subject is the first pull request or
-  issue a report names, else the bold phrase it opens with, else its session;
-  the newest report about it gives the line, with "merged", "approved",
-  "failed" or "waiting" when it says so, and "3 updates" when there were
-  more. At most five lines: past that, "and N more" opens the rest. Open a
-  line to read its newest report in full, with the older ones under
-  **Earlier**, each of which opens the same way.
-- **Running**: one quiet line for each thing a report says still runs, and,
-  while an agent is mid-turn, one line with what it is doing and how long it
-  has worked. For Claude Code that is the step its newest tool call says, in
-  words ("Run the unit tests", "Reading cart.ts", "Agent: Review the
-  summary"; a command's own description, never the command), with its status
-  note quieter under it. Without a step it is the agent's note, else (a Cora
-  chat) its own newest message, else "Working"; never your prompt and never
-  the tab's title. A prompt it raises mid-turn shows under Needs you. These
-  live lines change at most once a minute per agent; a line goes at once when
-  its turn ends.
+- In an agent pane, Catch-up shows your recent prompts and answers. **Your
+  move** lists open questions. Press a line to find it in that session.
+  Reply in the terminal or chat.
+- In a file, browser or plain shell, **All sessions** shows one short update
+  per open session with news in this workspace. Press a row to go to it.
+- When you return to a session, **New since you looked** marks the first
+  new answer. After more than ten minutes away, a summary shows up to
+  three highlights. Looking at the overview leaves these markers intact.
+- A session can pin a decision, blocker, next step or snippet. **Copy**
+  copies the literal text shown below the note, or the note itself when
+  there is no separate text. Nothing runs. **Dismiss** removes the pin.
+  The agent can replace or clear its own pin.
 
-The header counts the open asks. Click a row (or press Enter or Space on it)
-to open it in place: the whole text with its lists, code and links, the
-report's **Verified** lines and where it came from. A link opens the way a
-terminal link does. **Got it** at the foot marks what is listed as read:
-finished items go, asks stay, greyed, until they are answered or replaced.
+Closing a pane hides its entries. If Studio knows the session ID, reopening
+that session in this workspace restores recent exchanges, its pin and
+unresolved questions. A fresh session starts with a new thread, even in
+the same pane. The panel uses local reports and available conversation
+history. The amount of detail depends on the agent. Antigravity can show
+live activity, pins and explicit updates.
 
-The panel lists the notes of the agent in the focused pane, named on the line
-at its top. When other sessions ask you something, one quiet line says "2 asks
-in other sessions": press it to list them, and press one to go to its pane.
-With no agent in the focused pane (a shell, a file), every session is listed,
-each row named, and opening a row also takes you to its pane.
-
-Each ask and each Finished line has its own **Got it** and **Explain more**, at
-the end of the row once it is open (press the row, or Enter on it, then Tab
-past the note's links). A closed row has neither: pressing it only opens it,
-and a double click on it never presses them. Got it takes that note
-alone and tells the agent nothing. Explain more sends the agent one line that names the note by
-kind and time and quotes it, `Explain more, simply, your ask from 12:05:
-"..."` (or `your report from ...`), the same way as the CI line above: a
-Claude Code session Codara started reads it as Codara Studio's message, any
-other agent gets it typed with the '[From Codara Studio, not typed by you]'
-opening, and an agent at work gets it when its turn ends. The row says "asked to explain" until the agent's next
-report; a second press within a minute sends nothing. It is not sent while
-the agent asks you something on screen, or while you are typing in its tab:
-the row says why.
-
-An agent can read its own notes and what you did with them
-(`codara_catch_up_read`), for instance before it asks again.
-
-**You asked** lists the questions you typed to a Claude Code session
-yourself: a message you sent with Enter in its tab that has a question mark
-ending a sentence (code and web addresses aside). It shows "waiting for the
-answer" while the agent works, then the first lines of the agent's final
-message; open it for your message in full and the answer drawn like a note.
-A message you send before the answer joins the same row. When the reply only
-asks you something back, that ask is under Needs you and the row goes. Esc
-before the answer, a turn with no message or an ended session closes the row
-with a line saying so. Its own Got it takes it off. Nothing is sent to the
-agent for it, and the agent cannot read it. Codex sends no prompt text, so
-its questions have no row.
-
-It is read from each agent's own end-of-turn message (headings such as
-**Changed**, **Still running** and **Need from you**, or a `Still waiting:`
-line), with no model call. The reports change when a turn ends, or when you
-answer or end a session; while your
-pointer or the keyboard is in it, what came after waits behind "N newer ·
-show". Claude Code and Codex panes take part. What it holds is kept in
-`catch-up.json` in Codara's folder, so it is still there after a restart.
-
-With the panel on, an agent whose last report still asks you something shows
-as **Needs you** in the Agents tab and on its rail line, with that question,
-instead of Done. It goes back to Done when you answer or a later report drops
-the question.
-Each Got it also leaves a small record of what you saw for the agent's session
-to read (see [The Got it record](./on-your-machine.md#the-got-it-record)).
+Studio keeps up to 20 exchanges per session in [local storage](./on-your-machine.md).
+The panel makes no model calls. Agents can check their own notes with
+`codara_catch_up_read` and pin a short note with `codara_catch_up_pin`.
 
 ### Check first and missed runs
 
