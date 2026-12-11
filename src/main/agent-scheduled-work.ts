@@ -170,7 +170,8 @@ export function cronId(...sources: unknown[]): string | null {
 /** A hold's length for a log line, from its constant: "30 days", "24 h". */
 export function holdLength(ms: number): string {
   if (ms % DAY_MS === 0 && ms >= 2 * DAY_MS) return `${ms / DAY_MS} days`;
-  return `${Math.round(ms / HOUR_MS)} h`;
+  if (ms % HOUR_MS === 0) return `${ms / HOUR_MS} h`;
+  return `${Math.round(ms / 60_000)} min`;
 }
 
 function clockTime(at: number): string {
@@ -414,7 +415,9 @@ export class ScheduledWork {
       if (cron.until > now) continue;
       this.crons.delete(id);
       const cap = cron.recurring ? RECURRING_CRON_HOLD_MS : ONE_SHOT_MAX_HOLD_MS;
-      if (cron.until >= cron.createdAt + cap) this.notes.push(`cron ${id} held for ${holdLength(cap)}: no longer held`);
+      // A one-shot that fired just before the cap was not cut short by it.
+      const capped = cron.recurring || (cron.fireAt !== null && cron.fireAt > cron.createdAt + cap);
+      if (capped && cron.until >= cron.createdAt + cap) this.notes.push(`cron ${id} held for ${holdLength(cap)}: no longer held`);
     }
     const crons = this.crons.size + this.pendingCreates.length;
     if (crons > 0) parts.push(crons === 1 ? "a cron job" : `${crons} cron jobs`);

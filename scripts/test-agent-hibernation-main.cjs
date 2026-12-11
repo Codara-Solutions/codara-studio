@@ -869,6 +869,15 @@ async function main() {
       "a hold's length in a log line follows its constant",
       scheduledWork.holdLength(scheduledWork.RECURRING_CRON_HOLD_MS) === "30 days" && scheduledWork.holdLength(scheduledWork.ONE_SHOT_UNKNOWN_HOLD_MS) === "24 h",
     );
+    check(
+      "a hold that is not whole hours is written in minutes",
+      scheduledWork.holdLength(20 * MIN) === "20 min" && scheduledWork.holdLength(90 * MIN) === "90 min" && scheduledWork.holdLength(60 * MIN) === "1 h",
+    );
+    const settingsDoc = fs.readFileSync(path.join(__dirname, "..", "docs", "shortcuts-and-settings.md"), "utf8").replace(/\s+/g, " ");
+    check(
+      "the settings doc gives a repeating cron's hold from its constant",
+      settingsDoc.includes(`a repeating cron job until it is deleted (${scheduledWork.holdLength(scheduledWork.RECURRING_CRON_HOLD_MS)} at most`),
+    );
     check("cron: nonsense", fire("every day", T0) === null && fire("61 * * * *", T0) === null);
     check("cron: a weekday range ending in 7 (Sunday)", fire("0 9 * * 1-7", T0) === new Date(2026, 10, 24, 9, 0).getTime());
     const sunday = new Date(fire("0 9 * * 6-7", T0) ?? 0);
@@ -980,6 +989,12 @@ async function main() {
     s.describe(T0 + 7 * DAY + MARGIN);
     const oneShotNotes = s.takeNotes();
     check("one line when a one-shot hold ends at the 7-day cap", oneShotNotes.length === 1 && /far held for 7 days/.test(oneShotNotes[0]), oneShotNotes);
+    s = new scheduledWork.ScheduledWork();
+    // T0 is Monday 23 Nov 10:00: this one fires a minute before the 7-day mark.
+    cron({ cron: "59 9 30 11 *", prompt: "once", recurring: false }, { id: "near" });
+    s.describe(T0 + 7 * DAY - MIN + MARGIN);
+    const nearNotes = s.takeNotes();
+    check("a one-shot that fires just before the 7-day mark ends with no cap line", s.describe(T0 + 7 * DAY - MIN + MARGIN) === null && nearNotes.length === 0, nearNotes);
   }
 
   // ── Sleep now (manual) ──
