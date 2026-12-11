@@ -736,6 +736,7 @@ export function cleanupTransientTerminalState(node: PaneNode): void {
     const restoreAsleep = validatedRestoreAsleep(node.restoreAsleep);
     delete node.restoreAsleep;
     if (node.keepAwake !== true) delete node.keepAwake;
+    if (node.agentView !== "chat") delete node.agentView;
     // Scrollback is durable here: when the restore preference is off,
     // persist() already stripped it, so whatever survived to hydration is
     // meant to replay.
@@ -1452,6 +1453,7 @@ export interface UseTabsApi {
     autorun?: string,
     options?: {
       focus?: boolean;
+      agentView?: TerminalLeaf["agentView"];
       agentSession?: TerminalAgentSession | null;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -1635,6 +1637,7 @@ export interface UseTabsApi {
   // the visible workspace only): an Antigravity pane going to sleep names
   // the conversation its agy holds open.
   setPaneAgentSession: (paneId: string, session: TerminalAgentSession) => void;
+  setPaneAgentView: (paneId: string, view: "terminal" | "chat") => void;
   // The pane's "Keep running" pin: agent hibernation never stops a pinned pane.
   setLeafKeepAwake: (tabId: TabId, paneId: string, keepAwake: boolean) => void;
   // Rename a leaf's paneId. The caller must dispose the old PTY when it is
@@ -1649,6 +1652,7 @@ export interface UseTabsApi {
     tabId: TabId,
     paneId: string,
     options?: {
+      agentView?: TerminalLeaf["agentView"];
       rootWidth?: number;
       rootHeight?: number;
       cwd?: string;
@@ -2433,6 +2437,7 @@ export function useTabs(
       autorun?: string,
       options?: {
         focus?: boolean;
+        agentView?: TerminalLeaf["agentView"];
         agentSession?: TerminalAgentSession | null;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
@@ -2448,6 +2453,7 @@ export function useTabs(
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;
+      if (options?.agentView === "chat") root.agentView = "chat";
       if (options?.manualAgentRuntime) {
         root.worker = createManualAgentLaunchWorker(options.manualAgentRuntime, paneId);
       }
@@ -3555,7 +3561,7 @@ export function useTabs(
   );
 
   const updatePaneLeaf = useCallback(
-    <K extends "hibernation" | "agentSession">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) => {
+    <K extends "hibernation" | "agentSession" | "agentView">(paneId: string, key: K, next: (leaf: TerminalLeaf) => TerminalLeaf[K]) => {
       const updateTabs = (currentTabs: Tab[]): Tab[] => {
         let changed = false;
         const nextTabs = currentTabs.map((tab) => {
@@ -3603,6 +3609,11 @@ export function useTabs(
 
   const setPaneAgentSession = useCallback(
     (paneId: string, session: TerminalAgentSession) => updatePaneLeaf(paneId, "agentSession", () => session),
+    [updatePaneLeaf],
+  );
+
+  const setPaneAgentView = useCallback(
+    (paneId: string, view: "terminal" | "chat") => updatePaneLeaf(paneId, "agentView", () => view),
     [updatePaneLeaf],
   );
 
@@ -3667,6 +3678,7 @@ export function useTabs(
       tabId: TabId,
       paneId: string,
       options?: {
+        agentView?: TerminalLeaf["agentView"];
         rootWidth?: number;
         rootHeight?: number;
         cwd?: string;
@@ -3692,6 +3704,7 @@ export function useTabs(
           const newLeaf = leaf(paneId, options?.cwd, options?.autorun);
           if (options?.worker !== undefined) newLeaf.worker = options.worker;
           if (options?.agentSession) newLeaf.agentSession = options.agentSession;
+          if (options?.agentView === "chat") newLeaf.agentView = "chat";
           const root = splitAtLeaf(t.root, target.paneId, target.direction, newLeaf);
           return { ...t, root, activePaneId: paneId };
         }),
@@ -4837,6 +4850,7 @@ export function useTabs(
       patchPaneHibernation,
       updatePaneHibernation,
       setPaneAgentSession,
+      setPaneAgentView,
       setLeafKeepAwake,
       renameLeaf,
       addPaneInTab,

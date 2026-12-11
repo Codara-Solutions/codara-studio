@@ -47,6 +47,7 @@ import type { MoneyRate } from "@shared/money";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
+import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import { agentBoardApi } from "./areas/agent-board";
 import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
@@ -1278,6 +1279,10 @@ const api = {
   agentDelivery: {
     deliver: (request: AgentDeliveryRequest): Promise<AgentDeliveryResult> =>
       ipcRenderer.invoke("agent:deliver", request),
+  },
+  paneChat: {
+    read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
+    act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
   },
   pty: {
     spawn: (args: {

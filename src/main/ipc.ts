@@ -532,6 +532,7 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
+import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -3447,6 +3448,8 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
+  handle("paneChat:read", async (_e, target: PaneChatTarget) => (await import("./pane-chat")).readPaneChat(target));
+  handle("paneChat:act", async (_e, action: PaneChatAction) => (await import("./pane-chat")).actOnPaneChat(action));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });

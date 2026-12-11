@@ -9101,6 +9101,7 @@ const Workspace = React.memo(function Workspace({
                 onPaneResumeRequest={handlePaneResumeRequest}
                 onPaneWakeFailed={handlePaneWakeFailed}
                 onPaneSessionAdopt={tabs.setPaneAgentSession}
+                onPaneAgentView={tabs.setPaneAgentView}
                 onBackToRuns={isActive ? handleBackToRuns : noopTerminalCb}
               />
             </div>
