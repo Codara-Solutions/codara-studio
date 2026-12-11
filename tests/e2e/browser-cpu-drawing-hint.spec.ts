@@ -114,7 +114,8 @@ test("a page heavy to draw on the CPU says so once, opens the setting, and stays
     const hint = pane.getByTestId("cpu-drawing-hint");
     // About ten seconds of readings, 2.5 s apart, once the page is up.
     await expect(hint).toBeVisible({ timeout: 45_000 });
-    await expect(hint).toContainText(/heavy to draw without the graphics card/i);
+    await expect(hint).toContainText("Busy page");
+    await expect(hint).toContainText("Drawing with the graphics card may make it smoother.");
     // A quiet line, not a dialog: nothing took the focus.
     expect(await page.evaluate(() => !!document.activeElement?.closest("[data-testid='cpu-drawing-hint']"))).toBe(false);
 
