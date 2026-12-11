@@ -214,7 +214,7 @@ function stubPlugin() {
       }
     `,
     "./env-sanitize": `
-      export function sanitizeNestedAgentEnv() {}
+      export { sanitizeNestedAgentEnv } from ${JSON.stringify(path.join(ROOT, "src", "main", "env-sanitize.ts"))};
       export function sanitizeElectronViteDevEnv() {}
       export function sanitizeNpmRunScriptEnv() {}
       export function sanitizeHostTerminalEnv() {}
