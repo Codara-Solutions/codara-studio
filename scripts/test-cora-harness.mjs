@@ -1304,7 +1304,17 @@ test("a process that left the group and keeps writing cannot hold the call open"
     assert.match(bashResult(stub.requests[1]), /noise[\s\S]*timed out after 1 seconds/);
   } finally {
     const file = join(world.project, "left.pid");
-    if (existsSync(file)) process.kill(Number(readFileSync(file, "utf8")), "SIGKILL");
+    // The writer often dies by itself once the call closes its pipe, and a
+    // throw here would replace a failed assertion above: only "no such
+    // process" is expected. Never 0 or less, which would signal a group.
+    const pid = existsSync(file) ? Number(readFileSync(file, "utf8")) : 0;
+    if (Number.isInteger(pid) && pid > 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") throw error;
+      }
+    }
   }
   return undefined;
 });
