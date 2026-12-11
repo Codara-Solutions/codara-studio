@@ -121,6 +121,17 @@ function fullChromium(): string | null {
   return found.pop() ?? null;
 }
 
+// Chromium keeps an unpacked extension enabled only while chrome://extensions
+// has Developer mode on, which a person's Load unpacked needs in the first
+// place. One loaded over the protocol skips that check until it reloads
+// itself, and then stays disabled in a fresh profile (codara-studio issue
+// 240), so a profile that reloads one starts with Developer mode on.
+async function developerModeProfile(dir: string): Promise<string> {
+  await mkdir(join(dir, "Default"), { recursive: true });
+  await writeFile(join(dir, "Default", "Preferences"), JSON.stringify({ extensions: { ui: { developer_mode: true } } }));
+  return dir;
+}
+
 function freePort(): Promise<number> {
   return new Promise((done) => {
     const server = createNetServer();
@@ -230,9 +241,8 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
     await expect(request("preview.snapshot", { tabId: `chrome:${accountTab}` })).rejects.toThrow(/is not shared with agents/);
 
     // The user shares the signed-in tab from the popup.
-    // The tab's id waits under Details: one button shares the tab and copies it.
-    await expect(popup.locator("#tab-id")).toBeHidden();
-    await popup.locator("#tab-details summary").click();
+    // The tab's id shows under its title: one button shares the tab and copies it.
+    await expect(popup.locator("#tab-id")).toHaveText(`chrome:${accountTab}`);
     await expect(popup.locator("#copy-id")).toHaveText("Share and copy id");
     await popup.locator("#copy-id").click();
     await expect(popup.locator("#share-tab")).toBeChecked();
@@ -605,6 +615,9 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
     await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify({ theme }));
     const shots = process.env.CODARA_CHROME_UPDATE_SHOTS || testInfo.outputPath("shots");
     await mkdir(shots, { recursive: true });
+    const site = createServer(accountSite);
+    await new Promise<void>((done) => site.listen(0, "127.0.0.1", done));
+    const origin = `http://127.0.0.1:${(site.address() as { port: number }).port}`;
     const linkPort = await freePort();
 
     const app = await electron.launch({ args: ["."], env: {
@@ -625,7 +638,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       expect(await folderVersion()).toBe("1.0.0");
 
       // Loaded the way the user's Load unpacked does, from Codara's folder.
-      browser = await chromium.launchPersistentContext(profile, {
+      browser = await chromium.launchPersistentContext(await developerModeProfile(profile), {
         executablePath: executablePath ?? undefined,
         headless: true,
         ignoreDefaultArgs: ["--disable-extensions"],
@@ -653,6 +666,15 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       const state = await linkState(codara);
       expect(state.browsers[0]).toMatchObject({ connected: true, extensionId, extensionVersion: "1.0.0", extensionUpdate: "available" });
 
+      // The user shares a tab, which the extension keeps only for this browser session.
+      const page = await browser.newPage();
+      await page.goto(`${origin}/shared`);
+      const sharedTab = await tabIdOf(worker, "/shared");
+      await worker.evaluate((id) => (self as unknown as { codara: any }).codara.handlePopup({ type: "shareTab", tabId: id, on: true }), sharedTab);
+      const sharedUrls = async (linkId: string) =>
+        ((await linkState(codara)).browsers as { linkId: string; tabs: { url: string }[] }[]).find((entry) => entry.linkId === linkId)?.tabs.map((tab) => tab.url);
+      await expect.poll(() => sharedUrls(state.browsers[0].linkId)).toEqual([`${origin}/shared`]);
+
       // Settings > Browser shows both versions and asks.
       await codara.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
       const settings = codara.getByRole("dialog", { name: "Settings" });
@@ -673,7 +695,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await codara.setViewportSize({ width: 1280, height: 860 });
 
       // A second browser loaded the same folder (same path, same id) and paired too.
-      const second = await chromium.launchPersistentContext(join(root, "chromium-2"), {
+      const second = await chromium.launchPersistentContext(await developerModeProfile(join(root, "chromium-2")), {
         executablePath: executablePath ?? undefined,
         headless: true,
         ignoreDefaultArgs: ["--disable-extensions"],
@@ -694,11 +716,28 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
         const secondLink = ((await linkState(codara)).browsers as { linkId: string }[]).find((entry) => entry.linkId !== firstLink)!.linkId;
 
         // Update extension in the first browser's row: the folder gets the
-        // shipped version and that extension is asked to reload (its worker goes away).
+        // shipped version and that extension reloads itself once into it.
         const gone = new Promise<void>((done) => worker.once("close", () => done()));
+        const replaced = browser.waitForEvent("serviceworker", { predicate: ours, timeout: 30_000 });
         await row.locator(`[data-chrome-link="${firstLink}"]`).getByRole("button", { name: "Update extension" }).click();
         await expect.poll(folderVersion).toBe(manifest.version);
         await gone;
+        const updated = await replaced;
+        expect(updated).not.toBe(worker);
+        expect(await updated.evaluate(() => chrome.runtime.getManifest().version)).toBe(manifest.version);
+
+        // It came back paired, with the tab still shared, and it remembers the
+        // reload so it does not ask for another one.
+        await expect.poll(() => updated.evaluate(() => (self as unknown as { codara: any }).codara.link.status.state), { timeout: 30_000 }).toBe("connected");
+        const afterUpdate = await updated.evaluate(() => (self as unknown as { codara: any }).codara.state());
+        expect(afterUpdate.token).toBeTruthy();
+        expect(afterUpdate.shareTabs).toContain(sharedTab);
+        expect(afterUpdate.lastReload).toMatchObject({ version: manifest.version });
+        expect(await updated.evaluate(() => chrome.storage.local.get("reloadCarry"))).toEqual({});
+        await expect.poll(() => sharedUrls(firstLink)).toEqual([`${origin}/shared`]);
+        await expect.poll(async () => ((await linkState(codara)).browsers as { linkId: string }[]).find((entry) => entry.linkId === firstLink), { timeout: 15_000 })
+          .toMatchObject({ connected: true, extensionVersion: manifest.version, extensionUpdate: null });
+        await expect(row.locator(`[data-chrome-link="${firstLink}"] [data-chrome-extension-update]`)).toHaveCount(0);
 
         // The second browser was not touched, and its row says the folder changed under it.
         expect(second.serviceWorkers().filter(ours)).toEqual([secondWorker]);
@@ -711,17 +750,26 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
         }
         await codara.setViewportSize({ width: 1280, height: 860 });
         const secondGone = new Promise<void>((done) => secondWorker.once("close", () => done()));
+        const secondReplaced = second.waitForEvent("serviceworker", { predicate: ours, timeout: 30_000 });
         await reloadNotice.getByRole("button", { name: "Reload extension" }).click();
         await secondGone;
+        const secondUpdated = await secondReplaced;
+        expect(await secondUpdated.evaluate(() => chrome.runtime.getManifest().version)).toBe(manifest.version);
+        await expect.poll(async () => ((await linkState(codara)).browsers as { linkId: string }[]).find((entry) => entry.linkId === secondLink), { timeout: 30_000 })
+          .toMatchObject({ connected: true, extensionVersion: manifest.version, extensionUpdate: null });
+        await expect(row.locator("[data-chrome-extension-update]")).toHaveCount(0);
+
+        // Once: a few seconds on, each browser still runs the worker it came back with.
+        await codara.waitForTimeout(3_000);
+        expect(browser.serviceWorkers().filter(ours)).toEqual([updated]);
+        expect(second.serviceWorkers().filter(ours)).toEqual([secondUpdated]);
       } finally {
         await second.close().catch(() => undefined);
       }
-      // Chromium 156 leaves an extension loaded over the protocol disabled
-      // after it reloads itself (codara-studio issue 240), so the test stops at
-      // the reload; extensions/chrome/test covers what survives it.
     } finally {
       await browser?.close().catch(() => undefined);
       await app.close();
+      await new Promise((done) => site.close(done));
       await rm(root, { recursive: true, force: true });
     }
   });
