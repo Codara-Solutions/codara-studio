@@ -534,8 +534,9 @@ export interface SpawnOptions {
    * worker, agent and caller-selected panes never carry it.
    */
   plainShellFollowsActiveAccount?: boolean;
-  /** Codara's live slot with "Continue Claude sessions after a switch" on: the pane gets
-   * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless the person set it. Set by spawn(), never over IPC. */
+  /** A Claude pane in Codara's live slot with "Continue Claude sessions after a switch" on gets
+   * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless the person set it; a plain shell never does (its
+   * `claude` wrapper adds it per call). Set by spawn(), never over IPC. */
   claudeAccountDialogOff?: boolean;
   /**
    * A user-launched agent pane (a Claude/Codex/Grok autorun, a restore, or a
@@ -949,9 +950,7 @@ async function spawnWithSessionLock(
     preparedOpts = {
       ...preparedOpts,
       plainShellFollowsActiveAccount: true,
-      ...(selectors?.claudeConfigDir
-        ? { plainShellClaudeConfigDir: selectors.claudeConfigDir, claudeAccountDialogOff: await claudeSkipAccountPrompt() }
-        : {}),
+      ...(selectors?.claudeConfigDir ? { plainShellClaudeConfigDir: selectors.claudeConfigDir } : {}),
       ...(selectors?.codexHome ? { plainShellCodexHome: selectors.codexHome } : {}),
       ...(selectors?.grokHome ? { plainShellGrokHome: selectors.grokHome } : {}),
     };
@@ -1518,9 +1517,7 @@ function doSpawn(
   if (codexHome) plainShellSelections.push((base) => buildCodexCliSharedEnvironment(base, codexHome));
   const grokHome = opts.plainShellGrokHome;
   if (grokHome) plainShellSelections.push((base) => buildGrokCliProfileEnvironment(base, grokHome));
-  // Every pane, so a value an outer Codara pane set never reaches a pane on
-  // the person's own login.
-  plainShellSelections.push((base) => withClaudeAccountDialogOff(base, opts.claudeAccountDialogOff === true));
+  if (opts.claudeAccountDialogOff) plainShellSelections.push(withClaudeAccountDialogOff);
   for (const select of plainShellSelections) {
     const selectedEnv = select(env);
     for (const key of Object.keys(env)) delete env[key];

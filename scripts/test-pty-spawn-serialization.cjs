@@ -716,7 +716,8 @@ async function main() {
 
     // "Continue Claude sessions after a switch" in every local launch path:
     // a frozen or resumed Claude pane (agent sessions, standing terminals and
-    // phone launches end here too) and a plain shell, each in the live slot.
+    // phone launches end here too) in the live slot gets it; a plain shell there
+    // never does: its `claude` wrapper adds it to one call.
     const dialogOf = (id) => {
       const env = controller.localSpawnCalls.at(-1).options.env;
       pty.killImmediate(id);
@@ -726,22 +727,16 @@ async function main() {
     controller.plainShellSelectors = { claudeConfigDir: liveSlot };
     await pty.spawn(localOptions("dialog-plain"));
     assert.equal(controller.localSpawnCalls.at(-1).options.env.CLAUDE_CONFIG_DIR, liveSlot);
-    assert.equal(dialogOf("dialog-plain"), "1|1", "a plain shell in the live slot");
+    assert.equal(dialogOf("dialog-plain"), "unset|unset", "a plain shell in the live slot gets nothing at spawn");
     await pty.spawn(localClaudeOptions("dialog-resume", controller.currentDefaultClaudeProfileId));
     assert.equal(dialogOf("dialog-resume"), "1|1", "a resumed Claude pane");
     await pty.spawn(localClaudeOptions("dialog-personal", "personal"));
     assert.equal(dialogOf("dialog-personal"), "unset|unset", "never on the person's own login");
-    controller.plainShellSelectors = {};
-    await pty.spawn(localOptions("dialog-plain-personal"));
-    assert.equal(dialogOf("dialog-plain-personal"), "unset|unset", "nor in a plain shell on it");
-    controller.plainShellSelectors = { claudeConfigDir: liveSlot };
     await pty.spawn(localCodexOptions("dialog-codex"));
     assert.equal(dialogOf("dialog-codex"), "unset|unset", "a Codex pane gets nothing");
     controller.preferences = { claudeSkipAccountPrompt: false };
     await pty.spawn(localClaudeOptions("dialog-off"));
     assert.equal(dialogOf("dialog-off"), "unset|unset", "the setting off sets nothing");
-    await pty.spawn(localOptions("dialog-plain-off"));
-    assert.equal(dialogOf("dialog-plain-off"), "unset|unset");
     controller.preferences = {};
     process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "0";
     await pty.spawn(localClaudeOptions("dialog-own"));

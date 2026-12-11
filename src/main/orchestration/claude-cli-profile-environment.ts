@@ -100,26 +100,19 @@ export function buildClaudeCliProfileEnvironment(
  * Claude Code asks "This session belongs to another account" when a session
  * continues on another login than it started on, and a headless one stops.
  * In Codara's live slot that is every open session after a switch in
- * Codara, so a launch there carries this variable (Settings, Accounts). The
- * mark names the value as Codara's: the prompt hooks only ever take back a
- * value that carries it.
+ * Codara, so a Claude pane there carries this variable and a plain shell's
+ * `claude` wrapper adds it to that one call (Settings, Accounts). The mark
+ * names a pane's value as Codara's, so a Codara started inside that pane
+ * drops it (sanitizeNestedAgentEnv) instead of taking it for the person's.
  */
 export const CLAUDE_ACCOUNT_DIALOG_ENV = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
 export const CLAUDE_ACCOUNT_DIALOG_MARK_ENV = "SPARK_CLAUDE_ACCOUNT_DIALOG_SET";
 
-/** The dialog off when `on`. A value the person set wins; one an outer Codara
- * pane marked is dropped first. The caller's object is never mutated. */
-export function withClaudeAccountDialogOff(
-  baseEnv: NodeJS.ProcessEnv,
-  on: boolean,
-): NodeJS.ProcessEnv {
+/** The dialog off, unless the person set the variable (any casing). The
+ * caller's object is never mutated. */
+export function withClaudeAccountDialogOff(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...baseEnv };
-  const keys = (name: string) => Object.keys(env).filter((key) => key.toUpperCase() === name);
-  if (keys(CLAUDE_ACCOUNT_DIALOG_MARK_ENV).some((key) => env[key] === "1")) {
-    for (const key of keys(CLAUDE_ACCOUNT_DIALOG_ENV)) if (env[key] === "1") delete env[key];
-  }
-  for (const key of keys(CLAUDE_ACCOUNT_DIALOG_MARK_ENV)) delete env[key];
-  if (!on || keys(CLAUDE_ACCOUNT_DIALOG_ENV).length > 0) return env;
+  if (Object.keys(env).some((key) => key.toUpperCase() === CLAUDE_ACCOUNT_DIALOG_ENV)) return env;
   env[CLAUDE_ACCOUNT_DIALOG_ENV] = "1";
   env[CLAUDE_ACCOUNT_DIALOG_MARK_ENV] = "1";
   return env;

@@ -73,33 +73,18 @@ function Global:__Spark-AgentExec {
             $extra += $lines[$i]
         }
     }
-    # Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 is still set but this
-    # very `claude` runs on the person's own home or login, set earlier on
-    # the same line ($env:CLAUDE_CONFIG_DIR = '...'; claude), which the
-    # prompt hook only sees after the command: the child starts without it.
-    $ownClaude = $false
-    if ($cli -eq 'claude' -and $env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1' -and $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -eq '1') {
-        $ownClaude = $true
-        if (Get-Command -Name __Spark-CodaraClaude -CommandType Function -ErrorAction SilentlyContinue) {
-            $sparkHome = $env:SPARK_HOME_DIR
-            if (-not $sparkHome) { $sparkHome = Join-Path $HOME '.codarastudio' }
-            $sep = [System.IO.Path]::DirectorySeparatorChar
-            $cmp = if ($sep -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-            $ownClaude = -not (__Spark-CodaraClaude ((Join-Path $sparkHome 'claude-cli') + $sep) $cmp)
-        }
-    }
-    if (-not $ownClaude) {
+    # Only this child gets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1, decided at
+    # the call (__Spark-ClaudeNoDialog), and only while the person set none.
+    $dialog = $cli -eq 'claude' -and ($passThrough -cnotcontains $first) -and (__Spark-ClaudeNoDialog)
+    if (-not $dialog) {
         & $target @extra @rest
         return
     }
-    Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -ErrorAction SilentlyContinue
+    $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1'
     try {
         & $target @extra @rest
     } finally {
-        # Back for the prompt hook, which takes both away once it sees the
-        # person's own login (it runs before every prompt).
-        [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', '1')
-        [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '1')
+        Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue
     }
 }
 
@@ -235,40 +220,20 @@ $Global:__SparkClaudeOwnLoginNames = @(
     'CLAUDE_CODE_SKIP_MANTLE_AUTH', 'AWS_BEARER_TOKEN_BEDROCK'
 )
 
-# True while Claude Code in this shell runs on a Codara home ($root, the
-# claude-cli root) with none of those variables set.
-function Global:__Spark-CodaraClaude {
-    param([string]$root, [System.StringComparison]$cmp)
-    $dir = [string]$env:CLAUDE_CONFIG_DIR
-    if (-not ($dir.Length -gt $root.Length -and $dir.StartsWith($root, $cmp))) { return $false }
+# True when this very `claude` runs in Codara's live slot with "Continue
+# Claude sessions after a switch" on ($Global:__SparkClaudeNoDialog, from
+# the prompt hook; a shell variable no child sees), with no
+# CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG of the person's and none of those
+# variables set.
+function Global:__Spark-ClaudeNoDialog {
+    $slot = [string]$Global:__SparkClaudeNoDialog
+    if (-not $slot -or $null -ne $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG) { return $false }
+    $cmp = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    if (-not [string]::Equals([string]$env:CLAUDE_CONFIG_DIR, $slot, $cmp)) { return $false }
     foreach ($name in $Global:__SparkClaudeOwnLoginNames) {
         if ([System.Environment]::GetEnvironmentVariable($name)) { return $false }
     }
     return $true
-}
-
-# CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 while this shell runs Claude Code in
-# Codara's live slot and the setting is on. Set only when unset, and taken
-# back only while SPARK_CLAUDE_ACCOUNT_DIALOG_SET (Codara's mark) says the
-# value is Codara's: a value the person set is never touched.
-function Global:__Spark-FollowDialog {
-    param([bool]$on)
-    $current = [System.Environment]::GetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG')
-    if ($on) {
-        if ($null -ne $current) { return }
-        # A marked value the person removed: the mark turns to 0 and stays.
-        if ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1' -or $env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '0') {
-            [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '0')
-            return
-        }
-        [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', '1')
-        [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '1')
-    } elseif ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1') {
-        # Remove-Item, not SetEnvironmentVariable($null): PowerShell passes
-        # $null as an empty string, which leaves the variable set elsewhere.
-        if ($current -eq '1') { Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue }
-        Remove-Item -Path Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -ErrorAction SilentlyContinue
-    }
 }
 
 function Global:__Spark-FollowActiveAccount {
@@ -277,16 +242,6 @@ function Global:__Spark-FollowActiveAccount {
         $sparkHome = $env:SPARK_HOME_DIR
         if (-not $sparkHome) { $sparkHome = Join-Path $HOME '.codarastudio' }
         $file = Join-Path (Join-Path $sparkHome 'shell') 'active-cli-env'
-        $sep = [System.IO.Path]::DirectorySeparatorChar
-        # Windows paths compare case-insensitively; elsewhere the prefix
-        # rule is byte-exact like the bash and zsh hooks.
-        $cmp = if ($sep -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-        $claudeRoot = (Join-Path $sparkHome 'claude-cli') + $sep
-        # Every call, before the revision: once the person picks a Claude
-        # home or login of their own in this shell, Codara's value goes at once.
-        if ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1' -and -not (__Spark-CodaraClaude $claudeRoot $cmp)) {
-            __Spark-FollowDialog $false
-        }
         # .NET reads, not Get-Content: a cmdlet that fails on a missing
         # pointer appends to $Error on every prompt, and one file read is
         # the whole per-prompt cost.
@@ -300,6 +255,11 @@ function Global:__Spark-FollowActiveAccount {
         if ($rev -eq $Global:__SparkActiveEnvRev) { return }
         $lines = [System.IO.File]::ReadAllLines($file)
         if ($null -eq $lines) { return }
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        # Windows paths compare case-insensitively; elsewhere the prefix
+        # rule is byte-exact like the bash and zsh hooks.
+        $cmp = if ($sep -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+        $claudeRoot = (Join-Path $sparkHome 'claude-cli') + $sep
         $codexRoot = (Join-Path (Join-Path $sparkHome 'codex-cli') 'accounts') + $sep
         $grokRoot = (Join-Path (Join-Path $sparkHome 'grok-cli') 'accounts') + $sep
         $claude = ''
@@ -326,8 +286,9 @@ function Global:__Spark-FollowActiveAccount {
         __Spark-FollowVar 'CLAUDE_CONFIG_DIR' $claudeRoot $claude $cmp $env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR
         __Spark-FollowVar 'CODEX_HOME' $codexRoot $codex $cmp $env:SPARK_PERSONAL_CODEX_HOME
         __Spark-FollowVar 'GROK_HOME' $grokRoot $grok $cmp $env:SPARK_PERSONAL_GROK_HOME
-        $inSlot = $claude -and [string]::Equals($env:CLAUDE_CONFIG_DIR, $claude, $cmp) -and (__Spark-CodaraClaude $claudeRoot $cmp)
-        __Spark-FollowDialog ($dialog -and $inSlot)
+        # The live slot while "Continue Claude sessions after a switch" is
+        # on, for the `claude` wrapper; never in the environment.
+        $Global:__SparkClaudeNoDialog = if ($dialog) { $claude } else { '' }
         $Global:__SparkActiveEnvRev = $rev
     } catch {
         # Silent by contract: the environment is left alone.
