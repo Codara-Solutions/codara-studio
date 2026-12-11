@@ -95,3 +95,47 @@ export function buildClaudeCliProfileEnvironment(
   if (exactConfigDir !== null) env.CLAUDE_CONFIG_DIR = exactConfigDir;
   return env;
 }
+
+/**
+ * Claude Code asks "This session belongs to another account" when a session
+ * continues on another login than it started on, and a headless one stops.
+ * In Codara's live slot that is every open session after a switch in
+ * Codara, so a Claude pane there carries this variable and a plain shell's
+ * `claude` wrapper adds it to that one call (Settings, Accounts). The mark
+ * names a pane's value as Codara's, so a Codara started inside that pane
+ * drops it (sanitizeNestedAgentEnv) instead of taking it for the person's.
+ */
+export const CLAUDE_ACCOUNT_DIALOG_ENV = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+export const CLAUDE_ACCOUNT_DIALOG_MARK_ENV = "SPARK_CLAUDE_ACCOUNT_DIALOG_SET";
+
+/**
+ * Shell text for an agent pane's startup line, run after the agent exits
+ * and before the shell the person types into: it removes Codara's value and
+ * its mark, so that shell is a plain Codara shell whose `claude` wrapper
+ * decides each call. It acts only while the mark is set, and leaves a value
+ * the person changed. null for cmd, which keeps the pair.
+ */
+export function claudeAccountDialogDropScript(family: string): string | null {
+  const value = CLAUDE_ACCOUNT_DIALOG_ENV;
+  const mark = CLAUDE_ACCOUNT_DIALOG_MARK_ENV;
+  if (family === "bash" || family === "zsh" || family === "sh") {
+    return `[ "\${${mark}-}" = 1 ] && { [ "\${${value}-}" = 1 ] && unset ${value}; unset ${mark}; }`;
+  }
+  if (family === "fish") {
+    return `if test "$${mark}" = 1; test "$${value}" = 1; and set -e ${value}; set -e ${mark}; end`;
+  }
+  if (family === "pwsh" || family === "powershell") {
+    return `if ($env:${mark} -eq '1') { if ($env:${value} -eq '1') { Remove-Item Env:${value} }; Remove-Item Env:${mark} }`;
+  }
+  return null;
+}
+
+/** The dialog off, unless the person set the variable (any casing). The
+ * caller's object is never mutated. */
+export function withClaudeAccountDialogOff(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
+  if (Object.keys(env).some((key) => key.toUpperCase() === CLAUDE_ACCOUNT_DIALOG_ENV)) return env;
+  env[CLAUDE_ACCOUNT_DIALOG_ENV] = "1";
+  env[CLAUDE_ACCOUNT_DIALOG_MARK_ENV] = "1";
+  return env;
+}

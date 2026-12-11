@@ -1404,6 +1404,11 @@ export interface AppPreferences {
   // uses the Claude account active in Codara (src/main/claude-follow). Only
   // an installed app sets it up; turning it off takes it out again.
   claudeFollowsActiveAccount?: boolean;
+  // When true (default), Claude Code sessions Codara starts on its own
+  // account slot carry CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1, so a switch in
+  // Codara does not make each open session ask which account to use. Never
+  // set on the person's own Claude login or home.
+  claudeSkipAccountPrompt?: boolean;
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
   // (default) only while a terminal agent, Cora run, automation or worker is
   // working, "always" while Codara is open, "off" never. The display may
@@ -1708,6 +1713,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   waylandHardwareAcceleration: false,
   browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
+  claudeSkipAccountPrompt: true,
   keepAwakeMode: "agents",
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,

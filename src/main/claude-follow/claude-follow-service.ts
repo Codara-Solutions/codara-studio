@@ -5,7 +5,7 @@ import { join, relative, isAbsolute } from "node:path";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import { runsFromAppImage } from "../appimage-launch";
 import { isTransientPath } from "../hook-installer";
-import { getPreferenceCached, loadPreferences, setPreference } from "../preferences-store";
+import { claudeSkipAccountPrompt, getPreferenceCached, loadPreferences, setPreference } from "../preferences-store";
 import { isClaudeCliManagedProfileId } from "../orchestration/claude-cli-account-profiles";
 import {
   claudeGlobalConfigFile,
@@ -23,6 +23,7 @@ import {
   installClaudeFollow,
   readClaudeFollowManifest,
   removeClaudeFollow,
+  writeClaudeFollowDialogFlag,
   writeClaudeFollowFlag,
   writeClaudeFollowManifest,
   type ClaudeFollowContext,
@@ -212,6 +213,8 @@ async function refreshFlagLocked(): Promise<void> {
   const paths = claudeFollowPaths(codaraHomeDir());
   const manifest = await readClaudeFollowManifest(paths);
   await writeClaudeFollowFlag(paths, !!manifest && (await claudeDefaultIsManaged()));
+  // The scripts test it on every call: an open terminal follows the setting.
+  await writeClaudeFollowDialogFlag(paths, !!manifest && (await claudeSkipAccountPrompt()));
 }
 
 async function applyLocked(enabled: boolean): Promise<void> {
@@ -279,7 +282,8 @@ export function applyClaudeFollowSetting(): Promise<void> {
   return serialize(() => applyLocked(enabledSetting()));
 }
 
-/** Every change of the active account: the flag follows it. */
+/** Every change of the active account or of "Continue Claude sessions
+ * after a switch": the flags follow it. */
 export function refreshClaudeFollowFlag(): Promise<void> {
   return serialize(refreshFlagLocked);
 }
