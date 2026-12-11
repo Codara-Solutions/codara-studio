@@ -900,13 +900,33 @@ async function main() {
     check("a new cron with no id does not take a restored stand-in's place", r2.describe(T0) === "2 cron jobs");
 
     // CronDelete calls the transcript shows after the save.
-    const line = (at, id) =>
-      JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), message: { content: [{ type: "tool_use", id: "toolu_1", name: "CronDelete", input: id === null ? {} : { id } }] } });
+    let calls = 0;
+    const line = (at, id, isError = false) => {
+      const callId = `toolu_${++calls}`;
+      const timestamp = new Date(at).toISOString();
+      return [
+        JSON.stringify({ type: "assistant", timestamp, message: { content: [{ type: "tool_use", id: callId, name: "CronDelete", input: id === null ? {} : { id } }] } }),
+        JSON.stringify({ type: "user", timestamp, message: { content: [{ type: "tool_result", tool_use_id: callId, is_error: isError, content: isError ? "The user doesn't want to proceed" : "Deleted" }] } }),
+      ].join("\n");
+    };
+    const unanswered = JSON.stringify({ type: "assistant", timestamp: new Date(T0 + 3 * MIN).toISOString(), message: { content: [{ type: "tool_use", id: "toolu_open", name: "CronDelete", input: { id: "vague" } }] } });
     const found = scheduledWork.cronDeletesInTranscript(
-      ['{"partial line', line(T0 - MIN, "old"), line(T0 + MIN, "rec"), line(T0 + 2 * MIN, null), '{"type":"user","message":{"content":"CronDelete"}}'].join("\n"),
+      [
+        '{"partial line',
+        line(T0 - MIN, "old"),
+        line(T0 + MIN, "rec"),
+        line(T0 + 2 * MIN, null),
+        line(T0 + 2 * MIN, "one", true),
+        unanswered,
+        '{"type":"user","message":{"content":"CronDelete"}}',
+      ].join("\n"),
       T0,
     );
-    check("the transcript's deletes after the save are read, not the ones before", JSON.stringify(found) === '{"ids":["rec"],"unnamed":1}', found);
+    check(
+      "the transcript's deletes after the save are read; not the ones before, a denied one, or one with no result",
+      JSON.stringify(found) === '{"ids":["rec"],"unnamed":1}',
+      found,
+    );
     r2 = new scheduledWork.ScheduledWork();
     r2.restore(saved, T0);
     const goneNote = r2.deletedElsewhere({ ids: ["rec", "made-there"], unnamed: 0 });
@@ -2238,7 +2258,10 @@ async function main() {
       fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
       return file;
     };
-    const cronDeleteLine = (at, id) => ({ type: "assistant", timestamp: iso(at), message: { content: [{ type: "tool_use", id: "toolu_x", name: "CronDelete", input: { id } }] } });
+    const cronDeleteLines = (at, id) => [
+      { type: "assistant", timestamp: iso(at), message: { content: [{ type: "tool_use", id: `toolu_${id}`, name: "CronDelete", input: { id } }] } },
+      { type: "user", timestamp: iso(at), message: { content: [{ type: "tool_result", tool_use_id: `toolu_${id}`, content: "Deleted" }] } },
+    ];
     const before = notify;
     before.syncTerminalNotifyPanes(panes(ids));
     const create = (pane, session, input, id) => {
@@ -2272,7 +2295,7 @@ async function main() {
     check("a restored pane holds nothing before its session is back", ids.every((pane) => held(pane) === null));
 
     // r1: resumed; its transcript has a CronDelete from before the save only.
-    const r1Transcript = transcript("s-r1", [cronDeleteLine(T - 2 * 60 * MIN, "cron-r1")]);
+    const r1Transcript = transcript("s-r1", cronDeleteLines(T - 2 * 60 * MIN, "cron-r1"));
     after.noteTerminalHookEvent("r1", "SessionStart", { session_id: "s-r1", source: "resume", transcript_path: r1Transcript }, iso(T + MIN));
     await new Promise((resolve) => setTimeout(resolve, 20));
     check("a resume of the same session after a restart holds its cron again", held("r1") === "a cron job" && judged("r1") === "scheduled-work", held("r1"));
@@ -2290,7 +2313,7 @@ async function main() {
     check("and its saved copy is gone", !saved.has("r2"));
 
     // r3: deleted while Studio was closed (`claude --resume` in another terminal).
-    const r3Transcript = transcript("s-r3", [cronDeleteLine(realNow() + 1_000, "cron-r3")]);
+    const r3Transcript = transcript("s-r3", cronDeleteLines(realNow() + 1_000, "cron-r3"));
     fs.utimesSync(r3Transcript, new Date(realNow() + 2_000), new Date(realNow() + 2_000));
     after.noteTerminalHookEvent("r3", "SessionStart", { session_id: "s-r3", source: "resume", transcript_path: r3Transcript }, iso(T + MIN));
     await new Promise((resolve) => setTimeout(resolve, 50));

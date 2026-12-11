@@ -200,28 +200,44 @@ export function restorableCrons(
 /**
  * The CronDelete calls a session's transcript (JSONL) records after `since`:
  * the session ran somewhere Studio did not see (Studio closed, a
- * `claude --resume` in another terminal) and deleted them there. `unnamed`
- * counts deletes whose id could not be read.
+ * `claude --resume` in another terminal) and deleted them there. Only a call
+ * whose result is in the transcript and is no error counts: a delete the user
+ * denied or interrupted is written too. `unnamed` counts deletes whose id
+ * could not be read.
  */
 export function cronDeletesInTranscript(text: string, since: number): { ids: string[]; unnamed: number } {
+  const contentOf = (line: string): unknown[] | null => {
+    try {
+      const entry = asFields(JSON.parse(line));
+      const at = typeof entry?.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
+      if (!Number.isFinite(at) || at <= since) return null;
+      const content = asFields(entry?.message)?.content;
+      return Array.isArray(content) ? content : null;
+    } catch {
+      return null;
+    }
+  };
+  const lines = text.split("\n");
+  // By tool_use id: the cron id it deletes, or null when unreadable.
+  const calls = new Map<string, string | null>();
+  for (const line of lines) {
+    if (!line.includes('"CronDelete"')) continue;
+    for (const block of contentOf(line) ?? []) {
+      const fields = asFields(block);
+      if (fields?.type === "tool_use" && fields.name === "CronDelete" && typeof fields.id === "string") calls.set(fields.id, cronId(fields.input));
+    }
+  }
   const ids: string[] = [];
   let unnamed = 0;
-  for (const line of text.split("\n")) {
-    if (!line.includes('"CronDelete"')) continue;
-    let entry: Fields | null;
-    try {
-      entry = asFields(JSON.parse(line));
-    } catch {
-      continue;
-    }
-    const at = typeof entry?.timestamp === "string" ? Date.parse(entry.timestamp) : NaN;
-    if (!Number.isFinite(at) || at <= since) continue;
-    const content = asFields(entry?.message)?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
+  if (calls.size === 0) return { ids, unnamed };
+  for (const line of lines) {
+    if (!line.includes('"tool_result"') || ![...calls.keys()].some((callId) => line.includes(callId))) continue;
+    for (const block of contentOf(line) ?? []) {
       const fields = asFields(block);
-      if (fields?.type !== "tool_use" || fields.name !== "CronDelete") continue;
-      const id = cronId(fields.input);
+      if (fields?.type !== "tool_result" || typeof fields.tool_use_id !== "string" || !calls.has(fields.tool_use_id)) continue;
+      const id = calls.get(fields.tool_use_id) ?? null;
+      calls.delete(fields.tool_use_id);
+      if (fields.is_error === true) continue;
       if (id) ids.push(id);
       else unnamed += 1;
     }
