@@ -264,7 +264,9 @@ export class CatchUpStore {
     this.load();
     this.sweepRecords();
     this.off = this.deps.subscribe((event) => this.onReport(event));
-    for (const binding of this.bindings.values()) this.attach(binding);
+    const changed = new Set<string>();
+    for (const binding of this.bindings.values()) this.attach(binding, changed);
+    this.flushBindings(changed);
   }
 
   /** The panes of one workspace (every pane without one), newest first; none while off. */
@@ -364,13 +366,14 @@ export class CatchUpStore {
   /** The layout knows a resumed session before the agent writes its first report. */
   sync(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
     if (!workspaceId || typeof workspaceId !== "string") return;
+    const changed = new Set<string>();
     for (const entry of entries) {
       if (!entry || !entry.paneId || typeof entry.paneId !== "string") continue;
       const { paneId, tabId, tabTitle, catchUpSession: session } = entry;
       const before = this.bindings.get(paneId);
       const continuing = session?.runtime === "antigravity" && session.sessionId === "continue";
       if (entry.excluded || !session || (!continuing && !catchUpSessionKey({ workspaceId, runtime: session.runtime, sessionId: session.sessionId }))) {
-        if (before || ((entry.excluded || session === null) && this.panes.has(paneId))) this.forget(paneId);
+        if (before || ((entry.excluded || session === null) && this.panes.has(paneId))) this.unbind(paneId, changed);
         continue;
       }
       const same = before && before.workspaceId === workspaceId && before.runtime === session.runtime &&
@@ -378,11 +381,18 @@ export class CatchUpStore {
       if (same && before.tabId === tabId && before.tabTitle === tabTitle) continue;
       const binding = same ? { ...before, tabId, tabTitle } : { workspaceId, paneId, tabId, tabTitle, runtime: session.runtime, sessionId: session.sessionId };
       this.bindings.set(paneId, binding);
-      if (this.enabled) this.attach(binding);
+      if (this.enabled) this.attach(binding, changed);
     }
+    this.flushBindings(changed);
   }
 
-  private attach(binding: BoundSession): void {
+  private flushBindings(changed: Set<string>): void {
+    if (!changed.size) return;
+    this.save();
+    if (this.enabled) for (const workspaceId of changed) this.deps.changed(workspaceId);
+  }
+
+  private attach(binding: BoundSession, changed: Set<string>): void {
     this.load();
     const { workspaceId, paneId, tabId, tabTitle: title, sessionId, runtime } = binding;
     const key = catchUpSessionKey(binding);
@@ -403,9 +413,8 @@ export class CatchUpStore {
       this.panes.set(paneId, { ...pane, workspaceId, paneId, tabId, title, sessionId, runtime, running: pane.runtime ? pane.running : [] });
     }
     if (current || pane) {
-      this.save();
-      this.deps.changed(workspaceId);
-      if (current && current.workspaceId !== workspaceId) this.deps.changed(current.workspaceId);
+      changed.add(workspaceId);
+      if (current) changed.add(current.workspaceId);
     }
     if (!pane && !binding.requestedId) void this.refresh(paneId);
   }
@@ -416,12 +425,18 @@ export class CatchUpStore {
     if (!binding || binding.runtime !== "antigravity") return null;
     const sessionId = await this.deps.conversation?.(paneId).catch(() => null);
     if (!this.enabled || this.bindings.get(paneId) !== binding) return null;
-    if (!sessionId || binding.sessionId === sessionId || !catchUpSessionKey({ ...binding, sessionId })) return binding;
+    if (!sessionId || !catchUpSessionKey({ ...binding, sessionId })) {
+      // An unresolved --continue may take a temporary note, never one for a previous conversation.
+      return catchUpSessionKey(binding) ? null : binding;
+    }
+    if (binding.sessionId === sessionId) return binding;
     const resolved = { ...binding, requestedId: binding.requestedId ?? binding.sessionId, sessionId };
     const pane = this.panes.get(paneId);
     if (pane?.sessionId === "continue") this.panes.set(paneId, { ...pane, sessionId: null });
     this.bindings.set(paneId, resolved);
-    this.attach(resolved);
+    const changed = new Set<string>();
+    this.attach(resolved, changed);
+    this.flushBindings(changed);
     return resolved;
   }
 
@@ -438,13 +453,18 @@ export class CatchUpStore {
 
   /** Closing or replacing a pane forgets the route, but keeps unresolved asks for a real resume. */
   forget(paneId: string): void {
+    const changed = new Set<string>();
+    this.unbind(paneId, changed);
+    this.flushBindings(changed);
+  }
+
+  private unbind(paneId: string, changed: Set<string>): void {
     this.load();
     this.bindings.delete(paneId);
     const pane = this.panes.get(paneId);
     if (!pane) return;
     this.detach(pane);
-    this.save();
-    if (this.enabled) this.deps.changed(pane.workspaceId);
+    changed.add(pane.workspaceId);
   }
 
   /**

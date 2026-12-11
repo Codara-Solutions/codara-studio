@@ -1310,6 +1310,7 @@ test("close, restart and resume in a different split: the same session alone kee
   assert.deepEqual(fresh.store.list(), []);
   fresh.store.sync("ws-1", runtimes.map((runtime) => target(runtime, runtime)));
   assert.equal(fresh.store.list().length, runtimes.length);
+  assert.deepEqual(fresh.changed, ["ws-1"], "one workspace notification restores all five sessions");
   for (const pane of fresh.store.list()) {
     assert.equal(pane.runtime, pane.paneId);
     assert.equal(pane.tabId, "split");
@@ -1345,6 +1346,9 @@ test("Antigravity continue has no durable ID until the process identifies its co
   await store.refresh("a");
   bind("a");
   assert.equal(store.list()[0].sessionId, "conversation-one");
+  open = null;
+  assert.equal(await store.pin("a", "ws", "antigravity", null, null), false);
+  assert.equal(store.list()[0].pin.text, "Check the soil.");
   store.forget("a");
   open = "conversation-two";
   bind("b");
