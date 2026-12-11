@@ -53,7 +53,7 @@ const notifyHarness = {
     build.onLoad({ filter: /.*/, namespace: "stub" }, (args) => {
       const init = "globalThis.__QG ??= { taps: new Map(), dead: new Set() };\n";
       const stubs = {
-        "./agent-session-registry": "export function latestSessionStart(){ return null; }\n",
+        "./agent-session-registry": "export function latestSessionStart(){ return null; }\nexport function saveSessionCronHolds(){}\nexport function savedSessionCronHolds(){ return null; }\n",
         "./orchestration/usage-activity-refresh": "export function nudgeUsageRefresh() {}\n",
         "./owned-process-tree":
           "export function descendantsStartedAfter(){ return []; }\n" +

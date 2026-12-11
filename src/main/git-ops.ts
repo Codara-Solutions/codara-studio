@@ -601,6 +601,13 @@ export function exactPath(path: string): string {
   return `:(top,literal)${path}`;
 }
 
+// A name read from the folder git runs in, for the diff tab: it gets paths
+// both from the status read (from the root) and from Explorer and chat links
+// (from the workspace folder), so only the pattern reading is turned off.
+function namePath(path: string): string {
+  return `:(literal)${path}`;
+}
+
 // Paths per git call: a folded folder can hold thousands of files, past
 // what one command line takes on Windows.
 const PATHS_PER_CALL = 200;
@@ -897,7 +904,7 @@ async function listUntrackedDirAsDiff(cwd: string, relPath: string): Promise<Git
       "--exclude-standard",
       "-z",
       "--",
-      relPath,
+      namePath(relPath),
     ]);
     const files = stdout.split("\0").filter(Boolean);
     const lines: GitDiffLine[] = [
@@ -928,7 +935,7 @@ export async function getGitDiff(
   try {
     const args = ["diff", "--no-color"];
     if (opts.staged) args.push("--staged");
-    args.push("--", relPath);
+    args.push("--", namePath(relPath));
     const { stdout } = await runGit(cwd, args);
     return parseDiff(relPath, stdout);
   } catch (err) {

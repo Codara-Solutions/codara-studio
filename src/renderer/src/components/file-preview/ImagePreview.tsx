@@ -7,7 +7,7 @@ import { imageViewMenu } from "../viewer-bar/mediaMenus";
 import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
 import { useViewerMemory } from "../viewerMemory";
 import type { ImageBackground } from "../../tabs/editorView";
-import { copyImageFile } from "./copyImage";
+import { copyImageFile, copyingNoticeAfter, copyWithNotice } from "./copyImage";
 
 interface Props {
   src: string;
@@ -72,9 +72,10 @@ export default function ImagePreview({ src, alt, onError, toolbarAction, forceLo
   const say = tab?.say;
   const copyImage = useCallback(() => {
     if (!tabPath || !say || !natural) return;
-    copyImageFile(tabPath, (file) => window.spark.fs.readFileBytes(file), natural).then(
-      () => say("Copied", true),
-      () => say("Copy failed", false),
+    void copyWithNotice(
+      copyImageFile(tabPath, (file) => window.spark.fs.readFileBytes(file), natural),
+      say,
+      copyingNoticeAfter(natural),
     );
   }, [tabPath, say, natural]);
 

@@ -6,7 +6,8 @@
 // another type is drawn and encoded to a PNG; a picture of any type over the
 // pixel cap is refused (before its file is read when the viewer knows its
 // size, from its header for a PNG, and after decoding as a backstop); a read
-// that fails rejects. The browser's clipboard, decoder and canvas are
+// that fails rejects; a copy still running after a moment says "Copying..."
+// on View until its result replaces it. The browser's clipboard, decoder and canvas are
 // stand-ins here; tests/e2e/viewer-media-rows.spec.ts copies a real picture.
 
 const assert = require("node:assert/strict");
@@ -91,7 +92,7 @@ async function test(name, fn) {
 }
 
 async function main() {
-  const { copyImageFile } = await load();
+  const { copyImageFile, copyingNoticeAfter, copyWithNotice } = await load();
 
   await test("a PNG goes on the clipboard as its own bytes, nothing decoded or drawn", async () => {
     const seen = browser({ width: 6000, height: 4000 });
@@ -162,6 +163,65 @@ async function main() {
         throw new Error("file too large to read");
       }, SMALL),
     );
+  });
+
+  // What View says: a copy done in a moment says only how it went; a slower
+  // one (a 39-megapixel PNG takes 1.2 to 3.4 s) says "Copying..." first, for
+  // as long as the copy runs, then how it went.
+  const after = (ms) => new Promise((done) => setTimeout(done, ms));
+  const notices = () => {
+    const said = [];
+    return { said, say: (text, ok, ms) => said.push(ms === undefined ? [text, ok] : [text, ok, ms]) };
+  };
+
+  await test("a copy done in a moment says only Copied, or Copy failed", async () => {
+    const quick = notices();
+    await copyWithNotice(Promise.resolve(), quick.say, 50);
+    await after(100);
+    assert.deepEqual(quick.said, [["Copied", true]]);
+    const refused = notices();
+    await copyWithNotice(Promise.reject(new Error("picture too large to copy")), refused.say, 50);
+    await after(100);
+    assert.deepEqual(refused.said, [["Copy failed", false]]);
+  });
+
+  await test("a slow copy says Copying... until its result takes its place", async () => {
+    for (const [settle, result] of [
+      [(done) => done(), ["Copied", true]],
+      [(_done, fail) => fail(new Error("clipboard refused")), ["Copy failed", false]],
+    ]) {
+      const slow = notices();
+      let finish;
+      let fail;
+      const copy = new Promise((done, reject) => {
+        finish = done;
+        fail = reject;
+      });
+      const running = copyWithNotice(copy, slow.say, 20);
+      await after(80);
+      // Held for far longer than the copy may take, so it does not drop back to View mid-copy.
+      assert.equal(slow.said.length, 1);
+      assert.deepEqual(slow.said[0].slice(0, 2), ["Copying...", false]);
+      assert.ok(slow.said[0][2] >= 10_000);
+      settle(finish, fail);
+      await running;
+      assert.deepEqual(slow.said.slice(1), [result]);
+    }
+  });
+
+  await test("a picture over 10 megapixels says Copying... at once, before the copy can hold the thread", async () => {
+    assert.equal(copyingNoticeAfter({ w: 7680, h: 5078 }), 0);
+    assert.equal(copyingNoticeAfter({ w: 4000, h: 2500 }), 400);
+    assert.equal(copyingNoticeAfter(SMALL), 400);
+    const large = notices();
+    let finish;
+    const running = copyWithNotice(new Promise((done) => (finish = done)), large.say, copyingNoticeAfter({ w: 7680, h: 5078 }));
+    assert.equal(large.said.length, 1, "said in the same turn as the click");
+    assert.deepEqual(large.said[0].slice(0, 2), ["Copying...", false]);
+    finish();
+    await running;
+    await after(50);
+    assert.deepEqual(large.said.slice(1), [["Copied", true]]);
   });
 
   console.log(`\n${passed} passed`);

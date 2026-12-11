@@ -32,7 +32,11 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // A failure belongs to the file as it was when it failed: the error view
+  // has no host to draw into, so the next version of the file must render
+  // the document's tree (and its host) before the read below runs again.
+  const [failure, setFailure] = useState<{ message: string; mtimeMs: number } | null>(null);
+  const error = failure !== null && failure.mtimeMs === mtimeMs ? failure.message : null;
   // Natural size of the first rendered page: its width centres the pages in
   // the scroller, and with the pane's size it gives Whole page's zoom.
   const [pageSize, setPageSize] = useState<{ w: number; h: number } | null>(null);
@@ -52,7 +56,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError(null);
+    setFailure(null);
     setPageSize(null);
     const host = hostRef.current;
     if (host) host.replaceChildren();
@@ -77,7 +81,7 @@ export default function DocxPreview({ path, mtimeMs }: Props) {
           box ? { w: box.width / zoomRef.current, h: box.height / zoomRef.current } : { w: host.scrollWidth, h: host.scrollHeight },
         );
       } catch (e: unknown) {
-        if (!cancelled) setError((e as Error)?.message ?? String(e));
+        if (!cancelled) setFailure({ message: (e as Error)?.message ?? String(e), mtimeMs });
       } finally {
         if (!cancelled) setLoading(false);
       }
