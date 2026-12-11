@@ -44,7 +44,10 @@ async function main() {
     recordSessionStart,
     latestSessionStart,
     flushAgentSessionRegistry,
+    flushAgentSessionRegistrySync,
     snapshotAgentSessionsForQuit,
+    saveSessionCronHolds,
+    savedSessionCronHolds,
     __resetAgentSessionRegistryForTest,
   } = require(outfile);
 
@@ -263,6 +266,72 @@ async function main() {
     check("quit snapshot closes a stale Claude pointer", latestSessionStart("closed-claude")?.active === false);
     check("quit snapshot cannot restore the wrong runtime", latestSessionStart("replaced-claude")?.active === false);
     fs.rmSync(quitDir, { recursive: true, force: true });
+  }
+
+  // ── Cron holds saved with the pane's session, across a restart ──
+  {
+    const cronDir = fs.mkdtempSync(path.join(os.tmpdir(), "spark-session-crons-"));
+    const now = Date.now();
+    const cron = (over = {}) => ({ id: "cron-1", createdAt: now - 60_000, recurring: true, fireAt: null, ...over });
+    __resetAgentSessionRegistryForTest();
+    await initAgentSessionRegistry({ dir: cronDir });
+    await agentSessionBackfillSettled();
+    recordSessionStart(rec({ paneId: "p-cron", sessionId: "sess-c", active: true }));
+    saveSessionCronHolds("p-cron", "sess-c", [cron(), cron({ id: "once", recurring: false, fireAt: now + 600_000 })], now);
+    saveSessionCronHolds("p-gone", "sess-g", [cron()], now);
+    saveSessionCronHolds("p-gone", "sess-g", [], now);
+    snapshotAgentSessionsForQuit(new Map([["p-cron", "claude"]]));
+    saveSessionCronHolds("p-cron", "sess-c", [], now);
+    flushAgentSessionRegistrySync();
+    const onDisk = JSON.parse(fs.readFileSync(path.join(cronDir, "agent-session-starts.json"), "utf8"));
+    check(
+      "cron holds: saved in the registry's own file, beside the entries an older build reads",
+      Array.isArray(onDisk.entries) && onDisk.entries.length === 1 && Array.isArray(onDisk.cronHolds) && onDisk.cronHolds.length === 1 && onDisk.cronHolds[0].paneId === "p-cron",
+    );
+
+    __resetAgentSessionRegistryForTest();
+    await initAgentSessionRegistry({ dir: cronDir });
+    const loaded = savedSessionCronHolds("p-cron", "sess-c");
+    check(
+      "cron holds: loaded after a restart for the same session, as saved",
+      loaded?.savedAt === now && JSON.stringify(loaded.crons) === JSON.stringify([cron(), cron({ id: "once", recurring: false, fireAt: now + 600_000 })]),
+    );
+    check("cron holds: a quit's teardown hooks cannot erase them", loaded !== null);
+    check("cron holds: another session in the pane gets none", savedSessionCronHolds("p-cron", "sess-other") === null);
+    check("cron holds: a pane whose holds were cleared has none", savedSessionCronHolds("p-gone", "sess-g") === null);
+    check("cron holds: the restore record still resumes", latestSessionStart("p-cron")?.restoreOnBoot === true);
+    saveSessionCronHolds("p-cron", "sess-new", [], now);
+    check("cron holds: an empty save for the pane's next session forgets the old one", savedSessionCronHolds("p-cron", "sess-c") === null);
+    await flushAgentSessionRegistry();
+
+    // A hand-made file: malformed and stale entries are dropped on load.
+    fs.writeFileSync(
+      path.join(cronDir, "agent-session-starts.json"),
+      JSON.stringify({
+        version: 1,
+        entries: [],
+        cronHolds: [
+          { paneId: "p-ok", sessionId: "s", savedAt: now, crons: [cron(), { id: 7 }, cron({ id: "old", createdAt: now - 9 * 24 * 3_600_000 })] },
+          { paneId: "p-stale", sessionId: "s", savedAt: now, crons: [cron({ createdAt: now - 9 * 24 * 3_600_000 })] },
+          { paneId: "p-bad", sessionId: "s", savedAt: "yesterday", crons: [cron()] },
+          "nonsense",
+        ],
+      }),
+    );
+    __resetAgentSessionRegistryForTest();
+    await initAgentSessionRegistry({ dir: cronDir });
+    check(
+      "cron holds: a malformed cron, or one older than any hold, is dropped on load",
+      JSON.stringify(savedSessionCronHolds("p-ok", "s")?.crons.map((c) => c.id)) === '["cron-1"]' &&
+        savedSessionCronHolds("p-stale", "s") === null &&
+        savedSessionCronHolds("p-bad", "s") === null,
+    );
+    fs.writeFileSync(path.join(cronDir, "agent-session-starts.json"), JSON.stringify({ version: 1, entries: [rec({ paneId: "p-old" })] }));
+    __resetAgentSessionRegistryForTest();
+    await initAgentSessionRegistry({ dir: cronDir });
+    check("cron holds: a file from before them loads", latestSessionStart("p-old")?.sessionId === "sess-a" && savedSessionCronHolds("p-old", "sess-a") === null);
+    __resetAgentSessionRegistryForTest();
+    fs.rmSync(cronDir, { recursive: true, force: true });
   }
 
   fs.rmSync(tmpDir, { recursive: true, force: true });

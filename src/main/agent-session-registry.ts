@@ -20,6 +20,7 @@
 
 import { promises as fs, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { SavedCronHold } from "./agent-scheduled-work";
 
 export interface SessionStartRecord {
   paneId: string;
@@ -54,9 +55,22 @@ interface RegistryDeps {
   broadcast?: (rec: SessionStartRecord) => void;
 }
 
+// The cron jobs a pane's Claude session held when last saved (agent
+// hibernation keeps the pane awake for them), so a resume of that session
+// after a restart holds them again. One per pane, for the one session named.
+export interface PaneCronHolds {
+  sessionId: string;
+  savedAt: number;
+  crons: SavedCronHold[];
+}
+// Longer than any hold (a week and its margin): a pane never resumed drops
+// out of the file on the next load.
+const CRON_HOLDS_MAX_AGE_MS = 8 * 24 * 3_600_000;
+
 let deps: RegistryDeps | null = null;
 const bindListeners = new Set<(rec: SessionStartRecord) => void>();
 let entries = new Map<string, SessionStartRecord>();
+let cronHolds = new Map<string, PaneCronHolds>();
 let coldEntries = new Map<string, SessionStartRecord>();
 let quitting = false;
 let persistTimer: NodeJS.Timeout | null = null;
@@ -84,6 +98,31 @@ function isValidRecord(rec: unknown): rec is SessionStartRecord {
     (r.active === undefined || typeof r.active === "boolean") &&
     typeof r.timestamp === "string"
   );
+}
+
+function validCron(cron: unknown): cron is SavedCronHold {
+  if (cron === null || typeof cron !== "object") return false;
+  const c = cron as Record<string, unknown>;
+  return (
+    typeof c.id === "string" &&
+    c.id.length > 0 &&
+    c.id.length <= 128 &&
+    typeof c.createdAt === "number" &&
+    Number.isFinite(c.createdAt) &&
+    typeof c.recurring === "boolean" &&
+    (c.fireAt === null || (typeof c.fireAt === "number" && Number.isFinite(c.fireAt)))
+  );
+}
+
+/** A saved entry as read from disk, or null when it is malformed or too old to hold anything. */
+function readCronHolds(raw: unknown, now: number): (PaneCronHolds & { paneId: string }) | null {
+  if (raw === null || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.paneId !== "string" || !r.paneId || typeof r.sessionId !== "string" || !r.sessionId) return null;
+  if (typeof r.savedAt !== "number" || !Array.isArray(r.crons)) return null;
+  const crons = r.crons.filter(validCron).filter((cron) => now - cron.createdAt < CRON_HOLDS_MAX_AGE_MS);
+  if (crons.length === 0) return null;
+  return { paneId: r.paneId, sessionId: r.sessionId, savedAt: r.savedAt, crons };
 }
 
 /**
@@ -138,7 +177,14 @@ async function loadFromDisk(): Promise<boolean> {
     return false; // first run / wiped home — start empty
   }
   try {
-    const parsed = JSON.parse(raw) as { version?: number; entries?: unknown };
+    const parsed = JSON.parse(raw) as { version?: number; entries?: unknown; cronHolds?: unknown };
+    if (Array.isArray(parsed.cronHolds)) {
+      const now = Date.now();
+      for (const item of parsed.cronHolds.slice(0, MAX_ENTRIES)) {
+        const holds = readCronHolds(item, now);
+        if (holds) cronHolds.set(holds.paneId, { sessionId: holds.sessionId, savedAt: holds.savedAt, crons: holds.crons });
+      }
+    }
     if (!Array.isArray(parsed.entries)) return true;
     for (const rec of parsed.entries) {
       if (isValidRecord(rec)) applySessionStart(entries, rec);
@@ -257,10 +303,19 @@ function schedulePersist(): void {
   persistTimer.unref?.();
 }
 
+// Older builds read `entries` only and keep loading this file.
+function serialize(): string {
+  return JSON.stringify({
+    version: FILE_VERSION,
+    entries: [...entries.values()],
+    cronHolds: [...cronHolds].map(([paneId, holds]) => ({ paneId, ...holds })),
+  });
+}
+
 function persistEntries(): Promise<void> {
   const path = filePath();
   if (!path) return Promise.resolve();
-  const payload = JSON.stringify({ version: FILE_VERSION, entries: [...entries.values()] });
+  const payload = serialize();
   writeChain = writeChain.then(async () => {
     const tmp = `${path}.tmp`;
     await fs.writeFile(tmp, payload, "utf8");
@@ -278,7 +333,7 @@ export function flushAgentSessionRegistrySync(): void {
   try {
     // Its own temp name: an async write may still be using `${path}.tmp`.
     const tmp = `${path}.${process.pid}.sync.tmp`;
-    writeFileSync(tmp, JSON.stringify({ version: FILE_VERSION, entries: [...entries.values()] }), "utf8");
+    writeFileSync(tmp, serialize(), "utf8");
     renameSync(tmp, path);
   } catch {
     /* best effort: the last debounced write stands */
@@ -366,6 +421,31 @@ export function latestSessionStart(paneId: string): SessionStartRecord | null {
   return { ...rec, restoreOnBoot: rec.active === true && coldEntries.get(paneId) === rec };
 }
 
+/**
+ * Save the cron jobs a pane's session holds; an empty list forgets the pane's
+ * saved holds, whichever session they were for. Ignored once quitting: the
+ * hooks of sessions the quit stops must not erase what the next boot resumes.
+ */
+export function saveSessionCronHolds(paneId: string, sessionId: string, crons: readonly SavedCronHold[], savedAt: number = Date.now()): void {
+  if (quitting || !paneId || !sessionId) return;
+  if (crons.length === 0) {
+    if (!cronHolds.delete(paneId)) return;
+  } else {
+    cronHolds.delete(paneId);
+    cronHolds.set(paneId, { sessionId, savedAt, crons: crons.map((cron) => ({ ...cron })) });
+    // Insertion order is save order: the oldest save goes first.
+    while (cronHolds.size > MAX_ENTRIES) cronHolds.delete(cronHolds.keys().next().value as string);
+  }
+  schedulePersist();
+}
+
+/** The cron jobs saved for this pane's session, or null when none were (or they were another session's). */
+export function savedSessionCronHolds(paneId: string, sessionId: string): PaneCronHolds | null {
+  const holds = cronHolds.get(paneId);
+  if (!holds || holds.sessionId !== sessionId) return null;
+  return { ...holds, crons: holds.crons.map((cron) => ({ ...cron })) };
+}
+
 // Snapshot before PTY teardown. A stale pane pointer cannot authorize a
 // different runtime, and exit hooks caused by quitting cannot undo the snapshot.
 export function snapshotAgentSessionsForQuit(live: ReadonlyMap<string, string> | null): void {
@@ -385,6 +465,7 @@ export function __resetAgentSessionRegistryForTest(): void {
   deps = null;
   entries = new Map();
   coldEntries = new Map();
+  cronHolds = new Map();
   quitting = false;
   backfillPromise = null;
   if (persistTimer) {
