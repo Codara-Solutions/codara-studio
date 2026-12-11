@@ -3066,10 +3066,12 @@ export function manualTerminalPaneIds(): Set<string> {
   return new Set([...watchers.values()].filter((w) => !w.excluded && !w.disposing).map((w) => w.paneId));
 }
 
-export function terminalAgentStateSnapshot(workspaceId?: string): TerminalAgentStatePayload[] {
+export function terminalAgentStateSnapshot(workspaceId?: string, paneId?: string): TerminalAgentStatePayload[] {
   const out: TerminalAgentStatePayload[] = [];
-  for (const w of watchers.values()) {
-    if (w.excluded || w.lastEmittedState === null) continue;
+  // A mounting terminal and its silent-shell check need just their own row.
+  const candidates = paneId === undefined ? watchers.values() : [watchers.get(paneId)];
+  for (const w of candidates) {
+    if (!w || w.excluded || w.lastEmittedState === null) continue;
     if (workspaceId && w.workspaceId !== workspaceId) continue;
     out.push({
       workspaceId: w.workspaceId,

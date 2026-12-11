@@ -1502,8 +1502,8 @@ const api = {
     // Level-triggered recovery for renderer reload/cold hydration. Live events
     // stay the fast path; this snapshot repairs any transition emitted before
     // the listener or restored worker chip existed.
-    snapshot: (): Promise<TerminalAgentStatePayload[]> =>
-      ipcRenderer.invoke("terminalNotify:snapshot"),
+    snapshot: (paneId?: string): Promise<TerminalAgentStatePayload[]> =>
+      ipcRenderer.invoke("terminalNotify:snapshot", paneId),
     // Fires alongside every terminal-agent alert (regardless of channel
     // settings) so the workspace rail can mark the owning workspace as
     // needing attention until the user visits the pane's tab.

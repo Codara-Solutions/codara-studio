@@ -4034,7 +4034,9 @@ export function registerIpc(): void {
       return states;
     },
   );
-  handle("terminalNotify:snapshot", async () => terminalAgentStateSnapshot());
+  handle("terminalNotify:snapshot", async (_event, paneId?: string) =>
+    terminalAgentStateSnapshot(undefined, paneId),
+  );
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.

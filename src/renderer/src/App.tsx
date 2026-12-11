@@ -198,6 +198,7 @@ import {
   terminalAgentCensus,
   workerForRunningAgent,
 } from "./tabs/terminalAgentState";
+import { createTerminalNotifySync } from "./tabs/terminalNotifySync";
 import {
   resolveEffectiveActiveId,
   resolveTopStripActiveId,
@@ -2972,12 +2973,14 @@ export default function App() {
   //      in focusTerminalTarget, which switches workspace if needed (queue +
   //      replay, same pattern as pendingSpawnTerminalsRef) and then activates
   //      the tab + pane.
+  const terminalNotifySync = useMemo(createTerminalNotifySync, []);
   useEffect(() => {
     if (!booted) return;
     const layouts = [
       ...tabs.inactiveWorkspaceLayouts,
       ...(tabs.tabsWorkspaceId ? [{ workspaceId: tabs.tabsWorkspaceId, tabs: tabs.tabs }] : []),
     ];
+    terminalNotifySync.retain(new Set(layouts.map((layout) => layout.workspaceId)), tabs.tabsWorkspaceId);
     for (const layout of layouts) {
       const workspaceId = layout.workspaceId;
       const panes: Array<{
@@ -3059,20 +3062,10 @@ export default function App() {
       };
       setTerminalWorking(pruneClosedPanes);
       setTerminalAgents(pruneClosedPanes);
-      // Optional chaining: during dev HMR the renderer can be newer than the
-      // preload of a long-lived instance; degrade to no-op instead of throwing
-      // inside the effect.
       const workspaceName = workspaces.find((w) => w.id === workspaceId)?.name ?? "";
-      window.spark.terminalNotify
-        ?.sync?.({ workspaceId, workspaceName, panes })
-        ?.then((states) => {
-          for (const state of states ?? []) reconcileTerminalAgentState(state);
-        })
-        ?.catch(() => {
-          /* registry sync is best-effort; the next layout change retries */
-        });
+      terminalNotifySync.sync({ workspaceId, workspaceName, panes }, reconcileTerminalAgentState);
     }
-  }, [booted, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts, workspaces, reconcileTerminalAgentState]);
+  }, [booted, tabs.tabs, tabs.tabsWorkspaceId, tabs.inactiveWorkspaceLayouts, workspaces, reconcileTerminalAgentState, terminalNotifySync]);
 
   useEffect(() => {
     if (!booted) return;

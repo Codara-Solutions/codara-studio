@@ -215,6 +215,13 @@ async function main() {
   await sleep(1200);
   feed("p1", "\x1b[?25l\x1b[38;2;215;119;87m\x1b[11;1H✽\x1b[38;2;153;153;153m\x1b[11C(4s · ↓\x1b[1C1 tokens)\x1b[14;3H\x1b[?25h");
   check("no alert while the agent is still working", alertCount() === 0);
+  const states = mod.terminalAgentStateSnapshot();
+  assert.ok(states.length > 1, "the pane snapshot test needs other live panes");
+  assert.deepStrictEqual(mod.terminalAgentStateSnapshot(undefined, "p1"), states.filter((s) => s.paneId === "p1"));
+  assert.deepStrictEqual(mod.terminalAgentStateSnapshot("other", "p1"), []);
+  for (const id of ["p2", "p3", "missing", ""]) {
+    assert.deepStrictEqual(mod.terminalAgentStateSnapshot(undefined, id), [], "unreported or missing pane: " + id);
+  }
   // Keep the turn running past MIN_WORK_MS (1.5s) so it counts as real work.
   await sleep(900);
   feed("p1", "\x1b[?25l\x1b[38;2;215;119;87m\x1b[11;1H✶\x1b[38;2;153;153;153m\x1b[11C(5s · ↓\x1b[1C1 tokens)\x1b[14;3H\x1b[?25h");

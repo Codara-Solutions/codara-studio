@@ -81,6 +81,7 @@ import {
 } from "./resume-policy";
 import { isAppTearingDown } from "../../lib/app-lifecycle";
 import { subscribeExternalTerminalSize } from "./terminalRegistry";
+import { subscribeTerminalAgentState } from "./terminalAgentEvents";
 import { createTerminalViewportRecovery, preserveTerminalViewport } from "./terminalViewport";
 import { createTerminalWakeRecovery, type TerminalRecoveryReason } from "./terminalWakeRecovery";
 import { asciiBytes, indexOfBytes } from "./terminalByteScan";
@@ -2780,10 +2781,10 @@ export function useTerminalSession({
           reportRuntimeState(state.state);
         }
       };
-      const offAgentState = window.spark.terminalNotify?.onState?.(observeAgentState);
-      cleanups.push(() => offAgentState?.());
+      const offAgentState = subscribeTerminalAgentState(sessionId, observeAgentState);
+      cleanups.push(offAgentState);
       const initialAgentStateRevision = agentStateRevision;
-      void window.spark.terminalNotify?.snapshot?.()
+      void window.spark.terminalNotify?.snapshot?.(sessionId)
         ?.then((states) => {
           if (!disposed && agentStateRevision === initialAgentStateRevision) states.forEach(observeAgentState);
         })
@@ -2809,9 +2810,13 @@ export function useTerminalSession({
         if (presenceCheckInflight || readOnlyRef.current || !window.spark.terminalNotify?.snapshot) return;
         presenceCheckInflight = true;
         const revision = agentPhaseRevision;
-        void window.spark.terminalNotify.snapshot()
+        const stateRevision = agentStateRevision;
+        void window.spark.terminalNotify.snapshot(sessionId)
           .then((states) => {
-            if (disposed || activeRuntime || !visibleRef.current || agentPhaseRevision !== revision) return;
+            if (
+              disposed || activeRuntime || !visibleRef.current ||
+              agentPhaseRevision !== revision || agentStateRevision !== stateRevision
+            ) return;
             const live = states.find((state) =>
               state.paneId === sessionId &&
               state.runtime !== null &&
