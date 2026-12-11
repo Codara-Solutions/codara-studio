@@ -132,6 +132,19 @@ async function developerModeProfile(dir: string): Promise<string> {
   return dir;
 }
 
+// The worker ignores a storage change made before it has loaded its own
+// state, and Connect then pairs on the default ports, where the Codara of
+// whoever runs the tests may be listening. So wait for the state, set the
+// test's port, and see the worker took it before anything connects.
+async function useLinkPort(worker: Worker, port: number, blockLocalhost = false): Promise<void> {
+  await expect.poll(() => worker.evaluate(() => Boolean((self as unknown as { codara?: any }).codara?.state()))).toBe(true);
+  await worker.evaluate(async ({ port, blockLocalhost }) => {
+    const { blockedSites } = await chrome.storage.local.get({ blockedSites: "" });
+    await chrome.storage.local.set(blockLocalhost ? { ports: [port], blockedSites: `${blockedSites}\nlocalhost` } : { ports: [port] });
+  }, { port, blockLocalhost });
+  await expect.poll(() => worker.evaluate(() => (self as unknown as { codara: any }).codara.state().ports)).toEqual([port]);
+}
+
 function freePort(): Promise<number> {
   return new Promise((done) => {
     const server = createNetServer();
@@ -197,10 +210,7 @@ test("the Chrome extension pairs, shares one tab with agents, refuses the rest a
     });
     const worker = browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker", { timeout: 15_000 }));
     const extensionId = new URL(worker.url()).host;
-    await worker.evaluate(async (port) => {
-      const { blockedSites } = await chrome.storage.local.get({ blockedSites: "" });
-      await chrome.storage.local.set({ ports: [port], blockedSites: `${blockedSites}\nlocalhost` });
-    }, linkPort);
+    await useLinkPort(worker, linkPort, true);
 
     // The user signs in, and has two other tabs open.
     const account = await browser.newPage();
@@ -648,7 +658,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       const { id: extensionId } = (await cdp.send("Extensions.loadUnpacked" as any, { path: folder })) as { id: string };
       const ours = (candidate: Worker) => candidate.url().startsWith(`chrome-extension://${extensionId}/`);
       const worker = browser.serviceWorkers().find(ours) ?? (await browser.waitForEvent("serviceworker", { predicate: ours, timeout: 15_000 }));
-      await worker.evaluate(async (port) => chrome.storage.local.set({ ports: [port] }), linkPort);
+      await useLinkPort(worker, linkPort);
 
       const popup = await browser.newPage();
       await popup.goto(`chrome-extension://${extensionId}/popup.html`);
@@ -705,7 +715,7 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
         const secondCdp = await second.browser()!.newBrowserCDPSession();
         expect(((await secondCdp.send("Extensions.loadUnpacked" as any, { path: folder })) as { id: string }).id).toBe(extensionId);
         const secondWorker = second.serviceWorkers().find(ours) ?? (await second.waitForEvent("serviceworker", { predicate: ours, timeout: 15_000 }));
-        await secondWorker.evaluate(async (port) => chrome.storage.local.set({ ports: [port] }), linkPort);
+        await useLinkPort(secondWorker, linkPort);
         const secondPopup = await second.newPage();
         await secondPopup.goto(`chrome-extension://${extensionId}/popup.html`);
         await secondPopup.locator("#connect-button").click();
