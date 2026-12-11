@@ -35,12 +35,17 @@ _spark_follow_active_account() {
   [[ "$SPARK_FOLLOW_ACTIVE_ACCOUNT" = "1" ]] || return 0
   local spark_home="${SPARK_HOME_DIR:-$HOME/.codarastudio}"
   local file="$spark_home/shell/active-cli-env"
+  local claude_root="$spark_home/claude-cli/"
+  # Every call, before the revision: once the person picks a Claude home
+  # or login of their own in this shell, Codara's value goes at once.
+  if [[ "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" = 1 ]] && ! _spark_follow_codara_claude "$claude_root"; then
+    _spark_follow_dialog ""
+  fi
   local word version rev
   { IFS=' ' read -r word version rev < "$file"; } 2>/dev/null || return 0
   [[ "$word" = "codara-active-cli-env" ]] || return 0
   [[ -n "$rev" ]] || return 0
   [[ "$rev" = "$__SPARK_ACTIVE_ENV_REV" ]] && return 0
-  local claude_root="$spark_home/claude-cli/"
   local codex_root="$spark_home/codex-cli/accounts/"
   local grok_root="$spark_home/grok-cli/accounts/"
   local line value claude="" codex="" grok="" dialog=""
@@ -68,9 +73,32 @@ _spark_follow_active_account() {
   _spark_follow_var CLAUDE_CONFIG_DIR "$claude_root" "$claude" "${SPARK_PERSONAL_CLAUDE_CONFIG_DIR-}"
   _spark_follow_var CODEX_HOME "$codex_root" "$codex" "${SPARK_PERSONAL_CODEX_HOME-}"
   _spark_follow_var GROK_HOME "$grok_root" "$grok" "${SPARK_PERSONAL_GROK_HOME-}"
-  [[ -n "$claude" && "${CLAUDE_CONFIG_DIR-}" = "$claude" ]] || dialog=""
+  [[ -n "$claude" && "${CLAUDE_CONFIG_DIR-}" = "$claude" ]] && _spark_follow_codara_claude "$claude_root" || dialog=""
   _spark_follow_dialog "$dialog"
   __SPARK_ACTIVE_ENV_REV="$rev"
+}
+
+# True while Claude Code in this shell runs on a Codara home ($1, the
+# claude-cli/ root) with none of the variables that pick another login
+# (CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES in
+# claude-cli-profile-environment.ts; a test keeps the two lists equal).
+# Builtins only: it runs before every command.
+_spark_follow_codara_claude() {
+  emulate -L zsh
+  case "${CLAUDE_CONFIG_DIR-}" in "$1"?*) ;; *) return 1 ;; esac
+  [ -z "${ANTHROPIC_API_KEY-}${ANTHROPIC_AUTH_TOKEN-}${ANTHROPIC_OAUTH_TOKEN-}${ANTHROPIC_BASE_URL-}" ] || return 1
+  [ -z "${ANTHROPIC_CUSTOM_HEADERS-}${ANTHROPIC_AWS_API_KEY-}${ANTHROPIC_AWS_BASE_URL-}" ] || return 1
+  [ -z "${ANTHROPIC_AWS_WORKSPACE_ID-}${ANTHROPIC_BEDROCK_BASE_URL-}${ANTHROPIC_BEDROCK_MANTLE_BASE_URL-}" ] || return 1
+  [ -z "${ANTHROPIC_MANTLE_BASE_URL-}${ANTHROPIC_FOUNDRY_API_KEY-}${ANTHROPIC_FOUNDRY_AUTH_TOKEN-}" ] || return 1
+  [ -z "${ANTHROPIC_FOUNDRY_BASE_URL-}${ANTHROPIC_FOUNDRY_RESOURCE-}${ANTHROPIC_VERTEX_BASE_URL-}" ] || return 1
+  [ -z "${ANTHROPIC_VERTEX_PROJECT_ID-}${CLAUDE_CODE_OAUTH_TOKEN-}${CLAUDE_CODE_OAUTH_REFRESH_TOKEN-}" ] || return 1
+  [ -z "${CLAUDE_CODE_OAUTH_SCOPES-}${CLAUDE_SECURESTORAGE_CONFIG_DIR-}${CLAUDE_CODE_HOST_CREDS_FILE-}" ] || return 1
+  [ -z "${CLAUDE_CODE_HOST_AUTH_ENV_VAR-}${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST-}" ] || return 1
+  [ -z "${USE_LOCAL_OAUTH-}${USE_STAGING_OAUTH-}${CLAUDE_LOCAL_OAUTH_API_BASE-}${CLAUDE_CODE_USE_ANTHROPIC_AWS-}" ] || return 1
+  [ -z "${CLAUDE_CODE_USE_BEDROCK-}${CLAUDE_CODE_USE_VERTEX-}${CLAUDE_CODE_USE_FOUNDRY-}" ] || return 1
+  [ -z "${CLAUDE_CODE_USE_MANTLE-}${CLAUDE_CODE_SKIP_BEDROCK_AUTH-}${CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH-}" ] || return 1
+  [ -z "${CLAUDE_CODE_SKIP_VERTEX_AUTH-}${CLAUDE_CODE_SKIP_FOUNDRY_AUTH-}${CLAUDE_CODE_SKIP_MANTLE_AUTH-}" ] || return 1
+  [ -z "${AWS_BEARER_TOKEN_BEDROCK-}" ] || return 1
 }
 
 # CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 while this shell runs Claude Code in

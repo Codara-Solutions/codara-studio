@@ -190,6 +190,36 @@ function Global:__Spark-FollowVar {
     }
 }
 
+# The variables that pick a Claude login other than the home's
+# (CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES in
+# claude-cli-profile-environment.ts; a test keeps the two lists equal).
+$Global:__SparkClaudeOwnLoginNames = @(
+    'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_AWS_API_KEY', 'ANTHROPIC_AWS_BASE_URL', 'ANTHROPIC_AWS_WORKSPACE_ID',
+    'ANTHROPIC_BEDROCK_BASE_URL', 'ANTHROPIC_BEDROCK_MANTLE_BASE_URL', 'ANTHROPIC_MANTLE_BASE_URL',
+    'ANTHROPIC_FOUNDRY_API_KEY', 'ANTHROPIC_FOUNDRY_AUTH_TOKEN', 'ANTHROPIC_FOUNDRY_BASE_URL',
+    'ANTHROPIC_FOUNDRY_RESOURCE', 'ANTHROPIC_VERTEX_BASE_URL', 'ANTHROPIC_VERTEX_PROJECT_ID',
+    'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN', 'CLAUDE_CODE_OAUTH_SCOPES',
+    'CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CODE_HOST_CREDS_FILE', 'CLAUDE_CODE_HOST_AUTH_ENV_VAR',
+    'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', 'USE_LOCAL_OAUTH', 'USE_STAGING_OAUTH', 'CLAUDE_LOCAL_OAUTH_API_BASE',
+    'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+    'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_SKIP_BEDROCK_AUTH',
+    'CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH', 'CLAUDE_CODE_SKIP_VERTEX_AUTH', 'CLAUDE_CODE_SKIP_FOUNDRY_AUTH',
+    'CLAUDE_CODE_SKIP_MANTLE_AUTH', 'AWS_BEARER_TOKEN_BEDROCK'
+)
+
+# True while Claude Code in this shell runs on a Codara home ($root, the
+# claude-cli root) with none of those variables set.
+function Global:__Spark-CodaraClaude {
+    param([string]$root, [System.StringComparison]$cmp)
+    $dir = [string]$env:CLAUDE_CONFIG_DIR
+    if (-not ($dir.Length -gt $root.Length -and $dir.StartsWith($root, $cmp))) { return $false }
+    foreach ($name in $Global:__SparkClaudeOwnLoginNames) {
+        if ([System.Environment]::GetEnvironmentVariable($name)) { return $false }
+    }
+    return $true
+}
+
 # CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 while this shell runs Claude Code in
 # Codara's live slot and the setting is on. Set only when unset, and taken
 # back only while SPARK_CLAUDE_ACCOUNT_DIALOG_SET (Codara's mark) says the
@@ -215,6 +245,16 @@ function Global:__Spark-FollowActiveAccount {
         $sparkHome = $env:SPARK_HOME_DIR
         if (-not $sparkHome) { $sparkHome = Join-Path $HOME '.codarastudio' }
         $file = Join-Path (Join-Path $sparkHome 'shell') 'active-cli-env'
+        $sep = [System.IO.Path]::DirectorySeparatorChar
+        # Windows paths compare case-insensitively; elsewhere the prefix
+        # rule is byte-exact like the bash and zsh hooks.
+        $cmp = if ($sep -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+        $claudeRoot = (Join-Path $sparkHome 'claude-cli') + $sep
+        # Every call, before the revision: once the person picks a Claude
+        # home or login of their own in this shell, Codara's value goes at once.
+        if ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1' -and -not (__Spark-CodaraClaude $claudeRoot $cmp)) {
+            __Spark-FollowDialog $false
+        }
         # .NET reads, not Get-Content: a cmdlet that fails on a missing
         # pointer appends to $Error on every prompt, and one file read is
         # the whole per-prompt cost.
@@ -228,11 +268,6 @@ function Global:__Spark-FollowActiveAccount {
         if ($rev -eq $Global:__SparkActiveEnvRev) { return }
         $lines = [System.IO.File]::ReadAllLines($file)
         if ($null -eq $lines) { return }
-        $sep = [System.IO.Path]::DirectorySeparatorChar
-        # Windows paths compare case-insensitively; elsewhere the prefix
-        # rule is byte-exact like the bash and zsh hooks.
-        $cmp = if ($sep -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
-        $claudeRoot = (Join-Path $sparkHome 'claude-cli') + $sep
         $codexRoot = (Join-Path (Join-Path $sparkHome 'codex-cli') 'accounts') + $sep
         $grokRoot = (Join-Path (Join-Path $sparkHome 'grok-cli') 'accounts') + $sep
         $claude = ''
@@ -259,7 +294,7 @@ function Global:__Spark-FollowActiveAccount {
         __Spark-FollowVar 'CLAUDE_CONFIG_DIR' $claudeRoot $claude $cmp $env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR
         __Spark-FollowVar 'CODEX_HOME' $codexRoot $codex $cmp $env:SPARK_PERSONAL_CODEX_HOME
         __Spark-FollowVar 'GROK_HOME' $grokRoot $grok $cmp $env:SPARK_PERSONAL_GROK_HOME
-        $inSlot = $claude -and [string]::Equals($env:CLAUDE_CONFIG_DIR, $claude, $cmp)
+        $inSlot = $claude -and [string]::Equals($env:CLAUDE_CONFIG_DIR, $claude, $cmp) -and (__Spark-CodaraClaude $claudeRoot $cmp)
         __Spark-FollowDialog ($dialog -and $inSlot)
         $Global:__SparkActiveEnvRev = $rev
     } catch {

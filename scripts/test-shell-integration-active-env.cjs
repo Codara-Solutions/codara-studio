@@ -349,6 +349,12 @@ const DIALOG_STEPS = [
   [null, DIALOG_ON, "1|1", "back on a managed account it is set again"],
   [null, { claude: CLAUDE_LIVE }, "unset|unset", "the setting off takes it back"],
   [null, DIALOG_ON, "1|1", "the setting on again"],
+  // No pointer write (null): the hook decides these on every command.
+  ["ownHomeKeep", null, "unset|unset", "the user's own Claude home takes it back with no switch"],
+  ["slotBack", DIALOG_ON, "1|1", "back in the live slot, the next switch sets it again"],
+  ["apiKey", null, "unset|unset", "the user's own API key takes it back with no switch"],
+  [null, DIALOG_ON, "unset|unset", "and no switch sets it while the key is there"],
+  ["noKey", DIALOG_ON, "1|1", "without the key the next switch sets it again"],
   ["own0", {}, "0|unset", "a value the user changed is never taken back"],
   [null, DIALOG_ON, "0|unset", "nor overwritten"],
   ["ownHome", DIALOG_ON, "unset|unset", "never on the user's own Claude home"],
@@ -359,6 +365,10 @@ async function dialogScenario(shell) {
   const posix = {
     own0: "export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0",
     ownHome: `unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; export CLAUDE_CONFIG_DIR=${JSON.stringify(USER_OWN)}`,
+    ownHomeKeep: `export CLAUDE_CONFIG_DIR=${JSON.stringify(USER_OWN)}`,
+    slotBack: `export CLAUDE_CONFIG_DIR=${JSON.stringify(CLAUDE_LIVE)}`,
+    apiKey: "export ANTHROPIC_API_KEY=sk-test",
+    noKey: "unset ANTHROPIC_API_KEY",
   };
   writePointer(DIALOG_ON);
   const env = { ...shell.env, ...DIALOG_SPAWN_ENV, SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1" };
@@ -366,7 +376,7 @@ async function dialogScenario(shell) {
   try {
     for (const [i, [action, pointer, want, why]] of DIALOG_STEPS.entries()) {
       if (action) await driver.sendAndSettle(posix[action]);
-      writePointer(pointer);
+      if (pointer) writePointer(pointer);
       const got = await driver.probeDialog(`d${i}`);
       assert.equal(`${got.dialog}|${got.mark}`, want, `${shell.label}: ${why}`);
     }
@@ -383,6 +393,26 @@ async function dialogScenario(shell) {
     await own.close();
   }
   pass(`${shell.label}: the dialog variable follows the live slot and the setting, never the user's value`);
+}
+
+// The hooks' list of variables that pick the person's own Claude login is
+// CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES, name for name, in all three shells.
+function ownLoginNamesScenario() {
+  const ts = fs.readFileSync(path.join(ROOT, "src", "main", "orchestration", "claude-cli-profile-environment.ts"), "utf8");
+  const set = ts.slice(ts.indexOf("CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES = new Set(["), ts.indexOf("]);"));
+  const want = [...set.matchAll(/"([A-Z_]+)"/g)].map((m) => m[1]).sort();
+  assert.ok(want.length > 30, "the TypeScript list was read");
+  const between = (text, start, end) => text.slice(text.indexOf(start), text.indexOf(end, text.indexOf(start)));
+  for (const [file, start, end, pattern] of [
+    ["bashrc.bash", "_spark_follow_codara_claude() {", "\n}", /\$\{([A-Z_]+)-\}/g],
+    ["zshrc.zsh", "_spark_follow_codara_claude() {", "\n}", /\$\{([A-Z_]+)-\}/g],
+    ["spark.ps1", "$Global:__SparkClaudeOwnLoginNames = @(", ")", /'([A-Z_]+)'/g],
+  ]) {
+    const body = between(fs.readFileSync(path.join(INTEGRATION, file), "utf8"), start, end);
+    const got = [...body.matchAll(pattern)].map((m) => m[1]).filter((name) => name !== "CLAUDE_CONFIG_DIR").sort();
+    assert.deepEqual(got, want, `${file}: the own-login names match claude-cli-profile-environment.ts`);
+  }
+  pass("the hooks' own-login names match CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES");
 }
 
 // Codex follows the same way, from the Codex accounts directory only, and
@@ -603,6 +633,10 @@ function pwshDialogScenario(quote, pointer) {
   const pwsh = {
     own0: `$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '0'`,
     ownHome: `Remove-Item Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; $env:CLAUDE_CONFIG_DIR = ${quote(USER_OWN)}`,
+    ownHomeKeep: `$env:CLAUDE_CONFIG_DIR = ${quote(USER_OWN)}`,
+    slotBack: `$env:CLAUDE_CONFIG_DIR = ${quote(CLAUDE_LIVE)}`,
+    apiKey: `$env:ANTHROPIC_API_KEY = 'sk-test'`,
+    noKey: `Remove-Item Env:ANTHROPIC_API_KEY`,
   };
   const lines = (selectors) => [
     ...(selectors.claude ? [`CLAUDE_CONFIG_DIR=${selectors.claude}`] : []),
@@ -616,7 +650,7 @@ function pwshDialogScenario(quote, pointer) {
     `. ${quote(PS1)}`,
     ...DIALOG_STEPS.flatMap(([action, selectors], i) => [
       ...(action ? [pwsh[action]] : []),
-      pointer(101 + i, lines(selectors)),
+      ...(selectors ? [pointer(101 + i, lines(selectors))] : []),
       `Prompt | Out-Null`,
       probe(`q${i}`),
     ]),
@@ -708,6 +742,7 @@ async function main() {
   sourcePins();
   const pwsh = spawnSync(process.platform === "win32" ? "where" : "which", ["pwsh"], { encoding: "utf8" });
   assert.ok(SHELLS.length > 0 || pwsh.status === 0, "no supported shell found to drive");
+  ownLoginNamesScenario();
   for (const shell of SHELLS) {
     await followScenario(shell);
     await dialogScenario(shell);
