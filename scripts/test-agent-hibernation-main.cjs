@@ -72,7 +72,16 @@ const harnessPlugin = (stubNotifier) => ({
             loader: "js",
           };
         case "./agent-session-registry":
-          return { contents: init + "export function latestSessionStart(id){ return globalThis.__AH.starts?.[id] ?? null; }\n", loader: "js" };
+          // The saved cron holds stand for agent-session-starts.json: they
+          // outlive one bundle of the notifier, as the file outlives a restart.
+          return {
+            contents:
+              init +
+              "export function latestSessionStart(id){ return globalThis.__AH.starts?.[id] ?? null; }\n" +
+              "export function saveSessionCronHolds(paneId, sessionId, crons, savedAt = Date.now()){ const m = (globalThis.__AH.cronHolds ??= new Map()); if (crons.length === 0) m.delete(paneId); else m.set(paneId, { sessionId, savedAt, crons: JSON.parse(JSON.stringify(crons)) }); }\n" +
+              "export function savedSessionCronHolds(paneId, sessionId){ const h = globalThis.__AH.cronHolds?.get(paneId); return h && h.sessionId === sessionId ? JSON.parse(JSON.stringify(h)) : null; }\n",
+            loader: "js",
+          };
         case "./orchestration/usage-activity-refresh":
           return { contents: "export function nudgeUsageRefresh() {}\n", loader: "js" };
         case "./terminal-agent-notify":
@@ -841,6 +850,80 @@ async function main() {
       s.describe(T0 + 7 * 24 * 60 * MIN + MARGIN - 1) !== null && s.describe(T0 + 7 * 24 * 60 * MIN + MARGIN) === null,
     );
     check("cron: nonsense", fire("every day", T0) === null && fire("61 * * * *", T0) === null);
+    check("cron: a weekday range ending in 7 (Sunday)", fire("0 9 * * 1-7", T0) === new Date(2026, 10, 24, 9, 0).getTime());
+    const sunday = new Date(fire("0 9 * * 6-7", T0) ?? 0);
+    check("cron: Saturday to Sunday", sunday.getDay() === 6 && sunday.getHours() === 9);
+    check("cron: 7 alone is Sunday", new Date(fire("0 9 * * 7", T0) ?? 0).getDay() === 0);
+
+    // ── Saved across a restart ──
+    const DAY = 24 * 60 * MIN;
+    s = new scheduledWork.ScheduledWork();
+    cron({ cron: "*/5 * * * *", prompt: "poll" }, { id: "rec" });
+    cron({ cron: "30 10 * * *", prompt: "once", recurring: false }, { id: "one" });
+    cron({ cron: "whenever", recurring: false }, { id: "vague" });
+    const saved = s.savedCrons(T0);
+    check(
+      "the held crons are saved with their id, creation time, kind and fire time",
+      JSON.stringify(saved) ===
+        JSON.stringify([
+          { id: "rec", createdAt: T0, recurring: true, fireAt: null },
+          { id: "one", createdAt: T0, recurring: false, fireAt: T0 + 30 * MIN },
+          { id: "vague", createdAt: T0, recurring: false, fireAt: null },
+        ]),
+      saved,
+    );
+    let r2 = new scheduledWork.ScheduledWork();
+    let restoreNote = r2.restore(saved, T0 + 10 * MIN);
+    check(
+      "a restart holds them again, until the same times as before",
+      r2.describe(T0 + 10 * MIN) === "3 cron jobs" && JSON.stringify(r2.savedCrons(T0 + 10 * MIN)) === JSON.stringify(saved) && /3 cron jobs/.test(restoreNote ?? ""),
+      restoreNote,
+    );
+    r2 = new scheduledWork.ScheduledWork();
+    restoreNote = r2.restore(saved, T0 + 31 * MIN);
+    check(
+      "a one-shot whose time passed while Studio was closed is not held, and the log says why",
+      JSON.stringify(r2.savedCrons(T0 + 31 * MIN).map((c) => c.id)) === '["rec","vague"]' && /one dropped \(its time passed\)/.test(restoreNote ?? ""),
+      restoreNote,
+    );
+    r2 = new scheduledWork.ScheduledWork();
+    restoreNote = r2.restore(saved, T0 + 25 * 60 * MIN);
+    check("a one-shot with no readable time is not held past its 24 h", r2.describe(T0 + 25 * 60 * MIN) === "a cron job" && /vague dropped/.test(restoreNote ?? ""), restoreNote);
+    r2 = new scheduledWork.ScheduledWork();
+    restoreNote = r2.restore(saved, T0 + 7 * DAY);
+    check("a recurring cron past the runtime's 7-day expiry is not held", r2.describe(T0 + 7 * DAY) === null && /rec dropped \(expired after 7 days\)/.test(restoreNote ?? ""), restoreNote);
+    check("a hold already there is not restored twice", (() => { const again = new scheduledWork.ScheduledWork(); again.restore(saved, T0); return again.restore(saved, T0) === null && again.describe(T0) === "3 cron jobs"; })());
+    r2 = new scheduledWork.ScheduledWork();
+    r2.restore([{ id: "unnamed-1", createdAt: T0, recurring: true, fireAt: null }], T0);
+    r2.toolStarted("CronCreate", { cron: "0 * * * *" }, T0);
+    r2.toolFinished("CronCreate", { cron: "0 * * * *" }, "Created.", false, T0);
+    check("a new cron with no id does not take a restored stand-in's place", r2.describe(T0) === "2 cron jobs");
+
+    // CronDelete calls the transcript shows after the save.
+    const line = (at, id) =>
+      JSON.stringify({ type: "assistant", timestamp: new Date(at).toISOString(), message: { content: [{ type: "tool_use", id: "toolu_1", name: "CronDelete", input: id === null ? {} : { id } }] } });
+    const found = scheduledWork.cronDeletesInTranscript(
+      ['{"partial line', line(T0 - MIN, "old"), line(T0 + MIN, "rec"), line(T0 + 2 * MIN, null), '{"type":"user","message":{"content":"CronDelete"}}'].join("\n"),
+      T0,
+    );
+    check("the transcript's deletes after the save are read, not the ones before", JSON.stringify(found) === '{"ids":["rec"],"unnamed":1}', found);
+    r2 = new scheduledWork.ScheduledWork();
+    r2.restore(saved, T0);
+    const goneNote = r2.deletedElsewhere({ ids: ["rec", "made-there"], unnamed: 0 });
+    check(
+      "a cron deleted while Studio was closed is no longer held; an id made there says nothing of ours",
+      JSON.stringify(r2.savedCrons(T0).map((c) => c.id)) === '["one","vague"]' && /1 cron job deleted/.test(goneNote ?? ""),
+      goneNote,
+    );
+
+    // The 7-day cap ends a hold with one log line.
+    s = new scheduledWork.ScheduledWork();
+    cron({ cron: "*/5 * * * *" }, { id: "weekly" });
+    s.describe(T0 + 7 * DAY - 1);
+    check("no line before the cap", s.takeNotes().length === 0);
+    s.describe(T0 + 7 * DAY);
+    const capNotes = s.takeNotes();
+    check("one line when a hold ends at the 7-day cap", capNotes.length === 1 && /weekly held for 7 days/.test(capNotes[0]) && s.takeNotes().length === 0, capNotes);
   }
 
   // ── Sleep now (manual) ──
@@ -2139,6 +2222,93 @@ async function main() {
     H.alerts.some((a) => a.kind === "terminal.agent.failed") && H.chips.some((c) => c.paneId === "n2" && c.state === "error"),
   );
   notify.disposeAllTerminalAgentWatchers();
+
+  // ── Cron holds across a Studio restart ──
+  // The notifier is bundled a second time for the restarted Studio: nothing
+  // in memory survives, only the saved holds (the registry stub, standing for
+  // agent-session-starts.json) and the transcripts.
+  {
+    const panes = (ids) => ({ workspaceId: "ws-r", workspaceName: "R", panes: ids.map((paneId) => ({ paneId, tabId: "r", tabTitle: "R", excluded: false, runtimeHint: "claude" })) });
+    const ids = ["r1", "r2", "r3", "r4", "r5"];
+    const realNow = Date.now;
+    const T = realNow();
+    const iso = (at) => new Date(at).toISOString();
+    const transcript = (name, lines) => {
+      const file = path.join(dir, `${name}.jsonl`);
+      fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+      return file;
+    };
+    const cronDeleteLine = (at, id) => ({ type: "assistant", timestamp: iso(at), message: { content: [{ type: "tool_use", id: "toolu_x", name: "CronDelete", input: { id } }] } });
+    const before = notify;
+    before.syncTerminalNotifyPanes(panes(ids));
+    const create = (pane, session, input, id) => {
+      before.noteTerminalHookEvent(pane, "PreToolUse", { session_id: session, tool_name: "CronCreate", tool_input: input });
+      before.noteTerminalHookEvent(pane, "PostToolUse", { session_id: session, tool_name: "CronCreate", tool_input: input, tool_response: { id } });
+    };
+    for (const pane of ids) before.noteTerminalHookEvent(pane, "SessionStart", { session_id: `s-${pane}`, source: "startup" }, iso(T - 60 * MIN));
+    create("r1", "s-r1", { cron: "*/10 * * * *", prompt: "poll" }, "cron-r1");
+    const inFive = new Date(T + 5 * MIN);
+    create("r2", "s-r2", { cron: `${inFive.getMinutes()} ${inFive.getHours()} ${inFive.getDate()} ${inFive.getMonth() + 1} *`, prompt: "once", recurring: false }, "cron-r2");
+    create("r3", "s-r3", { cron: "0 * * * *" }, "cron-r3");
+    create("r4", "s-r4", { cron: "0 * * * *" }, "cron-r4");
+    create("r5", "s-r5", { cron: "0 * * * *" }, "cron-r5");
+    const saved = H.cronHolds ?? new Map();
+    check(
+      "a held cron is saved with the pane's session",
+      saved.get("r1")?.sessionId === "s-r1" && saved.get("r1")?.crons.length === 1 && saved.get("r1").crons[0].id === "cron-r1" && saved.get("r1").crons[0].recurring === true,
+      saved.get("r1"),
+    );
+    before.noteTerminalHookEvent("r5", "SessionEnd", { session_id: "s-r5", reason: "prompt_input_exit" });
+    check("a session the user ended forgets its saved holds", !saved.has("r5"));
+    // Quitting stops every agent: SessionEnd "other".
+    for (const pane of ["r1", "r2", "r3", "r4"]) before.noteTerminalHookEvent(pane, "SessionEnd", { session_id: `s-${pane}`, reason: "other" }, iso(T));
+    check("a quit keeps the saved holds for the next start", ["r1", "r2", "r3", "r4"].every((pane) => saved.has(pane)));
+    before.disposeAllTerminalAgentWatchers();
+
+    const after = await bundle(dir, path.join(MAIN_DIR, "terminal-agent-notify.ts"), "terminal-agent-notify-restarted");
+    after.syncTerminalNotifyPanes(panes(ids));
+    const held = (pane) => after.terminalAgentHibernationEvidence(pane).scheduledWork;
+    const judged = (pane) => shared.judgeAgentEvidence({ ...after.terminalAgentHibernationEvidence(pane), chipState: "idle" }, "claude");
+    check("a restored pane holds nothing before its session is back", ids.every((pane) => held(pane) === null));
+
+    // r1: resumed; its transcript has a CronDelete from before the save only.
+    const r1Transcript = transcript("s-r1", [cronDeleteLine(T - 2 * 60 * MIN, "cron-r1")]);
+    after.noteTerminalHookEvent("r1", "SessionStart", { session_id: "s-r1", source: "resume", transcript_path: r1Transcript }, iso(T + MIN));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    check("a resume of the same session after a restart holds its cron again", held("r1") === "a cron job" && judged("r1") === "scheduled-work", held("r1"));
+    after.noteTerminalHookEvent("r1", "SessionEnd", { session_id: "s-r1", reason: "other" }, iso(T));
+    check("the quit's SessionEnd, replayed from the hook backlog after the resume, ends nothing", held("r1") === "a cron job", held("r1"));
+
+    // r2: a one-shot whose time passed while Studio was closed.
+    try {
+      Date.now = () => realNow() + 10 * MIN;
+      after.noteTerminalHookEvent("r2", "SessionStart", { session_id: "s-r2", source: "resume" }, iso(T + 10 * MIN));
+      check("a one-shot cron whose time passed while Studio was closed holds nothing", held("r2") === null && judged("r2") !== "scheduled-work", held("r2"));
+    } finally {
+      Date.now = realNow;
+    }
+    check("and its saved copy is gone", !saved.has("r2"));
+
+    // r3: deleted while Studio was closed (`claude --resume` in another terminal).
+    const r3Transcript = transcript("s-r3", [cronDeleteLine(realNow() + 1_000, "cron-r3")]);
+    fs.utimesSync(r3Transcript, new Date(realNow() + 2_000), new Date(realNow() + 2_000));
+    after.noteTerminalHookEvent("r3", "SessionStart", { session_id: "s-r3", source: "resume", transcript_path: r3Transcript }, iso(T + MIN));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    check("a cron deleted while Studio was closed is not held", held("r3") === null && judged("r3") !== "scheduled-work", held("r3"));
+    check("and its saved copy is gone", !saved.has("r3"));
+
+    // r4: its session does not come back; the pane starts another.
+    after.noteTerminalHookEvent("r4", "SessionStart", { session_id: "s-new", source: "startup" }, iso(T + MIN));
+    check("a pane whose session does not come back holds nothing", held("r4") === null && judged("r4") !== "scheduled-work", held("r4"));
+    check("and the old session's saved holds are gone", !saved.has("r4"));
+    after.noteTerminalHookEvent("r4", "SessionStart", { session_id: "s-r4", source: "resume" }, iso(T + 2 * MIN));
+    check("a later resume of the old session finds nothing saved", held("r4") === null, held("r4"));
+
+    after.noteTerminalHookEvent("r1", "PreToolUse", { session_id: "s-r1", tool_name: "CronDelete", tool_input: { id: "cron-r1" } });
+    after.noteTerminalHookEvent("r1", "PostToolUse", { session_id: "s-r1", tool_name: "CronDelete", tool_input: { id: "cron-r1" } });
+    check("a CronDelete after the restart ends the hold and its saved copy", held("r1") === null && !saved.has("r1"), held("r1"));
+    after.disposeAllTerminalAgentWatchers();
+  }
 
   if (failures > 0) {
     console.error(`\n${failures} check(s) failed`);

@@ -22,14 +22,14 @@ import * as pty from "./pty-manager";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
 import { AgentComposerScreen, CLAUDE_PROMPT_FOOTER_RE, type ComposerReading } from "./agent-composer-screen";
 import { CodexRolloutTail, type CodexRolloutEvent } from "./codex-rollout-tail";
-import { latestSessionStart } from "./agent-session-registry";
+import { latestSessionStart, saveSessionCronHolds, savedSessionCronHolds } from "./agent-session-registry";
 import { lastAgentTurnAt, noteAgentTurn } from "./agent-turn-ledger";
 import { descendantProcessesWithCommands, type OwnedProcessIdentity } from "./owned-process-tree";
 import { emitTerminalAgentState, paneSourceKey, publish, rearm } from "./notify";
 import { nudgeUsageRefresh } from "./orchestration/usage-activity-refresh";
 import { signalAgentBoardChanged } from "./agent-board-signal";
 import { BackgroundWork, claudeBackgroundPaths, probeBackgroundFiles } from "./agent-background-work";
-import { ScheduledWork } from "./agent-scheduled-work";
+import { ScheduledWork, cronDeletesInTranscript } from "./agent-scheduled-work";
 import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-board";
 import { agentStepText } from "@shared/agent-step";
 import { STUDIO_MAILBOX_LABEL } from "@shared/studio-message";
@@ -279,6 +279,11 @@ interface PaneWatcher {
   scheduled: ScheduledWork;
   // The session those holds belong to, as its SessionStart named it.
   scheduledSession: string | null;
+  // When that SessionStart was written (the hook's own stamp), or 0.
+  scheduledSessionAt: number;
+  // The cron holds last saved with the pane's session record, so a restart
+  // holds them again; saved only when this changes.
+  savedCronsKey: string | null;
   // A dialog on screen in a hook-owned Claude with no tool call waiting (an
   // MCP server approval at startup): no hook announces it. Noticed only in
   // the startup window (dialogWindowUntil), when it was first seen; open
@@ -511,6 +516,8 @@ export function syncTerminalNotifyPanes(input: {
       draftSlash: false,
       scheduled: new ScheduledWork(),
       scheduledSession: null,
+      scheduledSessionAt: 0,
+      savedCronsKey: null,
       screenDialogAt: 0,
       dialogWindowUntil: 0,
       lastInterruptKeyAt: 0,
@@ -739,8 +746,10 @@ function resetAgentSession(w: PaneWatcher): void {
   clearBackground(w);
   w.backgroundSessionId = null;
   // Another agent in this pane inherits nothing the last one scheduled.
+  // The saved copy stays: only a resume of that session holds it again.
   w.scheduled.clear();
   w.scheduledSession = null;
+  w.scheduledSessionAt = 0;
   w.dialogWindowUntil = 0;
   w.lastProgramState = null;
   w.codexTurnSeen = false;
@@ -1565,10 +1574,13 @@ export function noteTerminalHookEvent(
   paneId: string,
   hookName: string,
   payload: Record<string, unknown> | null = null,
+  // The hook's own ISO stamp, from when the CLI wrote it.
+  writtenAt: string | null = null,
 ): void {
   const w = watchers.get(paneId);
   if (!w || w.excluded) return;
   const now = Date.now();
+  const hookAt = writtenAt ? Date.parse(writtenAt) : NaN;
   if (hookName === "CodexNotify") {
     handleCodexNotify(w, now, payload);
     return;
@@ -1679,6 +1691,7 @@ export function noteTerminalHookEvent(
           now,
         );
         if (scheduledNote) tanLog(`pane=${w.paneId} ${scheduledNote}`);
+        saveCronHolds(w, now, sessionId);
       }
       // The board shows the tool running now, not the last one that ran.
       if (w.pendingToolCalls === 0 && w.activity.tool !== null) noteActivity(w, { tool: null });
@@ -1734,13 +1747,17 @@ export function noteTerminalHookEvent(
       // scheduled-tasks docs) but not a pending wake-up: keep the crons held.
       // After /clear the same process may keep its wake-ups and crons (not
       // checked on the real CLI), so they stay. Any other start has nothing
-      // scheduled. Every hold kept here still ends on its own.
+      // scheduled. Every hold kept here still ends on its own. A resume after
+      // a Studio restart holds again what was saved for that session.
       if (source === "resume" && sessionId && (w.scheduledSession === null || w.scheduledSession === sessionId)) {
         w.scheduled.resumed();
+        restoreCronHolds(w, sessionId, stringField(payload, "transcript_path"), now);
       } else if (source !== "clear") {
         w.scheduled.clear();
       }
       w.scheduledSession = sessionId ?? null;
+      w.scheduledSessionAt = Number.isFinite(hookAt) ? hookAt : 0;
+      saveCronHolds(w, now, sessionId);
       w.screenDialogAt = 0;
       w.dialogWindowUntil = source === "startup" || source === "" ? now + STARTUP_DIALOG_WINDOW_MS : 0;
       noteActivity(w, { tool: null });
@@ -1748,27 +1765,88 @@ export function noteTerminalHookEvent(
       w.hookFollowUp = false;
       return;
     }
-    case "SessionEnd":
+    case "SessionEnd": {
       // Only a session the user ended (/exit, /clear, a logout). A stop for
       // memory (agent hibernation) or Codara quitting ends it as "other",
       // and its open asks must still be there when it is resumed.
-      if (/^(?:prompt_input_exit|clear|logout)$/.test(stringField(payload, "reason") ?? "")) {
+      const userEnded = /^(?:prompt_input_exit|clear|logout)$/.test(stringField(payload, "reason") ?? "");
+      if (userEnded) {
         emitAgentReport(w, { kind: "ended", sessionId, message: null });
       }
       if (sessionId === w.leadSessionId) w.leadSessionId = null;
       closeTurnSilently(w, now, "session end");
       w.pendingToolCalls = 0;
-      w.scheduled.clear();
+      // The end of the process before a resume (Codara quitting, replayed
+      // from the hook backlog after the restart) is not this one's end.
+      if (!(Number.isFinite(hookAt) && hookAt < w.scheduledSessionAt)) {
+        w.scheduled.clear();
+        // A session ended for another reason may be resumed (a restored
+        // pane): its saved holds stay for that resume.
+        if (userEnded) saveCronHolds(w, now, sessionId);
+      }
       // The session's background work ends with it.
       if (sessionId && sessionId === w.backgroundSessionId) {
         clearBackground(w);
         if (w.state === "idle" && w.lastEmittedState === "background") emitPaneState(w, "idle");
       }
       return;
+    }
     default:
       // SubagentStart / PreCompact: never a lead-turn boundary.
       return;
   }
+}
+
+// Saves the pane's cron holds with its session record when they changed. An
+// empty list forgets the pane's saved holds.
+function saveCronHolds(w: PaneWatcher, now: number, hookSessionId: string | null): void {
+  const sessionId = w.scheduledSession ?? hookSessionId;
+  if (!sessionId) return;
+  const crons = w.scheduled.savedCrons(now);
+  const key = crons.length === 0 ? "" : `${sessionId} ${JSON.stringify(crons)}`;
+  if (key === w.savedCronsKey) return;
+  w.savedCronsKey = key;
+  saveSessionCronHolds(w.paneId, sessionId, crons);
+}
+
+// Only the end of a long transcript is read: what the session did while
+// Studio was closed is at its end.
+const TRANSCRIPT_TAIL_BYTES = 8 * 1024 * 1024;
+
+async function transcriptTailSince(file: string, since: number): Promise<string | null> {
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const { size, mtimeMs } = await handle.stat();
+    if (mtimeMs <= since) return null;
+    const length = Math.min(size, TRANSCRIPT_TAIL_BYTES);
+    const buffer = Buffer.alloc(length);
+    await handle.read(buffer, 0, length, size - length);
+    return buffer.toString("utf8");
+  } finally {
+    await handle.close();
+  }
+}
+
+// A resume of the same session: hold again the crons saved for it, and drop
+// those its transcript shows deleted where Studio did not see it.
+function restoreCronHolds(w: PaneWatcher, sessionId: string, transcriptPath: string | null, now: number): void {
+  const saved = savedSessionCronHolds(w.paneId, sessionId);
+  if (!saved) return;
+  const note = w.scheduled.restore(saved.crons, now);
+  if (note) tanLog(`pane=${w.paneId} ${note}`);
+  if (!transcriptPath || !path.isAbsolute(transcriptPath) || w.scheduled.savedCrons(now).length === 0) return;
+  transcriptTailSince(transcriptPath, saved.savedAt).then(
+    (text) => {
+      if (text === null || watchers.get(w.paneId) !== w || w.scheduledSession !== sessionId) return;
+      const gone = w.scheduled.deletedElsewhere(cronDeletesInTranscript(text, saved.savedAt));
+      if (!gone) return;
+      tanLog(`pane=${w.paneId} ${gone}`);
+      saveCronHolds(w, Date.now(), sessionId);
+    },
+    () => {
+      // No transcript here (a remote session, a moved file): every hold still ends on its own.
+    },
+  );
 }
 
 function handleClaudeStop(
@@ -1973,6 +2051,12 @@ export function noteTerminalWillDispose(paneId: string): void {
   if (w.runtime && !w.excluded) signalAgentBoardChanged();
 }
 
+function scheduledWorkNow(w: PaneWatcher): string | null {
+  const described = w.scheduled.describe(Date.now());
+  for (const note of w.scheduled.takeNotes()) tanLog(`pane=${w.paneId} ${note}`);
+  return described;
+}
+
 // What agent hibernation (src/main/agent-hibernation.ts) needs to know about
 // a pane's agent: whether its turn ended, whether it waits on the user, and
 // whether text may sit unsent in its input box. Null for an unknown pane.
@@ -1999,7 +2083,7 @@ export function terminalAgentHibernationEvidence(paneId: string): AgentHibernati
     lastSubmitAt: w.lastSubmitAt,
     lastComposerClearAt: w.lastComposerClearAt,
     composerOnScreen: draftBelieved(w) ? composerOnScreen(w, Date.now()) : null,
-    scheduledWork: w.scheduled.describe(Date.now()),
+    scheduledWork: scheduledWorkNow(w),
     screenDialog: screenDialogOpen(w),
     lastOutputAt: w.lastOutputAt,
     // Hooks speak for Claude only; a program status report for any agent.
