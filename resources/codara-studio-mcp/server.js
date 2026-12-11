@@ -1155,13 +1155,13 @@ const LOOP_SCHEMA = {
 const WORKER_SCHEMA = {
   type: "object",
   description:
-    "Per-iteration worker config. Automation workers run on Cora's Pi runtime, so there is no engine or CLI choice: the model id alone selects the provider (claude-* models run on the Anthropic subscription, gpt-* models on the Codex subscription). You MUST always set model AND effort explicitly; a worker missing either is rejected, and a worker that supplies an 'engine' field is rejected too.",
-  required: ["model", "effort"],
+    "Run the installed CLI with its own sign-in and permissions. Set the harness, model and effort for each worker.",
+  required: ["harness", "model", "effort"],
   properties: {
+    harness: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
     model: {
       type: "string",
-      description:
-        "Provider-native model id (REQUIRED). Automation roster: 'claude-opus-5' (STANDARD workhorse, the default choice), 'claude-fable-5' (PREMIUM, strongest and most expensive), 'gpt-5.6-sol' (STANDARD frontier from the Codex side), 'gpt-5.6-terra' (Codex mid tier, balanced for everyday well-scoped work), 'gpt-5.6-luna' (Codex cheap tier, fast execution for clear repeatable tasks). An automation is configured once for a job whose shape is already known, so the cheaper Codex tiers are a real choice here: pick terra or luna for mechanical recurring work, and turn EFFORT down before reaching for a weaker model on work that is not mechanical. Reserve claude-fable-5 for genuinely hard work: subtle invariants, tricky concurrency, large refactors, algorithmic depth, or a bug a standard-tier worker already failed.",
+      description: "Exact model ID accepted by the selected CLI. Pi accepts provider/model.",
     },
     effort: { type: "string", enum: ["minimal", "low", "medium", "high", "xhigh", "max"], description: "Reasoning effort (REQUIRED)." },
     timeoutMinutes: { type: "number", description: "Hard per-iteration wall-clock ceiling in minutes." },

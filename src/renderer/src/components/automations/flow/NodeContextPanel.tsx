@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
-  AgentEffortLevel,
   AutomationLoopKind,
   AutomationTrigger,
   FolderTriggerEvent,
@@ -14,7 +13,7 @@ import type {
 } from "@shared/types";
 import { DEFAULT_ITERATION_TIMEOUT_MINUTES } from "@shared/types";
 import { Check, Field, Segmented } from "../FormKit";
-import { EFFORT_LABELS, WORKER_MODELS, workerEffortsFor } from "../worker-models";
+import { WorkerSettings } from "./WorkerSettings";
 import { LoomIcon } from "./FlowNodes";
 import {
   upstreamNodeIds,
@@ -601,39 +600,8 @@ function WorkerForm({
         />
       </Field>
 
-      <Group hint="Workers run on Cora's bundled runtime with your connected subscriptions.">
-        {/* Model + effort are required — every worker carries a concrete value.
-            A stored model outside the current roster renders as an explicit
-            "(unavailable)" option instead of silently showing the wrong pick. */}
-        <div style={{ display: "flex", gap: 10 }}>
-          <Field label="Model" grow>
-            <select className="spark-select" value={w.model ?? ""} onChange={(e) => setWorker({ model: e.target.value })}>
-              {w.model && !WORKER_MODELS.some((m) => m.id === w.model) && (
-                <option value={w.model}>{w.model} (unavailable)</option>
-              )}
-              {WORKER_MODELS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label} ({m.note})
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Effort" grow>
-            {/* Ladder gated per model (no GPT-5.6 variant takes minimal). A stored effort
-                outside the current model's ladder renders as an explicit
-                "(unavailable)" option rather than silently moving the pick. */}
-            <select className="spark-select" value={w.effort ?? ""} onChange={(e) => setWorker({ effort: e.target.value as AgentEffortLevel })}>
-              {w.effort && !workerEffortsFor(w.model).includes(w.effort) && (
-                <option value={w.effort}>{w.effort} (unavailable)</option>
-              )}
-              {workerEffortsFor(w.model).map((lvl) => (
-                <option key={lvl} value={lvl}>
-                  {EFFORT_LABELS[lvl]}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
+      <Group>
+        <WorkerSettings key={node.id} worker={w} onChange={setWorker} />
         <Field label="Per-pass timeout (minutes)">
           <input
             className="spark-input spark-mono"

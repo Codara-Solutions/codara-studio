@@ -1,3 +1,4 @@
+import { nativeWorkerProblem } from "@shared/automation-harness";
 import { addToMonthSpend, normalizeAutomationGuard, normalizeMonthSpend, seedMonthSpend } from "@shared/automation-guard";
 import { promises as fs, watch as fsWatch, type FSWatcher } from "node:fs";
 import { basename, join } from "node:path";
@@ -263,6 +264,7 @@ function isSkipRecord(value: unknown): value is AutomationSkipRecord {
 //     input.chatBackend pin, carrying chatModel/chatEffort over.
 // Idempotent for the current {model, effort, timeoutMinutes?} shape.
 interface LegacyLoomWorkerConfig {
+  harness?: string;
   engine?: string;
   model?: string;
   effort?: string;
@@ -319,6 +321,9 @@ function migrateWorker(
 /** True when a persisted worker config needs the Pi migration rewrite. */
 function workerNeedsMigration(worker: LegacyLoomWorkerConfig | undefined): boolean {
   if (!worker || typeof worker !== "object") return true;
+  // Native IDs are case-sensitive. Even an invalid harness must fail at launch,
+  // never turn into a legacy job by passing through the Pi migration.
+  if (worker.harness !== undefined) return false;
   return (
     worker.engine !== undefined ||
     typeof worker.model !== "string" ||
@@ -418,6 +423,43 @@ export async function listJobs(): Promise<ScheduledJob[]> {
   return [...(await loadJobs())];
 }
 
+// Both public entry points use this boundary. Legacy jobs retain the original
+// worker on edits, but new nodes and new jobs must select a CLI.
+function checkWorkers(input: CreateScheduledJobInput | UpdateScheduledJobInput, prior?: ScheduledJob): void {
+  if (input.worker === null || input.graph === null) throw new Error("Invalid automation worker or graph.");
+  if (prior && !input.worker && !input.graph) return;
+  const graph = input.graph ?? prior?.graph;
+  const nodes = graph?.nodes.filter((node) => node.kind === "worker");
+  if (nodes?.length === 0) return;
+  const check = (worker?: LoomWorkerConfig, legacy = false, access?: string, blocked?: string[]): void => {
+    if (legacy && worker?.harness === undefined) return;
+    const problem = nativeWorkerProblem(worker ?? {}, access, blocked);
+    if (problem) throw new Error(problem);
+  };
+  if (!nodes || input.worker) check(input.worker, !!prior && prior.worker.harness === undefined);
+  for (const node of nodes ?? []) {
+    const old = prior?.graph?.nodes.find((n) => n.id === node.id);
+    check(node.worker, old?.kind === "worker" && old.worker.harness === undefined, node.access, node.blockedTools);
+  }
+  // The single-node driver reads the flat fields. Keep them synchronized for
+  // graph-only edits and for callers updating just the flat worker.
+  const only = graph?.nodes.length === 1 ? graph.nodes[0] : undefined;
+  if (only?.kind !== "worker") return;
+  if (input.graph) {
+    if (input.worker && input.worker.harness !== only.worker.harness) throw new Error("Worker harness differs from the graph.");
+    input.worker = only.worker;
+    if (!input.prompt?.template) input.prompt = { template: only.prompt };
+  } else if (input.worker) {
+    check(input.worker, prior?.worker.harness === undefined, only.access, only.blockedTools);
+    input.graph = { ...graph!, nodes: [{ ...only, worker: input.worker }] };
+  }
+}
+
+export async function createAutomation(input: CreateScheduledJobInput): Promise<ScheduledJob> {
+  checkWorkers(input);
+  return createJob(input);
+}
+
 export async function createJob(input: CreateScheduledJobInput): Promise<ScheduledJob> {
   // A folder-triggered automation cannot arm against a path that does not yet
   // exist. Creating the explicitly configured watch directory is a reversible
@@ -478,6 +520,7 @@ export async function updateJob(input: UpdateScheduledJobInput): Promise<Schedul
   const jobs = cache ?? (await loadJobs());
   const target = jobs.find((job) => job.id === input.id);
   if (!target) throw new Error(`Scheduled job not found: ${input.id}`);
+  checkWorkers(input, target);
   // normalizeJob re-runs on the merged result so a caller-supplied partial
   // shape (e.g. a loop without stop) can't re-introduce a malformed record.
   const updated: ScheduledJob = normalizeJob({

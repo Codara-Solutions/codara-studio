@@ -1243,7 +1243,7 @@ async function main() {
     });
     check(
       "automation.create rejects a worker that still picks an engine",
-      Boolean(engineRejected.error) && /automations run on Pi/i.test(engineRejected.error?.message ?? ""),
+      Boolean(engineRejected.error) && /use harness, model and effort/i.test(engineRejected.error?.message ?? ""),
       JSON.stringify(engineRejected.error ?? engineRejected.result).slice(0, 200),
     );
     const effortRejected = await rpc(handshake, "automation.create", {

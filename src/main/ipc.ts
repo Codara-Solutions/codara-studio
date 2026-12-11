@@ -3201,8 +3201,8 @@ export function registerIpc(): void {
   handle(
     "scheduler:create",
     async (_e, input: CreateScheduledJobInput): Promise<ScheduledJob> => {
-      const { createJob } = await getScheduler();
-      return createJob(input);
+      const { createAutomation } = await getScheduler();
+      return createAutomation(input);
     },
   );
 

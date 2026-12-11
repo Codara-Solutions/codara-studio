@@ -4317,6 +4317,8 @@ export const FANOUT_EVENT = {
 export type WriteScopeSource = "manager" | "derived" | "fan-out";
 
 export interface WorkerTask {
+  /** Persists the selected CLI across retries and restarts. */
+  automationHarness?: AutomationHarness;
   id: string;
   runId: string;
   // Explicit retry/fallback lineage. When a task is replaced because its
@@ -5216,6 +5218,7 @@ export interface UpdateStepInput {
 }
 
 export interface CreateWorkerTaskInput {
+  automationHarness?: AutomationHarness;
   runId: string;
   stepId?: string;
   title: string;
@@ -5627,23 +5630,13 @@ export interface AutomationPrompt {
   template: string;
 }
 
-// ── Looms v2: direct-worker execution ──────────────────────────────────────
-// Automations no longer launch manager-orchestrated runs. Each iteration runs
-// ONE worker directly (RunState.executionMode === "direct") on the bundled Pi
-// runtime — the same harness Cora chats use. There is no engine choice: the
-// model id alone selects the subscription provider (claude-* runs on Pi's
-// anthropic provider, gpt-* on openai-codex), so a worker is fully described
-// by MODEL and EFFORT. Legacy persisted jobs that still carry an `engine`
-// field are migrated by scheduler.normalizeJob (the field is dropped; a
-// missing model backfills from the legacy engine).
+export type AutomationHarness = TerminalAgentRuntime;
 
-/** Per-loom worker configuration (the Worker node in the flow editor).
- *  Runs on the bundled Pi runtime; model + effort are the only knobs. */
 export interface LoomWorkerConfig {
-  /** Provider-native model id. claude-* ids run via Pi's anthropic provider,
-   *  gpt-* ids via openai-codex. Always concrete post-normalize. */
+  /** Absent on existing jobs that use the bundled Pi worker. Explicit
+   *  "pi" runs the plain Pi CLI with the user's own configuration. */
+  harness?: AutomationHarness;
   model: string;
-  /** Reasoning effort (Pi thinking level). Always concrete post-normalize. */
   effort: AgentEffortLevel;
   /** Hard per-iteration wall-clock ceiling enforced by the loop watchdog,
    *  in minutes. Default DEFAULT_ITERATION_TIMEOUT_MINUTES. */
@@ -5914,6 +5907,7 @@ export interface AgentLoopSignal {
 
 /** Live automation worker descriptor for the Hub's Workers sub-tab. */
 export interface AutomationWorkerInfo {
+  harness?: AutomationHarness;
   automationId: string;
   automationName: string;
   runId: string;
@@ -5933,9 +5927,7 @@ export interface AutomationWorkerInfo {
    *  leaves them undefined, which renders identically to today). */
   nodeId?: string;
   nodeLabel?: string;
-  /** Transport running this worker: always "pi-rpc" (the bundled Pi
-   *  harness); retired legacy transport values may survive in old logs. */
-  transport?: "pi-rpc" | "agent-sdk" | "app-server";
+  transport?: "cli" | "pi-rpc" | "agent-sdk" | "app-server";
   /** Ordered human-readable activity and raw provider event logs. */
   stdoutLogPath?: string;
   rawLogPath?: string;
@@ -5943,6 +5935,7 @@ export interface AutomationWorkerInfo {
 
 /** run-store.startDirectWorkerRun input — first iteration / isolate mode. */
 export interface StartDirectWorkerRunInput {
+  harness?: AutomationHarness;
   workspaceId: string;
   workspaceName?: string;
   cwd: string;
@@ -6017,6 +6010,7 @@ export interface DirectNodeLaunch {
 
 /** run-store.addDirectIteration input — same-run chaining (isolate=false). */
 export interface AddDirectIterationInput {
+  harness?: AutomationHarness;
   runId: string;
   prompt: string;
   model: string; // provider-native id; selects the Pi provider (claude-*/gpt-*)

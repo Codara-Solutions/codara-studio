@@ -90,6 +90,9 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
     await page.getByLabel("What it should do").fill("Tidy the readme and fix broken links.");
     await expect(create).toBeEnabled();
 
+    await builder.getByLabel("Harness", { exact: true }).selectOption("codex");
+    await builder.getByLabel("Model", { exact: true }).selectOption("gpt-5.6-terra");
+    await builder.getByLabel("Effort", { exact: true }).selectOption("high");
     await page.getByLabel("When it starts").selectOption("daily");
     await expect(preview.locator(".automation-builder__times > div")).toHaveCount(3);
     await expect(preview).toContainText("On its schedule, worst case about €62.00 $77.50 a month");
@@ -120,6 +123,7 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
     await clickAttached(create);
     await expect(page.locator(".automation-row", { hasText: "Nightly readme tidy" })).toBeVisible();
     const made = await savedJob(userDataDir, "Nightly readme tidy");
+    expect(made.worker).toEqual({ harness: "codex", model: "gpt-5.6-terra", effort: "high" });
     expect(made.trigger).toEqual({ kind: "cron", expr: "30 3 * * *" });
     expect(made.loop).toMatchObject({ kind: "until", stop: { budgetUsd: 2.5, untilTestsPass: true, testCommand: "npm test", maxIterations: 15 } });
     expect(made.guard).toEqual({ monthlyCapUsd: 25, pauseAfterFailures: 3 });
@@ -133,6 +137,10 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
     await newAutomation();
     await page.getByLabel("Name", { exact: true }).fill("Carried over");
     await page.getByLabel("What it should do").fill("Review the open issues.");
+    await builder.getByLabel("Harness", { exact: true }).selectOption("pi");
+    await builder.getByLabel("Model", { exact: true }).selectOption("");
+    await expect(create).toBeDisabled();
+    await builder.getByLabel("Model ID", { exact: true }).fill("Provider/CustomModel");
     await page.getByLabel("When it starts").selectOption("weekdays");
     await page.getByLabel("Only if", { exact: true }).fill("./ready.sh");
     await page.getByLabel("Monthly cap", { exact: true }).fill("12");
@@ -144,6 +152,7 @@ test("a sentence becomes an automation, and can carry on in the flow editor", as
     await clickAttached(create);
     await expect(page.locator(".automation-row", { hasText: "Carried over" })).toBeVisible();
     const carried = await savedJob(userDataDir, "Carried over");
+    expect(carried.worker).toEqual({ harness: "pi", model: "Provider/CustomModel", effort: "medium" });
     expect(carried.trigger).toMatchObject({ kind: "cron", expr: "0 2 * * 1-5" });
     expect(carried.loop).toMatchObject({ kind: "once", stop: { budgetUsd: 2.5 } });
     expect(carried.guard).toEqual({ monthlyCapUsd: 15 });

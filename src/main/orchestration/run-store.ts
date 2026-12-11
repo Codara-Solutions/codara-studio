@@ -2566,6 +2566,7 @@ export async function startDirectWorkerRun(input: StartDirectWorkerRunInput): Pr
     prompt: input.prompt,
     model: input.model,
     effort: input.effort,
+    harness: input.harness,
     loomNodeId: input.loomNodeId,
     access: input.access,
     blockedTools: input.blockedTools,
@@ -2729,6 +2730,7 @@ export async function addDirectIteration(input: AddDirectIterationInput): Promis
     prompt: directPrompt,
     model: input.model,
     effort: input.effort,
+    harness: input.harness,
     loomNodeId: input.loomNodeId,
     access: input.access,
     blockedTools: input.blockedTools,
@@ -2773,6 +2775,7 @@ async function launchDirectIterationTask(opts: {
   prompt: string;
   model: string;
   effort?: AgentEffortLevel;
+  harness?: LoomWorkerConfig["harness"];
   loomNodeId?: string;
   access?: "full" | "edits" | "readonly";
   blockedTools?: string[];
@@ -2787,7 +2790,7 @@ async function launchDirectIterationTask(opts: {
       {
         nodeId: opts.loomNodeId ?? "w0",
         template: opts.prompt,
-        worker: { model: opts.model, effort: opts.effort ?? "medium" },
+        worker: { harness: opts.harness, model: opts.model, effort: opts.effort ?? "medium" },
         access: opts.access,
         blockedTools: opts.blockedTools,
         // collab is intentionally omitted: a single-node launch has no peers.
@@ -2860,11 +2863,10 @@ async function launchDirectNodeTasks(
   const freshPass = _opts?.freshPass === true;
   let run = await requireRun(runId);
 
-  // Looms on Pi: a node's runtime family is derived from its model id (gpt-* →
-  // codex provider, everything else → claude provider). No install detection —
-  // the Pi runtime ships with the app.
-  const runtimeOf = (worker: LoomWorkerConfig): WorkerRuntime =>
-    loomRuntimeForModel(worker.model);
+  // Runtime family is still used for cost estimates. The CLI itself is pinned
+  // separately so even a custom model ID cannot change the launch.
+  const runtimeOf = ({ harness, model }: LoomWorkerConfig): WorkerRuntime =>
+    harness === "claude" || harness === "codex" || harness === "grok" ? harness : loomRuntimeForModel(model);
 
   // Render every launching node's prompt from its template through the pure
   // renderNodePrompt: pass vars + the {{node:<id>}} outputs map + this node's
@@ -2965,6 +2967,7 @@ async function launchDirectNodeTasks(
       title: passTitle,
       description: decorated[i],
       runtimePreference: runtimeOf(node.worker),
+      automationHarness: node.worker.harness,
       modelHint: node.worker.model,
       effortHint: loomEffortToWorkerEffort(node.worker.effort),
       allowedPaths: [],
@@ -15188,6 +15191,7 @@ export async function createWorkerTask(input: CreateWorkerTaskInput): Promise<Ru
     councilRole: input.councilRole,
     createdBy: input.createdBy ?? "user",
     loomNodeId: input.loomNodeId,
+    automationHarness: input.automationHarness,
     accessHint: input.accessHint,
     blockedToolsHint: input.blockedToolsHint,
     collabMailDirHint: input.collabMailDirHint,
@@ -15386,7 +15390,7 @@ export async function prepareWorkerTask(input: PrepareWorkerTaskInput): Promise<
   }
   const priorHandoffs = await collectPriorWorkerHandoffs(run, task);
   const priorVerifierRound = await collectPriorVerifierRound(run, task);
-  const prompt = renderWorkerPrompt({
+  const prompt = run.automationId && task.automationHarness !== undefined ? task.description : renderWorkerPrompt({
     cwd: effectiveCwd,
     run,
     step,
@@ -15537,6 +15541,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   }
 
   const isAutomationRun = run.executionMode === "direct" && Boolean(run.automationId);
+  const nativeAutomation = isAutomationRun && task.automationHarness !== undefined;
 
   const paths = workerArtifactPaths(run.id, task.stepId, task.id, attempt.id);
   await fs.mkdir(paths.attemptDir, { recursive: true });
@@ -15557,8 +15562,8 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     (task.runtimePreference === "claude" || task.runtimePreference === "codex" || task.runtimePreference === "grok");
   // Direct chats keep the user's exact model selection. Managed workers use
   // the enabled roster; automation workers keep their validated model hints.
-  // All three paths run on Pi. Shell/manual keep the plain pty escape hatch.
   const isPiWorker =
+    !nativeAutomation &&
     !fakeWorkflowWorker &&
     !fakePiWorker &&
     (task.runtimePreference === "claude" ||
@@ -15612,7 +15617,9 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     );
   }
   if (workerLaunchAborted(attempt.id)) return run;
-  const command = fakeWorkflowWorker
+  const command = nativeAutomation
+    ? `${task.automationHarness} CLI (${task.modelHint}, ${task.effortHint})`
+    : fakeWorkflowWorker
     ? "fake workflow worker"
     : fakePiWorker
       ? "fake Pi worker"
@@ -15628,7 +15635,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
   attempt.failureKind = undefined;
   attempt.command = command;
   attempt.runtime = launchRuntime;
-  attempt.model = piWorkerModel ?? sanitizeWorkerModelHint(task.modelHint?.trim() || undefined);
+  attempt.model = nativeAutomation ? task.modelHint : piWorkerModel ?? sanitizeWorkerModelHint(task.modelHint?.trim() || undefined);
   attempt.promptPath = paths.promptMd;
   attempt.stdoutLogPath = paths.stdoutLog;
   attempt.stderrLogPath = paths.stderrLog;
@@ -15765,7 +15772,9 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     contextWindowTokens?: number;
   };
   try {
-    result = fakeWorkflowWorker
+    result = nativeAutomation
+      ? await runNativeAutomation(run, task, attempt, paths, command)
+      : fakeWorkflowWorker
       ? await runFakeWorkflowWorkerSession({ run, task, attemptId: attempt.id, paths, command })
       : fakePiWorker
       ? await runFakePiWorkerSession({ run, task, attemptId: attempt.id, paths, command })
@@ -15996,7 +16005,8 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
     }
   }
 
-  if (runAlreadyEnded) return run;
+  // A native automation owns its CLI choice. Only the graph may request a retry.
+  if (runAlreadyEnded || nativeAutomation) return run;
 
   run = await reviewWorkerReportArtifact({
     run,
@@ -22154,6 +22164,42 @@ async function workflowResultProblem(
     return checked.ok ? null : checked.errors.join("; ");
   } catch (err) {
     return `the result could not be read (${err instanceof Error ? err.message : String(err)})`;
+  }
+}
+
+async function runNativeAutomation(
+  run: RunState,
+  task: WorkerTask,
+  attempt: WorkerAttempt,
+  paths: WorkerArtifactPaths,
+  command: string,
+): Promise<{ exitCode: number; error?: string; costUsd?: number }> {
+  const attemptId = attempt.id;
+  const controller = new AbortController();
+  activeWorkerProcesses.set(attemptId, {
+    runId: run.id, stepId: task.stepId, workerTaskId: task.id, attemptId, command,
+    processGenerationId: randomUUID(), inputCapability: "none", write: () => undefined,
+    kill: () => controller.abort(),
+  });
+  try {
+    if (workerLaunchAborted(attemptId) || !(await markAttemptRunning(run.id, task.id, attemptId, new Date().toISOString()))) {
+      return { exitCode: 1, error: "Worker stopped before launch." };
+    }
+    if (runProjectPolicyMode(run) !== "trusted") throw new Error("CLI automations require a trusted workspace.");
+    const { runAutomationCli } = await import("./automation-cli");
+    const { summary, costUsd } = await runAutomationCli(task, attempt.cwd, controller.signal);
+    await recordWorkerOutput(run, task, attemptId, paths, "stdout", summary);
+    controller.signal.throwIfAborted();
+    await fs.writeFile(paths.finalReportJson, JSON.stringify({ status: "complete", summary }));
+    return { exitCode: 0, costUsd };
+  } catch (error) {
+    const { redactSecrets } = await import("@shared/git-fix");
+    const summary = redactSecrets(error instanceof Error ? error.message : String(error));
+    await recordWorkerOutput(run, task, attemptId, paths, "stderr", summary);
+    await fs.writeFile(paths.finalReportJson, JSON.stringify({ status: "failed", summary }));
+    return { exitCode: 1, error: summary };
+  } finally {
+    activeWorkerProcesses.delete(attemptId);
   }
 }
 

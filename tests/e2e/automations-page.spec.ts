@@ -6,16 +6,11 @@ import { join } from "node:path";
 
 // Smoke for the rebuilt Automations page and the Cora Hub tab.
 //
-// Automations: the empty state teaches creation-via-chat and offers manual
-// creation; "New automation" reaches the flow editor; a worker node's config
-// panel exposes model + effort only (workers run on the bundled Pi runtime,
-// so there is no engine choice and no install/auth badges).
-//
 // Cora Hub: the tab bar's ✦ Cora button opens a real tab (no popover) with
 // the workspace's Cora home surface. No message is ever sent, so no backend
 // is required.
 
-test("automations page: empty state, editor, and Pi-only worker knobs", async () => {
+test("automations page with harness, model and effort in the flow editor", async () => {
   test.setTimeout(90_000);
   const { userDataDir } = await prepareElectronWorkspace("spark-automations-page-e2e-");
 
@@ -29,18 +24,7 @@ test("automations page: empty state, editor, and Pi-only worker knobs", async ()
     // Open the Automations page via its global chord.
     await page.keyboard.press(automationsChord());
 
-    // Empty state: an invitation that teaches creation-via-chat, with manual
-    // creation as the secondary path.
-    await expect(
-      page.getByText("This project can keep working while you're away", { exact: true }),
-    ).toBeVisible();
-    // The teaching copy appears in both the rail and the stage empty state.
-    await expect(
-      page.getByText(/Ask Cora in any chat to automate something recurring/).first(),
-    ).toBeVisible();
-
-    // There is no design-with-Cora surface inside automations anymore.
-    await expect(page.getByRole("button", { name: /Design with Cora/ })).toHaveCount(0);
+    await expect(page.getByText(/Pick a harness and model/)).toBeVisible();
 
     // "New automation" opens the sentence with the proven workflows under it, and
     // the flow editor is one click away.
@@ -50,24 +34,14 @@ test("automations page: empty state, editor, and Pi-only worker knobs", async ()
     await expect(page.getByRole("button", { name: /Start blank/ })).toBeVisible();
     await clickAttached(page.getByRole("button", { name: "Open in flow editor", exact: true }));
 
-    // The worker node's config panel: model + effort selects, no engine
-    // segmented control and no install/auth badges.
     await clickAttached(page.locator(".react-flow__node-worker"));
-    // The panel's two selects are model then effort (Field wraps each in a
-    // label whose text Playwright folds together with the options, so target
-    // the controls directly).
-    const selects = page.locator("select.spark-select");
-    await expect(selects).toHaveCount(2);
-    const modelSelect = selects.nth(0);
-    await expect(modelSelect).toBeVisible();
-    await expect(modelSelect.locator("option", { hasText: "Opus 5" })).toHaveCount(1);
-    await expect(modelSelect.locator("option", { hasText: "Fable 5" })).toHaveCount(1);
-    await expect(modelSelect.locator("option", { hasText: "GPT-5.6 Sol" })).toHaveCount(1);
-    await expect(selects.nth(1)).toBeVisible();
-    await expect(selects.nth(1).locator("option", { hasText: "Medium" })).toHaveCount(1);
-    await expect(page.getByRole("button", { name: "Claude", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Codex", exact: true })).toHaveCount(0);
-    await expect(page.getByText(/isn't installed/)).toHaveCount(0);
+    const harness = page.getByLabel("Harness", { exact: true });
+    const model = page.getByLabel("Model", { exact: true });
+    await expect(harness).toHaveValue("claude");
+    await expect(model).toHaveValue("claude-opus-5");
+    await harness.selectOption("codex");
+    await expect(model).toHaveValue("gpt-5.6-sol");
+    await expect(page.getByLabel("Effort", { exact: true })).toHaveValue("medium");
 
     // Prompt variables still explain themselves on hover (and through
     // aria-describedby for keyboard/screen-reader users).

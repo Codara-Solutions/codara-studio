@@ -252,6 +252,7 @@ test("clicking a system notification lands on its target for every target type",
               name,
               trigger: { kind: "manual" },
               input: { workspaceId, workspaceName, cwd },
+              worker: { harness: "claude", model: "claude-opus-5", effort: "medium" },
               enabled: false,
             });
           await make(names[0]);

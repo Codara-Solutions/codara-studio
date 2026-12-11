@@ -569,8 +569,7 @@ function sortedEqual(actual, expected, label) {
     const automation = await listTools("automation", RUN);
     sortedEqual(automation.tools, [...STUDIO_TOOLS, ...AUTOMATION_TOOLS], "automation roster mismatch");
 
-    // Looms on Pi: the worker schema is model + effort only. No engine choice
-    // exists anywhere in the automation surface.
+    // Every new worker pins a native harness.
     const createAutomation = automation.definitions.find(
       (tool) => tool.name === "codara_create_automation",
     );
@@ -584,8 +583,8 @@ function sortedEqual(actual, expected, label) {
     const workerSchema = createAutomation.inputSchema.properties.worker;
     sortedEqual(
       workerSchema.required,
-      ["model", "effort"],
-      "worker schema must require exactly model + effort",
+      ["harness", "model", "effort"],
+      "worker schema must require harness, model and effort",
     );
     assert.ok(
       !("engine" in workerSchema.properties),
@@ -593,20 +592,10 @@ function sortedEqual(actual, expected, label) {
     );
     sortedEqual(
       Object.keys(workerSchema.properties),
-      ["model", "effort", "timeoutMinutes"],
+      ["harness", "model", "effort", "timeoutMinutes"],
       "worker schema property set mismatch",
     );
-    assert.match(
-      workerSchema.description,
-      /run on Cora's Pi runtime/,
-      "worker schema must state that automation workers run on Cora's Pi runtime",
-    );
-    for (const modelId of ["claude-opus-5", "claude-fable-5", "gpt-5.6-sol"]) {
-      assert.ok(
-        workerSchema.properties.model.description.includes(modelId),
-        `worker model description must name ${modelId}`,
-      );
-    }
+    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "antigravity"], "harness choices");
     assert.deepStrictEqual(
       workerSchema.properties.effort.enum,
       ["minimal", "low", "medium", "high", "xhigh", "max"],

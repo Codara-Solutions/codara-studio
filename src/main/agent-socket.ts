@@ -192,6 +192,7 @@ import {
   type CrossWorkspaceDecision,
 } from "./cross-workspace-terminals";
 import { crossWorkspaceApprover } from "./cross-workspace-ipc";
+import { nativeWorkerProblem } from "@shared/automation-harness";
 import type { CrossWorkspaceAction } from "@shared/cross-workspace";
 import {
   CODEX_MODEL_CATALOG,
@@ -7244,8 +7245,9 @@ function validateConcreteWorker(
     return `${label} requires a worker config with an explicit model and effort`;
   }
   if (worker.engine !== undefined) {
-    return `${label} sets 'engine', but automations run on Pi; pick model and effort only (drop the engine field; claude-* models use the Anthropic subscription, gpt-* models use the Codex subscription)`;
+    return `${label} sets 'engine'. Use harness, model and effort.`;
   }
+  if ("harness" in worker) return nativeWorkerProblem(worker as LoomWorkerConfig);
   if (typeof worker.model !== "string" || worker.model.trim().length === 0) {
     return `${label} must set an explicit model (${ALLOWED_WORKER_MODELS.join(", ")}), a blank/default model is not allowed`;
   }
@@ -7573,7 +7575,7 @@ async function handleAutomationCreate(
     return errorResponse(
       id,
       ERR_INVALID_PARAMS,
-      "worker is required: set an explicit model and effort (automations run on Cora's Pi runtime)",
+      "worker is required. Set harness, model and effort.",
     );
   }
   const tlwErr = await validateTriggerLoopWorker({ trigger, loop, worker });
@@ -7646,8 +7648,8 @@ async function handleAutomationCreate(
     createdByRunId: run.automationId ? undefined : run.id,
   };
   try {
-    const { createJob } = await getScheduler();
-    const job = await createJob(createInput);
+    const { createAutomation } = await getScheduler();
+    const job = await createAutomation(createInput);
     return successResponse(id, { created: summarizeJob(job) });
   } catch (err) {
     return errorResponse(id, ERR_INVALID_PARAMS, (err as Error).message);
@@ -7688,7 +7690,7 @@ function describeUpdate(existing: ScheduledJob, update: UpdateScheduledJobInput)
     const w = update.worker;
     const ew = existing.worker;
     const fmt = (x?: LoomWorkerConfig): string =>
-      x ? [x.model, x.effort].filter(Boolean).join("/") : "(unset)";
+      x ? [x.harness ?? "Bundled Pi", x.model, x.effort].filter(Boolean).join("/") : "(unset)";
     lines.push(`worker: ${fmt(ew)} → ${fmt(w)}`);
   }
   if (update.precheck !== undefined) {

@@ -9,6 +9,7 @@ import type {
   ScheduledJob,
 } from "@shared/types";
 import { DEFAULT_AGENT_MAX_ITERATIONS } from "@shared/types";
+import { HARNESS_LABELS } from "@shared/automation-harness";
 import { workerModelLabel } from "./worker-models";
 
 // Shared presentation vocabulary for the Automations surfaces (Hub list +
@@ -129,7 +130,7 @@ export function capLabel(job: ScheduledJob): string {
 // model/effort (worker configs, live AutomationWorkerInfo rows).
 export function workerSummary(worker: Partial<LoomWorkerConfig> | undefined): string {
   if (!worker) return "Worker";
-  const parts: string[] = [workerModelLabel(worker.model)];
+  const parts = [worker.harness ? HARNESS_LABELS[worker.harness] : "Bundled Pi (legacy)", workerModelLabel(worker.model)];
   if (worker.effort) parts.push(worker.effort);
   return parts.join(" · ");
 }
@@ -150,7 +151,7 @@ export function jobWorkerSummary(job: ScheduledJob): string {
   if (workers.length === 1) return workerSummary(workers[0].worker);
   const counts = new Map<string, number>();
   for (const w of workers) {
-    const word = workerModelLabel(w.worker.model);
+    const word = workerSummary({ ...w.worker, effort: undefined });
     counts.set(word, (counts.get(word) ?? 0) + 1);
   }
   const models = [...counts.entries()]

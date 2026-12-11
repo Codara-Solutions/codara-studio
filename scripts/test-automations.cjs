@@ -545,6 +545,37 @@ async function main() {
   };
   const asideCopies = (home) => fs.readdirSync(home).filter((name) => name.startsWith("scheduler.json.corrupt-"));
 
+  {
+    const history = [{ runId: "old-run", status: "complete", summary: "previous result" }];
+    const base = { name: "fixture", trigger: { kind: "manual" }, input: fakeInput };
+    const legacy = { ...base, id: "original", history, worker: { model: "claude-opus-5", effort: "medium" } };
+    const { home, sched: jobs } = await freshScheduler(JSON.stringify({ jobs: [legacy] }));
+    const worker = { harness: "pi", model: "Provider/Model-ID", effort: "medium" };
+    await assert.rejects(jobs.createAutomation(base), /harness/);
+    await assert.rejects(jobs.createAutomation({ ...base, worker: { ...worker, harness: "unknown" } }), /harness/);
+    await assert.rejects(jobs.createAutomation({ ...base, worker: { ...worker, model: "--skip" } }), /model/);
+    await assert.rejects(jobs.createAutomation({ ...base, worker: { ...worker, harness: "grok", effort: "max" } }), /effort/);
+    const edited = await jobs.updateJob({ id: legacy.id, name: "rename only" });
+    assert.equal(edited.worker.harness, undefined);
+    assert.deepStrictEqual(edited.history, history);
+    const created = await jobs.createAutomation({ ...base, worker });
+    const graph = created.graph;
+    await assert.rejects(jobs.updateJob({ id: created.id, worker: legacy.worker }), /harness/);
+    await assert.rejects(jobs.updateJob({
+      id: created.id, graph: { ...graph, nodes: [{ ...graph.nodes[0], access: "readonly" }] },
+    }), /restricts tools/);
+    const file = path.join(home, "restart.cjs");
+    await bundleScheduler(file);
+    const reloaded = require(file);
+    assert.deepStrictEqual((await reloaded.getJob(created.id)).graph.nodes[0].worker, worker);
+    const converted = await reloaded.updateJob({ id: legacy.id, worker });
+    assert.deepStrictEqual(converted.graph.nodes[0].worker, worker);
+    assert.deepStrictEqual(converted.history, history);
+    fs.rmSync(home, { recursive: true, force: true });
+    console.log("  PASS native harness persistence, legacy history and tool restrictions");
+    passed++;
+  }
+
   // 3) Per-second cron triggers on a fake clock: node:test's mock timers drive
   // Date and croner's timers alike, so where a second boundary falls is set
   // here, not by how busy the machine is. A seeded loop that is mid-run gives
