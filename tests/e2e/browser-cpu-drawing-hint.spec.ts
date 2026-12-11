@@ -42,23 +42,29 @@ const HEAVY_PAGE = `<!doctype html><title>Aurora</title>
 </script></body>`;
 
 async function launch(home: string): Promise<{ app: ElectronApplication; page: Page }> {
-  const app = await electron.launch({
-    args: ["."],
-    env: {
-      ...process.env,
-      CODARA_HOME_DIR: home,
-      SPARK_HOME_DIR: home,
-      SPARK_USER_DATA_DIR: home,
-      SPARK_SKIP_LEGACY_MIGRATION: "1",
-      SPARK_NO_SHELL_INTEGRATION: "1",
-      SPARK_ALLOW_MULTI: "1",
-      CODARA_E2E_GPU_DRAWING_OPT_IN: "1",
-    },
-  });
-  const page = await app.firstWindow();
-  await expect(page.getByText("Heavy web", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-  await sizeWindow(app, page, 1400);
-  return { app, page };
+  const env = {
+    ...process.env,
+    CODARA_HOME_DIR: home,
+    SPARK_HOME_DIR: home,
+    SPARK_USER_DATA_DIR: home,
+    SPARK_SKIP_LEGACY_MIGRATION: "1",
+    SPARK_NO_SHELL_INTEGRATION: "1",
+    SPARK_ALLOW_MULTI: "1",
+    CODARA_E2E_GPU_DRAWING_OPT_IN: "1",
+  } as Record<string, string>;
+  // The developer's own override would decide the drawing instead of the plan.
+  delete env.CODARA_WAYLAND_HARDWARE_ACCELERATION;
+  const app = await electron.launch({ args: ["."], env });
+  try {
+    const page = await app.firstWindow();
+    await expect(page.getByText("Heavy web", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+    await sizeWindow(app, page, 1400);
+    return { app, page };
+  } catch (error) {
+    // The caller never got the app, so nothing else would close it.
+    await app.close().catch(() => undefined);
+    throw error;
+  }
 }
 
 async function sizeWindow(app: ElectronApplication, page: Page, width: number) {
@@ -82,6 +88,7 @@ async function openBrowserTab(page: Page, url: string) {
 const prefs = (page: Page) => page.evaluate(() => window.spark.preferences.load());
 
 test("a page heavy to draw on the CPU says so once, opens the setting, and stays quiet once closed", async () => {
+  test.skip(process.env.SPARK_E2E_BACKGROUND !== "1", "the drawing plan this spec needs is honoured only in a background e2e run");
   test.setTimeout(180_000);
   const root = await mkdtemp(join(tmpdir(), "codara-cpu-hint-"));
   const home = join(root, "home");

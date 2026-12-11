@@ -271,8 +271,8 @@ function sourceChecks() {
   check("only the decision disables acceleration", (index.match(/app\.disableHardwareAcceleration\(\)/g) ?? []).length === 1 && /const gpuDrawing = decideGpuDrawingAtStartup\(usesNativeWayland \|\| gpuDrawingOptInForE2e\);\s*if \(!gpuDrawing\.hardware\) \{[\s\S]{0,300}app\.disableHardwareAcceleration\(\);/.test(index));
   check("the old env-only gate is gone", !/CODARA_WAYLAND_HARDWARE_ACCELERATION !== "1"/.test(index));
   check(
-    "only an e2e run can plan as on native Wayland",
-    /const gpuDrawingOptInForE2e = E2E_BACKGROUND && process\.env\.CODARA_E2E_GPU_DRAWING_OPT_IN === "1";/.test(index),
+    "only an e2e run of an app that is not installed can plan as on native Wayland",
+    /const gpuDrawingOptInForE2e =\s+E2E_BACKGROUND && !app\.isPackaged && process\.env\.CODARA_E2E_GPU_DRAWING_OPT_IN === "1";/.test(index),
   );
   const lockGate = index.indexOf("if (!ownsSingleInstanceLock) {", ready);
   const safety = index.indexOf("startGpuDrawingSafetyNet();");
