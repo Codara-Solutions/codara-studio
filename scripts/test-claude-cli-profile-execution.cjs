@@ -143,6 +143,47 @@ async function main() {
   // The pane builder keeps the variable: it is not a credential route.
   assert.equal(mod.buildClaudeCliProfileEnvironment(on, exactConfigDir)[DIALOG], "1");
 
+  // The agent pane's startup line runs this between the agent and the shell
+  // the person types into. Real shells: what that next shell inherits.
+  {
+    const { spawnSync } = require("node:child_process");
+    const base = { PATH: process.env.PATH, HOME: TMP };
+    const cases = [
+      ["Codara's pair goes", { [DIALOG]: "1", [MARK]: "1" }, "unset|unset"],
+      ["a value the person changed stays, the mark goes", { [DIALOG]: "0", [MARK]: "1" }, "0|unset"],
+      ["the person's own value is left alone", { [DIALOG]: "1" }, "1|unset"],
+      ["nothing set, nothing done", {}, "unset|unset"],
+    ];
+    const print = `printf "%s|%s" "\${${DIALOG}-unset}" "\${${MARK}-unset}"`;
+    const posix = {
+      bash: (script) => ["bash", ["--noprofile", "--norc", "-c", `true; ${script}; exec bash --noprofile --norc -c '${print}'`]],
+      zsh: (script) => ["zsh", ["-f", "-c", `true; ${script}; exec zsh -f -c '${print}'`]],
+      sh: (script) => ["sh", ["-c", `true; ${script}; exec sh -c '${print}'`]],
+    };
+    const ran = [];
+    for (const [family, argv] of Object.entries(posix)) {
+      if (spawnSync(family, ["-c", "true"]).status !== 0) continue;
+      ran.push(family);
+      for (const [name, extra, want] of cases) {
+        const [file, args] = argv(mod.claudeAccountDialogDropScript(family));
+        const out = spawnSync(file, args, { env: { ...base, ...extra }, encoding: "utf8" });
+        assert.equal(`${out.status}:${out.stdout}${out.stderr}`, `0:${want}`, `${family}: ${name}`);
+      }
+    }
+    assert.ok(ran.includes("bash") || ran.includes("sh"), "at least one POSIX shell ran the drop script");
+    if (spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-Command", "exit 0"]).status === 0) {
+      const show = (name) => `$(if ($null -eq $env:${name}) { 'unset' } else { $env:${name} })`;
+      for (const [name, extra, want] of cases) {
+        const command = `$null = 1; ${mod.claudeAccountDialogDropScript("pwsh")}; [Console]::Out.Write("${show(DIALOG)}|${show(MARK)}")`;
+        const out = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-Command", command], { env: { ...base, ...extra }, encoding: "utf8" });
+        assert.equal(`${out.status}:${out.stdout}${out.stderr}`, `0:${want}`, `pwsh: ${name}`);
+      }
+      assert.equal(mod.claudeAccountDialogDropScript("powershell"), mod.claudeAccountDialogDropScript("pwsh"));
+    }
+    assert.match(mod.claudeAccountDialogDropScript("fish"), /^if test .*; and set -e CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; set -e SPARK_CLAUDE_ACCOUNT_DIALOG_SET; end$/);
+    assert.equal(mod.claudeAccountDialogDropScript("cmd"), null, "cmd keeps the pair: no tested way to drop it there");
+  }
+
   const storeRoot = path.join(TMP, "store");
   const personalConfigDir = path.join(TMP, "personal");
   privateDir(personalConfigDir);

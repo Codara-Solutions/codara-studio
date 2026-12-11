@@ -115,8 +115,10 @@ _spark_claude_own_login() {
 }
 
 # An agent pane starts with Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
-# and its mark SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1 in the whole environment,
-# so the shell left after the agent exits inherits both. Once that shell is
+# and its mark SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1 in the whole environment.
+# Its startup line removes both before the shell left after the agent; this
+# covers a shell that still carries them (the agent is not on that line).
+# Once that shell is
 # off the slot the pointer allows (a switch to the System login, the setting
 # turned off, a home of the person's own) or has a login of the person's
 # own, the pair goes and the `claude` wrapper decides each call. Before the

@@ -59,7 +59,8 @@ function Global:__Spark-ClaudeOnAllowedSlot {
 }
 
 # An agent pane starts with Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 and
-# its mark SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1 in the whole environment, so the
+# its mark SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1 in the whole environment. Here the
+# agent is typed into the live shell, so no startup line removes them and the
 # shell left after the agent keeps both. Once that shell is off the slot the
 # pointer allows or has a login of the person's own, the pair goes and the
 # `claude` wrapper decides each call. A value the person changed stays; only

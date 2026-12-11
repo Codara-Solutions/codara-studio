@@ -108,6 +108,28 @@ export function buildClaudeCliProfileEnvironment(
 export const CLAUDE_ACCOUNT_DIALOG_ENV = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
 export const CLAUDE_ACCOUNT_DIALOG_MARK_ENV = "SPARK_CLAUDE_ACCOUNT_DIALOG_SET";
 
+/**
+ * Shell text for an agent pane's startup line, run after the agent exits
+ * and before the shell the person types into: it removes Codara's value and
+ * its mark, so that shell is a plain Codara shell whose `claude` wrapper
+ * decides each call. It acts only while the mark is set, and leaves a value
+ * the person changed. null for cmd, which keeps the pair.
+ */
+export function claudeAccountDialogDropScript(family: string): string | null {
+  const value = CLAUDE_ACCOUNT_DIALOG_ENV;
+  const mark = CLAUDE_ACCOUNT_DIALOG_MARK_ENV;
+  if (family === "bash" || family === "zsh" || family === "sh") {
+    return `[ "\${${mark}-}" = 1 ] && { [ "\${${value}-}" = 1 ] && unset ${value}; unset ${mark}; }`;
+  }
+  if (family === "fish") {
+    return `if test "$${mark}" = 1; test "$${value}" = 1; and set -e ${value}; set -e ${mark}; end`;
+  }
+  if (family === "pwsh" || family === "powershell") {
+    return `if ($env:${mark} -eq '1') { if ($env:${value} -eq '1') { Remove-Item Env:${value} }; Remove-Item Env:${mark} }`;
+  }
+  return null;
+}
+
 /** The dialog off, unless the person set the variable (any casing). The
  * caller's object is never mutated. */
 export function withClaudeAccountDialogOff(baseEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

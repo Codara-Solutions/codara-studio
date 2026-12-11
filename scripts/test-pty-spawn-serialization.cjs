@@ -299,7 +299,7 @@ function stubPlugin() {
       }
     `,
     "./orchestration/claude-cli-profile-environment": `
-      export { withClaudeAccountDialogOff, CLAUDE_ACCOUNT_DIALOG_ENV, CLAUDE_ACCOUNT_DIALOG_MARK_ENV } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "claude-cli-profile-environment.ts"))};
+      export { withClaudeAccountDialogOff, claudeAccountDialogDropScript, CLAUDE_ACCOUNT_DIALOG_ENV, CLAUDE_ACCOUNT_DIALOG_MARK_ENV } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "claude-cli-profile-environment.ts"))};
       export function buildClaudeCliProfileEnvironment(baseEnv, configDir) {
         const env = {};
         for (const [key, value] of Object.entries(baseEnv)) {
@@ -732,6 +732,32 @@ async function main() {
     assert.equal(dialogOf("dialog-resume"), "1|1", "a resumed Claude pane");
     await pty.spawn(localClaudeOptions("dialog-personal", "personal"));
     assert.equal(dialogOf("dialog-personal"), "unset|unset", "never on the person's own login");
+    // The startup line removes Codara's pair between the agent and the shell
+    // left after it, in every shell that takes the agent on that line and
+    // only in a pane that was given the pair.
+    const startupLine = async (family, profileId, env) => {
+      const id = `dialog-line-${family}-${profileId}-${env ? "bare" : "integrated"}`;
+      await pty.spawn({
+        ...localClaudeOptions(id, profileId),
+        shell: { id: `${family}-test`, label: family, exe: `${family}-test`, args: [], family },
+        ...(env ? { env } : {}),
+      });
+      const args = controller.localSpawnCalls.at(-1).args;
+      pty.killImmediate(id);
+      return String(args.at(-1));
+    };
+    const live = controller.currentDefaultClaudeProfileId;
+    const posixDrop =
+      '; [ "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" = 1 ] && { [ "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-}" = 1 ] && unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; unset SPARK_CLAUDE_ACCOUNT_DIALOG_SET; }; exec ';
+    for (const family of ["bash", "zsh", "sh"]) {
+      assert.ok((await startupLine(family, live)).includes(posixDrop), `${family}: the pair goes before the shell left after the agent`);
+      assert.ok(!(await startupLine(family, "personal")).includes("ACCOUNT_DIALOG"), `${family}: a pane without the pair has an unchanged line`);
+    }
+    assert.match(await startupLine("fish", live), /; if test .*set -e CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; set -e SPARK_CLAUDE_ACCOUNT_DIALOG_SET; end$/);
+    const bare = { SPARK_NO_SHELL_INTEGRATION: "1" };
+    assert.match(await startupLine("pwsh", live, bare), /; if \(\$env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1'\) \{ .*Remove-Item Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET \}$/);
+    assert.ok(!(await startupLine("pwsh", "personal", bare)).includes("ACCOUNT_DIALOG"));
+    assert.ok(!(await startupLine("cmd", live)).includes("ACCOUNT_DIALOG"), "cmd keeps its line");
     await pty.spawn(localCodexOptions("dialog-codex"));
     assert.equal(dialogOf("dialog-codex"), "unset|unset", "a Codex pane gets nothing");
     controller.preferences = { claudeSkipAccountPrompt: false };
