@@ -49,6 +49,13 @@ export function sanitizeNestedAgentEnv(env: Record<string, string>): void {
   for (const key of Object.keys(env)) {
     if (isNestedAgentEnvKey(key)) delete env[key];
   }
+  // The account dialog "1" an outer Codara pane set carries Codara's mark
+  // (claude-cli-profile-environment.ts): it is Codara's, not the person's,
+  // so it goes like a marker and never reaches a child on their own login.
+  if (env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET === "1" && env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG === "1") {
+    delete env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG;
+  }
+  delete env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET;
 }
 
 // electron-vite dev wiring.
