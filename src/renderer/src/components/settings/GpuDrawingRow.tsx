@@ -4,7 +4,6 @@ import {
   gpuDrawingTurnedOffLine,
   type GpuDrawingStatus,
 } from "@shared/gpu-drawing";
-import { GPU_DRAWING_SETTING_TITLE } from "@shared/browser-cpu-hint";
 import type { AppPreferences, PrefKey } from "@shared/types";
 import { InlineMessage, ToggleRow, ValueRow } from "./SettingsPrimitives";
 
@@ -48,7 +47,7 @@ export function GpuDrawingRow({
   if (status.availability === "always-on") {
     return (
       <ValueRow
-        title={GPU_DRAWING_SETTING_TITLE}
+        title="Draw with the graphics card (hardware acceleration)"
         desc={
           status.activeNow
             ? "Codara already uses the graphics card on this computer. It is off by default only on Linux with native Wayland."
@@ -62,7 +61,7 @@ export function GpuDrawingRow({
   if (status.envOverride) {
     return (
       <ToggleRow
-        title={GPU_DRAWING_SETTING_TITLE}
+        title="Draw with the graphics card (hardware acceleration)"
         desc={`${GPU_DRAWING_ENV} is set to ${status.envOverride} for this run, and it wins over this switch.`}
         checked={status.envOverride === "on"}
         disabled
@@ -75,7 +74,7 @@ export function GpuDrawingRow({
   const pending = checked !== status.activeNow;
   return (
     <ToggleRow
-      title={GPU_DRAWING_SETTING_TITLE}
+      title="Draw with the graphics card (hardware acceleration)"
       desc={GPU_DRAWING_DESC}
       checked={checked}
       onChange={(next) => void setPreference("waylandHardwareAcceleration", next)}

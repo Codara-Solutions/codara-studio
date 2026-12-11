@@ -100,7 +100,7 @@ function decisions(mod) {
   check("an unknown core count counts as one", oneCorePercent(30, 0) === 30 && oneCorePercent(30, Number.NaN) === 30);
 }
 
-function sourceChecks() {
+function sourceChecks(mod) {
   console.log("wiring");
   const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), "utf8");
   const main = read("src", "main", "browser", "cpu-drawing-hint.ts");
@@ -118,7 +118,13 @@ function sourceChecks() {
   );
   const row = read("src", "renderer", "src", "components", "settings", "GpuDrawingRow.tsx");
   check("the setting's help text no longer says slower computers", !/slower computers/i.test(row));
-  check("the row's title is the anchor the line opens", /title=\{GPU_DRAWING_SETTING_TITLE\}/.test(row));
+  // Literal, so the Settings search tests can see the row renders it.
+  const titles = row.match(/title="[^"]+"/g) ?? [];
+  check(
+    "every title of the row is the anchor the line opens",
+    titles.length === 3 && titles.every((t) => t === `title="${mod.GPU_DRAWING_SETTING_TITLE}"`),
+    titles.join(", "),
+  );
   check(
     "the search entry says it too",
     !/slower computers/i.test(read("src", "renderer", "src", "components", "settings", "settings-index.ts")),
@@ -129,7 +135,7 @@ function sourceChecks() {
   const { mod, outDir } = await load();
   try {
     decisions(mod);
-    sourceChecks();
+    sourceChecks(mod);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
   }
