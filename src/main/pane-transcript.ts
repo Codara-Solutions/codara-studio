@@ -1,0 +1,160 @@
+import type { PublicAgentRuntime } from "@shared/agent-patterns";
+import {
+  LINE_PARSERS, MAX_MESSAGE_CHARS, type IndexedMessage, type TranscriptState,
+} from "./session-search/transcript-parsers";
+
+export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
+export interface PaneTranscript {
+  messages: IndexedMessage[];
+  complete: boolean;
+  removed: IndexedMessage[];
+}
+
+// Keep links through tools and other non-prose entries. Pi can even switch
+// back to an older branch, so discarded text cannot just be spliced away.
+export interface TranscriptEntry {
+  message?: IndexedMessage;
+  id?: string;
+  parent?: string | null;
+  rollback?: number;
+  linkOnly?: boolean;
+  imagePrompt?: boolean;
+}
+
+type RecordValue = Record<string, unknown>;
+
+function record(value: unknown): value is RecordValue {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function link(value: unknown): string {
+  if (typeof value !== "string" || !value || value.length > 128) throw new Error("Invalid transcript link");
+  return value;
+}
+
+function validateMessage(value: unknown): void {
+  if (!record(value)) throw new Error("Invalid transcript message");
+  if (typeof value.content === "string") return;
+  if (!Array.isArray(value.content)) throw new Error("Invalid message content");
+  for (const part of value.content) {
+    if (!record(part)) throw new Error("Invalid message block");
+    const text = part.type === "input_text" || part.type === "output_text" || part.type === "text";
+    if (text && typeof part.text !== "string") throw new Error("Invalid message text");
+  }
+}
+
+export function transcriptEntry(
+  line: string, runtime: FileRuntime, state: TranscriptState,
+): TranscriptEntry | null {
+  // The index parsers deliberately ignore malformed JSON. A gap here could
+  // instead be mistaken for an unsend, so validate before using them.
+  const row: unknown = JSON.parse(line);
+  if (!record(row) || typeof row.type !== "string") throw new Error("Invalid transcript entry");
+  const entry: TranscriptEntry = {};
+  if (runtime === "codex" && row.type === "event_msg") {
+    if (!record(row.payload)) throw new Error("Invalid Codex event");
+    if (row.payload.type !== "thread_rolled_back") return null;
+    const count = row.payload.num_turns;
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid rollback");
+    return count ? { rollback: count } : null;
+  }
+  const prose = row.type === "user" || row.type === "assistant";
+  if (runtime === "claude") {
+    if (row.isSidechain === true) return null;
+    if (prose) validateMessage(row.message);
+    if ("uuid" in row) {
+      entry.id = link(row.uuid);
+      // System and progress records can be separate roots. They only
+      // participate if a later message actually points to them.
+      entry.linkOnly = !prose || row.isCompactSummary === true || row.isMeta === true || row.isVisibleInTranscriptOnly === true;
+      const parent = row.parentUuid ?? row.logicalParentUuid ?? null;
+      if (parent !== null) entry.parent = link(parent);
+      else if (row.parentUuid === null && !entry.linkOnly) entry.parent = null;
+    }
+  }
+  if (runtime === "pi" && row.type !== "session") {
+    if (row.type === "message") {
+      if (!record(row.message) || typeof row.message.role !== "string") throw new Error("Invalid Pi message");
+      if (row.message.role === "user" || row.message.role === "assistant") validateMessage(row.message);
+    }
+    if ("id" in row || "parentId" in row) entry.id = link(row.id);
+    if ("parentId" in row) entry.parent = row.parentId === null ? null : link(row.parentId);
+  }
+  if (runtime === "grok" && prose) validateMessage(row);
+  if (runtime === "codex" && (row.type === "response_item" || row.type === "session_meta")) {
+    const payload = row.payload;
+    if (!record(payload)) throw new Error("Invalid Codex payload");
+    if (payload.type === "message") {
+      validateMessage(payload);
+      // An image-only prompt still consumes one rollback turn.
+      entry.imagePrompt = payload.role === "user" && Array.isArray(payload.content) &&
+        payload.content.some(part => record(part) && part.type === "input_image");
+    }
+  }
+  LINE_PARSERS[runtime](/"type"\s+:|"type":\s/.test(line) ? JSON.stringify(row) : line, state, (message) => {
+    entry.message = message;
+  });
+  if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
+    throw new Error("Missing session ID");
+  }
+  return entry.message || entry.id || entry.imagePrompt ? entry : null;
+}
+
+const MAX_MESSAGES = 120;
+const MAX_CHARS = 120_000;
+
+/** Leave room for both the active and the removed messages, plus tool links. */
+export function boundHistory(entries: TranscriptEntry[]): boolean {
+  let chars = 0;
+  let start = entries.length;
+  while (start && entries.length - start < 1024 && chars < 2 * MAX_CHARS) {
+    chars += entries[--start].message?.text.length ?? 0;
+  }
+  entries.splice(0, start);
+  return start === 0;
+}
+
+function trim(messages: IndexedMessage[]): boolean {
+  let end = 0;
+  let chars = 0;
+  while (end < messages.length && end < MAX_MESSAGES && chars < MAX_CHARS) chars += messages[end++].text.length;
+  const full = end === messages.length && messages.every((message) => message.text.length < MAX_MESSAGE_CHARS);
+  messages.length = end;
+  messages.reverse();
+  return full;
+}
+
+export function projectHistory(entries: TranscriptEntry[], complete: boolean): PaneTranscript {
+  const messages: IndexedMessage[] = [];
+  const removed: IndexedMessage[] = [];
+  const pending: IndexedMessage[] = [];
+  let parent: string | null | undefined;
+  let turns = 0;
+  // Follow the latest leaf backwards. Commit a skipped group only after
+  // finding its fork point or the user prompt for the rolled-back turn.
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const { message, id, parent: next, rollback, linkOnly, imagePrompt } = entries[index];
+    if (linkOnly && parent !== id) continue;
+    if (rollback) {
+      turns += rollback;
+    } else if (turns) {
+      if (message) pending.push(message);
+      if (message?.role === "user" || imagePrompt) {
+        turns--;
+        removed.push(...pending);
+        pending.length = 0;
+      }
+    } else if (parent === null) {
+      if (message) removed.push(message);
+    } else if (parent && parent !== id) {
+      if (message) pending.push(message);
+    } else {
+      removed.push(...pending);
+      pending.length = 0;
+      if (message) messages.push(message);
+      parent = next;
+    }
+  }
+  trim(removed);
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed };
+}
