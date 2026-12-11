@@ -20,7 +20,7 @@
 
 import { promises as fs, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SavedCronHold } from "./agent-scheduled-work";
+import { LONGEST_CRON_HOLD_MS, type SavedCronHold } from "./agent-scheduled-work";
 
 export interface SessionStartRecord {
   paneId: string;
@@ -63,9 +63,9 @@ export interface PaneCronHolds {
   savedAt: number;
   crons: SavedCronHold[];
 }
-// Longer than any hold (a week and its margin): a pane never resumed drops
-// out of the file on the next load.
-const CRON_HOLDS_MAX_AGE_MS = 8 * 24 * 3_600_000;
+// Longer than any hold, by a day: a pane never resumed drops out of the file
+// on the next load, and a hold still running is never dropped.
+const CRON_HOLDS_MAX_AGE_MS = LONGEST_CRON_HOLD_MS + 24 * 3_600_000;
 
 let deps: RegistryDeps | null = null;
 const bindListeners = new Set<(rec: SessionStartRecord) => void>();
