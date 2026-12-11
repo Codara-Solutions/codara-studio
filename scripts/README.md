@@ -612,6 +612,9 @@ state back, at most 64 entries, expired entries dropped on every write),
 its failure or a generated message lands only in the repository it started
 in, a failed commit comes back with its message, Amend rewords a clean tree
 and unticks when HEAD moves),
+`test-git-discard-checkpoints` (the optional helper's location, environment,
+workspace checks and refusal of stale checkpoints, with the Source Control
+buttons covered by `tests/e2e/git-discard-checkpoints.spec.ts`),
 `test-git-untracked-stats` (line counts of untracked files read in 64 KiB
 chunks match a whole-file read: CRLF, chunk edges, a NUL in a later chunk,
 folders, links, unreadable files and seeded random files),

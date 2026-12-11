@@ -2628,6 +2628,19 @@ export function registerIpc(): void {
     },
   );
 
+  handle("git:hasDiscardCheckpointTool", async () => {
+    const { hasDiscardCheckpointTool } = await import("./git-discard-checkpoints");
+    return hasDiscardCheckpointTool();
+  });
+  handle("git:listDiscardCheckpoints", async (_e, cwd: unknown) => {
+    const { listDiscardCheckpoints } = await import("./git-discard-checkpoints");
+    return listDiscardCheckpoints(cwd, (await loadState()).workspaces);
+  });
+  handle("git:restoreDiscardCheckpoint", async (_e, cwd: unknown, id: unknown) => {
+    const { restoreDiscardCheckpoint } = await import("./git-discard-checkpoints");
+    return restoreDiscardCheckpoint(cwd, id, (await loadState()).workspaces);
+  });
+
   handle(
     "git:commit",
     async (

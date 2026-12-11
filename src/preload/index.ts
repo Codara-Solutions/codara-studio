@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -920,6 +921,11 @@ const api = {
     /** Deletes a folded folder's new files, only if they are still exactly `files`. */
     discardFolder: (cwd: string, dir: string, files: string[]): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:discardFolder", { cwd, dir, files }),
+    hasDiscardCheckpointTool: (): Promise<boolean> => ipcRenderer.invoke("git:hasDiscardCheckpointTool"),
+    listDiscardCheckpoints: (cwd: string): Promise<DiscardCheckpoint[] | null> =>
+      ipcRenderer.invoke("git:listDiscardCheckpoints", cwd),
+    restoreDiscardCheckpoint: (cwd: string, id: string): Promise<GitOpResult> =>
+      ipcRenderer.invoke("git:restoreDiscardCheckpoint", cwd, id),
     commit: (cwd: string, message: string, amend?: boolean): Promise<GitOpResult> =>
       ipcRenderer.invoke("git:commit", { cwd, message, amend }),
     generateCommitMessage: (cwd: string): Promise<GitCommitMessageResult> =>
