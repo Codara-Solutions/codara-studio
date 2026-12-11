@@ -18,7 +18,7 @@ The code map for the rest of the repository is
 | Command | What it does |
 |---|---|
 | `npm test` | Runs every `scripts/test-*.cjs` and `test-*.mjs`, a few at a time (see below). About 2 minutes. |
-| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- loom-steps` or `npm test -- "^test-(claude\|codex)-"`. |
+| `npm test -- <regex>` | Runs only the files whose name matches the regex, for example `npm test -- loom-steps` or `npm test -- "^test-(claude\|codex)-"`. A filter matching no files exits with code 2. |
 | `npm run test:changed` | Runs only the suites that can see a file changed since the merge base with `origin/main`, committed or not. `npm run test:changed -- <ref>` picks another base, and `-- --list` prints the selection without running it. Use it in the inner loop; `npm test` stays the gate before landing. |
 | `CODARA_TEST_JOBS=1 npm test` | The old behavior: one suite at a time, in name order, with the name printed before it runs. |
 | `node scripts/test-notify-policy.cjs` | Runs one suite directly. Suites find the repository from their own file location, so you do not need to `cd` first. |
@@ -529,8 +529,8 @@ window and a withdrawn call send nothing), `test-feedback-admin` (the admin tool
 without a token, the token never in a result, a delete only after Delete on a
 question showing the stored item), `test-storage-state-transaction` (a failed write of `spark-state.json` does
 not leave half-saved workspaces in memory), `test-storage-openrouter-key`
-(the OpenRouter key is encrypted at rest and never lost), `test-fs-watcher-lifecycle` (the
-file watcher behind the explorer, `src/main/fs-watcher.ts`),
+(the OpenRouter key is encrypted at rest and never lost), `test-fs-watcher-lifecycle` (interrupts the
+Explorer watcher during startup and a pending refresh, then checks retries and disposal),
 `test-fs-watcher-events` (runs that watcher on a temporary workspace: changes
 in nested and symlinked folders reach the explorer),
 `test-fs-tree-sort-order` (the explorer and file list order from
