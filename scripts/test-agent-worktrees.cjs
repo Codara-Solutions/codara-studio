@@ -1842,7 +1842,7 @@ async function main() {
     {
       let session = "in-first";
       const maker = { ...terminalAgent, sessionKey: session };
-      const selfDeps = { ...deps, sessionKey: () => session, archiveRoot: () => path.join(home, "archive") };
+      const selfDeps = { ...deps, sessionKey: async () => session, archiveRoot: () => path.join(home, "archive") };
       const work = await aw.createAgentWorktree(maker, { branch: "agent/self" }, selfDeps);
       assert.equal(work.created, true, JSON.stringify(work));
       assert.match(work.next, /action:"mine"/);

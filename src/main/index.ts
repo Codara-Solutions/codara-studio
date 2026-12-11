@@ -83,6 +83,7 @@ import { processStartTime, SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDeta
 import { sleepingAgentPanes } from "./agent-hibernation";
 import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-tracker";
 import { createPiSessionTracker } from "./pi-session-tracker";
+import { setInboxPiRefresh } from "./session-inbox-live";
 import { listProcessesWithCommands } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
 import {
@@ -2078,6 +2079,7 @@ const piSessionTracker = createPiSessionTracker({
       .map((session) => ({ paneId: session.id, pid: session.pid, generationId: session.generationId }));
   },
 });
+setInboxPiRefresh(piSessionTracker.refresh);
 
 // Electron does NOT await async before-quit listeners, so everything after the
 // first await would race process teardown — dropping the final flushAllStores()

@@ -202,7 +202,7 @@ export interface AgentWorktreeDeps {
   listRuns(): Promise<RunState[]>;
   // The workspace the renderer shows a pane in, or null when it cannot say.
   paneWorkspaceId(paneId: string): Promise<string | null>;
-  sessionKey?(paneId: string): string | undefined;
+  sessionKey?(paneId: string): Promise<string | undefined>;
   sessionCwd(paneId: string): string | null;
   sessionsUnderCwd(dir: string): string[];
   // Null when the renderer did not answer.
@@ -2586,7 +2586,7 @@ export async function verifyRemovable(
   const createdBy = copy.createdBy;
   if (options.mine) {
     const sameAgent = madeBy(workspace, caller) && caller.paneId && caller.sessionKey &&
-      caller.sessionKey === createdBy?.sessionKey && deps.sessionKey?.(caller.paneId) === caller.sessionKey;
+      caller.sessionKey === createdBy?.sessionKey && await deps.sessionKey?.(caller.paneId) === caller.sessionKey;
     if (!sameAgent || copy.mode !== "fork" || copy.pullRequestCode || copy.origin) {
       block("WORKTREE_NOT_YOURS");
       return verdict;

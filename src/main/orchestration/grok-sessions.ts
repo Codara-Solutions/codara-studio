@@ -57,6 +57,31 @@ export function isGrokSessionId(value: string): boolean {
   return GROK_SESSION_ID_PATTERN.test(value);
 }
 
+// Grok's "Session Management" guide describes active_sessions.json as all
+// open tabs. A cwd or a --resume argument alone cannot tell which one a
+// running Grok has switched to. Multiple tabs on one pid are ambiguous.
+export async function activeGrokSessions(home: string, pid: number, startedMs: number): Promise<string[] | null> {
+  const path = join(home, "active_sessions.json");
+  const stat = await fs.lstat(path).catch(() => null);
+  if (!stat?.isFile() || stat.size > 1024 * 1024) return null;
+  try {
+    const registry = JSON.parse(await fs.readFile(path, "utf8"));
+    const rows = Array.isArray(registry) ? registry : registry?.sessions;
+    if (!Array.isArray(rows)) return null;
+    const ids: string[] = [];
+    for (const row of rows) {
+      if (row?.pid !== pid) continue;
+      const { session_id: id, opened_at: opened } = row;
+      const at = typeof opened === "number" ? (opened < 1e12 ? opened * 1000 : opened) : Date.parse(opened);
+      if (typeof id !== "string" || !isGrokSessionId(id) || !Number.isFinite(at)) return null;
+      if (at >= startedMs) ids.push(id);
+    }
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
 function isCodaraSharedGrokStateLink(root: string, path: string): boolean {
   if (dirname(path) !== root) return false;
   const name = basename(path);

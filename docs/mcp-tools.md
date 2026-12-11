@@ -998,6 +998,15 @@ codara-tool session_inbox
 ```
 
 Inboxes require a verifiable pane process. Studio cannot verify it on Windows.
+Studio follows Claude's session hook, Codex's open rollout, Pi's session
+file, Grok's active session registry and Antigravity's open conversation lock.
+Pi and Codex keep their address when their first session file appears. If
+Grok, Antigravity or Claude cannot identify a conversation at launch, the
+temporary address expires on the next input unless the CLI confirms a session
+first. Multiple open Grok or Antigravity conversations have no address.
+If Studio loses track of an identified conversation, delivery pauses until
+it can verify the conversation again.
+
 Notes expire after 24 hours, when the receiving conversation changes or
 closes, or when Studio restarts. A full inbox refuses new notes. Imported
 pull requests, workers and outside callers have no access.
@@ -1525,7 +1534,8 @@ review all your repositories.
 - `action: "mine"` takes up to 50 absolute `paths` returned by
   `codara_worktree_create`. Use `dryRun: true` to check first. Studio removes
   only clean, idle worktrees on new branches created by this same live agent
-  session, once their work is proven merged. It keeps all branches. It skips
+  session, once their work is proven merged. A temporary inbox cannot
+  authorize removal. It keeps all branches. It skips
   checkouts of existing branches, unstarted work, changed branches, local
   files that would need archiving, and worktrees from older sessions
   (`WORKTREE_NOT_YOURS`). A missing worktree can return `WORKTREE_NOT_FOUND`.

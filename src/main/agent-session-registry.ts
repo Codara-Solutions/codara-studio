@@ -69,6 +69,7 @@ const CRON_HOLDS_MAX_AGE_MS = LONGEST_CRON_HOLD_MS + 24 * 3_600_000;
 
 let deps: RegistryDeps | null = null;
 const bindListeners = new Set<(rec: SessionStartRecord) => void>();
+const switches = new WeakMap<SessionStartRecord, number>();
 let entries = new Map<string, SessionStartRecord>();
 let cronHolds = new Map<string, PaneCronHolds>();
 let coldEntries = new Map<string, SessionStartRecord>();
@@ -388,6 +389,10 @@ export function recordSessionStart(rec: SessionStartRecord): void {
   const previous = entries.get(rec.paneId);
   const previousId = previous?.sessionId;
   if (!applySessionStart(entries, rec)) return;
+  const switched = rec.source === "resume" || rec.source === "clear"
+    ? parseTs(rec.timestamp)
+    : previous?.runtime === rec.runtime && previousId === rec.sessionId ? switches.get(previous) : undefined;
+  if (switched) switches.set(rec, switched);
   schedulePersist();
   if (previousId === rec.sessionId && previous?.runtime === rec.runtime && previous?.active === rec.active) return;
   deps?.log?.(
@@ -412,6 +417,13 @@ export function recordSessionStart(rec: SessionStartRecord): void {
 export function subscribeSessionBinds(listener: (rec: SessionStartRecord) => void): () => void {
   bindListeners.add(listener);
   return () => bindListeners.delete(listener);
+}
+
+// A prompt or Stop can overwrite the hook source before the next socket
+// call. Even a resume of the same id starts a new inbox generation.
+export function lastExplicitSwitch(paneId: string): number | undefined {
+  const entry = entries.get(paneId);
+  return entry && switches.get(entry);
 }
 
 /** Newest SessionStart seen for a pane (this run or persisted), or null. */

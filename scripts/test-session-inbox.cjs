@@ -15,13 +15,19 @@ const lib = {};
 new Function("module", "require", bundle.outputFiles[0].text)(lib, require);
 
 let now = 1_000;
-const panes = ["claude", "codex", "grok", "pi", "antigravity"].map((runtime) => ({
+const panes = ["claude", "codex", "grok", "pi", "antigravity"].map((runtime, index) => ({
   paneId: "pane-" + runtime, workspaceId: "one", sessionSince: now, runtime,
+  process: index + "@1000", lastInput: now, conversationId: runtime + "-session",
 }));
 const [sender, reader, third] = panes;
 const elsewhere = { ...reader, paneId: "elsewhere", workspaceId: "two" };
 let live = [...panes, elsewhere];
-const inbox = new lib.exports.SessionInbox(() => live, () => now);
+const sessions = new lib.exports.SessionInbox(() => now);
+const inbox = {
+  call: (caller, params) => sessions.call(caller, params, live),
+  directory: (caller) => sessions.directory(caller, live),
+  hint: (paneId) => sessions.hint(paneId, live),
+};
 const address = (caller) => inbox.directory(caller).get(caller.paneId);
 const send = (caller, target, text = "hello") => inbox.call(caller, { target, text, from: "forged", runtime: "user" });
 assert.equal(inbox.directory(sender).has(elsewhere.paneId), false);
@@ -52,7 +58,51 @@ for (const from of panes) {
   }
 }
 
-for (const change of [{ sessionSince: 2_000 }, { conversationId: "next" }, { runtime: "grok" }, { workspaceId: "two" }]) {
+for (const pane of panes.slice(1)) {
+  const first = address(pane);
+  assert.equal(send(sender, first).queued, true);
+  assert.equal(sessions.recipient(first), pane.paneId);
+  pane.conversationId += "-switched";
+  assert.deepEqual(inbox.call(pane, {}).messages, []);
+  assert.notEqual(sessions.key(pane, "remove"), first);
+  assert.match(send(sender, first), /live inbox/);
+  const switched = address(pane);
+  assert.equal(sessions.key({ ...pane, conversationId: null }, "remove"), undefined);
+  assert.equal(address(pane), switched, "a transient failure must not discard the known binding");
+}
+
+for (const pane of [reader, panes[3]]) {
+  sessions.forget(pane.paneId);
+  pane.conversationId = null;
+  const reserved = address(pane);
+  assert.equal(send(sender, reserved).queued, true);
+  assert.equal(sessions.key(pane, "create"), reserved);
+  assert.equal(sessions.key(pane, "remove"), undefined);
+  pane.conversationId = "first";
+  assert.equal(sessions.key(pane, "remove"), reserved);
+  assert.equal(inbox.call(pane, {}).messages[0].target, reserved);
+  sessions.forget(pane.paneId);
+  pane.conversationId = null;
+  const beforeResume = address(pane);
+  pane.conversationId = "resumed";
+  pane.conversationSince = 1_500;
+  assert.notEqual(address(pane), beforeResume);
+}
+
+for (const pane of [third, panes[4]]) {
+  sessions.forget(pane.paneId);
+  pane.conversationId = null;
+  const temporary = address(pane);
+  assert.equal(sessions.key(pane, "create"), undefined);
+  assert.equal(sessions.key(pane, "remove"), undefined);
+  assert.equal(send(sender, temporary).queued, true);
+  pane.lastInput++;
+  assert.deepEqual(inbox.call(pane, {}).messages, []);
+  assert.notEqual(address(pane), temporary);
+}
+
+for (const change of [{ process: "22@2000" }, { sessionSince: 2_000 }, { conversationSince: 2_500 },
+  { conversationId: "next" }, { runtime: "grok" }, { workspaceId: "two" }]) {
   const old = address(reader);
   assert.equal(send(sender, old).queued, true);
   Object.assign(reader, change);

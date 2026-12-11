@@ -77,7 +77,7 @@ async function procOpenRollouts(pids: number[]): Promise<Map<number, string[]>> 
   return result;
 }
 
-async function openRollouts(pids: number[]): Promise<Map<number, string[]> | null> {
+export async function openRollouts(pids: number[]): Promise<Map<number, string[]> | null> {
   if (pids.length === 0) return new Map();
   if (process.platform === "win32") return null;
   if (process.platform === "linux") return procOpenRollouts(pids);

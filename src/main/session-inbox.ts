@@ -2,16 +2,14 @@
 // note never enters a terminal or a user prompt. The return address names
 // the conversation we saw, so an old reply cannot reach a new agent in a
 // reused pane. The address itself grants no access.
-import { createHash } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type { TerminalAgentActivity } from "@shared/agent-board";
 import { cleanRelayText, hasInvisibleRelayChars, relayAnswerForgery, RELAY_TEXT_MAX_CHARS } from "@shared/session-relay";
 
-type Pane = Pick<TerminalAgentActivity, "workspaceId" | "paneId" | "runtime" | "sessionSince" | "conversationId" | "conversationSince">;
-
-export function agentSessionKey(pane: Pane): string {
-  const key = [pane.workspaceId, pane.paneId, pane.runtime, pane.sessionSince, pane.conversationId, pane.conversationSince];
-  return "in-" + createHash("sha256").update(JSON.stringify(key)).digest("hex").slice(0, 24);
-}
+export type InboxPane = Pick<TerminalAgentActivity, "workspaceId" | "paneId" | "runtime" | "sessionSince" | "conversationId" | "conversationSince"> & {
+  process: string;
+  lastInput: number;
+};
 
 interface Note {
   target: string;
@@ -28,29 +26,68 @@ const MAX_FROM_ONE = 5;
 
 export class SessionInbox {
   private queue: Note[] = [];
+  private readonly live = new Map<string, { pane: InboxPane; address: string }>();
 
-  constructor(
-    private readonly active: () => readonly Pane[],
-    private readonly now: () => number = Date.now,
-  ) {}
+  constructor(private readonly now: () => number = Date.now) {}
+
+  forget(paneId: string): void {
+    const entry = this.live.get(paneId);
+    if (!entry) return;
+    this.live.delete(paneId);
+    this.queue = this.queue.filter((note) => note.target !== entry.address);
+  }
+
+  recipient(target: unknown): string | undefined {
+    if (typeof target !== "string") return;
+    for (const [paneId, { address }] of this.live) if (address === target.trim()) return paneId;
+  }
+
+  // Pi writes its first session file after answering. Codex may open its
+  // rollout after the pane is listed. Keep the reservation through that first
+  // bind, but never let an unconfirmed conversation authorize a removal.
+  key(pane: InboxPane, use: "inbox" | "create" | "remove" = "inbox"): string | undefined {
+    const old = this.live.get(pane.paneId);
+    const last = old?.pane;
+    const delayed = pane.runtime === "pi" || pane.runtime === "codex";
+    if (last && last.process === pane.process && last.sessionSince === pane.sessionSince &&
+        last.runtime === pane.runtime && last.workspaceId === pane.workspaceId) {
+      if (last.conversationId && !pane.conversationId) return;
+      const changed = last.conversationId && last.conversationId !== pane.conversationId;
+      const switched = pane.conversationSince != null && pane.conversationSince !== last.conversationSince;
+      // When the CLI exposes no conversation, notes last only until input
+      // could switch it.
+      const unbound = !delayed && !last.conversationId && pane.lastInput !== last.lastInput;
+      if (changed || switched || unbound) this.forget(pane.paneId);
+    } else this.forget(pane.paneId);
+    const address = this.live.get(pane.paneId)?.address ?? "in-" + randomBytes(12).toString("hex");
+    this.live.set(pane.paneId, { pane: { ...pane }, address });
+    if (use === "inbox" || pane.conversationId || (use === "create" && delayed)) return address;
+  }
+
+  hasPending(paneId: string): boolean {
+    const address = this.live.get(paneId)?.address;
+    return !!address && this.queue.some((note) => note.target === address && note.at > this.now() - TTL_MS);
+  }
 
   // Only the caller's own workspace gets addresses. The wider session list
   // remains useful for relays that the user approves in Studio.
-  directory(caller: { paneId: string | null; workspaceId: string | null }, panes = this.active()): Map<string, string> {
+  directory(caller: { paneId: string | null; workspaceId: string | null }, panes: readonly InboxPane[]): Map<string, string> {
     const peers = new Map<string, string>();
     for (const pane of panes) {
-      if (pane.workspaceId === caller.workspaceId) peers.set(pane.paneId, agentSessionKey(pane));
+      if (pane.workspaceId !== caller.workspaceId) continue;
+      const address = this.key(pane);
+      if (address) peers.set(pane.paneId, address);
     }
     return caller.paneId && peers.has(caller.paneId) ? peers : new Map();
   }
 
   // Piggyback on normal milestone and discovery calls without a timer or
   // another socket call. Only session.inbox can collect message bodies.
-  hint(paneId: string | null, panes?: readonly Pane[]): { sessionInbox?: { unread: number; readWith: string } } {
+  hint(paneId: string | null, panes: readonly InboxPane[]): { sessionInbox?: { unread: number; readWith: string } } {
     if (!paneId || !this.queue.length) return {};
-    const pane = (panes ?? this.active()).find((entry) => entry.paneId === paneId);
+    const pane = panes.find((entry) => entry.paneId === paneId);
     if (!pane) return {};
-    const target = agentSessionKey(pane);
+    const target = this.key(pane);
     const cutoff = this.now() - TTL_MS;
     const unread = this.queue.filter((note) => note.target === target && note.at > cutoff).length;
     return unread ? { sessionInbox: { unread, readWith: "codara_session_inbox (codara-tool session_inbox)" } } : {};
@@ -59,14 +96,13 @@ export class SessionInbox {
   call(
     caller: { paneId: string; workspaceId: string },
     params: Record<string, unknown>,
+    panes: readonly InboxPane[],
   ): Record<string, unknown> | string {
-    const panes = this.active();
     const peers = this.directory(caller, panes);
     const from = peers.get(caller.paneId);
     if (!from) return "your terminal must hold a live agent in this workspace";
     const now = this.now();
-    const live = new Set(panes.map(agentSessionKey));
-    this.queue = this.queue.filter((note) => note.at > now - TTL_MS && live.has(note.target));
+    this.queue = this.queue.filter((note) => note.at > now - TTL_MS);
 
     if (params.target === undefined && params.text === undefined) {
       if (params.peek !== undefined && typeof params.peek !== "boolean") return "peek must be a boolean";

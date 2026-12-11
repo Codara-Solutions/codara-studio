@@ -40,7 +40,6 @@ import {
   noteTerminalAgentPrompt,
   noteTerminalUserInput,
   onTerminalAgentTurnEnded,
-  terminalAgentAnswerEvidence,
   terminalAgentHibernationEvidence,
   onTerminalPaneRemoved,
   terminalAgentSessionLive,
@@ -62,7 +61,8 @@ import {
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
-import { agentSessionKey, SessionInbox } from "./session-inbox";
+import { SessionInbox } from "./session-inbox";
+import { inboxPanes } from "./session-inbox-live";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
 import { answerCallerCheck, holdsCallerSocket } from "./session-relay/caller-peer";
@@ -1420,7 +1420,7 @@ async function handleTerminalList(
       writable: true,
     });
   }
-  return successResponse(id, { workspaceId, panes, ...sessionInbox.hint(terminalCaller?.paneId ?? null) });
+  return successResponse(id, { workspaceId, panes, ...await inboxHint(terminalCaller?.paneId) });
 }
 
 const AGENT_NOTIFY_MIN_INTERVAL_MS = 5_000;
@@ -1914,7 +1914,7 @@ async function createTerminal(
     const worktreeStartedAt = Date.now();
     try {
       const caller = {
-        ...(await worktreeCaller(params)),
+        ...(await worktreeCaller(params, "create")),
         ...(userSessionStarts.has(params) && workspaceId ? { workspaceId } : {}),
         ...(crossWorkspace
           ? {
@@ -2498,15 +2498,17 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   return successResponse(id, sessions.view(record));
 }
 
-function awakeAgents(activity = agentBoardActivity()) {
-  return activity.filter((entry) => terminalAgentAnswerEvidence(entry.paneId)?.running);
+const sessionInbox = new SessionInbox();
+onTerminalPaneRemoved((paneId) => sessionInbox.forget(paneId));
+
+async function inboxHint(paneId: string | null | undefined) {
+  if (!paneId || !sessionInbox.hasPending(paneId)) return {};
+  return sessionInbox.hint(paneId, await inboxPanes([paneId]));
 }
 
-const sessionInbox = new SessionInbox(awakeAgents);
-
-function liveAgentKey(paneId: string): string | undefined {
-  const pane = awakeAgents().find((entry) => entry.paneId === paneId);
-  return pane ? agentSessionKey(pane) : undefined;
+async function liveAgentKey(paneId: string, use: "create" | "remove" = "remove", params?: Record<string, unknown>) {
+  const [pane] = await inboxPanes([paneId], params && { paneId, pid: params.callerPid });
+  return pane && sessionInbox.key(pane, use);
 }
 
 async function verifiedToolProcess(params: Record<string, unknown>, res: ServerResponse): Promise<boolean> {
@@ -2530,7 +2532,9 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
   }
   const refusal = await agentSessionCallerRefusal(params, workspaceId, caller.run, state);
   if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "use session inboxes"));
-  const result = sessionInbox.call({ paneId, workspaceId }, params);
+  const target = sessionInbox.recipient(params.target);
+  const panes = await inboxPanes(target ? [paneId, target] : [paneId], { paneId, pid: params.callerPid });
+  const result = sessionInbox.call({ paneId, workspaceId }, params, panes);
   return typeof result === "string" ? errorResponse(id, ERR_INVALID_PARAMS, result) : successResponse(id, result);
 }
 
@@ -2543,7 +2547,8 @@ async function handleSessionListAll(params: Record<string, unknown>, id: JsonRpc
   const activity = agentBoardActivity();
   const sessions = buildLiveSessions(activity, state.workspaces);
   if (!caller.paneId || !caller.process || caller.process === ROOT_CALLER_PROCESS) return successResponse(id, { sessions });
-  const awake = awakeAgents(activity);
+  const sameWorkspace = activity.filter((entry) => entry.workspaceId === caller.workspaceId);
+  const awake = await inboxPanes(sameWorkspace.map((entry) => entry.paneId), { paneId: caller.paneId, pid: params.callerPid });
   const peers = sessionInbox.directory(caller, awake);
   return successResponse(id, {
     sessions: sessions.map((session) => ({
@@ -2814,7 +2819,7 @@ async function handlePreviewToolRpc(
   try {
     const result = await runPreviewTool(method, params, { ...PREVIEW_TOOL_HOST, signal: callerGone.signal });
     if (method === "workspace.status" && result && typeof result === "object") {
-      return successResponse(id, { ...result, ...sessionInbox.hint(scopedCallers.get(params)?.paneId ?? null) });
+      return successResponse(id, { ...result, ...await inboxHint(scopedCallers.get(params)?.paneId) });
     }
     return successResponse(id, result);
   } catch (err) {
@@ -3122,7 +3127,7 @@ function terminalWorktreeParam(value: unknown): { branch?: string; base?: string
   return out;
 }
 
-async function worktreeCaller(params: Record<string, unknown>): Promise<WorktreeCaller> {
+async function worktreeCaller(params: Record<string, unknown>, use?: "create" | "remove"): Promise<WorktreeCaller> {
   const rawRole = stringParam(params, "callerRole");
   const role: WorktreeCallerRole =
     rawRole && WORKTREE_CALLER_ROLES.has(rawRole as WorktreeCallerRole)
@@ -3136,7 +3141,8 @@ async function worktreeCaller(params: Record<string, unknown>): Promise<Worktree
     role,
     client: (stringParam(params, "callerClient") ?? "agent").slice(0, 40),
     ...(runId ? { runId } : {}),
-    ...(paneId ? { paneId, sessionKey: liveAgentKey(paneId) } : {}),
+    ...(paneId ? { paneId } : {}),
+    ...(paneId && use ? { sessionKey: await liveAgentKey(paneId, use, params) } : {}),
   };
 }
 
@@ -3190,7 +3196,7 @@ async function handleWorktree(
     typeof params[key] === "boolean" ? (params[key] as boolean) : undefined;
   const str = (key: string): string | undefined => stringParam(params, key) ?? undefined;
   try {
-    const caller = await worktreeCaller(params);
+    const caller = await worktreeCaller(params, method === "worktree.create" ? "create" : undefined);
     const deps = worktreeDeps();
     if (method === "worktree.list") {
       return successResponse(id, await listAgentWorktrees(caller, { checkMerge: bool("checkMerge") }, deps));
@@ -3364,7 +3370,7 @@ async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRp
     items = items.slice(0, 50);
   }
   try {
-    const caller = await worktreeCaller(params);
+    const caller = await worktreeCaller(params, action === "mine" ? "remove" : undefined);
     const deps = worktreeDeps();
     if (action !== "scan") {
       const gate = await gateCaller(caller, deps, { mutation: true });
