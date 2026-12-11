@@ -291,7 +291,11 @@ async function main() {
     assert.equal(started, 2, "the others never reached the disk");
     let ticks = 0;
     const timer = setInterval(() => (ticks += 1), 1);
-    await new Promise((done) => setTimeout(done, 20));
+    // As long as it takes, up to two seconds: a shared runner gave fewer than
+    // four ticks in a fixed 20 ms with nothing wrong in the search.
+    for (const until = Date.now() + 2000; ticks <= 3 && Date.now() < until; ) {
+      await new Promise((done) => setTimeout(done, 5));
+    }
     clearInterval(timer);
     assert.ok(ticks > 3, "the event loop keeps turning");
     // Both slots stay taken: a dead mount does not get more threads later.
