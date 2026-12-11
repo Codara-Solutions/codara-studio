@@ -407,7 +407,9 @@ export async function restoreCheckpointPaths(input: {
       restored.push(path);
       continue;
     }
-    const ignored = await git(cwd, ["check-ignore", "-q", "--", path]).then(() => true, () => false);
+    // check-ignore refuses `literal` magic; a leading "./" keeps a name that
+    // starts with ":" from being read as magic.
+    const ignored = await git(cwd, ["check-ignore", "-q", "--", `./${path}`]).then(() => true, () => false);
     if (ignored) continue;
     const entry = await lstat(absolute).catch(() => null);
     if (!entry || entry.isDirectory()) continue;

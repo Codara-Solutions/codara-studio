@@ -7,6 +7,7 @@ import type {
   GitFileStatus,
 } from "@shared/types";
 import { errorText, runGit } from "./git-exec";
+import { exactPath } from "./git-ops";
 
 // Read-only commit inspection for the History view: full metadata + the list
 // of changed files (with +/- counts), and the diff of a single file inside a
@@ -162,7 +163,7 @@ export async function getCommitFileDiff(cwd: string, hash: string, path: string)
       "--first-parent",
       "--format=",
       "--",
-      path,
+      exactPath(path),
     ]);
     if (/^Binary files /m.test(stdout)) return { path, binary: true, lines: [] };
     const all = stdout.split(/\r?\n/);
