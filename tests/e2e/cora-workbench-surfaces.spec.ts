@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("every Cora run exposes a stable Runs surface immediately and the Whiteboard appears once a board exists", async () => {
+test("a run keeps its whiteboard across transcript navigation and a reload", async () => {
+  test.setTimeout(90_000);
   const root = await mkdtemp(join(tmpdir(), "codara-cora-surfaces-"));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -56,6 +57,7 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
         SPARK_NO_SHELL_INTEGRATION: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
       },
     });
     let page = await app.firstWindow();
@@ -83,15 +85,16 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
     });
     expect(created.runId).toBeTruthy();
 
-    await expect(page.getByRole("tab", { name: "Cora" })).toBeVisible({ timeout: 10_000 });
-    await page.getByRole("tab", { name: "Cora" }).click();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("option", { name: /Immediate surfaces/ }).click();
 
-    // No plan, step, or worker exists. Chat and Runs must still be in the
+    // No plan, step or worker exists. Transcript and Runs must still be in the
     // first rendered run snapshot instead of appearing later after delegation.
     // The whiteboard door is one icon-only tab that exists for every real run
     // (a bare glyph until active, when it carries the "Whiteboard" label); it
     // both opens an existing board and creates the first one.
-    for (const name of ["Chat", "Runs"]) {
+    for (const name of ["Transcript", "Runs"]) {
       await expect(page.getByRole("tab", { name, exact: true })).toBeVisible();
     }
     await expect(page.getByRole("tab", { name: "Workers", exact: true })).toHaveCount(0);
@@ -115,7 +118,7 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
     await expect(page.getByRole("tab", { name: "Whiteboard", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "New whiteboard" })).toHaveCount(0);
 
-    const chatTab = page.getByRole("tab", { name: "Chat", exact: true });
+    const chatTab = page.getByRole("tab", { name: "Transcript", exact: true });
     const runsTab = page.getByRole("tab", { name: "Runs", exact: true });
     const whiteboardTab = page.getByRole("tab", { name: "Whiteboard", exact: true });
     await whiteboardTab.click();
@@ -134,7 +137,7 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
       })),
     );
     const selectedWhiteboard = selectedStyles.find((tab) => tab.label === "Whiteboard");
-    const inactiveChat = selectedStyles.find((tab) => tab.label === "Chat");
+    const inactiveChat = selectedStyles.find((tab) => tab.label === "Transcript");
     expect(selectedWhiteboard?.selected).toBe("true");
     expect(inactiveChat?.selected).toBe("false");
     expect(selectedWhiteboard?.background).not.toBe(inactiveChat?.background);
@@ -273,9 +276,7 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
     await expect(whiteboardTab).toHaveAttribute("aria-selected", "false");
     expect(await runsTab.evaluate((element) => (element as HTMLElement).style.background)).toBe("var(--accent-soft)");
     expect(await whiteboardTab.evaluate((element) => (element as HTMLElement).style.background)).toBe("transparent");
-    const retainedToolbar = page.locator(".cora-board-editor__toolbar");
-    await expect(retainedToolbar).toHaveCount(1);
-    expect(await retainedToolbar.evaluate((element) => getComputedStyle(element).visibility)).toBe("hidden");
+    await expect(page.getByTestId("cora-whiteboard-surface")).toBeHidden();
     await expect(page.getByRole("button", { name: /Add card/ })).toHaveCount(0);
     if (process.env.CODARA_RUNS_ISOLATION_SCREENSHOT) {
       await page.waitForTimeout(250);
@@ -299,8 +300,9 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
     // A cold renderer must recover the same board without a Cora turn.
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByRole("tab", { name: "Cora" })).toBeVisible({ timeout: 10_000 });
-    await page.getByRole("tab", { name: "Cora" }).click();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("option", { name: /Immediate surfaces/ }).click();
     await page.getByRole("tab", { name: "Whiteboard", exact: true }).click();
     await expect(page.getByText("Request to verified change")).toBeVisible();
     await expect(page.getByText("A persisted Cora explanation.")).toBeVisible();
@@ -316,7 +318,7 @@ test("every Cora run exposes a stable Runs surface immediately and the Whiteboar
   }
 });
 
-test("a draft chat's Board promotes to an idle run on the first card without starting autopilot", async () => {
+test("a new board promotes to an idle run on the first card without starting autopilot", async () => {
   const root = await mkdtemp(join(tmpdir(), "codara-draft-board-"));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -349,48 +351,29 @@ test("a draft chat's Board promotes to an idle run on the first card without sta
         SPARK_HOME_DIR: userDataDir,
         SPARK_SKIP_LEGACY_MIGRATION: "1",
         SPARK_NO_SHELL_INTEGRATION: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
       },
     });
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.waitForLoadState("domcontentloaded");
 
-    // ✦ Cora opens/focuses a draft chat: welcome + composer, no run yet.
-    await expect(page.getByRole("button", { name: "New Cora chat" })).toBeVisible({
-      timeout: 10_000,
-    });
-    await page.getByRole("button", { name: "New Cora chat" }).click();
-    const composer = page.locator(
-      'textarea[placeholder="Tell Cora what to build, or describe a task."]:visible',
-    );
-    await expect(composer).toBeVisible();
-
-    // The sub-view strip is available immediately on the draft: Chat + Kanban.
-    // Run-scoped surfaces stay hidden — no Runs/Terminal/Whiteboard pill, and
-    // no "New whiteboard" affordance (a whiteboard needs a run to attach to).
-    const chatPill = page.getByRole("tab", { name: "Chat", exact: true });
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Board", { exact: true }).click();
     const boardPill = page.getByRole("tab", { name: "Kanban", exact: true });
-    await expect(chatPill).toBeVisible();
-    await expect(boardPill).toBeVisible();
-    await expect(chatPill).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByRole("tab", { name: "Runs", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("tab", { name: "Terminal", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("tab", { name: "Whiteboard", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "New whiteboard" })).toHaveCount(0);
-
-    // Board opens the draft's empty per-chat kanban with no run and no
-    // message sent.
-    await boardPill.click();
+    const transcript = page.getByRole("tab", { name: "Transcript", exact: true });
     await expect(boardPill).toHaveAttribute("aria-selected", "true");
-    await expect(chatPill).toHaveAttribute("aria-selected", "false");
+    await expect(transcript).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Runs", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Whiteboard", exact: true })).toHaveCount(0);
     await expect(page.getByText("Ideas", { exact: true })).toBeVisible();
-    await expect(page.getByText("Queued", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => window.spark.orchestration.listRuns())).toEqual([]);
 
     // Creating a card promotes the draft to a real run — WITHOUT starting
     // autopilot. The card must land on that run's own board.
     await page.getByRole("button", { name: "New card in Ideas" }).click();
     const cardPanel = page.getByRole("dialog", { name: "New card" });
-    const titleInput = cardPanel.getByPlaceholder("What should Cora build?");
+    const titleInput = cardPanel.locator("textarea.spark-board-form__title");
     await expect(titleInput).toBeVisible();
     await titleInput.fill("Card created from a draft chat");
     await titleInput.press("Enter");
@@ -425,17 +408,13 @@ test("a draft chat's Board promotes to an idle run on the first card without sta
     });
 
     // The user stays on the Board sub-view through the promotion (the
-    // activeRunId change must not bounce them back to Chat).
+    // activeRunId change must not bounce them back to the transcript).
     await expect(boardPill).toHaveAttribute("aria-selected", "true");
 
-    // The Chat pill still shows the welcome + composer, ready for a first
-    // message into this same run.
-    await chatPill.click();
-    await expect(chatPill).toHaveAttribute("aria-selected", "true");
-    await expect(
-      page.getByText("Work with Cora on this project", { exact: true }),
-    ).toBeVisible();
-    await expect(composer).toBeVisible();
+    await transcript.click();
+    await expect(transcript).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("run-transcript")).toContainText("Read only");
+    await expect(page.getByTestId("run-transcript").locator("textarea")).toHaveCount(0);
   } finally {
     await app?.close();
   }

@@ -13,13 +13,8 @@
 //   - A terminal pane is only injected into when a CLI agent is LIVE in it, and
 //     the injection goes through pty.inject (bracketed paste + submit), never a
 //     raw write.
-//   - Effort never reaches a terminal: it is a spawn-time flag for both CLIs.
-//   - The composer's listeners are gated on suspendGlobalEvents, and the
-//     open-picker chords reach the pills as props — background chat tabs stay
-//     mounted, so a window listener inside a pill would have every hidden tab
-//     race the visible one.
-//   - Cycling reuses the pills' own handlers (onPickModel/onPickEffort), so a
-//     chord and a click are indistinguishable downstream.
+//   - Archived runs are read-only. Only a terminal session may receive a
+//     shortcut, whether its pane currently shows Chat or Terminal.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -31,10 +26,6 @@ const read = (...segments) => fs.readFileSync(path.join(ROOT, ...segments), "utf
 
 const commands = read("src/renderer/src/shortcuts/commands.ts");
 const app = read("src/renderer/src/App.tsx");
-const composer = read("src/renderer/src/components/chat/ChatComposer.tsx");
-const modelThinkingPicker = read(
-  "src/renderer/src/components/chat/composer/ModelThinkingPicker.tsx",
-);
 const anchored = read("src/renderer/src/components/chat/composer/AnchoredMenu.tsx");
 const toast = read("src/renderer/src/components/Toast.tsx");
 
@@ -125,43 +116,6 @@ assert.match(
   /\(id === "agent\.cycleModel" \|\| id === "agent\.cycleEffort"\) &&[\s\S]*?\.kind === "none" &&[\s\S]*?closest\("\.xterm"\)/,
 );
 
-// ── The composer is the visibility gate ────────────────────────────────────
-assert.match(composer, /window\.addEventListener\("spark:cycle-model", onCycleModel\)/);
-assert.match(composer, /window\.addEventListener\("spark:cycle-effort", onCycleEffort\)/);
-assert.match(composer, /window\.addEventListener\("spark:open-model-picker", onOpenModel\)/);
-assert.match(composer, /window\.addEventListener\("spark:open-thinking-picker", onOpenThinking\)/);
-const listenerEffect = composer.match(
-  /useEffect\(\(\) => \{\s*if \(suspendGlobalEvents\) return;\s*const onCycleModel[\s\S]*?\}, \[suspendGlobalEvents\]\);/,
-);
-assert.ok(listenerEffect, "the agent-chord listeners must be gated on suspendGlobalEvents");
-// Cycling goes through the pills' own handlers.
-assert.match(composer, /onPickModel\(next\);/);
-assert.match(composer, /const next = nextEffortInLadder\(visibleEffort, availableEfforts\);/);
-assert.match(composer, /onPickEffort\(next\);/);
-// Both open chords ride down to the one combined control as a counter. The
-// picker itself never listens globally: hidden chat tabs stay mounted.
-assert.match(composer, /openModelSignal=\{modelPickerSignal\}/);
-assert.match(composer, /openEffortSignal=\{effortPickerSignal\}/);
-assert.match(modelThinkingPicker, /openModelSignal\?: number;/);
-assert.match(modelThinkingPicker, /openEffortSignal\?: number;/);
-assert.match(
-  modelThinkingPicker,
-  /if \(!openModelSignal\) return;\s*setEffortStep\(null\);\s*setOpen\(true\);/,
-);
-assert.match(modelThinkingPicker, /if \(!openEffortSignal\) return;[\s\S]*?setEffortStep\(/);
-assert.doesNotMatch(modelThinkingPicker, /addEventListener\("spark:open-/);
-
-// Grok-style chained selection: choosing a reasoning model advances the same
-// compact panel to its effort step instead of rendering two separate menus.
-assert.match(modelThinkingPicker, /setEffortStep\(\{ model, efforts: nextEfforts \}\)/);
-assert.ok(
-  modelThinkingPicker.indexOf("onPickModel(effortStep.model)") >
-    modelThinkingPicker.indexOf("setEffortStep({ model, efforts: nextEfforts })"),
-  "a reasoning-model choice is applied only after its effort is confirmed",
-);
-assert.match(modelThinkingPicker, /Choose model/);
-assert.match(modelThinkingPicker, /Choose thinking depth/);
-
 // ── Keyboard navigation inside an opened menu ──────────────────────────────
 assert.match(anchored, /\["ArrowDown", "ArrowUp", "Home", "End"\]\.includes\(event\.key\)/);
 assert.match(anchored, /const OPTION_ROWS = '\[role="option"\]';/);
@@ -217,7 +171,7 @@ const terminalTab = (id, root, activePaneId) => ({
 async function main() {
   const resolve = await loadChordTarget();
 
-  assert.deepEqual(resolve([{ kind: "chat", id: "t1" }], "t1"), { kind: "chat" });
+  assert.deepEqual(resolve([{ kind: "chat", id: "t1" }], "t1"), { kind: "none" });
 
   // A live CLI agent in the ACTIVE pane routes to the terminal branch.
   const live = terminalTab("t2", leaf("pane-a", { runtime: "claude", active: true }), "pane-a");
@@ -280,7 +234,7 @@ async function main() {
   assert.deepEqual(resolve([], "gone"), { kind: "none" });
 
   console.log(
-    "PASS model/effort chords (registry, App routing, composer gating, menu nav, local toasts)",
+    "PASS model/effort chords (registry, App routing, menu nav, local toasts)",
   );
 }
 

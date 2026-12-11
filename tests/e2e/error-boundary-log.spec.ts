@@ -79,7 +79,7 @@ test("the app boots on a preload older than its renderer", async () => {
   try {
     await expect(page.getByRole("heading", { name: CRASH_TITLE })).toHaveCount(0);
     await expect(page.locator('[data-workspace-id="ws-stale"]')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Nothing open here")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
 
     const fileRow = page.locator(`[data-fs-path="${join(workspaceDir, "notes.md")}"]`);
     await expect(fileRow).toBeVisible({ timeout: 15_000 });

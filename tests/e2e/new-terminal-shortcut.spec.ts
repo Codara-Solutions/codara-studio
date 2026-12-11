@@ -5,11 +5,13 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { stubPanes } from "./fixtures/inert-panes";
+
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
 // Ctrl+T (Cmd+T on macOS) opens a new terminal tab wherever the keyboard is
 // in the workbench: the empty workbench, a focused terminal (the chord beats
-// the shell, as every other Studio tab chord does), the Cora composer, a file
+// the shell, as every other Studio tab chord does), the agent chat composer, a file
 // editor, the workspace rail and a browser tab, even one whose page handles
 // Ctrl+T itself (a browser keeps that chord from pages too). Behind a modal
 // dialog such as Settings it does nothing: the tab would open out of sight.
@@ -67,7 +69,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-keys"]')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Nothing open here")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
 
     const terminals = page.locator(".spark-terminal-pane");
     const tabs = page.locator('[role="tab"][data-tab-id]');
@@ -97,14 +99,14 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     await expect(xterm).toBeFocused();
     await pressAndCheck("terminal pane");
 
-    // The Cora composer.
-    const newChat = page.getByRole("button", { name: "New Cora chat" }).last();
-    await newChat.dispatchEvent("click");
-    const composer = page.locator('textarea[placeholder="Tell Cora what to build, or describe a task."]:visible');
-    await expect(composer).toBeVisible({ timeout: 30_000 });
+    await stubPanes(app);
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("button", { name: "Codex", exact: true }).click();
+    const composer = page.getByRole("textbox", { name: "Message Codex" });
+    await expect(composer).toBeVisible({ timeout: 15_000 });
     await composer.focus();
     await expect(composer).toBeFocused();
-    await pressAndCheck("Cora composer");
+    await pressAndCheck("agent chat composer");
 
     // A file editor.
     await page.evaluate((path) => {
@@ -181,7 +183,7 @@ test("Ctrl+T opens a new terminal tab from every part of the workbench", async (
     expect(RESULTS).toEqual({
       "empty workbench": "opens",
       "terminal pane": "opens",
-      "Cora composer": "opens",
+      "agent chat composer": "opens",
       "file editor": "opens",
       "workspace rail": "opens",
       "browser tab (plain page)": "opens",

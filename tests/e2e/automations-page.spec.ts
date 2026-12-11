@@ -81,34 +81,22 @@ test("automations page: empty state, editor, and Pi-only worker knobs", async ()
   }
 });
 
-test("the ✦ Cora button opens a draft chat whose welcome carries the automations door", async () => {
-  test.setTimeout(90_000);
-  const { userDataDir } = await prepareElectronWorkspace("spark-cora-welcome-e2e-");
-
-  let app: ElectronApplication | null = null;
+test("the launcher offers one Automations tab even when opened twice", async () => {
+  const { userDataDir } = await prepareElectronWorkspace("spark-automations-strip-e2e-");
+  const app = await launchApp(userDataDir);
   try {
-    app = await launchApp(userDataDir);
     const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText("workspace").first()).toBeVisible();
-
-    // The ✦ Cora button starts a new chat: the welcome surface is the landing.
-    await clickAttached(page.getByRole("button", { name: "New Cora chat", exact: true }));
-    await expect(page.getByText("Work with Cora on this project", { exact: true })).toBeVisible();
-
-    // The welcome carries the door to Automations (idle shape here: no
-    // automation is running in a fresh workspace).
-    const door = page.getByRole("button", { name: /Automations/ }).first();
-    await expect(door).toBeVisible();
-    await expect(page.getByText("Cora can run recurring work on a schedule")).toBeVisible();
-
-    // Clicking it opens the Automations tab.
-    await clickAttached(door);
-    await expect(
-      page.getByText("This project can keep working while you're away", { exact: true }),
-    ).toBeVisible();
+    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
+    const open = page.getByRole("button", { name: "Open the Automations tab" });
+    await open.click();
+    const tab = page.getByRole("tab", { name: /Automations/ });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: "New automation", exact: true }).first()).toBeVisible();
+    await open.click();
+    await expect(tab).toHaveCount(1);
+    await expect(page.locator(".spark-terminal-pane")).toHaveCount(0);
   } finally {
-    await app?.close();
+    await app.close();
   }
 });
 
@@ -125,6 +113,7 @@ async function launchApp(userDataDir: string): Promise<ElectronApplication> {
       SPARK_HOME_DIR: userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
+      CODARA_E2E_SEED_TERMINAL: "0",
     },
   });
 }
