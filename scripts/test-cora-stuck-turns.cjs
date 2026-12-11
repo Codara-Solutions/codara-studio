@@ -431,6 +431,12 @@ async function main() {
     "0: an event line still being written is left for the next read",
     JSON.stringify(completeLines('{"a":1}\n{"b":2}\n{"c":"ha')) === '["{\\"a\\":1}","{\\"b\\":2}"]' && completeLines('{"c":"ha').length === 0 && completeLines("").length === 0,
   );
+  {
+    const tornRun = "run-torn-event-line";
+    fs.mkdirSync(path.join(HOME, "runs", tornRun), { recursive: true });
+    fs.writeFileSync(path.join(HOME, "runs", tornRun, "events.jsonl"), '{"a":1}\n{"b":2}\n{"c":"ha');
+    check("0: the event reader itself skips it instead of throwing", JSON.stringify(readEvents(tornRun)) === '[{"a":1},{"b":2}]');
+  }
 
   // ── 1. A message sent while a manager turn runs ──────────────────────────
   {
