@@ -205,7 +205,7 @@ assert.ok(
 // says what the page is, so the detail lives in the switching explainer.
 assert.ok(
   settings.includes(
-    "Studio manages sign-ins for Claude Code, Codex and Grok. Pi and Antigravity use their own sign-ins.",
+    "Antigravity uses the Google login on this computer. Pi can use a supported Studio account or its own providers.",
   ),
 );
 // A plain `claude` in other terminals follows the Active Claude account

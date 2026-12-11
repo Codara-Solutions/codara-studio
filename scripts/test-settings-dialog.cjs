@@ -97,7 +97,8 @@ check("every search result points at something the page renders", () => {
   const feedbackAdmin = read(...components, "feedback", "FeedbackAdminTokenRow.tsx");
   const machines = read(...components, "machines", "MachinesSettings.tsx");
   const crossWorkspace = read(...components, "cross-workspace", "CrossWorkspaceTerminalsSetting.tsx");
-  const agentTools = read(...components, "agent-cli-updates", "AgentToolsSection.tsx");
+  const agentTools = read(...components, "agent-cli-updates", "AgentToolsSection.tsx") +
+    settingsParts.filter(({ name }) => name.endsWith(".tsx")).map(({ source }) => source).join("\n");
   const agentToolLabels = read("src", "shared", "agent-cli-updates.ts");
   const rendered = [dialog, remote, behavior, chromeLink, keepInChrome, launchArgs, keepAwake, quickCommands, keybindings, sessionSearch, savedOutput, gpuDrawing, feedbackAdmin, machines, crossWorkspace, agentTools].join("\n");
   const cards = read(...components, "AccountCards.tsx");

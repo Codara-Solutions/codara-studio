@@ -52,6 +52,7 @@ import {
 import { runStatusColor } from "../lib/run-status";
 import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
+import { SessionAccounts } from "./settings/SessionAccounts";
 import { AgentToolsSection } from "./agent-cli-updates/AgentToolsSection";
 import SessionSearchSettings from "./session-search/SessionSearchSettings";
 import { useFeatureTipsSetting } from "./feature-tips/useFeatureTipsSetting";
@@ -2728,7 +2729,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
               New Chat and Terminal sessions use the Active account for that agent.
             </p>
             <p>
-              Studio manages sign-ins for Claude Code, Codex and Grok. Pi and Antigravity use their own sign-ins.
+              Antigravity uses the Google login on this computer. Pi can use a supported Studio account or its own providers.
             </p>
             <p>
               An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.
@@ -2750,6 +2751,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         )}
         {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
 
+        <SessionAccounts profiles={overview?.profiles} />
         <TerminalAccountLeftoverNote />
 
         {login ? (

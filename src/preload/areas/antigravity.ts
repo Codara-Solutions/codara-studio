@@ -3,8 +3,10 @@
 // owner adds calls here only.
 
 import { ipcRenderer } from "electron";
+import type { AntigravityAccount } from "@shared/antigravity-account";
 
 export const antigravityApi = {
+  account: (): Promise<AntigravityAccount> => ipcRenderer.invoke("antigravity:account"),
   /** Whether agy is installed; `fresh` skips the short cache of a miss. */
   status: (fresh = false): Promise<{ installed: boolean; onPath: boolean; dir: string | null }> =>
     ipcRenderer.invoke("antigravity:status", fresh),
