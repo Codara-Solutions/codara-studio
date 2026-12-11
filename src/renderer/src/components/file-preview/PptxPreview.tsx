@@ -53,8 +53,14 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // A failure belongs to the file as it was when it failed: the error view
+  // has no host to draw into, so the next version of the file must render
+  // the deck's tree (and its host) before the read below runs again.
+  const [failure, setFailure] = useState<{ message: string; mtimeMs: number } | null>(null);
+  const error = failure !== null && failure.mtimeMs === mtimeMs ? failure.message : null;
   const [slideCount, setSlideCount] = useState(0);
+  // Bumps each time the deck has drawn, so a show redraws its slide from it.
+  const [drawing, setDrawing] = useState(0);
   // The drawn height of one slide at BASE_WIDTH, from the deck's own size.
   const [slideHeight, setSlideHeight] = useState(BASE_WIDTH * 0.5625);
   const [pane, setPane] = useState({ width: 0, height: 0 });
@@ -89,7 +95,7 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
     const host = hostRef.current;
     if (!host) return;
     setLoading(true);
-    setError(null);
+    setFailure(null);
     // A recovery re-render rebuilds identical DOM, so the scroll offset is
     // still meaningful — restore it rather than snapping the user to slide 1.
     const scrollTop = scrollRef.current?.scrollTop ?? 0;
@@ -114,9 +120,13 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         const drawn = parseFloat(host.querySelector<HTMLElement>(SLIDE_SELECTOR)?.style.height ?? "");
         if (drawn > 0) setSlideHeight(drawn);
         setSlideCount(previewer.slideCount);
+        setDrawing((n) => n + 1);
         if (scrollRef.current && scrollTop > 0) scrollRef.current.scrollTop = scrollTop;
       } catch (e: unknown) {
-        if (!cancelled) setError((e as Error)?.message ?? String(e));
+        if (cancelled) return;
+        setFailure({ message: (e as Error)?.message ?? String(e), mtimeMs });
+        // A deck that no longer draws has no show; a fixed file does not bring one back.
+        setPresenting(null);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -275,7 +285,8 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
 
   // The deck follows the show, in the layout it was in: whatever ends the
   // show (Escape, the tab hidden, a workspace switch that unmounts the deck)
-  // leaves it on the slide shown, and a reload brings the show back there.
+  // leaves it on the slide shown. A reload keeps the show on screen, on the
+  // slide it shows, so Escape still ends it while the file is read again.
   const showSlide = useCallback(
     (slide: number) => {
       setPresenting(slide);
@@ -373,13 +384,14 @@ export default function PptxPreview({ path, mtimeMs }: Props) {
         </div>
         {find.bar && <FindBar {...find.bar} />}
       </div>
-      {presenting !== null && ready && (
+      {presenting !== null && slideCount > 0 && (
         <SlideShow
           sourceRef={hostRef}
           baseWidth={BASE_WIDTH}
           slideHeight={slideHeight}
           count={slideCount}
           slide={Math.min(presenting, slideCount)}
+          drawing={drawing}
           onMove={showSlide}
           onLeave={leaveShow}
         />

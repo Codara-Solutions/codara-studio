@@ -20,6 +20,7 @@ export default function SlideShow({
   slideHeight,
   count,
   slide,
+  drawing,
   onMove,
   onLeave,
 }: {
@@ -28,11 +29,14 @@ export default function SlideShow({
   baseWidth: number;
   slideHeight: number;
   count: number;
-  /**
-   * 1-based. The deck holds it, so a reload (the file changed on disk) that
-   * takes the show down for a moment brings it back on the same slide.
-   */
+  /** 1-based. The deck holds it, so the deck shows it once the show ends. */
   slide: number;
+  /**
+   * Bumps each time the deck has drawn. A reload (the file changed on disk)
+   * leaves the show up on the slide it had copied, and its new drawing
+   * replaces that copy once the deck has drawn again.
+   */
+  drawing: number;
   onMove: (slide: number) => void;
   /** `focusDeck` false when focus already went somewhere else. */
   onLeave: (focusDeck?: boolean) => void;
@@ -50,7 +54,7 @@ export default function SlideShow({
   useLayoutEffect(() => {
     const drawn = sourceRef.current?.querySelectorAll(SLIDE_SELECTOR)[slide - 1];
     if (drawn) holderRef.current?.replaceChildren(copySlide(drawn));
-  }, [sourceRef, slide]);
+  }, [sourceRef, slide, drawing]);
 
   useEffect(() => {
     rootRef.current?.focus({ preventScroll: true });
