@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import type { PiProviderEdit, PiProviderList, PiProviderTarget } from "@shared/pi-providers";
 import type {
   CodaraBoxConnectInfoResult,
   CodaraBoxesListResult,
@@ -474,6 +475,13 @@ const api = {
       ipcRenderer.on("pi-runtime:install-event", listener);
       return () => ipcRenderer.off("pi-runtime:install-event", listener);
     },
+  },
+  piProviders: {
+    list: (): Promise<PiProviderList> => ipcRenderer.invoke("pi-providers:list"),
+    refresh: (input: PiProviderTarget): Promise<PiProviderList> =>
+      ipcRenderer.invoke("pi-providers:refresh", input),
+    edit: (input: PiProviderEdit & { confirmed: true }): Promise<PiProviderList> =>
+      ipcRenderer.invoke("pi-providers:edit", input),
   },
   workerModels: {
     catalog: (force = false): Promise<WorkerModelCatalog> =>

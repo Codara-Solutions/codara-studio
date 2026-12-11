@@ -126,6 +126,7 @@ import {
 } from "./settings/SettingsPrimitives";
 import { PullRequestWatchOffRepos } from "./settings/PullRequestWatchOffRepos";
 import { GpuDrawingRow } from "./settings/GpuDrawingRow";
+import PiProvidersSection from "./settings/PiProvidersSection";
 import {
   entryLocation,
   matchRanges,
@@ -2772,6 +2773,8 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 
         {cliError ? <InlineMessage tone="danger" role="alert">{cliError}</InlineMessage> : null}
       </SettingsSection>
+
+      <PiProvidersSection />
 
       <ClaudeAccountSwitchSetting />
 

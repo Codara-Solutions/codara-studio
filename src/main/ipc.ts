@@ -138,6 +138,7 @@ import {
 } from "./orchestration/native-grok-profile-runtime";
 import { latestSessionStart } from "./agent-session-registry";
 import { findPiSessionFile } from "./pi-session-tracker";
+import { registerPiProvidersIpc } from "./pi-providers";
 import { parseManualAgentStartupCommand, startupCommandRunsUserAgent } from "./manual-agent-startup";
 import { workspaceProjectPolicyModeForTerminalCwd } from "./orchestration/project-policy";
 import {
@@ -1232,6 +1233,7 @@ export function registerIpc(): void {
   // The chat and manager pickers read the same discovered list as the worker
   // models page, so a model the provider lists for the account is pickable
   // everywhere at once.
+  registerPiProvidersIpc(handle);
   handle("pi-models:catalog", async (_event, input?: { force?: unknown }) => {
     const { inspectUnifiedPiModelCatalog } = await import("./orchestration/worker-model-catalog");
     return inspectUnifiedPiModelCatalog(input?.force === true);

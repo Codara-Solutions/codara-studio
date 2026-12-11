@@ -221,6 +221,9 @@ async function main() {
     for (const row of renderedRows(read(AGENT_TOOLS_SECTION))) {
       if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (AgentToolsSection.tsx)`);
     }
+    for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) {
+      if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (PiProvidersSection.tsx)`);
+    }
     for (const row of launchArgsRows()) {
       if (!findable("agents", row.name)) missing.push(`agents › ${row.name} (LaunchArgsSection.tsx)`);
     }
@@ -265,6 +268,7 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "session-search", "SessionSearchSettings.tsx")))) rendered.sessions.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "SavedTerminalOutputRow.tsx")))) rendered.terminal.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "GpuDrawingRow.tsx")))) rendered.general.add(row.name);
+    for (const row of renderedRows(read(path.join(COMPONENTS, "settings", "PiProvidersSection.tsx")))) rendered.agents.add(row.name);
     for (const row of renderedRows(read(path.join(COMPONENTS, "feedback", "FeedbackAdminTokenRow.tsx")))) rendered.about.add(row.name);
     rendered["remote-access"] = new Set(
       renderedRows(read(path.join(COMPONENTS, "RemoteAccessSettings.tsx"))).map((row) => row.name),
