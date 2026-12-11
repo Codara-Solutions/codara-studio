@@ -488,7 +488,10 @@ shared and blocked tabs, the relayed protocol, the activity log and
 `codara_preview_chrome`, unpairing), and `test-chrome-link-ipc-handlers`
 (every chromeLink channel the preload invokes has a handler in main). The
 real extension in Playwright's Chromium is
-`tests/e2e/chrome-extension.spec.ts`.
+`tests/e2e/chrome-extension.spec.ts`. `test-e2e-extension-ports` reads the
+end-to-end specs: one that loads the extension and presses Connect must move
+each browser's extension to the test's own port first, or the pairing prompt
+appears in the real Codara of whoever runs the tests.
 
 The Firefox extension: `test-firefox-extension` (its tests in
 `extensions/firefox/test/`: the pages Firefox keeps extensions off, the
