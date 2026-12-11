@@ -159,7 +159,11 @@ function classifyDiffLine(line: string): GitDiffLine["kind"] {
 export async function getCommitFileDiff(cwd: string, hash: string, path: string): Promise<GitDiff> {
   if (!hash || !path) return { path, binary: false, lines: [], error: "Missing commit or path." };
   try {
+    // diff.relative=false: with it set, git leaves out a file above the
+    // workspace folder, and the list this path came from shows those files.
     const { stdout } = await runGit(cwd, [
+      "-c",
+      "diff.relative=false",
       "show",
       hash,
       "--no-color",
