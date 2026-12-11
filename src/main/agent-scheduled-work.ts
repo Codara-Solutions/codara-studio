@@ -27,8 +27,16 @@ export const ONE_SHOT_MAX_HOLD_MS = 7 * DAY_MS;
 // which version runs, so every session gets 30: holding too long keeps an
 // idle session awake, holding too short lets its task go unfired.
 export const RECURRING_CRON_HOLD_MS = 30 * DAY_MS;
+// At its expiry the runtime fires a recurring task one last time, and a
+// recurring run can start up to half an hour late: the hold outlasts the
+// expiry by this much, or that last run falls on a pane already asleep.
+export const RECURRING_LAST_RUN_MARGIN_MS = HOUR_MS;
 // The longest any cron is held, and so the oldest saved hold worth keeping.
-export const LONGEST_CRON_HOLD_MS = Math.max(RECURRING_CRON_HOLD_MS, ONE_SHOT_MAX_HOLD_MS + SCHEDULED_WAKE_MARGIN_MS, ONE_SHOT_UNKNOWN_HOLD_MS);
+export const LONGEST_CRON_HOLD_MS = Math.max(
+  RECURRING_CRON_HOLD_MS + RECURRING_LAST_RUN_MARGIN_MS,
+  ONE_SHOT_MAX_HOLD_MS + SCHEDULED_WAKE_MARGIN_MS,
+  ONE_SHOT_UNKNOWN_HOLD_MS,
+);
 // How far ahead a one-shot cron's fire time is searched.
 const CRON_SEARCH_DAYS = 400;
 
@@ -186,7 +194,7 @@ export interface SavedCronHold {
 
 /** Until when a cron keeps the pane awake. */
 function cronHoldUntil(cron: Omit<SavedCronHold, "id">): number {
-  if (cron.recurring) return cron.createdAt + RECURRING_CRON_HOLD_MS;
+  if (cron.recurring) return cron.createdAt + RECURRING_CRON_HOLD_MS + RECURRING_LAST_RUN_MARGIN_MS;
   if (cron.fireAt === null) return cron.createdAt + ONE_SHOT_UNKNOWN_HOLD_MS;
   // A time already past when the answer arrives matches again a day or a
   // year later: a far one is held ONE_SHOT_MAX_HOLD_MS at most.
@@ -207,7 +215,7 @@ function restorableCrons(
   const dropped: Array<{ id: string; why: string }> = [];
   for (const cron of saved) {
     if (!cron.recurring && cron.fireAt !== null && cron.fireAt <= now) dropped.push({ id: cron.id, why: "its time passed" });
-    else if (cron.recurring && cron.createdAt + RECURRING_CRON_HOLD_MS <= now) dropped.push({ id: cron.id, why: `expired after ${holdLength(RECURRING_CRON_HOLD_MS)}` });
+    else if (cron.recurring && cronHoldUntil(cron) <= now) dropped.push({ id: cron.id, why: `expired after ${holdLength(RECURRING_CRON_HOLD_MS)}` });
     else if (cronHoldUntil(cron) <= now) dropped.push({ id: cron.id, why: "its hold ended" });
     else kept.push(cron);
   }

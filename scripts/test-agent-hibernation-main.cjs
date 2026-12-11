@@ -825,10 +825,16 @@ async function main() {
       "a recurring cron 10 and 29 days old is still held, as long as the runtime keeps it",
       s.describe(T0 + 10 * 24 * 60 * MIN) === "a cron job" && s.describe(T0 + 29 * 24 * 60 * MIN) === "a cron job",
     );
+    // The runtime fires the task one last time at its expiry, up to half an
+    // hour late: the hold covers that run.
+    const lastRunBy = T0 + 30 * 24 * 60 * MIN + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS;
     check(
-      "and not past the runtime's expiry",
-      scheduledWork.RECURRING_CRON_HOLD_MS === 30 * 24 * 60 * MIN && s.describe(T0 + 30 * 24 * 60 * MIN - 1) !== null && s.describe(T0 + 30 * 24 * 60 * MIN) === null,
+      "it is held through the last run at the runtime's expiry",
+      scheduledWork.RECURRING_CRON_HOLD_MS === 30 * 24 * 60 * MIN &&
+        scheduledWork.RECURRING_LAST_RUN_MARGIN_MS >= 32 * MIN &&
+        s.describe(T0 + 30 * 24 * 60 * MIN + 32 * MIN) === "a cron job",
     );
+    check("and not past it", s.describe(lastRunBy - 1) !== null && s.describe(lastRunBy) === null);
     s = new scheduledWork.ScheduledWork();
     s.toolStarted("CronCreate", { cron: "0 * * * *" }, T0);
     check("a cron waiting on its permission prompt counts", s.describe(T0) === "a cron job");
@@ -910,8 +916,12 @@ async function main() {
       check(`a recurring cron ${age} days old is held again after a restart`, r2.describe(T0 + age * DAY) === "a cron job" && !/dropped/.test(restoreNote ?? ""), restoreNote);
     }
     r2 = new scheduledWork.ScheduledWork();
-    restoreNote = r2.restore(saved, T0 + 30 * DAY);
-    check("a recurring cron past the runtime's 30-day expiry is not held", r2.describe(T0 + 30 * DAY) === null && /rec dropped \(expired after 30 days\)/.test(restoreNote ?? ""), restoreNote);
+    const expired = T0 + 30 * DAY + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS;
+    restoreNote = r2.restore(saved.filter((c) => c.recurring), expired - 1);
+    check("a recurring cron at its expiry is held again after a restart, for its last run", r2.describe(expired - 1) === "a cron job" && !/dropped/.test(restoreNote ?? ""), restoreNote);
+    r2 = new scheduledWork.ScheduledWork();
+    restoreNote = r2.restore(saved, expired);
+    check("a recurring cron past the runtime's 30-day expiry is not held", r2.describe(expired) === null && /rec dropped \(expired after 30 days\)/.test(restoreNote ?? ""), restoreNote);
     check("a hold already there is not restored twice", (() => { const again = new scheduledWork.ScheduledWork(); again.restore(saved, T0); return again.restore(saved, T0) === null && again.describe(T0) === "3 cron jobs"; })());
     r2 = new scheduledWork.ScheduledWork();
     r2.restore([{ id: "unnamed-1", createdAt: T0, recurring: true, fireAt: null }], T0);
@@ -959,9 +969,10 @@ async function main() {
     // A cap ends a hold with one log line, in the cap's own words.
     s = new scheduledWork.ScheduledWork();
     cron({ cron: "*/5 * * * *" }, { id: "monthly" });
-    s.describe(T0 + 30 * DAY - 1);
+    const capEnds = T0 + 30 * DAY + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS;
+    s.describe(capEnds - 1);
     check("no line before the cap", s.takeNotes().length === 0);
-    s.describe(T0 + 30 * DAY);
+    s.describe(capEnds);
     const capNotes = s.takeNotes();
     check("one line when a hold ends at the 30-day cap", capNotes.length === 1 && /monthly held for 30 days/.test(capNotes[0]) && s.takeNotes().length === 0, capNotes);
     s = new scheduledWork.ScheduledWork();
@@ -1573,7 +1584,9 @@ async function main() {
         Date.now = () => realNow() + days * 24 * 60 * MIN;
         check(`a recurring cron ${days} days old keeps the pane from sleeping`, judged() === "scheduled-work", scheduled());
       }
-      Date.now = () => realNow() + 30 * 24 * 60 * MIN + MIN;
+      Date.now = () => realNow() + 30 * 24 * 60 * MIN + 32 * MIN;
+      check("at the runtime's expiry it still does, for the task's last run", judged() === "scheduled-work", scheduled());
+      Date.now = () => realNow() + 30 * 24 * 60 * MIN + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS + MIN;
       check("past the runtime's expiry it does not", scheduled() === null && judged() !== "scheduled-work", scheduled());
     } finally {
       Date.now = realNow;
