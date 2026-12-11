@@ -521,8 +521,10 @@ Turn it on again to try once more. The record lives in
 
 While Codara draws on the CPU by that default (not because of the variable
 or after a crash), a browser tab whose page keeps its process above half a
-core for about ten seconds while on screen shows one line under the
-toolbar: the page is heavy to draw without the graphics card, with **Open
+core for about ten seconds while on screen (in a window that is shown, not
+minimized or in the tray) shows one line under the toolbar: **Busy page**,
+drawing with the graphics card may make it smoother. It does not say the
+drawing is the cause, since a page can be busy computing. It has **Open
 setting**, which opens this row, and a close button. It shows once per run,
 and never again once closed either way.
 

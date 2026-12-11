@@ -4,24 +4,26 @@ import { GPU_DRAWING_SETTING_TITLE } from "@shared/browser-cpu-hint";
 import { CloseIcon } from "../icons";
 import { PaneStrip } from "./PaneStrip";
 
-// The line a browser tab shows once when its page is heavy to draw and Codara
-// draws without the graphics card (src/main/browser/cpu-drawing-hint.ts
-// decides). Switching needs a restart, so the button only takes the person to
+// The line a browser tab shows once when its page keeps its process busy and
+// Codara draws without the graphics card (src/main/browser/cpu-drawing-hint.ts
+// decides). A page can be busy computing rather than drawing, so the line
+// does not claim the cause; it says the graphics card may help. Switching needs a restart, so the button only takes the person to
 // the setting; it never turns it on. Either button closes the line for good.
 
-/** Tells main while this tab's page is on screen; true once main found it heavy. */
+/** Tells main while this tab's page is on screen; true once main found it busy. */
 export function useCpuDrawingHint(tabId: string | undefined, onScreen: boolean): [boolean, () => void] {
   const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!tabId) return;
-    return window.spark.gpuDrawing.onTabHint((hint) => {
-      if (hint?.tabId === tabId) setShown(true);
-    });
-  }, [tabId]);
+  // Listens only while on screen: main sends the line only for a tab it samples.
   useEffect(() => {
     if (!tabId || !onScreen) return;
+    const unsubscribe = window.spark.gpuDrawing.onTabHint((hint) => {
+      if (hint?.tabId === tabId) setShown(true);
+    });
     void window.spark.gpuDrawing.watchTab(tabId, true).catch(() => undefined);
-    return () => void window.spark.gpuDrawing.watchTab(tabId, false).catch(() => undefined);
+    return () => {
+      unsubscribe();
+      void window.spark.gpuDrawing.watchTab(tabId, false).catch(() => undefined);
+    };
   }, [onScreen, tabId]);
   const close = () => {
     setShown(false);
@@ -33,7 +35,7 @@ export function useCpuDrawingHint(tabId: string | undefined, onScreen: boolean):
 export function CpuDrawingHint({ onClose }: { onClose: () => void }) {
   return (
     <PaneStrip
-      eyebrow="Slow drawing"
+      eyebrow="Busy page"
       role="status"
       data-testid="cpu-drawing-hint"
       actions={
@@ -65,7 +67,7 @@ export function CpuDrawingHint({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      Heavy to draw without the graphics card.
+      Drawing with the graphics card may make it smoother.
     </PaneStrip>
   );
 }

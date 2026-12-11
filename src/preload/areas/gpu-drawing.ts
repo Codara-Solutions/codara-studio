@@ -2,7 +2,7 @@
 // switch is an ordinary preference (waylandHardwareAcceleration) written
 // through window.spark.preferences; this area reads what this run does about
 // it and acknowledges the one-time notice. The browser pane's line about a
-// heavy page is src/main/browser/cpu-drawing-hint.ts; closing it is the
+// busy page is src/main/browser/cpu-drawing-hint.ts; closing it is the
 // browserCpuHintDismissed preference.
 
 import { ipcRenderer } from "electron";
@@ -17,6 +17,6 @@ export const gpuDrawingApi = {
   noticeShown: (): Promise<void> => ipcRenderer.invoke("gpuDrawing:noticeShown"),
   /** A browser tab came on screen or left it: main samples its page only while it is on. */
   watchTab: (tabId: string, shown: boolean): Promise<void> => ipcRenderer.invoke("cpuHint:watch", tabId, shown),
-  /** Main found a tab on screen heavy to draw without the graphics card. */
+  /** Main found a tab on screen busy while Codara draws without the graphics card. */
   onTabHint: subscribe<{ tabId: string }>("cpuHint:show"),
 };

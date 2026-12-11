@@ -1397,7 +1397,7 @@ export interface AppPreferences {
   // applies at the next start; CODARA_WAYLAND_HARDWARE_ACCELERATION wins over
   // it. Codara turns it off itself after a GPU crash (shared/gpu-drawing.ts).
   waylandHardwareAcceleration?: boolean;
-  // The browser pane's line about a page that is heavy to draw without the
+  // The browser pane's line about a busy page while Codara draws without the
   // graphics card (shared/browser-cpu-hint.ts) was closed: it never shows again.
   browserCpuHintDismissed?: boolean;
   // When true (default), a plain `claude` typed in a terminal outside Codara

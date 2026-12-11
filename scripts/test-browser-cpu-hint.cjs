@@ -2,8 +2,9 @@
 // the graphics card (src/shared/browser-cpu-hint.ts): a heavy, sustained page
 // shows it; a short spike does not; the graphics card in use, the variable, a
 // crash fallback, the switch waiting for a restart, a dismissal or a line
-// already shown this run never show it. The source checks pin the wiring the
-// pure module cannot see.
+// already shown this run never show it. The sampler in main runs against a
+// fake Electron: it stops while the window is hidden or minimized and forgets
+// tabs when the window reloads. The source checks pin the wiring left.
 //
 //   node scripts/test-browser-cpu-hint.cjs
 //
@@ -96,6 +97,185 @@ function decisions(mod) {
   check("an unknown core count counts as one", oneCorePercent(30, 0) === 30 && oneCorePercent(30, Number.NaN) === 30);
 }
 
+// src/main/browser/cpu-drawing-hint.ts bundled against a fake Electron, fake
+// timers and fake preferences, so its timer and listeners run for real.
+async function loadSampler(outDir) {
+  const outfile = path.join(outDir, "cpu-drawing-hint.cjs");
+  const fakes = {
+    electron: `
+      const { EventEmitter } = require("node:events");
+      const world = globalThis.__cpuHintWorld;
+      module.exports = {
+        app: { getAppMetrics: () => world.metrics() },
+        BrowserWindow: { fromWebContents: (wc) => wc.window ?? null },
+        webContents: { fromId: (id) => world.guests.get(id) ?? null },
+      };`,
+    "../gpu-drawing": `module.exports = { gpuDrawingCurrentStatus: () => globalThis.__cpuHintWorld.status() };`,
+    "../preferences-store": `module.exports = { getPreferenceCached: (key) => globalThis.__cpuHintWorld.prefs[key] };`,
+    "../file-log": `module.exports = { logMain: () => {} };`,
+    "./preview-cdp": `module.exports = { previewTabGuests: () => [...globalThis.__cpuHintWorld.tabs] };`,
+  };
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, "src", "main", "browser", "cpu-drawing-hint.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile,
+    logLevel: "silent",
+    plugins: [
+      {
+        name: "fakes",
+        setup(build) {
+          build.onResolve({ filter: /.*/ }, (args) => (args.path in fakes ? { path: args.path, namespace: "fake" } : undefined));
+          build.onLoad({ filter: /.*/, namespace: "fake" }, (args) => ({ contents: fakes[args.path], loader: "js" }));
+        },
+      },
+    ],
+  });
+  return outfile;
+}
+
+function fakeWorld() {
+  const { EventEmitter } = require("node:events");
+  const window = Object.assign(new EventEmitter(), {
+    visible: true,
+    minimized: false,
+    isVisible() { return this.visible; },
+    isMinimized() { return this.minimized; },
+    isDestroyed: () => false,
+  });
+  const owner = Object.assign(new EventEmitter(), { window, sent: [], isDestroyed: () => false });
+  owner.send = (channel, payload) => owner.sent.push([channel, payload]);
+  const guest = (pid) => ({ isDestroyed: () => false, getOSProcessId: () => pid });
+  const cores = require("node:os").availableParallelism();
+  const world = {
+    owner,
+    window,
+    prefs: { waylandHardwareAcceleration: false, browserCpuHintDismissed: false },
+    statusReads: 0,
+    status() {
+      world.statusReads += 1;
+      return { availability: "opt-in", activeNow: false, envOverride: null, turnedOff: null };
+    },
+    tabs: new Map([["busy", 1], ["idle", 2]]),
+    guests: new Map([[1, guest(101)], [2, guest(102)]]),
+    // The busy page keeps one core full; Electron reports it over every core.
+    metrics: () => [
+      { pid: 101, cpu: { percentCPUUsage: 100 / cores } },
+      { pid: 102, cpu: { percentCPUUsage: 1 / cores } },
+    ],
+  };
+  return world;
+}
+
+async function sampler(outDir) {
+  const outfile = await loadSampler(outDir);
+  const realSet = global.setInterval;
+  const realClear = global.clearInterval;
+  const timers = new Map();
+  let nextTimer = 1;
+  global.setInterval = (fn) => {
+    const id = nextTimer++;
+    timers.set(id, fn);
+    return id;
+  };
+  global.clearInterval = (id) => timers.delete(id);
+  const tick = (times = 1) => {
+    for (let i = 0; i < times; i += 1) for (const fn of [...timers.values()]) fn();
+  };
+  const fresh = () => {
+    delete require.cache[outfile];
+    const world = fakeWorld();
+    globalThis.__cpuHintWorld = world;
+    timers.clear();
+    let watchHandler;
+    require(outfile).registerCpuDrawingHintIpc((channel, fn) => {
+      if (channel === "cpuHint:watch") watchHandler = fn;
+    });
+    const watch = (tabId, shown, sender = world.owner) => watchHandler({ sender }, tabId, shown);
+    return { world, watch };
+  };
+  try {
+    console.log("the sampler in main");
+    {
+      const { world, watch } = fresh();
+      await watch("busy", true);
+      check("one timer while a tab is on screen", timers.size === 1);
+      tick(4);
+      check("a busy tab on screen gets the line", world.owner.sent.length === 1 && world.owner.sent[0][1].tabId === "busy", JSON.stringify(world.owner.sent));
+      check("and the timer stops once it is shown", timers.size === 0);
+      check("the graphics card status is read from disk once", world.statusReads === 1, world.statusReads);
+    }
+    {
+      const { world, watch } = fresh();
+      await watch("busy", true);
+      world.window.visible = false;
+      world.window.emit("hide");
+      check("hidden to the tray, the timer stops", timers.size === 0);
+      tick(8);
+      check("and nothing is sampled or shown", world.owner.sent.length === 0);
+      world.window.visible = true;
+      world.window.emit("show");
+      check("shown again, it samples again", timers.size === 1);
+      tick(4);
+      check("and the line can still show", world.owner.sent.length === 1);
+    }
+    {
+      const { world, watch } = fresh();
+      await watch("busy", true);
+      world.window.minimized = true;
+      tick(1);
+      check("minimized, the next reading stops the timer", timers.size === 0);
+      world.window.emit("restore");
+      check("still minimized, a stray restore starts nothing", timers.size === 0);
+      world.window.minimized = false;
+      world.window.emit("restore");
+      check("restored, it samples again", timers.size === 1);
+    }
+    {
+      const { world, watch } = fresh();
+      world.window.visible = false;
+      await watch("busy", true);
+      check("a tab reported while the window is hidden starts nothing", timers.size === 0);
+    }
+    {
+      const { world, watch } = fresh();
+      await watch("busy", true);
+      world.owner.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      check("a reload of the window forgets its tabs and stops", timers.size === 0);
+      tick(4);
+      check("so the tab it never reported again gets nothing", world.owner.sent.length === 0);
+      await watch("idle", true);
+      tick(4);
+      check("the new page's tabs are sampled, and only them", timers.size === 1 && world.owner.sent.length === 0);
+      await watch("idle", false);
+      check("and the timer stops when they leave the screen", timers.size === 0);
+    }
+    {
+      const { world, watch } = fresh();
+      await watch("busy", true);
+      world.owner.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+      world.owner.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+      check("a frame or same-page navigation keeps the tabs", timers.size === 1);
+      world.owner.emit("render-process-gone", {}, { reason: "crashed" });
+      check("a crashed window page forgets its tabs", timers.size === 0);
+    }
+    {
+      const { world, watch } = fresh();
+      await watch("busy", true);
+      world.prefs.browserCpuHintDismissed = true;
+      tick(1);
+      check("dismissed, the next reading stops the timer", timers.size === 0);
+      await watch("busy", true);
+      check("and a tab coming on screen starts nothing", timers.size === 0);
+    }
+  } finally {
+    global.setInterval = realSet;
+    global.clearInterval = realClear;
+    delete globalThis.__cpuHintWorld;
+  }
+}
+
 function sourceChecks(mod) {
   console.log("wiring");
   const read = (...parts) => fs.readFileSync(path.join(ROOT, ...parts), "utf8");
@@ -111,6 +291,10 @@ function sourceChecks(mod) {
   check("only a stored true counts as dismissed", /browserCpuHintDismissed: src\.browserCpuHintDismissed === true,/.test(store));
   const settings = (file) => read("src", "renderer", "src", "components", "settings", file);
   const row = settings("GpuDrawingRow.tsx");
+  const line = read("src", "renderer", "src", "components", "Preview", "CpuDrawingHint.tsx");
+  // A page can be busy computing, not drawing: the line must not claim the cause.
+  check("the line does not say the page is heavy to draw", !/heavy to draw|slow drawing/i.test(line) && /may make it smoother/.test(line));
+  check("the line listens only while its tab is on screen", /if \(!tabId \|\| !onScreen\) return;\s*const unsubscribe = window\.spark\.gpuDrawing\.onTabHint/.test(line));
   check("the help text no longer says slower computers", !/slower computers/i.test(row + settings("settings-index.ts")));
   // Literal, so the Settings search tests can see the row renders it.
   const titles = row.match(/title="[^"]+"/g) ?? [];
@@ -122,6 +306,7 @@ function sourceChecks(mod) {
   const { mod, outDir } = await load();
   try {
     decisions(mod);
+    await sampler(outDir);
     sourceChecks(mod);
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
