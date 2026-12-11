@@ -139,6 +139,7 @@ import {
   unifiedAccountsReady,
 } from "./orchestration/unified-account-migration";
 import { startClaudeFollow } from "./claude-follow/claude-follow-service";
+import { setClaudeSkipAccountPromptReader } from "./orchestration/active-cli-env-pointer";
 import { credentialMirror } from "./orchestration/credential-mirror";
 import { decideGpuDrawingAtStartup, gpuDrawingQuitGoingAhead, startGpuDrawingSafetyNet } from "./gpu-drawing";
 
@@ -1290,6 +1291,9 @@ function createWindow(): void {
   }
   mainWindow.loadURL(rendererUrl);
 }
+
+// Before any account refresh writes the shell pointer.
+setClaudeSkipAccountPromptReader(async () => (await loadPreferences()).claudeSkipAccountPrompt !== false);
 
 app.whenReady().then(async () => {
   // Lost the single-instance lock: another Codara Studio owns it. Unless that

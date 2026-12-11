@@ -152,13 +152,12 @@ export interface RefreshActiveCliEnvPointerOptions extends WriteActiveCliEnvPoin
   claudeAccountDialogOff?: () => Promise<boolean>;
 }
 
-// Loaded on use: the preferences pull in Electron, which this module's
-// callers outside the app do not have.
-async function claudeSkipAccountPromptSetting(): Promise<boolean> {
-  const preferences = await import("../preferences-store")
-    .then(({ loadPreferences }) => loadPreferences())
-    .catch(() => null);
-  return preferences?.claudeSkipAccountPrompt !== false;
+// Settings, Accounts, "Continue Claude sessions after a switch". The app
+// registers the reader at startup; the preferences pull in Electron, which
+// this module's callers outside the app do not have.
+let claudeSkipAccountPromptSetting: () => Promise<boolean> = async () => true;
+export function setClaudeSkipAccountPromptReader(read: () => Promise<boolean>): void {
+  claudeSkipAccountPromptSetting = read;
 }
 
 /**
