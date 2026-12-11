@@ -820,7 +820,21 @@ async function main() {
     );
     s = new scheduledWork.ScheduledWork();
     cron({ cron: "*/5 * * * *", prompt: "poll" }, { id: "c3" });
-    check("a recurring cron holds a week at most", s.describe(T0 + 6 * 24 * 60 * MIN) !== null && s.describe(T0 + 7 * 24 * 60 * MIN) === null);
+    // Claude Code 2.1.330 keeps a recurring task 30 days (7 before).
+    check(
+      "a recurring cron 10 and 29 days old is still held, as long as the runtime keeps it",
+      s.describe(T0 + 10 * 24 * 60 * MIN) === "a cron job" && s.describe(T0 + 29 * 24 * 60 * MIN) === "a cron job",
+    );
+    // The runtime fires the task one last time at its expiry, up to half an
+    // hour late: the hold covers that run.
+    const lastRunBy = T0 + 30 * 24 * 60 * MIN + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS;
+    check(
+      "it is held through the last run at the runtime's expiry",
+      scheduledWork.RECURRING_CRON_HOLD_MS === 30 * 24 * 60 * MIN &&
+        scheduledWork.RECURRING_LAST_RUN_MARGIN_MS >= 32 * MIN &&
+        s.describe(T0 + 30 * 24 * 60 * MIN + 32 * MIN) === "a cron job",
+    );
+    check("and not past it", s.describe(lastRunBy - 1) !== null && s.describe(lastRunBy) === null);
     s = new scheduledWork.ScheduledWork();
     s.toolStarted("CronCreate", { cron: "0 * * * *" }, T0);
     check("a cron waiting on its permission prompt counts", s.describe(T0) === "a cron job");
@@ -844,10 +858,25 @@ async function main() {
     const monday = new Date(fire("0 9 * * 1", T0) ?? 0);
     check("cron: a weekday", monday.getDay() === 1 && monday.getHours() === 9 && monday.getTime() > T0);
     s = new scheduledWork.ScheduledWork();
-    cron({ cron: "0 9 1 1 *", prompt: "once", recurring: false }, { id: "c9" });
+    const farNote = cron({ cron: "0 9 1 1 *", prompt: "once", recurring: false }, { id: "c9" });
+    const ONE_SHOT_CAP = scheduledWork.ONE_SHOT_MAX_HOLD_MS;
     check(
       "a one-shot cron far away (or already past, so next year) holds a week at most",
-      s.describe(T0 + 7 * 24 * 60 * MIN + MARGIN - 1) !== null && s.describe(T0 + 7 * 24 * 60 * MIN + MARGIN) === null,
+      ONE_SHOT_CAP === 7 * 24 * 60 * MIN && s.describe(T0 + ONE_SHOT_CAP + MARGIN - 1) !== null && s.describe(T0 + ONE_SHOT_CAP + MARGIN) === null,
+    );
+    check("and says so, in the cap's own words", farNote === "one-shot cron fires more than 7 days away: kept awake 7 days at most", farNote);
+    check(
+      "a hold's length in a log line follows its constant",
+      scheduledWork.holdLength(scheduledWork.RECURRING_CRON_HOLD_MS) === "30 days" && scheduledWork.holdLength(scheduledWork.ONE_SHOT_UNKNOWN_HOLD_MS) === "24 h",
+    );
+    check(
+      "a hold that is not whole hours is written in minutes",
+      scheduledWork.holdLength(20 * MIN) === "20 min" && scheduledWork.holdLength(90 * MIN) === "90 min" && scheduledWork.holdLength(60 * MIN) === "1 h",
+    );
+    const settingsDoc = fs.readFileSync(path.join(__dirname, "..", "docs", "shortcuts-and-settings.md"), "utf8").replace(/\s+/g, " ");
+    check(
+      "the settings doc gives a repeating cron's hold from its constant",
+      settingsDoc.includes(`a repeating cron job until it is deleted (${scheduledWork.holdLength(scheduledWork.RECURRING_CRON_HOLD_MS)} at most`),
     );
     check("cron: nonsense", fire("every day", T0) === null && fire("61 * * * *", T0) === null);
     check("cron: a weekday range ending in 7 (Sunday)", fire("0 9 * * 1-7", T0) === new Date(2026, 10, 24, 9, 0).getTime());
@@ -890,8 +919,18 @@ async function main() {
     restoreNote = r2.restore(saved, T0 + 25 * 60 * MIN);
     check("a one-shot with no readable time is not held past its 24 h", r2.describe(T0 + 25 * 60 * MIN) === "a cron job" && /vague dropped/.test(restoreNote ?? ""), restoreNote);
     r2 = new scheduledWork.ScheduledWork();
-    restoreNote = r2.restore(saved, T0 + 7 * DAY);
-    check("a recurring cron past the runtime's 7-day expiry is not held", r2.describe(T0 + 7 * DAY) === null && /rec dropped \(expired after 7 days\)/.test(restoreNote ?? ""), restoreNote);
+    for (const age of [10, 29]) {
+      r2 = new scheduledWork.ScheduledWork();
+      restoreNote = r2.restore(saved.filter((c) => c.recurring), T0 + age * DAY);
+      check(`a recurring cron ${age} days old is held again after a restart`, r2.describe(T0 + age * DAY) === "a cron job" && !/dropped/.test(restoreNote ?? ""), restoreNote);
+    }
+    r2 = new scheduledWork.ScheduledWork();
+    const expired = T0 + 30 * DAY + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS;
+    restoreNote = r2.restore(saved.filter((c) => c.recurring), expired - 1);
+    check("a recurring cron at its expiry is held again after a restart, for its last run", r2.describe(expired - 1) === "a cron job" && !/dropped/.test(restoreNote ?? ""), restoreNote);
+    r2 = new scheduledWork.ScheduledWork();
+    restoreNote = r2.restore(saved, expired);
+    check("a recurring cron past the runtime's 30-day expiry is not held", r2.describe(expired) === null && /rec dropped \(expired after 30 days\)/.test(restoreNote ?? ""), restoreNote);
     check("a hold already there is not restored twice", (() => { const again = new scheduledWork.ScheduledWork(); again.restore(saved, T0); return again.restore(saved, T0) === null && again.describe(T0) === "3 cron jobs"; })());
     r2 = new scheduledWork.ScheduledWork();
     r2.restore([{ id: "unnamed-1", createdAt: T0, recurring: true, fireAt: null }], T0);
@@ -936,14 +975,26 @@ async function main() {
       goneNote,
     );
 
-    // The 7-day cap ends a hold with one log line.
+    // A cap ends a hold with one log line, in the cap's own words.
     s = new scheduledWork.ScheduledWork();
-    cron({ cron: "*/5 * * * *" }, { id: "weekly" });
-    s.describe(T0 + 7 * DAY - 1);
+    cron({ cron: "*/5 * * * *" }, { id: "monthly" });
+    const capEnds = T0 + 30 * DAY + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS;
+    s.describe(capEnds - 1);
     check("no line before the cap", s.takeNotes().length === 0);
-    s.describe(T0 + 7 * DAY);
+    s.describe(capEnds);
     const capNotes = s.takeNotes();
-    check("one line when a hold ends at the 7-day cap", capNotes.length === 1 && /weekly held for 7 days/.test(capNotes[0]) && s.takeNotes().length === 0, capNotes);
+    check("one line when a hold ends at the 30-day cap", capNotes.length === 1 && /monthly held for 30 days/.test(capNotes[0]) && s.takeNotes().length === 0, capNotes);
+    s = new scheduledWork.ScheduledWork();
+    cron({ cron: "0 9 1 1 *", prompt: "once", recurring: false }, { id: "far" });
+    s.describe(T0 + 7 * DAY + MARGIN);
+    const oneShotNotes = s.takeNotes();
+    check("one line when a one-shot hold ends at the 7-day cap", oneShotNotes.length === 1 && /far held for 7 days/.test(oneShotNotes[0]), oneShotNotes);
+    s = new scheduledWork.ScheduledWork();
+    // T0 is Monday 23 Nov 10:00: this one fires a minute before the 7-day mark.
+    cron({ cron: "59 9 30 11 *", prompt: "once", recurring: false }, { id: "near" });
+    s.describe(T0 + 7 * DAY - MIN + MARGIN);
+    const nearNotes = s.takeNotes();
+    check("a one-shot that fires just before the 7-day mark ends with no cap line", s.describe(T0 + 7 * DAY - MIN + MARGIN) === null && nearNotes.length === 0, nearNotes);
   }
 
   // ── Sleep now (manual) ──
@@ -1540,6 +1591,21 @@ async function main() {
     check("a resume of another session starts with nothing scheduled", scheduled() === null, scheduled());
     // Back to this block's session for the checks below.
     hook("SessionStart", { source: "startup" });
+    // A recurring cron keeps the pane awake as long as the runtime keeps it.
+    tool("CronCreate", { cron: "0 9 * * *", prompt: "daily" }, { id: "cron-daily" });
+    const realNow = Date.now;
+    try {
+      for (const days of [10, 29]) {
+        Date.now = () => realNow() + days * 24 * 60 * MIN;
+        check(`a recurring cron ${days} days old keeps the pane from sleeping`, judged() === "scheduled-work", scheduled());
+      }
+      Date.now = () => realNow() + 30 * 24 * 60 * MIN + 32 * MIN;
+      check("at the runtime's expiry it still does, for the task's last run", judged() === "scheduled-work", scheduled());
+      Date.now = () => realNow() + 30 * 24 * 60 * MIN + scheduledWork.RECURRING_LAST_RUN_MARGIN_MS + MIN;
+      check("past the runtime's expiry it does not", scheduled() === null && judged() !== "scheduled-work", scheduled());
+    } finally {
+      Date.now = realNow;
+    }
   }
   {
     // A startup dialog no hook announces (an MCP server approval): kept

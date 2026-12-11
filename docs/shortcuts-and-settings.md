@@ -839,7 +839,8 @@ whenever it cannot tell:
   the box);
 - nothing is scheduled: a Claude Code `/loop` wake-up holds its pane until
   a little after the wake-up time (an hour at most), a repeating cron job
-  until it is deleted (a week at most), a one-time cron job until two
+  until it is deleted (30 days at most, Claude Code's own limit for a
+  repeating task, plus an hour for its last run), a one-time cron job until two
   minutes after it fires (a week at most, or 24 hours when its time cannot
   be read), and a dialog at startup (an MCP server approval) for up to 10
   minutes;
