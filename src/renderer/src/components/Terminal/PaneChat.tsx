@@ -52,28 +52,45 @@ export default function PaneChat({ paneId, runtime, sessionId, open, visible, ac
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const draftOwner = useRef<string | null>(null);
+  const [draftOwner, setDraftOwner] = useState<string | null>(null);
   const request = useRef(0);
   const label = runtime === "claude" ? "Claude Code" : SESSION_SEARCH_AGENT_LABEL[runtime];
   const messages = snapshot?.messages ?? [];
   const working = snapshot?.state === "working";
   const identity = snapshot?.identity;
-  const changed = draft && draftOwner.current && identity && draftOwner.current !== identity;
+  const changed = draft && draftOwner && identity && draftOwner !== identity;
   const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
   const canSend = !notice && snapshot?.state === "idle" && !!identity && !!draft.trim() && !sending;
   const fallback = runtime === "antigravity" || !messages.length;
+
+  // A new CLI often discloses its session id only after the person starts
+  // typing. Keep the draft, clear the old thread and verify its owner again.
+  useLayoutEffect(() => {
+    setSnapshot(null);
+    setError("");
+    setOutput("");
+    setSubmissions([]);
+    setPinned(true);
+  }, [sessionId]);
 
   // Hidden panes still receive PTY bytes. Only a visible Chat follows its
   // transcript, with at most one read in flight and no late reply after Send.
   useEffect(() => {
     if (!visible || sending) return;
     let timer: number;
+    let revision: number | undefined;
     const id = ++request.current;
     const refresh = async () => {
-      const next = await window.spark.paneChat.read({ paneId, runtime, sessionId }).catch(() => null);
+      const next = await window.spark.paneChat.read({ paneId, runtime, sessionId, revision }).catch(() => null);
       if (request.current !== id) return;
-      setSnapshot(next);
-      const text = screen(paneId);
+      revision = next?.revision;
+      setSnapshot((prior) => {
+        if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
+        if (next.state === prior.state && next.identity === prior.identity &&
+          next.refusal === prior.refusal && next.activity === prior.activity) return prior;
+        return { ...next, messages: prior.messages };
+      });
+      const text = !next?.identity || next.refusal || !next.revision ? screen(paneId) : "";
       setOutput(text);
       if (next?.identity && next.state === "idle") {
         setSubmissions((previous) => {
@@ -144,7 +161,7 @@ export default function PaneChat({ paneId, runtime, sessionId, open, visible, ac
     onUserInput();
     if (stop) return;
     setDraft("");
-    draftOwner.current = null;
+    setDraftOwner(null);
     setPinned(true);
     setSubmissions((previous) => [...previous.slice(-19), { identity, prompt: text, before }]);
   }
@@ -152,7 +169,7 @@ export default function PaneChat({ paneId, runtime, sessionId, open, visible, ac
   if (!open) return null;
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
-  const recorded = messages.slice().reverse().find((message) => message.role === "user")?.text.trim() === pending?.prompt;
+  const recorded = messages.some((message) => message.role === "user" && message.text.trim() === pending?.prompt);
   const live = !!output && (notice || !snapshot?.identity || fallback && (!pending?.output || working));
   return (
     <section className="pane-chat cora-conversation" aria-label={label + " chat"}>
@@ -179,6 +196,7 @@ export default function PaneChat({ paneId, runtime, sessionId, open, visible, ac
       <footer>
         {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}
         {notice && <div className="pane-chat-notice" role="status">{notice}
+          {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
           <button type="button" onClick={onTerminal}>Open Terminal</button>
         </div>}
         <div className="pane-chat-editor">
@@ -186,7 +204,7 @@ export default function PaneChat({ paneId, runtime, sessionId, open, visible, ac
             value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
             onChange={(event) => {
               setDraft(event.target.value);
-              draftOwner.current = identity ?? null;
+              setDraftOwner(identity ?? null);
               setError("");
             }}
             onKeyDown={(event) => {

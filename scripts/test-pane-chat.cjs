@@ -8,6 +8,7 @@ const root = path.join(__dirname, "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-pane-chat-"));
 const shell = { generationId: "first", pid: 10, createdAt: 10, remote: false };
 const state = { runtime: "claude", state: "idle", attached: true, lastOutputAt: 25 };
+let chip;
 let record;
 let group = 20;
 let command;
@@ -21,7 +22,7 @@ const mocks = {
     write: (...args) => writes.push(args),
   },
   "./terminal-agent-notify": {
-    terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => state,
+    terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
     noteTerminalUserInput() {}, prepareTerminalAgentComposer: async () => {},
   },
   "./agent-session-registry": { latestSessionStart: () => record },
@@ -78,6 +79,9 @@ async function check() {
       fs.appendFileSync(file, assistant.slice(10) + "\n");
       const shown = await paneChatMessages("demo", runtime, id);
       assert.deepEqual(shown.map(m => [m.role, m.text]), [["user", prompt], ["assistant", reply]]);
+      const { revision } = await readPaneChat(target);
+      assert.ok(revision);
+      assert.deepEqual((await readPaneChat({ ...target, revision })).messages, [], "unchanged history stays local");
       assert.deepEqual(await paneChatMessages("demo", runtime, "different"), []);
       assert.deepEqual(await paneChatMessages("demo", runtime, "../elsewhere"), []);
       fs.writeFileSync(file, user + "\n");
@@ -90,6 +94,13 @@ async function check() {
     assert.deepEqual(writes.pop(), ["demo", "\x1b[200~hello\nworld[201~\x1b[201~\r"]);
     state.state = "working";
     assert.ok(await actOnPaneChat(send));
+    state.state = "idle";
+    assert.equal(await actOnPaneChat({ ...send, text: "follow up" }), null);
+    assert.deepEqual(writes.pop(), ["demo", "\x1b[200~follow up\x1b[201~\r"]);
+    chip = "launching";
+    assert.equal((await readPaneChat(target)).state, "idle", "restored idle agent before first message");
+    chip = null;
+    state.state = "working";
     assert.equal(await actOnPaneChat({ ...target, identity, kind: "stop" }), null);
     assert.deepEqual(writes.pop(), ["demo", "\x1b"]);
     state.state = "blocked";

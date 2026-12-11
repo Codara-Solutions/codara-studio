@@ -14,7 +14,7 @@ import {
 } from "./terminal-agent-notify";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
-const CHANGED = "The agent changed or stopped. Check Terminal before sending.";
+const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
 const unavailable: PaneChatSnapshot = {
   identity: null, refusal: CHANGED, activity: null, state: "done", messages: [],
 };
@@ -26,7 +26,7 @@ function valid(target: PaneChatTarget): boolean {
 
 // A pane ID survives a new shell, a shell survives an agent, and a process
 // can switch conversations. A chip or a terminal banner alone proves none.
-async function inspect(target: PaneChatTarget): Promise<PaneChatSnapshot> {
+async function inspect(target: PaneChatTarget, commit?: (snapshot: PaneChatSnapshot) => void): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
   const pane = pty.hibernationSessionInfo(paneId);
   if (!pane || pane.remote || pane.pid <= 0) return unavailable;
@@ -79,15 +79,23 @@ async function inspect(target: PaneChatTarget): Promise<PaneChatSnapshot> {
     : state === "idle" && (evidence.state !== "idle" || evidence.pendingDone || evidence.pendingToolCalls > 0) ? "Waiting for the turn to finish."
     : null;
   const identity = JSON.stringify([paneId, runtime, current.generationId, pid, started, sessionId, known, conversation]);
-  return { identity, refusal, activity: live.question ?? live.tool, state, messages: [] };
+  const snapshot = { identity, refusal, activity: live.question ?? live.tool, state, messages: [] };
+  commit?.(snapshot);
+  return snapshot;
 }
+
+// The tail reader reuses the same array until it sees new transcript bytes.
+const revisions = new WeakMap<object, number>();
+let sequence = 0;
 
 export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnapshot> {
   if (!valid(target)) return unavailable;
   const { paneId, runtime, sessionId } = target;
   const messages = sessionId ? await paneChatMessages(paneId, runtime, sessionId) : [];
   const snapshot = await inspect(target).catch(() => unavailable);
-  return { ...snapshot, messages };
+  const revision = messages.length ? revisions.get(messages) ?? ++sequence : 0;
+  if (revision) revisions.set(messages, revision);
+  return { ...snapshot, revision, messages: revision === target.revision ? [] : messages };
 }
 
 const pending = new Set<string>();
@@ -102,14 +110,17 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
     if (!stop && (!text || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
     await prepareTerminalAgentComposer(paneId);
-    const check = await inspect(action);
-    if (check.identity !== action.identity) return CHANGED;
-    if (check.refusal) return check.refusal;
-    if (stop ? check.state !== "working" : check.state !== "idle") return "The agent’s status changed. Check Terminal.";
-    // One write, never an Enter on a timer that could land in a new shell.
-    pty.write(paneId, stop ? "\x1b" : bracketedPaste(text) + "\r");
-    noteTerminalUserInput(paneId, stop ? "\x1b" : undefined);
-    return null;
+    let result: string | null = CHANGED;
+    const data = stop ? "\x1b" : bracketedPaste(text) + "\r";
+    await inspect(action, (check) => {
+      if (check.identity !== action.identity || check.refusal) return;
+      if (stop ? check.state !== "working" : check.state !== "idle") return;
+      // One write in the same tick as the final check. No deferred Enter.
+      pty.write(paneId, data);
+      noteTerminalUserInput(paneId, stop ? "\x1b" : undefined);
+      result = null;
+    });
+    return result;
   } catch {
     return CHANGED;
   } finally {
