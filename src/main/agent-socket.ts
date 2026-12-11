@@ -23,7 +23,7 @@ import {
 import { getTrustedMainWindow } from "./main-window-trust";
 import { listProcessesWithCommands, processChain, processChainIn, processStartMs } from "./owned-process-tree";
 import { latestSessionStart } from "./agent-session-registry";
-import { CallerPaneResolver } from "./caller-pane";
+import { CallerPaneResolver, ROOT_CALLER_PROCESS } from "./caller-pane";
 import { processCwds } from "./pi-session-tracker";
 import { cachedStudioTerminalInventory, requestTerminalOp } from "./terminal-bridge";
 import { createDeadline, createOpOptions, lookupOptions, type CreateDeadline } from "./terminal-create-deadline";
@@ -40,6 +40,7 @@ import {
   noteTerminalAgentPrompt,
   noteTerminalUserInput,
   onTerminalAgentTurnEnded,
+  terminalAgentAnswerEvidence,
   terminalAgentHibernationEvidence,
   onTerminalPaneRemoved,
   terminalAgentSessionLive,
@@ -61,9 +62,10 @@ import {
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
+import { agentSessionKey, SessionInbox } from "./session-inbox";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
-import { answerCallerCheck } from "./session-relay/caller-peer";
+import { answerCallerCheck, holdsCallerSocket } from "./session-relay/caller-peer";
 import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord } from "@shared/agent-sessions";
 import {
   codexTrustOverride,
@@ -674,6 +676,7 @@ const MID_COMPACTION_BLOCKED_METHODS = new Set<string>([
   "worktree.remove",
   "session.start",
   "session.message",
+  "session.inbox",
   "session.relay",
   "review.findings",
 ]);
@@ -704,6 +707,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
   "session.status",
   "session.wait",
   "session.message",
+  "session.inbox",
   "session.list_all",
   "session.relay",
 ]);
@@ -712,7 +716,7 @@ const UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set<string>([
 function midCompactionBlocked(method: string, params: Record<string, unknown>): boolean {
   return (
     MID_COMPACTION_BLOCKED_METHODS.has(method) ||
-    (method === "worktree.cleanup" && params.action === "remove") ||
+    (method === "worktree.cleanup" && (params.action === "remove" || params.action === "mine")) ||
     (method === "terminal.create" && params.worktree !== undefined && params.worktree !== null)
   );
 }
@@ -805,6 +809,8 @@ async function dispatch(
         return await handleSessionWait(params, id, res);
       case "session.message":
         return await handleSessionMessage(params, id);
+      case "session.inbox":
+        return await handleSessionInbox(params, id, res);
       case "session.list_all":
         return await handleSessionListAll(params, id);
       case "session.relay":
@@ -861,7 +867,7 @@ async function dispatch(
       case "worktree.setup":
         return await handleWorktree(method, params, id, auth.kind, res);
       case "worktree.cleanup":
-        return await handleWorktreeCleanup(params, id);
+        return await handleWorktreeCleanup(params, id, res);
       case "accounts.list":
         return await handleAccountsList(id);
       case "accounts.anthropic.renew":
@@ -1414,7 +1420,7 @@ async function handleTerminalList(
       writable: true,
     });
   }
-  return successResponse(id, { workspaceId, panes });
+  return successResponse(id, { workspaceId, panes, ...sessionInbox.hint(terminalCaller?.paneId ?? null) });
 }
 
 const AGENT_NOTIFY_MIN_INTERVAL_MS = 5_000;
@@ -2492,15 +2498,61 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   return successResponse(id, sessions.view(record));
 }
 
-// Every agent session in a terminal pane, in every workspace, as the rail's
-// Agents view reads it. Read-only: messaging one still takes ownership
-// (session.message) or the user's approval.
+function awakeAgents(activity = agentBoardActivity()) {
+  return activity.filter((entry) => terminalAgentAnswerEvidence(entry.paneId)?.running);
+}
+
+const sessionInbox = new SessionInbox(awakeAgents);
+
+function liveAgentKey(paneId: string): string | undefined {
+  const pane = awakeAgents().find((entry) => entry.paneId === paneId);
+  return pane ? agentSessionKey(pane) : undefined;
+}
+
+async function verifiedToolProcess(params: Record<string, unknown>, res: ServerResponse): Promise<boolean> {
+  const pid = params.callerPid;
+  return typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 &&
+    await holdsCallerSocket(pid, res.socket?.remotePort, res.socket?.localPort);
+}
+
+// Unlike the human-approved relay, this requires a calling process that
+// Studio placed in an agent pane. A bare pane hint is never sufficient.
+async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
+  if (!await verifiedToolProcess(params, res)) {
+    return errorResponse(id, ERR_FORBIDDEN, "Studio could not verify the calling process");
+  }
+  const caller = await agentSessionCaller(params);
+  const { paneId, workspaceId } = caller;
+  const state = await loadState();
+  if (!paneId || !workspaceId || !caller.process || caller.process === ROOT_CALLER_PROCESS ||
+      !state.workspaces.some((workspace) => workspace.id === workspaceId && !workspace.remote)) {
+    return errorResponse(id, ERR_FORBIDDEN, "only an agent running in a verified local Studio pane can use a session inbox");
+  }
+  const refusal = await agentSessionCallerRefusal(params, workspaceId, caller.run, state);
+  if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "use session inboxes"));
+  const result = sessionInbox.call({ paneId, workspaceId }, params);
+  return typeof result === "string" ? errorResponse(id, ERR_INVALID_PARAMS, result) : successResponse(id, result);
+}
+
+// Every agent session the rail shows, with inbox addresses for live peers.
 async function handleSessionListAll(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
   const state = await loadState();
   const caller = await agentSessionCaller(params);
   const refusal = await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
   if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "list sessions"));
-  return successResponse(id, { sessions: buildLiveSessions(agentBoardActivity(), state.workspaces) });
+  const activity = agentBoardActivity();
+  const sessions = buildLiveSessions(activity, state.workspaces);
+  if (!caller.paneId || !caller.process || caller.process === ROOT_CALLER_PROCESS) return successResponse(id, { sessions });
+  const awake = awakeAgents(activity);
+  const peers = sessionInbox.directory(caller, awake);
+  return successResponse(id, {
+    sessions: sessions.map((session) => ({
+      ...session,
+      ...(peers.has(session.id) ? { inbox: peers.get(session.id) } : {}),
+      ...(session.id === caller.paneId ? { isCaller: true } : {}),
+    })),
+    ...sessionInbox.hint(caller.paneId, awake),
+  });
 }
 
 // A message for a session the caller did not start: it only waits for the
@@ -2760,7 +2812,11 @@ async function handlePreviewToolRpc(
   };
   res.once("close", onClose);
   try {
-    return successResponse(id, await runPreviewTool(method, params, { ...PREVIEW_TOOL_HOST, signal: callerGone.signal }));
+    const result = await runPreviewTool(method, params, { ...PREVIEW_TOOL_HOST, signal: callerGone.signal });
+    if (method === "workspace.status" && result && typeof result === "object") {
+      return successResponse(id, { ...result, ...sessionInbox.hint(scopedCallers.get(params)?.paneId ?? null) });
+    }
+    return successResponse(id, result);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return errorResponse(id, err instanceof PreviewToolParamsError ? ERR_INVALID_PARAMS : ERR_INTERNAL, message);
@@ -2997,6 +3053,7 @@ function worktreeDeps(): AgentWorktreeDeps {
     getRun: async (runId) => (await getRunStore()).getRun(runId),
     listRuns: async () => (await getRunStore()).listRuns(),
     paneWorkspaceId,
+    sessionKey: liveAgentKey,
     sessionCwd: (paneId) => pty.sessionCwd(paneId),
     sessionsUnderCwd: (dir) => pty.sessionsUnderCwd(dir),
     listRendererTerminals: async () => {
@@ -3079,7 +3136,7 @@ async function worktreeCaller(params: Record<string, unknown>): Promise<Worktree
     role,
     client: (stringParam(params, "callerClient") ?? "agent").slice(0, 40),
     ...(runId ? { runId } : {}),
-    ...(paneId ? { paneId } : {}),
+    ...(paneId ? { paneId, sessionKey: liveAgentKey(paneId) } : {}),
   };
 }
 
@@ -3253,12 +3310,20 @@ async function handleWorktree(
   }
 }
 
-// codara_worktree_cleanup. Scanning reads only; a removal goes through the
-// user's approval in Codara, and only a caller that may change worktrees
-// (the same gate as codara_worktree_remove) may ask for one.
-async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
+// A general cleanup asks for approval. Self-cleanup goes straight through
+// the narrower worktree.remove checks, never falling back to a picker.
+async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
   const action = params.action === undefined || params.action === null ? "scan" : params.action;
-  if (action !== "scan" && action !== "remove") return errorResponse(id, ERR_INVALID_PARAMS, "action must be scan or remove");
+  if (action !== "scan" && action !== "remove" && action !== "mine") {
+    return errorResponse(id, ERR_INVALID_PARAMS, "action must be scan, mine or remove");
+  }
+  if (params.dryRun !== undefined && (action !== "mine" || typeof params.dryRun !== "boolean")) {
+    return errorResponse(id, ERR_INVALID_PARAMS, "dryRun is a boolean for mine only");
+  }
+  if (action === "mine" && (params.deleteRemoteBranch || params.deleteRemoteBranchFor || params.items ||
+      params.deleteBranch || params.discardIgnoredFiles || params.target)) {
+    return errorResponse(id, ERR_INVALID_PARAMS, "mine takes only paths and optional dryRun. It keeps all branches");
+  }
   for (const [key, type] of [["checkMerge", "boolean"], ["deleteRemoteBranch", "boolean"], ["reason", "string"]] as const) {
     const problem = optionalTypedParam(params, key, type);
     if (problem) return errorResponse(id, ERR_INVALID_PARAMS, problem);
@@ -3268,12 +3333,14 @@ async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRp
     return errorResponse(id, ERR_INVALID_PARAMS, "staleDays must be a number");
   }
   let items: Array<{ path: string; deleteRemoteBranch?: boolean }> = [];
-  if (action === "remove") {
+  if (action !== "scan") {
     const raw = params.paths ?? params.items;
     if (!Array.isArray(raw) || raw.length === 0) {
-      return errorResponse(id, ERR_INVALID_PARAMS, "remove needs paths: the absolute worktree paths from the scan");
+      return errorResponse(id, ERR_INVALID_PARAMS, `${action} needs paths: the absolute worktree paths`);
     }
+    if (action === "mine" && raw.length > 50) return errorResponse(id, ERR_INVALID_PARAMS, "mine takes up to 50 paths");
     for (const entry of raw) {
+      if (action === "mine" && typeof entry !== "string") return errorResponse(id, ERR_INVALID_PARAMS, "mine needs absolute paths");
       const item =
         typeof entry === "string"
           ? { path: entry }
@@ -3299,11 +3366,32 @@ async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRp
   try {
     const caller = await worktreeCaller(params);
     const deps = worktreeDeps();
-    if (action === "remove") {
+    if (action !== "scan") {
       const gate = await gateCaller(caller, deps, { mutation: true });
       if ("ok" in gate && gate.ok === false) return successResponse(id, gate);
     }
     const state = await loadState();
+    if (action === "mine") {
+      if (!caller.paneId || !caller.sessionKey || !await verifiedToolProcess(params, res)) {
+        return errorResponse(id, ERR_FORBIDDEN, "self-cleanup requires a verified agent session");
+      }
+      const workspaceId = await paneWorkspaceId(caller.paneId);
+      if (!state.workspaces.some((workspace) => workspace.id === workspaceId && !workspace.remote)) {
+        return errorResponse(id, ERR_FORBIDDEN, "self-cleanup requires a local workspace");
+      }
+      const refusal = await agentSessionCallerRefusal(params, workspaceId, null, state);
+      if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "clean up worktrees"));
+      const results = [];
+      for (const path of new Set(items.map((item) => item.path))) {
+        if (clientGone(res)) break;
+        const outcome = await removeAgentWorktree(caller, { path, mine: true, dryRun: params.dryRun === true }, deps);
+        results.push(outcome.ok
+          ? { path, ...outcome }
+          : { path, skipped: true, code: outcome.code, blockers: outcome.blockers,
+              reason: outcome.code === "WORKTREE_NOT_YOURS" ? "This session did not create that branch." : outcome.error });
+      }
+      return successResponse(id, { results, note: "Branches kept. Leave skipped worktrees in place." });
+    }
     let workspaceId: string | null = null;
     if (caller.runId) workspaceId = (await deps.getRun(caller.runId))?.workspaceId ?? null;
     else if (caller.paneId) workspaceId = await deps.paneWorkspaceId(caller.paneId).catch(() => null);

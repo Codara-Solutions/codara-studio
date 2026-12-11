@@ -18,10 +18,11 @@ import { writeFileAtomic } from "./fs-atomic";
 
 export const PANE_HELPER_NAME = "codara-pane";
 /**
- * The `cora` CLI, so an agent without MCP support can call the same tools
- * from its shell (`cora tool list`). Same folder, same rewrite at boot.
+ * The Studio tool client and the original `cora tool` spelling for agents
+ * without MCP support. Same folder, same rewrite at boot.
  */
 export const CORA_CLI_NAME = "cora";
+export const STUDIO_TOOL_NAME = "codara-tool";
 
 /** The CLI entry: packaged under resources/cora-cli, in a checkout at cli/. */
 export function resolveCoraCliScript(): string | null {
@@ -87,7 +88,10 @@ export async function writePaneHelperFiles(
     options.scriptPath ?? resolveBundledResourcePath("shell-integration", `${PANE_HELPER_NAME}.cjs`);
   const coraScriptPath = options.coraScriptPath === undefined ? resolveCoraCliScript() : options.coraScriptPath;
   const wrappers: [string, string][] = [[PANE_HELPER_NAME, scriptPath]];
-  if (coraScriptPath) wrappers.push([CORA_CLI_NAME, coraScriptPath]);
+  if (coraScriptPath) {
+    wrappers.push([CORA_CLI_NAME, coraScriptPath]);
+    wrappers.push([STUDIO_TOOL_NAME, join(dirname(coraScriptPath), "commands", "tool.cjs")]);
+  }
   await fs.mkdir(dir, { recursive: true, mode: 0o700 });
   for (const [name, script] of wrappers) {
     if ((options.platform ?? process.platform) === "win32") {

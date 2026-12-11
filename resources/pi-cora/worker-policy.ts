@@ -299,7 +299,8 @@ export function fenceDecision(
   // A fenced worker may read the worktree cleanup scan but never ask to
   // remove worktrees, even with the user's approval.
   if (fenceAccess(env) && name === "codara_worktree_cleanup" && input && typeof input === "object") {
-    if ((input as { action?: unknown }).action === "remove") {
+    const action = (input as { action?: unknown }).action;
+    if (action === "remove" || action === "mine") {
       return {
         block: true,
         reason: `This worker (access preset "${fenceAccess(env)}") may scan worktrees but not remove them. Report what the scan recommends instead.`,

@@ -1837,6 +1837,42 @@ async function main() {
     assert.ok(workspaceOf(offline.workspaceId), "a dry run keeps the row");
     assert.ok(refExists(repo, "refs/heads/agent/offline"));
 
+    // Self-cleanup requires a finished branch and the original session,
+    // even when a new agent takes over the same pane while waiting for git.
+    {
+      let session = "in-first";
+      const maker = { ...terminalAgent, sessionKey: session };
+      const selfDeps = { ...deps, sessionKey: () => session, archiveRoot: () => path.join(home, "archive") };
+      const work = await aw.createAgentWorktree(maker, { branch: "agent/self" }, selfDeps);
+      assert.equal(work.created, true, JSON.stringify(work));
+      assert.match(work.next, /action:"mine"/);
+      const clean = () => aw.removeAgentWorktree(maker, { path: work.path, mine: true }, selfDeps);
+      assert.equal((await clean()).code, "WORKTREE_NOT_MERGED", "unstarted work stays");
+      commitFile(work.path, "mine.txt", "done", "agent's work");
+      assert.equal((await clean()).code, "WORKTREE_NOT_MERGED", "unmerged work stays");
+      git(repo, ["merge", "-q", "--ff-only", work.branch]);
+      git(repo, ["push", "-q", "origin", "main", work.branch]);
+      fs.writeFileSync(path.join(work.path, "dirty"), "keep");
+      assert.equal((await clean()).code, "WORKTREE_DIRTY");
+      fs.renameSync(path.join(work.path, "dirty"), path.join(work.path, ".env.local"));
+      assert.equal((await clean()).code, "WORKTREE_IGNORED_FILES");
+      fs.renameSync(path.join(work.path, ".env.local"), path.join(home, "kept"));
+      h.processes = [{ pid: 4242, command: "node server.js" }];
+      assert.equal((await clean()).code, "WORKTREE_RUNNING_PROCESSES");
+      h.processes = [];
+      h.afterVerify = () => { session = "in-replaced"; };
+      assert.equal((await clean()).code, "WORKTREE_CHANGED");
+      h.afterVerify = null;
+      assert.equal((await clean()).code, "WORKTREE_NOT_YOURS");
+      assert.ok(fs.existsSync(work.path));
+      session = maker.sessionKey;
+      const result = await clean();
+      assert.equal(result.removed, true, JSON.stringify(result));
+      assert.equal(result.branchDeleted, false);
+      assert.ok(refExists(repo, "refs/heads/" + work.branch));
+      assert.ok(refExists(origin, "refs/heads/" + work.branch));
+    }
+
     // ── Limit ──────────────────────────────────────────────────────────────
     const fakes = Array.from({ length: 20 }, (_, index) => ({
       id: `ws-fake-${index}`,

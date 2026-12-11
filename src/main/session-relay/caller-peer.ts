@@ -27,6 +27,7 @@
 // Linux only: elsewhere the caller cannot be checked, and an answer waits for
 // Send like any relay.
 
+import { execFile } from "node:child_process";
 import { promises as fsp } from "node:fs";
 import type { RelayAnswerCaller } from "@shared/session-relay";
 
@@ -65,6 +66,35 @@ export function clientSocketInodes(table: string, clientPort: number, serverPort
     if (/^\d+$/.test(fields[9]) && fields[9] !== "0") inodes.push(fields[9]);
   }
   return inodes;
+}
+
+// For a pane inbox, the process must own this connection. The root socket
+// token alone would let a raw caller claim a sibling pane's MCP pid. Check
+// just the named process, never the machine-wide scan used for phone replies.
+export async function holdsCallerSocket(
+  pid: number,
+  clientPort: number | undefined,
+  serverPort: number | undefined,
+  fs: ProcFs = realProcFs,
+): Promise<boolean> {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !clientPort || !serverPort) return false;
+  if (process.platform === "darwin") {
+    const args = ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:ESTABLISHED", "-Fn"];
+    return new Promise((resolve) => {
+      execFile("/usr/sbin/lsof", args, { timeout: 2_000 }, (error, stdout) => {
+        resolve(!error && stdout.split("\n").includes(`n127.0.0.1:${clientPort}->127.0.0.1:${serverPort}`));
+      });
+    });
+  }
+  if (process.platform !== "linux") return false;
+  const tables = await Promise.all(["/proc/net/tcp", "/proc/net/tcp6"].map((path) => fs.read(path).catch(() => "")));
+  const sockets = new Set(tables.flatMap((table) => clientSocketInodes(table, clientPort, serverPort)).map((inode) => `socket:[${inode}]`));
+  if (!sockets.size) return false;
+  const folder = `/proc/${pid}/fd`;
+  for (const fd of await fs.list(folder).catch(() => [])) {
+    if (sockets.has(await fs.link(`${folder}/${fd}`).catch(() => ""))) return true;
+  }
+  return false;
 }
 
 /** The parent pid from a /proc/<pid>/stat line (the name may hold spaces and parentheses). */

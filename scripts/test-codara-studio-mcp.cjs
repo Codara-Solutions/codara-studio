@@ -101,6 +101,7 @@ const TERMINAL_STUDIO_TOOLS = [
   ...WORKTREE_TOOLS,
   ...SESSION_TOOLS,
   "codara_session_list_all",
+  "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
   "codara_catch_up_read",
@@ -320,6 +321,7 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
     assert.match(studio.init.instructions, /codara_notify_user/);
+    assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
     assert.match(studio.init.instructions, /codara_share_offer.*only shows the user a Share prompt/, "a terminal agent learns the share offer is a prompt, not an upload");
     // A Codara with no share service (src/main/share/availability.ts) says
     // so in its handshake: the offer and its guidance are left out, and so
@@ -385,6 +387,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /use their Chrome: codara_preview_chrome open \(the tab joins this workspace's tab group\)/);
     assert.match(studio.init.instructions, /in-app browser for local dev servers and whenever Chrome is not connected/);
     assert.match(studio.init.instructions, /read any pane but write only to terminals you created/);
+    assert.match(studio.init.instructions, /codara_terminal_close when done/);
     assert.match(studio.init.instructions, /Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open/);
     assert.notStrictEqual(studio.init.serverInfo.version, "0.1.0", "serverInfo reports Codara's version");
     const legacyClient = await listTools(undefined, {}, { protocolVersion: "2024-11-05" });
@@ -684,6 +687,8 @@ function sortedEqual(actual, expected, label) {
     );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
+    assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
+    assert.deepEqual(Object.keys(byName(studio, "codara_session_inbox").inputSchema.properties), ["target", "text", "peek"]);
     assert.strictEqual(byName(studio, "codara_terminal_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);
@@ -705,7 +710,10 @@ function sortedEqual(actual, expected, label) {
     // Its remove action deletes worktrees and, when ticked, remote branches.
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.openWorldHint, true);
-    assert.match(studio.init.instructions, /codara_worktree_cleanup/);
+    assert.match(studio.init.instructions, /codara_worktree_cleanup action mine/);
+    const cleanup = byName(studio, "codara_worktree_cleanup").inputSchema.properties;
+    assert.ok(cleanup.action.enum.includes("mine"));
+    assert.equal(cleanup.dryRun.type, "boolean");
     // A move to verifying runs the repository's check commands and fetches
     // the base branch from origin.
     assert.strictEqual(byName(studio, "codara_task_update").annotations.destructiveHint, true);

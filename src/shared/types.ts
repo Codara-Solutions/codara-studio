@@ -545,6 +545,8 @@ export interface CopyBranchCreator {
   client?: string;
   runId?: string;
   paneId?: string;
+  // A new conversation in the same pane cannot clean up the old one's work.
+  sessionKey?: string;
   purpose?: string;
   // The workspace the agent called from, as it was named then. Set when an
   // agent made the worktree, so a worktree made for another workspace's
@@ -569,6 +571,7 @@ export const COPY_BRANCH_CREATOR_LIMITS = {
   client: 40,
   runId: 120,
   paneId: 120,
+  sessionKey: 64,
   purpose: 200,
   fromWorkspaceId: 120,
   fromWorkspaceName: 120,
@@ -581,7 +584,7 @@ export function normalizeCopyBranchCreator(value: unknown): CopyBranchCreator | 
   const raw = value as Record<string, unknown>;
   if (raw.kind !== "user" && raw.kind !== "agent") return undefined;
   const creator: CopyBranchCreator = { kind: raw.kind };
-  for (const key of ["client", "runId", "paneId", "purpose", "fromWorkspaceId", "fromWorkspaceName"] as const) {
+  for (const key of ["client", "runId", "paneId", "sessionKey", "purpose", "fromWorkspaceId", "fromWorkspaceName"] as const) {
     const field = raw[key];
     if (typeof field !== "string") continue;
     const text = field.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, COPY_BRANCH_CREATOR_LIMITS[key]);

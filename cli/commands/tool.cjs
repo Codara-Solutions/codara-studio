@@ -16,11 +16,13 @@ const path = require("node:path");
 const { homeDir } = require("../lib/rpc.cjs");
 
 const USAGE = `usage:
-  cora tool list [--json]
-  cora tool help <name>
-  cora tool <name> ['{"arg":"value"}'] [--arg value ...] [--json]
+  codara-tool list [--json]
+  codara-tool help <name>
+  codara-tool <name> ['{"arg":"value"}'] [--arg value ...] [--json]
+  codara-tool session_list_all
+  codara-tool session_inbox [--target INBOX --text "message"]
 
-<name> may drop the codara_ prefix: \`cora tool preview_snapshot\`.
+<name> may drop the codara_ prefix: \`codara-tool preview_snapshot\`.
 Argument values are read as JSON when they parse (numbers, true, objects),
 otherwise as text. A flag with no value is true.`;
 
@@ -157,7 +159,7 @@ async function tool(argv) {
     const target = helpTarget ? fullName(helpTarget) : null;
     const entry = target && tools.find((candidate) => candidate.name === target);
     if (!entry) {
-      console.error(target ? `unknown tool: ${target}. Run \`cora tool list\`.` : USAGE);
+      console.error(target ? `unknown tool: ${target}. Run \`codara-tool list\`.` : USAGE);
       process.exitCode = 2;
       return;
     }
@@ -173,7 +175,7 @@ async function tool(argv) {
 
   const toolName = fullName(name);
   if (!tools.some((entry) => entry.name === toolName)) {
-    console.error(`unknown tool: ${toolName}. Run \`cora tool list\`.`);
+    console.error(`unknown tool: ${toolName}. Run \`codara-tool list\`.`);
     process.exitCode = 2;
     return;
   }
@@ -187,3 +189,10 @@ async function tool(argv) {
 }
 
 module.exports = { tool, parseToolArgs, renderResult, fullName };
+
+if (require.main === module) {
+  tool(process.argv.slice(2)).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
