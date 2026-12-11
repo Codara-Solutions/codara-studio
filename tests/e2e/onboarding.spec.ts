@@ -1,5 +1,5 @@
 import { expect, test, _electron as electron } from "@playwright/test";
-import { mkdir, mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -185,6 +185,8 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
       page.getByRole("heading", { name: "My first project", exact: true }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Open Chat in Studio" })).toBeVisible();
+    await expect(page.getByText(/Claude Code, Codex, Grok, Pi or Antigravity/)).toBeVisible();
     await page.screenshot({ path: join(screenshotDir, "tour.png") });
     await page.getByRole("button", { name: "Terminal", exact: true }).click();
     await page.getByRole("button", { name: "Open Terminal in Studio" }).click();
@@ -240,5 +242,6 @@ test("first-run setup guides installation, sign-in, a workspace, and the live st
     await expect(page.locator(".onboarding-dialog")).toHaveCount(0);
   } finally {
     await app.close();
+    await rm(root, { force: true, recursive: true });
   }
 });

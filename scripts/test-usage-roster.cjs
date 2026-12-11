@@ -245,7 +245,7 @@ const codexRules = rules[0];
 assert.deepEqual(
   codexRules.accounts.map((account) => [account.label, account.action, account.note]),
   [
-    ["Codex", "use", "Limits appear once Cora is signed in"],
+    ["Codex", "use", "Limits appear once Studio is connected"],
     ["Team", null, null],
     ["Old", null, "ChatGPT rejected the stored session."],
     ["Cora only", null, "Not available"],

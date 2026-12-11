@@ -401,7 +401,7 @@ const IDEA_ROWS: Array<{ key: keyof ForecastIdeas; title: string; desc: string }
   { key: "burnNudge", title: "Burn nudge", desc: "\"5 agents are burning 3× your usual rate\" when a window is draining early." },
   { key: "goAhead", title: "Go ahead", desc: "Says so when plenty is left close to a reset." },
   { key: "nextAccount", title: "Next account", desc: "Which account of the same provider has the most room." },
-  { key: "coraHint", title: "Cora hint", desc: "Cora reads the forecast before it dispatches several workers." },
+  { key: "coraHint", title: "Worker forecast", desc: "Check the forecast before dispatching several workers." },
 ];
 
 function IdeaControls({ report }: { report: UsageForecastReport | null }) {

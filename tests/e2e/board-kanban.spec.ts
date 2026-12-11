@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
-import { copyFile, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -56,6 +56,8 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
       args: ["."],
       env: {
         ...process.env,
+        HOME: userDataDir,
+        USERPROFILE: userDataDir,
         SPARK_USER_DATA_DIR: userDataDir,
         CODARA_HOME_DIR: userDataDir,
         SPARK_HOME_DIR: userDataDir,
@@ -78,8 +80,9 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
       return run.id as string;
     }, workspaceDir);
 
-    await expect(page.getByRole("tab", { name: "Cora" })).toBeVisible({ timeout: 15_000 });
-    await page.getByRole("tab", { name: "Cora" }).click();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("option", { name: /Kanban fixture/ }).click();
     await page.getByRole("tab", { name: "Kanban", exact: true }).click();
     await expect(page.locator(".spark-board")).toBeVisible();
 
@@ -129,11 +132,11 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
     await expect(page.locator("[data-board-card]")).toHaveCount(8, { timeout: 10_000 });
     await expect(page.locator(".spark-board-rail")).toBeVisible();
     await expect(page.getByText("Next up")).toBeVisible();
-    // The blocked card carries its question and an Answer button.
+    // The question remains readable without an action to resume its run.
     await expect(page.locator(".spark-board-card--blocked .spark-board-card__question")).toContainText(
       "greyed out",
     );
-    await expect(page.getByRole("button", { name: "Answer" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Answer" })).toHaveCount(0);
     // The image card shows a thumbnail whose file actually loaded.
     const thumb = page.locator("[data-board-card='card-idea-1'] .spark-board-thumb img").first();
     await expect(thumb).toBeVisible();
@@ -161,7 +164,7 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
     await panel.locator(".spark-board-form__title").fill("Widen the board lanes");
     await panel.locator(".spark-board-form__desc").fill("The composer should not live inside a 188px lane.");
     await shot(page, "02-new-card");
-    await panel.getByRole("button", { name: "Add and queue for Cora" }).click();
+    await panel.getByRole("button", { name: "Add to list" }).click();
     await expect(panel).toBeHidden();
     await expect(page.locator("[data-board-lane='queued'] [data-board-card]")).toHaveCount(3);
 
@@ -171,6 +174,12 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
     const detail = page.getByRole("dialog", { name: "Rename the data directory to ~/.codarastudio" });
     await expect(detail).toBeVisible();
     await expect(detail.getByText("Attachments · 2")).toBeVisible();
+    await detail.getByRole("button", { name: "Draft in Chat…" }).click();
+    const picker = page.getByRole("region", { name: "Choose an agent" });
+    await expect(picker.locator(".session-choice")).toHaveCount(5);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(detail).toBeVisible();
     await shot(page, "03-card-detail");
     await detail.getByRole("button", { name: "Open image 2 of 2" }).click();
     const lightbox = page.getByRole("dialog", { name: /Image 2 of 2/ });
@@ -218,8 +227,12 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
           status === "queued" && title === "Widen the board lanes",
       ),
     ).toBe(true);
+    const run = await page.evaluate((id) => window.spark.orchestration.getRun(id), runId);
+    expect(run?.humanMessages).toHaveLength(0);
+    expect(run?.workerAttempts).toHaveLength(0);
     await shot(page, "05-after");
   } finally {
     await app?.close();
+    await rm(root, { force: true, recursive: true });
   }
 });

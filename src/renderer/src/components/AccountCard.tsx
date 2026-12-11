@@ -65,7 +65,7 @@ export interface AccountCardView {
     expired: boolean;
     canRefresh: boolean;
     error?: string;
-    /** False when the row holds no Cora grant at all (a System row before Connect Cora). */
+    /** False when the row holds no Cora grant at all (a System row before Connect Studio). */
     held?: boolean;
     /**
      * Why the provider refused this grant on its last limits read, after
@@ -177,7 +177,7 @@ function connectionState(
     case "cora-only":
       return {
         ok: false,
-        text: `Signed in to Cora only. Share it so ${cliLabel} can use it too.`,
+        text: `Signed in to Studio only. Share it so ${cliLabel} can use it too.`,
       };
     case "terminal-only":
       // Nothing here signs a managed profile in again; the only way forward
@@ -197,7 +197,7 @@ function connectionState(
       }
       return {
         ok: false,
-        text: `Signed in to ${cliLabel} only. Share it so Cora can use it too.`,
+        text: `Signed in to ${cliLabel} only. Share it so Studio can use it too.`,
       };
     case "active":
     case "signed-in":
@@ -213,11 +213,11 @@ function connectionState(
 
 /** The second line on a System row: whether Cora has its own grant for it. */
 function systemCoraState(card: AccountCardView): ConnectionState {
-  if (coraUsable(card)) return { ok: true, text: "Cora connected" };
+  if (coraUsable(card)) return { ok: true, text: "Studio connected" };
   if (card.cora?.held !== false && card.cora?.connected) {
-    return { ok: false, text: "Cora's sign-in expired.", danger: true };
+    return { ok: false, text: "Studio's sign-in expired.", danger: true };
   }
-  return { ok: false, text: "Cora isn't connected." };
+  return { ok: false, text: "Studio isn't connected." };
 }
 
 function primaryAction(
@@ -268,7 +268,7 @@ function primaryAction(
       if (!card.terminal?.connected) return undefined;
       return {
         id: "share",
-        label: "Share with Cora",
+        label: "Share with Studio",
         disabled,
         run: () => actions.onShare(card),
       };
@@ -379,7 +379,7 @@ export default function AccountCard({
         disabled={controlsDisabled}
         onClick={() => actions.onReconnect(card)}
       >
-        Connect Cora
+        Connect Studio
       </ActionButton>
     ) : null;
 

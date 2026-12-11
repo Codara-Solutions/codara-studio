@@ -36,7 +36,7 @@ export const SETUP_TOOLS = [
     id: "node",
     label: "Node.js",
     detail:
-      "Runs JavaScript project tools and installs Codex through npm. Cora has its own runtime.",
+      "Runs JavaScript project tools and installs Codex through npm.",
     url: "https://nodejs.org/en/download",
   },
   {
@@ -88,7 +88,7 @@ export function normalizeOnboardingProgress(
 }
 
 export type StudioTourFeature =
-  | "cora"
+  | "chat"
   | "terminal"
   | "browser"
   | "files"
@@ -102,12 +102,12 @@ export const STUDIO_TOUR: ReadonlyArray<{
   task: string;
 }> = [
   {
-    id: "cora",
-    label: "Cora",
+    id: "chat",
+    label: "Chat",
     title: "Start with an idea",
     detail:
-      "Cora is your project conversation. Describe the outcome, discuss a plan, then let Cora coordinate agents. Your selected account supplies the model access.",
-    task: "Open a new chat. Try: Explain this project and suggest a small first improvement. Review the selected mode and model before sending.",
+      "Choose Claude Code, Codex, Grok, Pi or Antigravity. Chat and Terminal show the same local agent session, so you can switch views as you work.",
+    task: "Choose Chat and start an installed agent. Ask it to explain the project and suggest a small first improvement.",
   },
   {
     id: "terminal",

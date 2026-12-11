@@ -5507,7 +5507,7 @@ export default function App() {
 
   const exploreOnboardingFeature = useCallback((feature: StudioTourFeature) => {
     const current = tabsRef.current;
-    if (feature === "cora") openLauncher();
+    if (feature === "chat") openLauncher();
     else if (feature === "terminal") current.newTerminalTab();
     else if (feature === "browser") current.newPreviewTab("https://studio.codarasolutions.com/");
     else if (feature === "automations") current.openAutomationsTab();

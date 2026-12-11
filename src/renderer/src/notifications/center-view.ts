@@ -186,7 +186,7 @@ export function sourceLabel(entry: NotificationCenterEntry): string {
     const match = /#(\d+)$/.exec(key);
     return match ? `CI on pull request #${match[1]}` : "CI on this pull request";
   }
-  if (entry.kind.startsWith("run.")) return "This Cora run";
+  if (entry.kind.startsWith("run.")) return "This run";
   if (entry.kind === "worktree.setup-approval") return "Setup of this worktree";
   return title;
 }
@@ -224,7 +224,7 @@ export function muteChoices(
   const agent = agentOf(entry);
   if (agent) {
     const label =
-      agent.id === "cora" ? "All Cora runs" : agent.id === "automations" ? "All automations" : `${agent.label} everywhere`;
+      agent.id === "cora" ? "All runs" : agent.id === "automations" ? "All automations" : `${agent.label} everywhere`;
     out.push({ key: agentMuteKey(agent.id), label });
   }
   if (workspace.id && workspace.name) {
