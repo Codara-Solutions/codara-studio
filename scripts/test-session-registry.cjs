@@ -311,8 +311,13 @@ async function main() {
         version: 1,
         entries: [],
         cronHolds: [
-          { paneId: "p-ok", sessionId: "s", savedAt: now, crons: [cron(), { id: 7 }, cron({ id: "old", createdAt: now - 9 * 24 * 3_600_000 })] },
-          { paneId: "p-stale", sessionId: "s", savedAt: now, crons: [cron({ createdAt: now - 9 * 24 * 3_600_000 })] },
+          {
+            paneId: "p-ok",
+            sessionId: "s",
+            savedAt: now,
+            crons: [cron(), { id: 7 }, cron({ id: "old", createdAt: now - 32 * 24 * 3_600_000 }), cron({ id: "day-10", createdAt: now - 10 * 24 * 3_600_000 }), cron({ id: "day-29", createdAt: now - 29 * 24 * 3_600_000 }), cron({ id: "last-run", createdAt: now - (30 * 24 + 0.5) * 3_600_000 })],
+          },
+          { paneId: "p-stale", sessionId: "s", savedAt: now, crons: [cron({ createdAt: now - 32 * 24 * 3_600_000 })] },
           { paneId: "p-bad", sessionId: "s", savedAt: "yesterday", crons: [cron()] },
           "nonsense",
         ],
@@ -321,8 +326,8 @@ async function main() {
     __resetAgentSessionRegistryForTest();
     await initAgentSessionRegistry({ dir: cronDir });
     check(
-      "cron holds: a malformed cron, or one older than any hold, is dropped on load",
-      JSON.stringify(savedSessionCronHolds("p-ok", "s")?.crons.map((c) => c.id)) === '["cron-1"]' &&
+      "cron holds: a malformed cron, or one older than any hold, is dropped on load; recurring ones 10 and 29 days old, and one in its last-run hour after 30 days, are kept (Claude Code keeps them 30)",
+      JSON.stringify(savedSessionCronHolds("p-ok", "s")?.crons.map((c) => c.id)) === '["cron-1","day-10","day-29","last-run"]' &&
         savedSessionCronHolds("p-stale", "s") === null &&
         savedSessionCronHolds("p-bad", "s") === null,
     );

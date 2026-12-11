@@ -14,10 +14,29 @@ export const SCHEDULED_WAKE_MARGIN_MS = 2 * 60_000;
 // The runtime clamps a ScheduleWakeup delay to this range.
 export const WAKE_MIN_MS = 60_000;
 export const WAKE_MAX_MS = 3_600_000;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 // A one-shot cron whose fire time cannot be computed.
-export const ONE_SHOT_UNKNOWN_HOLD_MS = 24 * 3_600_000;
-// A recurring cron: until CronDelete or the session ends, and at most this.
-export const RECURRING_CRON_HOLD_MS = 7 * 24 * 3_600_000;
+export const ONE_SHOT_UNKNOWN_HOLD_MS = 24 * HOUR_MS;
+// A one-shot cron that fires further away than this keeps the pane awake
+// this long at most.
+export const ONE_SHOT_MAX_HOLD_MS = 7 * DAY_MS;
+// A recurring cron: until CronDelete or the session ends, and at most this,
+// the runtime's own expiry. Claude Code 2.1.330 raised it from 7 days to 30,
+// and a task created by an older version still ends at 7. Hooks do not say
+// which version runs, so every session gets 30: holding too long keeps an
+// idle session awake, holding too short lets its task go unfired.
+export const RECURRING_CRON_HOLD_MS = 30 * DAY_MS;
+// At its expiry the runtime fires a recurring task one last time, and a
+// recurring run can start up to half an hour late: the hold outlasts the
+// expiry by this much, or that last run falls on a pane already asleep.
+export const RECURRING_LAST_RUN_MARGIN_MS = HOUR_MS;
+// The longest any cron is held, and so the oldest saved hold worth keeping.
+export const LONGEST_CRON_HOLD_MS = Math.max(
+  RECURRING_CRON_HOLD_MS + RECURRING_LAST_RUN_MARGIN_MS,
+  ONE_SHOT_MAX_HOLD_MS + SCHEDULED_WAKE_MARGIN_MS,
+  ONE_SHOT_UNKNOWN_HOLD_MS,
+);
 // How far ahead a one-shot cron's fire time is searched.
 const CRON_SEARCH_DAYS = 400;
 
@@ -148,6 +167,13 @@ export function cronId(...sources: unknown[]): string | null {
   return null;
 }
 
+/** A hold's length for a log line, from its constant: "30 days", "24 h". */
+export function holdLength(ms: number): string {
+  if (ms % DAY_MS === 0 && ms >= 2 * DAY_MS) return `${ms / DAY_MS} days`;
+  if (ms % HOUR_MS === 0) return `${ms / HOUR_MS} h`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
 function clockTime(at: number): string {
   const date = new Date(at);
   return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
@@ -169,17 +195,17 @@ export interface SavedCronHold {
 
 /** Until when a cron keeps the pane awake. */
 function cronHoldUntil(cron: Omit<SavedCronHold, "id">): number {
-  if (cron.recurring) return cron.createdAt + RECURRING_CRON_HOLD_MS;
+  if (cron.recurring) return cron.createdAt + RECURRING_CRON_HOLD_MS + RECURRING_LAST_RUN_MARGIN_MS;
   if (cron.fireAt === null) return cron.createdAt + ONE_SHOT_UNKNOWN_HOLD_MS;
   // A time already past when the answer arrives matches again a day or a
-  // year later: never hold longer than a recurring cron would.
-  return Math.min(cron.fireAt, cron.createdAt + RECURRING_CRON_HOLD_MS) + SCHEDULED_WAKE_MARGIN_MS;
+  // year later: a far one is held ONE_SHOT_MAX_HOLD_MS at most.
+  return Math.min(cron.fireAt, cron.createdAt + ONE_SHOT_MAX_HOLD_MS) + SCHEDULED_WAKE_MARGIN_MS;
 }
 
 /**
  * Which saved holds a resumed session still has. Claude Code restores a
  * session's crons on --resume; a one-shot whose time passed while it was
- * closed and a recurring job past the runtime's 7-day expiry are not held:
+ * closed and a recurring job past the runtime's expiry are not held:
  * nothing is left for them to fire.
  */
 function restorableCrons(
@@ -190,7 +216,7 @@ function restorableCrons(
   const dropped: Array<{ id: string; why: string }> = [];
   for (const cron of saved) {
     if (!cron.recurring && cron.fireAt !== null && cron.fireAt <= now) dropped.push({ id: cron.id, why: "its time passed" });
-    else if (cron.recurring && cron.createdAt + RECURRING_CRON_HOLD_MS <= now) dropped.push({ id: cron.id, why: "expired after 7 days" });
+    else if (cron.recurring && cronHoldUntil(cron) <= now) dropped.push({ id: cron.id, why: `expired after ${holdLength(RECURRING_CRON_HOLD_MS)}` });
     else if (cronHoldUntil(cron) <= now) dropped.push({ id: cron.id, why: "its hold ended" });
     else kept.push(cron);
   }
@@ -293,8 +319,10 @@ export class ScheduledWork {
       if (!recurring) {
         const expression = cronExpression(input);
         fireAt = expression ? nextCronFire(expression, now) : null;
-        if (fireAt === null) note = "one-shot cron time unreadable: kept awake 24 h at most";
-        else if (fireAt > now + RECURRING_CRON_HOLD_MS) note = "one-shot cron fires more than a week away: kept awake a week at most";
+        if (fireAt === null) note = `one-shot cron time unreadable: kept awake ${holdLength(ONE_SHOT_UNKNOWN_HOLD_MS)} at most`;
+        else if (fireAt > now + ONE_SHOT_MAX_HOLD_MS) {
+          note = `one-shot cron fires more than ${holdLength(ONE_SHOT_MAX_HOLD_MS)} away: kept awake ${holdLength(ONE_SHOT_MAX_HOLD_MS)} at most`;
+        }
       }
       let id = cronId(response, asFields(response)?.content, asFields(response)?.data);
       // A restored hold may already use a stand-in key.
@@ -386,14 +414,17 @@ export class ScheduledWork {
     for (const [id, cron] of this.crons) {
       if (cron.until > now) continue;
       this.crons.delete(id);
-      if (cron.until >= cron.createdAt + RECURRING_CRON_HOLD_MS) this.notes.push(`cron ${id} held for 7 days: no longer held`);
+      const cap = cron.recurring ? RECURRING_CRON_HOLD_MS : ONE_SHOT_MAX_HOLD_MS;
+      // A one-shot that fired just before the cap was not cut short by it.
+      const capped = cron.recurring || (cron.fireAt !== null && cron.fireAt > cron.createdAt + cap);
+      if (capped && cron.until >= cron.createdAt + cap) this.notes.push(`cron ${id} held for ${holdLength(cap)}: no longer held`);
     }
     const crons = this.crons.size + this.pendingCreates.length;
     if (crons > 0) parts.push(crons === 1 ? "a cron job" : `${crons} cron jobs`);
     return parts.length > 0 ? parts.join(" and ") : null;
   }
 
-  /** Lines describe() found worth logging (a hold that hit the 7-day cap), once each. */
+  /** Lines describe() found worth logging (a hold that hit its cap), once each. */
   takeNotes(): string[] {
     const notes = this.notes;
     this.notes = [];
