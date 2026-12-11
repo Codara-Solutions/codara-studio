@@ -104,11 +104,13 @@ _spark_follow_codara_claude() {
 # CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 while this shell runs Claude Code in
 # Codara's live slot and the setting is on. Set only when unset, and taken
 # back only while SPARK_CLAUDE_ACCOUNT_DIALOG_SET (Codara's mark) says the
-# value is Codara's: a value the person set is never touched.
+# value is Codara's: a value the person set is never touched. A marked value
+# the person unset turns the mark to 0, and nothing sets it again here.
 _spark_follow_dialog() {
   emulate -L zsh
   if [[ -n "$1" ]]; then
     (( ${+CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG} )) && return 0
+    case "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" in 0|1) export SPARK_CLAUDE_ACCOUNT_DIALOG_SET=0; return 0 ;; esac
     export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1
   elif [[ "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" = 1 ]]; then
     if [[ "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-}" = 1 ]]; then unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; fi
@@ -183,7 +185,23 @@ _spark_agent_exec() {
       done < "$file"
     } 2>/dev/null
   fi
+  if [[ "$cli" = claude ]] && _spark_agent_own_claude; then
+    ( unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG SPARK_CLAUDE_ACCOUNT_DIALOG_SET
+      command "$cli" "${extra[@]}" "$@" )
+    return
+  fi
   command "$cli" "${extra[@]}" "$@"
+}
+
+# True when Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 is still exported
+# but this very `claude` runs on the person's own home or login: a prefix
+# (`CLAUDE_CONFIG_DIR=~/.claude claude`) or an export earlier on the same
+# line, which preexec ran before.
+_spark_agent_own_claude() {
+  emulate -L zsh
+  [[ "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" = 1 && "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-}" = 1 ]] || return 1
+  (( $+functions[_spark_follow_codara_claude] )) || return 0
+  ! _spark_follow_codara_claude "${SPARK_HOME_DIR:-$HOME/.codarastudio}/claude-cli/"
 }
 
 if [[ -n "${SPARK_AGENT_ARGS_DIR-}" ]]; then

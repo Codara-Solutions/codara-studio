@@ -73,7 +73,34 @@ function Global:__Spark-AgentExec {
             $extra += $lines[$i]
         }
     }
-    & $target @extra @rest
+    # Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 is still set but this
+    # very `claude` runs on the person's own home or login, set earlier on
+    # the same line ($env:CLAUDE_CONFIG_DIR = '...'; claude), which the
+    # prompt hook only sees after the command: the child starts without it.
+    $ownClaude = $false
+    if ($cli -eq 'claude' -and $env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1' -and $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -eq '1') {
+        $ownClaude = $true
+        if (Get-Command -Name __Spark-CodaraClaude -CommandType Function -ErrorAction SilentlyContinue) {
+            $sparkHome = $env:SPARK_HOME_DIR
+            if (-not $sparkHome) { $sparkHome = Join-Path $HOME '.codarastudio' }
+            $sep = [System.IO.Path]::DirectorySeparatorChar
+            $cmp = if ($sep -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+            $ownClaude = -not (__Spark-CodaraClaude ((Join-Path $sparkHome 'claude-cli') + $sep) $cmp)
+        }
+    }
+    if (-not $ownClaude) {
+        & $target @extra @rest
+        return
+    }
+    Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG, Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -ErrorAction SilentlyContinue
+    try {
+        & $target @extra @rest
+    } finally {
+        # Back for the prompt hook, which takes both away once it sees the
+        # person's own login (it runs before every prompt).
+        [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', '1')
+        [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '1')
+    }
 }
 
 if ($env:SPARK_AGENT_ARGS_DIR) {
@@ -229,6 +256,11 @@ function Global:__Spark-FollowDialog {
     $current = [System.Environment]::GetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG')
     if ($on) {
         if ($null -ne $current) { return }
+        # A marked value the person removed: the mark turns to 0 and stays.
+        if ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1' -or $env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '0') {
+            [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '0')
+            return
+        }
         [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', '1')
         [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '1')
     } elseif ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1') {

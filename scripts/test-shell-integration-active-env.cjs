@@ -358,6 +358,9 @@ const DIALOG_STEPS = [
   ["own0", {}, "0|unset", "a value the user changed is never taken back"],
   [null, DIALOG_ON, "0|unset", "nor overwritten"],
   ["ownHome", DIALOG_ON, "unset|unset", "never on the user's own Claude home"],
+  ["slotBack", DIALOG_ON, "1|1", "back in the live slot with nothing of the user's, it is set"],
+  ["ownUnset", DIALOG_ON, "unset|0", "a value the user unset is not set again by the next switch"],
+  [null, DIALOG_ON, "unset|0", "nor by any later one"],
 ];
 const DIALOG_SPAWN_ENV = { SPARK_FOLLOW_ACTIVE_ACCOUNT: "1", CLAUDE_CONFIG_DIR: CLAUDE_LIVE, CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1" };
 
@@ -369,6 +372,7 @@ async function dialogScenario(shell) {
     slotBack: `export CLAUDE_CONFIG_DIR=${JSON.stringify(CLAUDE_LIVE)}`,
     apiKey: "export ANTHROPIC_API_KEY=sk-test",
     noKey: "unset ANTHROPIC_API_KEY",
+    ownUnset: "unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG",
   };
   writePointer(DIALOG_ON);
   const env = { ...shell.env, ...DIALOG_SPAWN_ENV, SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1" };
@@ -393,6 +397,58 @@ async function dialogScenario(shell) {
     await own.close();
   }
   pass(`${shell.label}: the dialog variable follows the live slot and the setting, never the user's value`);
+}
+
+// The prompt hook runs before the command line, so a login the person picks
+// on that very line (a prefix, or an export before `claude` on one line) is
+// caught in Codara's `claude` wrapper: that child starts without Codara's 1.
+// The fake claude prints @@<id>:<dialog>|<mark>@@ from its own environment.
+const FAKE_BIN = path.join(TMP, "fake-bin");
+const AGENT_ARGS = path.join(TMP, "agent-args");
+fs.mkdirSync(FAKE_BIN, { recursive: true });
+fs.mkdirSync(AGENT_ARGS, { recursive: true });
+fs.writeFileSync(
+  path.join(FAKE_BIN, "claude"),
+  `#!/bin/sh\nprintf '@@%s:%s|%s@@\\n' "$1" "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" "\${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-unset}"\n`,
+  { mode: 0o755 },
+);
+// Each step: [command line, id the fake claude or the probe prints, dialog|mark].
+const CLAUDE_LINE_STEPS = (own, quoteOwn) => [
+  ["claude c0", "c0", "1|1", "the live slot keeps Codara's 1"],
+  [`CLAUDE_CONFIG_DIR=${quoteOwn} claude c1`, "c1", "unset|unset", "a prefixed own home starts without it"],
+  ["ANTHROPIC_API_KEY=sk-test claude c2", "c2", "unset|unset", "a prefixed own key starts without it"],
+  ["CLAUDE_CODE_OAUTH_TOKEN=tok claude c3", "c3", "unset|unset", "a prefixed own token starts without it"],
+  [null, "c4", "1|1", "the shell itself stays on the live slot"],
+  [`export CLAUDE_CONFIG_DIR=${quoteOwn}; claude c5`, "c5", "unset|unset", "an export on the same line starts without it"],
+  [null, "c6", "unset|unset", "and the next prompt takes Codara's value back"],
+];
+
+async function dialogClaudeLineScenario(shell) {
+  writePointer(DIALOG_ON);
+  const env = {
+    ...shell.env,
+    ...DIALOG_SPAWN_ENV,
+    SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1",
+    SPARK_AGENT_ARGS_DIR: AGENT_ARGS,
+    PATH: `${FAKE_BIN}${path.delimiter}${process.env.PATH}`,
+  };
+  const driver = new ShellDriver(shell.exe, shell.args, baseEnv(env));
+  try {
+    for (const [line, id, want, why] of CLAUDE_LINE_STEPS(USER_OWN, JSON.stringify(USER_OWN))) {
+      let got;
+      if (line) {
+        driver.send(line);
+        const match = await driver.waitFor(new RegExp(`@@${id}:([^@%]*)\\|([^@%]*)@@`));
+        got = { dialog: match[1], mark: match[2] };
+      } else {
+        got = await driver.probeDialog(id);
+      }
+      assert.equal(`${got.dialog}|${got.mark}`, want, `${shell.label}: ${why}`);
+    }
+  } finally {
+    await driver.close();
+  }
+  pass(`${shell.label}: claude on the person's own login, picked on the same line, starts without Codara's value`);
 }
 
 // The hooks' list of variables that pick the person's own Claude login is
@@ -637,6 +693,7 @@ function pwshDialogScenario(quote, pointer) {
     slotBack: `$env:CLAUDE_CONFIG_DIR = ${quote(CLAUDE_LIVE)}`,
     apiKey: `$env:ANTHROPIC_API_KEY = 'sk-test'`,
     noKey: `Remove-Item Env:ANTHROPIC_API_KEY`,
+    ownUnset: `Remove-Item Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG`,
   };
   const lines = (selectors) => [
     ...(selectors.claude ? [`CLAUDE_CONFIG_DIR=${selectors.claude}`] : []),
@@ -670,6 +727,48 @@ function pwshDialogScenario(quote, pointer) {
     assert.equal(`${match[1]}|${match[2]}`, want, `pwsh: ${why}`);
   }
   pass("pwsh: the dialog variable follows the live slot and the setting, never the user's value");
+  pwshDialogClaudeLineScenario(quote, value, pointer, lines);
+}
+
+// PowerShell has no prefix form; an assignment before `claude` on one line
+// runs after the prompt hook, so Codara's wrapper must catch it.
+function pwshDialogClaudeLineScenario(quote, value, pointer, lines) {
+  const probe = (id) =>
+    `Write-Output ("@@${id}:" + ${value("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG")} + "|" + ${value("SPARK_CLAUDE_ACCOUNT_DIALOG_SET")} + "@@")`;
+  const steps = [
+    ["claude w0", "w0", "1|1", "the live slot keeps Codara's 1"],
+    [`$env:CLAUDE_CONFIG_DIR = ${quote(USER_OWN)}; claude w1`, "w1", "unset|unset", "an own home set on the same line starts without it"],
+    [null, "w2", "1|1", "Codara's value is back in the shell until the prompt"],
+    ["Prompt | Out-Null", "w3", "unset|unset", "and the prompt takes it back"],
+  ];
+  const script = [
+    `$ErrorActionPreference = 'Continue'`,
+    `Remove-Item Env:SPARK_NO_SHELL_INTEGRATION,Env:SPARK_SHELL_INTEGRATION_LOADED,Env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue`,
+    `$env:SPARK_HOME_DIR = ${quote(CODARA)}`,
+    `$env:SPARK_AGENT_ARGS_DIR = ${quote(AGENT_ARGS)}`,
+    `$env:PATH = ${quote(FAKE_BIN + path.delimiter)} + $env:PATH`,
+    ...Object.entries({ ...DIALOG_SPAWN_ENV, SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1" }).map(([k, v]) => `$env:${k} = ${quote(v)}`),
+    pointer(900, lines(DIALOG_ON)),
+    `. ${quote(PS1)}`,
+    `Prompt | Out-Null`,
+    ...steps.flatMap(([line, id]) => [...(line ? [line] : []), ...(line === null || line.startsWith("Prompt") ? [probe(id)] : [])]),
+  ].join("\n");
+  const driverFile = path.join(TMP, "powershell", "drive-dialog-claude.ps1");
+  fs.writeFileSync(driverFile, `${script}\n`);
+  const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverFile], {
+    cwd: HOME,
+    env: { ...process.env, HOME, SPARK_HOME_DIR: CODARA },
+    encoding: "utf8",
+    timeout: 60000,
+  });
+  const out = `${result.stdout}${result.stderr}`;
+  for (const [, id, want, why] of steps) {
+    if (!id) continue;
+    const match = out.match(new RegExp(`@@${id}:([^@]*)\\|([^@]*)@@`));
+    assert.ok(match, `pwsh: ${id} missing:\n${out}`);
+    assert.equal(`${match[1]}|${match[2]}`, want, `pwsh: ${why}`);
+  }
+  pass("pwsh: claude on the person's own login, set on the same line, starts without Codara's value");
 }
 
 // ---------------------------------------------------------------------------
@@ -746,6 +845,7 @@ async function main() {
   for (const shell of SHELLS) {
     await followScenario(shell);
     await dialogScenario(shell);
+    await dialogClaudeLineScenario(shell);
     await codexScenario(shell);
     await customPersonalScenario(shell);
     await noFlagScenario(shell);
