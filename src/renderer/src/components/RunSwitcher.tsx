@@ -163,7 +163,7 @@ export default function RunSwitcher({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="Switch Cora run"
+        aria-label="Open run history"
         className="spark-glass--strong spark-overlay-surface"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
@@ -193,7 +193,7 @@ export default function RunSwitcher({
               marginBottom: 9,
             }}
           >
-            <strong style={{ color: "var(--ink)", fontSize: 13 }}>Recent Cora runs</strong>
+            <strong style={{ color: "var(--ink)", fontSize: 13 }}>Run history</strong>
             <span style={{ color: "var(--muted)", fontSize: 11 }}>
               ↑↓ select · Enter open · Esc close
             </span>
@@ -207,7 +207,7 @@ export default function RunSwitcher({
               setSelectedIndex(0);
             }}
             placeholder="Search runs or workspaces…"
-            aria-label="Search Cora runs"
+            aria-label="Search runs"
             spellCheck={false}
             style={{
               width: "100%",
@@ -229,7 +229,7 @@ export default function RunSwitcher({
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Recent Cora runs"
+          aria-label="Run history"
           style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "6px" }}
         >
           {rows.length === 0 ? (

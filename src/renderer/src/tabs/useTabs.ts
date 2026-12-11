@@ -91,7 +91,8 @@ import {
 import { resolveBootActiveTabId } from "./bootSelection";
 import { mergeSessionStart, type SessionStartRecord } from "../components/Terminal/resume-policy";
 import { mergePreviewView } from "../components/Preview/site-zoom";
-import { runtimeFromAgentSessionLaunchCommand } from "../workers/launch-commands";
+import { workerSessionsRuntime } from "../workers/launch-commands";
+import { launchView } from "../components/session-search/launch-view";
 import {
   DOCKABLE_KINDS,
   buildDockIndex,
@@ -2941,9 +2942,10 @@ export function useTabs(
           const newLeaf = leaf(fresh, inheritedCwd, autorun);
           if (agentSession) newLeaf.agentSession = agentSession;
           const launchRuntime =
-            agentSession?.runtime ?? runtimeFromAgentSessionLaunchCommand(autorun);
+            agentSession?.runtime ?? workerSessionsRuntime(autorun);
           if (launchRuntime) {
             newLeaf.worker = createManualAgentLaunchWorker(launchRuntime, fresh);
+            if (launchView(inheritedCwd) === "chat") newLeaf.agentView = "chat";
           }
           const root = splitAtLeaf(
             t.root,

@@ -372,9 +372,9 @@
   box-shadow: var(--focus-ring);
 }
 
-.sp-scopes {
-  align-self: flex-start;
-}
+.sp-options { display: flex; flex-wrap: wrap; gap: 5px; justify-content: space-between; }
+.sp-options .sp-scopes { width: auto; }
+.sp-options .spark-segmented-item { padding: 0 7px; }
 
 .sp-agents {
   display: flex;

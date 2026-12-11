@@ -77,7 +77,7 @@ for (const id of [
   "agent.openModelPicker",
   "agent.openEffortPicker",
 ]) {
-  assert.match(app, new RegExp(`"${id}": \\(\\) =>`), `${id} has no handler in App`);
+  assert.match(app, new RegExp(`"${id}": \\(\\w*\\) =>`), `${id} has no handler in App`);
 }
 // Bracketed paste + submit, the same path autorun uses — not a raw pty.write.
 // Claude Code gets its draft stashed first (Ctrl+S = chat:stash) so the

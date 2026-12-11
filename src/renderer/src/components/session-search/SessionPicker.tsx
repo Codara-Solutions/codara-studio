@@ -23,6 +23,7 @@ import AnchoredMenu from "../chat/composer/AnchoredMenu";
 import { PencilIcon, PinIcon, ReloadIcon } from "../icons";
 import { unwrapIpcError } from "../../lib/ipc-error";
 import SessionAgentMark from "./SessionAgentMark";
+import LaunchViewSwitch from "./LaunchViewSwitch";
 import {
   CORA_RUN_KIND_LABEL,
   coraDeleteBlock,
@@ -799,6 +800,7 @@ export default function SessionPicker({
                 onChange={(event) => setQuery(event.currentTarget.value)}
                 onKeyDown={onInputKey}
               />
+              <div className="sp-options">
               <div className="spark-segmented is-wrap sp-scopes" role="tablist" aria-label="Sessions from">
                 {SESSION_SCOPES.map((entry) => {
                   const disabled = entry.id !== "all" && !hasWorkspace;
@@ -821,6 +823,8 @@ export default function SessionPicker({
                     </button>
                   );
                 })}
+              </div>
+              <LaunchViewSwitch />
               </div>
               <div className="sp-agents" role="group" aria-label="Agent">
                 {enabledAgents.map((item) => {

@@ -1427,41 +1427,38 @@ a { color: inherit; }
   color: var(--ink);
 }
 
-/* Dedicated ✦ Cora launcher just before the "+" button: same 22px steel and
-   motion as .spark-tabbar-new (it composes with that class), but pill-shaped
-   to carry its label and accent-tinted so the one branded entry point reads
-   apart from the neutral tab controls. */
-.spark-tabbar-cora {
+.spark-tabbar-session {
   flex: 0 0 auto;
   width: auto;
   gap: 5px;
   padding: 0 9px 0 7px;
   margin-right: 2px;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
+  background: transparent;
+  color: var(--ink-dim);
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
 }
 
-.spark-tabbar-cora:hover {
+.spark-tabbar-session:hover {
   background: color-mix(in oklab, var(--accent) 18%, transparent);
   color: var(--accent-text);
 }
 
-.spark-tabbar-cora:active {
+.spark-tabbar-session:active {
   background: color-mix(in oklab, var(--accent) 26%, transparent);
   color: var(--accent-text);
 }
 
 .spark-tabbar-picker {
   position: absolute;
+  max-height: calc(100vh - 90px);
   top: calc(100% + 4px);
   right: 0;
   z-index: 50;
   min-width: 200px;
-  overflow: hidden;
+  overflow: auto;
   /* One popover language with .spark-menu: radius, --rule hairline, opaque
      --panel-2 face and --shadow-2 with glass off. Every picker carries
      .spark-glass, so with glass on it is the same menu glass as the rest. */

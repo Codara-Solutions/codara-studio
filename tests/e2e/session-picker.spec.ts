@@ -230,7 +230,7 @@ async function prepareFixture(): Promise<Fixture> {
   return fixture;
 }
 
-async function launch(fixture: Fixture): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(fixture: Fixture, overrides: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const {
     ELECTRON_RUN_AS_NODE: _electronRunAsNode,
     ELECTRON_RENDERER_URL: _electronRendererUrl,
@@ -251,6 +251,7 @@ async function launch(fixture: Fixture): Promise<{ app: ElectronApplication; pag
       SPARK_HOME_DIR: fixture.userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
+      ...overrides,
     },
   });
   const page = await app.firstWindow();
@@ -299,6 +300,82 @@ async function showAll(picker: Locator) {
   await picker.getByRole("tablist", { name: "Sessions from" }).getByRole("tab", { name: "All" }).click();
   await expect(picker.locator("[data-session-row]")).toHaveCount(5, { timeout: 30_000 });
 }
+
+test("the session launcher and picker start and resume in the chosen view", async () => {
+  test.skip(process.platform !== "linux", "The foreground CLI fixture uses a Linux PTY.");
+  test.setTimeout(110_000);
+  const fixture = await prepareFixture();
+  const codex = join(fixture.binDir, "codex");
+  const shell = join(fixture.binDir, "bash");
+  await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n', { mode: 0o755 });
+  await writeFile(codex, `#!${process.execPath}
+const log = (line) => require("node:fs").appendFileSync(${JSON.stringify(fixture.launchLog)}, line + "\\n");
+if (!process.stdin.isTTY || process.argv.includes("--version")) process.exit();
+log("started");
+process.stdout.write("\\x1b[?1049h>_ OpenAI Codex (v0.130.0)\\r\\n› Write tests for @filename\\r\\ngpt-5.6-sol default · Context 100% left");
+process.stdin.setRawMode(true);
+process.stdin.on("data", bytes => log(bytes.toString()));
+`);
+  await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({
+    sessionSearch: { enabled: true, introSeen: true },
+  }));
+  const { app, page } = await launch(fixture, {
+    SHELL: shell,
+    CODARA_E2E_SEED_TERMINAL: "0",
+    CODARA_E2E_BIN_CODEX: codex,
+    CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
+  });
+  try {
+    await page.setViewportSize({ width: 1400, height: 875 });
+    await page.getByText("Start a session", { exact: true }).waitFor();
+    await page.evaluate(() => window.spark.sessionSearch.refresh());
+    const home = page.locator(".session-launcher");
+    await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
+    if (SHOTS) for (const mode of ["light", "dark"] as const) {
+      await setTheme(page, mode);
+      await page.screenshot({ path: join(SHOTS, `home-${mode}.png`), animations: "disabled" });
+    }
+    await page.keyboard.press("Control+Alt+n");
+    await expect(home.getByText("Claude Code", { exact: true })).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(home.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await expect(composer).toBeFocused({ timeout: 12_000 });
+    await composer.fill("Check the invoice totals");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 18_000 });
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-chat.png") });
+    await composer.press("Enter");
+    await expect.poll(() => readFile(fixture.launchLog, "utf8")).toContain("Check the invoice totals");
+    await page.getByRole("group", { name: "Agent view" }).getByText("Terminal").click();
+    await expect(composer).toHaveCount(0);
+    await page.keyboard.press("Control+l");
+    await expect(composer).toBeFocused();
+    expect((await launches(fixture)).filter((line) => line === "started")).toHaveLength(1);
+    await recordLaunchCommands(app);
+    await page.keyboard.press("Control+Alt+n");
+    await expect(home).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => launchCommands(app)).toEqual(["claude --dangerously-skip-permissions"]);
+    await expect(composer).toHaveCount(0);
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await expect(home.getByText("Terminal", { exact: true })).toHaveAttribute("aria-pressed", "true");
+    await home.getByText("Checkout rollout plan").click();
+    await expect.poll(async () => (await launchCommands(app))[1]).toContain(`--resume ${IDS.rollout}`);
+    await expect(composer).toHaveCount(0);
+    await page.keyboard.press("Control+k");
+    const picker = page.getByTestId("session-picker");
+    await picker.getByRole("button", { name: "Chat", exact: true }).click();
+    await row(picker, IDS.invoices, "codex").dblclick();
+    await expect.poll(async () => (await launchCommands(app))[2]).toContain(`resume ${IDS.invoices}`);
+    await expect(composer).toBeVisible();
+    expect(await page.evaluate(async () => (await window.spark.orchestration.listRuns()).length)).toBe(0);
+  } finally {
+    await app.close();
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
 
 test("an agent row lists that agent's sessions, Enter starts new, and Down then Enter resumes", async () => {
   test.setTimeout(150_000);

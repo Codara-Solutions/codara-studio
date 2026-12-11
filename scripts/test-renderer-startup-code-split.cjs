@@ -328,11 +328,8 @@ function wiring() {
   assert.match(app, /\{searchPanelMounted && \(/);
   assert.match(app, /\{fileSearchPanelMounted && \(/);
   assert.match(app, /const chatStackMounted = useLatch\(/);
-  for (const event of ["spark:focus-composer", "spark:open-model-picker", "spark:open-thinking-picker"]) {
-    assert.ok(app.includes(`void sendToComposer("${event}", ChatStackPart.preload);`), `${event} waits for the chat chunk`);
-    assert.ok(!app.includes(`dispatchEvent(new CustomEvent("${event}"))`), `${event} is not broadcast before the chunk loads`);
-  }
-  assert.match(app, /preloadWhenIdle\(\[ChatStackPart\.preload, SearchPanelPart\.preload, FileSearchPanelPart\.preload\]\)/);
+  assert.doesNotMatch(app, /sendToComposer\(/, "shortcuts no longer load the old interactive composer");
+  assert.match(app, /preloadWhenIdle\(\[SearchPanelPart\.preload, FileSearchPanelPart\.preload\]\)/);
   const composer = fs.readFileSync(path.join(ROOT, "src/renderer/src/components/chat/ChatComposer.tsx"), "utf8");
   assert.match(composer, /const releaseListening = composerListenerMounted\(\);/);
 

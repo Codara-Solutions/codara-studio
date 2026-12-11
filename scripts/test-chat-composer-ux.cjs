@@ -82,14 +82,15 @@ assert.doesNotMatch(composer, /title="MCP and skills"/);
 assert.match(commands, /\| "chat\.stop"/);
 assert.match(
   commands,
-  /id: "chat\.stop",\s*label: "Stop Cora",\s*group: "Agent",\s*defaultChords: \[mod\("\."\)\],/,
+  /id: "chat\.stop",\s*label: "Stop generation in Chat",\s*group: "Agent",\s*defaultChords: \[mod\("\."\)\],/,
 );
 // No other command may claim Mod+. by default.
 assert.equal(commands.match(/mod\("\."\)/g).length, 1, "Mod+. is bound twice");
 assert.match(
   app,
-  /"chat\.stop": \(\) => \{\s*window\.dispatchEvent\(new CustomEvent\("spark:stop-chat"\)\);\s*\},/,
+  /"chat\.stop": \(\) => \{[\s\S]*?pane\.activePaneId[\s\S]*?Stop generation/,
 );
+assert.doesNotMatch(app, /new CustomEvent\("spark:stop-chat"\)/);
 const stopListener = composer.match(
   /useEffect\(\(\) => \{\s*if \(suspendGlobalEvents\) return;\s*const onStop = [\s\S]*?\}, \[suspendGlobalEvents\]\);/,
 );
