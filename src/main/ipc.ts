@@ -3524,7 +3524,7 @@ export function registerIpc(): void {
   registerKeepAwakeIpc(handle);
   // Drawing with the graphics card: Settings, General, Window.
   registerGpuDrawingIpc(handle);
-  // The browser pane's line about a page heavy to draw without it.
+  // The browser pane's line about a busy page drawn without it.
   registerCpuDrawingHintIpc(handle);
   // Agent CLI updates (agent-cli-updates/): Settings and the worker picker.
   const agentCliUpdates = () => import("./agent-cli-updates");
