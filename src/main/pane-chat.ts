@@ -117,7 +117,8 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       if (stop ? check.state !== "working" : check.state !== "idle") return;
       // One write in the same tick as the final check. No deferred Enter.
       pty.write(paneId, data);
-      noteTerminalUserInput(paneId, stop ? "\x1b" : undefined);
+      // Undefined marks an injected prompt. The user typed this in the Chat composer.
+      noteTerminalUserInput(paneId, data);
       result = null;
     });
     return result;

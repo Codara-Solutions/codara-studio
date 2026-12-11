@@ -15,6 +15,7 @@ let command;
 let change = () => {};
 let agy;
 const writes = [];
+const userInput = [];
 const mocks = {
   "./pty-manager": {
     sessionCwd: () => dir,
@@ -23,7 +24,7 @@ const mocks = {
   },
   "./terminal-agent-notify": {
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
-    noteTerminalUserInput() {}, prepareTerminalAgentComposer: async () => {},
+    noteTerminalUserInput: (...args) => userInput.push(args), prepareTerminalAgentComposer: async () => {},
   },
   "./agent-session-registry": { latestSessionStart: () => record },
   "./antigravity-presence": { antigravityOpenConversations: async () => agy },
@@ -91,6 +92,7 @@ async function check() {
     assert.ok(identity, runtime);
     const send = { ...target, identity, kind: "send", text: "hello\r\nworld\x1b[201~\x03" };
     assert.equal(await actOnPaneChat(send), null);
+    assert.deepEqual(userInput.pop(), writes.at(-1), "Catch-up must recognize the Chat submission as typed by the user");
     assert.deepEqual(writes.pop(), ["demo", "\x1b[200~hello\nworld[201~\x1b[201~\r"]);
     state.state = "working";
     assert.ok(await actOnPaneChat(send));
