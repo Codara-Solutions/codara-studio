@@ -41,7 +41,7 @@ async function load() {
       contents: `
         export { resolveConflict } from "./src/main/git-apply";
         export { computeGitStatus, getGitDiff, readUntrackedAsDiff } from "./src/main/git-ops";
-        export { getCommitFileDiff } from "./src/main/git-inspect";
+        export { getCommitDetail, getCommitFileDiff } from "./src/main/git-inspect";
         export { groupDiff } from "./src/main/git-split-commits";
       `,
       resolveDir: ROOT,
@@ -240,6 +240,20 @@ test("the diff of a commit's file from a workspace below the root is that file's
   const lines = texts(await getCommitFileDiff(path.join(root, "sub"), "HEAD", "sub/[ab].ts"));
   assert.ok(lines.includes("+new sub/[ab].ts"), lines.join("\n"));
   assert.deepEqual(lines.filter((line) => /^\+new (?!sub\/\[ab\]\.ts$)/.test(line)), []);
+});
+
+test("a commit's file list stays from the root when diff.relative is set", async ({ getCommitDetail, getCommitFileDiff }) => {
+  const root = changed();
+  git(root, "commit", "-q", "-am", "change");
+  git(root, "config", "diff.relative", "true");
+  const sub = path.join(root, "sub");
+  const result = await getCommitDetail(sub, "HEAD");
+  assert.ok(result.ok, result.error);
+  const paths = result.detail.files.map((file) => file.path);
+  assert.ok(paths.includes("sub/[ab].ts"), paths.join("\n"));
+  assert.ok(paths.includes("[ab].ts"), paths.join("\n"));
+  const lines = texts(await getCommitFileDiff(sub, "HEAD", "sub/[ab].ts"));
+  assert.ok(lines.includes("+new sub/[ab].ts"), lines.join("\n"));
 });
 
 test("a split-commit group holding [ab].ts diffs only that file", async ({ computeGitStatus, groupDiff }) => {

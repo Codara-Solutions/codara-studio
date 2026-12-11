@@ -408,8 +408,11 @@ export async function restoreCheckpointPaths(input: {
       continue;
     }
     // check-ignore refuses `literal` magic; a leading "./" keeps a name that
-    // starts with ":" from being read as magic.
-    const ignored = await git(cwd, ["check-ignore", "-q", "--", `./${path}`]).then(() => true, () => false);
+    // starts with ":" from being read as magic. Its tracked-file check still
+    // reads "[ab].log" or "*.log" as a pattern, so a tracked "a.log" would
+    // hide an ignored "[ab].log"; --no-index skips that check, and a path
+    // here is outside the snapshot anyway.
+    const ignored = await git(cwd, ["check-ignore", "--no-index", "-q", "--", `./${path}`]).then(() => true, () => false);
     if (ignored) continue;
     const entry = await lstat(absolute).catch(() => null);
     if (!entry || entry.isDirectory()) continue;

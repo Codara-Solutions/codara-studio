@@ -178,6 +178,24 @@ async function main() {
     assert.deepEqual(colon.removed, [":ignored.log"]);
     assert.equal(fs.existsSync(path.join(repo, ":ignored.log")), false);
     assert.equal(fs.readFileSync(path.join(repo, "ignored.log"), "utf8"), "user data\n");
+
+    // 3e. An ignored "[ab].log" or "*.log" is kept even though, read as a
+    // pattern, it matches the tracked "a.log" (a tracked path is never
+    // reported as ignored).
+    write(repo, "logs/.gitignore", "*.log\n");
+    write(repo, "logs/a.log", "tracked\n");
+    git(repo, "add", "-f", "logs/a.log");
+    write(repo, "logs/[ab].log", "user data\n");
+    write(repo, "logs/*.log", "user data\n");
+    const pattern = await checkpoints.restoreCheckpointPaths({
+      cwd: repo,
+      sha: checkpoint.sha,
+      paths: ["logs/[ab].log", "logs/*.log"],
+    });
+    assert.deepEqual(pattern.removed, []);
+    assert.equal(fs.readFileSync(path.join(repo, "logs/[ab].log"), "utf8"), "user data\n");
+    assert.equal(fs.readFileSync(path.join(repo, "logs/*.log"), "utf8"), "user data\n");
+    git(repo, "rm", "-q", "--cached", "logs/a.log");
   }
 
   // 4. The regression guard uses the scoped restore, refuses under a live

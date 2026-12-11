@@ -79,12 +79,15 @@ export async function getCommitDetail(cwd: string, hash: string): Promise<GitCom
     // -M -C turn on rename/copy detection so the status code carries the R###/
     //   C### form (→ oldPath) regardless of the repo's diff.renames config; both
     //   commands must use the same flags or their line counts diverge.
+    // diff.relative=false keeps paths from the repository root even when the
+    //   person's config sets it, since getCommitFileDiff reads them from there.
     const diffArgs = ["--no-color", "--first-parent", "-M", "-C"];
+    const rootPaths = ["-c", "diff.relative=false"];
     const nameStatus = (
-      await runGit(cwd, ["show", hash, "--format=", "--name-status", ...diffArgs])
+      await runGit(cwd, [...rootPaths, "show", hash, "--format=", "--name-status", ...diffArgs])
     ).stdout;
     const numstat = (
-      await runGit(cwd, ["show", hash, "--format=", "--numstat", ...diffArgs])
+      await runGit(cwd, [...rootPaths, "show", hash, "--format=", "--numstat", ...diffArgs])
     ).stdout;
 
     const statusLines = nameStatus.split(/\r?\n/).filter(Boolean);
