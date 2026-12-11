@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { isAbsolute } from "node:path";
 import { HARNESS_LABELS, nativeWorkerProblem } from "@shared/automation-harness";
 import { redactSecrets } from "@shared/git-fix";
@@ -6,9 +7,9 @@ import type { AutomationHarness, WorkerTask } from "@shared/types";
 import { resolveBinary } from "../binary-resolver";
 import { processEnvWithoutElectronViteDev, sanitizeNestedAgentEnv } from "../env-sanitize";
 import { injectEnrichedPath } from "../path-reconstruction";
-import { resolveNewNativeClaudeProfile } from "./native-claude-profile-runtime";
-import { resolveNewNativeCodexProfile } from "./native-codex-profile-runtime";
-import { resolveNewNativeGrokProfile } from "./native-grok-profile-runtime";
+import { acquireNativeClaudeProfileLease, notifyNativeClaudeProfileLeaseReleased, resolveNewNativeClaudeProfile } from "./native-claude-profile-runtime";
+import { acquireNativeCodexProfileLease, notifyNativeCodexProfileLeaseReleased, resolveNewNativeCodexProfile } from "./native-codex-profile-runtime";
+import { acquireNativeGrokProfileLease, notifyNativeGrokProfileLeaseReleased, resolveNewNativeGrokProfile } from "./native-grok-profile-runtime";
 import { killPrecheckTree } from "./automation-precheck";
 
 const MAX_OUTPUT = 2 * 1024 * 1024;
@@ -64,10 +65,6 @@ export async function runAutomationCli(
   for (const key of Object.keys(env)) {
     if (/^SPARK_(RUN|MCP|PANE|AGENT|HOOK)_/.test(key)) delete env[key];
   }
-  // Use the same startup barrier and credential reconciliation as a new terminal.
-  if (harness === "claude") env = (await resolveNewNativeClaudeProfile(env)).env;
-  if (harness === "codex") env = (await resolveNewNativeCodexProfile(env)).env;
-  if (harness === "grok") env = (await resolveNewNativeGrokProfile(env)).env;
   const argv = argumentsFor(harness, model, effort);
   if (harness === "pi" && !binary) {
     // Run the plain CLI entry point under Electron's Node, without the app's
@@ -78,13 +75,44 @@ export async function runAutomationCli(
     env.ELECTRON_RUN_AS_NODE = "1";
   }
   if (!binary) throw new Error(`Install ${HARNESS_LABELS[harness]} (${name}) to run this automation.`);
+  // Keep the profile in use until the CLI exits. Two attempts of the same
+  // worker can overlap while a cancelled process is shutting down.
+  const owner = "automation:" + randomUUID();
+  let release: (() => void) | undefined;
+  if (harness === "claude") {
+    const profile = await resolveNewNativeClaudeProfile(env);
+    env = profile.env;
+    const unlock = acquireNativeClaudeProfileLease(profile.profileId, owner);
+    release = () => { unlock(); notifyNativeClaudeProfileLeaseReleased(profile.profileId); };
+  } else if (harness === "codex") {
+    const profile = await resolveNewNativeCodexProfile(env);
+    env = profile.env;
+    const unlock = await acquireNativeCodexProfileLease(profile.profileId, owner);
+    release = () => { unlock(); notifyNativeCodexProfileLeaseReleased(profile.profileId); };
+  } else if (harness === "grok") {
+    const profile = await resolveNewNativeGrokProfile(env);
+    env = profile.env;
+    const unlock = acquireNativeGrokProfileLease(profile.profileId, owner);
+    release = () => { unlock(); notifyNativeGrokProfileLeaseReleased(profile.profileId); };
+  }
+  try {
+    return await execute(binary, name, harness, argv, task.description, env, cwd, signal);
+  } finally {
+    release?.();
+  }
+}
+
+async function execute(
+  binary: string, name: string, harness: AutomationHarness, argv: string[], description: string,
+  env: NodeJS.ProcessEnv, cwd: string, signal: AbortSignal,
+): Promise<{ summary: string; costUsd?: number }> {
   // Only the resolved npm shim and validated, single-word options enter cmd.
   // All five CLIs receive the actual request through stdin, including on Windows.
   const shim = process.platform === "win32" && /\.(cmd|bat)$/i.test(binary);
   if (shim) env.CODARA_AUTOMATION_BINARY = binary;
   const prompt = harness === "antigravity"
-    ? JSON.stringify({ event: "user", message: { content: task.description } }) + "\n"
-    : task.description;
+    ? JSON.stringify({ event: "user", message: { content: description } }) + "\n"
+    : description;
   signal.throwIfAborted();
   const text = await new Promise<string>((resolve, reject) => {
     const child = spawn(
@@ -106,10 +134,12 @@ export async function runAutomationCli(
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-4096);
     });
-    child.on("error", reject);
+    let launchError: Error | undefined;
+    child.on("error", (error) => { launchError = error; });
     child.on("close", (code, cause) => {
       signal.removeEventListener("abort", stop);
       if (signal.aborted) reject(new Error("Worker stopped."));
+      else if (launchError) reject(launchError);
       else if (code !== 0) reject(new Error(`${name} exited with ${cause ?? code}. ${redactSecrets(stderr.trim())}`));
       else resolve(stdout.trim());
     });
