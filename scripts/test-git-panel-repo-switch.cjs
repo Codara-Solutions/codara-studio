@@ -9,6 +9,8 @@
 //   - a commit that succeeds after the move does not clear the message typed
 //     in the new repository;
 //   - a generated commit message lands only in the repository it was asked for;
+//   - drafts stay with the selected workspace and queue revision when Source
+//     Control shows a different repository, and cancellation keeps the review;
 //   - Amend on a clean tree enables the commit button (a reword), and the Amend
 //     tick clears when HEAD moves, so a commit an agent just made is not
 //     reworded by mistake.
@@ -47,6 +49,7 @@ const HARNESS = `
 import React from "react";
 import { createRoot } from "react-dom/client";
 import GitPanel from "./src/renderer/src/components/git/GitPanel";
+import { useAgentDraft } from "./src/renderer/src/routing/useAgentDraft";
 
 const change = { path: "a.txt", status: "modified", staged: false, untracked: false };
 function statusFor(clean) {
@@ -63,7 +66,10 @@ function Harness() {
   window.__setCwd = setCwd;
   window.__setClean = setClean;
   window.__setHead = setHead;
-  const workspace = React.useMemo(() => ({ id: "w", name: "w", cwd: "/repo-a", color: "#000", workers: [] }), []);
+  const [workspace, setWorkspace] = React.useState({ id: "w", name: "w", cwd: "/repo-a", color: "#000", workers: [] });
+  window.__setWorkspace = setWorkspace;
+  const { choice, openDraft } = useAgentDraft(workspace, workspace.id, (_, draft) => { window.__draft = draft; });
+  window.__choose = choice?.finish;
   const git = React.useMemo(() => ({
     status: statusFor(clean),
     log: logFor(head),
@@ -80,7 +86,7 @@ function Harness() {
       workspace={workspace}
       collapsed={false}
       onToggleCollapse={() => {}}
-      onOpenGitHubQueueItem={async () => {}}
+      onOpenGitHubQueueItem={(item) => openDraft(workspace, item.pullRequest.url + " " + item.pullRequest.headCommitOid)}
       git={git}
       onOpenDiffTab={() => {}}
       onOpenCommitDiffTab={() => {}}
@@ -103,7 +109,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 function sparkStub() {
   window.__calls = [];
   window.__pending = [];
-  const held = new Set(["git.commit", "git.stageAll", "git.generateCommitMessage"]);
+  const held = new Set(["git.commit", "git.stageAll", "git.generateCommitMessage", "github.status", "github.workQueue", "github.pullRequestDetails"]);
   const make = (name) =>
     new Proxy(function () {}, {
       get(_target, prop) {
@@ -193,6 +199,79 @@ async function main() {
       await page.waitForFunction(() => document.querySelector('[aria-label="Commit message"]').value === "");
     };
     const bodyText = (page) => page.evaluate(() => document.body.innerText);
+
+    const showReview = async (page, repo) => {
+      const url = "https://github.com/owner/repo-a";
+      const pullRequest = {
+        number: 7, title: "Queued review", url: url + "/pull/7", state: "OPEN",
+        headCommitOid: "a".repeat(40), checks: { total: 0 }, mergeStateStatus: "CLEAN",
+      };
+      await waitPending(page, "github.status");
+      await settle(page, "github.status", { kind: "ready", repository: { url: "https://github.com/owner/" + repo } });
+      await page.locator("#source-control-tab-issues").click({ timeout: 3000 });
+      await waitPending(page, "github.workQueue");
+      await settle(page, "github.workQueue", {
+        kind: "ready", errors: [], truncated: {}, items: [{
+          kind: "pull-request", key: "pr7", repository: "owner/repo-a", repositoryUrl: url,
+          sourceWorkspaceId: "w", pullRequest,
+        }],
+      });
+      await page.getByText("Queued review").click({ timeout: 3000 });
+      await waitPending(page, "github.pullRequestDetails");
+      assert.deepEqual(await page.evaluate(() => window.__calls.find(([name]) => name === "github.pullRequestDetails").slice(1)), ["/" + repo, 7]);
+      await settle(page, "github.pullRequestDetails", {
+        pullRequest: { ...pullRequest, url: "https://github.com/owner/" + repo + "/pull/7", headCommitOid: "b".repeat(40) },
+        body: "Updated review", labels: [], files: [], changedFiles: 0, additions: 0, deletions: 0,
+      });
+      const dialog = page.getByRole("dialog");
+      await dialog.getByText(/Updated review|queue summary/i).waitFor({ timeout: 3000 });
+      return dialog;
+    };
+
+    await scenario("a same-number PR from another repository cannot replace the queue revision", async (page) => {
+      await moveTo(page, "/repo-b");
+      await settle(page, "github.status", null);
+      const dialog = await showReview(page, "repo-b");
+      assert.doesNotMatch(await dialog.innerText(), /Updated review/);
+      assert.equal(await dialog.getByText("Review merge").count(), 0);
+      await dialog.getByText("Draft review in Chat…").click();
+      await page.evaluate(() => window.__choose("codex"));
+      await dialog.waitFor({ state: "hidden", timeout: 3000 });
+      assert.equal(await page.evaluate(() => window.__draft), "https://github.com/owner/repo-a/pull/7 " + "a".repeat(40));
+    });
+
+    await scenario("cancelling a draft keeps the PR open and neither choice reloads GitHub", async (page) => {
+      const dialog = await showReview(page, "repo-a");
+      const draft = dialog.getByText("Draft review in Chat…");
+      assert.equal(await dialog.getByText("Review merge").count(), 1);
+      await draft.click();
+      assert.match(await dialog.innerText(), /Drafting…/);
+      await page.evaluate(() => window.__choose(null));
+      await draft.waitFor({ timeout: 3000 });
+      await draft.click();
+      await page.evaluate(() => window.__choose("codex"));
+      await dialog.waitFor({ state: "hidden", timeout: 3000 });
+      assert.equal(await page.evaluate(() => window.__draft), "https://github.com/owner/repo-a/pull/7 " + "b".repeat(40));
+      assert.equal(await page.evaluate(() => window.__calls.filter(([name]) => name === "github.workQueue").length), 1);
+    });
+
+    await scenario("switching workspaces while choosing an agent cancels the draft", async (page) => {
+      const dialog = await showReview(page, "repo-a");
+      await dialog.getByText("Draft review in Chat…").click();
+      await page.evaluate(() => window.__setWorkspace((w) => ({ ...w, id: "another", cwd: "/another" })));
+      await page.waitForFunction(() => !window.__choose, null, { timeout: 3000 });
+      assert.equal(await page.evaluate(() => window.__draft), undefined);
+    });
+
+    await scenario("imported PRs guide native drafts back to the parent workspace", async (page) => {
+      await page.evaluate(() => window.__setWorkspace((w) => ({
+        ...w, copyBranch: { repoCwd: "/parent", branch: "review", city: "copy", origin: { kind: "github-pull-request" } },
+      })));
+      const dialog = await showReview(page, "repo-a");
+      await dialog.getByText("Draft review in Chat…").click();
+      await dialog.getByRole("alert").getByText(/parent workspace/i).waitFor({ timeout: 3000 });
+      assert.equal(await page.evaluate(() => Boolean(window.__choose)), false);
+    });
 
     await scenario("a commit that fails after the move waits for its own repository", async (page) => {
       await startCommit(page, "fix the parser");

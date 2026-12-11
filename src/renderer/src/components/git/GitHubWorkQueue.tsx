@@ -11,7 +11,7 @@ interface Props {
   cwd: string;
   sourceWorkspaceId: string;
   refreshKey: number;
-  onOpenItem: (item: GitHubWorkQueueItem) => Promise<void>;
+  onOpenItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   onReviewMerge: (
     repository: string,
     pullRequest: GitHubPullRequestSummary,
@@ -193,8 +193,9 @@ export default function GitHubWorkQueue({
       setBusyKey(item.key);
       setActionError(null);
       try {
-        await onOpenItem(item);
+        if (!(await onOpenItem(item))) return;
         if (item.kind === "pull-request") setSelectedPullRequest(null);
+        if (item.link) void load({ refresh: true, silent: false });
       } catch (cause) {
         setActionError(
           cause instanceof Error
@@ -203,7 +204,6 @@ export default function GitHubWorkQueue({
         );
       } finally {
         setBusyKey(null);
-        void load({ refresh: true, silent: false });
       }
     },
     [busyKey, load, onOpenItem],
@@ -376,7 +376,7 @@ export default function GitHubWorkQueue({
               setSelectedPullRequest(null);
             }
           }}
-          onOpenCopy={(item) => void open(item)}
+          onOpenItem={(item) => void open(item)}
           onReviewMerge={(pullRequest) => {
             setSelectedPullRequest(null);
             setActionError(null);
@@ -394,7 +394,7 @@ function PullRequestDetailsDialog({
   busy,
   actionError,
   onClose,
-  onOpenCopy,
+  onOpenItem,
   onReviewMerge,
 }: {
   cwd: string;
@@ -402,7 +402,7 @@ function PullRequestDetailsDialog({
   busy: boolean;
   actionError: string | null;
   onClose: () => void;
-  onOpenCopy: (
+  onOpenItem: (
     item: Extract<GitHubWorkQueueItem, { kind: "pull-request" }>,
   ) => void;
   onReviewMerge: (pullRequest: GitHubPullRequestSummary) => void;
@@ -420,7 +420,19 @@ function PullRequestDetailsDialog({
     void window.spark.github
       .pullRequestDetails(cwd, item.pullRequest.number)
       .then((next) => {
-        if (generation.current === current) setDetails(next);
+        if (generation.current !== current) return;
+        // Source Control can be in a different repository from the workspace
+        // queue. PR numbers are unique only within one repository.
+        const expected = `${normalizedUrl(item.repositoryUrl)}/pull/${item.pullRequest.number}`;
+        if (
+          next.pullRequest.number !== item.pullRequest.number ||
+          normalizedUrl(next.pullRequest.url) !== expected ||
+          normalizedUrl(item.pullRequest.url) !== expected
+        ) {
+          setLoadError("The selected repository returned a different pull request. Showing the queue summary.");
+          return;
+        }
+        setDetails(next);
       })
       .catch(() => {
         if (generation.current === current) {
@@ -435,7 +447,7 @@ function PullRequestDetailsDialog({
     return () => {
       generation.current += 1;
     };
-  }, [cwd, item.key, item.pullRequest.number]);
+  }, [cwd, item]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -449,14 +461,16 @@ function PullRequestDetailsDialog({
   const actionableItem = details
     ? { ...item, pullRequest: details.pullRequest }
     : item;
-  const mergeBlockReason = pullRequestMergeBlockReason(pullRequest);
+  const mergeBlockReason = details
+    ? pullRequestMergeBlockReason(pullRequest)
+    : loading ? "Checking…" : "Details unavailable";
   const stateLabel = pullRequest.isDraft ? "Draft" : "Open";
   const workspaceAction = item.link?.run
     ? "Open archived review"
     : item.link?.matchCount === 1
       ? "Open review workspace"
       : item.link ? "Open on GitHub" : "Draft review in Chat…";
-  const canOpenCopy = Boolean(
+  const canOpen = Boolean(
     item.link || isExactGitObjectId(pullRequest.headCommitOid),
   );
 
@@ -792,7 +806,9 @@ function PullRequestDetailsDialog({
                 lineHeight: 1.4,
               }}
             >
-              {item.link ? "You can inspect the existing review or open this pull request on GitHub." : "Choose an agent and review a draft for this revision. No worktree is created."}
+              {item.link
+                ? "You can inspect the existing review or open this pull request on GitHub."
+                : "The draft asks for a read-only review. The agent keeps its normal session permissions."}
             </div>
             <DialogAction
               label="Open on GitHub"
@@ -808,9 +824,9 @@ function PullRequestDetailsDialog({
             ) : null}
             <DialogAction
               primary
-              label={busy ? "Preparing copy…" : workspaceAction}
-              disabled={busy || !canOpenCopy}
-              onClick={() => onOpenCopy(actionableItem)}
+              label={busy ? busyLabel(actionableItem) : workspaceAction}
+              disabled={busy || !canOpen}
+              onClick={() => onOpenItem(actionableItem)}
             />
           </div>
         </div>
@@ -1031,6 +1047,10 @@ function busyLabel(item: GitHubWorkQueueItem): string {
     return "Drafting…";
   }
   return "Opening…";
+}
+
+function normalizedUrl(url: string): string {
+  return url.replace(/\/+$/u, "").toLowerCase();
 }
 
 function isExactGitObjectId(value: string | undefined): boolean {

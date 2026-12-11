@@ -47,8 +47,8 @@ const issue = section(
   "const handleCreateCopyBranch = useCallback(",
 );
 assert.doesNotMatch(issue, /window\.spark\.github\.startIssue|window\.spark\.state\.save/);
-assert.match(issue, /workspace\.id === item\.sourceWorkspaceId/);
-assert.match(issue, /await openDraft\(source,[\s\S]*item\.issue\.number[\s\S]*item\.issue\.url/);
+assert.match(issue, /gitHubQueueSource\(activeWorkspace, workspacesRef\.current\)\.id !== item\.sourceWorkspaceId/);
+assert.match(issue, /return openDraft\(activeWorkspace,[\s\S]*item\.issue\.number[\s\S]*item\.issue\.url/);
 assert.doesNotMatch(issue, /createCopyBranchWs/, "renderer no longer owns issue provisioning");
 assert.doesNotMatch(issue, /startAutopilot/, "renderer no longer owns issue run creation");
 

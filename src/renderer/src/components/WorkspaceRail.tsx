@@ -236,7 +236,7 @@ interface RailProps {
   onMoveSection: (section: PanelSectionKey, side: PanelSide, index: number) => void;
   onSectionDragStart: (section: PanelSectionKey) => void;
   onSectionDragEnd: () => void;
-  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<void>;
+  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   onOpenFile: (absolutePath: string) => void;
   onOpenFileEntry: (entry: FsEntry, options?: { preview?: boolean; toSide?: boolean }) => void;
   onDeleteFile: (path: string) => void;

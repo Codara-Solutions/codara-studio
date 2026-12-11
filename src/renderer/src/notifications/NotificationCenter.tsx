@@ -22,6 +22,7 @@ import {
   isWaiting,
   muteChoices,
   nextAgeOut,
+  questionRunId,
   readToggle,
   remainingLabel,
   rowTime,
@@ -97,13 +98,6 @@ function writeStored(key: string, value: string): void {
   } catch {
     /* a remembered filter is a convenience */
   }
-}
-
-function questionRunId(entry: NotificationCenterEntry): string | null {
-  if (entry.kind === "automation.blocked" && entry.target.type === "automation") {
-    return entry.target.runId ?? null;
-  }
-  return null;
 }
 
 function focusRow(list: HTMLElement | null, entryId: string): void {

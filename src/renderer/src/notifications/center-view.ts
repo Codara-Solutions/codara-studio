@@ -84,6 +84,15 @@ export function isWaiting(entry: NotificationCenterEntry): boolean {
   return isOpenQuestion(entry);
 }
 
+// Archived runs have read-only transcripts. Only automation questions can
+// still be answered from the notification center or its toast destination.
+export function questionRunId(entry: Pick<NotificationCenterEntry, "kind" | "target">): string | null {
+  if (entry.kind === "automation.blocked" && entry.target.type === "automation") {
+    return entry.target.runId ?? null;
+  }
+  return null;
+}
+
 export function entryCount(entry: NotificationCenterEntry): number {
   return typeof entry.count === "number" && entry.count > 1 ? Math.floor(entry.count) : 1;
 }

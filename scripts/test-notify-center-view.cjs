@@ -86,6 +86,12 @@ let V;
 let R;
 let S;
 
+test("only blocked automations offer an answer, archived runs are read-only", () => {
+  assert.equal(V.questionRunId(question()), null);
+  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j", runId: "r" } })), "r");
+  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j" } })), null);
+});
+
 const build = (entries, extra = {}) =>
   V.buildSections(entries, { filter: "all", grouping: "time", now: NOW, mutes: [], workspaces: WORKSPACES, ...extra });
 

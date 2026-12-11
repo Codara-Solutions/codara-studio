@@ -17,10 +17,17 @@ export function useAgentDraft(
   const busy = useRef(false);
 
   const openDraft: OpenAgentDraft = useCallback(async (source, text) => {
-    const matches = () => live.current.workspace?.id === source.id &&
-      live.current.workspace.cwd === source.cwd && live.current.tabsWorkspaceId === source.id;
-    if (source.remote || isRemotePath(source.cwd)) throw new Error("Chat drafts need a local workspace.");
-    if (!matches()) throw new Error("The workspace changed. Try again in the original workspace.");
+    const checkWorkspace = () => {
+      const { workspace, tabsWorkspaceId } = live.current;
+      if (workspace?.id !== source.id || workspace.cwd !== source.cwd || tabsWorkspaceId !== source.id) {
+        throw new Error("The workspace changed. Try again in the original workspace.");
+      }
+      if (workspace.remote || isRemotePath(workspace.cwd)) throw new Error("Chat drafts need a local workspace.");
+      if (workspace.copyBranch?.origin?.kind === "github-pull-request") {
+        throw new Error("Imported pull requests are untrusted. Open the parent workspace to draft in Chat.");
+      }
+    };
+    checkWorkspace();
     if (busy.current) throw new Error("Finish choosing an agent first.");
     busy.current = true;
     try {
@@ -29,7 +36,7 @@ export function useAgentDraft(
       if (!command) return false;
       const draft = typeof text === "string" ? text : await text();
       if (!draft.trim() || draft.length > 32_000) throw new Error("Use a draft between 1 and 32,000 characters.");
-      if (!matches()) throw new Error("The workspace changed. Try again in the original workspace.");
+      checkWorkspace();
       live.current.start(command, draft);
       return true;
     } finally {

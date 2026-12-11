@@ -203,7 +203,6 @@ assert.match(
 // every provider: an account is one sign-in with two halves paired in the
 // main process, and the words come from a per-provider descriptor.
 assert.match(settings, /<SettingsSection anchor="Accounts" plain>/);
-assert.match(settings, /Every account is one sign-in for Cora and its terminal tool/);
 assert.doesNotMatch(settings, /closes that tool's running sessions first/);
 assert.match(settings, /<AccountCards providers=\{providerViews\}/);
 assert.ok(

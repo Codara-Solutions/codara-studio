@@ -40,7 +40,7 @@ function main() {
   );
   assert.match(
     app,
-    /if \(!link\) \{[\s\S]*item\.pullRequest\.headCommitOid[\s\S]*EXACT_GIT_OBJECT_ID\.test\(head\)[\s\S]*await openDraft\(source,[\s\S]*item\.pullRequest\.url[\s\S]*Verify the head is \$\{head\}/,
+    /if \(!link\) \{[\s\S]*item\.pullRequest\.headCommitOid[\s\S]*EXACT_GIT_OBJECT_ID\.test\(head\)[\s\S]*return openDraft\(activeWorkspace,[\s\S]*item\.pullRequest\.url[\s\S]*Verify the head is \$\{head\}/,
     "only an unlinked PR with an exact revision may open a review draft",
   );
 
@@ -59,6 +59,7 @@ function main() {
   assert.match(queue, /return "Review";/);
   assert.match(queue, /pullRequestDetails\(cwd, item\.pullRequest\.number\)/);
   assert.match(queue, /Draft review in Chat/);
+  assert.match(queue, /normal session permissions/);
   assert.match(queue, /Review merge/);
   assert.match(queue, /Description/);
   assert.match(queue, /changed files/);
