@@ -2,28 +2,8 @@ import React from "react";
 import type { RunsTab, TabId } from "./types";
 import type { CoraView } from "../components/chat/cora-view";
 
-// The strip below the top TabBar that gives every real Cora run a stable
-// workbench: Chat | Runs | Board, plus the optional surfaces that exist for
-// this run, including the Whiteboard. Browsers use the workspace tab bar.
-// Board is per-chat (each run owns its kanban; a draft chat shows an empty
-// one whose first card mints the run), and its pill is unconditional — the
-// surface always exists.
-//
-// Sits at the workspace level (between TabBar and the Stack content area) so
-// it stays visible when the user navigates from the chat view into a worker
-// terminal or the Runs canvas — the chat panel itself loses the active-tab
-// highlight as soon as activeId becomes a run-owned tab, but this strip
-// keeps the "you are inside Chat X" anchor.
-//
-// Visibility is decided by the parent: it renders for draft chats too (Chat +
-// Board — a draft's board starts empty and local), and the run-scoped pills join
-// as a draft becomes a real run. Chat and Runs never pop in late as planning
-// or delegation advances. The Whiteboard pill shows once a board exists for
-// this chat, and also whenever one COULD be created here — since the strip
-// went icon-only the pill is itself the create affordance, which is why the
-// separate "New whiteboard" button it replaced is gone. Unused it costs a bare
-// icon rather than a labelled slot, so it no longer has to hide to stay out of
-// the way.
+// The per-run strip stays visible when switching between the transcript,
+// board and worker surfaces. Draft boards have no run or transcript yet.
 
 interface Props {
   // Currently active workspace tab id (effective, after stack-visibility
@@ -91,13 +71,13 @@ export default function InnerTabStrip({
         background: "var(--panel)",
       }}
     >
-      <Pill label="Chat" active={chatActive} onClick={onChatClick} />
+      {whiteboardCreatable && <Pill label="Transcript" active={chatActive} onClick={onChatClick} />}
       {runsTab && (
         <IconTab
           label="Runs"
           active={runsActive}
           onClick={() => onSelectTab(runsTab.id)}
-          title="The runs canvas: this chat's Cora and every worker it spawned"
+          title="View the run and its workers"
           icon={<RunsGlyph />}
         />
       )}
@@ -105,7 +85,7 @@ export default function InnerTabStrip({
         label="Kanban"
         active={boardActive}
         onClick={onBoardClick}
-        title="This chat's Cora Board: queue cards and this chat's Cora works through them"
+        title="Organize cards on the board"
         icon={<KanbanGlyph />}
       />
       {(showWhiteboardPill || whiteboardCreatable) && (
@@ -113,7 +93,7 @@ export default function InnerTabStrip({
           label="Whiteboard"
           active={whiteboardActive}
           onClick={onWhiteboardClick}
-          title="A persisted visual explanation Cora and you share"
+          title="Open the whiteboard"
           attention={whiteboardAttention && !whiteboardActive}
           icon={<WhiteboardGlyph />}
         />
@@ -148,7 +128,7 @@ function Pill({
       role="tab"
       aria-selected={active}
       onClick={onClick}
-      title={attention ? `${title ?? label} (updated by Cora)` : title ?? label}
+      title={attention ? `${title ?? label} (updated)` : title ?? label}
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -245,7 +225,7 @@ function IconTab({
       aria-selected={active}
       onClick={onClick}
       aria-label={label}
-      title={attention ? `${title ?? label} (updated by Cora)` : title ?? label}
+      title={attention ? `${title ?? label} (updated)` : title ?? label}
       style={{
         display: "inline-flex",
         alignItems: "center",

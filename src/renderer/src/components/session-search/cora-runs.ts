@@ -9,7 +9,7 @@ import type { Tab } from "../../tabs/types";
 export type CoraRunKind = "chat" | "loom-pass" | "automation-run" | "workflow-run";
 
 export const CORA_RUN_KIND_LABEL: Record<CoraRunKind, string> = {
-  chat: "Cora chat",
+  chat: "Archived chat",
   "loom-pass": "Loom pass",
   "automation-run": "Automation run",
   "workflow-run": "Workflow run",
@@ -100,7 +100,7 @@ export function coraPrimary(facts: CoraRunFacts): CoraPrimary {
       notice: "This run is no longer on this computer. What the index kept of it is below, read only.",
     };
   }
-  if (facts.kind === "chat") return { action: "open-chat", label: facts.openInTab ? "Go to its tab" : "Open chat" };
+  if (facts.kind === "chat") return { action: "open-chat", label: facts.openInTab ? "Go to its tab" : "Open transcript" };
   if (facts.shownInHub) {
     return { action: "open-hub", label: facts.kind === "loom-pass" ? "Open pass in Automations" : "Open run in Automations" };
   }
@@ -128,7 +128,7 @@ export function coraDeleteBlock(facts: CoraRunFacts): string | null {
 
 /** What the confirm says goes, and what stays. */
 export function coraDeleteConfirm(facts: CoraRunFacts): string {
-  const learned = "with what Cora learned from";
+  const learned = "including memories saved from";
   if (facts.kind === "chat") return `Deletes this chat and its saved output from this computer, ${learned} it.`;
   const owner = OWNER_NOUN[facts.kind];
   if (facts.passCount > 1) {

@@ -78,7 +78,6 @@ import {
 import { playNotificationSound } from "./components/notification-sounds";
 import TabBar, { TAB_GROUP_MENU_EVENT, type PickerHints, type TabGroupActions } from "./tabs/TabBar";
 import { boardBackend } from "./components/board/board-backend";
-import { peekChatComposerChipConfig } from "./components/chat/composerChipCache";
 import { LazyPartBoundary, lazyPart, preloadWhenIdle, useLatch } from "./lazyParts";
 import InnerTabStrip from "./tabs/InnerTabStrip";
 import TerminalStack from "./tabs/TerminalStack";
@@ -333,11 +332,7 @@ const WhiteboardStack = lazy(() => import("./tabs/WhiteboardStack"));
 // rather than logging/disarming the same boot twice.
 let rendererReadySignaled = false;
 
-// Stable brand label for every chat tab in the top strip. The first-message-
-// derived run.title is kept on the RunState for the chat panel header and the
-// history popover; only the workspace tab strip is forced to this constant so
-// short prompts ("hello") don't surface as truncated "He..." labels.
-const CHAT_TAB_LABEL = "Cora";
+const CHAT_TAB_LABEL = "Run";
 const NO_TABS: readonly Tab[] = [];
 const NO_DETECTED_AGENTS: Readonly<Record<string, true>> = {};
 
@@ -1199,20 +1194,13 @@ export default function App() {
       activeRunIdRef.current = run.id;
       setActiveRunId(run.id);
       const focusRuns = options.focusRuns ?? false;
-      // If the user sent their first message from a draft chat tab, repurpose
-      // that tab for this run instead of creating a sibling tab — otherwise
-      // the strip would briefly show both the orphan draft and the new
-      // run-backed tab.
+      // The first card promotes a draft board in place.
       const activeTab = tabsRef.current.activeTab;
       const draftToPromote =
         activeTab && activeTab.kind === "chat" && isDraftChatTabId(activeTab.id)
           ? activeTab.id
           : null;
       if (draftToPromote) {
-        // The top-strip chat tab always reads "Cora" — the first-
-        // message-derived run.title would otherwise truncate to fragments
-        // like "He..." for short prompts. The real title is still surfaced
-        // in the chat panel header and the history popover.
         tabsRef.current.promoteDraftChatTab(draftToPromote, run.id, CHAT_TAB_LABEL);
       }
       if (runHasWorkbench(run)) {
@@ -1693,25 +1681,10 @@ export default function App() {
     }
   }, [tabs.activeTab]);
 
-  // Sync top-strip chat tabs to the run store: add tabs for new runs,
-  // remove tabs for deleted runs, refresh titles when a run is renamed.
-  // Drafts are left alone — they hold their position until the user
-  // closes them or sends their first message (which then rekeys the draft
-  // tab id to the new run id via promoteDraftChatTab).
+  // History is opt-in. Restore tabs the user left open and refresh titles
+  // for explicit selections, without opening every past run on launch.
   useEffect(() => {
-    // All chat tabs in the top strip render as "Cora" — see
-    // CHAT_TAB_LABEL above. Run.title is preserved on the RunState for the
-    // chat panel header and history popover; only the tab label is forced
-    // to a stable brand so short prompts don't surface as "He...".
-    //
-    // Automation-architect chats (chatMode "automation") live in the
-    // Automations tab's assist view now, so they never auto-materialize a
-    // chat tab here. A run whose chat tab is ALREADY open stays in the sync
-    // list, though — syncChatTabsToRuns drops tabs for unlisted runs, and a
-    // legacy automation chat opened via deep link (toast, run switcher) must
-    // survive the next runs refresh. tabsRef is read fresh on every sync, so
-    // an automation tab opened after this effect ran is protected by the
-    // following one.
+    const restored = restoredChatRunIds(tabsRef.current.tabsWorkspaceId);
     const openChatTabIds = new Set(
       tabsRef.current.tabs
         .filter((tab) => tab.kind === "chat")
@@ -1719,7 +1692,7 @@ export default function App() {
     );
     tabsRef.current.syncChatTabsToRuns(
       runs
-        .filter((run) => run.chatMode !== "automation" || openChatTabIds.has(run.id))
+        .filter((run) => restored.has(run.id) || openChatTabIds.has(run.id))
         .map((run) => ({ id: run.id, title: CHAT_TAB_LABEL, tooltip: chatTabTooltip(run) })),
     );
   }, [runs]);
@@ -5370,7 +5343,10 @@ export default function App() {
   // The session picker opens what it found through here. A session already running in a pane is gone to, not resumed
   // a second time: two agents on one transcript would corrupt it.
   const canResumeAntigravity = useCallback(async (id: string) => {
-    const held = await window.spark.antigravity.conversationHeld(id).catch(() => null);
+    // The presence-lock lookup is unavailable on Windows and before agy
+    // creates its presence directory. Use the picker's live list there.
+    const held = (await window.spark.antigravity.conversationHeld(id).catch(() => null))
+      ?? await window.spark.antigravity.liveConversations().then((ids) => ids.includes(id)).catch(() => null);
     const named = antigravityConversationsNamed(jumpSourcesRef.current().layouts, null);
     const refusal = antigravityWakeRefusal(id, named, held);
     if (refusal) emitLocalToast("Cannot resume Antigravity", refusal, "warning");
@@ -8571,24 +8547,11 @@ const Workspace = React.memo(function Workspace({
       if (!workspace) throw new Error("No workspace is active.");
       const api = boardBackend();
       if (!api) throw new Error("The board backend isn't available in this build.");
-      // Carry the draft composer's live chip selections onto the minted run,
-      // exactly like a first send would — without this the promoted chat
-      // silently flips back to the backend defaults. The draft key mirrors
-      // ChatStack's composerDraftKey ("workspaceId:tabId").
-      const activeTab = tabs.tabs.find((tab) => tab.id === tabs.activeId);
-      const chip =
-        activeTab && activeTab.kind === "chat"
-          ? peekChatComposerChipConfig(`${workspace.id}:${activeTab.id}`)
-          : undefined;
       const run = await window.spark.orchestration.createRun({
         workspaceId: workspace.id,
         workspaceName: workspace.name,
         cwd: workspace.cwd,
         title: cards[0]?.title ? cards[0].title.slice(0, 52) : undefined,
-        chatBackend: chip?.backend,
-        chatModel: chip?.model,
-        chatEffort: chip?.effort,
-        coraProfileId: chip?.profileId,
       });
       await api.update({
         runId: run.id,
@@ -8600,7 +8563,7 @@ const Workspace = React.memo(function Workspace({
       pendingBoardViewRef.current = true;
       onRunSnapshot(fresh ?? run, { select: true, focusRuns: false });
     },
-    [workspace, onRunSnapshot, tabs.tabs, tabs.activeId],
+    [workspace, onRunSnapshot],
   );
   // The Whiteboard pill exists only while this chat actually has a board —
   // an unused surface must not clutter the workbench strip.
@@ -9036,13 +8999,10 @@ const Workspace = React.memo(function Workspace({
               validWorkspaceIds={validWorkspaceIds}
               runs={runs}
               runsWorkspaceId={runsWorkspaceId}
-              activeRunId={activeRunId}
               chatView={chatView}
-              onChatViewChange={changeChatView}
               onOpenBoardCardRun={handleOpenBoardCardRunInChat}
               onOpenBoardWorkerTerminal={handleOpenWorkerTerminal}
               onCreateBoardRun={handleCreateBoardRun}
-              onSelectRun={onSelectRun}
               onRunSnapshot={onRunSnapshot}
               onSaveChatView={setChatTabView}
             />

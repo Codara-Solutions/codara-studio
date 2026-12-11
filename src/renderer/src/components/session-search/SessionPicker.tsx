@@ -756,8 +756,7 @@ export default function SessionPicker({
       <div className="ss-empty sp-off">
         <p>Agent session search is off.</p>
         <p className="ss-empty__sub">
-          Turn it on to search what you and your agents said in past Claude, Codex, Grok, Pi, Antigravity and Cora
-          sessions. The index stays on this computer.
+          Turn it on to search past Claude, Codex, Grok, Pi and Antigravity sessions and run history. The index stays on this computer.
         </p>
         <button
           type="button"
@@ -801,48 +800,49 @@ export default function SessionPicker({
                 onKeyDown={onInputKey}
               />
               <div className="sp-options">
-              <div className="spark-segmented is-wrap sp-scopes" role="tablist" aria-label="Sessions from">
-                {SESSION_SCOPES.map((entry) => {
-                  const disabled = entry.id !== "all" && !hasWorkspace;
-                  const isSelected = entry.id === effectiveScope;
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      disabled={disabled}
-                      title={disabled ? "Open a workspace to narrow the search to it" : entry.hint}
-                      className={`spark-segmented-item${isSelected ? " is-selected" : ""}`}
-                      onClick={() => {
-                        setScope(entry.id);
-                        focusSearch();
-                      }}
-                    >
-                      {entry.label}
-                    </button>
-                  );
-                })}
-              </div>
-              <LaunchViewSwitch />
+                <div className="spark-segmented is-wrap sp-scopes" role="tablist" aria-label="Sessions from">
+                  {SESSION_SCOPES.map((entry) => {
+                    const disabled = entry.id !== "all" && !hasWorkspace;
+                    const isSelected = entry.id === effectiveScope;
+                    return (
+                      <button
+                        key={entry.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        disabled={disabled}
+                        title={disabled ? "Open a workspace to narrow the search to it" : entry.hint}
+                        className={`spark-segmented-item${isSelected ? " is-selected" : ""}`}
+                        onClick={() => {
+                          setScope(entry.id);
+                          focusSearch();
+                        }}
+                      >
+                        {entry.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <LaunchViewSwitch />
               </div>
               <div className="sp-agents" role="group" aria-label="Agent">
                 {enabledAgents.map((item) => {
                   const on = activeAgents.includes(item);
+                  const label = item === "cora" ? "Runs" : SESSION_SEARCH_AGENT_LABEL[item];
                   return (
                     <button
                       key={item}
                       type="button"
                       className={`sp-agent${on ? " is-on" : ""}`}
                       aria-pressed={on}
-                      title={SESSION_SEARCH_AGENT_LABEL[item]}
+                      title={label}
                       onClick={() => {
                         toggleAgent(item);
                         focusSearch();
                       }}
                     >
                       <SessionAgentMark agent={item} size={12} />
-                      {SESSION_SEARCH_AGENT_LABEL[item]}
+                      {label}
                     </button>
                   );
                 })}

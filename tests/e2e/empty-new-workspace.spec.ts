@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -37,20 +37,21 @@ test("a new workspace opens with no chat and no terminal", async () => {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-new"]')).toBeVisible({ timeout: 30_000 });
-    const home = page.getByRole("region", { name: "Start a session" });
-    await expect(home).toBeVisible();
-    await expect(home.locator(".session-choice")).toHaveText(["Claude Code", "Codex", "Grok", "Pi", "Antigravity"]);
+    const launcher = page.getByRole("region", { name: "Start a session" });
+    await expect(launcher).toBeVisible();
+    await expect(launcher.locator(".session-choice")).toHaveText(["Claude Code", "Codex", "Grok", "Pi", "Antigravity"]);
     await expect(page.locator(".spark-terminal-pane")).toHaveCount(0);
     await expect(page.getByTestId("cora-panel")).toHaveCount(0);
-    await home.getByRole("button", { name: "Open shell" }).click();
+    await launcher.getByRole("button", { name: "Open shell" }).click();
     await expect(page.locator(".spark-terminal-pane:visible").first()).toBeVisible({ timeout: 20_000 });
-    await expect(home).toHaveCount(0);
+    await expect(launcher).toHaveCount(0);
     await page.getByRole("button", { name: "New session", exact: true }).click();
-    await expect(home).toBeVisible();
+    await expect(launcher).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(home).toHaveCount(0);
+    await expect(launcher).toHaveCount(0);
     await expect(page.locator(".spark-terminal-pane")).toHaveCount(1);
   } finally {
     await app.close();
+    await rm(root, { recursive: true, force: true });
   }
 });

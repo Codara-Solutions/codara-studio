@@ -7,6 +7,23 @@ conversation by its words and pick it up where it stopped. The code is in
 `src/renderer/src/components/session-search/`, and the types both share in
 `src/shared/session-search.ts`.
 
+## Starting a session
+
+Choose **New session** in the tab strip or press Mod+Alt+N. An empty
+workspace already shows this launcher. Pick **Chat** or **Terminal**, then
+an agent or one of the workspace's three most recent sessions. Left and
+Right choose a view, Up and Down move between rows, and Enter opens one.
+The session picker offers the same view choice. Studio remembers it for
+the next launch. Remote workspaces open in Terminal.
+
+Both views use the same local CLI process. Switch in the pane to see the
+terminal or write the next message in Chat. Mod+L focuses Chat in an active
+agent pane. The **Open shell** button starts a plain terminal.
+
+Open **Run history** from the + menu to read past runs even if session
+search is off. Transcripts are read-only. Their boards, whiteboards and
+worker history remain accessible.
+
 ## Finding a session
 
 Open the session picker: **Resume a session...** in the tab strip's + menu,
@@ -43,7 +60,7 @@ You can also search from the jump palette: type anything and pick **Search
 agent sessions for "..."**. The session picker opens on that text, searching
 every session.
 
-Clicking a row resumes the session in a new terminal tab, with the agent's
+Opening a result resumes the session in the chosen view, with the agent's
 own resume command (`claude --resume <id>`, `codex resume <id>`,
 `grok --resume <id>`, `pi --session <id>`), in the workspace whose folder
 the session ran in. When no workspace has that folder, the deepest workspace
@@ -129,7 +146,7 @@ when the row is selected, so its detail says what it is under **Kind**:
 
 | Kind | What it is | Enter |
 |---|---|---|
-| Cora chat | A chat you had with Cora | **Open chat**, or **Go to its tab** when a tab shows it |
+| Archived chat | A read-only chat transcript | **Open transcript**, or **Go to its tab** when a tab shows it |
 | Loom pass | One pass of a Loom (`automationId`, run directly by one worker) | **Open pass in Automations**: the Loom, with that pass open in its history and its run peeked |
 | Automation run | A pass of an older managed automation | **Open run in Automations** |
 | Workflow run | A run a workflow script drove | **Open run in Automations**, on its Workflows view |
@@ -154,7 +171,7 @@ detail says why:
 - a run open in a tab: its chat, its Runs tab or its workers' tab.
 
 The confirm says what goes: "Deletes this run and its saved output from this
-computer, with what Cora learned from it", then that its Loom and its other
+computer, including memories saved from it", then that its Loom and its other
 passes stay. When several passes of a Loom ran in this one run, it says
 "Deletes these N passes". The picker reads the run again just before
 deleting, and main checks the same rule once more in the run's own queue

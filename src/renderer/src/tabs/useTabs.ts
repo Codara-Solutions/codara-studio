@@ -377,7 +377,7 @@ function createDraftChatTab(): ChatTab {
   return {
     id: `${DRAFT_CHAT_PREFIX}${makeId("chat")}`,
     kind: "chat",
-    title: "New chat",
+    title: "Board",
   };
 }
 
@@ -385,7 +385,7 @@ function createChatTabForRun(runId: string, title: string): ChatTab {
   return {
     id: runId,
     kind: "chat",
-    title: title?.trim() || "Cora",
+    title: title?.trim() || "Run",
   };
 }
 
@@ -3741,10 +3741,7 @@ export function useTabs(
             if (focus) setActiveId(existingDraft.id);
             return curr;
           }
-          // "Cora" matches the stable label App.tsx forces onto every
-          // run-backed chat tab (CHAT_TAB_LABEL), so the user never sees the
-          // "New chat" → first-message truncation when a draft promotes.
-          const draft: ChatTab = { id: fallback, kind: "chat", title: "Cora" };
+          const draft: ChatTab = { id: fallback, kind: "chat", title: "Board" };
           if (focus) setActiveId(draft.id);
           return [...curr, draft];
         });
@@ -3766,7 +3763,7 @@ export function useTabs(
         // when handleSelectRun fires before the runs[]-sync effect catches
         // up. Seed a placeholder tab; the sync effect will refresh the
         // title.
-        const placeholder = createChatTabForRun(runId, "Cora");
+        const placeholder = createChatTabForRun(runId, "Run");
         if (focus) setActiveId(placeholder.id);
         return withRestoredChatGroup(curr, placeholder, tabsWorkspaceIdRef.current);
       });
@@ -3798,7 +3795,7 @@ export function useTabs(
         }
       }
       setTabs((curr) => {
-        const titleByRun = new Map(runList.map((r) => [r.id, r.title?.trim() || "Cora"]));
+        const titleByRun = new Map(runList.map((r) => [r.id, r.title?.trim() || "Run"]));
         const tooltipByRun = new Map(runList.map((r) => [r.id, r.tooltip]));
         let changed = false;
         // Drop chat tabs whose run has been deleted; keep drafts.

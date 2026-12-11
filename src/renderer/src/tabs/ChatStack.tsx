@@ -1,6 +1,9 @@
-import React, { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { BoardCard, RunState, Workspace } from "@shared/types";
-import OrchestrationSidebar from "../components/OrchestrationSidebar";
+import ChatConversation from "../components/chat/ChatConversation";
+import RunIdChip from "../components/RunIdChip";
+import { isShown, registerFindTarget } from "../components/find/find-router";
+import { isDraftChatTabId } from "./useTabs";
 import type { ChatTab, ChatTabView, Tab, TabId } from "./types";
 import type { CoraView } from "../components/chat/cora-view";
 import { ChatPlaceContext, type ChatPlaceMemory } from "../components/chat/chat-place";
@@ -12,6 +15,9 @@ import {
   registerDockElement,
   subscribeDockChanges,
 } from "./dockGeometry";
+
+const BoardView = React.lazy(() => import("../components/board/BoardView"));
+const Whiteboard = React.lazy(() => import("../components/chat/CoraWhiteboard"));
 
 interface Props {
   tabs: Tab[];
@@ -33,19 +39,13 @@ interface Props {
   dockedStrip?: React.ReactNode;
   runs: RunState[];
   runsWorkspaceId: string | null;
-  activeRunId: string | null;
-  // Chat / backend-PTY view mode, lifted into App so the inner tab strip can
-  // drive it without ChatPanel keeping a duplicate state.
   chatView: CoraView;
-  onChatViewChange: (view: CoraView) => void;
-  // "Open chat" on a LEGACY card of the chat panel's embedded Cora Board.
   onOpenBoardCardRun: (runId: string) => void;
   // "Open terminal" on a board card with a worker (App's worker-pane focus).
   // Returns false when no pane could be focused (worker gone after restart).
   onOpenBoardWorkerTerminal: (workerTaskId: string) => boolean;
   // First card mutation on a draft chat's board (App's draft-promotion path).
   onCreateBoardRun: (cards: BoardCard[]) => Promise<void>;
-  onSelectRun: (id: string | null) => void;
   onRunSnapshot: (
     run: RunState,
     options?: { select?: boolean; focusRuns?: boolean },
@@ -64,13 +64,10 @@ function ChatStack({
   dockedStrip,
   runs,
   runsWorkspaceId,
-  activeRunId,
   chatView,
-  onChatViewChange,
   onOpenBoardCardRun,
   onOpenBoardWorkerTerminal,
   onCreateBoardRun,
-  onSelectRun,
   onRunSnapshot,
   onSaveChatView,
 }: Props) {
@@ -96,7 +93,6 @@ function ChatStack({
     }
     return memory;
   };
-  const noop = useCallback(() => undefined, []);
   // Re-render when a docked cell's shown-state flips (one subscription for the
   // whole stack — hooks can't be called per entry below).
   useSyncExternalStore(subscribeDockChanges, getDockVersion, getDockVersion);
@@ -116,14 +112,8 @@ function ChatStack({
     workspace: Workspace;
     tab: ChatTab;
     runs: RunState[];
-    activeRunId: string | null;
   };
-  // Keep one Cora surface mounted per visited workspace. This preserves the
-  // conversation DOM, scroll position, composer state, and controller state
-  // while an editor/terminal or another workspace is in front. Only one panel
-  // per workspace is retained because chat tabs share the same run store; a
-  // chat left for another chat tab is unmounted, and ChatPlaceContext puts its
-  // scroll and whiteboard view back when it mounts again.
+  // Retain the transcript DOM and scroll position across workspace changes.
   // Keyed `workspaceId::tabId`: a workspace may need TWO surfaces alive at
   // once — the chat filling the workbench and a different chat docked inside a
   // terminal tab's grid. Without that, docking a chat and then selecting
@@ -165,7 +155,6 @@ function ChatStack({
         workspace,
         tab,
         runs: ownsRunPayload ? runs : (previous?.runs ?? []),
-        activeRunId: ownsRunPayload ? activeRunId : (previous?.activeRunId ?? null),
       });
     }
   }
@@ -180,6 +169,8 @@ function ChatStack({
       {Array.from(retained.entries()).map(([key, entry]) => {
         const workspaceId = entry.workspace.id;
         const docked = dockIndex.has(entry.tab.id);
+        const run = entry.runs.find((candidate) => candidate.id === entry.tab.id) ?? null;
+        const draft = isDraftChatTabId(entry.tab.id);
         // A docked chat is on screen whenever its host terminal tab is.
         const visible = docked
           ? (peekDockPlacementSnapshot(entry.tab.id)?.shown ?? false)
@@ -211,27 +202,68 @@ function ChatStack({
           >
             {docked ? dockedStrip : null}
             <ChatPlaceContext.Provider value={getPlaceMemory(key, workspaceId, entry.tab.id)}>
-            <OrchestrationSidebar
-              workspace={entry.workspace}
-              runs={entry.runs}
-              activeRunId={entry.activeRunId}
-              composerDraftKey={`${workspaceId}:${entry.tab.id}`}
-              suspendGlobalEvents={!visible}
-              chatView={chatView}
-              onChatViewChange={onChatViewChange}
-              onOpenBoardCardRun={onOpenBoardCardRun}
-              onOpenBoardWorkerTerminal={onOpenBoardWorkerTerminal}
-              onCreateBoardRun={onCreateBoardRun}
-              onSelectRun={onSelectRun}
-              onRunSnapshot={onRunSnapshot}
-              collapsed={false}
-              onToggleCollapse={noop}
-              collapsible={false}
-            />
+              <React.Suspense fallback={null}>
+                {draft || (run && chatView === "board") ? (
+                  visible && <BoardView
+                    active
+                    run={run}
+                    workspaceCwd={entry.workspace.cwd}
+                    onOpenCardRun={onOpenBoardCardRun}
+                    onOpenWorkerTerminal={onOpenBoardWorkerTerminal}
+                    onCreateBoardRun={onCreateBoardRun}
+                  />
+                ) : run && chatView === "whiteboard" ? (
+                  <Whiteboard run={run} workspacePath={entry.workspace.cwd} visible={visible} />
+                ) : run ? (
+                  <RunTranscript run={run} cwd={entry.workspace.cwd} visible={visible} onRunSnapshot={onRunSnapshot} />
+                ) : null}
+              </React.Suspense>
             </ChatPlaceContext.Provider>
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function RunTranscript({ run, cwd, visible, onRunSnapshot }: {
+  run: RunState;
+  cwd: string;
+  visible: boolean;
+  onRunSnapshot: Props["onRunSnapshot"];
+}) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [findRequest, setFindRequest] = useState(0);
+  useEffect(() => {
+    if (!visible) return;
+    return registerFindTarget({
+      root: () => panel.current,
+      eligible: () => isShown(panel.current),
+      primary: () => false,
+      open: () => setFindRequest((value) => value + 1),
+    });
+  }, [visible]);
+  useEffect(() => {
+    if (!visible || run.status !== "complete" || run.seen) return;
+    void window.spark.orchestration.markRunSeen({ runId: run.id })
+      .then((updated) => onRunSnapshot(updated))
+      .catch(() => undefined);
+  }, [visible, run.id, run.status, run.seen, onRunSnapshot]);
+  return (
+    <div ref={panel} data-testid="run-transcript" style={{
+      display: "flex", flex: 1, flexDirection: "column", minHeight: 0, background: "var(--panel)",
+    }}>
+      <header style={{
+        display: "flex", alignItems: "center", gap: 8, padding: "8px 14px",
+        borderBottom: "1px solid var(--rule-soft)", color: "var(--ink-dim)", fontSize: 12,
+      }}>
+        <strong style={{ color: "var(--ink)", whiteSpace: "nowrap", textOverflow: "ellipsis", overflow: "hidden" }}>
+          {run.title || "Transcript"}
+        </strong>
+        <RunIdChip runId={run.id} compact hoverLabel="Copy run id" />
+        <span style={{ marginLeft: "auto", flexShrink: 0 }}>Read only</span>
+      </header>
+      <ChatConversation readOnly run={run} cwd={cwd} findRequest={findRequest} />
     </div>
   );
 }
