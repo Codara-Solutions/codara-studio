@@ -756,6 +756,13 @@ pane resize shows the page being read from its top, and the one read just
 before it after a scroll or a jump, but never while a saved scroll restores
 or has just come back; a zoom below 50% comes back at its level and Zoom out
 never zooms in, nor from a lowest zoom below 10%),
+`test-document-reload-ui` (heavy, Chromium: a deck or Word file that failed
+to load is drawn once the file changes on disk; a slide show stays up
+through a reload, and Escape while the file is read ends it for good),
+`test-share-prompt-ui` (heavy, Chromium, upload stubbed: an agent's offer
+for a tab in the background shares the page as it is when the prompt first
+shows, never an edit made behind the open prompt, and nothing is uploaded
+before Share),
 `test-browser-view-menu` (the browser pane's View menu: every action of its
 old More menu, bar and keys as a row, rows that wait for a page, bound keys
 only; `tests/e2e/browser-view-menu.spec.ts` runs it in the built app),

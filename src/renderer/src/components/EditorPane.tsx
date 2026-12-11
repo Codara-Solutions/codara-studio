@@ -349,10 +349,10 @@ const EditorPane = forwardRef<EditorPaneHandle, Props>(function EditorPane(
   const [notice, setNotice] = useState<BarNotice | null>(null);
   const noticeTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
-  const say = useCallback((text: string, ok: boolean) => {
+  const say = useCallback((text: string, ok: boolean, ms = NOTICE_MS) => {
     setNotice({ text, ok });
     window.clearTimeout(noticeTimer.current);
-    noticeTimer.current = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), ms);
   }, []);
   const shareable = useMemo(() => !secret && shareableKind(path) !== null, [path, secret]);
 
