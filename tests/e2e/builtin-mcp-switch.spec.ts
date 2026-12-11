@@ -93,7 +93,8 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Tools, skills and memory" }).first().click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "Tools, skills and memory" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     const claude = dialog.getByRole("switch", { name: "Codara Studio tools for the Claude CLI" });

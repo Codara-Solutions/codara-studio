@@ -189,19 +189,19 @@ function Availability({
   return (
     <div style={{ ...panelStyle, gap: 12 }}>
       <div style={fieldLabelStyle}>Where it is available</div>
-      <div style={choiceGroupStyle} role="group" aria-label="Agents inside Codara">
-        <span style={choiceCaptionStyle}>Agents inside Codara</span>
+      <div style={choiceGroupStyle} role="group" aria-label="Legacy runner">
+        <span style={choiceCaptionStyle}>Legacy runner</span>
         <Check
           checked={editor.cora}
           onChange={(cora) => set("cora", cora)}
-          label="Cora"
-          hint="Cora picks it up on your next message."
+          label="Manager"
+          hint="Available to the manager on its next turn."
         />
         <Check
           checked={editor.workers}
           onChange={(workers) => set("workers", workers)}
           label="Pi workers"
-          hint="Workers Cora starts on Pi get it from their next launch."
+          hint="Available to Pi workers from their next launch."
         />
         <span style={fieldHintStyle}>
           These two apply in every workspace where a server named {editor.name.trim() || "like this"} is defined.
@@ -263,7 +263,7 @@ function ReadByLine({ target }: { target: AgentMcpTarget }) {
   const readers = target.readBy.map((cli) => CLI_LABEL[cli as keyof typeof CLI_LABEL] ?? cli);
   return (
     <span style={fieldHintStyle}>
-      {readers.length > 0 ? `Loaded by the ${readers.join(" and ")}, plus Cora and Pi workers.` : "Only Cora and Pi workers load this file."}
+      {readers.length > 0 ? `Loaded by the ${readers.join(" and ")}, plus the legacy runner and Pi workers.` : "Only the legacy runner and Pi workers load this file."}
     </span>
   );
 }

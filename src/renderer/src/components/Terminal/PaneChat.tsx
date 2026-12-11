@@ -3,6 +3,7 @@ import type { PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { plainTerminalText } from "@shared/terminal-text";
 import Markdown from "../chat/Markdown";
+import CapabilitiesButton from "../chat/composer/CapabilitiesButton";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
@@ -213,6 +214,7 @@ export default function PaneChat({ paneId, runtime, sessionId, open, visible, ac
               if (!event.repeat) void submit(false);
             }} />
           <div className="pane-chat-controls">
+            <CapabilitiesButton onOpen={() => window.dispatchEvent(new CustomEvent("spark:open-capabilities"))} />
             <span>Shift + Enter for a new line</span>
             <button type="button" title={working ? "Stop generation" : "Send message"} aria-label={working ? "Stop generation" : "Send message"}
               disabled={working ? sending || !identity || !!snapshot?.refusal : !canSend} onClick={() => void submit(working)}>

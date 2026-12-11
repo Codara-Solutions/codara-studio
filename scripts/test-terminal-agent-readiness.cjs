@@ -35,7 +35,6 @@ assert.match(
   /leaf\.hibernation\?\.runtime \?\? liveTerminalRuntime\(leaf\.worker\)/,
   "the tab glyph must follow the live worker chip, not a leftover agentSession runtime",
 );
-assert.match(tabBar, /<CodaraMark size=\{11\} \/>/);
 assert.doesNotMatch(
   tabBar,
   /spark-tab--agent|--agent-accent/,

@@ -12,6 +12,7 @@ import { useSessionSearchStatus } from "./useSessionSearchStatus";
 import { setLaunchView } from "./launch-view";
 import LaunchViewSwitch from "./LaunchViewSwitch";
 import SessionAgentMark from "./SessionAgentMark";
+import CapabilitiesButton from "../chat/composer/CapabilitiesButton";
 import "./session-launcher.css";
 
 const AGENTS = [
@@ -118,6 +119,7 @@ export default function SessionLauncher({ cwd, hints, onStart, onShell, onBrowse
       </>}
       <footer>
         {!rows.length && cwd && browse}
+        {cwd && <CapabilitiesButton launcher onOpen={() => choose(() => window.dispatchEvent(new CustomEvent("spark:open-capabilities")))} />}
         <button type="button" className="session-link" onClick={() => choose(onShell)}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             strokeLinecap="round" strokeWidth="1.5" aria-hidden><path d="m2 3 5 5-5 5m6 0h6" /></svg>

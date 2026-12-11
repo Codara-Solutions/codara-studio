@@ -125,22 +125,22 @@ const EMPTY_PROFILE_DRAFT: ProfileDraft = { name: "", description: "", instructi
 // page's only description: sections open straight on their toolbar or first
 // row, and finer detail lives in row descriptions.
 const TAB_DESCRIPTION: Record<CapabilityTab, string> = {
-  mcp: "Extra tools for Cora, its workers and your CLIs: a database, a browser, an issue tracker.",
+  mcp: "Connect Studio tools to a CLI. Chat and Terminal share the same tools in each session.",
   skills: "Instructions an agent loads when a task needs them, like a release checklist.",
-  profiles: "Separate Coras, each with its own instructions and memory, picked per chat.",
-  memory: "What Cora remembers between chats, as markdown files you can edit.",
-  workers: "Every model your signed-in providers offer. Switch on the ones Cora may hand work to.",
-  policy: "How Cora works on your requests and how workers are briefed.",
+  profiles: "Instructions and memory for jobs using the legacy runner.",
+  memory: "Notes saved by the legacy runner. CLI sessions use their own memory.",
+  workers: "Select models for legacy workers. Each new automation picks its own CLI and model.",
+  policy: "These settings apply only to jobs using the legacy runner.",
 };
 
 // What the footer says while no action has reported: there is no Save step,
 // and when each kind of change takes effect. One line at the smallest window.
 const STANDING_NOTE: Record<CapabilityTab, string> = {
-  mcp: "Changes apply as you make them, from Cora's next message. Running workers keep theirs.",
-  skills: "Changes apply as you make them. New Cora chats and workers load the skills switched on.",
+  mcp: "Start a new session to use changed tools. Switching views keeps the current session.",
+  skills: "Bundled skills apply to the legacy runner. Each CLI loads its own skills.",
   profiles: "Changes apply as you make them. A started chat keeps the profile it began with.",
   memory: "Memory changes apply immediately.",
-  workers: "Changes apply from the next worker Cora starts. New models arrive switched off.",
+  workers: "New workers use the updated model list. New models start switched off.",
   policy: "Changes apply as you make them, for every workspace.",
 };
 
@@ -154,6 +154,10 @@ export default function AgentCapabilitiesDialog({
   onSave,
 }: Props) {
   const [activeTab, setActiveTab] = useState<CapabilityTab>(isCapabilityTab(initialTab) ? initialTab : "mcp");
+  const [showLegacy, setShowLegacy] = useState(false);
+  const legacyActive = activeTab !== "mcp" && activeTab !== "skills";
+  const expanded = showLegacy || legacyActive;
+  const tabs = expanded ? CAPABILITY_TABS : CAPABILITY_TABS.filter(({ id }) => id === "mcp" || id === "skills");
   // Selecting a section should acknowledge the click before the inventory it
   // holds builds its DOM. The nav follows activeTab immediately while React
   // renders the section body at deferred priority. Mirrors SettingsDialog.
@@ -524,10 +528,10 @@ export default function AgentCapabilitiesDialog({
 
   // ── Settings-backed switches ───────────────────────────────────────────────
   const togglePiScope = (group: NameGroup, scope: "cora" | "worker", assigned: boolean) => {
-    const who = scope === "cora" ? "Cora" : "Pi workers";
+    const who = scope === "cora" ? "The legacy runner" : "Pi workers";
     const message = assigned
       ? scope === "cora"
-        ? `Cora can use ${group.name}. An open chat connects it on your next message.`
+        ? `The legacy runner can use ${group.name} on its next turn.`
         : `Pi workers can use ${group.name} from their next launch.`
       : `${who} no longer use ${group.name}.`;
     void applySettings(
@@ -543,8 +547,8 @@ export default function AgentCapabilitiesDialog({
         agentDisabledSkillIds: toggleKey(current.agentDisabledSkillIds, group.sessionKey, enabled),
       }),
       enabled
-        ? `${group.name} is on. New Cora chats and workers can load it.`
-        : `${group.name} is off. New Cora chats and workers will not load it.`,
+        ? `${group.name} is on. New legacy jobs can load it.`
+        : `${group.name} is off. New legacy jobs will not load it.`,
     );
   };
 
@@ -722,7 +726,7 @@ export default function AgentCapabilitiesDialog({
           : true;
         const parts = [
           result.imported.length > 0
-            ? `Imported ${result.imported.join(", ")} into Codara's own list.${access ? " Cora and its workers can use them." : " Could not switch them on for Cora and workers; use the switches in their rows."}`
+            ? `Imported ${result.imported.join(", ")} into Codara's own list.${access ? " Legacy jobs can use them." : " Could not enable them for legacy jobs. Use the switches in their rows."}`
             : "",
           result.skipped.length > 0 ? `Skipped: ${result.skipped.join(" ")}` : "",
           result.error ? `Problem: ${result.error}` : "",
@@ -771,7 +775,7 @@ export default function AgentCapabilitiesDialog({
         setSkillEditor(null);
         setStatus(
           ok(
-            `${current.mode === "create" ? "Added" : "Imported"} ${result.name}. Cora and its workers load it from their next launch.`,
+            `${current.mode === "create" ? "Added" : "Imported"} ${result.name}. Legacy jobs load it at launch.`,
           ),
         );
         refreshAssets();
@@ -952,14 +956,14 @@ export default function AgentCapabilitiesDialog({
                 null,
               )
             : true;
-        const who = [current.cora ? "Cora (from your next message)" : null, current.workers ? "Pi workers" : null]
+        const who = [current.cora ? "Legacy runner" : null, current.workers ? "Pi workers" : null]
           .filter(Boolean)
           .join(" and ");
         const access = !accessSaved
-          ? " Could not switch it on for Cora and Pi workers; use the switches in its row."
+          ? " Could not enable it for legacy jobs. Use the switches in its row."
           : who
             ? ` ${who} can use it.`
-            : " Cora and Pi workers do not use it until you switch them on.";
+            : " Enable it to let legacy jobs use it.";
         const text =
           `Added ${server.name} to ${saved.join(" and ")}.` +
           access +
@@ -1014,9 +1018,9 @@ export default function AgentCapabilitiesDialog({
         `Saved ${server.name}.` +
         (updated.length > 0 ? ` Also updated the copy in ${updated.join(" and ")}.` : "") +
         (!accessSaved
-          ? " Could not update who can use it; check the Cora and Workers switches in its row."
+          ? " Could not update access. Check the Runner and Workers switches in its row."
           : current.cora
-            ? " Cora picks up the change on your next message."
+            ? " The legacy runner picks up the change on its next turn."
             : "") +
         (failed.length > 0 ? ` Not updated: ${failed.join("; ")}.` : "");
       setStatus(failed.length > 0 || !accessSaved ? failure(text) : ok(text));
@@ -1227,15 +1231,15 @@ export default function AgentCapabilitiesDialog({
 
   // Arrow keys move through the sections like any vertical tab list.
   const onNavKeyDown = (event: React.KeyboardEvent) => {
-    const index = CAPABILITY_TABS.findIndex((tab) => tab.id === activeTab);
+    const index = tabs.findIndex((tab) => tab.id === activeTab);
     let next = -1;
-    if (event.key === "ArrowDown") next = (index + 1) % CAPABILITY_TABS.length;
-    else if (event.key === "ArrowUp") next = (index - 1 + CAPABILITY_TABS.length) % CAPABILITY_TABS.length;
+    if (event.key === "ArrowDown") next = (index + 1) % tabs.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + tabs.length) % tabs.length;
     else if (event.key === "Home") next = 0;
-    else if (event.key === "End") next = CAPABILITY_TABS.length - 1;
+    else if (event.key === "End") next = tabs.length - 1;
     if (next === -1) return;
     event.preventDefault();
-    const tab = CAPABILITY_TABS[next].id;
+    const tab = tabs[next].id;
     selectTab(tab);
     navRef.current?.querySelector<HTMLButtonElement>(`#capability-tab-${tab}`)?.focus();
   };
@@ -1276,7 +1280,7 @@ export default function AgentCapabilitiesDialog({
             aria-label="Capability Center sections"
             onKeyDown={onNavKeyDown}
           >
-            {CAPABILITY_TABS.map((tab) => (
+            {tabs.map((tab) => (
               <TabButton
                 key={tab.id}
                 tab={tab.id}
@@ -1287,6 +1291,14 @@ export default function AgentCapabilitiesDialog({
               />
             ))}
           </nav>
+          <button type="button" className="spark-btn" aria-expanded={expanded}
+            style={{ margin: "8px 12px" }}
+            onClick={() => {
+              if (legacyActive) selectTab("mcp");
+              setShowLegacy(!expanded);
+            }}>
+            <span aria-hidden>{expanded ? "▾" : "▸"}</span> Legacy runner
+          </button>
         </div>
 
         <header className="st-topbar agent-capabilities-header">

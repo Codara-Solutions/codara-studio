@@ -52,9 +52,12 @@ test("the route order is saved and cleared, and a run shows its routes", async (
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.waitForLoadState("domcontentloaded");
 
-    await page.getByRole("button", { name: "Tools, skills and memory" }).first().click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "Tools, skills and memory" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("tab", { name: /^Worker models/ })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Legacy runner" }).click();
     await dialog.getByRole("tab", { name: /^Behavior/ }).click();
     const order = dialog.getByRole("combobox", { name: "How Cora reaches models" });
     await expect(order).toHaveValue("");
@@ -85,11 +88,10 @@ test("the route order is saved and cleared, and a run shows its routes", async (
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
 
-    const coraTab = page.getByRole("tab", { name: "Cora" }).last();
-    await coraTab.dispatchEvent("click");
-    await page.getByRole("button", { name: "Open chat history" }).last().dispatchEvent("click");
-    await page.getByRole("option").filter({ hasText: "Routed run" }).dispatchEvent("click");
-    await expect(page.getByTitle(`Copy run id: ${runId}`)).toBeVisible({ timeout: 15_000 });
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("option", { name: /Routed run/ }).click();
+    await expect(page.getByTestId("run-transcript")).toContainText("Route it");
     await page.keyboard.press("Control+Shift+I");
     const inspector = page.getByRole("dialog", { name: "Run details" });
     await expect(inspector).toBeVisible();

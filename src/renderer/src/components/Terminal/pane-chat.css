@@ -72,7 +72,12 @@
   padding: 0; border: 0; font: 400 14px/1.5 var(--font-sans); background: transparent; color: var(--ink);
 }
 .pane-chat-controls { display: flex; gap: 8px; align-items: center; justify-content: space-between; color: var(--ink-dim); font-size: 11px; }
-.pane-chat-controls button, .pane-chat-controls button:hover {
+.pane-chat-controls > span { margin-right: auto; }
+.pane-chat-controls .composer-tools-trigger { display: flex; padding: 5px 7px; align-items: center; gap: 5px; }
+@container agent-pane (width < 380px) {
+  .pane-chat-controls > span { display: none; }
+}
+.pane-chat-controls button:last-child, .pane-chat-controls button:last-child:hover {
   display: grid; place-items: center; padding: 0; width: 32px; height: 32px; flex: none; border-radius: 50%;
   color: var(--accent-ink); background: var(--accent);
 }
