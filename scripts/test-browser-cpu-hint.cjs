@@ -90,6 +90,14 @@ function decisions(mod) {
   for (const percent of [10, 20, 30, 40, 50, 60]) samples = withCpuSample(samples, percent);
   check("only the window is kept", samples.length === CPU_HINT_HEAVY_SAMPLES && samples.at(-1) === 60 && samples[0] === 30, samples.join(","));
   check("a missing or broken reading counts as idle", withCpuSample([], Number.NaN)[0] === 0 && withCpuSample([], -5)[0] === 0);
+
+  console.log("Electron's reading is of every core together");
+  const { oneCorePercent } = mod;
+  // Measured in the e2e spec: one busy core of 24 read 4.2 in getAppMetrics and 101% in /proc.
+  check("one busy core of 24 is a full core", Math.round(oneCorePercent(4.2, 24)) === 101);
+  check("and so is over the line", shouldShowCpuHint(gate(), Array(CPU_HINT_HEAVY_SAMPLES).fill(oneCorePercent(4.2, 24))));
+  check("read raw it would never be", !shouldShowCpuHint(gate(), Array(CPU_HINT_HEAVY_SAMPLES).fill(4.2)));
+  check("an unknown core count counts as one", oneCorePercent(30, 0) === 30 && oneCorePercent(30, Number.NaN) === 30);
 }
 
 function sourceChecks() {
@@ -98,6 +106,7 @@ function sourceChecks() {
   const main = read("src", "main", "browser", "cpu-drawing-hint.ts");
   check("main samples on one timer at the module's rate", (main.match(/setInterval\(/g) ?? []).length === 1 && /setInterval\(sample, CPU_HINT_SAMPLE_MS\)/.test(main));
   check("main reads the page's own process", /getOSProcessId\(\)/.test(main) && /app\.getAppMetrics\(\)/.test(main));
+  check("main turns Electron's reading into one core's", /oneCorePercent\(metric\.cpu\.percentCPUUsage, cores\)/.test(main));
   check("main runs nothing in the page", !/executeJavaScript|insertCSS|setFrameRate|setBackgroundThrottling/.test(main));
   check("main never turns the switch on", !/setPreference\("waylandHardwareAcceleration"/.test(main));
   check("the channels are registered through the gated handle", /registerCpuDrawingHintIpc\(handle\);/.test(read("src", "main", "ipc.ts")));

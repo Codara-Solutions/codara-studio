@@ -54,6 +54,14 @@ export function shouldShowCpuHint(gate: CpuHintGate, samples: readonly number[])
   return samples.slice(-CPU_HINT_HEAVY_SAMPLES).every((percent) => percent >= CPU_HINT_HEAVY_PERCENT);
 }
 
+/**
+ * Electron's `percentCPUUsage` is a share of all the cores together (a page
+ * keeping one core of 24 busy reads about 4.2); the line is drawn on one core.
+ */
+export function oneCorePercent(allCoresPercent: number, cores: number): number {
+  return allCoresPercent * Math.max(1, Math.floor(cores) || 1);
+}
+
 /** A tab's readings with one more, keeping only what the decision reads. */
 export function withCpuSample(samples: readonly number[], percent: number): number[] {
   const value = Number.isFinite(percent) && percent > 0 ? percent : 0;

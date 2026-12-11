@@ -14,8 +14,8 @@ export function useCpuDrawingHint(tabId: string | undefined, onScreen: boolean):
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (!tabId) return;
-    return window.spark.gpuDrawing.onTabHint((id) => {
-      if (id === tabId) setShown(true);
+    return window.spark.gpuDrawing.onTabHint((hint) => {
+      if (hint?.tabId === tabId) setShown(true);
     });
   }, [tabId]);
   useEffect(() => {
@@ -25,7 +25,7 @@ export function useCpuDrawingHint(tabId: string | undefined, onScreen: boolean):
   }, [onScreen, tabId]);
   const close = () => {
     setShown(false);
-    void window.spark.gpuDrawing.dismissTabHint().catch(() => undefined);
+    void window.spark.preferences.set("browserCpuHintDismissed", true).catch(() => undefined);
   };
   return [shown, close];
 }
@@ -65,8 +65,7 @@ export function CpuDrawingHint({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      This page is heavy to draw, and Codara draws without the graphics card. Turning it on makes pages like this
-      smoother.
+      This page is heavy to draw without the graphics card.
     </PaneStrip>
   );
 }

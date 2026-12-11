@@ -1,14 +1,18 @@
 // Samples the CPU of the browser tabs on screen and tells the window once
 // when one is heavy to draw while Codara draws without the graphics card
 // (shared/browser-cpu-hint.ts decides). One timer for every tab, running only
-// while a tab is on screen and the line could still show; nothing is run in
-// the page.
+// while a tab is on screen and the line could still show (closing the line
+// sets browserCpuHintDismissed, which the next reading sees); nothing is run
+// in the page.
+
+import { availableParallelism } from "node:os";
 
 import { app, webContents, type WebContents } from "electron";
 
 import {
   CPU_HINT_SAMPLE_MS,
   cpuHintPossible,
+  oneCorePercent,
   shouldShowCpuHint,
   withCpuSample,
   type CpuHintGate,
@@ -16,10 +20,8 @@ import {
 import { gpuDrawingCurrentStatus } from "../gpu-drawing";
 import type { IpcHandle } from "../ipc";
 import { logMain } from "../file-log";
-import { getPreferenceCached, setPreference } from "../preferences-store";
+import { getPreferenceCached } from "../preferences-store";
 import { previewTabGuests } from "./preview-cdp";
-
-export const CPU_HINT_SHOW_CHANNEL = "cpuDrawingHint:show";
 
 // Tabs on screen, each with its readings since it came on screen.
 const onScreen = new Map<string, number[]>();
@@ -47,7 +49,10 @@ function sample(): void {
     stop();
     return;
   }
-  const percentByPid = new Map(app.getAppMetrics().map((metric) => [metric.pid, metric.cpu.percentCPUUsage]));
+  const cores = availableParallelism();
+  const percentByPid = new Map(
+    app.getAppMetrics().map((metric) => [metric.pid, oneCorePercent(metric.cpu.percentCPUUsage, cores)]),
+  );
   const guests = new Map(previewTabGuests());
   for (const [tabId, samples] of onScreen) {
     const guest = webContents.fromId(guests.get(tabId) ?? -1);
@@ -58,7 +63,7 @@ function sample(): void {
     shownThisRun = true;
     stop();
     logMain("gpu", `browser tab heavy to draw on the CPU (${next.map((p) => Math.round(p)).join("%, ")}%): showing the hint`);
-    owner.send(CPU_HINT_SHOW_CHANNEL, { tabId });
+    owner.send("cpuHint:show", { tabId });
     return;
   }
 }
@@ -76,13 +81,8 @@ function watch(sender: WebContents, tabId: string, shown: boolean): void {
 }
 
 export function registerCpuDrawingHintIpc(handle: IpcHandle): void {
-  handle("cpuDrawingHint:watch", async (event, tabId: unknown, shown: unknown): Promise<void> => {
+  handle("cpuHint:watch", async (event, tabId: unknown, shown: unknown): Promise<void> => {
     if (typeof tabId !== "string" || !tabId) return;
     watch(event.sender, tabId, shown === true);
-  });
-  handle("cpuDrawingHint:dismiss", async (): Promise<void> => {
-    onScreen.clear();
-    stop();
-    await setPreference("browserCpuHintDismissed", true);
   });
 }
