@@ -59,8 +59,9 @@ function navigate(event: KeyboardEvent<HTMLElement>) {
   rows[(current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
 }
 
-export default function SessionLauncher({ cwd, hints, onStart, onShell, onBrowse, onClose }: {
+export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, onBrowse, onClose }: {
   cwd: string | null;
+  draft?: boolean;
   hints: PickerHints;
   onStart: (command: string) => void;
   onShell: () => void;
@@ -68,7 +69,8 @@ export default function SessionLauncher({ cwd, hints, onStart, onShell, onBrowse
   onClose?: () => void;
 }) {
   const host = useSessionSearchHost();
-  const rows = useRecents(cwd);
+  const rows = useRecents(draft ? null : cwd);
+  const heading = draft ? "Choose an agent" : "Start a session";
   const dialog = useRef<HTMLDialogElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -78,7 +80,7 @@ export default function SessionLauncher({ cwd, hints, onStart, onShell, onBrowse
     return () => node?.close();
   }, []);
   function choose(action: () => void) {
-    onClose?.();
+    if (!draft) onClose?.();
     action();
   }
   const browse = (
@@ -87,9 +89,9 @@ export default function SessionLauncher({ cwd, hints, onStart, onShell, onBrowse
     </button>
   );
   const content = (
-    <section className="session-launcher" aria-label="Start a session" onKeyDown={navigate}>
-      <header><h1>Start a session</h1>{cwd && <LaunchViewSwitch />}</header>
-      <p>{cwd ? "Switch between Chat and Terminal anytime." : "Remote agents open in Terminal."}</p>
+    <section className="session-launcher" aria-label={heading} onKeyDown={navigate}>
+      <header><h1>{heading}</h1>{!draft && cwd && <LaunchViewSwitch />}</header>
+      <p>{draft ? "Review the draft in Chat before sending it." : cwd ? "Switch between Chat and Terminal anytime." : "Remote agents open in Terminal."}</p>
       <div className="session-choices">
         {AGENTS.map(([agent, command], index) => (
           <button type="button" key={agent} ref={index === 0 ? first : null} className="session-choice"
@@ -116,14 +118,14 @@ export default function SessionLauncher({ cwd, hints, onStart, onShell, onBrowse
           ))}
         </div>
       </>}
-      <footer>
+      {!draft && <footer>
         {!rows.length && cwd && browse}
         <button type="button" className="session-link" onClick={() => choose(onShell)}>
           <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor"
             strokeLinecap="round" strokeWidth="1.5" aria-hidden><path d="m2 3 5 5-5 5m6 0h6" /></svg>
           Open shell {hints.terminal && <kbd>{hints.terminal}</kbd>}
         </button>
-      </footer>
+      </footer>}
     </section>
   );
   return onClose ? (

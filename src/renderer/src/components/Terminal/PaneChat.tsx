@@ -8,6 +8,7 @@ import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
 
 interface Props extends PaneChatTarget {
+  initialDraft?: { current: string; identity?: string | null };
   open: boolean;
   visible: boolean;
   active: boolean;
@@ -41,18 +42,24 @@ interface Submission {
   output?: string;
 }
 
-export default function PaneChat({ paneId, runtime, sessionId, open, visible, active, onTerminal, onUserInput }: Props) {
+export default function PaneChat({ paneId, runtime, sessionId, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [output, setOutput] = useState("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => initialDraft?.current ?? "");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [pinned, setPinned] = useState(true);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
-  const [draftOwner, setDraftOwner] = useState<string | null>(null);
+  const [draftOwner, setDraftOwner] = useState<string | null>(initialDraft?.identity ?? null);
+  useLayoutEffect(() => {
+    if (initialDraft) {
+      initialDraft.current = draft;
+      initialDraft.identity = draftOwner;
+    }
+  }, [draft, draftOwner, initialDraft]);
   const request = useRef(0);
   const label = runtime === "claude" ? "Claude Code" : SESSION_SEARCH_AGENT_LABEL[runtime];
   const messages = snapshot?.messages ?? [];

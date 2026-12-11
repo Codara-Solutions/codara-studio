@@ -215,7 +215,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       // Opened with no review tab loaded: it still floats by its button and moves nothing.
       expect(await page.evaluate(() => document.body.scrollTop)).toBe(0);
       expect(await menu.evaluate((node) => getComputedStyle(node).position)).toBe("fixed");
-      await expect(menu.getByRole("option", { name: /New Cora chat/ })).toBeVisible();
+      await expect(menu.getByRole("option", { name: /New Cora chat/ })).toHaveCount(0);
       await shots(page, "reviewer-menu");
       await menu.getByRole("option", { name: /New Codex reviewer/ }).click();
       await expect(lane().getByTestId("source-lane-review-running")).toContainText("Reviewing · Codex", { timeout: 20_000 });

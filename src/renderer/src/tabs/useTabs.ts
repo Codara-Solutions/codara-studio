@@ -728,6 +728,7 @@ export function cleanupTransientTerminalState(node: PaneNode): void {
   if (node.kind === "leaf") {
     delete node.worker;
     delete node.autorun;
+    delete node.chatDraft;
     delete node.origin;
     delete node.openedBy;
     delete node.nativeClaudeProfileId;
@@ -897,6 +898,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     if (
       !("worker" in node) &&
       !("autorun" in node) &&
+      !("chatDraft" in node) &&
       !("origin" in node) &&
       !("openedBy" in node) &&
       !("nativeClaudeProfileId" in node) &&
@@ -910,6 +912,7 @@ export function stripTransientPaneState(node: PaneNode, keepAgentState = false):
     const {
       worker: _worker,
       autorun: _autorun,
+      chatDraft: _chatDraft,
       origin: _origin,
       openedBy: _openedBy,
       nativeClaudeProfileId: _nativeClaudeProfileId,
@@ -1462,6 +1465,7 @@ export interface UseTabsApi {
       title?: string;
       color?: string;
       manualAgentRuntime?: TerminalAgentSession["runtime"];
+      chatDraft?: string;
     },
   ) => TabId;
   // Create a terminal tab owned by a bridge caller (agent-socket
@@ -2446,6 +2450,7 @@ export function useTabs(
         title?: string;
         color?: string;
         manualAgentRuntime?: TerminalAgentSession["runtime"];
+        chatDraft?: string;
       },
     ): TabId => {
       const id = makeId("term");
@@ -2456,6 +2461,7 @@ export function useTabs(
       if (options?.agentSession) root.agentSession = options.agentSession;
       if (options?.agentView === "chat") root.agentView = "chat";
       if (options?.manualAgentRuntime) {
+        if (options.chatDraft) root.chatDraft = { runtime: options.manualAgentRuntime, current: options.chatDraft };
         root.worker = createManualAgentLaunchWorker(options.manualAgentRuntime, paneId);
       }
       if (root.worker && options?.nativeCodexProfileId) {

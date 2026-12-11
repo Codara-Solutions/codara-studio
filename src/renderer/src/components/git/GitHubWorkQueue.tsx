@@ -452,10 +452,10 @@ function PullRequestDetailsDialog({
   const mergeBlockReason = pullRequestMergeBlockReason(pullRequest);
   const stateLabel = pullRequest.isDraft ? "Draft" : "Open";
   const workspaceAction = item.link?.run
-    ? "Open Cora review"
+    ? "Open archived review"
     : item.link?.matchCount === 1
       ? "Open review workspace"
-      : "Create review copy";
+      : item.link ? "Open on GitHub" : "Draft review in Chat…";
   const canOpenCopy = Boolean(
     item.link || isExactGitObjectId(pullRequest.headCommitOid),
   );
@@ -792,7 +792,7 @@ function PullRequestDetailsDialog({
                 lineHeight: 1.4,
               }}
             >
-              A review copy is an isolated local worktree. You and your agents can inspect and test it without changing your current branch.
+              {item.link ? "You can inspect the existing review or open this pull request on GitHub." : "Choose an agent and review a draft for this revision. No worktree is created."}
             </div>
             <DialogAction
               label="Open on GitHub"
@@ -993,7 +993,7 @@ function actionLabel(item: GitHubWorkQueueItem): string {
       ? "Open pinned worktree"
       : "Open worktree";
   }
-  if (item.kind === "issue" && !item.link) return "Start worktree";
+  if (item.kind === "issue" && !item.link) return "Draft in Chat…";
   return "View";
 }
 
@@ -1001,12 +1001,12 @@ function actionDescription(item: GitHubWorkQueueItem): string {
   if (item.kind === "pull-request") {
     return "Inspect the description, changed files, checks and merge readiness.";
   }
-  if (item.link?.run) return "Open the Cora run already linked to this GitHub item.";
+  if (item.link?.run) return "Open the archived run already linked to this GitHub item.";
   if (item.link?.matchCount === 1) {
     return "Switch to the existing isolated worktree for this GitHub item.";
   }
   if (item.kind === "issue" && !item.link) {
-    return "Create an isolated worktree and linked Cora run for this issue.";
+    return "Choose an agent and review a draft for this issue in the current workspace.";
   }
   return "Open this item on GitHub.";
 }
@@ -1022,13 +1022,13 @@ function queuePullRequestStatus(pullRequest: GitHubPullRequestSummary): string {
 }
 
 function busyLabel(item: GitHubWorkQueueItem): string {
-  if (!item.link && item.kind === "issue") return "Starting…";
+  if (!item.link && item.kind === "issue") return "Drafting…";
   if (
     !item.link &&
     item.kind === "pull-request" &&
     isExactGitObjectId(item.pullRequest.headCommitOid)
   ) {
-    return "Starting PR…";
+    return "Drafting…";
   }
   return "Opening…";
 }

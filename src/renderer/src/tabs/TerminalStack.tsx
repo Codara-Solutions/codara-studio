@@ -1120,7 +1120,9 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             tabRootRef.current?.querySelector(`[data-terminal-pane-id="${CSS.escape(leaf.paneId)}"]`) ?? null,
           );
         const workerChip = visibleWorkerChip(leaf.worker);
-        const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : undefined;
+        // Keep the draft recoverable if the CLI is missing or exits at sign-in.
+        const pending = leaf.chatDraft?.current ? leaf.chatDraft : undefined;
+        const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime;
         const switchable = runtime && !overlay && !leaf.hibernation;
         const chat = !!switchable && leaf.agentView === "chat";
         const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
@@ -1419,6 +1421,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   paneId={leaf.paneId}
                   runtime={runtime}
                   sessionId={sessionId}
+                  initialDraft={pending?.runtime === runtime ? pending : undefined}
                   open={chat}
                   visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
                   active={isActive}

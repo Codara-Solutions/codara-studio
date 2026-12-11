@@ -32,20 +32,16 @@ function main() {
     /const EXACT_GIT_OBJECT_ID = \/\^\(\?:\[a-f0-9\]\{40\}\|\[a-f0-9\]\{64\}\)\$\/i;/,
     "renderer must fail closed unless the queue supplies an exact Git OID",
   );
+  assert.doesNotMatch(app, /window\.spark\.github\.startPullRequest/, "drafting must not provision a workspace");
   assert.match(
     app,
-    /window\.spark\.github\.startPullRequest\(\{\s*sourceWorkspaceId: item\.sourceWorkspaceId,\s*repositoryUrl: item\.repositoryUrl,\s*pullRequestNumber: item\.pullRequest\.number,\s*expectedHeadCommitOid,\s*\}\)/,
-    "renderer must send only the pinned PR transaction fields",
+    /handleActivateWorkspace\(link\.workspaceId\);\s*handleRunSnapshot\(run, \{ select: true, focusRuns: true \}\);/,
+    "an existing linked run still opens in the right workspace",
   );
   assert.match(
     app,
-    /handleActivateWorkspace\(result\.workspaceId\);\s*handleRunSnapshot\(run, \{ select: true, focusRuns: true \}\);/,
-    "the imported workspace must become active before its run is selected",
-  );
-  assert.match(
-    app,
-    /item\.kind === "pull-request" &&\s*!link &&\s*EXACT_GIT_OBJECT_ID\.test\([\s\S]{0,160}\)\s*\) \{\s*await handleStartGitHubPullRequest\(item\);/,
-    "only an unlinked PR with a pinned head may start from the queue",
+    /if \(!link\) \{[\s\S]*item\.pullRequest\.headCommitOid[\s\S]*EXACT_GIT_OBJECT_ID\.test\(head\)[\s\S]*await openDraft\(source,[\s\S]*item\.pullRequest\.url[\s\S]*Verify the head is \$\{head\}/,
+    "only an unlinked PR with an exact revision may open a review draft",
   );
 
   const queue = source(
@@ -62,7 +58,7 @@ function main() {
   assert.match(queue, /aria-busy=\{busyKey === item\.key\}/);
   assert.match(queue, /return "Review";/);
   assert.match(queue, /pullRequestDetails\(cwd, item\.pullRequest\.number\)/);
-  assert.match(queue, /Create review copy/);
+  assert.match(queue, /Draft review in Chat/);
   assert.match(queue, /Review merge/);
   assert.match(queue, /Description/);
   assert.match(queue, /changed files/);

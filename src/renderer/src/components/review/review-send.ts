@@ -9,12 +9,12 @@ import { CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND } from "../../workers/launc
 export type NewAgentRuntime = "claude" | "codex";
 
 export interface ReviewDestination {
-  /** "pane:<id>", "chat:<runId>", "chat-new", "agent-new:<runtime>" or "inbox". */
+  /** "pane:<id>", "chat-new", "agent-new:<runtime>" or "inbox". */
   id: string;
-  kind: "pane" | "chat" | "chat-new" | "agent-new" | "inbox";
+  kind: "pane" | "chat-new" | "agent-new" | "inbox";
   label: string;
   sublabel?: string;
-  group: "agents" | "chat" | "new" | "inbox";
+  group: "agents" | "new" | "inbox";
   disabled?: boolean;
   disabledReason?: string;
   runtime?: NewAgentRuntime;
@@ -27,7 +27,6 @@ export interface ReviewDestination {
 
 export const REVIEW_GROUP_TITLES: Record<ReviewDestination["group"], string> = {
   agents: "Terminals in this workspace",
-  chat: "Cora",
   new: "New agent",
   inbox: "Inbox",
 };
@@ -38,8 +37,8 @@ const NEW_AGENTS: Array<{ runtime: NewAgentRuntime; label: string }> = [
 ];
 
 /**
- * The send menu: every terminal pane of the workspace, its Cora chats, new
- * agents (a Cora chat or an agent CLI in a new terminal tab), and the inbox.
+ * The send menu: every terminal pane of the workspace, new
+ * agents (a Chat draft or an agent CLI in a new terminal tab), and the inbox.
  * A new agent CLI reads its notes from a file on this computer, so it is
  * not offered in a remote workspace, whose terminals run on the other host.
  */
@@ -50,7 +49,7 @@ export function reviewDestinations(
 ): ReviewDestination[] {
   const out: ReviewDestination[] = [];
   for (const destination of routing) {
-    if (destination.kind === "pane" || destination.kind === "chat" || destination.kind === "inbox") {
+    if (destination.kind === "pane" || destination.kind === "inbox") {
       const agent = destination.kind === "pane" ? (destination as RoutingDestination & { agent?: boolean }).agent === true : true;
       out.push({
         id: destination.id,
@@ -61,7 +60,7 @@ export function reviewDestinations(
           : destination.sublabel
             ? { sublabel: destination.sublabel }
             : {}),
-        group: destination.kind === "pane" ? "agents" : destination.kind === "chat" ? "chat" : "inbox",
+        group: destination.kind === "pane" ? "agents" : "inbox",
         ...(destination.kind === "pane" ? { submit: agent } : {}),
         ...(destination.disabled ? { disabled: true, disabledReason: destination.disabledReason } : {}),
       });
@@ -69,6 +68,7 @@ export function reviewDestinations(
       out.push({
         id: destination.id,
         kind: "chat-new",
+        sublabel: "draft only, keeps your notes",
         label: destination.label,
         group: "new",
         ...(destination.disabled ? { disabled: true, disabledReason: destination.disabledReason } : {}),
@@ -90,7 +90,7 @@ export function reviewDestinations(
           : {}),
     });
   }
-  const order: ReviewDestination["group"][] = ["agents", "chat", "new", "inbox"];
+  const order: ReviewDestination["group"][] = ["agents", "new", "inbox"];
   return order.flatMap((group) => out.filter((destination) => destination.group === group));
 }
 
@@ -98,7 +98,6 @@ export function reviewDestinations(
 export function reviewDeliveryTarget(destination: Pick<ReviewDestination, "id" | "kind">): AgentDeliveryTarget | null {
   if (destination.kind === "inbox") return { kind: "inbox", paneId: null };
   if (destination.kind === "pane" && destination.id.startsWith("pane:")) return { kind: "pane", paneId: destination.id.slice("pane:".length) };
-  if (destination.kind === "chat" && destination.id.startsWith("chat:")) return { kind: "chat", runId: destination.id.slice("chat:".length) };
   return null;
 }
 
@@ -129,7 +128,7 @@ export function writerDestinationId(
   const known = new Set(destinations.filter((destination) => !destination.disabled).map((destination) => destination.id));
   const candidates = [
     ...lines.map((line) =>
-      line.key.startsWith("pane:") ? line.key : line.key.startsWith("run:") ? `chat:${line.key.slice("run:".length)}` : "",
+      line.key.startsWith("pane:") ? line.key : "",
     ),
     creatorPaneId ? `pane:${creatorPaneId}` : "",
   ];
@@ -159,7 +158,7 @@ export function pickReviewDestination(
 
 export const REVIEW_SEND_STORAGE_KEY = "codara.review.lastSend";
 
-/** The menu row a send goes to unless the user picks another: an agent pane, then the open chat, then a new Cora chat. */
+/** The menu row a send goes to unless the user picks another: an agent pane, then a new Chat draft. */
 export function defaultReviewDestination(destinations: readonly ReviewDestination[], routingDefault: string): string | null {
   const enabled = destinations.filter((destination) => !destination.disabled);
   const preferred = enabled.find(
@@ -169,7 +168,6 @@ export function defaultReviewDestination(destinations: readonly ReviewDestinatio
   if (preferred) return preferred.id;
   return (
     enabled.find((destination) => destination.kind === "pane" && destination.submit) ??
-    enabled.find((destination) => destination.kind === "chat") ??
     enabled.find((destination) => destination.kind === "chat-new") ??
     enabled[0]
   )?.id ?? null;

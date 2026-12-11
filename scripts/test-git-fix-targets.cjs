@@ -41,7 +41,7 @@ const DESTINATIONS = [
   { id: "pane:p-shell", kind: "pane", paneId: "p-shell", agent: false, focused: false, label: "Terminal · zsh", sublabel: "no agent detected", group: "agents" },
   { id: "pane:p-codex", kind: "pane", paneId: "p-codex", agent: true, focused: false, label: "Codex · web", group: "agents" },
   { id: "chat:run-1", kind: "chat", runId: "run-1", label: "Cora chat · Fix nav", sublabel: "open", group: "chat" },
-  { id: "chat-new", kind: "chat-new", label: "New Cora chat", group: "chat" },
+  { id: "chat-new", kind: "chat-new", label: "New agent chat", group: "chat" },
   { id: "inbox", kind: "inbox", label: "Agent inbox", group: "inbox" },
 ];
 
@@ -52,7 +52,7 @@ function test(name, fn) {
 
 test("targets: agent panes only, chats, installed CLIs, then the inbox", ({ mod }) => {
   const targets = mod.fixTargets(DESTINATIONS, { claude: true, codex: false, grok: true, pi: false });
-  assert.deepEqual(targets.map((t) => t.id), ["pane:p-claude", "pane:p-codex", "chat:run-1", "chat-new", "agent-new:claude", "agent-new:grok", "inbox"]);
+  assert.deepEqual(targets.map((t) => t.id), ["pane:p-claude", "pane:p-codex", "chat-new", "agent-new:claude", "agent-new:grok", "inbox"]);
   assert.ok(!targets.some((t) => t.paneId === "p-shell"), "a plain shell is never offered");
   assert.equal(targets.find((t) => t.id === "agent-new:claude").label, "New Claude Code");
   assert.deepEqual(mod.fixTargets(DESTINATIONS, null).filter((t) => t.kind === "agent-new"), [], "nothing new to start while the check runs");
@@ -68,13 +68,13 @@ test("default target: what was used last, else the focused agent, chat, new CLI,
   assert.equal(mod.defaultFixTarget(all, null, "pane:p-claude"), "pane:p-claude");
   assert.equal(mod.defaultFixTarget(all, null, "pane:p-shell"), "pane:p-claude", "a shell default falls to the first agent pane");
   assert.equal(mod.defaultFixTarget(all, "pane", "chat:run-1"), "pane:p-claude");
-  assert.equal(mod.defaultFixTarget(all, "chat", "pane:p-claude"), "chat:run-1");
+  assert.equal(mod.defaultFixTarget(all, mod.parseRememberedFixTarget("chat"), "pane:p-claude"), "chat-new");
   assert.equal(mod.defaultFixTarget(all, "chat-new", null), "chat-new");
   assert.equal(mod.defaultFixTarget(all, "agent-new:claude", null), "agent-new:claude");
   assert.equal(mod.defaultFixTarget(all, "agent-new:codex", null), "pane:p-claude", "a CLI no longer installed is not picked");
   assert.equal(mod.defaultFixTarget(all, "inbox", null), "inbox");
   const noPanes = mod.fixTargets(DESTINATIONS.filter((d) => d.kind !== "pane"), { claude: true, codex: false, grok: false, pi: false });
-  assert.equal(mod.defaultFixTarget(noPanes, "pane", null), "chat:run-1");
+  assert.equal(mod.defaultFixTarget(noPanes, "pane", null), "agent-new:claude");
   const bare = mod.fixTargets(DESTINATIONS.filter((d) => d.kind === "inbox" || d.kind === "chat-new"), { claude: true, codex: false, grok: false, pi: false });
   assert.equal(mod.defaultFixTarget(bare, null, null), "agent-new:claude");
   assert.equal(mod.defaultFixTarget(mod.fixTargets([], null), null, null), "inbox");

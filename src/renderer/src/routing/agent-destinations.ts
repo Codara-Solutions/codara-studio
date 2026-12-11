@@ -5,7 +5,7 @@ import type { RoutingDestination } from "./SelectionRoutingContext";
 // Where a picked element, a comment on the page or a tab reference can go:
 // the agent in any terminal pane of the workspace, whatever CLI it runs (a
 // detected one is labelled by name, an unrecognised one is still offered as
-// "Terminal"), a Cora chat, or the workspace inbox any agent can pull from.
+// "Terminal"), a new Chat draft, or the workspace inbox any agent can pull from.
 // Pure functions of the tab tree, so the menu and its default are testable
 // without React.
 
@@ -122,25 +122,14 @@ export function paneDestinations(
   return out.map((d, i) => ({ d, i })).sort((a, b) => rank(a.d) - rank(b.d) || a.i - b.i).map(({ d }) => d);
 }
 
-export function chatDestinations(runs: readonly RunState[], activeRunId: string | null, extraRunIds: readonly string[], hasWorkspace: boolean): RoutingDestination[] {
-  const out: RoutingDestination[] = [];
-  const seen = new Set<string>();
-  for (const runId of [activeRunId, ...extraRunIds]) {
-    if (!runId || seen.has(runId)) continue;
-    const run = runs.find((candidate) => candidate.id === runId);
-    if (!run) continue;
-    seen.add(runId);
-    out.push({ id: `chat:${runId}`, kind: "chat", runId, label: `Cora chat · ${run.title || "Untitled"}`, sublabel: runId === activeRunId ? "open" : undefined, group: "chat" });
-  }
-  out.push({
+export function chatDestinations(local: boolean): RoutingDestination[] {
+  return local ? [{
     id: "chat-new",
     kind: "chat-new",
-    label: "New Cora chat",
+    label: "New agent chat",
+    sublabel: "draft",
     group: "chat",
-    disabled: !hasWorkspace,
-    disabledReason: hasWorkspace ? undefined : "Open a workspace first.",
-  });
-  return out;
+  }] : [];
 }
 
 export const INBOX_DESTINATION: RoutingDestination = {
@@ -156,26 +145,17 @@ export interface TabOwner {
   paneId: string | null;
 }
 
-/**
- * Where a send goes unless the user picks another: the agent in the pane the
- * user was last in, then the agent that drives the tab (its pane, or its
- * Cora chat), then the only agent pane, then the open Cora chat, then the
- * inbox.
- */
+/** Prefer the focused agent, the tab owner, then an agent pane or the inbox. */
 export function defaultDestination(
   destinations: readonly RoutingDestination[],
   owner: TabOwner | null,
-  activeRunId: string | null,
 ): string {
   const has = (id: string) => destinations.some((d) => d.id === id && !d.disabled);
   const panes = destinations.filter((d): d is PaneDestination => d.kind === "pane" && !d.disabled);
   const focused = panes.find((d) => d.agent && d.focused);
   if (focused) return focused.id;
   if (owner?.paneId && has(`pane:${owner.paneId}`)) return `pane:${owner.paneId}`;
-  if (owner?.runId && has(`chat:${owner.runId}`)) return `chat:${owner.runId}`;
   const agents = panes.filter((d) => d.agent);
-  if (agents.length === 1) return agents[0].id;
-  if (activeRunId && has(`chat:${activeRunId}`)) return `chat:${activeRunId}`;
   if (agents.length) return agents[0].id;
   return INBOX_DESTINATION.id;
 }

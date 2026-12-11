@@ -27,7 +27,7 @@ function section(startMarker, endMarker) {
 
 const create = section(
   "const createCopyBranchWs = useCallback(",
-  "const handleStartGitHubIssue = useCallback(",
+  "const startSession = useCallback(",
 );
 const saveAt = create.indexOf("await window.spark.state.save(nextState)");
 const publishAt = create.indexOf("workspacesRef.current = coloredNextWorkspaces");
@@ -43,12 +43,12 @@ assert.match(
 );
 
 const issue = section(
-  "const handleStartGitHubIssue = useCallback(",
+  "const handleOpenGitHubQueueItem = useCallback(",
   "const handleCreateCopyBranch = useCallback(",
 );
-assert.match(issue, /window\.spark\.github\.startIssue\(\{/);
-assert.match(issue, /sourceWorkspaceId:\s*sourceWs\.id/);
-assert.match(issue, /issueNumber:\s*issue\.number/);
+assert.doesNotMatch(issue, /window\.spark\.github\.startIssue|window\.spark\.state\.save/);
+assert.match(issue, /workspace\.id === item\.sourceWorkspaceId/);
+assert.match(issue, /await openDraft\(source,[\s\S]*item\.issue\.number[\s\S]*item\.issue\.url/);
 assert.doesNotMatch(issue, /createCopyBranchWs/, "renderer no longer owns issue provisioning");
 assert.doesNotMatch(issue, /startAutopilot/, "renderer no longer owns issue run creation");
 

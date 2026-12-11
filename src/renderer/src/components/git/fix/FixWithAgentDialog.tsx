@@ -21,7 +21,7 @@ import {
 
 // "Fix with agent": shows what Codara read about the problem, lets the user
 // pick who fixes it, and sends the prompt through main's delivery service
-// (agent-delivery.ts), a new Cora chat, or a new agent CLI that receives it
+// (agent-delivery.ts), a new Chat draft, or a new agent CLI that receives it
 // once it is ready. Nothing is sent until the user presses Send.
 
 interface Props {
@@ -175,18 +175,17 @@ export default function FixWithAgentDialog({ cwd, kind, output, commitMessage, o
         return;
       }
       if (selected.kind === "chat-new") {
-        await routing.route({ source: "git", text }, "chat-new");
+        const result = await routing.route({ source: "git", text }, "chat-new");
+        if (result.outcome === "cancelled") return;
         remember(selected);
-        emitLocalToast("Started a Cora chat", phase.request.title);
+        emitLocalToast("Draft opened in Chat", phase.request.title);
         onClose();
         return;
       }
       const target =
         selected.kind === "pane" && selected.paneId
           ? { kind: "pane" as const, paneId: selected.paneId }
-          : selected.kind === "chat" && selected.runId
-            ? { kind: "chat" as const, runId: selected.runId }
-            : { kind: "inbox" as const, paneId: null };
+          : { kind: "inbox" as const, paneId: null };
       const result = await window.spark.agentDelivery.deliver({
         workspaceId,
         target,
@@ -313,7 +312,7 @@ export default function FixWithAgentDialog({ cwd, kind, output, commitMessage, o
               {title}
             </div>
             <div style={{ fontSize: 10.5, color: "var(--muted)", marginTop: 1 }}>
-              Nothing is sent until you press Send.
+              Review the prompt before sending.
             </div>
           </div>
           <button
@@ -480,8 +479,8 @@ export default function FixWithAgentDialog({ cwd, kind, output, commitMessage, o
           <FooterButton label="Cancel" onClick={onClose} disabled={sending} />
           <FooterButton
             buttonRef={sendButtonRef}
-            label={sending ? "Sending…" : "Send"}
-            title={`Send (${fmtShortcut(MOD_KEY, "Enter")})`}
+            label={selected?.kind === "chat-new" ? "Draft…" : sending ? "Sending…" : "Send"}
+            title={`${selected?.kind === "chat-new" ? "Draft" : "Send"} (${fmtShortcut(MOD_KEY, "Enter")})`}
             primary
             disabled={!ready || !selected || !routing || sending}
             onClick={() => void send()}

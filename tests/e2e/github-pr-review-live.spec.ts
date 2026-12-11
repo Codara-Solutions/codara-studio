@@ -73,7 +73,7 @@ test("a real PR opens as a review before any local copy or merge action", async 
     await expect(readyDialog.getByText("docs/merge-checklist.md", { exact: true })).toBeVisible();
     await expect(readyDialog.getByText("1 passed", { exact: true })).toBeVisible();
     await expect(readyDialog.getByText("Ready to merge", { exact: true })).toBeVisible();
-    await expect(readyDialog.getByRole("button", { name: "Create review copy" })).toBeVisible();
+    await expect(readyDialog.getByRole("button", { name: "Draft review in Chat…" })).toBeVisible();
     if (process.env.CODARA_PR_REVIEW_SCREENSHOT) {
       await page.screenshot({
         path: process.env.CODARA_PR_REVIEW_SCREENSHOT,
@@ -103,7 +103,7 @@ test("a real PR opens as a review before any local copy or merge action", async 
     const conflictDialog = page.getByRole("dialog", { name: "Review pull request 3" });
     await expect(conflictDialog.getByText("1 failed", { exact: true })).toBeVisible();
     await expect(conflictDialog.getByRole("button", { name: "Review merge" })).toHaveCount(0);
-    await expect(conflictDialog.getByRole("button", { name: "Create review copy" })).toBeVisible();
+    await expect(conflictDialog.getByRole("button", { name: "Draft review in Chat…" })).toBeVisible();
   } finally {
     await app?.close();
   }
