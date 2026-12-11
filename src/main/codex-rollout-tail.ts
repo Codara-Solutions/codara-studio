@@ -7,17 +7,18 @@ import { promises as fs } from "node:fs";
 // codex-session-tracker.ts finds which file a pane's Codex process holds.
 
 export type CodexRolloutEvent =
+  | { type: "user_message"; turnId: string | null; at: number; message: string }
   | { type: "task_started"; turnId: string | null; at: number }
   | { type: "task_complete"; turnId: string | null; at: number; lastAgentMessage: string | null }
   | { type: "turn_aborted"; turnId: string | null; at: number };
 
-const EVENT_TYPES = new Set(["task_started", "task_complete", "turn_aborted"]);
+const EVENT_TYPES = new Set(["task_started", "task_complete", "turn_aborted", "user_message"]);
 
 // One rollout line can hold a whole tool output. Only lines that can be one of
 // the events above are parsed; everything else is skipped by a substring test.
 export function parseCodexRolloutLine(line: string): CodexRolloutEvent | null {
   if (!line.includes("\"event_msg\"")) return null;
-  if (!/"(?:task_started|task_complete|turn_aborted)"/.test(line)) return null;
+  if (!/"(?:task_started|task_complete|turn_aborted|user_message)"/.test(line)) return null;
   let entry: unknown;
   try {
     entry = JSON.parse(line);
@@ -33,6 +34,9 @@ export function parseCodexRolloutLine(line: string): CodexRolloutEvent | null {
   const turnId = typeof payload.turn_id === "string" ? payload.turn_id : null;
   const parsed = typeof record.timestamp === "string" ? Date.parse(record.timestamp) : NaN;
   const at = Number.isFinite(parsed) ? parsed : Date.now();
+  if (type === "user_message") {
+    return typeof payload.message === "string" ? { type, turnId, at, message: payload.message.slice(0, 2048) } : null;
+  }
   if (type === "task_complete") {
     const message = payload.last_agent_message;
     return {

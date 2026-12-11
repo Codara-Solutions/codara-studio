@@ -208,7 +208,7 @@ import {
   type TerminalNotifyPaneEntry,
 } from "./terminal-agent-notify";
 import { registerAgentBoardIpc } from "./agent-board";
-import { forgetCatchUpPane, registerCatchUpIpc } from "./catch-up-ipc";
+import { forgetCatchUpPane, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -4025,6 +4025,7 @@ export function registerIpc(): void {
     ) => {
       const states = syncTerminalNotifyPanes(input);
       if (Array.isArray(input?.panes)) {
+        syncCatchUpPanes(input.workspaceId, input.panes);
         trackTerminalScrollbackPanes(
           input.panes
             .filter((pane) => pane && !pane.excluded && typeof pane.paneId === "string")

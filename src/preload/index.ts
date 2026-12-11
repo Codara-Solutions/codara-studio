@@ -1496,6 +1496,7 @@ const api = {
         tabId: string;
         tabTitle: string;
         excluded: boolean;
+        catchUpSession?: import("@shared/catch-up").CatchUpSession;
         runtimeHint?: "claude" | "codex" | "grok" | "pi" | "antigravity" | null;
       }>;
     }): Promise<TerminalAgentStatePayload[]> => ipcRenderer.invoke("terminalNotify:sync", input),

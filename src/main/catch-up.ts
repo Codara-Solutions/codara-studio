@@ -11,7 +11,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import {
-  applyCatchUpEnded,
   applyCatchUpExplain,
   applyCatchUpGotIt,
   applyCatchUpNoteGotIt,
@@ -22,6 +21,7 @@ import {
   catchUpGotItTakesNotes,
   catchUpPlainPane,
   catchUpRecordName,
+  catchUpSessionKey,
   emptyCatchUpPane,
   parseCatchUpReport,
   type CatchUpAck,
@@ -29,11 +29,15 @@ import {
   type CatchUpNoteRef,
   type CatchUpPane,
   type CatchUpSeen,
+  type CatchUpSession,
 } from "@shared/catch-up";
-import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskedExpiry, applyCatchUpAskEnded, catchUpAskedAt, validCatchUpAsked } from "@shared/catch-up-asked";
+import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskedExpiry, applyCatchUpAskEnded, catchUpAskedAt, catchUpWaitingAsk, validCatchUpAsked } from "@shared/catch-up-asked";
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
 import { studioTypedMessage } from "@shared/studio-message";
-import type { TerminalAgentReport } from "./terminal-agent-notify";
+import type { TerminalAgentReport, TerminalNotifyPaneEntry } from "./terminal-agent-notify";
+import type { IndexedMessage } from "./session-search/transcript-parsers";
+
+type BoundSession = Pick<TerminalAgentReport, "workspaceId" | "paneId" | "tabId" | "tabTitle"> & CatchUpSession;
 
 export const CATCH_UP_FILE = "catch-up.json";
 const FILE_VERSION = 1;
@@ -60,6 +64,7 @@ export interface CatchUpStoreDeps {
   file: string;
   /** The terminal notifier's report feed (onTerminalAgentReport). */
   subscribe: (listener: (event: TerminalAgentReport) => void) => () => void;
+  messages?: (paneId: string, runtime: CatchUpSession["runtime"], sessionId: string) => Promise<IndexedMessage[]>;
   /** A workspace's panes changed because a turn ended or Got it was pressed. */
   changed: (workspaceId: string) => void;
   /** The folder that holds one workspace's Got it records (workspace-data/<ws>/catch-up). */
@@ -217,6 +222,9 @@ export function parseCatchUpNoteRefs(value: unknown): CatchUpNoteRef[] {
 
 export class CatchUpStore {
   private panes = new Map<string, CatchUpPane>();
+  /** Detached sessions are invisible to the panel, agent board, and agent read tool. */
+  private saved = new Map<string, CatchUpPane>();
+  private bindings = new Map<string, BoundSession>();
   private loaded = false;
   private off: (() => void) | null = null;
   /** Each pane's last report, to drop a Stop the agent sent twice. */
@@ -247,6 +255,7 @@ export class CatchUpStore {
     this.load();
     this.sweepRecords();
     this.off = this.deps.subscribe((event) => this.onReport(event));
+    for (const binding of this.bindings.values()) this.attach(binding);
   }
 
   /** The panes of one workspace (every pane without one), newest first; none while off. */
@@ -312,19 +321,70 @@ export class CatchUpStore {
     return this.list(workspaceId);
   }
 
-  /**
-   * The user closed the pane: what it asked goes with it, also while the
-   * setting is off, so a pane closed then does not come back when it is
-   * turned on again. Off, with no file, this only looks for the file once.
-   */
+  /** The layout knows a resumed session before the agent writes its first report. */
+  sync(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
+    if (!workspaceId || typeof workspaceId !== "string") return;
+    for (const entry of entries) {
+      if (!entry || !entry.paneId || typeof entry.paneId !== "string") continue;
+      const { paneId, tabId, tabTitle, catchUpSession: session } = entry;
+      const before = this.bindings.get(paneId);
+      if (entry.excluded || !session || !catchUpSessionKey({ workspaceId, runtime: session.runtime, sessionId: session.sessionId })) {
+        if (before) this.forget(paneId);
+        continue;
+      }
+      if (before && before.workspaceId === workspaceId && before.runtime === session.runtime && before.sessionId === session.sessionId &&
+          before.tabId === tabId && before.tabTitle === tabTitle) continue;
+      const binding = { workspaceId, paneId, tabId, tabTitle, runtime: session.runtime, sessionId: session.sessionId };
+      this.bindings.set(paneId, binding);
+      if (this.enabled) this.attach(binding);
+    }
+  }
+
+  private attach(binding: BoundSession): void {
+    this.load();
+    const { workspaceId, paneId, tabId, tabTitle: title, sessionId, runtime } = binding;
+    const key = catchUpSessionKey(binding)!;
+    const current = this.panes.get(paneId);
+    const same = current && current.workspaceId === workspaceId && (!current.runtime || current.runtime === runtime) &&
+      (!current.sessionId || current.sessionId === sessionId);
+    if (same && current.sessionId && current.runtime && current.tabId === tabId && current.title === title) return;
+    if (current && !same) this.detach(current);
+    // A restart can leave the old pane in the active portion of the file.
+    const previous = [...this.panes.values()].find((pane) => pane.paneId !== paneId && !this.bindings.has(pane.paneId) && catchUpSessionKey(pane) === key);
+    if (previous) this.detach(previous);
+    const restored = this.saved.get(key);
+    this.saved.delete(key);
+    const pane = restored ?? (same ? current : null);
+    if (pane && this.now() - lastActive(pane) <= MAX_AGE_MS) {
+      this.panes.set(paneId, { ...pane, workspaceId, paneId, tabId, title, sessionId, runtime });
+    }
+    if (current || pane) {
+      this.save();
+      this.deps.changed(workspaceId);
+      if (current && current.workspaceId !== workspaceId) this.deps.changed(current.workspaceId);
+    }
+    if (!pane) void this.refresh(paneId);
+  }
+
+  private detach(pane: CatchUpPane): void {
+    this.panes.delete(pane.paneId);
+    this.lastReport.delete(pane.paneId);
+    this.explained.delete(pane.paneId);
+    this.dropRecord(pane);
+    // Before the runtime was stored, only Claude Code's hooks supplied an ID.
+    const session = pane.runtime === undefined && pane.sessionId ? { ...pane, runtime: "claude" as const } : pane;
+    const key = catchUpSessionKey(session);
+    if (key) this.saved.set(key, { ...applyCatchUpAskEnded(session, this.now()), running: [] });
+  }
+
+  /** Closing or replacing a pane forgets the route, but keeps unresolved asks for a real resume. */
   forget(paneId: string): void {
     this.load();
+    this.bindings.delete(paneId);
     const pane = this.panes.get(paneId);
-    this.lastReport.delete(paneId);
     if (!pane) return;
-    this.panes.delete(paneId);
+    this.detach(pane);
     this.save();
-    this.dropRecord(pane);
     if (this.enabled) this.deps.changed(pane.workspaceId);
   }
 
@@ -375,7 +435,7 @@ export class CatchUpStore {
     }
     const at = this.now();
     const current = this.panes.get(note.paneId);
-    if (current) {
+    if (current && current.workspaceId === workspaceId && current.sessionId === pane.sessionId && current.runtime === pane.runtime) {
       this.panes.set(note.paneId, applyCatchUpExplain(current, note.key, at));
       this.save();
       this.deps.changed(workspaceId);
@@ -425,98 +485,95 @@ export class CatchUpStore {
     return ours;
   }
 
-  /**
-   * A prompt that may be the user's own question: the pane gets a row for
-   * it, made now when this is the session's first word.
-   */
-  private askedPane(event: TerminalAgentReport, before: CatchUpPane | undefined): CatchUpPane | undefined {
-    if (event.kind !== "prompt" || typeof event.prompt !== "string") return before;
-    let adopted = false;
-    let base = before ?? { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionId: event.sessionId, sessionSince: event.at };
-    if (before && event.sessionId && before.sessionId && event.sessionId !== before.sessionId) {
-      // Another session's prompt in this pane. A nested `claude -p` run is
-      // never typed from the keyboard; a typed one is the session that took
-      // over the pane (after /clear or a restart), as its first report would.
-      if (event.typed !== true) return before;
-      this.dropRecord(before);
-      base = { ...withoutClosed(before), sessionId: event.sessionId, questions: [], answered: false, sessionSince: event.at };
-      adopted = true;
-      this.lastReport.delete(event.paneId);
+  /** A bounded transcript tail fills an empty resume, or a turn without native hooks (Pi and Grok). */
+  async refresh(paneId: string): Promise<void> {
+    const binding = this.bindings.get(paneId);
+    if (!this.enabled || !binding || !this.deps.messages || binding.runtime === "antigravity") return;
+    const before = this.panes.get(paneId);
+    if (before && binding.runtime !== "pi" && binding.runtime !== "grok") return;
+    const { workspaceId, runtime, sessionId, tabId, tabTitle } = binding;
+    const messages = await this.deps.messages(paneId, runtime, sessionId).catch(() => []);
+    // A close, a different session, or a real hook while the transcript was read wins.
+    if (!this.enabled || this.bindings.get(paneId) !== binding || this.panes.get(paneId) !== before) return;
+    const since = Math.max(this.now() - MAX_AGE_MS, before ? lastActive(before) : 0);
+    let next = before;
+    // Keep the final answer in each turn, leaving out in-progress commentary.
+    const tail = messages.slice(-40);
+    for (const [index, message] of tail.entries()) {
+      if (!message.at || message.at <= since || !message.text.trim()) continue;
+      const at = message.at;
+      if (message.role === "assistant" && tail[index + 1]?.role === "assistant") continue;
+      next ??= { ...emptyCatchUpPane(paneId, workspaceId, tabId, tabTitle, at), runtime, sessionId, sessionSince: at };
+      if (message.role === "user") {
+        const asked = applyCatchUpAsk(next, { prompt: message.text, at, sessionId, typed: true });
+        if (asked !== next) next = applyCatchUpPrompt(asked, at);
+      } else {
+        next = this.answer(next, message.text, at);
+      }
     }
-    const next = applyCatchUpAsk(base, {
-      prompt: event.prompt,
-      at: event.at,
-      sessionId: event.sessionId,
-      typed: event.typed === true,
-    });
-    return next === base && !adopted ? before : next;
+    if (!next || next === before) return;
+    this.panes.set(paneId, { ...next, running: [] });
+    this.save();
+    this.deps.changed(workspaceId);
   }
 
   private onReport(event: TerminalAgentReport): void {
-    if (event.kind === "prompt" && this.ownPrompt(event)) return;
-    const known = this.panes.get(event.paneId);
-    const before = this.askedPane(event, known);
-    if (event.kind === "prompt" || event.kind === "ended") {
-      this.lastReport.delete(event.paneId);
-      if (!before) return;
-      const asked = before !== known;
-      // A message the user sent may answer what was asked before it: those
-      // asks leave the panel at once, and the agent's next report keeps only
-      // those it asks again. An ended session asks nothing any more: its
-      // asks go at once. A nested session in the same pane (a `claude -p` run) neither answers
-      // nor ends what its agent asked, and a message from another session or
-      // Studio itself answers nothing.
-      const nested = Boolean(event.sessionId && before.sessionId && event.sessionId !== before.sessionId);
-      let next = nested || event.fromAgent ? before : event.kind === "prompt" ? applyCatchUpPrompt(before, event.at) : applyCatchUpAskEnded(applyCatchUpEnded(before), event.at);
-      const shown = asked || next !== before;
-      // What comes after an end is another session's, for the read tool;
-      // an end with nothing reported since the last one changes nothing.
-      if (event.kind === "ended" && (before.sessionSince === undefined || newestNoteAt(before) >= before.sessionSince)) next = { ...next, sessionSince: event.at };
-      if (next === known) return;
-      this.panes.set(event.paneId, next);
-      this.save();
-      if (shown) this.deps.changed(event.workspaceId);
+    const { paneId, workspaceId, tabId, tabTitle, at, kind } = event;
+    const known = this.panes.get(paneId);
+    const binding = this.bindings.get(paneId);
+    const prior = binding?.workspaceId === workspaceId ? binding : known?.workspaceId === workspaceId ? known : null;
+    const runtime = event.runtime ?? prior?.runtime ?? (event.sessionId ? "claude" : null);
+    const sessionId = event.sessionId ?? (runtime === prior?.runtime ? prior?.sessionId : null) ?? null;
+    const changed = known && (known.workspaceId !== workspaceId || (known.runtime && runtime !== known.runtime) ||
+      (known.sessionId && sessionId !== known.sessionId));
+    // One-shot subprocesses in a lead pane cannot end, answer or replace its turn.
+    if (changed && (kind === "ended" || (kind === "prompt" && !event.typed) ||
+        (kind === "report" && catchUpWaitingAsk(known) && known.runtime === runtime))) return;
+    if (kind === "ended") {
+      this.forget(paneId);
       return;
     }
-    if (typeof event.message !== "string" || !event.message.trim()) {
-      // A turn that ended with no message: a question waiting on it gets none.
-      const silent = before ? applyCatchUpAnswer(before, null, event.sessionId, event.at).pane : before;
-      if (!silent || silent === before) return;
-      this.panes.set(event.paneId, silent);
-      this.save();
-      this.deps.changed(event.workspaceId);
-      return;
+    if (kind === "prompt" && this.ownPrompt(event)) return;
+    if (changed) this.detach(known);
+    if (changed && binding) this.bindings.delete(paneId);
+    const key = catchUpSessionKey({ workspaceId, runtime, sessionId });
+    const resume = key ? this.saved.get(key) : undefined;
+    if (key) this.saved.delete(key);
+    const before = resume ?? (changed ? undefined : known);
+    const base = before ?? { ...emptyCatchUpPane(paneId, workspaceId, tabId, tabTitle, at), sessionSince: at };
+    let next: CatchUpPane = { ...base, paneId, workspaceId, tabId, title: tabTitle || base.title, runtime, sessionId };
+    if (event.typed && event.prompt && !event.fromAgent) {
+      next = applyCatchUpAsk(next, { prompt: event.prompt, at, sessionId, typed: true });
     }
-    const last = this.lastReport.get(event.paneId);
-    this.lastReport.set(event.paneId, { message: event.message, at: event.at });
-    // The same message again within seconds is one turn reported twice, not
-    // a question asked again.
-    if (last && last.message === event.message && event.at - last.at < REPEAT_MS) return;
-    const sessionId = event.sessionId ?? before?.sessionId ?? null;
-    // Another session in the same pane (a session first known now is not one).
-    const newSession = before?.sessionId != null && before.sessionId !== sessionId;
-    // The old session's record goes with it, as does a record left in a
-    // workspace the pane moved out of; its questions are not the new session's.
-    if (before && (newSession || before.workspaceId !== event.workspaceId)) this.dropRecord(before);
-    const base = before
-      ? newSession
-        ? { ...withoutClosed(before), questions: [], answered: false, sessionSince: event.at }
-        : before
-      : { ...emptyCatchUpPane(event.paneId, event.workspaceId, event.tabId, event.tabTitle, event.at), sessionSince: event.at };
+    if (kind === "prompt") {
+      this.lastReport.delete(paneId);
+      if (!event.fromAgent) next = applyCatchUpPrompt(next, at);
+      if (!changed && !resume && next.asked === base.asked && next.questions === base.questions && next.closed === base.closed) return;
+    } else if (event.message?.trim()) {
+      const last = this.lastReport.get(paneId);
+      this.lastReport.set(paneId, { message: event.message, at });
+      if (last && last.message === event.message && at - last.at < REPEAT_MS) return;
+      next = this.answer(next, event.message, at);
+    } else {
+      next = applyCatchUpAnswer(next, null, sessionId, at).pane;
+      if (!before && !changed && !next.asked) return;
+    }
+    this.panes.set(paneId, next);
+    this.save();
+    this.deps.changed(workspaceId);
+    if (known && known.workspaceId !== workspaceId) this.deps.changed(known.workspaceId);
+  }
+
+  private answer(base: CatchUpPane, message: string, at: number): CatchUpPane {
     // The answer to the user's question is on its row: the turn adds no Finished row
     // as well, unless it is a work report with Finished lines of its own.
-    const answer = applyCatchUpAnswer(base, event.message, event.sessionId, event.at);
-    const report = parseCatchUpReport(event.message);
-    const next = applyCatchUpReport(
-      { ...answer.pane, workspaceId: event.workspaceId, tabId: event.tabId, title: event.tabTitle || base.title, sessionId },
+    const answer = applyCatchUpAnswer(base, message, base.sessionId, at);
+    const report = parseCatchUpReport(message);
+    return applyCatchUpReport(
+      answer.pane,
       answer.answered && !(report.structured && report.finished.length) ? { ...report, finished: [], md: { ...report.md, finished: [], verified: [] }, body: null, onAnswerRow: true } : report,
-      event.at,
+      at,
     );
-    this.panes.set(event.paneId, next);
-    this.prune(event.at);
-    this.save();
-    this.deps.changed(event.workspaceId);
-    if (before && before.workspaceId !== event.workspaceId) this.deps.changed(before.workspaceId);
   }
 
   /** The Got it record of the pane's agent session, for the agent to read. */
@@ -552,7 +609,15 @@ export class CatchUpStore {
       if (now - lastActive(pane) > MAX_AGE_MS) drop(pane);
       else this.panes.set(pane.paneId, applyCatchUpAskedExpiry(pane, now));
     }
-    if (this.panes.size <= MAX_PANES) return;
+    for (const [key, pane] of this.saved) {
+      if (now - lastActive(pane) > MAX_AGE_MS) this.saved.delete(key);
+      else this.saved.set(key, applyCatchUpAskedExpiry(pane, now));
+    }
+    if (this.panes.size + this.saved.size <= MAX_PANES) return;
+    for (const [key] of [...this.saved].sort((a, b) => lastActive(a[1]) - lastActive(b[1]))) {
+      this.saved.delete(key);
+      if (this.panes.size + this.saved.size <= MAX_PANES) return;
+    }
     const oldest = [...this.panes.values()].sort((a, b) => lastActive(a) - lastActive(b));
     for (const pane of oldest.slice(0, this.panes.size - MAX_PANES)) drop(pane);
   }
@@ -619,7 +684,7 @@ export class CatchUpStore {
       if (stat.size > MAX_FILE_BYTES) why = `it is ${stat.size} bytes`;
       else {
         const text = fs.readFileSync(this.deps.file, "utf8");
-        let parsed: { version?: unknown; panes?: unknown } | null = null;
+        let parsed: { version?: unknown; panes?: unknown; saved?: unknown } | null = null;
         try {
           parsed = JSON.parse(text) as { version?: unknown; panes?: unknown };
         } catch (err) {
@@ -629,6 +694,13 @@ export class CatchUpStore {
           // A pane already held (a report that came while the file could not
           // be read) is newer than the file's copy and stays.
           for (const pane of parsed.panes) if (validPane(pane) && !this.panes.has(pane.paneId)) this.panes.set(pane.paneId, cleanPane(pane));
+          if (Array.isArray(parsed.saved)) {
+            for (const pane of parsed.saved) {
+              const key = validPane(pane) && catchUpSessionKey(pane);
+              if (key && !this.saved.has(key)) this.saved.set(key, cleanPane(pane));
+            }
+          }
+          this.prune(this.now());
           this.loaded = true;
           return;
         }
@@ -665,7 +737,13 @@ export class CatchUpStore {
     const size = (pane: CatchUpPane) => Buffer.byteLength(JSON.stringify(pane)) + 1;
     let total = 64;
     for (const pane of this.panes.values()) total += size(pane);
+    for (const pane of this.saved.values()) total += size(pane);
     if (total <= SAVE_MAX_BYTES) return;
+    for (const [key, pane] of [...this.saved].sort((a, b) => lastActive(a[1]) - lastActive(b[1]))) {
+      total -= size(pane);
+      this.saved.delete(key);
+      if (total <= SAVE_MAX_BYTES) return;
+    }
     const oldest = [...this.panes.values()].sort((a, b) => lastActive(a) - lastActive(b));
     for (const pane of oldest) {
       if (total <= SAVE_MAX_BYTES) break;
@@ -690,9 +768,10 @@ export class CatchUpStore {
   private save(): void {
     // Never over a file this run could not read yet.
     if (!this.loaded) return;
+    this.prune(this.now());
     this.fit();
     try {
-      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()] }));
+      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: [...this.panes.values()], saved: [...this.saved.values()] }));
     } catch (err) {
       this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
     }

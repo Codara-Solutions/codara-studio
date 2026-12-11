@@ -207,6 +207,7 @@ async function main() {
   const line = (type, extra = {}) =>
     JSON.stringify({ timestamp: "2026-10-11T10:00:00.000Z", type: "event_msg", payload: { type, turn_id: "u1", ...extra } });
   check("task_complete parses with its message", rollout.parseCodexRolloutLine(line("task_complete", { last_agent_message: "Done." }))?.lastAgentMessage === "Done.");
+  check("user_message carries the turn's prompt", rollout.parseCodexRolloutLine(line("user_message", { message: "Show me the changes." }))?.message === "Show me the changes.");
   check("other events are skipped", rollout.parseCodexRolloutLine(JSON.stringify({ type: "response_item", payload: { type: "message" } })) === null);
   const file = path.join(TMP, "rollout.jsonl");
   fs.writeFileSync(file, `${"x".repeat(70_000)}\n${line("task_started")}\n`);

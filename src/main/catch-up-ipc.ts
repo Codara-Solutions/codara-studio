@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
 import { codaraHome } from "./codara-home";
-import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult } from "./catch-up";
+import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult, type CatchUpStoreDeps } from "./catch-up";
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
 import { AGENT_SESSION_QUIET_INPUT_MS } from "./agent-sessions";
@@ -20,11 +20,21 @@ import { activeWindow } from "./notify/deliver";
 import { provideCatchUpRead } from "./preview-tools/catch-up";
 import * as pty from "./pty-manager";
 import { loadPreferences, onPreferenceChange } from "./preferences-store";
-import { noteTerminalUserInput, onTerminalAgentReport, terminalAgentHibernationEvidence } from "./terminal-agent-notify";
+import { noteTerminalUserInput, onTerminalAgentReport, onTerminalAgentTurnEnded, terminalAgentHibernationEvidence, type TerminalNotifyPaneEntry } from "./terminal-agent-notify";
 import { foregroundProcessGroup } from "./terminal-foreground";
 import { workspaceDataDir, workspaceDataRoot } from "./workspace-data";
 
 let store: CatchUpStore | null = null;
+let messages: CatchUpStoreDeps["messages"];
+
+/** Reuse the same pane-verified, local transcript reader as chat. */
+export function provideCatchUpMessages(reader: NonNullable<CatchUpStoreDeps["messages"]>): void {
+  messages = reader;
+}
+
+export function syncCatchUpPanes(workspaceId: string, entries: readonly TerminalNotifyPaneEntry[]): void {
+  store?.sync(workspaceId, entries);
+}
 
 const deliver = createAgentPaneDelivery({
   mailbox: leaveInPaneMailbox,
@@ -64,7 +74,12 @@ export function forgetCatchUpPane(paneId: string): void {
 export function registerCatchUpIpc(handle: IpcHandle): void {
   store = new CatchUpStore({
     file: join(codaraHome(), CATCH_UP_FILE),
-    subscribe: onTerminalAgentReport,
+    messages: (paneId, runtime, sessionId) => messages?.(paneId, runtime, sessionId) ?? Promise.resolve([]),
+    subscribe: (listener) => {
+      const reports = onTerminalAgentReport(listener);
+      const turns = onTerminalAgentTurnEnded(({ paneId }) => void store?.refresh(paneId));
+      return () => { reports(); turns(); };
+    },
     changed: (workspaceId) => {
       const win = activeWindow();
       if (!win || win.webContents.isDestroyed()) return;

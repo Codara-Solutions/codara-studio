@@ -9,6 +9,8 @@
 // shows, and scripts/test-catch-up.cjs runs both without the app.
 
 import type { AgentLine } from "./agent-status";
+import { KNOWN_PUBLIC_RUNTIMES, type PublicAgentRuntime } from "./agent-patterns";
+import { isSafeSessionId } from "./session-search";
 import type { NavigationTarget } from "./types";
 
 /** What one end-of-turn message says. */
@@ -119,13 +121,26 @@ export function catchUpResultKey(key: string, index: number): string {
 
 const RESULT_KEY_RE = /^(.*)#r(\d{1,3})$/s;
 
+export interface CatchUpSession {
+  runtime: PublicAgentRuntime;
+  sessionId: string;
+}
+
+/** A new pane can resume a conversation. A reused pane, or agy's --continue, can point anywhere. */
+export function catchUpSessionKey({ workspaceId, runtime, sessionId }: Pick<CatchUpPane, "workspaceId" | "runtime" | "sessionId">): string | null {
+  if (!workspaceId || !isSafeSessionId(sessionId) || !runtime || !KNOWN_PUBLIC_RUNTIMES.has(runtime)) return null;
+  if (runtime === "antigravity" && sessionId === "continue") return null;
+  return JSON.stringify([workspaceId, runtime, sessionId]);
+}
+
 export interface CatchUpPane {
   paneId: string;
   workspaceId: string;
   tabId: string;
   /** The pane's tab, as the agent's name. */
   title: string;
-  /** The agent session the last report came from, when its hooks say. */
+  runtime?: PublicAgentRuntime | null;
+  /** The session identified by the CLI or its restore pointer. */
   sessionId: string | null;
   questions: CatchUpQuestion[];
   finished: CatchUpItem[];

@@ -180,6 +180,7 @@ interface AgentTurn {
   announcedAt: number;
   /** The Catch-up feed already heard this turn's prompt (Codex, at Enter). */
   promptReported?: boolean;
+  typedPrompt?: string;
 }
 
 // "held": a turn held for its background work, announced once that work is
@@ -413,6 +414,7 @@ export interface TerminalNotifyPaneEntry {
   tabId: string;
   tabTitle: string;
   excluded: boolean;
+  catchUpSession?: import("@shared/catch-up").CatchUpSession;
   // Restore already knows which CLI owns this pane from its durable session
   // pointer, which avoids depending on a banner printed before attach.
   runtimeHint?: PublicAgentRuntime | null;
@@ -1936,6 +1938,8 @@ function codexCompleted(
   userInput: boolean | null,
   why: string,
   fromAgent = false,
+  input?: string,
+  sessionId: string | null = null,
 ): void {
   if (!rememberCodexTurn(w, turnId)) return;
   w.codexTurnSeen = true;
@@ -1950,7 +1954,10 @@ function codexCompleted(
   if (!repeat && submitted && !w.turn?.promptReported) {
     emitAgentReport(w, { kind: "prompt", sessionId: null, message: null, ...(fromAgent ? { fromAgent } : {}) });
   }
-  if (!repeat && typeof message === "string") emitAgentReport(w, { kind: "report", sessionId: null, message });
+  if (!repeat && typeof message === "string") {
+    const prompt = w.turn?.promptReported && w.lastSubmitSource === "typed" && !fromAgent ? w.turn.typedPrompt ?? input : undefined;
+    emitAgentReport(w, { kind: "report", sessionId, message, ...(prompt ? { typed: true, prompt } : {}) });
+  }
   w.state = "idle";
   w.codexIdleSince = null;
   // Codex 0.174 reports `done` before notify and then paints nothing more
@@ -2002,7 +2009,9 @@ function handleCodexNotify(w: PaneWatcher, now: number, payload: Record<string, 
   const userInput = Array.isArray(inputs) ? inputs.some((m) => typeof m === "string" && m.trim().length > 0) : null;
   // Taken also when the session file reported this turn first.
   const fromAgent = Array.isArray(inputs) && takeAgentInput(w, inputs);
-  codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent);
+  const newest = Array.isArray(inputs) ? inputs.at(-1) : null;
+  codexCompleted(w, now, stringField(payload, "turn-id"), payload["last-assistant-message"], userInput, "notify", fromAgent,
+    typeof newest === "string" ? newest : undefined, threadId);
 }
 
 function pollCodexRollout(w: PaneWatcher): void {
@@ -2025,6 +2034,10 @@ function handleCodexRolloutEvent(w: PaneWatcher, event: CodexRolloutEvent): void
   // (or from the turn the user just started) are news.
   const cutoff = Math.min(w.codexRolloutSince, w.turn?.startedAt ?? Infinity) - 2_000;
   if (event.at < cutoff) return;
+  if (event.type === "user_message") {
+    if (w.turn?.promptReported && w.lastSubmitSource === "typed" && event.at >= w.turn.startedAt) w.turn.typedPrompt = event.message;
+    return;
+  }
   const now = Date.now();
   if (!w.signals.codexRollout) {
     w.signals.codexRollout = true;
@@ -3110,6 +3123,7 @@ const turnEndListeners = new Set<(event: TerminalAgentTurnEnd) => void>();
  */
 export interface TerminalAgentReport {
   paneId: string;
+  runtime: PublicAgentRuntime | null;
   workspaceId: string;
   tabId: string;
   tabTitle: string;
@@ -3138,10 +3152,12 @@ function emitAgentReport(
   w: PaneWatcher,
   report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "fromAgent" | "interruptAt">,
 ): void {
-  if (reportListeners.size === 0 || w.excluded) return;
+  if (reportListeners.size === 0 || w.excluded || w.disposing || w.replayingTail) return;
   // A one-shot run beside the pane's own session says nothing for it.
   if (report.sessionId && w.leadSessionId && report.sessionId !== w.leadSessionId) return;
-  const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, ...report, at: Date.now() };
+  const record = w.runtime === "codex" ? latestSessionStart(w.paneId) : null;
+  const sessionId = report.sessionId ?? (record?.runtime === "codex" && record.active ? record.sessionId : null);
+  const event = { paneId: w.paneId, workspaceId: w.workspaceId, tabId: w.tabId, tabTitle: w.tabTitle, runtime: w.runtime, ...report, sessionId, at: Date.now() };
   for (const listener of reportListeners) {
     try {
       listener(event);
@@ -3160,6 +3176,9 @@ export function onTerminalAgentTurnEnded(listener: (event: TerminalAgentTurnEnd)
 
 function emitTurnEnded(w: PaneWatcher, failed: boolean, body: string | null, origin: DoneOrigin | null): void {
   const event = { paneId: w.paneId, failed, message: failed ? body : (w.finalMessage ?? body), at: Date.now() };
+  if (w.runtime === "antigravity" && event.message && event.message !== "The agent exited.") {
+    emitAgentReport(w, { kind: "report", sessionId: null, message: event.message });
+  }
   w.lastTurnEnd = { at: event.at, failed, origin: failed ? null : origin };
   stampWork(w, event.at, true);
   for (const listener of turnEndListeners) {

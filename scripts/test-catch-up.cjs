@@ -1270,18 +1270,77 @@ test("a pane closed while off does not come back; a Stop sent twice counts once"
   assert.deepEqual(later.store.list("ws-1"), []);
 });
 
-test("an ended session's asks leave at once, its results stay", ({ store: mod, temp }) => {
+test("an ended session leaves at once and resumes with its asks and results", ({ store: mod, temp }) => {
   const fx = storeFixture(mod, temp);
   fx.store.setEnabled(true);
   fx.emit({ kind: "report", message: FOUR_BLOCKS });
   fx.emit({ kind: "ended", message: null, sessionId: "nested-run" });
   assert.equal(fx.store.list("ws-1")[0].questions.length, 2, "another session ending in the pane is not this agent's");
   fx.emit({ kind: "ended", message: null });
+  assert.deepEqual(fx.store.list("ws-1"), []);
+  fx.store.sync("ws-1", [{ paneId: "new", tabId: "new", tabTitle: "Garden", catchUpSession: { runtime: "claude", sessionId: "s-1" } }]);
   const [pane] = fx.store.list("ws-1");
-  assert.deepEqual(pane.questions, []);
+  assert.equal(pane.questions.length, 2);
   assert.deepEqual(pane.running, []);
   assert.equal(pane.finished.length, 1);
-  assert.deepEqual(fx.changed, ["ws-1", "ws-1"]);
+  assert.deepEqual(fx.changed, ["ws-1", "ws-1", "ws-1"]);
+});
+
+test("close, restart and resume in a different split: the same session alone keeps its thread and unresolved asks", ({ store: mod, mod: shared, temp }) => {
+  const first = storeFixture(mod, temp);
+  first.store.setEnabled(true);
+  const target = (runtime, paneId, sessionId = "shared-id") => ({
+    paneId, tabId: "split", tabTitle: "Garden", excluded: false, catchUpSession: { runtime, sessionId },
+  });
+  const runtimes = ["claude", "codex", "grok", "pi", "antigravity"];
+  for (const runtime of runtimes) {
+    const session = { runtime, sessionId: "shared-id" };
+    first.emit({ ...session, kind: "prompt", prompt: `What changed in ${runtime}?`, typed: true });
+    first.emit({ ...session, kind: "report", message: FOUR_BLOCKS });
+    const [pane] = first.store.list();
+    first.store.noteGotIt("ws-1", [{ paneId: pane.paneId, key: pane.questions[0].key }]);
+    first.store.forget(pane.paneId);
+  }
+  const fresh = storeFixture(mod, temp);
+  fresh.store.setEnabled(true);
+  assert.deepEqual(shared.catchUpOpenQuestions(fresh.store.list()), {});
+  assert.deepEqual(fresh.store.readNotes("pane-1"), { openAsks: [], notes: [] });
+  fresh.store.sync("other", [target("pi", "wrong")]);
+  fresh.store.sync("ws-1", [target("pi", "fork", "other-id"), target("antigravity", "agy", "continue")]);
+  assert.deepEqual(fresh.store.list(), []);
+  fresh.store.sync("ws-1", runtimes.map((runtime) => target(runtime, runtime)));
+  assert.equal(fresh.store.list().length, runtimes.length);
+  for (const pane of fresh.store.list()) {
+    assert.equal(pane.runtime, pane.paneId);
+    assert.equal(pane.tabId, "split");
+    assert.equal(pane.asked[0].text, `What changed in ${pane.runtime}?`);
+    assert.equal(shared.catchUpListedQuestions(pane).length, 1, "the dismissed ask stays dismissed");
+    assert.deepEqual(pane.running, [], "old activity stays closed");
+  }
+  fresh.store.sync("ws-1", [target("pi", "pi", "new-session")]);
+  assert.equal(fresh.store.list().some((pane) => pane.paneId === "pi"), false, "same-pane replacement clears the rail before its first turn");
+  fresh.store.sync("ws-1", [target("pi", "pi")]);
+  assert.equal(fresh.store.list().length, runtimes.length);
+});
+
+test("a bounded transcript tail fills a resume; a late response cannot overwrite a new session", async ({ store: mod, temp }) => {
+  const requests = [];
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "catch-up.json"), subscribe: () => () => {}, now: () => 10 * MIN, changed: () => {},
+    messages: () => new Promise((resolve) => requests.push(resolve)),
+  });
+  const bind = (sessionId) => store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "grok", sessionId } }]);
+  store.setEnabled(true);
+  bind("old");
+  bind("new");
+  requests[1]([{ role: "user", text: "Which beds?", at: MIN }, { role: "assistant", text: "Reading.", at: 2 * MIN }, { role: "assistant", text: "The front beds.", at: 3 * MIN }]);
+  requests[0]([{ role: "assistant", text: "Watered the beds.", at: MIN }]);
+  await new Promise(setImmediate);
+  assert.deepEqual(store.list()[0].asked.map((entry) => [entry.text, entry.answer]), [["Which beds?", "The front beds."]]);
+  const update = store.refresh("p");
+  requests[2]([{ role: "assistant", text: "The front beds.", at: 3 * MIN }, { role: "assistant", text: "Should I water them?", at: 4 * MIN }]);
+  await update;
+  assert.equal(store.list()[0].questions.length, 1);
 });
 
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {

@@ -399,16 +399,16 @@ test("a pane saved before sessions were dated: the read tool starts at its newes
   const view = JSON.stringify(fresh.store.readNotes("pane-1", "s-1"));
   assert.match(view, /onions/);
   assert.doesNotMatch(view, /Watered/, "an older report may be a cleared session's");
-  // Two ends in a row: the second saves nothing and the panel hears of neither.
+  // Two ends in a row: only the first changes the panel or the file.
   fresh.clock.now = fx.clock.now + MIN;
   fresh.emit({ kind: "ended" });
-  const since = fresh.store.list("ws-1")[0].sessionSince;
+  assert.deepEqual(fresh.store.list("ws-1"), []);
   const written = fs.statSync(file).mtimeMs;
   fresh.clock.now += MIN;
   fresh.emit({ kind: "ended" });
-  assert.equal(fresh.store.list("ws-1")[0].sessionSince, since);
+  assert.deepEqual(fresh.store.list("ws-1"), []);
   assert.equal(fs.statSync(file).mtimeMs, written);
-  assert.deepEqual(fresh.changed, []);
+  assert.deepEqual(fresh.changed, ["ws-1"]);
 });
 
 async function build(dir, entry, name) {
