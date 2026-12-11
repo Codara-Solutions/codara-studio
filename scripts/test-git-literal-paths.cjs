@@ -254,6 +254,8 @@ test("a commit's file list stays from the root when diff.relative is set", async
   assert.ok(paths.includes("[ab].ts"), paths.join("\n"));
   const lines = texts(await getCommitFileDiff(sub, "HEAD", "sub/[ab].ts"));
   assert.ok(lines.includes("+new sub/[ab].ts"), lines.join("\n"));
+  const above = texts(await getCommitFileDiff(sub, "HEAD", "[ab].ts"));
+  assert.ok(above.includes("+new [ab].ts"), above.join("\n"));
 });
 
 test("a split-commit group holding [ab].ts diffs only that file", async ({ computeGitStatus, groupDiff }) => {
