@@ -485,7 +485,8 @@ test("a background agent's row says where the work is and opens that session", a
     await expect(notice).toBeVisible({ timeout: 10_000 });
     // Its row in the Agents view goes to the session too, not to this worktree.
     await page.getByRole("tab", { name: /^Agents/ }).click();
-    await page.locator(".agent-inbox-row", { hasText: "background row" }).first().click();
+    await page.locator("[data-agent-subagents-chip]").click();
+    await page.locator("[data-agent-subagent]", { hasText: /background[ -]row/ }).click();
     await expect(page.locator(`[data-terminal-pane-id="${coordinator.paneId}"]:visible`)).toBeVisible({ timeout: 10_000 });
   } finally {
     await app.close().catch(() => undefined);

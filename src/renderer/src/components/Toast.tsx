@@ -6,6 +6,7 @@ import type {
   ResolvedRunQuestion,
 } from "@shared/types";
 import { accentVar, kindMeta, type NotifyGlyph } from "../notifications/kinds";
+import { questionRunId } from "../notifications/center-view";
 import type { NavigateTo } from "../notifications/routing";
 import {
   isNotificationTargetViewed,
@@ -72,10 +73,7 @@ const localReveals = new Map<string, string>();
 export interface ToastHostProps {
   // Routes a clicked card to its target (run chat / terminal pane / loom).
   navigateTo?: NavigateTo;
-  // Resolve the manager's open-question options for a run so a "run.blocked"
-  // toast can offer one-click answers. The NotifyEvent from main only
-  // carries the runId — the options live in the run state, so the App
-  // resolves them in the renderer (global runs feed + findOpenQuestion).
+  // Show the answer hint only while the automation's question is still open.
   resolveQuestion?: (runId: string) => ResolvedRunQuestion | null;
   // The exact workbench surface currently visible to the user.
   activeView: ActiveNotificationView;
@@ -321,24 +319,8 @@ function ToastCard({
   const [entered, setEntered] = useState(false);
 
   const meta = kindMeta(toast.kind);
-  // Resolve the manager's open-question options for a blocked-run toast.
-  // Only "run.blocked" events carry a pending question, and the runId lives
-  // on the navigation target; everything else renders no answer buttons.
-  // A blocked run OR a blocked loom iteration both carry an answerable question
-  // on their runId. The main-process blocker contract preserves the Loom seam.
-  const questionRunId =
-    toast.kind === "run.blocked" && toast.target.type === "run"
-      ? toast.target.runId
-      : toast.kind === "automation.blocked" && toast.target.type === "automation"
-        ? (toast.target.runId ?? null)
-        : null;
-  const resolvedQuestion =
-    questionRunId && resolveQuestion ? resolveQuestion(questionRunId) : null;
-  // Still resolved, so an already-answered or expired question does not claim
-  // to be waiting — but the options themselves stay in the run. A toast is a
-  // summons, not a ballot: shown here the choices lose the reasoning that gives
-  // them meaning, and the fourth option was being dropped outright.
-  const waitingOnAnswer = resolvedQuestion !== null;
+  const runId = questionRunId(toast);
+  const waitingOnAnswer = runId && resolveQuestion?.(runId);
 
   // Three semantic treatments, driven by `tone`: an agent ASKING for input
   // (warning, amber) and a genuine FAILURE (danger, red) must not look

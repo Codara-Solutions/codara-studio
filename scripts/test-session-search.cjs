@@ -874,7 +874,7 @@ async function pickerTests(m, work) {
     assert.equal(m.coraRunKind(run({ workflow: { name: "w" } })), "workflow-run");
 
     // A chat opens as its chat, and goes to its tab when one shows it.
-    assert.deepEqual(m.coraPrimary(m.coraRunFacts(run(), null, false)), { action: "open-chat", label: "Open chat" });
+    assert.deepEqual(m.coraPrimary(m.coraRunFacts(run(), null, false)), { action: "open-chat", label: "Open transcript" });
     assert.equal(m.coraPrimary(m.coraRunFacts(run(), null, true)).label, "Go to its tab");
     // A pass its Loom still lists opens in the hub; one it does not is read here.
     const listed = m.coraRunFacts(run(loom), jobs(["run-a"]), false);
@@ -918,17 +918,17 @@ async function pickerTests(m, work) {
     // The confirm names what goes: every pass that ran in this run, and what Cora learned.
     assert.equal(
       m.coraDeleteConfirm(listed),
-      "Deletes this run and its saved output from this computer, with what Cora learned from it. Its Loom and its other passes stay.",
+      "Deletes this run and its saved output from this computer, including memories saved from it. Its Loom and its other passes stay.",
     );
     const shared = m.coraRunFacts(run(loom), jobs(["run-a", "run-b", "run-a", "run-a"]), false);
     assert.equal(shared.passCount, 3);
     assert.equal(
       m.coraDeleteConfirm(shared),
-      "Deletes these 3 passes, which ran in this one run, and their saved output from this computer, with what Cora learned from them. Its Loom stays.",
+      "Deletes these 3 passes, which ran in this one run, and their saved output from this computer, including memories saved from them. Its Loom stays.",
     );
     assert.match(m.coraDeleteConfirm(m.coraRunFacts(run({ workflow: { name: "w" } }), null, false)), /Its workflow and its other runs stay/);
     assert.match(m.coraDeleteConfirm(m.coraRunFacts(run(), null, false)), /^Deletes this chat/);
-    assert.match(m.coraDeleteConfirm(m.coraRunFacts(run(loom), [], false)), /learned from it\. Its other passes stay\.$/, "a deleted Loom is not said to stay");
+    assert.match(m.coraDeleteConfirm(m.coraRunFacts(run(loom), [], false)), /memories saved from it\. Its other passes stay\.$/, "a deleted Loom is not said to stay");
 
     // Main refuses the same shapes under the run's queue.
     assert.equal(m.liveRunDeleteRefusal(run({ status: "running" }), []), m.RUN_IS_WORKING);

@@ -74,53 +74,45 @@ Sign in with Claude or ChatGPT in your browser. The guide uses the same
 sign-in as Settings, Agents, so everything in [accounts.md](./accounts.md)
 applies. Grok accounts can be added later from Settings.
 
-This step also offers **Install Pi**, which installs the Pi coding agent that
-Cora runs on (`npm install -g @earendil-works/pi-coding-agent`). It is
-optional: until you install Pi, Cora uses a Pi build bundled with the app.
-
-### Explore Studio
-
-The tour opens the real surfaces one at a time, with a small guide beside
-them: Cora, the terminal, the browser, files, automations and the whiteboard.
-It never sends a prompt to an agent or runs a command for you.
+If you use Pi, choose **Install Pi** or install the CLI separately with
+`npm install -g @earendil-works/pi-coding-agent`.
 
 ## Your first session
 
-Once the guide is done, try these in your workspace:
+1. Open a workspace and choose **New session**. Pick **Chat** or
+   **Terminal**, then choose Claude Code, Codex, Grok, Pi or Antigravity.
+   Use **Open shell** if you prefer to type the command yourself.
+2. Start a request in Chat. Use Shift+Enter for another line. Choose
+   **Terminal** to check the running process, then return to **Chat**.
+   An unsent draft stays in the composer while you switch views.
+3. Use Terminal to sign in or answer a CLI prompt. Studio also directs
+   input there for remote workspaces, Windows and any pane where it
+   cannot confirm which program would receive your text.
+4. Open **Resume a session** or **View all** to find earlier work.
+   [Session search](./agent-session-search.md) explains what each CLI saves.
+   The active chat follows recent transcript messages where available.
+   Antigravity shows terminal output in place of a role-by-role transcript.
 
-1. **A terminal.** Press Cmd+T (Ctrl+T on Windows and Linux) and run
-   `claude`, `codex`, `grok` or `pi` as you normally would.
-2. **An agent pane.** Open the **+** menu in the tab bar and pick
-   **Claude agent**, **Codex agent**, **Grok agent** or **Pi agent**.
-   A new session starts right away in its own tab. To pick up an earlier
-   one, open **Sessions** at the top of the rail, search for it and click
-   it (see [Agent session search](agent-session-search.md)).
-3. **Cora.** Click **Cora** in the tab bar and describe a small change.
-   Cora plans it, runs workers in their own panes, and shows progress on the
-   chat's board.
-4. **The browser.** Ask an agent to open your app in the browser and check
-   its work. It uses the `codara_preview_*` tools listed in
-   [mcp-tools.md](./mcp-tools.md).
+### Catch up on a session
 
-### In the Cora chat
+Select a pane to see its pending questions and recent turns under the
+file tree. Open a file to see an overview of the workspace. If you resume
+the same CLI session in that workspace, Studio can restore its recent
+thread and pin when the CLI supplies a stable conversation ID.
 
-- **No account yet.** The welcome screen says when no Claude, ChatGPT or Grok
-  account is connected (and OpenRouter is not set up) and opens Settings,
-  Agents for you. New chats default to a model from an account you have
-  connected.
-- **A turn that fails** shows as a failure, with **Retry** in the composer
-  and, when the cause is a missing or signed-out account, **Open accounts**.
-- **Stop.** The stop button, or Cmd+. (Ctrl+. on Windows and Linux), ends the
-  current turn and its live workers. A turn that has printed nothing for 90
-  seconds, with no tool running, says so.
-- **Running commands** show their latest output and how long they have been
-  running, under the row.
-- **Workers.** A running step lists its workers; **Open terminal** jumps to a
-  worker's pane.
-- **Files.** Type `@` to mention any file in the workspace. Paths in Cora's
-  answers, as links or as `inline/code.ts`, open in the editor.
-- **Find.** Cmd+F (Ctrl+F) in the chat searches the conversation; the history
-  button searches old chats by title and message text.
+Try asking a connected agent to “Pin the test command in Catch-up as a
+snippet.” **Copy** copies the exact text. **Dismiss** clears the note.
+Each session has room for one pin. The local thread works without an
+extra model call. [Studio tools](./mcp-tools.md) describes the pin and
+how agents can leave each other short notes in a workspace.
+
+### Existing runs and automations
+
+Use **+** and **Run history** to read a previous Cora conversation.
+For existing jobs, **Tools & skills** and **Legacy runner** open their
+profiles, memory and worker settings. Select a harness, model and effort
+in an automation's worker settings to use a CLI instead. A worker that
+requires per-tool restrictions needs the bundled runner to enforce them.
 
 Keyboard shortcuts are in
 [shortcuts-and-settings.md](./shortcuts-and-settings.md), and

@@ -83,8 +83,16 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     const [stamp] = await readdir(backupRoot);
     const manifest = JSON.parse(await readFile(join(backupRoot, stamp, "manifest.json"), "utf8"));
     expect(JSON.stringify(manifest)).toContain(".claude.json");
-    const mcpConfig = JSON.parse(await readFile(join(home, "integrations", "claude", "mcp-studio.json"), "utf8"));
-    expect(Object.keys(mcpConfig.mcpServers)).toEqual(["codara-studio"]);
+    // The per-launch config is published after the old global entries are removed.
+    const config = join(home, "integrations", "claude", "mcp-studio.json");
+    await expect.poll(async () => {
+      try {
+        return Object.keys(JSON.parse(await readFile(config, "utf8")).mcpServers);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+        throw error;
+      }
+    }, { timeout: 20_000 }).toEqual(["codara-studio"]);
 
     await page.getByRole("button", { name: "Settings", exact: true }).click({ force: true });
     const settings = page.getByRole("dialog", { name: "Settings" });
@@ -93,7 +101,8 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Tools, skills and memory" }).first().click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "Tools, skills and memory" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     const claude = dialog.getByRole("switch", { name: "Codara Studio tools for the Claude CLI" });

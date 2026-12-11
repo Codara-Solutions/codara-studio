@@ -79,7 +79,7 @@ export default function SkillsSection({
           <>
             {loading || totalGroups === 0 ? null : (
               <span style={countStyle} title="Read from Codara's own skill folder and the Claude, Codex, .agents and .pi skill folders">
-                {activeCount} of {totalGroups} on for Cora and workers
+                {activeCount} of {totalGroups} on for legacy jobs
               </span>
             )}
             {origins ? <CheckUpdatesButton view={origins} /> : null}
@@ -106,7 +106,7 @@ export default function SkillsSection({
 
       <div className="agent-capability-list" style={listStyle}>
         {totalGroups > 0 || loading ? (
-          <TableHeader template={SKILL_GRID} labels={["Skill", "Cora and workers", "Claude CLI", "Codex CLI", ""]} />
+          <TableHeader template={SKILL_GRID} labels={["Skill", "Legacy jobs", "Claude CLI", "Codex CLI", ""]} />
         ) : null}
         {loadError ? (
           <ErrorRow text={`Could not read your skill folders: ${loadError}`} onRetry={onRetry} />
@@ -195,14 +195,14 @@ function SkillRow({
         </div>
         {origins ? <SkillOriginLine name={group.name} statuses={originsForGroup(group, origins.index)} view={origins} /> : null}
         {systemSkill ? (
-          <div style={{ ...rowNoteStyle, marginTop: 3 }}>A bundled Codex system skill: Codex uses it, Cora does not load it.</div>
+          <div style={{ ...rowNoteStyle, marginTop: 3 }}>A bundled Codex system skill: Codex uses it, the legacy runner does not load it.</div>
         ) : null}
       </div>
-      <Cell label="Cora and workers" title={enabled ? `Cora and Pi workers can load ${group.name}` : `${group.name} is switched off`}>
+      <Cell label="Legacy jobs" title={enabled ? `The legacy runner and Pi workers can load ${group.name}` : `${group.name} is switched off`}>
         <Switch
           checked={enabled}
           onChange={(next) => onToggle(group, next)}
-          ariaLabel={`Let Cora and workers use ${group.name}`}
+          ariaLabel={`Let legacy jobs use ${group.name}`}
         />
       </Cell>
       <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />

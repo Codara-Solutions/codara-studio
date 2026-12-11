@@ -102,7 +102,7 @@ import {
 } from "./openrouter-config";
 import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
-import { streamGrep, type StreamGrepHandle } from "./search/grep";
+import type { StreamGrepHandle } from "./search/grep";
 import { remoteStreamGrep } from "./remote/remote-search";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
 import type {
@@ -208,7 +208,7 @@ import {
   type TerminalNotifyPaneEntry,
 } from "./terminal-agent-notify";
 import { registerAgentBoardIpc } from "./agent-board";
-import { forgetCatchUpPane, registerCatchUpIpc } from "./catch-up-ipc";
+import { forgetCatchUpPane, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -532,6 +532,7 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
+import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -3201,8 +3202,8 @@ export function registerIpc(): void {
   handle(
     "scheduler:create",
     async (_e, input: CreateScheduledJobInput): Promise<ScheduledJob> => {
-      const { createJob } = await getScheduler();
-      return createJob(input);
+      const { createAutomation } = await getScheduler();
+      return createAutomation(input);
     },
   );
 
@@ -3447,6 +3448,8 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
+  handle("paneChat:read", async (_e, target: PaneChatTarget) => (await import("./pane-chat")).readPaneChat(target));
+  handle("paneChat:act", async (_e, action: PaneChatAction) => (await import("./pane-chat")).actOnPaneChat(action));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });
@@ -4025,6 +4028,7 @@ export function registerIpc(): void {
     ) => {
       const states = syncTerminalNotifyPanes(input);
       if (Array.isArray(input?.panes)) {
+        syncCatchUpPanes(input.workspaceId, input.panes);
         trackTerminalScrollbackPanes(
           input.panes
             .filter((pane) => pane && !pane.excluded && typeof pane.paneId === "string")
@@ -4034,10 +4038,13 @@ export function registerIpc(): void {
       return states;
     },
   );
-  handle("terminalNotify:snapshot", async () => terminalAgentStateSnapshot());
+  handle("terminalNotify:snapshot", async (_event, paneId?: string) =>
+    terminalAgentStateSnapshot(undefined, paneId),
+  );
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.
+  provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneChatMessages(...args));
   registerCatchUpIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
@@ -4206,7 +4213,8 @@ export function registerIpc(): void {
       const searchId = `search-${Date.now().toString(36)}-${(searchCounter++).toString(36)}`;
       const hitChannel = `search:hit:${searchId}`;
       const doneChannel = `search:done:${searchId}`;
-      const handle = (remote ? remoteStreamGrep : streamGrep)(
+      const start = remote ? remoteStreamGrep : (await import("./search/grep")).streamGrep;
+      const handle = start(
         opts,
         // streamGrep batches hits, so each message carries an array — keeps
         // a 2000-hit search to a handful of IPC sends.

@@ -83,6 +83,7 @@ import { processStartTime, SESSION_LOSS_KILL_AFTER_MS, SOCKET_WAIT_MS, spawnDeta
 import { sleepingAgentPanes } from "./agent-hibernation";
 import { agentProcessForPane, createCodexSessionTracker } from "./codex-session-tracker";
 import { createPiSessionTracker } from "./pi-session-tracker";
+import { setInboxPiRefresh } from "./session-inbox-live";
 import { listProcessesWithCommands } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
 import {
@@ -1913,24 +1914,6 @@ app.whenReady().then(async () => {
     } catch (err) {
       console.warn("[main] scheduler failed to start:", err);
     }
-    try {
-      // Cora Board. Purely event-driven: when cards are queued on a chat's
-      // board and that chat's manager is idle, the nudge hands them to the
-      // manager. Deliberately does nothing at boot — like the queue above, a
-      // restart is not consent to start agents; still-queued cards are picked
-      // up on the next board change or user interaction.
-      //
-      // ORDERING IS LOAD-BEARING: this must start AFTER every recovery pass
-      // above (manager-turn recovery, settled-run completion, restart pause,
-      // direct-run recovery, scheduler, queue reconcile). The nudge treats a
-      // run's first event of the session as a board check; started earlier,
-      // recovery's own status events would count as that first event and turn
-      // a restart into consent to nudge idle runs with queued cards.
-      const { startBoardNudge } = await import("./orchestration/board-nudge");
-      await startBoardNudge();
-    } catch (err) {
-      console.warn("[main] board nudge failed to start:", err);
-    }
   })();
 
   // macOS dock-click / app re-activation. In background mode the window still
@@ -2078,6 +2061,7 @@ const piSessionTracker = createPiSessionTracker({
       .map((session) => ({ paneId: session.id, pid: session.pid, generationId: session.generationId }));
   },
 });
+setInboxPiRefresh(piSessionTracker.refresh);
 
 // Electron does NOT await async before-quit listeners, so everything after the
 // first await would race process teardown — dropping the final flushAllStores()

@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Chat tabs all read "Cora" on purpose (short first prompts made truncated
-// labels), so the hover text is what tells parallel chats apart.
+// The hover text distinguishes parallel run transcripts.
 //
 //   node scripts/test-chat-tab-tooltip.cjs
 //
@@ -21,7 +20,7 @@ const useTabs = read("src/renderer/src/tabs/useTabs.ts");
 const types = read("src/renderer/src/tabs/types.ts");
 const tabBar = read("src/renderer/src/tabs/TabBar.tsx");
 
-assert.match(app, /const CHAT_TAB_LABEL = "Cora";/);
+assert.match(app, /const CHAT_TAB_LABEL = "Run";/);
 assert.match(
   app,
   /function chatTabTooltip\(run: RunState\): string \{\s*const title = run\.title\?\.trim\(\) \|\| CHAT_TAB_LABEL;\s*return `\$\{title\} · \$\{describeRunStatus\(run\)\.label\}`;/,

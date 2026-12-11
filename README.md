@@ -1,10 +1,8 @@
 # Codara Studio
 
-Codara Studio is a desktop app for working with AI coding agents. It puts
-your terminals, your agent CLIs (Claude Code, Codex, Grok and Pi), a built-in
-browser the agents can drive, and an orchestrating agent called **Cora** in
-one window, so you can hand off work, watch it happen, and step in when an
-agent needs you.
+Codara Studio is a desktop app for working with Claude Code, Codex, Grok,
+Pi and Antigravity. Switch between a chat and the live terminal in a single
+session. Keep the editor, browser and Git changes alongside the conversation.
 
 It is for developers who already use terminal coding agents and want one
 place to run several of them side by side, across projects and accounts.
@@ -24,62 +22,52 @@ place to run several of them side by side, across projects and accounts.
   workspace per project folder, local or over SSH. Shell integration for zsh,
   bash and PowerShell lets Codara tell when a command or an agent turn starts
   and ends. Your shell startup files are never edited.
-- **Agent CLIs in panes.** The **+** menu opens a Claude Code, Codex, Grok,
-  Pi or Antigravity (`agy`) pane in one click. Codara notices when one of them
-  finishes a turn or needs you, even in a background workspace.
-- **Cora, a chat with Pi that can also orchestrate.** A focused request (a
-  question, a small fix) is a direct chat: one Pi agent does each turn and
-  answers you itself, with your global agent rules, the project's
-  instruction files and the MCP servers you chose for Cora. Broader
-  work goes to Cora's manager, which plans it, hands pieces to Claude, Codex,
-  Grok or Pi workers in their own panes, checks the results, and asks you
-  only when it must. Every chat has a kanban board and a whiteboard that you
-  and Cora both edit.
-- **A browser agents can use.** A real Chromium tab that Claude Code, Codex,
-  Grok and Cora drive through Codara's MCP tools: navigate, click, type, take
-  screenshots, read the console and network.
-- **Automations.** Reusable graphs of agent workers and plain steps (shell,
-  script, HTTP, file, notification) that run on a schedule, on a git or folder
-  event, or on demand, with budgets and loop limits.
+- **Chat and Terminal.** Start or resume an agent from **New session**.
+  Both views follow the same process, account and working directory.
+  Use Terminal for sign-in, permissions and interactive prompts.
+- **Catch-up.** The right panel follows the selected session. See pending
+  questions, recent answers and a short note or copyable snippet an agent
+  can leave for you. When you open a file, see the workspace overview.
+- **A browser agents can use.** Agents connected to Studio's MCP server
+  can navigate, take screenshots and read the console and network.
+- **Automations.** Choose a CLI, model and effort for each worker. Combine
+  workers with shell, script, HTTP, file or notification steps and run the
+  graph on demand, on a schedule or on a Git or folder event.
+
 - **Several accounts per CLI.** Keep more than one Claude, ChatGPT or Grok
   sign-in and switch which one is Active. For Claude Code and Codex a switch
   works like `/login` as another account, so your settings, history and MCP
   sign-ins stay put.
-- **Everything else you need nearby.** A code editor, file search, git and
-  GitHub pull requests, usage and cost meters, desktop notifications, a `cora`
-  CLI to drive Cora from any terminal, and optional pairing with the Codara
-  phone app to follow and answer from anywhere.
+- **Workspace tools.** A code editor, file search, Git and GitHub pull
+  requests, usage and cost meters, desktop notifications, and optional
+  pairing with the Codara phone app.
 
 ## Quick start
 
 1. Install the app and open it. A first-run guide checks your tools (Git,
    Python 3, Node.js, Claude Code, Codex), connects an account, and helps you
    pick a project folder. See [Getting started](./docs/getting-started.md).
-2. Open a terminal with Cmd+T (Ctrl+T on Windows and Linux) and run `claude`,
-   `codex`, `grok` or `pi` as usual, or pick one from the **+** menu.
-3. Click **Cora** in the tab bar and describe what you want done.
-4. Ask any agent to check its work in the browser: the Codara Studio MCP
-   server is given to the Claude Code, Codex and Grok sessions Codara starts.
+2. Choose **New session**, pick **Chat** or **Terminal**, then your CLI.
+   To open a plain shell, use Cmd+T on Mac or Ctrl+T on Windows and Linux.
+3. Try a short request. Switch views in the pane to see the same agent
+   without starting a second process. Some sessions require Terminal for
+   input, including SSH sessions and sessions on Windows.
+4. Ask a connected agent to pin a command in Catch-up. **Copy** puts the
+   text on your clipboard. It never runs the command.
 
-To connect to your agents, Codara passes its MCP server and hooks on the
-command line of each session it starts, and never edits your own Claude
-Code or Codex config unless you turn on **Codara tools in other apps**. The
-server can be switched off for each CLI in the Capability Center (the
-**Tools** button in the Cora composer). Every file Codara touches outside its own
-`~/.codarastudio` folder is listed in
-[docs/on-your-machine.md](./docs/on-your-machine.md).
+**Tools & skills** in the launcher opens the Capability Center. Review
+which CLIs receive Studio tools, or open **Legacy runner** for the settings
+of existing jobs. [On your machine](./docs/on-your-machine.md) lists the
+files Studio touches.
 
-Cora runs on the [Pi coding agent](https://www.npmjs.com/package/@earendil-works/pi-coding-agent)
-(`@earendil-works/pi-coding-agent`, 0.85.1 or newer). Install it with
-`npm install -g @earendil-works/pi-coding-agent` or with **Install Pi** in
-Settings, Agents, and update it yourself whenever you like; until you do,
-Cora runs on a Pi build bundled with the app. The same `pi` works in any
-terminal.
+Open **+**, then **Run history** to read an archived Cora conversation.
+Existing jobs keep their original worker until you choose a new one.
+The standalone CLI and bundled runner remain available for compatibility.
 
 ## Accounts in brief
 
-Each account is one sign-in (Claude, ChatGPT or Grok) that both Cora and the
-matching terminal tool use. One account per CLI is the **Active** one.
+Each account is one sign-in with Claude, ChatGPT or Grok. Chat and Terminal
+share the active account of the CLI running in that session.
 
 - **Claude Code and Codex** run every account in your own `~/.claude` and
   `~/.codex`. Switching the Active account works like `/login` as another
@@ -89,9 +77,7 @@ matching terminal tool use. One account per CLI is the **Active** one.
   makes it the Active one within a minute.
 - **Grok** keeps a private home per managed account.
 - **Pi** panes use your own `~/.pi` and its own sign-ins.
-- Codara is the one refresher of a Claude login: while Studio runs, it renews
-  the Active login before Claude Code would, and Cora asks Codara instead of
-  refreshing its own copy.
+- While Studio runs, it refreshes the active Claude login.
 
 Manage accounts in Settings, Agents, or with `cora studio auth`. The full story is in
 [docs/accounts.md](./docs/accounts.md).

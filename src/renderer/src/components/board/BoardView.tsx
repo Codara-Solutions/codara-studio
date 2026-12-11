@@ -10,15 +10,11 @@ import {
   parseBoardCardDrag,
   peekBoardCardDrag,
 } from "./boardDrag";
+import { useOptionalSelectionRouting } from "../../routing/SelectionRoutingContext";
 import { keyInsideModal } from "../../shortcuts/modal-keys";
 
-// The Cora Board: THIS chat's kanban. All persisted state lives on the run
-// (RunState.board) behind the main-process board IPC — this view loads it
-// once, subscribes to board:changed, and writes every user action through the
-// revision-guarded board.update (optimistic apply, adopt the store's board on
-// conflict). Queueing a card is the "go" signal: main nudges this chat's Cora,
-// which enriches the card into a worker prompt, spawns workers, and moves the
-// card through the lanes.
+// The persisted "queued" status is a manual To do column. Moving a card
+// changes only the board. A draft can be opened separately from its detail.
 //
 // On a DRAFT chat (run === null) the board renders empty and fully local; the
 // first card mutation calls onCreateBoardRun, which mints the run (without
@@ -43,9 +39,6 @@ interface Props {
   // cards on its board. The caller owns tab promotion; this component gets
   // remounted keyed to the new run when it lands.
   onCreateBoardRun: (cards: BoardCard[]) => Promise<void>;
-  // Switches the chat surface back to the conversation so the user can answer
-  // the question a blocked card is waiting on. Absent: no Answer button.
-  onOpenChat?: () => void;
 }
 
 interface ColumnSpec {
@@ -60,7 +53,7 @@ interface ColumnSpec {
 
 const COLUMNS: ColumnSpec[] = [
   { key: "idea", label: "Ideas", statuses: ["idea"], dropStatus: "idea", composer: true },
-  { key: "queued", label: "Queued", statuses: ["queued"], dropStatus: "queued", composer: true },
+  { key: "queued", label: "To do", statuses: ["queued"], dropStatus: "queued", composer: true },
   { key: "running", label: "In progress", statuses: ["running"], dropStatus: "running" },
   { key: "blocked", label: "Needs input", statuses: ["blocked"], dropStatus: "blocked" },
   { key: "review", label: "Review", statuses: ["review", "failed"], dropStatus: "review" },
@@ -92,8 +85,8 @@ const LANE_TINT: Record<string, string> = {
 // itself, replacing the old board-wide instruction banner.
 const LANE_HINTS: Record<string, string> = {
   idea: "Capture ideas here. A title or a pasted screenshot is enough.",
-  queued: "Queue a card and Cora picks it up.",
-  running: "Cards Cora's workers are building.",
+  queued: "Move cards here to plan your next task.",
+  running: "Work in progress.",
   blocked: "Cards waiting on an answer from you.",
   review: "Finished work to look over.",
   done: "Nothing shipped yet.",
@@ -116,7 +109,6 @@ export default function BoardView({
   onOpenCardRun,
   onOpenWorkerTerminal,
   onCreateBoardRun,
-  onOpenChat,
 }: Props) {
   const runId = run?.id ?? null;
   const [board, setBoard] = useState<RunBoard | null>(runId ? null : EMPTY_BOARD);
@@ -252,10 +244,8 @@ export default function BoardView({
   // write on the serialized chain. Each write sends the revision the PREVIOUS
   // accepted write produced (chainRevision), so back-to-back actions inside
   // one round trip aren't falsely rejected as conflicts — the conflict notice
-  // fires only when the store genuinely moved under us (Cora edits this board
-  // too), in which case the store's board is adopted and any still-queued
-  // writes (computed against now-superseded state) are dropped via the
-  // generation bump.
+  // fires only when the store genuinely moved under us. Adopt the store's
+  // board and drop queued writes based on superseded state.
   const commit = useCallback(
     (cards: BoardCard[]) => {
       const current = boardRef.current;
@@ -507,7 +497,7 @@ export default function BoardView({
     [commit],
   );
 
-  // One-click lane hop (Queue an idea, mark Review done, retry a failure):
+  // One-click lane hop (Move an idea to To do or mark a review done):
   // appends to the end of the target lane so drag stays the precise tool and
   // the button stays the fast one.
   const advanceCard = useCallback(
@@ -601,7 +591,7 @@ export default function BoardView({
   }, [run]);
 
   // The one question blocking this run, if any — shown on blocked cards so
-  // the board answers "what does Cora need?" without a trip to the chat.
+  // the question is still readable in a historical board.
   const openQuestion = useMemo(() => {
     const blocker = run?.blockedOn;
     if (!blocker) return null;
@@ -732,7 +722,7 @@ export default function BoardView({
         {reviewCount > 0 && <SummaryChip tint="var(--accent)" text={`${reviewCount} to review`} />}
         {cards.length === 0 && ready && (
           <span className="spark-board__hint">
-            Add an idea, queue it, and this chat&apos;s Cora takes it from there.
+            Drag cards to organize them. Open a card to see its brief.
           </span>
         )}
         <span style={{ flex: 1 }} />
@@ -839,7 +829,6 @@ export default function BoardView({
                 onOpenImages={(paths, index) => setLightbox({ paths, index })}
                 onOpenWorkerTerminal={openWorkerTerminal}
                 onOpenCardRun={onOpenCardRun}
-                onAnswer={onOpenChat}
                 attemptByTask={attemptByTask}
                 openQuestion={openQuestion}
                 knownWorkerTaskIds={knownWorkerTaskIds}
@@ -853,7 +842,7 @@ export default function BoardView({
         <span><kbd className="spark-board__kbd">↑</kbd><kbd className="spark-board__kbd">↓</kbd> select</span>
         <span><kbd className="spark-board__kbd">Space</kbd> open</span>
         <span><kbd className="spark-board__kbd">E</kbd> edit</span>
-        <span><kbd className="spark-board__kbd">Q</kbd> queue</span>
+        <span><kbd className="spark-board__kbd">Q</kbd> move to To do</span>
         <span><kbd className="spark-board__kbd">⇧</kbd><kbd className="spark-board__kbd">→</kbd> move to next lane</span>
         <span style={{ flex: 1 }} />
         {doneCards.length > 0 && (
@@ -899,7 +888,6 @@ export default function BoardView({
           onOpenImages={(paths, index) => setLightbox({ paths, index })}
           onOpenWorkerTerminal={openWorkerTerminal}
           onOpenCardRun={onOpenCardRun}
-          onAnswer={onOpenChat}
           onError={showNotice}
         />
       )}
@@ -974,23 +962,17 @@ function shortModel(model: string | undefined): string {
   return (dropped.length > 0 ? dropped : parts).slice(0, 2).join(" ");
 }
 
-// One-click lane hop offered on the card itself, so the common transitions
-// (send an idea to Cora, sign off a review, retry a failure) never require a
-// drag across the whole board.
 function quickActionFor(
   status: BoardCardStatus,
 ): { label: string; title: string; to: BoardCardStatus } | null {
   if (status === "idea") {
-    return { label: "Queue", title: "Hand this card to Cora", to: "queued" };
+    return { label: "To do", title: "Move this card to To do", to: "queued" };
   }
   if (status === "review") {
     return { label: "Done", title: "Sign this card off as done", to: "done" };
   }
-  if (status === "failed") {
-    return { label: "Retry", title: "Queue this card again", to: "queued" };
-  }
-  if (status === "blocked") {
-    return { label: "Requeue", title: "Send this card back to Queued", to: "queued" };
+  if (status === "failed" || status === "blocked") {
+    return { label: "To do", title: "Move this card back to To do", to: "queued" };
   }
   return null;
 }
@@ -1017,7 +999,6 @@ function BoardColumn({
   onOpenImages,
   onOpenWorkerTerminal,
   onOpenCardRun,
-  onAnswer,
   attemptByTask,
   openQuestion,
   knownWorkerTaskIds,
@@ -1037,7 +1018,6 @@ function BoardColumn({
   onOpenImages: (paths: string[], index: number) => void;
   onOpenWorkerTerminal: (workerTaskId: string) => void;
   onOpenCardRun: (runId: string) => void;
-  onAnswer?: () => void;
   attemptByTask: ReadonlyMap<string, WorkerAttempt>;
   openQuestion: string | null;
   knownWorkerTaskIds: ReadonlySet<string>;
@@ -1128,7 +1108,6 @@ function BoardColumn({
                 onOpenImages={onOpenImages}
                 onOpenWorkerTerminal={onOpenWorkerTerminal}
                 onOpenCardRun={onOpenCardRun}
-                onAnswer={onAnswer}
               />
             </React.Fragment>
           );
@@ -1144,7 +1123,7 @@ function BoardColumn({
         )}
         {dropActive && (
           <div className="spark-board-lane__drophint">
-            {column.key === "queued" ? "Drop to queue, Cora picks it up" : `Move to ${column.label}`}
+            {`Move to ${column.label}`}
           </div>
         )}
         {column.composer && ready && (
@@ -1235,7 +1214,6 @@ function BoardCardView({
   onOpenImages,
   onOpenWorkerTerminal,
   onOpenCardRun,
-  onAnswer,
 }: {
   card: BoardCard;
   index: number;
@@ -1249,7 +1227,6 @@ function BoardCardView({
   onOpenImages: (paths: string[], index: number) => void;
   onOpenWorkerTerminal: (workerTaskId: string) => void;
   onOpenCardRun: (runId: string) => void;
-  onAnswer?: () => void;
 }) {
   const [dragging, setDragging] = useState(false);
   const quick = quickActionFor(card.status);
@@ -1389,17 +1366,6 @@ function BoardCardView({
             {relativeTime(card.updatedAt)}
           </span>
         )}
-        {card.status === "blocked" && onAnswer && (
-          <button
-            type="button"
-            className="spark-board-qa spark-board-qa--filled"
-            style={{ "--qa-tint": "var(--warn)" } as React.CSSProperties}
-            title="Answer Cora's question in the chat"
-            onClick={onAnswer}
-          >
-            Answer
-          </button>
-        )}
         {quick && card.status !== "blocked" && card.status !== "review" && card.status !== "failed" && (
           <button
             type="button"
@@ -1466,7 +1432,7 @@ function BoardCardView({
               className="spark-board-qa spark-board-qa--plain"
               onClick={() => onOpenCardRun(card.runId as string)}
             >
-              Open chat
+              Open history
             </button>
           )}
         </div>
@@ -1516,7 +1482,6 @@ function SidePanel({
   onOpenImages,
   onOpenWorkerTerminal,
   onOpenCardRun,
-  onAnswer,
   onError,
 }: {
   panel: PanelState;
@@ -1534,7 +1499,6 @@ function SidePanel({
   onOpenImages: (paths: string[], index: number) => void;
   onOpenWorkerTerminal: (workerTaskId: string) => void;
   onOpenCardRun: (runId: string) => void;
-  onAnswer?: () => void;
   onError: (text: string) => void;
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -1555,6 +1519,7 @@ function SidePanel({
   modeRef.current = panel.mode;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (keyInsideModal(event)) return;
       const target = event.target as HTMLElement | null;
       const inField =
         !!target &&
@@ -1618,12 +1583,12 @@ function SidePanel({
             workerKnown={workerKnown}
             onClose={onClose}
             onEdit={() => onSwitchMode("edit")}
+            onError={onError}
             onDelete={() => onDelete(card.id)}
             onAdvance={(status) => onAdvance(card.id, status)}
             onOpenImages={onOpenImages}
             onOpenWorkerTerminal={onOpenWorkerTerminal}
             onOpenCardRun={onOpenCardRun}
-            onAnswer={onAnswer}
           />
         ) : null}
       </div>
@@ -1815,7 +1780,7 @@ function CardForm({
           className="spark-board-form__title"
           value={title}
           rows={1}
-          placeholder="What should Cora build?"
+          placeholder="Card title"
           spellCheck={false}
           onChange={(event) => setTitle(event.target.value.replace(/\n/g, " "))}
           onKeyDown={(event) => {
@@ -1832,7 +1797,7 @@ function CardForm({
         />
 
         <div className="spark-board-form__field">
-          <div className="spark-board-form__label">What Cora should know</div>
+          <div className="spark-board-form__label">Brief</div>
           <textarea
             ref={descRef}
             className="spark-board-form__desc"
@@ -1895,10 +1860,10 @@ function CardForm({
             type="button"
             className="spark-btn spark-board-form__queue"
             disabled={!canSave}
-            title="Add the card straight to Queued so Cora picks it up"
+            title="Add this card to the To do list"
             onClick={() => submit("queued")}
           >
-            Add and queue for Cora
+            Add to list
           </button>
         )}
         <span style={{ flex: 1 }} />
@@ -1915,6 +1880,7 @@ function CardForm({
 }
 
 function CardDetail({
+  onError,
   card,
   run,
   attempt,
@@ -1927,8 +1893,8 @@ function CardDetail({
   onOpenImages,
   onOpenWorkerTerminal,
   onOpenCardRun,
-  onAnswer,
 }: {
+  onError: (text: string) => void;
   card: BoardCard;
   run: RunState | null;
   attempt: WorkerAttempt | null;
@@ -1941,8 +1907,8 @@ function CardDetail({
   onOpenImages: (paths: string[], index: number) => void;
   onOpenWorkerTerminal: (workerTaskId: string) => void;
   onOpenCardRun: (runId: string) => void;
-  onAnswer?: () => void;
 }) {
+  const routing = useOptionalSelectionRouting();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const column = columnFor(card.status);
   const tint = STATUS_TINT[card.status];
@@ -1953,6 +1919,19 @@ function CardDetail({
     : null;
   const elapsed = card.status === "running" ? elapsedSince(attempt?.startedAt) : null;
   const statusLabel = card.status === "failed" ? "Failed" : column.label;
+  const canDraft = routing && routing.workspaceId === run?.workspaceId &&
+    routing.destinationsFor(null).destinations.some((d) => d.kind === "chat-new");
+
+  const draftInChat = async () => {
+    if (!canDraft) return;
+    const text = [card.title, card.description, question ?? card.error].filter(Boolean).join("\n\n");
+    const attachments = images.map((sourcePath) => ({ name: sourcePath, sourcePath }));
+    try {
+      await routing.route({ source: "tab", text, attachments }, "chat-new");
+    } catch (cause) {
+      onError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
 
   return (
     <div className="spark-board-detail">
@@ -2027,7 +2006,7 @@ function CardDetail({
           <div className="spark-board-detail__row">
             <span>Created</span>
             <span>
-              by {card.createdBy === "agent" ? "Cora" : "you"} ·{" "}
+              by {card.createdBy === "agent" ? "an agent" : "you"} ·{" "}
               <span title={new Date(card.createdAt).toLocaleString()}>{agoText(card.createdAt)}</span>
             </span>
           </div>
@@ -2038,14 +2017,9 @@ function CardDetail({
         </div>
 
         <div className="spark-board-detail__actions">
-          {card.status === "blocked" && onAnswer && (
-            <button
-              type="button"
-              className="spark-board-qa spark-board-qa--filled"
-              style={{ "--qa-tint": "var(--warn)", height: 28 } as React.CSSProperties}
-              onClick={onAnswer}
-            >
-              Answer in chat
+          {canDraft && (
+            <button type="button" className="spark-board-qa" onClick={draftInChat}>
+              Draft in Chat…
             </button>
           )}
           {quick && (
@@ -2080,7 +2054,7 @@ function CardDetail({
               style={{ height: 28 }}
               onClick={() => onOpenCardRun(card.runId as string)}
             >
-              Open chat
+              Open history
             </button>
           )}
         </div>

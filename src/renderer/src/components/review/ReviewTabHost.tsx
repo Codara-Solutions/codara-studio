@@ -764,8 +764,10 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
           if (!command) throw new Error("The notes file is in a folder whose name a shell would change. Send to an open agent instead.");
           onLaunchAgent(command, cwd);
         } else if (destination.kind === "chat-new") {
-          if (!routing) throw new Error("Cora is not available here.");
-          await routing.route({ source: "tab", text }, "chat-new");
+          if (routing?.workspaceId !== workspaceId) throw new Error("Open this workspace before drafting a message.");
+          const result = await routing.route({ source: "tab", text }, "chat-new");
+          if (result.outcome === "draft") setMessage({ text: "Draft opened in Chat. Your notes are still here." });
+          return;
         } else {
           const target = reviewDeliveryTarget(destination);
           if (!target) throw new Error("That destination is gone.");

@@ -83,6 +83,7 @@ export interface WorktreeCaller {
   runId?: string;
   // The terminal pane the calling agent runs in, already resolved.
   paneId?: string;
+  sessionKey?: string;
   // Another workspace the call acts in, already allowed by the user through
   // the cross-workspace terminal grant. Never read from tool JSON.
   workspaceId?: string;
@@ -201,6 +202,7 @@ export interface AgentWorktreeDeps {
   listRuns(): Promise<RunState[]>;
   // The workspace the renderer shows a pane in, or null when it cannot say.
   paneWorkspaceId(paneId: string): Promise<string | null>;
+  sessionKey?(paneId: string): Promise<string | undefined>;
   sessionCwd(paneId: string): string | null;
   sessionsUnderCwd(dir: string): string[];
   // Null when the renderer did not answer.
@@ -1617,6 +1619,7 @@ function creatorFor(caller: WorktreeCaller, scope: WorktreeScope, purpose?: stri
     ...(client ? { client } : {}),
     ...(caller.runId ? { runId: cleanText(caller.runId, COPY_BRANCH_CREATOR_LIMITS.runId) } : {}),
     ...(caller.paneId ? { paneId: cleanText(caller.paneId, COPY_BRANCH_CREATOR_LIMITS.paneId) } : {}),
+    ...(caller.sessionKey ? { sessionKey: caller.sessionKey } : {}),
     ...(purpose ? { purpose } : {}),
     ...(fromId ? { fromWorkspaceId: fromId } : {}),
     ...(fromName ? { fromWorkspaceName: fromName } : {}),
@@ -1663,7 +1666,9 @@ function createdResult(
         : setupState && setupState !== "succeeded"
           ? "Codara is still setting it up: call codara_worktree_setup({workspaceId, wait: true}) before you build or test."
           : "",
-    "After the branch is merged, call codara_worktree_remove({workspaceId}).",
+    copy.createdBy?.sessionKey && copy.mode === "fork"
+      ? 'After merge use codara_worktree_cleanup({action:"mine", paths:[path]}) to keep the branch. Leave skipped worktrees in place.'
+      : "After the branch is merged, call codara_worktree_remove({workspaceId}).",
   ]
     .filter(Boolean)
     .join(" ");
@@ -2261,6 +2266,7 @@ interface VerifyContext {
 }
 
 interface VerifyOptions {
+  mine?: boolean;
   checkMerge: boolean;
   fetch: boolean;
   scanProcesses: boolean;
@@ -2578,6 +2584,14 @@ export async function verifyRemovable(
 
   // Identity and eligibility.
   const createdBy = copy.createdBy;
+  if (options.mine) {
+    const sameAgent = madeBy(workspace, caller) && caller.paneId && caller.sessionKey &&
+      caller.sessionKey === createdBy?.sessionKey && await deps.sessionKey?.(caller.paneId) === caller.sessionKey;
+    if (!sameAgent || copy.mode !== "fork" || copy.pullRequestCode || copy.origin) {
+      block("WORKTREE_NOT_YOURS");
+      return verdict;
+    }
+  }
   if (createdBy?.kind !== "agent" && !ctx.preferences.agentsMayRemoveUserWorktrees) block("WORKTREE_USER_CREATED");
   if (copy.origin) block("WORKTREE_ORIGIN_MANAGED");
   if (createdBy?.runId && createdBy.runId !== caller.runId) {
@@ -2605,7 +2619,7 @@ export async function verifyRemovable(
     verdict.details.ownerPaneId = createdBy.paneId;
   }
   // Kept ignored files go to the archive instead of blocking or being deleted.
-  const canArchive = Boolean(deps.archiveRoot);
+  const canArchive = !options.mine && Boolean(deps.archiveRoot);
 
   // Only a path that does not exist reads as already removed; one that cannot
   // be read (permissions, a stalled mount) may still hold work.
@@ -2627,6 +2641,7 @@ export async function verifyRemovable(
   // Gone from disk, registered or not: nothing local is left to lose, and
   // removal drops this worktree's stale registration, never another's.
   if (!stat) {
+    if (options.mine) block("WORKTREE_NOT_FOUND");
     verdict.alreadyRemoved = true;
     return verdict;
   }
@@ -2786,7 +2801,15 @@ export async function verifyRemovable(
   if (!verdict.tip || verdict.tip !== verdict.head) {
     block("WORKTREE_BRANCH_MISMATCH");
   }
-  if (verdict.tip) await proveMerged(ctx, verdict, options, switched ?? undefined, callerMadeIt && !switched);
+  if (verdict.tip) await proveMerged(ctx, verdict, options, switched ?? undefined, callerMadeIt && !switched && !options.mine);
+  if (options.mine) {
+    if (switched) block("WORKTREE_BRANCH_MISMATCH");
+    if (verdict.archive.length) block("WORKTREE_IGNORED_FILES");
+    const finished = await finishedWork(
+      scope.repoCwd, { state: verdict.mergeStatus, proof: verdict.proof }, verdict.tip, copy.branch, [workspace],
+    ).catch(() => false);
+    if (!finished || !verdict.proof) block("WORKTREE_NOT_MERGED");
+  }
   if (switched) {
     // The branch checked out instead must be merged itself; the recorded
     // branch is kept unless its own tip is merged as well.
@@ -3553,6 +3576,8 @@ async function worktreesMadeElsewhere(
 // ── Remove ─────────────────────────────────────────────────────────────────
 
 export interface RemoveWorktreeInput {
+  /** Self-cleanup only. Never accepted as a worktree.remove tool argument. */
+  mine?: boolean;
   workspaceId?: string;
   path?: string;
   target?: string;
@@ -3794,6 +3819,7 @@ export async function removeAgentWorktree(
   const registrations = await listWorktreeRegistrations(scope.repoCwd).catch(() => [] as WorktreeRegistration[]);
   const ctx = newContext(scope, caller, deps, gate.preferences, registrations);
   const verdict = await verifyRemovable(ctx, workspace, {
+    mine: input.mine,
     checkMerge: true,
     fetch: true,
     scanProcesses: true,
@@ -3825,7 +3851,7 @@ export async function removeAgentWorktree(
   await deps.afterVerify?.();
 
   const target = workspace;
-  const deleteBranchWanted = input.deleteBranch ?? target.copyBranch!.mode !== "checkout";
+  const deleteBranchWanted = input.mine ? false : input.deleteBranch ?? target.copyBranch!.mode !== "checkout";
   let outcome: Record<string, unknown> | WorktreeRefusal;
   try {
     outcome = await withRepoLock(scope.repoCwd, () =>
@@ -3961,6 +3987,10 @@ async function removeLocked(
   if (!stillListed) {
     return { ok: true, removed: false, alreadyRemoved: true, workspaceId: workspace.id, path: workspace.cwd, branch };
   }
+  if (input.mine && (stillListed.cwd !== workspace.cwd || stillListed.copyBranch?.branch !== branch ||
+    stillListed.copyBranch.repoCwd !== workspace.copyBranch!.repoCwd)) {
+    return refusal("WORKTREE_CHANGED");
+  }
   // The row asked for must still be the only one at its folder: another row
   // there (a new worktree made in the folder of one removed outside Studio)
   // would have its worktree judged, and deleted, in this row's name.
@@ -4001,6 +4031,7 @@ async function removeLocked(
       rendererTerminals: deps.listRendererTerminals().catch(() => null),
     };
     const again = await verifyRemovable(recheckCtx, stillListed, {
+      mine: input.mine,
       checkMerge: true,
       fetch: false,
       // A process started while the removal waited for the lock counts.

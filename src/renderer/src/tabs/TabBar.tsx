@@ -86,9 +86,9 @@ interface Props {
   onNewPiWorker: () => void;
   onNewAntigravityWorker: () => void;
   onOpenSessionPicker: () => void;
-  // Starts a new draft Cora chat — the ✦ Cora button's action (identical to
-  // the chat.new chord). The new-chat welcome surface is Cora's landing page.
   onNewChat: () => void;
+  onOpenRuns: () => void;
+  onNewWhiteboard: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
   // tabs continue to use the existing onClose path.
   onRenameChat: (id: TabId, title: string) => void;
@@ -186,6 +186,8 @@ function TabBar({
   onNewAntigravityWorker,
   onOpenSessionPicker,
   onNewChat,
+  onOpenRuns,
+  onNewWhiteboard,
   onRenameChat,
   onCloseChat,
   onTerminalPaneDrop,
@@ -216,7 +218,7 @@ function TabBar({
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
-  const coraTip = useTip("Cora: start a new chat", "chat.new");
+  const launchTip = useTip("Start a session", "chat.new");
   const newTabTip = useTip("New tab");
   const [terminalDropActive, setTerminalDropActive] = useState(false);
   // Right-click context menu on a file-backed tab (editor). Stored by tab id
@@ -1035,21 +1037,16 @@ function TabBar({
           />
         );
       })()}
-      {/* ✦ Cora — starts a new chat: Cora's landing surface is the new-chat
-          welcome (which also carries the door to Automations). */}
       <button
         type="button"
-        className="spark-tabbar-new spark-tabbar-cora"
+        className="spark-tabbar-new spark-tabbar-session"
         onClick={onNewChat}
-        {...coraTip}
-        aria-label="New Cora chat"
+        {...launchTip}
+        aria-label="New session"
       >
-        <CodaraMark size={11} />
-        <span>Cora</span>
+        <CodaraMark size={12} />
+        <span>New session</span>
       </button>
-      {/* Icon-only Automations door, a first-class neighbor of ✦ Cora rather
-          than a sub-tab affordance. Quiet loop glyph when idle; live cue
-          (spinner / needs-you dot + name) while an automation runs. */}
       {workspaceId && <AutomationsStripButton workspaceId={workspaceId} />}
       {/* Saved shell commands and agent prompts, one click away. */}
       {workspaceId && <QuickCommandsButton />}
@@ -1067,9 +1064,12 @@ function TabBar({
         </button>
         {pickerOpen && (
           <div className="spark-tabbar-picker spark-glass">
-            {/* Workspace tab kinds only — everything Cora (new chat,
-                automations, older chats) lives in the Cora Hub tab, opened
-                from the dedicated ✦ Cora button to the left. */}
+            <PickerItem
+              label="New session…"
+              hint={pickerHints?.chat}
+              glyph={<CodaraMark size={12} />}
+              onClick={() => { setPickerOpen(false); onNewChat(); }}
+            />
             <PickerSectionLabel label="Workspace" />
             <PickerItem
               label="Terminal"
@@ -1090,6 +1090,16 @@ function TabBar({
                 setPickerOpen(false);
                 onNewPreview();
               }}
+            />
+            <PickerItem
+              label="Board"
+              glyph={<AutomationsGlyph size={12} />}
+              onClick={() => { setPickerOpen(false); window.dispatchEvent(new CustomEvent("spark:open-cora-board")); }}
+            />
+            <PickerItem
+              label="Whiteboard"
+              glyph={<FileIcon />}
+              onClick={() => { setPickerOpen(false); onNewWhiteboard(); }}
             />
             <PickerSectionLabel label="Agents" />
             <PickerItem
@@ -1148,6 +1158,11 @@ function TabBar({
                 setPickerOpen(false);
                 onOpenSessionPicker();
               }}
+            />
+            <PickerItem
+              label="Run history…"
+              glyph={<HistoryIcon size={12} />}
+              onClick={() => { setPickerOpen(false); onOpenRuns(); }}
             />
           </div>
         )}

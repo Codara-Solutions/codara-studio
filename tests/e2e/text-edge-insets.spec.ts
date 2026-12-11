@@ -31,7 +31,7 @@ const AREAS: Area[] = [
   { name: "Settings", selector: '[role="dialog"][aria-label="Settings"]' },
   { name: "Jump palette", selector: '[data-testid="jump-palette"]' },
   { name: "Menu", selector: '.spark-menu, [role="menu"], [role="listbox"]' },
-  { name: "Dialog", selector: '[role="dialog"], [role="alertdialog"]' },
+  { name: "Dialog", selector: 'dialog, [role="dialog"], [role="alertdialog"]' },
 ];
 
 // Findings the guard lets pass, each with its reason. Keep it short: a new
@@ -406,6 +406,7 @@ test("text keeps its room from the edge of its surface", async () => {
     await overlay("jump palette", () => page.keyboard.press("Control+Shift+J"));
     await overlay("quick open", () => page.keyboard.press("Control+P"));
     await overlay("quick commands", () => page.keyboard.press("Control+Shift+P"));
+    await overlay("new session", () => page.getByRole("button", { name: "New session", exact: true }).click(), 'dialog[aria-label="New session"]');
     await overlay("new tab menu", () => page.getByRole("button", { name: "New tab", exact: true }).first().click());
     // The button toggles its menu: press it only while the menu is closed.
     const more = lane("feat/settings-search-keyboard").getByRole("button", { name: "More commit options" });

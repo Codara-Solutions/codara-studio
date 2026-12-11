@@ -22,6 +22,7 @@ import {
   isWaiting,
   muteChoices,
   nextAgeOut,
+  questionRunId,
   readToggle,
   remainingLabel,
   rowTime,
@@ -61,7 +62,7 @@ import {
 // run or workspace is gone, or a notice a day old, moves on its own to the
 // History folded at the bottom; it is never deleted there. A row whose
 // target is gone says so, and opening it lands on the workspace when that
-// still exists. A blocked Cora run or automation can be answered in place.
+// still exists. Only blocked automations can be answered in place.
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
@@ -97,14 +98,6 @@ function writeStored(key: string, value: string): void {
   } catch {
     /* a remembered filter is a convenience */
   }
-}
-
-function questionRunId(entry: NotificationCenterEntry): string | null {
-  if (entry.kind === "run.blocked" && entry.target.type === "run") return entry.target.runId;
-  if (entry.kind === "automation.blocked" && entry.target.type === "automation") {
-    return entry.target.runId ?? null;
-  }
-  return null;
 }
 
 function focusRow(list: HTMLElement | null, entryId: string): void {
@@ -1195,7 +1188,7 @@ const CenterRow = memo(function CenterRow({
         {answered && (
           <div className="nc-answer">
             <div className="nc-answer-note" role="status">
-              <CheckIcon /> Answer sent. Cora picks it up from here.
+              <CheckIcon /> Answer sent to the automation.
             </div>
           </div>
         )}
@@ -1230,7 +1223,7 @@ const CenterRow = memo(function CenterRow({
                 type="text"
                 value={draft}
                 placeholder={question.options.length > 0 ? "Or reply in your own words..." : "Reply..."}
-                aria-label="Reply to Cora"
+                aria-label="Reply to automation"
                 disabled={sending}
                 onChange={(e) => setDraft(e.target.value)}
               />
@@ -1430,11 +1423,11 @@ function EmptyState({
   const title = filter === "unread" ? "All read" : "Nothing needs you";
   const body = hasAny
     ? filter === "needs-you"
-      ? "When an agent asks a question or Cora is blocked on you, it waits here."
+      ? "Questions from agents and automations wait here."
       : "What you have seen is in History, under All."
     : dnd
       ? "Do Not Disturb is on. New alerts will still collect here quietly."
-      : "Finished turns, questions from agents and Cora runs, failures and teammate pushes will collect here.";
+      : "Finished turns, questions from agents and automations, failures and teammate pushes will collect here.";
   return (
     <div className="nc-empty">
       <span className="nc-empty-art" aria-hidden>

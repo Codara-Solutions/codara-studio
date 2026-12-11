@@ -8,6 +8,7 @@
 //
 //   node test-board-nudge.cjs
 
+const assert = require("node:assert/strict");
 const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs");
@@ -15,6 +16,12 @@ const esbuild = require("esbuild");
 const { installFakeClock } = require("./fake-clock.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
+
+assert.doesNotMatch(
+  fs.readFileSync(path.join(ROOT, "src", "main", "index.ts"), "utf8"),
+  /startBoardNudge/,
+  "Editing a saved board must never wake a manager",
+);
 
 // board-nudge imports event-log (electron-adjacent) at module scope; stub
 // electron so the bundle loads under plain node. The subscribe seam is

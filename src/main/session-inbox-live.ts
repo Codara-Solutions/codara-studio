@@ -1,0 +1,76 @@
+// Resolve only the panes involved in this call. In particular a command-line
+// codara-tool invocation gets a new pid each time; its parent agent does not.
+import { agentBoardActivity } from "./agent-board";
+import { lastExplicitSwitch } from "./agent-session-registry";
+import { antigravityOpenConversations } from "./antigravity-presence";
+import { agentProcessForPane, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
+import {
+  codaraGrokCliAccountRootDir, defaultPersonalGrokHomeDir, grokCliManagedProfilePaths, isGrokCliManagedProfileId,
+} from "./orchestration/grok-cli-account-profiles";
+import { activeGrokSessions } from "./orchestration/grok-sessions";
+import { processesUnder, processChainIn, processStartMs } from "./owned-process-tree";
+import { sessionPid } from "./pty-manager";
+import type { InboxPane } from "./session-inbox";
+import { terminalAgentAnswerEvidence } from "./terminal-agent-notify";
+
+let refreshPi: (() => Promise<void>) | undefined;
+export function setInboxPiRefresh(refresh: () => Promise<void>): void {
+  refreshPi = refresh;
+}
+
+export async function inboxPanes(
+  paneIds: readonly string[],
+  caller?: { paneId: string; pid: unknown },
+): Promise<InboxPane[]> {
+  const wanted = new Set(paneIds);
+  const panes = agentBoardActivity().filter((pane) => wanted.has(pane.paneId));
+  const roots = new Map(panes.map(({ paneId }) => [paneId, sessionPid(paneId)]));
+  const pids = [...roots.values()].filter((pid): pid is number => pid !== null);
+  if (!pids.length) return [];
+  if (panes.some((pane) => pane.runtime === "pi")) await refreshPi?.();
+  const processes = await processesUnder(pids).catch(() => null);
+  if (!processes) return [];
+  const chain = typeof caller?.pid === "number" ? processChainIn(processes, caller.pid) : null;
+  const live = panes.flatMap((pane) => {
+    const root = roots.get(pane.paneId);
+    const agent = root && agentProcessForPane(root, processes);
+    if (!agent || agent.runtime !== pane.runtime) return [];
+    if (pane.paneId === caller?.paneId && !chain?.includes(agent.pid)) return [];
+    const proc = processes.find((p) => p.pid === agent.pid);
+    const start = proc && processStartMs(proc.startedAt);
+    return start == null ? [] : [{ pane, pid: agent.pid, start }];
+  });
+  // The background Codex tracker backs off for a minute after a bind.
+  // Read only these agents' open rollouts so /resume is effective now.
+  const rollouts = await openRollouts(live.filter(({ pane }) => pane.runtime === "codex").map(({ pid }) => pid));
+  const probed = await Promise.all(live.map(async ({ pane, pid, start }) => {
+    if (pane.runtime === "codex") {
+      const rollout = await sessionFromOpenRollouts(rollouts?.get(pid) ?? []);
+      return rollout ? [rollout.sessionId] : [];
+    }
+    if (pane.runtime === "antigravity") return antigravityOpenConversations(pid);
+    if (pane.runtime === "grok") {
+      const home = pane.accountProfileId && isGrokCliManagedProfileId(pane.accountProfileId)
+        ? grokCliManagedProfilePaths(codaraGrokCliAccountRootDir(), pane.accountProfileId).homeDir
+        : defaultPersonalGrokHomeDir();
+      return activeGrokSessions(home, pid, start);
+    }
+    return undefined;
+  }));
+  const current = new Map(agentBoardActivity().map((pane) => [pane.paneId, pane]));
+  return live.flatMap(({ pane, pid, start }, index) => {
+    const { paneId, workspaceId, runtime, sessionSince } = pane;
+    const now = current.get(paneId);
+    const evidence = terminalAgentAnswerEvidence(paneId);
+    if (!evidence?.running || sessionPid(paneId) !== roots.get(paneId) ||
+        now?.sessionSince !== sessionSince || now.runtime !== runtime || now.workspaceId !== workspaceId) return [];
+    const direct = probed[index];
+    if (direct && direct.length > 1) return [];
+    return [{
+      paneId, workspaceId, runtime, sessionSince, process: pid + "@" + start, lastInput: evidence.lastUserInputAt,
+      conversationId: direct === undefined ? now.conversationId : direct?.[0] ?? null,
+      conversationSince: runtime === "claude" ? lastExplicitSwitch(paneId) ?? now.conversationSince
+        : runtime === "pi" ? now.conversationSince : null,
+    }];
+  });
+}

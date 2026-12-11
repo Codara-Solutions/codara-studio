@@ -187,6 +187,10 @@ export type PaneContent =
 // highlight the right surface.
 export interface TerminalLeaf {
   kind: "leaf";
+  /** Two views of this pane's own live agent. A bare shell always shows the terminal. */
+  agentView?: "terminal" | "chat";
+  /** In-memory draft. Stays out of the command, PTY and persisted layout. */
+  chatDraft?: { runtime: TerminalAgentSession["runtime"]; current: string; identity?: string | null };
   // Cell identity. For terminal cells this is also the PTY session id; dock
   // cells use a `dock_*` id that is never handed to the PTY layer. Every
   // paneTree operation keys off this alone, which is why splitting, moving,

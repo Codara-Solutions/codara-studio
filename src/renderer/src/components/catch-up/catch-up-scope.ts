@@ -1,46 +1,73 @@
-// Whose thread the Catch-up panel shows (DESIGN.md, "Catch-up panel"): the
-// agent session in the focused pane, and nothing of any other. When the
-// focused tab holds no agent (an editor, a browser, a shell), the agent pane
-// focused last in this workspace stays shown, named in the header. Kept
-// apart from React so scripts/test-catch-up-notes.cjs runs it without the app.
+// A focused pane owns one thread. Elsewhere the rail has one short line per
+// open session, without taking any of those sessions as read.
+import { catchUpAskLead, catchUpListedQuestions, catchUpSessionKey, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
+import { collectLeaves } from "../../tabs/paneTree";
+import type { Tab, TerminalLeaf } from "../../tabs/types";
 
-import type { CatchUpLive, CatchUpPane } from "@shared/catch-up";
-
-export interface CatchUpScope {
-  /** The pane shown, or null when no agent pane was focused yet. */
-  session: { paneId: string; name: string; fallback: boolean } | null;
-  pane: CatchUpPane | null;
-  live: CatchUpLive[];
+/** Null is a known exit. Undefined can still be waiting for session discovery. */
+export function catchUpAttachment(leaf: TerminalLeaf) {
+  const session = leaf.agentSession;
+  if (!session) return undefined;
+  if (leaf.hibernation || leaf.restoreAsleep || session.active ||
+      (session.active !== false && (leaf.bootResume || leaf.autorun ||
+        (leaf.worker?.runtime === session.runtime && leaf.worker.agentRunning !== false && leaf.worker.state !== "done")))) {
+    return { runtime: session.runtime, sessionId: session.sessionId };
+  }
+  return null;
 }
 
-const paneKey = (paneId: string) => `pane:${paneId}`;
-
-/** Whether a pane holds an agent session: it has notes of its own or an agent line. */
-export function catchUpHoldsSession(panes: readonly CatchUpPane[], live: readonly { key: string }[], agentPanes: ReadonlySet<string>, paneId: string | null): boolean {
-  if (!paneId) return false;
-  return panes.some((pane) => pane.paneId === paneId) || agentPanes.has(paneId) || live.some((entry) => entry.key === paneKey(paneId));
+export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: string) {
+  if (!tabs) return null;
+  const routes = new Map<string, { key: string | null; title: string; tabId: string }>();
+  for (const tab of tabs) {
+    if (tab.kind !== "terminal" || tab.scope?.kind === "workers") continue;
+    for (const leaf of collectLeaves(tab.root)) {
+      if (leaf.worker?.source === "spark") continue;
+      const session = catchUpAttachment(leaf);
+      if (session === null) continue;
+      const key = session ? catchUpSessionKey({ workspaceId, ...session }) : null;
+      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id });
+    }
+  }
+  return routes;
 }
 
-/**
- * The pane the panel shows: the focused one when it holds a session, else
- * `remembered`, the agent pane focused last in this workspace, while it still
- * holds one. `names` gives an agent line's name by pane.
- */
 export function catchUpScope(
   panes: readonly CatchUpPane[],
   live: readonly CatchUpLive[],
   focused: string | null,
-  remembered: string | null,
   names: ReadonlyMap<string, string>,
-): CatchUpScope {
-  const agentPanes = new Set(names.keys());
-  const holds = (paneId: string | null) => catchUpHoldsSession(panes, live, agentPanes, paneId);
-  const paneId = holds(focused) ? focused : holds(remembered) ? remembered : null;
-  if (!paneId) return { session: null, pane: null, live: [] };
-  const pane = panes.find((entry) => entry.paneId === paneId) ?? null;
-  return {
-    session: { paneId, name: names.get(paneId) || pane?.title || "Agent", fallback: paneId !== focused },
-    pane,
-    live: live.filter((entry) => entry.key === paneKey(paneId)),
-  };
+  routes: ReturnType<typeof catchUpRoutes> = null,
+) {
+  const active = panes.filter((pane) => {
+    const route = routes?.get(pane.paneId);
+    return !routes || (route && (!route.key || route.key === catchUpSessionKey(pane)));
+  });
+  const session = focused && (!routes || routes.has(focused)) && (routes?.get(focused)?.key || names.has(focused) ||
+    active.some((pane) => pane.paneId === focused) || live.some((entry) => entry.key === `pane:${focused}`)) ? focused : null;
+  const pane = active.find((entry) => entry.paneId === session) ?? null;
+  const key = session && (routes?.get(session)?.key ?? (pane && catchUpSessionKey(pane)) ?? session);
+  const own = live.filter((entry) => entry.key === `pane:${session}`);
+  const overview: Array<{ paneId: string; tabId: string; name: string; text: string; asks: number; working: boolean }> = [];
+  if (!session) {
+    const rows = new Map(active.map((entry) => [entry.paneId, entry]));
+    const lines = new Map(live.filter((entry) => entry.key.startsWith("pane:")).map((entry) => [entry.key.slice(5), entry]));
+    for (const paneId of new Set([...rows.keys(), ...lines.keys()])) {
+      const row = rows.get(paneId);
+      const route = routes?.get(paneId);
+      if (routes && !route) continue;
+      const line = lines.get(paneId);
+      const tabId = route?.tabId || row?.tabId || (line?.target?.type === "terminal" ? line.target.tabId : null);
+      const questions = row ? catchUpListedQuestions(row) : [];
+      const asks = questions.length + Number(line?.kind === "asking");
+      const last = row?.asked?.at(-1);
+      const text = (line?.kind === "asking" && line.text) || (questions[0] && catchUpAskLead(questions[0].text)) || line?.text ||
+        row?.pin?.text || last?.updates?.at(-1)?.line || last?.answerLine || last?.headline;
+      if (!tabId || !text) continue;
+      const name = names.get(paneId) || route?.title || row?.title || line?.name || "Agent";
+      overview.push({ paneId, tabId, name, text, asks, working: line?.kind === "running" });
+    }
+    overview.sort((a, b) => b.asks - a.asks || Number(b.working) - Number(a.working));
+  }
+  return { session, key, pane, live: own, overview };
 }

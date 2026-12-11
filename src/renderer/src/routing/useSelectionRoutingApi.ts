@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import type { AgentDeliveryTarget } from "@shared/agent-delivery";
-import { makeId } from "@shared/ids";
+import { isRemotePath } from "@shared/remote";
+import type { OpenAgentDraft } from "./useAgentDraft";
 import type { RunState, Workspace } from "@shared/types";
 import { previewTabOwner } from "../components/Preview/registry";
 import { isDockLeaf } from "../tabs/dock";
@@ -28,7 +29,6 @@ import type {
 export interface SelectionRoutingInputs {
   activeWorkspace: Workspace | null;
   runs: RunState[];
-  activeRunId: string | null;
   // Terminal tabs on screen for the active run, as the workbench shows them.
   tabs: Tab[];
   // The tab on screen and its focused pane, when it is a terminal grid.
@@ -37,16 +37,20 @@ export interface SelectionRoutingInputs {
   // Panes main reports an agent CLI in, for the active workspace.
   detectedAgents: Readonly<Record<string, true>>;
   paneRuntime: { readonly current: ReadonlyMap<string, { altScreenActive?: boolean }> };
-  selectRun: (runId: string, workspaceId: string) => void;
-  refreshRuns: (workspaceId: string) => Promise<unknown> | void;
+  openDraft: OpenAgentDraft;
 }
 
-// A new Cora chat takes images as files on disk; PNG is what the chat's
-// image store accepts, so other formats are redrawn first.
+// Native CLIs can read image paths. Only save new images after an agent is chosen.
 async function imageAttachmentsForChat(attachments: readonly SelectionAttachment[] | undefined) {
-  const out: Array<{ sourcePath: string; kind: "image" }> = [];
+  const out: string[] = [];
   for (const attachment of attachments ?? []) {
-    if (!attachment.data || !attachment.mimeType?.startsWith("image/")) continue;
+    if (attachment.sourcePath) {
+      out.push(attachment.sourcePath);
+      continue;
+    }
+    if (!attachment.data || !attachment.mimeType?.startsWith("image/")) {
+      throw new Error(`Could not attach ${attachment.name} to the draft.`);
+    }
     let dataUrl = `data:${attachment.mimeType};base64,${attachment.data}`;
     if (attachment.mimeType !== "image/png") {
       const image = new Image();
@@ -61,7 +65,7 @@ async function imageAttachmentsForChat(attachments: readonly SelectionAttachment
       canvas.getContext("2d")?.drawImage(image, 0, 0);
       dataUrl = canvas.toDataURL("image/png");
     }
-    out.push({ sourcePath: await window.spark.drawing.save({ dataUrl }), kind: "image" });
+    out.push(await window.spark.drawing.save({ dataUrl }));
   }
   return out;
 }
@@ -69,12 +73,11 @@ async function imageAttachmentsForChat(attachments: readonly SelectionAttachment
 function deliveryTarget(destinationId: string): AgentDeliveryTarget | null {
   if (destinationId === "inbox") return { kind: "inbox", paneId: null };
   if (destinationId.startsWith("pane:")) return { kind: "pane", paneId: destinationId.slice("pane:".length) };
-  if (destinationId.startsWith("chat:")) return { kind: "chat", runId: destinationId.slice("chat:".length) };
   return null;
 }
 
 export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): SelectionRoutingApi {
-  const { activeWorkspace, runs, activeRunId, tabs, activeTab, activePaneId, detectedAgents, paneRuntime, selectRun, refreshRuns } = inputs;
+  const { activeWorkspace, runs, tabs, activeTab, activePaneId, detectedAgents, paneRuntime, openDraft } = inputs;
 
   // The terminal pane the user was last in, whatever is on screen now: a send
   // from a browser tab defaults to the agent there. A browser cell docked in
@@ -92,11 +95,11 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
       const altScreen = new Set<string>();
       for (const [paneId, state] of paneRuntime.current) if (state.altScreenActive) altScreen.add(paneId);
       const panes = paneDestinations(tabs, runs, { detected: detectedAgents, altScreen }, lastFocusedPaneId.current);
-      const chats = chatDestinations(runs, activeRunId, owner?.runId ? [owner.runId] : [], Boolean(activeWorkspace));
+      const chats = chatDestinations(Boolean(activeWorkspace && !activeWorkspace.remote && !isRemotePath(activeWorkspace.cwd)));
       const destinations: RoutingDestination[] = [...panes, ...chats, INBOX_DESTINATION];
-      return { destinations, defaultId: defaultDestination(destinations, owner, activeRunId) };
+      return { destinations, defaultId: defaultDestination(destinations, owner) };
     },
-    [activeRunId, activeWorkspace, detectedAgents, paneRuntime, runs, tabs],
+    [activeWorkspace, detectedAgents, paneRuntime, runs, tabs],
   );
 
   const route = useCallback(
@@ -105,20 +108,11 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
       if (!workspace) throw new Error("Open a workspace first.");
       const label = destinationsFor(payload.tabId ?? null).destinations.find((d) => d.id === destinationId)?.label ?? destinationId;
       if (destinationId === "chat-new") {
-        const attachments = await imageAttachmentsForChat(payload.attachments);
-        const run = await window.spark.orchestration.startAutopilot({
-          workspaceId: workspace.id,
-          workspaceName: workspace.name,
-          cwd: workspace.cwd,
-          initialUserNote: payload.text,
-          initialUserNoteClientMessageId: makeId("client-msg"),
-          initialAttachments: attachments.length ? attachments : undefined,
+        const opened = await openDraft(workspace, async () => {
+          const paths = await imageAttachmentsForChat(payload.attachments);
+          return [payload.text, ...paths.map((path) => `Attached: ${path}`)].join("\n");
         });
-        // Bind to the originating workspace: the user may have switched away
-        // during the startAutopilot await.
-        selectRun(run.id, workspace.id);
-        void refreshRuns(workspace.id);
-        return { outcome: "started", label };
+        return { outcome: opened ? "draft" : "cancelled", label };
       }
       const target = deliveryTarget(destinationId);
       if (!target) throw new Error(`Unknown destination: ${destinationId}`);
@@ -134,7 +128,7 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
       });
       return { outcome: result.outcome, label };
     },
-    [activeWorkspace, destinationsFor, refreshRuns, selectRun],
+    [activeWorkspace, destinationsFor, openDraft],
   );
 
   const tabSession = useCallback(
@@ -147,7 +141,7 @@ export function useSelectionRoutingApi(inputs: SelectionRoutingInputs): Selectio
       }
       if (owner?.runId) {
         const run = runs.find((candidate) => candidate.id === owner.runId);
-        return `Cora run ${owner.runId}${run?.title ? ` (${run.title})` : ""}`;
+        return `Archived run ${owner.runId}${run?.title ? ` (${run.title})` : ""}`;
       }
       return null;
     },

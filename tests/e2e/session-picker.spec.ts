@@ -230,7 +230,7 @@ async function prepareFixture(): Promise<Fixture> {
   return fixture;
 }
 
-async function launch(fixture: Fixture): Promise<{ app: ElectronApplication; page: Page }> {
+async function launch(fixture: Fixture, overrides: Record<string, string> = {}): Promise<{ app: ElectronApplication; page: Page }> {
   const {
     ELECTRON_RUN_AS_NODE: _electronRunAsNode,
     ELECTRON_RENDERER_URL: _electronRendererUrl,
@@ -251,6 +251,7 @@ async function launch(fixture: Fixture): Promise<{ app: ElectronApplication; pag
       SPARK_HOME_DIR: fixture.userDataDir,
       SPARK_SKIP_LEGACY_MIGRATION: "1",
       SPARK_NO_SHELL_INTEGRATION: "1",
+      ...overrides,
     },
   });
   const page = await app.firstWindow();
@@ -299,6 +300,142 @@ async function showAll(picker: Locator) {
   await picker.getByRole("tablist", { name: "Sessions from" }).getByRole("tab", { name: "All" }).click();
   await expect(picker.locator("[data-session-row]")).toHaveCount(5, { timeout: 30_000 });
 }
+
+test("the session launcher and picker start and resume in the chosen view", async () => {
+  test.skip(process.platform !== "linux" || process.env.SPARK_E2E_BACKGROUND !== "1", "Requires Linux and the test CLI resolver.");
+  test.setTimeout(110_000);
+  const fixture = await prepareFixture();
+  const codex = join(fixture.binDir, "codex");
+  const shell = join(fixture.binDir, "bash");
+  await writeFile(shell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n', { mode: 0o755 });
+  await writeFile(codex, `#!${process.execPath}
+const log = (line) => require("node:fs").appendFileSync(${JSON.stringify(fixture.launchLog)}, line + "\\n");
+if (!process.stdin.isTTY || process.argv.includes("--version")) process.exit();
+log("started");
+process.stdout.write("\\x1b[?1049h>_ OpenAI Codex (v0.130.0)\\r\\n› Write tests for @filename\\r\\ngpt-5.6-sol default · Context 100% left");
+process.stdin.setRawMode(true);
+process.stdin.on("data", bytes => log(bytes.toString()));
+`);
+  await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({
+    sessionSearch: { enabled: true, introSeen: true },
+  }));
+  const { app, page } = await launch(fixture, {
+    SHELL: shell,
+    CODARA_E2E_SEED_TERMINAL: "0",
+    CODARA_E2E_BIN_CODEX: codex,
+    CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
+  });
+  try {
+    await page.setViewportSize({ width: 1400, height: 875 });
+    await page.getByText("Start a session", { exact: true }).waitFor();
+    await page.evaluate(() => window.spark.sessionSearch.refresh());
+    const home = page.locator(".session-launcher");
+    await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
+    if (SHOTS) for (const mode of ["light", "dark"] as const) {
+      await setTheme(page, mode);
+      await page.screenshot({ path: join(SHOTS, `home-${mode}.png`), animations: "disabled" });
+    }
+    await page.setViewportSize({ width: 580, height: 525 });
+    const panel = page.locator(".session-home");
+    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-narrow.png"), animations: "disabled" });
+    await page.setViewportSize({ width: 1400, height: 875 });
+    await page.keyboard.press("Control+Alt+n");
+    await expect(home.getByText("Claude Code", { exact: true })).toBeVisible();
+    await page.keyboard.press("ArrowDown");
+    await expect(home.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await expect(composer).toBeFocused({ timeout: 12_000 });
+    await composer.fill("Check the invoice totals");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 18_000 });
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-chat.png") });
+    await composer.press("Enter");
+    await expect.poll(() => readFile(fixture.launchLog, "utf8")).toContain("Check the invoice totals");
+    await page.getByRole("group", { name: "Agent view" }).getByText("Terminal").click();
+    await expect(composer).toHaveCount(0);
+    await page.keyboard.press("Control+l");
+    await expect(composer).toBeFocused();
+    expect((await launches(fixture)).filter((line) => line === "started")).toHaveLength(1);
+    await recordLaunchCommands(app);
+    await page.keyboard.press("Control+Alt+n");
+    await expect(home).toBeVisible();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Enter");
+    await expect.poll(() => launchCommands(app)).toEqual(["claude --dangerously-skip-permissions"]);
+    await expect(composer).toHaveCount(0);
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await expect(home.getByText("Terminal", { exact: true })).toHaveAttribute("aria-pressed", "true");
+    await home.getByText("Checkout rollout plan").click();
+    await expect.poll(async () => (await launchCommands(app))[1]).toContain(`--resume ${IDS.rollout}`);
+    await expect(composer).toHaveCount(0);
+    await page.keyboard.press("Control+Alt+n");
+    await home.getByRole("button", { name: "Chat", exact: true }).click();
+    await home.getByText("Checkout rollout plan").click();
+    await expect(composer).toBeVisible();
+    expect(await launchCommands(app)).toHaveLength(2);
+    await page.keyboard.press("Control+k");
+    const picker = page.getByTestId("session-picker");
+    await picker.getByRole("button", { name: "Chat", exact: true }).click();
+    await row(picker, IDS.invoices, "codex").dblclick();
+    await expect.poll(async () => (await launchCommands(app))[2]).toContain(`resume ${IDS.invoices}`);
+    await expect(composer).toBeVisible();
+    expect(await page.evaluate(async () => (await window.spark.orchestration.listRuns()).length)).toBe(0);
+  } finally {
+    await app.close();
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("Windows starts in Terminal even after a saved Chat choice", async () => {
+  const fixture = await prepareFixture();
+  const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
+  try {
+    await page.evaluate(() => localStorage.setItem("codara.sessions.launchView", "chat"));
+    await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Win32" }));
+    await page.reload();
+    await expect(page.getByText("Send messages in Terminal. Read replies in Transcript.")).toBeVisible();
+    await expect(page.getByRole("group", { name: "Open session in" })).toHaveCount(0);
+  } finally {
+    await app.close();
+    await rm(fixture.root, { recursive: true });
+  }
+});
+
+test("run history opens a read-only transcript while preserving board access", async () => {
+  const fixture = await prepareFixture();
+  for (let i = 0; i < 18; i++) {
+    await writeCoraRun(fixture, "run-20261206-recent-" + i, "Recent task", ["Question", "Answer"], i + 1);
+  }
+  const id = "run-20261206-archived";
+  await writeCoraRun(fixture, id, "Stock check", ["Count the stickers", "Forty two left."], 30);
+  const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
+  try {
+    await expect(page.locator(".session-home")).toBeVisible();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await expect(page.getByRole("option", { name: /Stock check/ })).toHaveCount(0);
+    await page.getByRole("button", { name: /Show more runs/ }).click();
+    await page.getByRole("option", { name: /Stock check/ }).click();
+    const transcript = page.getByTestId("run-transcript");
+    await expect(transcript).toContainText("Forty two left.");
+    await expect(transcript).toContainText("Read only");
+    await expect(page.getByTestId("cora-panel")).toHaveCount(0);
+    await expect(transcript.locator("textarea, [contenteditable=true]")).toHaveCount(0);
+    await page.getByRole("tab", { name: "Kanban" }).click();
+    await expect(page.locator(".spark-board")).toBeVisible();
+    await page.getByRole("tab", { name: "Whiteboard" }).click();
+    await expect(page.getByTestId("cora-whiteboard-surface")).toBeVisible();
+    await page.getByRole("tab", { name: "Transcript" }).click();
+    await expect(transcript).toContainText("Count the stickers");
+    await page.keyboard.press("Control+l");
+    await expect(page.getByRole("dialog", { name: "New session" })).toBeVisible();
+    expect(await page.evaluate(async () => (await window.spark.orchestration.listRuns()).length)).toBe(19);
+  } finally {
+    await app.close();
+    await rm(fixture.root, { recursive: true, force: true });
+  }
+});
 
 test("an agent row lists that agent's sessions, Enter starts new, and Down then Enter resumes", async () => {
   test.setTimeout(150_000);
@@ -1065,7 +1202,7 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
   }
 });
 
-test("Cora rows: a chat opens as its chat, a Loom pass in Automations or read here, and a finished pass can be deleted", async () => {
+test("Run rows: a chat opens as a transcript, a Loom pass in Automations or read here, and a finished pass can be deleted", async () => {
   test.setTimeout(180_000);
   const fixture = await prepareFixture();
   const RUNS = {
@@ -1142,7 +1279,7 @@ test("Cora rows: a chat opens as its chat, a Loom pass in Automations or read he
 
     let picker = await openWithChord(page);
     await picker.getByRole("tablist", { name: "Sessions from" }).getByRole("tab", { name: "All" }).click();
-    await picker.getByRole("group", { name: "Agent" }).getByRole("button", { name: "Cora" }).click();
+    await picker.getByRole("group", { name: "Agent" }).getByRole("button", { name: "Runs" }).click();
     await picker.getByTestId("session-picker-refresh").click();
     await expect(picker.locator("[data-session-row]")).toHaveCount(5, { timeout: 30_000 });
     const detail = picker.getByTestId("session-picker-detail");
@@ -1224,7 +1361,7 @@ test("Cora rows: a chat opens as its chat, a Loom pass in Automations or read he
     await deleteItem.click();
     const confirm = picker.getByTestId("session-picker-confirm-delete");
     await expect(confirm).toContainText(
-      "Deletes this run and its saved output from this computer, with what Cora learned from it. Its other passes stay.",
+      "Deletes this run and its saved output from this computer, including memories saved from it. Its other passes stay.",
     );
     if (SHOTS) {
       for (const mode of ["light", "dark"] as const) {
@@ -1279,12 +1416,12 @@ test("Cora rows: a chat opens as its chat, a Loom pass in Automations or read he
     await expect(page.getByText("Loom: Daily digest - pass 2")).toBeVisible({ timeout: 15_000 });
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "cora-pass-opened.png") });
 
-    // A chat opens as its chat.
+    // A chat opens as a read-only transcript.
     picker = await openWithChord(page);
     await picker.getByRole("combobox").fill("pelican stickers");
     await expect(row(picker, RUNS.chat, "cora")).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
-    await expect(picker.getByTestId("session-picker-kind")).toHaveText("Cora chat");
-    await expect(picker.getByRole("button", { name: /^(Open chat|Go to its tab)/ })).toBeVisible();
+    await expect(picker.getByTestId("session-picker-kind")).toHaveText("Archived chat");
+    await expect(picker.getByRole("button", { name: /^(Open transcript|Go to its tab)/ })).toBeVisible();
     await expect(picker.getByRole("combobox")).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(picker).toHaveCount(0);

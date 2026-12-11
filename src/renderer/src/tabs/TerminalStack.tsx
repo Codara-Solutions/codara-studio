@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { isRemotePath } from "@shared/remote";
+import { IS_WINDOWS } from "../shortcuts/platform";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
+import "../components/Terminal/pane-chat.css";
 import { KeepAwakeButton, SleepingPaneChip, SleepNowAnnouncer, SleepNowButton, SleepNowNotice } from "../components/Terminal/AgentSleepControls";
 import { isAgentHibernationRuntime, sleepNowRefusalMessage } from "@shared/agent-hibernation";
 import { requestAgentSleep } from "../lib/requestAgentSleep";
@@ -117,6 +120,8 @@ const PI_WORKER_DISPLAY_SHELL: ShellInfo = {
   family: "other",
 };
 
+const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
+
 interface Props {
   tabs: Tab[];
   activeId: TabId | null;
@@ -214,6 +219,7 @@ interface Props {
   // A pane's session pointer wherever its workspace is now (Sleep now's
   // Antigravity pointer, which must land even if the user switched away).
   onPaneSessionAdopt?: (paneId: string, session: TerminalAgentSession) => void;
+  onPaneAgentView: (paneId: string, view: "chat" | "terminal") => void;
   // Run-owned worker terminals are an observation surface by default. This
   // returns to the owning run canvas without tearing down the xterm or its PTY.
   onBackToRuns: () => void;
@@ -294,6 +300,7 @@ function TerminalStack({
   onPaneResumeRequest,
   onPaneWakeFailed,
   onPaneSessionAdopt,
+  onPaneAgentView,
   onBackToRuns,
 }: Props) {
   // Memoize the filtered list so it keeps a stable identity when an
@@ -693,6 +700,7 @@ function TerminalStack({
           onDockTabDrop={handleDockTabDrop}
           onUndockTab={handleUndockTab}
           onCloseDockedTab={handleCloseDockedTab}
+          onPaneAgentView={onPaneAgentView}
           onBackToRuns={onBackToRuns}
         />
       ))}
@@ -703,6 +711,7 @@ function TerminalStack({
 export default React.memo(TerminalStack);
 
 interface TerminalTabPaneProps {
+  onPaneAgentView: Props["onPaneAgentView"];
   tab: TerminalTab;
   visible: boolean;
   shell: ShellInfo;
@@ -743,6 +752,7 @@ interface TerminalTabPaneProps {
 // referentially stable except `tab` and `visible`, so the memo only lets a
 // render through when this specific tab actually changed.
 const TerminalTabPane = React.memo(function TerminalTabPane({
+  onPaneAgentView,
   tab,
   visible,
   shell,
@@ -1112,6 +1122,12 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             tabRootRef.current?.querySelector(`[data-terminal-pane-id="${CSS.escape(leaf.paneId)}"]`) ?? null,
           );
         const workerChip = visibleWorkerChip(leaf.worker);
+        // Keep the draft recoverable if the CLI is missing or exits at sign-in.
+        const pending = leaf.chatDraft?.current ? leaf.chatDraft : undefined;
+        const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime;
+        const switchable = runtime && !overlay && !leaf.hibernation && !isRemotePath(leaf.cwd);
+        const chat = !!switchable && leaf.agentView === "chat";
+        const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
         const isHiddenByZoom = zoomedPaneId !== null && !isZoomed;
         // Labelled once this tab is a real split: see the paddingTop note on
@@ -1249,7 +1265,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // full-bleed terminal keeps the bare surface — there is nothing to
               // tell it apart FROM. Worker panes are excluded: their own header
               // already names the agent running in them.
-              paddingTop: labelled ? DOCK_CHROME_H : undefined,
+              paddingTop: switchable ? 38 : labelled ? DOCK_CHROME_H : undefined,
               // Worker panes stack a header row above the terminal; the
               // header is flex-static and TerminalPane (flex:1, minHeight:0)
               // absorbs the rest, so xterm reflows normally on resize. The
@@ -1339,7 +1355,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // neither take the keyboard nor refit, and revealing it again
               // when the overlay's command exits hands the focus back, but
               // only to a user who was in the overlay.
-              visible={visible && !placeOffScreen && !overlay}
+              visible={visible && !placeOffScreen && !overlay && !chat}
               mayAutoFocus={overlayJustClosed ? overlayFocusGate : undefined}
               // An opened workspace terminal is a live in-memory surface, even
               // while another tab or workspace is selected. Keep feeding its
@@ -1391,9 +1407,36 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />
               </div>
             ) : null}
+            {runtime && switchable ? (
+              <div className="pane-view-bar">
+                <div role="group" aria-label="Agent view">
+                  <button type="button" aria-pressed={!chat} onClick={() => onPaneAgentView(leaf.paneId, "terminal")}>Terminal</button>
+                  <button type="button" aria-pressed={chat} onClick={() => onPaneAgentView(leaf.paneId, "chat")}>
+                    {IS_WINDOWS ? "Transcript" : "Chat"}
+                  </button>
+                </div>
+                {workerChip && <WorkerChip worker={workerChip} />}
+              </div>
+            ) : null}
+            {runtime && leaf.agentView ? (
+              <React.Suspense fallback={null}>
+                <PaneChat
+                  key={runtime}
+                  paneId={leaf.paneId}
+                  runtime={runtime}
+                  sessionId={sessionId}
+                  initialDraft={pending?.runtime === runtime ? pending : undefined}
+                  open={chat}
+                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
+                  active={isActive}
+                  onUserInput={bundle.onUserInput}
+                  onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")}
+                />
+              </React.Suspense>
+            ) : null}
             {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
               <SleepingPaneChip hibernation={leaf.hibernation} waking={leaf.hibernation.resumeRequested === true} />
-            ) : !placeOffScreen && !workerTerminal && workerChip ? (
+            ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
               <WorkerChip worker={workerChip} />
             ) : null}
             {!placeOffScreen && !workerTerminal ? (

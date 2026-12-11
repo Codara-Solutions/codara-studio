@@ -7,6 +7,7 @@ import type {
   RunState,
 } from "@shared/types";
 import { makeId } from "@shared/ids";
+import CopyMessageControl from "./CopyMessageControl";
 import {
   buildChatTimeline,
   directTurnSearchText,
@@ -73,6 +74,7 @@ type ConversationItem = ChatTimelineItem | ActivityGroupItem;
 // a value can only reach a row through here; Virtuoso re-renders the mounted
 // rows when this object changes, and nothing else does.
 type ConversationRenderContext = {
+  readOnly: boolean;
   items: ConversationItem[];
   runId: string;
   openQuestionId: string | null;
@@ -115,8 +117,10 @@ export default function ChatConversation({
   cwd = null,
   onOpenWorker,
   findRequest = 0,
+  readOnly = false,
 }: {
   run: RunState;
+  readOnly?: boolean;
   /** Workspace that relative file links in Cora's answers resolve against. */
   cwd?: string | null;
   /** Clicking a worker row in a step card goes inside that worker. */
@@ -428,12 +432,13 @@ export default function ChatConversation({
     () => ({
       items,
       runId: run.id,
-      openQuestionId,
-      latestUndoableCheckpoint,
+      readOnly,
+      openQuestionId: readOnly ? null : openQuestionId,
+      latestUndoableCheckpoint: readOnly ? null : latestUndoableCheckpoint,
       doneMarkerSparkMessageId,
       completionVerdict,
       runBlocked,
-      retryableCallId,
+      retryableCallId: readOnly ? null : retryableCallId,
       sendNowOffered,
       executionByCallId,
       finalAnswerByCallId,
@@ -443,6 +448,7 @@ export default function ChatConversation({
     [
       items,
       run.id,
+      readOnly,
       openQuestionId,
       latestUndoableCheckpoint,
       doneMarkerSparkMessageId,
@@ -665,6 +671,7 @@ function renderConversationRow(index: number, _data: unknown, context: Conversat
       >
         {item?.kind === "message" ? (
           <MessageTurn
+            readOnly={context.readOnly}
             item={item}
             runId={context.runId}
             openQuestionId={context.openQuestionId}
@@ -1007,6 +1014,7 @@ function foldStepWorkers(items: ChatTimelineItem[]): {
 }
 
 const MessageTurn = React.memo(function MessageTurn({
+  readOnly,
   item,
   runId,
   openQuestionId,
@@ -1019,6 +1027,7 @@ const MessageTurn = React.memo(function MessageTurn({
   findCurrent,
 }: {
   item: MessageItem;
+  readOnly: boolean;
   runId: string;
   openQuestionId: string | null;
   checkpoint: Checkpoint | null;
@@ -1087,7 +1096,7 @@ const MessageTurn = React.memo(function MessageTurn({
               <UnqueueControl runId={runId} messageId={item.id} compact />
             </>
           ) : queued ? (
-            <span className="cora-queued-pill" title="Cora reads this when her current turn ends">
+            <span className="cora-queued-pill" title={readOnly ? "Queued at the end of the run" : "Cora reads this when her current turn ends"}>
               <ClockGlyph />
               Queued
             </span>
@@ -1100,7 +1109,7 @@ const MessageTurn = React.memo(function MessageTurn({
           )}
           {/* A blocked run is waiting for an answer, and the answer carries
               the queue with it; Send now there would only race that answer. */}
-          {!failureCardShown && (
+          {!readOnly && !failureCardShown && (
             <>
               {queued && !runBlocked && sendNowOffered && <SendNowControl runId={runId} />}
               {queued && runBlocked && (
@@ -1114,7 +1123,7 @@ const MessageTurn = React.memo(function MessageTurn({
               whole story: nothing has happened yet to undo. */}
           {checkpoint && !queued && <UndoControl runId={runId} checkpoint={checkpoint} />}
         </div>
-        {!queued && <MemoryLearnedChips runId={runId} messageId={item.id} text={item.text} />}
+        {!readOnly && !queued && <MemoryLearnedChips runId={runId} messageId={item.id} text={item.text} />}
       </div>
     );
   }
@@ -1237,31 +1246,6 @@ export function formatMessageTitle(iso: string): string {
   return currentMessageFormats().title.format(time);
 }
 
-function CopyMessageControl({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const timer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-  }, []);
-  return (
-    <button
-      type="button"
-      className="cora-message-ghost-action"
-      aria-label="Copy message"
-      title={copied ? "Copied" : "Copy message"}
-      onClick={() => {
-        void window.spark.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          if (timer.current !== null) window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => setCopied(false), 1200);
-        });
-      }}
-    >
-      {copied ? <CheckGlyph /> : <CopyGlyph />}
-    </button>
-  );
-}
-
 function AssistantMessageMeta({ text, at }: { text: string; at: string }) {
   return (
     <div className="cora-assistant-turn__meta">
@@ -1270,15 +1254,6 @@ function AssistantMessageMeta({ text, at }: { text: string; at: string }) {
       </time>
       <CopyMessageControl text={text} />
     </div>
-  );
-}
-
-function CopyGlyph() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden>
-      <rect x="5.25" y="5.25" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.25" />
-      <path d="M10.5 5.25V4A1.75 1.75 0 0 0 8.75 2.25H4A1.75 1.75 0 0 0 2.25 4v4.75A1.75 1.75 0 0 0 4 10.5h1.25" stroke="currentColor" strokeWidth="1.25" />
-    </svg>
   );
 }
 
@@ -1304,14 +1279,6 @@ function ClockGlyph() {
     <svg width="11" height="11" viewBox="0 0 16 16" fill="none" aria-hidden>
       <circle cx="8" cy="8" r="5.75" stroke="currentColor" strokeWidth="1.4" />
       <path d="M8 5.2V8l1.9 1.3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function CheckGlyph() {
-  return (
-    <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden>
-      <path d="m3 8.2 3.1 3.1L13 4.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

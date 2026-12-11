@@ -1,0 +1,258 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { plainTerminalText } from "@shared/terminal-text";
+import { IS_WINDOWS } from "../../shortcuts/platform";
+import Markdown from "../chat/Markdown";
+import CopyMessageControl from "../chat/CopyMessageControl";
+import SessionAgentMark from "../session-search/SessionAgentMark";
+import CapabilitiesButton from "../chat/composer/CapabilitiesButton";
+import { shouldCollapseUserMessage } from "../chat/turn-fold";
+import { readTerminalContext } from "./terminalContext";
+import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
+
+interface Props extends PaneChatTarget {
+  initialDraft?: { current: string; identity?: string | null };
+  open: boolean;
+  visible: boolean;
+  active: boolean;
+  onUserInput(): void;
+  onTerminal(): void;
+}
+
+function screen(paneId: string): string {
+  const snapshot = readTerminalContext(paneId);
+  return snapshot && !snapshot.fromSelection ? snapshot.output.split("\n").slice(-32).join("\n") : "";
+}
+
+const shortTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function UserMessage({ text }: { text: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const collapsible = shouldCollapseUserMessage(text);
+  return (
+    <div className="pane-chat-prompt">
+      <div className={collapsible && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}>
+        <Markdown text={text} />
+      </div>
+      {collapsible && <button className="cora-user-more" type="button" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Show full message"}</button>}
+    </div>
+  );
+}
+
+interface Submission {
+  prompt: string;
+  identity: string;
+  before: string;
+  output?: string;
+}
+
+export default function PaneChat({ paneId, runtime, sessionId, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
+  const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
+  const [submissions, setSubmissions] = useState<Submission[]>([]);
+  const [output, setOutput] = useState("");
+  const [draft, setDraft] = useState(() => initialDraft?.current ?? "");
+  const [error, setError] = useState("");
+  const [sending, setSending] = useState(false);
+  const [pinned, setPinned] = useState(true);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const [draftOwner, setDraftOwner] = useState<string | null>(initialDraft?.identity ?? null);
+  useLayoutEffect(() => {
+    if (initialDraft) {
+      initialDraft.current = draft;
+      initialDraft.identity = draftOwner;
+    }
+  }, [draft, draftOwner, initialDraft]);
+  const request = useRef(0);
+  const label = runtime === "claude" ? "Claude Code" : SESSION_SEARCH_AGENT_LABEL[runtime];
+  const messages = snapshot?.messages ?? [];
+  const working = snapshot?.state === "working";
+  const identity = snapshot?.identity;
+  const changed = draft && draftOwner && identity && draftOwner !== identity;
+  const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
+  const canSend = !notice && snapshot?.state === "idle" && !!identity && !!draft.trim() && !sending;
+  const fallback = runtime === "antigravity" || !messages.length;
+
+  // A new CLI often discloses its session id only after the person starts
+  // typing. Keep the draft, clear the old thread and verify its owner again.
+  useLayoutEffect(() => {
+    setSnapshot(null);
+    setError("");
+    setOutput("");
+    setSubmissions([]);
+    setPinned(true);
+  }, [sessionId]);
+
+  // Hidden panes still receive PTY bytes. Only a visible Chat follows its
+  // transcript, with at most one read in flight and no late reply after Send.
+  useEffect(() => {
+    if (!visible || sending) return;
+    let timer: number;
+    let revision: number | undefined;
+    const id = ++request.current;
+    const refresh = async () => {
+      const next = await window.spark.paneChat.read({ paneId, runtime, sessionId, revision }).catch(() => null);
+      if (request.current !== id) return;
+      revision = next?.revision;
+      setSnapshot((prior) => {
+        if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
+        if (next.state === prior.state && next.identity === prior.identity &&
+          next.refusal === prior.refusal && next.activity === prior.activity) return prior;
+        return { ...next, messages: prior.messages };
+      });
+      const text = !next?.identity || next.refusal || !next.revision ? screen(paneId) : "";
+      setOutput(text);
+      if (next?.identity && next.state === "idle") {
+        setSubmissions((previous) => {
+          const last = previous.at(-1);
+          if (!last || last.identity !== next.identity || last.output || !text || last.before === text) return previous;
+          // agy exposes no role transcript. Keep only the screen that changed
+          // after this submission, and label it as output in the timeline.
+          const lines = last.before.split("\n");
+          const after = text.split("\n");
+          let i = 0;
+          while (i < after.length && after[i] === lines[i]) i++;
+          const delta = after.slice(i).join("\n").trim();
+          return delta ? [...previous.slice(0, -1), { ...last, before: "", output: delta }] : previous;
+        });
+      }
+      timer = window.setTimeout(refresh, next?.state === "working" || !next?.identity ? 650 : 1400);
+    };
+    void refresh();
+    return () => { request.current++; window.clearTimeout(timer); };
+  }, [paneId, runtime, sessionId, visible, sending]);
+
+  useLayoutEffect(() => {
+    if (active && visible && !document.querySelector('[aria-modal="true"]')) composer.current?.focus({ preventScroll: true });
+  }, [active, visible]);
+
+  useLayoutEffect(() => {
+    const viewport = log.current;
+    if (!visible || !pinned || !viewport || !body.current) return;
+    const follow = () => { viewport.scrollTop = viewport.scrollHeight; };
+    follow();
+    const observer = new ResizeObserver(follow);
+    observer.observe(viewport);
+    observer.observe(body.current);
+    return () => observer.disconnect();
+  }, [pinned, visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const reveal = (event: Event) => {
+      const detail = (event as CustomEvent<TerminalRevealDetail>).detail;
+      if (detail?.paneId !== paneId) return;
+      event.stopImmediatePropagation();
+      const nodes = [...(body.current?.querySelectorAll<HTMLElement>("article") ?? [])];
+      const row = findRevealRow(nodes.map((node) => ({ text: node.textContent ?? "", wrapped: false })), detail.needles);
+      const match = row && nodes[row.row];
+      if (!match) return detail.reply("off-screen");
+      match.querySelector<HTMLButtonElement>('[aria-expanded="false"]')?.click();
+      match.scrollIntoView({ block: "center" });
+      match.animate([{ background: "var(--accent-glow)" }, { background: "transparent" }], 1400);
+      detail.reply("shown");
+    };
+    window.addEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
+    return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
+  }, [visible, paneId]);
+
+  async function submit(stop: boolean) {
+    if (!identity || sending || (stop ? !working : !canSend)) return;
+    const text = plainTerminalText(draft).trim();
+    const before = screen(paneId);
+    request.current++;
+    setSending(true);
+    const target = { paneId, runtime, sessionId, identity };
+    const refusal = await window.spark.paneChat.act(stop ? { ...target, kind: "stop" } : { ...target, kind: "send", text })
+      .catch(() => "Delivery could not be confirmed. Check Terminal.");
+    setSending(false);
+    setError(refusal ?? "");
+    if (refusal) return;
+    onUserInput();
+    if (stop) return;
+    setDraft("");
+    setDraftOwner(null);
+    setPinned(true);
+    setSubmissions((previous) => [...previous.slice(-19), { identity, prompt: text, before }]);
+  }
+
+  if (!open) return null;
+  const recent = submissions.filter((turn) => turn.identity === identity);
+  const pending = recent.at(-1);
+  const recorded = messages.some((message) => message.role === "user" && message.text.trim() === pending?.prompt);
+  const live = !!output && (notice || !snapshot?.identity || fallback && (!pending?.output || working));
+  return (
+    <section className="pane-chat cora-conversation" aria-label={label + " chat"}>
+      <div className="pane-chat-log" ref={log} onScroll={(event) => {
+        const node = event.currentTarget;
+        setPinned(node.scrollHeight - node.clientHeight - node.scrollTop < 36);
+      }}>
+        <div ref={body} className="pane-chat-body">
+          {messages.map((message, index) => (
+            <article key={index + ":" + message.at} aria-label={message.role === "user" ? "You" : label}>
+              {message.role === "user" ? <UserMessage text={message.text} /> : <>
+                <div className="pane-chat-author">
+                  <SessionAgentMark agent={runtime} size={15} />
+                  <strong>{label}</strong>
+                  {message.at != null && Number.isFinite(new Date(message.at).getTime()) &&
+                    <time dateTime={new Date(message.at).toISOString()}>{shortTime.format(message.at)}</time>}
+                  <CopyMessageControl text={message.text} />
+                </div>
+                <Markdown text={message.text} />
+              </>}
+            </article>
+          ))}
+          {!fallback && !recorded && pending && <UserMessage text={pending.prompt} />}
+          {fallback && recent.map((turn, i) => <React.Fragment key={i}>
+            <article aria-label="You"><UserMessage text={turn.prompt} /></article>
+            {turn.output && <article>
+              <div className="pane-chat-author"><small>Terminal output</small><CopyMessageControl text={turn.output} /></div>
+              <pre>{turn.output}</pre>
+            </article>}
+          </React.Fragment>)}
+          {!messages.length && !pending && !live && <div className="pane-chat-empty">{IS_WINDOWS ? "Waiting for messages from " + label + "…" : "Message " + label + " in this session."}</div>}
+          {live && <article><small>Live terminal</small><pre>{output}</pre></article>}
+          {working && <div className="pane-chat-progress" role="status">{snapshot.activity || "Working…"}</div>}
+        </div>
+      </div>
+      <footer>
+        {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}
+        {notice && <div className="pane-chat-notice" role="status">{notice}
+          {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
+          <button type="button" onClick={onTerminal}>Open Terminal</button>
+        </div>}
+        {IS_WINDOWS ? draft && <div className="pane-chat-editor">
+          <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />
+          <div className="pane-chat-author">Copy draft to Terminal<CopyMessageControl text={draft} /></div>
+        </div> : <div className="pane-chat-editor">
+          <textarea data-pane-chat-composer="" ref={composer} rows={2} maxLength={32000} readOnly={sending}
+            value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setDraftOwner(identity ?? null);
+              setError("");
+            }}
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              if (!event.repeat) void submit(false);
+            }} />
+          <div className="pane-chat-controls">
+            <CapabilitiesButton onOpen={() => window.dispatchEvent(new CustomEvent("spark:open-capabilities"))} />
+            <span>Shift + Enter for a new line</span>
+            <button type="button" title={working ? "Stop generation" : "Send message"} aria-label={working ? "Stop generation" : "Send message"}
+              disabled={working ? sending || !identity || !!snapshot?.refusal : !canSend} onClick={() => void submit(working)}>
+              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                {working ? <rect x="4" y="4" width="10" height="10" rx="2" fill="currentColor" />
+                  : <path d="M9 15V3m-5 5 5-5 5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />}
+              </svg>
+            </button>
+          </div>
+        </div>}
+      </footer>
+    </section>
+  );
+}

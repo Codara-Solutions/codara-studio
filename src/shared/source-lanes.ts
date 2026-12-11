@@ -39,6 +39,7 @@ export interface LaneChanges {
 export const MAX_LANE_FILES = 200;
 /** Checkouts read in one call. */
 export const MAX_LANE_READS = 40;
+export const LANE_CACHE_MS = 5_000;
 
 export const NO_LANE_CHANGES: LaneChanges = { base: null, additions: 0, deletions: 0, fileCount: 0, size: emptyLaneSize(), files: [] };
 

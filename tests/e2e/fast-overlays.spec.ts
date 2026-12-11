@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,6 +54,8 @@ test("global overlays keep glass on the card and never blur the full workbench",
     args: ["."],
     env: {
       ...process.env,
+      HOME: root,
+      USERPROFILE: root,
       SPARK_USER_DATA_DIR: userDataDir,
       CODARA_HOME_DIR: userDataDir,
       SPARK_HOME_DIR: userDataDir,
@@ -68,9 +70,13 @@ test("global overlays keep glass on the card and never blur the full workbench",
     await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeAttached();
 
     await page.keyboard.press(`${MOD}+k`);
-    const runs = page.getByRole("dialog", { name: "Switch Cora run" });
-    await expectFastGlass(runs);
-    await expect(runs.getByText("No recent runs in your workspaces")).toBeVisible();
+    const sessions = page.getByTestId("session-picker");
+    await expectFastGlass(sessions);
+    await expect(sessions.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await expectFastGlass(page.getByRole("dialog", { name: "Open run history" }));
     await page.keyboard.press("Escape");
 
     await page.keyboard.press(`${MOD}+Shift+/`);
@@ -89,5 +95,6 @@ test("global overlays keep glass on the card and never blur the full workbench",
     await expectFastGlass(page.getByRole("dialog", { name: "Search in files" }));
   } finally {
     await app.close();
+    await rm(root, { recursive: true });
   }
 });

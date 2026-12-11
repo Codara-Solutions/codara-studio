@@ -42,6 +42,7 @@ async function main() {
     initAgentSessionRegistry,
     agentSessionBackfillSettled,
     recordSessionStart,
+    lastExplicitSwitch,
     latestSessionStart,
     flushAgentSessionRegistry,
     flushAgentSessionRegistrySync,
@@ -139,6 +140,11 @@ async function main() {
       "record: interactive turn-end Stop re-binds over the one-shot",
       latestSessionStart("pane-1")?.sessionId === "sess-a" && broadcasts.length === 3,
     );
+
+    const resumed = "2026-07-15T12:32:00.000Z";
+    recordSessionStart(rec({ source: "resume", timestamp: resumed }));
+    recordSessionStart(rec({ source: "prompt", timestamp: "2026-07-15T12:32:05.000Z" }));
+    check("record: a prompt keeps the same-id resume boundary", lastExplicitSwitch("pane-1") === Date.parse(resumed));
 
     // Persistence is debounced (500ms) — wait it out plus write time.
     await new Promise((resolve) => setTimeout(resolve, 900));

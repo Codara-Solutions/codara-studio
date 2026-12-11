@@ -34,7 +34,7 @@ const SPLIT_RANGE = { min: 0.2, max: 0.8 } as const;
 // of the split, so adding it never changes how the other sections divide
 // their panel. Its smallest open size holds the header and one two-line row.
 export const CATCH_UP_MIN_H = 96;
-export const CATCH_UP_DEFAULT_H = 200;
+export const CATCH_UP_DEFAULT_H = 356;
 const CATCH_UP_MAX_H = 4000;
 // Before the Catch-up fold joined the panel layout it had a key of its own.
 const LEGACY_CATCH_UP_COLLAPSED_KEY = "codara.catchUp.collapsed";

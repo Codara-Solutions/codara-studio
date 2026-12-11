@@ -578,7 +578,7 @@ export default function OnboardingDialog({
                 <p className="onboarding-lead">
                   Choose Claude or ChatGPT below. Your provider opens a browser
                   so you can sign in with your own account. Studio uses that
-                  account for Cora and the matching terminal agent.
+                  account for Claude Code or Codex in both Chat and Terminal.
                 </p>
                 <ol className="onboarding-instructions">
                   <li>Choose the provider whose account you want to use.</li>
@@ -594,7 +594,7 @@ export default function OnboardingDialog({
                 <p className="onboarding-note">
                   Access, limits, and any extra usage charges depend on your
                   provider plan. Installing a CLI and signing in are separate
-                  steps. If the Cora runtime is missing, install it below first.
+                  steps.
                 </p>
                 <p className="onboarding-note">
                   Typing <code>claude</code> in your other terminals also uses
@@ -779,7 +779,7 @@ export default function OnboardingDialog({
                       title: "Agent account",
                       detail: accountReady
                         ? "An account is connected."
-                        : "Connect an account before asking Cora or a terminal agent to work.",
+                        : "Sign in to the agent you want to use.",
                       step: "account" as const,
                     },
                     {
@@ -807,8 +807,8 @@ export default function OnboardingDialog({
                     improvement.”
                   </p>
                   <p>
-                    Open Cora, check the model and mode, and send your brief
-                    when you are ready. You control when the agent starts.
+                    Choose New session, pick Chat and an installed agent, then
+                    send your brief when you are ready.
                   </p>
                 </div>
                 <p className="onboarding-note">

@@ -764,7 +764,10 @@ test("pressing a line with the mouse gives the keyboard back to the terminal he 
       this.focused = [];
     }
     matches(selector) {
-      return selector === this.selector;
+      return selector.split(", ").includes(this.selector);
+    }
+    getClientRects() {
+      return this.hidden ? [] : [{}];
     }
     closest(selector) {
       return selector === "[data-terminal-pane-id]" && this.paneId ? { getAttribute: () => this.paneId } : null;
@@ -832,6 +835,19 @@ test("pressing a line with the mouse gives the keyboard back to the terminal he 
     click();
     assert.equal(pressed, 5);
     assert.deepEqual(terminal.focused, [], "the link's pointer down is spent");
+
+    const composer = new FakeElement("textarea[data-pane-chat-composer]", "agent");
+    terminal.hidden = true;
+    document.querySelectorAll = () => [shell, terminal, composer];
+    document.activeElement = shell;
+    props.onPointerDown();
+    document.activeElement = line;
+    click();
+    assert.equal(document.activeElement, composer, "a chat takes the keys instead of its hidden terminal");
+    props.onPointerDown();
+    document.activeElement = line;
+    click();
+    assert.equal(document.activeElement, composer, "the composer keeps the keys on another press");
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete globalThis[key];

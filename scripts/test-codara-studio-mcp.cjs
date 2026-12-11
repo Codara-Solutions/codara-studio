@@ -101,9 +101,11 @@ const TERMINAL_STUDIO_TOOLS = [
   ...WORKTREE_TOOLS,
   ...SESSION_TOOLS,
   "codara_session_list_all",
+  "codara_session_inbox",
   "codara_session_relay",
   "codara_session_search",
   "codara_catch_up_read",
+  "codara_catch_up_pin",
   "codara_share_offer",
   "codara_open_file",
   "codara_feedback_send",
@@ -145,7 +147,7 @@ const RUN = { SPARK_RUN_ID: "run-roster" };
 // codara_worktree_cleanup's reason, about 105 after a shorter description,
 // so the removal dialog shows the rule the user approved; studio by 400 for
 // codara_catch_up_read, about 380, so an agent can see what the user already
-// acknowledged before it repeats it).
+// acknowledged before it repeats it). Pins, inbox and owned cleanup fit within that budget.
 const LIST_BUDGET = { studio: 40_550, run: 39_000, worker: 35_000, execute: 104_950, automation: 69_000 };
 const EXECUTE_TOOLS = [
   "codara_spawn_terminals",
@@ -320,6 +322,7 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(studio.init.protocolVersion, "2025-06-18", "initialize echoes a supported client version");
     assert.match(studio.init.instructions, /codara_terminal_run/, "initialize carries shared tool guidance");
     assert.match(studio.init.instructions, /codara_notify_user/);
+    assert.match(studio.init.instructions, /codara_session_inbox.*sessionInbox.unread.*codara-tool session_inbox/);
     assert.match(studio.init.instructions, /codara_share_offer.*only shows the user a Share prompt/, "a terminal agent learns the share offer is a prompt, not an upload");
     // A Codara with no share service (src/main/share/availability.ts) says
     // so in its handshake: the offer and its guidance are left out, and so
@@ -385,6 +388,7 @@ function sortedEqual(actual, expected, label) {
     assert.match(studio.init.instructions, /use their Chrome: codara_preview_chrome open \(the tab joins this workspace's tab group\)/);
     assert.match(studio.init.instructions, /in-app browser for local dev servers and whenever Chrome is not connected/);
     assert.match(studio.init.instructions, /read any pane but write only to terminals you created/);
+    assert.match(studio.init.instructions, /codara_terminal_close when done/);
     assert.match(studio.init.instructions, /Never launch a separate browser or Chrome window: no chrome-devtools-mcp, Playwright or puppeteer windows, no google-chrome or xdg-open/);
     assert.notStrictEqual(studio.init.serverInfo.version, "0.1.0", "serverInfo reports Codara's version");
     const legacyClient = await listTools(undefined, {}, { protocolVersion: "2024-11-05" });
@@ -569,8 +573,7 @@ function sortedEqual(actual, expected, label) {
     const automation = await listTools("automation", RUN);
     sortedEqual(automation.tools, [...STUDIO_TOOLS, ...AUTOMATION_TOOLS], "automation roster mismatch");
 
-    // Looms on Pi: the worker schema is model + effort only. No engine choice
-    // exists anywhere in the automation surface.
+    // Every new worker pins a native harness.
     const createAutomation = automation.definitions.find(
       (tool) => tool.name === "codara_create_automation",
     );
@@ -584,8 +587,8 @@ function sortedEqual(actual, expected, label) {
     const workerSchema = createAutomation.inputSchema.properties.worker;
     sortedEqual(
       workerSchema.required,
-      ["model", "effort"],
-      "worker schema must require exactly model + effort",
+      ["harness", "model", "effort"],
+      "worker schema must require harness, model and effort",
     );
     assert.ok(
       !("engine" in workerSchema.properties),
@@ -593,20 +596,10 @@ function sortedEqual(actual, expected, label) {
     );
     sortedEqual(
       Object.keys(workerSchema.properties),
-      ["model", "effort", "timeoutMinutes"],
+      ["harness", "model", "effort", "timeoutMinutes"],
       "worker schema property set mismatch",
     );
-    assert.match(
-      workerSchema.description,
-      /run on Cora's Pi runtime/,
-      "worker schema must state that automation workers run on Cora's Pi runtime",
-    );
-    for (const modelId of ["claude-opus-5", "claude-fable-5", "gpt-5.6-sol"]) {
-      assert.ok(
-        workerSchema.properties.model.description.includes(modelId),
-        `worker model description must name ${modelId}`,
-      );
-    }
+    sortedEqual(workerSchema.properties.harness.enum, ["claude", "codex", "grok", "pi", "antigravity"], "harness choices");
     assert.deepStrictEqual(
       workerSchema.properties.effort.enum,
       ["minimal", "low", "medium", "high", "xhigh", "max"],
@@ -684,6 +677,8 @@ function sortedEqual(actual, expected, label) {
     );
     const byName = (roster, name) => roster.definitions.find((tool) => tool.name === name);
     assert.strictEqual(byName(studio, "codara_terminal_read").annotations.readOnlyHint, true);
+    assert.equal(byName(studio, "codara_session_inbox").annotations.destructiveHint, false);
+    assert.deepEqual(Object.keys(byName(studio, "codara_session_inbox").inputSchema.properties), ["target", "text", "peek"]);
     assert.strictEqual(byName(studio, "codara_terminal_close").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_preview_navigate").annotations.openWorldHint, true);
     assert.strictEqual(byName(studio, "codara_preview_close").annotations.destructiveHint, true);
@@ -705,7 +700,10 @@ function sortedEqual(actual, expected, label) {
     // Its remove action deletes worktrees and, when ticked, remote branches.
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.destructiveHint, true);
     assert.strictEqual(byName(studio, "codara_worktree_cleanup").annotations.openWorldHint, true);
-    assert.match(studio.init.instructions, /codara_worktree_cleanup/);
+    assert.match(studio.init.instructions, /codara_worktree_cleanup action mine/);
+    const cleanup = byName(studio, "codara_worktree_cleanup").inputSchema.properties;
+    assert.ok(cleanup.action.enum.includes("mine"));
+    assert.equal(cleanup.dryRun.type, "boolean");
     // A move to verifying runs the repository's check commands and fetches
     // the base branch from origin.
     assert.strictEqual(byName(studio, "codara_task_update").annotations.destructiveHint, true);
@@ -1121,6 +1119,13 @@ function sortedEqual(actual, expected, label) {
     assert.strictEqual(received.at(-1).method, "agent.notify");
     assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
     assert.strictEqual(received.at(-1).params.kind, "done");
+    await terminalAgentBridge.callToolByName("codara_catch_up_pin", {
+      kind: "next", text: "Check the output.", callerPid: 1, callerPaneId: "pane-spoofed", workspaceId: "ws-other",
+    });
+    assert.strictEqual(received.at(-1).method, "catchUp.pin");
+    assert.strictEqual(received.at(-1).params.callerPaneId, "pane-caller");
+    assert.strictEqual(received.at(-1).params.callerPid, process.pid);
+    assert.ok(!("workspaceId" in received.at(-1).params));
     // The workspace status follows the caller's pane as well: a workspace or
     // client the call names is never the one used.
     await terminalAgentBridge.callToolByName("codara_workspace_status", {

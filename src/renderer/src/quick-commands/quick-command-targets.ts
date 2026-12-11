@@ -122,24 +122,21 @@ export function planShellCommand(
 
 export type PromptPlan =
   | { kind: "pane"; pane: FocusedPane }
-  | { kind: "chat"; runId: string }
   | { kind: "new-chat" }
   | { kind: "new-agent"; agent: Extract<QuickCommand, { kind: "prompt" }>["agent"] }
   | { kind: "refuse"; reason: "no-agent" };
 
 /**
  * A prompt for the focused agent needs an agent there: pasting it into a
- * shell would run it as a command. Cora takes the chat open in this
- * workspace, or a new chat when none is.
+ * shell would run it as a command. Saved "cora" targets now open a draft.
  */
 export function planPrompt(
   command: Extract<QuickCommand, { kind: "prompt" }>,
   focused: FocusedPane | null,
   activity: PaneActivity | null,
-  openChatRunId: string | null,
 ): PromptPlan {
   if (command.target === "new") return { kind: "new-agent", agent: command.agent };
-  if (command.target === "cora") return openChatRunId ? { kind: "chat", runId: openChatRunId } : { kind: "new-chat" };
+  if (command.target === "cora") return { kind: "new-chat" };
   if (!focused || activity !== "agent") return { kind: "refuse", reason: "no-agent" };
   return { kind: "pane", pane: focused };
 }

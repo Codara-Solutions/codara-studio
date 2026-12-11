@@ -21,6 +21,8 @@ export interface IndexedMessage {
 
 /** What a transcript says about its session; persisted between passes. */
 export interface TranscriptState {
+  /** The live pane renders Markdown, where indentation can be significant. */
+  preserveFormatting?: true;
   /** The id inside the transcript, when it carries one (Codex, Pi). */
   sessionId: string | null;
   cwd: string | null;
@@ -107,7 +109,8 @@ const INJECTED_BLOCK_RE = /^\s*(?:# AGENTS\.md instructions|# Chrome tabs:|# Fil
 const CONTROL_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 
 /** Index form of a message: no control characters, tidy spacing, bounded. */
-export function cleanIndexText(raw: string): string {
+export function cleanIndexText(raw: string, preserveFormatting = false): string {
+  if (preserveFormatting) return raw.replace(CONTROL_RE, " ").trimEnd().slice(0, MAX_MESSAGE_CHARS);
   const text = raw
     .replace(CONTROL_RE, " ")
     .replace(/[ \t\f\v ]+/g, " ")
@@ -118,14 +121,14 @@ export function cleanIndexText(raw: string): string {
 }
 
 /** A prompt as the person typed it, without injected context; null if nothing is left. */
-export function cleanUserPrompt(raw: string): string | null {
+export function cleanUserPrompt(raw: string, preserveFormatting = false): string | null {
   const stripped = stripInjectedContext(
     raw.replace(EXTRA_WRAPPER_RE, " ").replace(/<\/?user_query>/gi, " "),
   );
   // sanitizeUserText also recognizes the bare caveat banner; it collapses
   // whitespace, so it only decides whether anything genuine is left.
   if (sanitizeUserText(stripped) === null) return null;
-  const text = cleanIndexText(stripped);
+  const text = cleanIndexText(stripped, preserveFormatting);
   return text ? text : null;
 }
 
@@ -185,7 +188,7 @@ function blockText(content: unknown, kinds: readonly string[], skipInjected = fa
 
 function emitUser(state: TranscriptState, raw: string | null, at: number | null, emit: (m: IndexedMessage) => void): void {
   if (!raw) return;
-  const text = cleanUserPrompt(raw);
+  const text = cleanUserPrompt(raw, state.preserveFormatting);
   if (!text) return;
   noteFirstPrompt(state, text);
   noteStart(state, at);
@@ -194,7 +197,7 @@ function emitUser(state: TranscriptState, raw: string | null, at: number | null,
 
 function emitAssistant(state: TranscriptState, raw: string | null, at: number | null, emit: (m: IndexedMessage) => void): void {
   if (!raw) return;
-  const text = cleanIndexText(raw);
+  const text = cleanIndexText(raw, state.preserveFormatting);
   if (!text) return;
   noteStart(state, at);
   emit({ role: "assistant", text, at });

@@ -215,6 +215,13 @@ async function main() {
   await sleep(1200);
   feed("p1", "\x1b[?25l\x1b[38;2;215;119;87m\x1b[11;1H✽\x1b[38;2;153;153;153m\x1b[11C(4s · ↓\x1b[1C1 tokens)\x1b[14;3H\x1b[?25h");
   check("no alert while the agent is still working", alertCount() === 0);
+  const states = mod.terminalAgentStateSnapshot();
+  assert.ok(states.length > 1, "the pane snapshot test needs other live panes");
+  assert.deepStrictEqual(mod.terminalAgentStateSnapshot(undefined, "p1"), states.filter((s) => s.paneId === "p1"));
+  assert.deepStrictEqual(mod.terminalAgentStateSnapshot("other", "p1"), []);
+  for (const id of ["p2", "p3", "missing", ""]) {
+    assert.deepStrictEqual(mod.terminalAgentStateSnapshot(undefined, id), [], "unreported or missing pane: " + id);
+  }
   // Keep the turn running past MIN_WORK_MS (1.5s) so it counts as real work.
   await sleep(900);
   feed("p1", "\x1b[?25l\x1b[38;2;215;119;87m\x1b[11;1H✶\x1b[38;2;153;153;153m\x1b[11C(5s · ↓\x1b[1C1 tokens)\x1b[14;3H\x1b[?25h");
@@ -374,7 +381,10 @@ async function main() {
   feed("h1", "✻ Pondering… (9s · ↓ 90 tokens)");
   // A nested `claude -p` run inside the pane shares the pane id; its Stop
   // belongs to another session.
-  mod.noteTerminalHookEvent("h1", "Stop", { session_id: "22222222-bbbb", last_assistant_message: "one-shot output" });
+  for (const event of ["SessionStart", "UserPromptSubmit", "Stop"]) {
+    const origin = mod.noteTerminalHookEvent("h1", event, { session_id: "22222222-bbbb", last_assistant_message: "one-shot output" });
+    check("hooks: nested " + event + " must not replace the lead transcript", origin === "nested");
+  }
   await sleep(1000);
   check("hooks: a nested claude -p session's Stop is not the user's turn", alertCount() === beforeHookTurn);
   mod.noteTerminalHookEvent("h1", "Stop", {
@@ -1490,6 +1500,10 @@ async function main() {
   // Subagents and a nested `codex exec` run the notify program with the
   // pane's environment; only the thread the pane's Codex holds is the user's.
   T.sessions = new Map([["r-sub", { paneId: "r-sub", runtime: "codex", active: true, sessionId: "01a12861-503e-7960-a93d-f2a3b3176eec" }]]);
+  const leadReports = [];
+  const stopLeadReports = mod.onTerminalAgentReport((event) => {
+    if (event.paneId === "r-sub" && event.kind === "report") leadReports.push(event);
+  });
   feed("r-sub", "\x1b]633;E;codex\x07│ >_ OpenAI Codex (v0.162.1)                          │\r\n");
   mod.noteTerminalUserInput("r-sub", "split the work across agents\r");
   mod.noteTerminalHookEvent("r-sub", "CodexNotify", {
@@ -1507,6 +1521,10 @@ async function main() {
     "input-messages": ["split the work across agents"],
     "last-assistant-message": "Both agents finished; the parser is fixed.",
   });
+  stopLeadReports();
+  check("catch-up feed, Codex: only the typed lead turn enters its registered session",
+    leadReports.length === 1 && leadReports[0].sessionId === T.sessions.get("r-sub").sessionId &&
+    leadReports[0].runtime === "codex" && leadReports[0].typed && leadReports[0].prompt === "split the work across agents");
   check(
     "codex: the lead thread's completion finishes the turn once",
     alertCount() === beforeReview + 1 && /Both agents finished/.test(T.alerts.at(-1).body),

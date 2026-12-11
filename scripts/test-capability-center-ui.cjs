@@ -105,8 +105,8 @@ check("unsaved drafts are confirmed before Escape, X or the nav drop them", () =
 });
 
 check("the MCP table asks what agents may use separately from which CLI config holds it", () => {
-  assert.match(mcpSection, /labels=\{\["Server", "Cora", "Workers", "Claude CLI", "Codex CLI", "Grok Build", ""\]\}/);
-  assert.match(skillsSection, /labels=\{\["Skill", "Cora and workers", "Claude CLI", "Codex CLI", ""\]\}/);
+  assert.match(mcpSection, /labels=\{\["Server", "Runner", "Workers", "Claude CLI", "Codex CLI", "Grok Build", ""\]\}/);
+  assert.match(skillsSection, /labels=\{\["Skill", "Legacy jobs", "Claude CLI", "Codex CLI", ""\]\}/);
   // Header and rows share one grid template or the columns stop aligning.
   assert.match(mcpSection, /export const MCP_GRID = /);
   assert.match(skillsSection, /export const SKILL_GRID = /);
@@ -203,7 +203,7 @@ check("lists show loading and failure instead of an empty inventory", () => {
 check("adding a server asks where it is available and can be tested first", () => {
   assert.match(serverForm, /Paste a config snippet/);
   assert.match(dialog, /window\.spark\.agents\.parseMcpSnippet\(text\)/);
-  assert.match(serverForm, /label="Cora"/);
+  assert.match(serverForm, /label="Manager"/);
   assert.match(serverForm, /label="Pi workers"/);
   assert.match(serverForm, /Test connection/);
   assert.match(dialog, /\.probeMcp\(\{ cwd: workspaceCwd, draft:/);

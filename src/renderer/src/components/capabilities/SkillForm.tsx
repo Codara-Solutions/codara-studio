@@ -52,7 +52,7 @@ export function validateSkillEditor(editor: SkillEditorState): string | null {
     if (!SKILL_NAME_PATTERN.test(name)) {
       return "Name may use lowercase letters, digits and hyphens, and must start and end with a letter or digit.";
     }
-    if (!editor.description.trim()) return "A description is required: it is how Cora decides when to load the skill.";
+    if (!editor.description.trim()) return "Describe when to load the skill.";
     if (!editor.instructions.trim()) return "Write the instructions the agent should follow.";
     return null;
   }
@@ -126,7 +126,7 @@ export default function SkillForm({
                 aria-label="Skill name"
               />
             </Field>
-            <Field label="Description" hint="When an agent should use it. Cora reads this line to decide whether to load the skill.">
+            <Field label="Description" hint="Tell the agent which requests this skill handles.">
               <textarea
                 className="spark-input"
                 value={editor.description}
@@ -233,7 +233,7 @@ export default function SkillForm({
         )}
 
         <span style={rowNoteStyle}>
-          Saved in Codara's own skill folder. Cora and its workers load it from their next launch; switch it off in
+          Saved in Codara's own skill folder. Legacy jobs load it when they start. Switch it off in
           the list any time.
         </span>
 

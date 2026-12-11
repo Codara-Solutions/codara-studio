@@ -47,21 +47,22 @@ for (const gone of [
   );
 }
 
-// ── 3. run-store launches workers on the Pi harness unconditionally ────────
+// Only automation workers with explicit CLI selection bypass the Pi worker.
 const runStore = fs.readFileSync(
   path.join(ROOT, "src", "main", "orchestration", "run-store.ts"),
   "utf8",
 );
 assert.match(
   runStore,
-  /result = fakeWorkflowWorker\s*\?\s*await runFakeWorkflowWorkerSession\([^)]*\)\s*:\s*fakePiWorker\s*\?\s*await runFakePiWorkerSession\([^)]*\)\s*:\s*isPiWorker\s*\?\s*await runPiWorkerSession\(/,
+  /result = nativeAutomation\s*\?\s*await runNativeAutomation\([^)]*\)\s*:\s*fakeWorkflowWorker\s*\?\s*await runFakeWorkflowWorkerSession\([^)]*\)\s*:\s*fakePiWorker\s*\?\s*await runFakePiWorkerSession\([^)]*\)\s*:\s*isPiWorker\s*\?\s*await runPiWorkerSession\(/,
   "run-store must dispatch claude/codex worker attempts straight to runPiWorkerSession",
 );
 assert.match(
   runStore,
-  /const isPiWorker =\s*\n?\s*!fakeWorkflowWorker &&\s*\n?\s*!fakePiWorker &&\s*\n?\s*\(task\.runtimePreference === "claude" \|\|\s*\n?\s*task\.runtimePreference === "codex" \|\|\s*\n?\s*task\.runtimePreference === "grok"\);/,
-  "the Pi-harness predicate is provider preference only — no env escape hatch",
+  /const isPiWorker =\s*\n?\s*!nativeAutomation &&\s*!fakeWorkflowWorker &&\s*\n?\s*!fakePiWorker &&\s*\n?\s*\(task\.runtimePreference === "claude" \|\|\s*\n?\s*task\.runtimePreference === "codex" \|\|\s*\n?\s*task\.runtimePreference === "grok"\);/,
+  "only an explicit automation CLI bypasses the bundled worker",
 );
+assert.match(runStore, /const nativeAutomation = isAutomationRun && task\.automationHarness !== undefined;/);
 // The e2e fakes are the only env seams: the workflow one only for workflow
 // calls, the worker view's Pi stand-in never for one.
 assert.match(

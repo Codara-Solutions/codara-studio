@@ -1,11 +1,11 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 test("run graph can be dragged and zoomed from the node surface", async () => {
-  const { userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-run-canvas-e2e-");
+  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-run-canvas-e2e-");
 
   let app: ElectronApplication | null = null;
   try {
@@ -13,6 +13,8 @@ test("run graph can be dragged and zoomed from the node surface", async () => {
       args: ["."],
       env: {
         ...process.env,
+        HOME: userDataDir,
+        USERPROFILE: userDataDir,
         // Pin every home override the app honors: a shell inside the dev app
         // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
         // point this instance at the user's real ~/.codarastudio state.
@@ -25,14 +27,12 @@ test("run graph can be dragged and zoomed from the node surface", async () => {
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1200, height: 780 });
     await page.waitForLoadState("domcontentloaded");
-    await expect(page.getByText("Cora", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeVisible({ timeout: 20_000 });
 
     await seedWorkbenchRun(page, workspaceDir);
-    // Run-backed chat tabs all render with the fixed CHAT_TAB_LABEL ("Cora").
-    // Selecting the run's chat tab sets it active; because the seeded run has a
-    // step + worker task (runHasWorkbench), App auto-opens its "Runs" node-graph
-    // tab, which we then bring forward.
-    await page.getByRole("tab", { name: "Cora" }).click();
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
     await page.getByRole("tab", { name: /Runs/ }).click();
     // The inspector overlay covers the right half of the canvas and would eat
     // pointer events aimed at nodes underneath it; fold it away, then fit the
@@ -61,10 +61,11 @@ test("run graph can be dragged and zoomed from the node surface", async () => {
     await expect.poll(() => zoomLabel(page)).not.toBe(beforeZoom);
   } finally {
     await app?.close();
+    await rm(root, { recursive: true });
   }
 });
 
-async function prepareElectronWorkspace(prefix: string): Promise<{ userDataDir: string; workspaceDir: string }> {
+async function prepareElectronWorkspace(prefix: string): Promise<{ root: string; userDataDir: string; workspaceDir: string }> {
   const root = await mkdtemp(join(tmpdir(), prefix));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -91,7 +92,7 @@ async function prepareElectronWorkspace(prefix: string): Promise<{ userDataDir: 
     ),
     "utf8",
   );
-  return { userDataDir, workspaceDir };
+  return { root, userDataDir, workspaceDir };
 }
 
 async function seedWorkbenchRun(page: Page, cwd: string): Promise<void> {
@@ -127,9 +128,6 @@ async function seedWorkbenchRun(page: Page, cwd: string): Promise<void> {
       canRunParallel: true,
     });
   }, cwd);
-  // The run store sync adds a top-strip chat tab for the seeded run; wait for it
-  // before interacting so the click in the test body has a target.
-  await expect(page.getByRole("tab", { name: "Cora" })).toBeVisible({ timeout: 10_000 });
 }
 
 async function graphTransform(page: Page): Promise<string> {

@@ -1,7 +1,6 @@
 import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
-  ChatBackendKind,
   CopyBranchCreator,
   FsEntry,
   GitFileChange,
@@ -237,12 +236,12 @@ interface RailProps {
   onMoveSection: (section: PanelSectionKey, side: PanelSide, index: number) => void;
   onSectionDragStart: (section: PanelSectionKey) => void;
   onSectionDragEnd: () => void;
-  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<void>;
+  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   onOpenFile: (absolutePath: string) => void;
   onOpenFileEntry: (entry: FsEntry, options?: { preview?: boolean; toSide?: boolean }) => void;
   onDeleteFile: (path: string) => void;
   onRenameFile: (oldPath: string, entry: FsEntry) => void;
-  onRunPlan: (entry: FsEntry, backend?: ChatBackendKind) => void;
+  onRunPlan?: (entry: FsEntry) => void;
   // The Catch-up panel under the file tree (Settings, Sessions, Catch-up).
   catchUpEnabled?: boolean;
   // Its open height in px, shared by both panels (usePanelLayout).

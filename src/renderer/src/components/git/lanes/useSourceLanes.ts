@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { buildRailFamily, buildRailTree, railMergeState } from "@shared/rail-tree";
 import { isRemotePath } from "@shared/remote";
-import { buildSourceLanes, type LaneChanges, type LaneInput, type SourceLanes } from "@shared/source-lanes";
+import { buildSourceLanes, LANE_CACHE_MS, type LaneChanges, type LaneInput, type SourceLanes } from "@shared/source-lanes";
 import type { Workspace } from "@shared/types";
 import { railRowMerged, type WorktreeRailExternal, type WorktreeRailState } from "@shared/worktree-cleanup";
 import { usePullRequestWatches } from "../../../git/pullRequestWatchStore";
@@ -133,6 +133,38 @@ export function useSourceLanes(
       unsubscribe?.();
     };
   }, [wanted, own.version, workspace?.cwd]);
+
+  // A short turn can write untracked files and finish between two ticks.
+  // Neither HEAD nor the index changes. Recheck that checkout once the
+  // result cached at launch has expired, even if we only saw the idle state.
+  const settled = useRef<Map<string, number> | null>(null);
+  const timers = useRef(new Map<string, number>());
+  useEffect(() => {
+    const pending = timers.current;
+    return () => {
+      for (const timer of pending.values()) window.clearTimeout(timer);
+      pending.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const next = new Map<string, number>();
+    const prior = settled.current;
+    ids.forEach((id, index) => {
+      const cwd = index === 0 ? project?.cwd : worktrees[index - 1]?.cwd;
+      if (!cwd || !wanted.includes(cwd)) return;
+      for (const line of lineLists[index] ?? []) {
+        if (line.state === "working") continue;
+        const key = id + "/" + line.key;
+        next.set(key, line.since);
+        if (!prior || prior.get(key) === line.since || timers.current.has(cwd)) continue;
+        timers.current.set(cwd, window.setTimeout(() => {
+          timers.current.delete(cwd);
+          readRef.current?.([cwd]);
+        }, LANE_CACHE_MS + 100));
+      }
+    });
+    settled.current = next;
+  }, [ids, project, worktrees, lineLists, wanted]);
 
   const ownCwd = workspace?.cwd;
   useGitRefresh(wanted, true, (changed, reason) => {

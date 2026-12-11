@@ -220,7 +220,7 @@ export function AccountAddPicker({
                     <span className="st-acct-picker__option-text">
                       <span className="st-acct-picker__option-name">{family.displayName}</span>
                       <span className="st-acct-picker__option-sub">
-                        {label} · Cora and {cliLabel}
+                        {label} · Studio and {cliLabel}
                       </span>
                     </span>
                     <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="st-chevron">
@@ -369,7 +369,7 @@ function AccountProviderGroup({
             <span className="st-acct-empty__text">
               <span className="st-acct-empty__title">No {descriptor.label} account yet.</span>
               <span className="st-acct-empty__body">
-                Sign in once and Cora and {descriptor.cliLabel} both use it.
+                Sign in once and Studio and {descriptor.cliLabel} both use it.
               </span>
             </span>
             {/* view.busy covers any sign-in in flight, for every provider:

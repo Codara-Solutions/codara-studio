@@ -88,3 +88,8 @@ export function useAgentBoardSources(): AgentBoardSources {
 export function useActivePaneOf(workspaceId: string): string | null {
   return useSyncExternalStore(subscribe, () => (sources.activeWorkspaceId === workspaceId ? sources.activePaneId : null));
 }
+
+/** Catch-up follows a pane's current session even when the pane ID stays the same. */
+export function useAgentTabs(workspaceId: string): readonly Tab[] | undefined {
+  return useSyncExternalStore(subscribe, () => sources.layouts.find((layout) => layout.workspaceId === workspaceId)?.tabs);
+}

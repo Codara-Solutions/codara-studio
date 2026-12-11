@@ -15,6 +15,7 @@ const PLATFORM = (() => {
 })();
 
 export const IS_MAC = PLATFORM === "macos";
+export const IS_WINDOWS = PLATFORM === "windows";
 export const MOD_KEY = IS_MAC ? "⌘" : "Ctrl";
 export const SHIFT_KEY = IS_MAC ? "⇧" : "Shift";
 export const KEY_SEP = IS_MAC ? "" : "+";

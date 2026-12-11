@@ -20,9 +20,9 @@ export interface NotifyKindMeta {
 const FALLBACK_META: NotifyKindMeta = { label: "Notification", tone: "success", glyph: "bell" };
 
 export const NOTIFY_KIND_META: Record<NotifyKind, NotifyKindMeta> = {
-  "run.blocked": { label: "Cora needs you", tone: "warning", glyph: "alert" },
-  "run.complete": { label: "Cora finished", tone: "success", glyph: "check" },
-  "run.failed": { label: "Cora run failed", tone: "danger", glyph: "cross" },
+  "run.blocked": { label: "Run blocked", tone: "warning", glyph: "alert" },
+  "run.complete": { label: "Run finished", tone: "success", glyph: "check" },
+  "run.failed": { label: "Run failed", tone: "danger", glyph: "cross" },
   "terminal.agent.needs-input": { label: "Agent needs input", tone: "warning", glyph: "alert" },
   "terminal.agent.done": { label: "Agent finished", tone: "success", glyph: "check" },
   "terminal.agent.failed": { label: "Agent failed", tone: "danger", glyph: "cross" },

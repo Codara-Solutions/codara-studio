@@ -1860,8 +1860,9 @@ Explorer's file tree in a section of its own. Top to bottom: "While you were
 away" (after more than 10 minutes out of focus), "Your move" (one card per
 open ask), the thread (his prompts on the right, the agent's one answer per
 question on the left, oldest at the top), a "New since you looked" line, and
-one line for what still runs in the tab. Nothing in it is a button: pressing a
-prompt, an answer or an ask scrolls that tab's terminal to where it came from.
+one line for what still runs in the tab. Pressing a prompt, answer or ask
+scrolls the focused terminal or chat. A session can also leave one optional
+note with Copy and Dismiss.
 On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
 can use what it records. Only a stored "off" keeps it off.
 
@@ -1898,11 +1899,14 @@ terminal, where the agent is.
   (Summary, Open questions, In progress) and single `Still waiting:` lines. A
   message with no such block gives its first sentence as its result, and a
   closing question as an ask.
-- Scope: the agent session of the pane in focus. A tab with no agent in focus
-  (a shell, a file, a diff, a page) keeps the agent pane focused last in this
-  workspace, its name quiet in the header, so the panel does not empty when he
-  opens a file. With no agent pane focused yet, the panel is its header line,
-  "Nothing new", with no chevron and no divider to drag.
+- Scope follows the focused session, including split panes and a switch
+  between terminal and chat. Outside a session, **All sessions** shows one
+  line per open session with news in this workspace. Open asks come first,
+  followed by running work. Press a row to go to its session. With nothing
+  to show, the panel collapses to its header.
+- A session can pin one short decision, blocker, next step or snippet.
+  Copy puts the displayed literal on the clipboard, or the note itself
+  if there is no separate literal. Dismiss removes only that pin.
 - The thread: every prompt he typed from the keyboard in that pane opens an
   exchange (no line Studio typed, no session message, no slash command or
   shell line). Prompts sent before the answer are one question, drawn as one
@@ -1946,7 +1950,7 @@ terminal, where the agent is.
   open ask in every message, 3.4 times per ask, because a report that left
   one out closed it). A report adds its asks and never closes one by leaving
   it out; a question asked again is one card. An ask closes when the agent
-  writes `Withdrawn: <ask>` or `Answered: <ask>`, when the session ends, or
+  writes `Withdrawn: <ask>` or `Answered: <ask>`, or
   when he writes in the pane. Only another wording of an ask is that ask. At
   most 20 asks per pane. The answer leaves its asks out: they are cards.
 - Only what matters (owner, 3 Dec 2026): filler before an ask ("Still
@@ -1964,7 +1968,7 @@ terminal, where the agent is.
   answer or "+ New" line that came after he last had this tab in front
   (inside an older answer when only its "+ New" lines are new). His own
   prompts are not news. It replaces Got it: nothing is marked by hand. When
-  he last looked is saved per pane in localStorage when the pane leaves the
+  he last looked is saved per session in localStorage when the pane leaves the
   front or the window loses focus; never looked, no line. When what came is
   taller than the thread, it opens at that line instead of the bottom.
 - Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
@@ -1991,22 +1995,22 @@ terminal, where the agent is.
   reached, a prompt up, or a full-screen program that does not read the
   mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
   the terminal". A link in an answer opens instead; a press that ends a
-  text selection is none. This is the panel's only interaction.
+  text selection is none.
 - The bottom line: what still runs in this tab, the agent's live line with
   how long it has worked, else the one thing its last report says still
   runs, else "N things running in this tab", else "Nothing running".
-- The panel never changes while the pointer or the keyboard is in it, and the
-  link menu holds it too: what arrived waits until they leave. One agent's
+- A thread stays still while the pointer or keyboard is in it. Switching
+  sessions changes the panel immediately, even during a selection. One agent's
   live line changes at most once a minute (`throttleCatchUpLive`); a prompt
   in its pane shows and goes at once.
 - Colour only for state: a warm card for Your move, a red edge for Failed, a
   green bar for "+ New" (red when that line is what made the answer Failed),
   muted ink for the rest.
-- At most 20 exchanges per session, kept in `<codara home>/catch-up.json`
-  with the panes' asks and reports; it survives a restart and closing a pane
-  removes its entries. A plain instruction's result is still a Finished
-  report for `codara_catch_up_read` (docs/mcp-tools.md); the panel no longer
-  draws Finished, and the Got it and Explain more paths are unused.
+- Studio stores up to 20 exchanges per session in `<codara home>/catch-up.json`.
+  Closing a pane hides its entries. Resuming the same agent and session ID
+  in this workspace restores recent exchanges, open asks and the pin.
+  The previous process's activity ends with it. An unknown session ID,
+  including Antigravity's `--continue`, cannot restore another pane's entries.
 - On, a finished agent whose last report leaves a question open counts as
   Needs you in the Agents tab and on the rail, with that question as its
   line (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep.

@@ -29,7 +29,7 @@ interface Props {
   queue: {
     sourceWorkspaceId: string;
     refreshKey: number;
-    onOpenItem: (item: GitHubWorkQueueItem) => Promise<void>;
+    onOpenItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   } | null;
   /** The block's one refresh affordance — re-reads status and queue. */
   onRefresh: () => void;

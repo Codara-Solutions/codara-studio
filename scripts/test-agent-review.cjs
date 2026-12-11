@@ -227,11 +227,10 @@ const routing = [
   { id: "inbox", kind: "inbox", label: "Inbox", group: "inbox" },
 ];
 
-test("reviewers: new agents, a new Cora chat, and only panes an agent runs in", (lib) => {
+test("reviewers: new agents, and agent panes only, never drafts or archived runs", (lib) => {
   const targets = lib.reviewerTargets(routing);
-  assert.deepEqual(targets.map((target) => target.id), ["agent-new:codex", "agent-new:claude", "pane:a", "chat:r1", "chat-new"]);
+  assert.deepEqual(targets.map((target) => target.id), ["agent-new:codex", "agent-new:claude", "pane:a"]);
   assert.equal(targets.find((target) => target.id === "pane:a").name, "Claude Code");
-  assert.equal(targets.find((target) => target.id === "chat-new").name, "Cora");
   assert.equal(targets.find((target) => target.id === "agent-new:codex").sublabel, "spends usage");
 });
 
@@ -240,13 +239,13 @@ test("the default reviewer is the other family, or what the user picked last", (
   assert.equal(lib.defaultReviewer(targets, "Claude Code · api", null), "agent-new:codex");
   assert.equal(lib.defaultReviewer(targets, "Codex · api", null), "agent-new:claude");
   assert.equal(lib.defaultReviewer(targets, null, null), "agent-new:codex");
-  assert.equal(lib.defaultReviewer(targets, "Claude Code", "chat:r1"), "chat:r1");
+  assert.equal(lib.defaultReviewer(targets, "Claude Code", "chat:r1"), "agent-new:codex");
   // Remembered from another lane, but here it would review its own family's work.
   assert.equal(lib.defaultReviewer(targets, "Claude Code", "agent-new:claude"), "agent-new:codex");
   assert.equal(lib.defaultReviewer(targets, "Codex", "agent-new:claude"), "agent-new:claude");
   assert.equal(lib.defaultReviewer(targets, "Codex", "pane:gone"), "agent-new:claude");
-  const disabled = targets.map((target) => (target.id === "chat:r1" ? { ...target, disabled: true } : target));
-  assert.equal(lib.defaultReviewer(disabled, "Claude Code", "chat:r1"), "agent-new:codex");
+  const disabled = targets.map((target) => (target.id === "pane:a" ? { ...target, disabled: true } : target));
+  assert.equal(lib.defaultReviewer(disabled, "Claude Code", "pane:a"), "agent-new:codex");
 });
 
 test("a finding's send menu: the writer first, then the last choice wins", (lib) => {

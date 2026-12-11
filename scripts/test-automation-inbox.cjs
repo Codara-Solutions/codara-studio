@@ -348,11 +348,11 @@ async function main() {
   assert.equal(m.fmtSpan(72 * 3_600_000), "3d");
   assert.equal(m.fmtSpan(-5), "0s");
 
-  // The prompt for Cora carries the name, the run and a bounded summary.
-  const prompt = m.fixWithCoraPrompt(job({ name: "Nightly", history: [rec({ runId: "run-9", status: "failed", summary: "x".repeat(2000) })] }));
+  // The draft carries the name, the run and a bounded summary.
+  const prompt = m.draftAutomationFix(job({ name: "Nightly", history: [rec({ runId: "run-9", status: "failed", summary: "x".repeat(2000) })] }));
   assert.match(prompt, /^My automation "Nightly" failed \(run run-9\)\. Find out why and fix it\./);
   assert.ok(prompt.length < 1000);
-  assert.equal(m.fixWithCoraPrompt(job({ name: "Empty" })), 'My automation "Empty" failed. Find out why and fix it.');
+  assert.equal(m.draftAutomationFix(job({ name: "Empty" })), 'My automation "Empty" failed. Find out why and fix it.');
 
   // A message for a draft chat only reaches that workspace's draft, once.
   const prefillOut = path.join(tmp, "prefill.bundle.cjs");

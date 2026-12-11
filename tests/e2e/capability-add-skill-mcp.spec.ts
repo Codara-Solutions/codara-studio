@@ -67,7 +67,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
   try {
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Tools, skills and memory" }).first().click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "Tools, skills and memory" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     const footer = dialog.locator("footer");
@@ -80,8 +81,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByLabel("Skill instructions").fill("# Ticket triage\n\n1. Read the ticket.\n2. Label it.");
     await page.screenshot({ path: testInfo.outputPath("add-skill-form.png") });
     await footer.getByRole("button", { name: "Add skill" }).click();
-    await expect(dialog.getByRole("switch", { name: "Let Cora and workers use ticket-triage" })).toBeVisible({ timeout: 20_000 });
-    await expect(dialog.getByRole("switch", { name: "Let Cora and workers use ticket-triage" })).toHaveAttribute("aria-checked", "true");
+    await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toBeVisible({ timeout: 20_000 });
+    await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toHaveAttribute("aria-checked", "true");
     const skillFile = await readFile(join(home, "skills", "ticket-triage", "SKILL.md"), "utf8");
     expect(skillFile).toContain("name: ticket-triage");
     expect(skillFile).toContain("1. Read the ticket.");
@@ -125,6 +126,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await expect(stat(join(userHome, ".claude.json"))).rejects.toThrow();
 
     // ── The worker models page renders the discovered list ────────────────
+    await expect(dialog.getByRole("tab", { name: /^Worker models/ })).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Legacy runner" }).click();
     await dialog.getByRole("tab", { name: /^Worker models/ }).click();
     await expect(dialog.getByRole("group", { name: "Cora worker models" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Refresh" })).toBeVisible();

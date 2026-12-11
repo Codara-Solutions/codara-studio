@@ -20,7 +20,7 @@ export type QuickCommandScope = { type: "global" } | { type: "repo"; repo: strin
 /** A shell command runs in the focused terminal or in a new terminal tab. */
 export type QuickCommandShellTarget = "focused" | "new";
 
-/** A prompt goes to the agent in the focused terminal, to Cora, or to a new agent. */
+/** A prompt goes to the agent in the focused terminal, to a new Chat draft, or to a new agent. */
 export type QuickCommandPromptTarget = "focused" | "cora" | "new";
 
 interface QuickCommandBase {
@@ -43,7 +43,7 @@ export interface PromptQuickCommand extends QuickCommandBase {
   target: QuickCommandPromptTarget;
   /** The CLI a "new" target starts. Kept for the other targets so switching back restores it. */
   agent: QuickCommandAgent;
-  /** Send the prompt; off leaves it in the agent's input to edit. A Cora chat always sends. */
+  /** Send the prompt; off leaves it in the agent's input to edit. The legacy "cora" target opens an unsent draft. */
   submit: boolean;
 }
 

@@ -197,7 +197,7 @@ export default function McpSection(props: McpSectionProps) {
         <TableHeader
           template={MCP_GRID}
           variant="mcp"
-          labels={["Server", "Cora", "Workers", "Claude CLI", "Codex CLI", "Grok Build", ""]}
+          labels={["Server", "Runner", "Workers", "Claude CLI", "Codex CLI", "Grok Build", ""]}
         />
         {builtinPending ? <BuiltinRowPlaceholder /> : null}
         {builtinsError ? <ErrorRow text={`Could not read the built-in server: ${builtinsError}`} onRetry={props.onRetryBuiltins} /> : null}
@@ -267,13 +267,13 @@ export default function McpSection(props: McpSectionProps) {
       {/* A legend rather than a second description: the title bar says what
           the page is, this says what each column decides. */}
       <p style={legendStyle}>
-        <span style={{ color: "var(--st-desc)" }}>Cora and Workers</span> decide what Codara's agents may use,
-        in every workspace where the server is defined.{" "}
+        <span style={{ color: "var(--st-desc)" }}>Runner and Workers</span> control access for the legacy runner
+        and its Pi workers.{" "}
         <span style={{ color: "var(--st-desc)" }}>Claude, Codex and Grok</span> show which CLIs load it from
         their own config. Servers you add here go into Codara's own list, which no CLI reads.
       </p>
       {props.preview && props.preview.errors.length > 0 ? (
-        <p style={rowNoteStyle}>Could not check what reaches Cora: {props.preview.errors.join(" ")}</p>
+        <p style={rowNoteStyle}>Could not check legacy tools. {props.preview.errors.join(" ")}</p>
       ) : null}
     </section>
   );
@@ -351,7 +351,7 @@ function ImportPanel({
       {state.candidates.length > 0 ? (
         <>
           <div style={rowNoteStyle}>
-            Cora and its workers get the copies per launch. The CLI configs are only read, never changed.
+            The legacy runner and its workers get copies per launch. The CLI configs are only read, never changed.
           </div>
           <div style={importListStyle}>
             {state.candidates.map((candidate) => (
@@ -485,12 +485,12 @@ function McpRow({
           preview={preview}
         />
       </div>
-      <Cell label="Cora">
+      <Cell label="Runner">
         <Switch
           checked={coraAssigned}
           onChange={(next) => onTogglePiScope(group, "cora", next)}
-          ariaLabel={`Let Cora use ${group.name}`}
-          title={`Let Cora use ${group.name} in every workspace where it is defined`}
+          ariaLabel={`Let the legacy runner use ${group.name}`}
+          title={`Let the legacy runner use ${group.name} in every workspace where it is defined`}
         />
       </Cell>
       <Cell label="Workers">
@@ -498,7 +498,7 @@ function McpRow({
           checked={workerAssigned}
           onChange={(next) => onTogglePiScope(group, "worker", next)}
           ariaLabel={`Let Pi workers use ${group.name}`}
-          title={`Let Cora's Pi workers use ${group.name}`}
+          title={`Let Pi workers use ${group.name}`}
         />
       </Cell>
       <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
@@ -561,7 +561,7 @@ function DeliveryLines({
   const lines: { who: string; tone: "ok" | "warn" | "muted"; text: string; reason?: string }[] = [];
   const cora = coraAssigned ? deliveryFor(preview, "cora", sessionKey) : undefined;
   const worker = workerAssigned ? deliveryFor(preview, "worker", sessionKey) : undefined;
-  if (cora) lines.push({ who: "Cora", ...deliveryText(cora, preview.maxServers), reason: cora.reason });
+  if (cora) lines.push({ who: "Runner", ...deliveryText(cora, preview.maxServers), reason: cora.reason });
   if (worker && (!cora || worker.state !== cora.state)) {
     lines.push({ who: "Workers", ...deliveryText(worker, preview.maxServers), reason: worker.reason });
   }
@@ -798,7 +798,7 @@ export function EntryFlags({ group }: { group: NameGroup }) {
         <span
           className="spark-badge is-warn"
           style={badgeStyle}
-          title={`The copies of ${group.name} do not match. Cora and workers use the one in ${group.any.path}. Edit offers to update the others.`}
+          title={`The copies of ${group.name} do not match. The legacy runner and its workers use the one in ${group.any.path}. Edit offers to update the others.`}
         >
           copies differ
         </span>
@@ -959,7 +959,7 @@ function BuiltinRow({
             {builtin.tools.length} tools
           </span>
           <span className="agent-capability-compact-only" style={rowScopeStyle}>
-            Always on for Cora and workers
+            Always on for the legacy runner and its workers
           </span>
         </div>
       </div>
@@ -967,7 +967,7 @@ function BuiltinRow({
           toggle sitting on would be a control that does nothing. The words
           are the cell's state, drawn like the CLI cells' "Set up by you", so
           a row never mixes ticks with switches. */}
-      <Cell label="Cora" title="Always on: loaded directly from Codara" fixed>
+      <Cell label="Runner" title="Always on: loaded directly from Codara" fixed>
         <span style={cellNoteStyle}>Always on</span>
       </Cell>
       <Cell label="Workers" title="Always on: loaded directly from Codara" fixed>
@@ -1005,7 +1005,7 @@ function BuiltinRowPlaceholder() {
           </span>
         </div>
       </div>
-      {["Cora", "Workers", "Claude CLI", "Codex CLI", "Grok Build"].map((label) => (
+      {["Runner", "Workers", "Claude CLI", "Codex CLI", "Grok Build"].map((label) => (
         <Cell key={label} label={label}>
           <span style={cellDashStyle} aria-hidden>
             ...

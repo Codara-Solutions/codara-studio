@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { emptyLaneSize, laneFileKind, laneSize, UNTRACKED_COUNTED, type LaneUncounted } from "@shared/lane-size";
 import { isRemotePath } from "@shared/remote";
 import {
+  LANE_CACHE_MS,
   MAX_LANE_FILES,
   MAX_LANE_READS,
   sortLaneFiles,
@@ -22,7 +23,6 @@ import {
 import { errorText, runGit } from "./git-exec";
 import { isSafeRefName, parseNameStatusZ, parseNumstatZ } from "./review/review-diff";
 
-const CACHE_MS = 5_000;
 const MAX_PARALLEL = 3;
 /** Untracked files whose lines are counted. The rest still list, with no count, as uncounted. */
 const MAX_COUNTED_UNTRACKED = UNTRACKED_COUNTED.files;
@@ -184,7 +184,7 @@ export async function readLaneChanges(
     while (next < wanted.length) {
       const cwd = wanted[next++];
       const hit = cache.get(cwd);
-      if (hit && now() - hit.at < CACHE_MS) {
+      if (hit && now() - hit.at < LANE_CACHE_MS) {
         out[cwd] = await hit.value;
         continue;
       }
@@ -195,7 +195,7 @@ export async function readLaneChanges(
   };
   await Promise.all(Array.from({ length: Math.min(MAX_PARALLEL, wanted.length) }, worker));
   for (const [cwd, entry] of cache) {
-    if (now() - entry.at >= CACHE_MS) cache.delete(cwd);
+    if (now() - entry.at >= LANE_CACHE_MS) cache.delete(cwd);
   }
   for (const [cwd, entry] of defaultBases) {
     if (now() - entry.at >= DEFAULT_BASE_MS) defaultBases.delete(cwd);

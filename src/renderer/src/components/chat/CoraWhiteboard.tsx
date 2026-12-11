@@ -10,7 +10,7 @@ interface Props {
   run: RunState;
   workspacePath?: string;
   visible?: boolean;
-  onAskCora: (prompt: string) => void;
+  onAskCora?: (prompt: string) => void;
 }
 
 type SaveState = "saved" | "saving" | "error";
@@ -239,7 +239,7 @@ export default function CoraWhiteboardSurface({
     <section
       ref={rootRef}
       className="cora-whiteboard-surface"
-      aria-label="Cora whiteboard"
+      aria-label="Whiteboard"
       data-testid="cora-whiteboard-surface"
     >
       <WhiteboardHeader
@@ -248,7 +248,7 @@ export default function CoraWhiteboardSurface({
         onImport={() => void importBoard()}
         onExportBoard={() => void exportBoard()}
         onExportImage={(format) => void exportImage(format)}
-        onReview={() => onAskCora("Review and improve this whiteboard. Read my edits first, check its claims and connections against source code, inspect its rendered image, fix issues, and review the final revision. Preserve my manual choices and state any remaining uncertainty.")}
+        onReview={onAskCora ? () => onAskCora("Review and improve this whiteboard. Read my edits first, check its claims and connections against source code, inspect its rendered image, fix issues, and review the final revision. Preserve my manual choices and state any remaining uncertainty.") : undefined}
       />
       <div className="cora-whiteboard-surface__canvas">
         <CoraWhiteboardCanvas
@@ -288,7 +288,7 @@ function WhiteboardHeader({
   onImport: () => void;
   onExportBoard: () => void;
   onExportImage: (format: "svg" | "png") => void;
-  onReview: () => void;
+  onReview?: () => void;
 }) {
   const editedBy = board.lastEditedBy === "user"
     ? "you"
@@ -326,7 +326,7 @@ function WhiteboardHeader({
         </span>
       </div>
       <div className="cora-whiteboard-header__actions">
-        {board.nodes.length > 0 && <button type="button" onClick={onReview}>Review & improve</button>}
+        {onReview && board.nodes.length > 0 && <button type="button" onClick={onReview}>Review & improve</button>}
         <button type="button" onClick={onImport}>Import</button>
         <ExportMenu onExportBoard={onExportBoard} onExportImage={onExportImage} />
       </div>

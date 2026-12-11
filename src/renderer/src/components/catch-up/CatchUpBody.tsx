@@ -65,7 +65,7 @@ export function useCatchUpLinks() {
     else if (click === "menu") setMenu({ url: href, ...at });
   }, []);
   const menuNode = menu ? <TerminalLinkMenu request={menu} onClose={() => setMenu(null)} /> : null;
-  return { onLink, menuNode, menuOpen: menu !== null };
+  return { onLink, menuNode, menuOpen: menu !== null, close: () => setMenu(null) };
 }
 
 /**

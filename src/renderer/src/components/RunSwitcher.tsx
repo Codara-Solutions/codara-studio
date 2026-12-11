@@ -81,6 +81,7 @@ export default function RunSwitcher({
   onClose,
   onSelectRun,
 }: Props) {
+  const [limit, setLimit] = useState(MAX_VISIBLE_RUNS);
   const [filter, setFilter] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -89,10 +90,11 @@ export default function RunSwitcher({
   // mouseenter -> scroll -> mouseenter loop when rows move under the pointer.
   const keyboardMoveRef = useRef(false);
 
-  const rows = useMemo(
-    () => selectRunSwitcherRows(runs, workspaces, filter),
+  const matches = useMemo(
+    () => selectRunSwitcherRows(runs, workspaces, filter, runs.length),
     [filter, runs, workspaces],
   );
+  const rows = matches.slice(0, limit);
 
   // Focus moves in as the switcher mounts, not a frame later: until then the
   // keys typed after Mod+K (Escape, the first letters of a search) still go
@@ -138,7 +140,7 @@ export default function RunSwitcher({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       move(-1);
-    } else if (event.key === "Enter") {
+    } else if (event.key === "Enter" && event.target === inputRef.current) {
       event.preventDefault();
       select(rows[selectedIndex]);
     }
@@ -163,7 +165,7 @@ export default function RunSwitcher({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="Switch Cora run"
+        aria-label="Open run history"
         className="spark-glass--strong spark-overlay-surface"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
@@ -193,7 +195,7 @@ export default function RunSwitcher({
               marginBottom: 9,
             }}
           >
-            <strong style={{ color: "var(--ink)", fontSize: 13 }}>Recent Cora runs</strong>
+            <strong style={{ color: "var(--ink)", fontSize: 13 }}>Run history</strong>
             <span style={{ color: "var(--muted)", fontSize: 11 }}>
               ↑↓ select · Enter open · Esc close
             </span>
@@ -204,10 +206,11 @@ export default function RunSwitcher({
             value={filter}
             onChange={(event) => {
               setFilter(event.currentTarget.value);
+              setLimit(MAX_VISIBLE_RUNS);
               setSelectedIndex(0);
             }}
             placeholder="Search runs or workspaces…"
-            aria-label="Search Cora runs"
+            aria-label="Search runs"
             spellCheck={false}
             style={{
               width: "100%",
@@ -229,7 +232,7 @@ export default function RunSwitcher({
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Recent Cora runs"
+          aria-label="Run history"
           style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "6px" }}
         >
           {rows.length === 0 ? (
@@ -325,6 +328,14 @@ export default function RunSwitcher({
             })
           )}
         </div>
+        {matches.length > limit && (
+          <button type="button" className="session-link" style={{ padding: 10 }} onClick={() => {
+            keyboardMoveRef.current = true;
+            setSelectedIndex(limit);
+            setLimit(limit + MAX_VISIBLE_RUNS);
+            inputRef.current?.focus({ preventScroll: true });
+          }}>Show more runs ({matches.length - limit} remaining)</button>
+        )}
       </section>
     </div>
   );

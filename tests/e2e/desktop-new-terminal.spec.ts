@@ -76,7 +76,7 @@ test("the desktop command opens a terminal tab like Ctrl+T, and not behind Setti
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1360, height: 900 });
     await expect(page.locator('[data-workspace-id="ws-desktop"]')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Nothing open here")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
     await expect.poll(() => existsSync(socketPath)).toBe(true);
     expect(statSync(socketPath).mode & 0o777).toBe(0o600);
 

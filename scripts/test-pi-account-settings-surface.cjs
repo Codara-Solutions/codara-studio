@@ -198,14 +198,14 @@ assert.match(settings, /\.\.\.\(footer \? \{ footer \} : \{\}\)/);
 // The switching explainer says what one account is.
 assert.ok(
   settings.includes(
-    "Every account is one sign-in for Cora and its terminal tool. The Active account is used by new Codara terminals and new Cora chats.",
+    "New Chat and Terminal sessions use the Active account for that agent.",
   ),
 );
 // The section's own detail (accounts spec 13). The page subtitle already
 // says what the page is, so the detail lives in the switching explainer.
 assert.ok(
   settings.includes(
-    "Sign-ins for Cora and for the Claude Code, Codex and Grok terminals that Codara opens. They stay inside Codara. Your own logins and settings are never changed.",
+    "Studio manages sign-ins for Claude Code, Codex and Grok. Pi and Antigravity use their own sign-ins.",
   ),
 );
 // A plain `claude` in other terminals follows the Active Claude account
@@ -307,27 +307,27 @@ for (const label of [
   '"Switch to this account"',
   'label: "Reconnect"',
   "label: `Share with ${descriptor.cliLabel}`",
-  'label: "Share with Cora"',
+  'label: "Share with Studio"',
   'label: "Rename"',
   '"Remove from Codara"',
   '"Remove"',
-  "Connect Cora",
+  "Connect Studio",
 ]) {
   assert.ok(card.includes(label), `${label} must render`);
 }
 // Accounts spec 13 copy, word for word.
 for (const copy of [
   '"Signed in"',
-  '"Cora connected"',
-  '"Cora isn\'t connected."',
+  '"Studio connected"',
+  '"Studio isn\'t connected."',
   "`${cliLabel} on this computer is signed out.`",
   '"Sign-in expired."',
   "`Remove \"${card.label}\" from Codara? Your ${cliLabel} login stays as it is. Codara stops offering it.`",
   "`Remove \"${card.label}\"? Codara deletes this sign-in from its own folder. Your ${cliLabel} login outside Codara is not affected. This can't be undone; to use it again, add it again.`",
-  "`Signed in to Cora only. Share it so ${cliLabel} can use it too.`",
+  "`Signed in to Studio only. Share it so ${cliLabel} can use it too.`",
   "`${cliLabel} cannot use this profile's folder. Remove it and add the account again.`",
   "`Not signed in to ${cliLabel}. Remove it and add the account again.`",
-  "`Signed in to ${cliLabel} only. Share it so Cora can use it too.`",
+  "`Signed in to ${cliLabel} only. Share it so Studio can use it too.`",
   "`Signed in. The ${cliLabel} copy is catching up.`",
 ]) {
   assert.ok(card.includes(copy), `${copy} must be the card's copy`);
@@ -336,7 +336,7 @@ assert.match(card, /<span className="st-acct-badge">\{systemLoginBadge\(descript
 assert.match(card, /\{card\.active \? <ActiveBadge label="Active" \/> : null\}/);
 // Active shows the badge and no Use button; any errored row offers
 // Reconnect, never Switch. A System row never reconnects its own login:
-// Connect Cora gives Cora a grant of its own.
+// Connect Studio gives Cora a grant of its own.
 assert.match(card, /case "active":\s*case "needs-reconnect":\s*return undefined;/);
 assert.match(card, /if \(status\.danger && card\.coraProfileId && state !== "system" && state !== "terminal-only"\) \{/);
 assert.match(card, /title=\{action\.title\}/);
@@ -403,7 +403,7 @@ assert.match(cards, /Use your \{descriptor\.cliLabel\} login/);
 assert.match(cards, /MCP servers that need a sign-in must be connected once in each Codara account\./);
 assert.match(cards, />\s*Sign in\s*<\/button>/);
 assert.match(cards, /actions\.onAdd\(selectedView\.descriptor\.provider\);/);
-assert.match(cards, /\{label\} · Cora and \{cliLabel\}/);
+assert.match(cards, /\{label\} · Studio and \{cliLabel\}/);
 assert.equal(
   (cards.match(/\n\s*Add account\n/g) ?? []).length,
   1,

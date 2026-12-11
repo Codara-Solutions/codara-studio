@@ -4,7 +4,7 @@ import { costForecast } from "../cost-forecast";
 import { MoneyText } from "../MoneyText";
 import { fmtDollar, moneyRate, rateNote, usdFromEurField } from "@shared/money";
 import { fmtWhen } from "../inbox-model";
-import { WORKER_MODELS } from "../worker-models";
+import { WorkerSettings } from "./WorkerSettings";
 import { PRESETS, type LoomPreset } from "./presets";
 import {
   emptySentence,
@@ -151,17 +151,7 @@ export default function SentenceBuilder({
 
         <section className="automation-builder__part">
           <h3>Do</h3>
-          <div className="automation-builder__line">
-            <Choice
-              label="Who works on it"
-              value={draft.model}
-              options={WORKER_MODELS.map((m) => ({ value: m.id, label: m.label }))}
-              onChange={(model) => set({ model })}
-            />
-            <span>
-              works in <b>{workspaceName}</b> on this:
-            </span>
-          </div>
+          <WorkerSettings worker={draft} onChange={set} />
           <textarea
             className="spark-input automation-builder__prompt"
             aria-label="What it should do"
@@ -266,9 +256,10 @@ export default function SentenceBuilder({
           <b><MoneyText text={forecast.headline} /></b>
         </p>
         {forecast.detail && <p><MoneyText text={forecast.detail} /></p>}
-        <h4>It can</h4>
+        <p>Limits use estimates when a CLI does not report its cost.</p>
+        <h4>Workspace</h4>
         <p>
-          Edit files and run commands in {draft.then === "folder" ? <b>{workspaceName}</b> : <>a separate copy of <b>{workspaceName}</b></>}.
+          Runs with the CLI’s permissions in {draft.then === "folder" ? <b>{workspaceName}</b> : <>a separate copy of <b>{workspaceName}</b></>}.
           {draft.then === "draftPr" ? " When a run goes well it pushes a new branch and opens a draft pull request." : ""}
         </p>
       </aside>

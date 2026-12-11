@@ -74,7 +74,7 @@ interface Props extends SourceLanesContext {
   collapsed: boolean;
   onToggleCollapse: () => void;
   headerDrag?: SectionHeaderDragProps;
-  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<void>;
+  onOpenGitHubQueueItem: (item: GitHubWorkQueueItem) => Promise<boolean>;
   /** Shared status/log poll owned by App (one per active workspace). */
   git: SharedGitStatus;
   /** Opens a changed file's diff as a workbench tab (VS Code-style). */

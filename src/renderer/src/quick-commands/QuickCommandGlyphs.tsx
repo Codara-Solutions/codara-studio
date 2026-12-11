@@ -69,7 +69,7 @@ export function KindGlyph({ command, size }: { command: QuickCommand; size?: num
 /** Where the command goes, in the words a menu row shows beside its name. */
 export function quickCommandTargetLabel(command: QuickCommand): string {
   if (command.kind === "shell") return command.target === "new" ? "New terminal" : "Focused terminal";
-  if (command.target === "cora") return "Cora";
+  if (command.target === "cora") return "Chat draft";
   if (command.target === "new") return `New ${runtimeLabel(command.agent) ?? command.agent}`;
   return "Focused agent";
 }

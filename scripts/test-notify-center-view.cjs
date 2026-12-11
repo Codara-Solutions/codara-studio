@@ -86,6 +86,12 @@ let V;
 let R;
 let S;
 
+test("only blocked automations offer an answer, archived runs are read-only", () => {
+  assert.equal(V.questionRunId(question()), null);
+  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j", runId: "r" } })), "r");
+  assert.equal(V.questionRunId(row({ kind: "automation.blocked", target: { type: "automation", jobId: "j" } })), null);
+});
+
 const build = (entries, extra = {}) =>
   V.buildSections(entries, { filter: "all", grouping: "time", now: NOW, mutes: [], workspaces: WORKSPACES, ...extra });
 
@@ -116,7 +122,7 @@ test("a row offers a link only for an http or https page", () => {
 
 test("display text drops the brand prefix and moves the tab to the context", () => {
   assert.deepEqual(V.displayText(row({})), { title: "Claude Code finished", context: "server" });
-  assert.deepEqual(V.displayText(question({})), { title: "Cora needs you", context: null });
+  assert.deepEqual(V.displayText(question({})), { title: "Run blocked", context: null });
   assert.deepEqual(V.displayText(row({ title: "" })), { title: "Agent finished", context: null });
   assert.deepEqual(V.displayText(row({ title: "Deploy done" })), { title: "Deploy done", context: null });
   assert.deepEqual(V.displayText(row({ title: "Claude Code \u2014 finished" })), { title: "Claude Code finished", context: null });
@@ -437,7 +443,7 @@ test("mute labels name what would go quiet", () => {
   assert.equal(V.sourceLabel(row({})), "Claude Code in server");
   assert.equal(V.sourceLabel(row({ kind: "git.teammate-push", sourceKey: "github-push:acme/api" })), "Pushes to api");
   assert.equal(V.sourceLabel(row({ kind: "git.pull-request", sourceKey: "github-pr:acme/api#12" })), "Pull request #12");
-  assert.equal(V.sourceLabel(question({})), "This Cora run");
+  assert.equal(V.sourceLabel(question({})), "This run");
   assert.equal(
     V.sourceLabel(row({ kind: "automation.finished", body: "\u201cNightly sweep\u201d finished after 3 iterations." })),
     "Nightly sweep",
@@ -457,7 +463,7 @@ test("the mute menu offers the source, the agent everywhere, then the workspace"
   // A finished run will not either; a blocked one still can.
   const done = row({ kind: "run.complete", title: "Codara Studio \u2014 done", sourceKey: "run:r1", target: { type: "run", runId: "r1", workspaceId: "w1" } });
   assert.deepEqual(keys(done).map(([k]) => k), ["agent:cora", "workspace:w1"]);
-  assert.deepEqual(keys(question({ sourceKey: "run:r2" })).map(([, l]) => l), ["This Cora run", "All Cora runs", "Everything in api"]);
+  assert.deepEqual(keys(question({ sourceKey: "run:r2" })).map(([, l]) => l), ["This run", "All runs", "Everything in api"]);
   // An automation mutes by job, so every run it starts goes quiet.
   const loom = row({ kind: "automation.blocked", title: "Automation \u2014 needs you", sourceKey: "run:r3", target: { type: "automation", jobId: "j1", runId: "r3" } });
   assert.deepEqual(V.muteChoices(loom, { id: null, name: null }, false).map((c) => c.key), ["job:j1", "agent:automations"]);

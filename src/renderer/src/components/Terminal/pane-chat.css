@@ -1,0 +1,90 @@
+.pane-view-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 38px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--rule-soft);
+  background: var(--panel);
+  container: agent-bar / inline-size;
+}
+.pane-view-bar [role="group"] {
+  display: inline-flex;
+  background: var(--bg);
+  padding: 2px;
+  border: 1px solid var(--rule-soft);
+  border-radius: 8px;
+}
+.pane-view-bar button, .pane-chat button {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 3px 9px;
+  color: var(--ink-dim);
+  font: 500 12px/16px var(--font-sans);
+}
+.pane-view-bar button:hover, .pane-chat button:hover { color: var(--ink); background: var(--hover); }
+.pane-view-bar button[aria-pressed="true"] { color: var(--ink); background: var(--panel-2); box-shadow: var(--shadow-1); }
+.pane-view-bar [role="status"] { left: 152px !important; max-width: calc(100% - 378px) !important; top: 8px !important; }
+@container agent-bar (width < 490px) {
+  .pane-view-bar [role="status"] { display: none !important; }
+}
+.spark-terminal-pane:has(.pane-view-bar) { container: agent-pane / inline-size; }
+@container agent-pane (width < 378px) {
+  .spark-pane-toolbar { top: 40px !important; }
+}
+
+.pane-chat {
+  position: absolute;
+  inset: 38px 0 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--bg);
+  font: 400 14px/1.625 var(--font-sans);
+}
+.pane-chat-log { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; user-select: text; }
+.pane-chat-body, .pane-chat footer { width: min(100% - 32px, 760px); margin-inline: auto; }
+.pane-chat-body { display: flex; flex-direction: column; gap: 20px; padding: 24px 0; }
+.pane-chat-prompt { margin-left: auto; width: fit-content; max-width: 80%; padding: 10px 16px; background: var(--panel-2); border-radius: 16px; }
+.pane-chat article { min-width: 0; border-radius: 8px; }
+.pane-chat-author { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: 12px; }
+.pane-chat-author strong { font-weight: 600; }
+.pane-chat-author time { font-size: 11px; color: var(--ink-dim); }
+.pane-chat-author .ss-mark-icon { display: inline-flex; }
+.pane-chat-author .cora-message-ghost-action { padding: 0; color: var(--ink-dim); }
+.pane-chat article > pre {
+  margin: 4px 0;
+  font: 12px/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--ink-dim);
+}
+.pane-chat-progress, .pane-chat-empty, .pane-chat small { color: var(--ink-dim); font-size: 13px; }
+.pane-chat-progress::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--accent); }
+.pane-chat footer { position: relative; flex: none; padding: 6px 0 14px; }
+.pane-chat .pane-chat-latest {
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%);
+  background: var(--panel-2); box-shadow: var(--shadow-2); border: 1px solid var(--rule); border-radius: 16px;
+}
+.pane-chat-notice { margin-bottom: 8px; padding: 6px 10px; background: var(--panel); border-radius: 8px; font-size: 13px; }
+.pane-chat-notice button { color: var(--ink); text-decoration: underline; }
+.pane-chat-editor { background: var(--panel); border: 1px solid var(--rule); border-radius: 16px; padding: 12px 12px 10px 15px; }
+.pane-chat-editor:focus-within { box-shadow: var(--focus-ring); }
+.pane-chat-editor textarea:focus-visible { box-shadow: none; }
+.pane-chat-editor textarea {
+  display: block; width: 100%; min-height: 42px; max-height: 20vh; field-sizing: content; resize: none; outline: none;
+  padding: 0; border: 0; font: 400 14px/1.5 var(--font-sans); background: transparent; color: var(--ink);
+}
+.pane-chat-controls { display: flex; gap: 8px; align-items: center; justify-content: space-between; color: var(--ink-dim); font-size: 11px; }
+.pane-chat-controls > span { margin-right: auto; }
+.pane-chat-controls .composer-tools-trigger { display: flex; padding: 5px 7px; align-items: center; gap: 5px; }
+@container agent-pane (width < 380px) {
+  .pane-chat-controls > span { display: none; }
+}
+.pane-chat-controls button:last-child, .pane-chat-controls button:last-child:hover {
+  display: grid; place-items: center; padding: 0; width: 32px; height: 32px; flex: none; border-radius: 50%;
+  color: var(--accent-ink); background: var(--accent);
+}
+.pane-chat-controls button:disabled { background: var(--panel-2); color: var(--muted); }
+.pane-chat-controls button:hover:enabled { filter: brightness(1.08); }

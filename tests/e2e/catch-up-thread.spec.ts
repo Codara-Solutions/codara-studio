@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,7 +14,7 @@ const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 // prompts before the answer are one question; a wake-up after background work
 // is a "+ New" line on the same answer, a quiet one only counted; an ask is a
 // Your move card until he answers it in the terminal; a failed answer is red.
-// Nothing in the panel is a button.
+// The session can also pin a snippet through its MCP server.
 //
 // CATCH_UP_SHOTS=<dir> saves the pictures at 2x, CATCH_UP_THEME=<theme id> picks the theme.
 
@@ -36,9 +37,17 @@ const WAKE = path.join(path.dirname(HOOKS), "wake");
 // A wake-up whose words never reach the screen, as if scrolled out of it long ago.
 const UNSEEN = path.join(path.dirname(HOOKS), "unseen");
 const HEARD = path.join(path.dirname(HOOKS), "heard.log");
+const mcp = process.env.FIXTURE_PIN_SERVER;
+const session_id = mcp ? require("crypto").randomUUID() : "fake-" + process.pid;
+const transcript_path = mcp && path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
+function record(role, text) {
+  if (!transcript_path) return;
+  const row = { type: role, sessionId: session_id, cwd: process.cwd(), timestamp: new Date().toISOString(), message: { role, content: [{ type: "text", text }] } };
+  fs.appendFileSync(transcript_path, JSON.stringify(row) + "\n");
+}
 const hook = (hookName, payload) => {
   const file = path.join(HOOKS, require("crypto").randomUUID() + ".json");
-  const body = JSON.stringify({ hookName, timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID || "", payload: { session_id: "fake-" + process.pid, ...payload } });
+  const body = JSON.stringify({ hookName, timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID || "", payload: { session_id, transcript_path, cwd: process.cwd(), ...payload } });
   fs.mkdirSync(HOOKS, { recursive: true });
   fs.writeFileSync(file + ".tmp", body);
   fs.renameSync(file + ".tmp", file);
@@ -47,9 +56,22 @@ const out = (text) => process.stdout.write(text);
 const status = (fields) => out("\x1b]7501;app=claude:" + fields + "\x07");
 const b64 = (text) => Buffer.from(text, "utf8").toString("base64");
 const stop = (message, shown = true) => {
+  record("assistant", message);
   if (shown) out("\r\n● " + message.replace(/\n/g, "\r\n  ") + "\r\n\r\n> ");
   status("state=done:msg=" + b64(message));
   hook("Stop", { last_assistant_message: message });
+  if (mcp) {
+    const server = require("node:child_process").spawn(process.execPath, [mcp], { env: { ...process.env, SPARK_MCP_MODE: "studio" } });
+    const send = (id, method, params) => server.stdin.write(JSON.stringify({ id, jsonrpc: "2.0", method, params }) + "\n");
+    require("node:readline").createInterface({ input: server.stdout }).on("line", (line) => {
+      const { id } = JSON.parse(line);
+      if (id === 1) send(2, "tools/call", {
+        name: "codara_catch_up_pin", arguments: { kind: "snippet", text: "Check the thread", copy: "npm test -- catch-up" },
+      });
+      if (id === 2) server.stdin.end();
+    });
+    send(1, "initialize", { protocolVersion: "2024-11-05", clientInfo: { name: "claude-code", version: "0" }, capabilities: {} });
+  }
 };
 const take = (file) => {
   try {
@@ -60,11 +82,16 @@ const take = (file) => {
     return null;
   }
 };
+if (mcp) {
+  fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
+  fs.writeFileSync(transcript_path, "");
+  hook("SessionStart", { source: "startup" });
+}
 out("Claude Code v2.1.300\r\n> ");
 status("state=idle");
 process.stdin.setRawMode(true);
 process.stdin.resume();
-setTimeout(() => {
+if (!mcp) setTimeout(() => {
   hook("UserPromptSubmit", { prompt: process.argv[process.argv.length - 1] });
   status("state=working");
   setTimeout(() => stop("Read the checklist: the release has four steps."), 600);
@@ -80,6 +107,7 @@ process.stdin.on("data", (data) => {
   line = "";
   out(sent + "\r\n");
   fs.appendFileSync(HEARD, sent + "\n");
+  record("user", sent);
   hook("UserPromptSubmit", { prompt: sent });
   status("state=working");
   waiting += 1;
@@ -181,6 +209,79 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
+
+test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  test.setTimeout(90_000);
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.focus();
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    const mode = page.getByRole("group", { name: "Agent view" });
+    await mode.getByText("Chat", { exact: true }).click({ timeout: 15_000 });
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await composer.fill("Check project order.");
+    await mode.getByText("Terminal", { exact: true }).click();
+    await mode.getByText("Chat", { exact: true }).click();
+    await expect(composer).toHaveValue("Check project order.");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 15_000 });
+    await composer.press("Enter");
+    await expect.poll(() => readFile(join(home, "heard.log"), "utf8").catch(() => "")).toBe("Check project order.\n");
+    const paneId = (await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id"))!;
+    const latest = () => page.evaluate(async (id) => (await window.spark.agentSession.latestStart(id))?.sessionId, paneId);
+    const hooks = join(home, "hooks");
+    const pending = async () => (await readdir(hooks)).filter((name) => name.endsWith(".json"));
+    await expect.poll(pending).toEqual([]);
+    await expect.poll(latest).toBeTruthy();
+    const parent = await latest();
+    const child = randomUUID();
+    for (const hookName of ["SessionStart", "Stop"]) {
+      const file = join(hooks, randomUUID() + ".json");
+      await writeFile(file + ".tmp", JSON.stringify({
+        hookName, paneId, timestamp: new Date().toISOString(), payload: { session_id: child, cwd: join(root, "project") },
+      }));
+      await rename(file + ".tmp", file);
+      await expect.poll(pending).toEqual([]);
+      expect(await latest()).toBe(parent);
+    }
+    await writeFile(join(home, "release.tmp"), "Both checks **passed**.");
+    await rename(join(home, "release.tmp"), join(home, "release"));
+    const reply = page.getByRole("article", { name: "Claude Code" });
+    await expect(reply).toContainText("Both checks passed.", { timeout: 15_000 });
+    const chat = page.locator(".pane-chat-body:visible");
+    for (const width of [1500, 960]) {
+      await page.setViewportSize({ width, height: 850 });
+      await expect(reply).toBeVisible();
+      const bounds = await chat.evaluate((body) => ({
+        width: body.clientWidth, overflow: body.scrollWidth - body.clientWidth,
+        prompt: body.querySelector(".pane-chat-prompt")!.getBoundingClientRect().width,
+      }));
+      expect(bounds.width).toBeLessThanOrEqual(760);
+      expect(bounds.prompt).toBeLessThanOrEqual(bounds.width * 0.8 + 1);
+      expect(bounds.overflow).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1400, height: 850 });
+    const clipboard = () => app.evaluate(({ clipboard }) => clipboard.readText());
+    await reply.getByRole("button", { name: "Copy message" }).click();
+    await expect.poll(clipboard).toBe("Both checks **passed**.");
+    const panel = page.getByTestId("catch-up-panel");
+    await expect(panel).toContainText("Check the thread", { timeout: 15_000 });
+    await expect(panel).toContainText("Check project order.");
+    await mode.getByText("Terminal", { exact: true }).click();
+    await panel.getByRole("button", { name: /Copy/ }).click();
+    await expect.poll(clipboard).toBe("npm test -- catch-up");
+    await panel.getByRole("button", { name: /Dismiss/ }).click();
+    await expect(panel).not.toContainText("Check the thread");
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("the focused tab's thread: one answer per question, + New for a wake-up, Your move, a failed answer", async () => {
   test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");

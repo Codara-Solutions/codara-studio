@@ -1786,7 +1786,7 @@ function WhiteboardCanvasInner({
       {nodes.length === 0 && (
         <div className="cora-board-editor__empty">
           <strong>Blank whiteboard</strong>
-          <span>Add a card, or ask Cora to sketch the picture for you.</span>
+          <span>Add a card to start your whiteboard.</span>
           {editable && <button type="button" onClick={() => addNode("topic")}>Create first card</button>}
         </div>
       )}

@@ -971,6 +971,7 @@ async function main() {
       ["worktree.remove", { runId: "run-untrusted-pr", callerRole: "manager", workspaceId: "ws-x" }],
       ["worktree.setup", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.cleanup", { runId: "run-untrusted-pr", callerRole: "manager" }],
+      ["session.inbox", { runId: "run-untrusted-pr" }],
     ]) {
       const denied = await rpc(handshake, method, params);
       check(
@@ -991,6 +992,15 @@ async function main() {
     check("worktree.cleanup checks its action", badCleanup.error?.code === -32602, JSON.stringify(badCleanup).slice(0, 180));
     const noPaths = await rpc(handshake, "worktree.cleanup", { action: "remove" });
     check("a cleanup removal needs paths", noPaths.error?.code === -32602, JSON.stringify(noPaths).slice(0, 180));
+    const mine = { action: "mine", paths: ["/tmp/fake-home/worktree"] };
+    for (const extra of [{ paths: [] }, { paths: ["relative"] }, { deleteRemoteBranch: true }, { discardIgnoredFiles: true }]) {
+      const refused = await rpc(handshake, "worktree.cleanup", { ...mine, ...extra });
+      check("self-cleanup takes only absolute paths and keeps branches", refused.error?.code === -32602);
+    }
+    const noAgent = await rpc(handshake, "worktree.cleanup", mine);
+    check("self-cleanup needs a live session", noAgent.error?.code === -32003);
+    const workerMine = await rpc(handshake, "worktree.cleanup", { ...mine, callerRole: "worker" });
+    check("workers cannot self-clean", workerMine.result?.code === "WORKTREE_FORBIDDEN");
     const workerCleanup = await rpc(handshake, "worktree.cleanup", { action: "remove", paths: ["/tmp/x"], callerRole: "worker" });
     check(
       "a worker cannot ask to remove worktrees",
@@ -1243,7 +1253,7 @@ async function main() {
     });
     check(
       "automation.create rejects a worker that still picks an engine",
-      Boolean(engineRejected.error) && /automations run on Pi/i.test(engineRejected.error?.message ?? ""),
+      Boolean(engineRejected.error) && /use harness, model and effort/i.test(engineRejected.error?.message ?? ""),
       JSON.stringify(engineRejected.error ?? engineRejected.result).slice(0, 200),
     );
     const effortRejected = await rpc(handshake, "automation.create", {

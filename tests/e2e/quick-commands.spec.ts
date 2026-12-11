@@ -208,6 +208,41 @@ test("quick commands run from the tab bar, the palette and the terminal menu", a
   }
 });
 
+test("a saved Cora prompt opens an unsent draft in the chosen native session", async () => {
+  const fixture = await prepareFixture();
+  let app: ElectronApplication | null = null;
+  try {
+    app = await launch(fixture);
+    const page = await app.firstWindow();
+    const open = async () => {
+      await page.getByRole("button", { name: "Quick commands", exact: true }).click();
+      await page.getByRole("menu", { name: "Quick commands" }).locator('[data-quick-command="qc-chat"]').click();
+    };
+    const picker = page.getByRole("region", { name: "Choose an agent" });
+    await open();
+    await expect(picker.locator(".session-choice")).toHaveText(["Claude Code", "Codex", "Grok", "Pi", "Antigravity"]);
+    await expect(picker.getByRole("button", { name: /Open shell|Resume a session/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(page.locator("[data-pane-chat-composer]")).toHaveCount(0);
+    await open();
+    await picker.getByRole("button", { name: "Claude Code" }).click();
+    const draft = page.getByRole("textbox", { name: "Message Claude Code" });
+    await expect(draft).toHaveValue(`Inspect ${BRANCH} in ${fixture.workspaceDir}`);
+    await expect.poll(() => readText(join(fixture.root, "agent-cwd.txt"))).toContain(fixture.workspaceDir);
+    expect(await readText(fixture.capture)).toBe("");
+    expect(await page.evaluate(() => window.spark.orchestration.listRuns())).toEqual([]);
+    expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(`Inspect ${BRANCH}`);
+    await draft.fill("Still editing");
+    await page.getByRole("button", { name: "Terminal", exact: true }).last().click();
+    await page.getByRole("button", { name: "Chat", exact: true }).last().click();
+    await expect(draft).toHaveValue("Still editing");
+  } finally {
+    await app?.close().catch(() => undefined);
+    await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
 async function focusTerminal(page: Page): Promise<Locator> {
   await page.getByRole("tab", { name: /terminals/i }).first().dispatchEvent("click");
   const pane = page.locator(".spark-terminal-pane:visible").first();
@@ -264,6 +299,7 @@ async function prepareFixture(): Promise<Fixture> {
     claude,
     [
       "#!/bin/sh",
+      `pwd >> '${fixture.root}/agent-cwd.txt'`,
       "printf '\\033[?1049h'",
       "sleep 0.1",
       "printf '╭───Claude Code v2.1.220───╮\\r\\n❯ Try a task\\r\\n⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents\\r\\n'",
@@ -302,6 +338,7 @@ async function prepareFixture(): Promise<Fixture> {
           shell("qc-draft", "Draft marker", "echo draft > qc-draft.txt", { submit: false }),
           shell("qc-new", "New terminal marker", "pwd > qc-new.txt", { target: "new" }),
           shell("qc-unquoted", "Unquoted folder", "echo {cwd} > qc-unquoted.txt"),
+          prompt("qc-chat", "Read branch", "Inspect {branch} in {cwd}", { target: "cora" }),
           prompt("qc-ask-focused", "Ask focused agent", "Explain {branch}"),
           prompt("qc-ask-claude", "Ask Claude", "Summarize {branch}", { target: "new" }),
           shell("qc-repo", "Repo only", "true", { scope: { type: "repo", repo: fixture.workspaceDir } }),

@@ -5,19 +5,17 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// A direct chat (DESIGN.md, "Direct chats"): one Pi worker does each turn and
-// the chat reads as a plain chat. Driven with scripted workers
-// (CODARA_FAKE_PI_WORKERS): a second message sent mid-run goes with Send now,
-// Raw output inside the worker view steps back one level per Esc, and the
-// chat's changed files share one diff tab.
+// Drive the legacy runner through IPC with scripted workers. Its read-only
+// transcript should reflect a queued message and interruption, open file
+// diffs, and expose no controls that can start a new turn.
 // SPARK_DIRECT_CHAT_SHOTS=<dir> also saves the proof screenshots.
 
 async function shot(page: Page, path: string): Promise<void> {
   await page.waitForTimeout(250);
-  await page.getByTestId("cora-panel").screenshot({ path });
+  await page.getByTestId("run-transcript").screenshot({ path });
 }
 
-test("a direct chat reads as one chat: Send now, raw output Back, one diff tab", async ({}, testInfo) => {
+test("a direct run transcript shows queued and stopped turns and opens file changes", async ({}, testInfo) => {
   test.setTimeout(120_000);
   const root = await mkdtemp(join(tmpdir(), "codara-direct-chat-"));
   const userDataDir = join(root, "user-data");
@@ -58,6 +56,7 @@ test("a direct chat reads as one chat: Send now, raw output Back, one diff tab",
         SPARK_SKIP_LEGACY_MIGRATION: "1",
         SPARK_NO_SHELL_INTEGRATION: "1",
         CODARA_FAKE_PI_WORKERS: "1",
+        CODARA_E2E_SEED_TERMINAL: "0",
       },
     });
     const page = await app.firstWindow();
@@ -78,10 +77,13 @@ test("a direct chat reads as one chat: Send now, raw output Back, one diff tab",
     );
     expect(run.executionMode).toBe("direct");
 
-    await page.getByRole("tab", { name: "Cora" }).last().dispatchEvent("click");
-    await page.getByRole("button", { name: "Open chat history" }).last().dispatchEvent("click");
-    await page.getByRole("option").filter({ hasText: "Rename the counter" }).dispatchEvent("click");
-    const panel = page.getByTestId("cora-panel");
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    const tab = page.locator(`[role="tab"][data-tab-id="${run.id}"]`);
+    const panel = page.getByTestId("run-transcript");
+    await expect(panel).toContainText("Read only");
+    await expect(panel.locator("textarea")).toHaveCount(0);
     const turns = panel.locator("[data-direct-turn]");
     await expect(turns.first()).toHaveAttribute("data-direct-state", "running", { timeout: 15_000 });
     await expect(turns.first()).toContainText("The readme names the project.");
@@ -92,19 +94,19 @@ test("a direct chat reads as one chat: Send now, raw output Back, one diff tab",
     await expect(panel.locator(".cora-step-worker-open")).toHaveCount(0);
     await expect(page.getByRole("toolbar", { name: /^Agents: / })).toHaveCount(0);
 
-    // A second message mid-run waits, and Send now stops the turn and sends it.
-    const composer = page.getByRole("textbox", { name: "Message Cora" }).last();
-    await composer.fill("Also cover the empty list. FAKE_DELAY_MS=300");
-    await composer.press("Enter");
-    const sendNow = panel.getByRole("button", { name: "Send queued messages now" });
-    await expect(sendNow).toBeVisible({ timeout: 10_000 });
+    const send = (message: string) => page.evaluate(({ runId, message }) =>
+      window.spark.orchestration.addRunMessage({ runId, author: "user", kind: "note", message }),
+    { runId: run.id, message });
+    await send("Also cover the empty list. FAKE_DELAY_MS=300");
+    await expect(panel.locator(".cora-queued-pill")).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByRole("button", { name: "Send queued messages now" })).toHaveCount(0);
     if (proof) await shot(page, join(shots, "after-queued-1280-dark.png"));
-    await sendNow.click();
+    await page.evaluate((id) => window.spark.orchestration.deliverQueuedMessagesNow(id), run.id);
     await expect(turns).toHaveCount(2, { timeout: 20_000 });
     await expect(turns.first()).toHaveAttribute("data-direct-state", "stopped");
     await expect(turns.nth(1)).toHaveAttribute("data-direct-state", "done", { timeout: 20_000 });
     await expect(panel.getByText("Also cover the empty list. FAKE_DELAY_MS=300", { exact: true })).toHaveCount(1);
-    await expect(sendNow).toHaveCount(0);
+    await expect(panel.locator(".cora-queued-pill")).toHaveCount(0);
     const status = await page.evaluate((id) => window.spark.orchestration.getRun(id).then((r) => r?.status), run.id);
     expect(status).toBe("complete");
     await expect(turns.nth(1)).toContainText("Sol");
@@ -122,42 +124,16 @@ test("a direct chat reads as one chat: Send now, raw output Back, one diff tab",
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1280, 900));
     }
 
-    // Details goes inside the worker; Raw output is one level deeper, and
-    // each Esc climbs one level with focus kept in the chat.
-    // Each turn's buttons carry its title, so ten turns are not ten "Details".
-    await expect(turns.nth(1).getByRole("button", { name: /^Details/ })).toHaveAccessibleName(
-      /^Details of Also cover the empty list/,
-    );
-    await turns.nth(1).getByRole("button", { name: /^Details/ }).click();
-    const bar = page.getByRole("navigation", { name: "Worker" });
-    await expect(bar).toBeVisible();
-    await page.getByRole("button", { name: "More worker actions" }).click();
-    await page.getByRole("menuitem", { name: /Raw terminal output/ }).click();
-    await expect(panel.locator("[data-worker-raw-log]")).toBeVisible();
-    await expect(bar.getByRole("button", { name: /^Back to (?!Main)/ })).toBeVisible();
-    if (proof) await shot(page, join(shots, "after-raw-output-1280-dark.png"));
-    // Back names the worker it returns to.
-    await expect(bar.getByRole("button", { name: /^Back to / })).toContainText("Also cover the empty list.");
-    await page.keyboard.press("Escape");
-    await expect(panel.locator("[data-worker-raw-log]")).toHaveCount(0);
-    await expect(bar).toBeVisible();
-    expect(await panel.evaluate((node) => node.contains(document.activeElement))).toBe(true);
-    // Leaving by the log's own "Back to chat" unmounts the focused button:
-    // focus must stay in the view, so Esc still climbs.
-    await page.getByRole("button", { name: "More worker actions" }).click();
-    await page.getByRole("menuitem", { name: /Raw terminal output/ }).click();
-    const backToChat = panel.getByRole("button", { name: "Back to chat" });
-    await backToChat.focus();
-    await page.keyboard.press("Enter");
-    await expect(panel.locator("[data-worker-raw-log]")).toHaveCount(0);
-    expect(await page.evaluate(() => document.activeElement !== document.body)).toBe(true);
-    expect(await panel.evaluate((node) => node.contains(document.activeElement))).toBe(true);
-    await expect(bar).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(bar).toHaveCount(0);
-    await expect(turns.nth(1).getByRole("button", { name: /^Details/ })).toBeFocused();
+    // The full worker log remains available to the backend without editing
+    // controls in the transcript.
+    const log = await page.evaluate(async (id) => {
+      const current = await window.spark.orchestration.getRun(id);
+      const attempt = current?.workerAttempts.at(-1);
+      return attempt && window.spark.orchestration.readWorkerLog(id, attempt.id);
+    }, run.id);
+    expect(log?.text).toContain("fake Pi worker: Fake report for: Also cover the empty list");
 
-    // The chat's changed files share one diff tab while it is still theirs.
+    // The transcript's changed files share one diff tab while it is still theirs.
     // Once the user pins it, the chat leaves it alone and opens one new tab
     // beside it, which it then reuses.
     const diffTabs = page.getByRole("tab", { name: /\(Working Tree\)/ });
@@ -165,33 +141,30 @@ test("a direct chat reads as one chat: Send now, raw output Back, one diff tab",
       page.evaluate((path) => window.dispatchEvent(new CustomEvent("spark:open-diff", { detail: { path } })), file);
     await turns.nth(1).getByRole("button", { name: /^Open changes for src\/example\.ts in Also cover the empty list/ }).click();
     await expect(diffTabs).toHaveCount(1);
-    await page.getByRole("tab", { name: "Cora" }).last().dispatchEvent("click");
+    await tab.click();
     await openFromChat("README.md");
     await expect(diffTabs).toHaveCount(1);
     await expect(diffTabs.first()).toContainText("README.md");
     await diffTabs.first().dblclick();
-    await page.getByRole("tab", { name: "Cora" }).last().dispatchEvent("click");
+    await tab.click();
     await openFromChat("src/other.ts");
     await expect(diffTabs).toHaveCount(2);
     await expect(diffTabs.first()).toContainText("README.md");
-    await page.getByRole("tab", { name: "Cora" }).last().dispatchEvent("click");
+    await tab.click();
     await openFromChat("LICENSE");
     await expect(diffTabs).toHaveCount(2);
     await expect(diffTabs.nth(1)).toContainText("LICENSE");
 
-    // Stop mid-turn: the turn reads "Stopped" (muted, no live dot, not
-    // "Failed"), whatever its saved step says, and the composer offers Resume.
-    await page.getByRole("tab", { name: "Cora" }).last().dispatchEvent("click");
-    await composer.fill("Then add a docs note. FAKE_DELAY_MS=600000");
-    await composer.press("Enter");
+    await tab.click();
+    await send("Then add a docs note. FAKE_DELAY_MS=600000");
     await expect(turns).toHaveCount(3);
     await expect(turns.nth(2)).toHaveAttribute("data-direct-state", "running", { timeout: 10_000 });
-    await page.getByRole("button", { name: "Stop Cora" }).click();
+    await page.evaluate((id) => window.spark.orchestration.forcePauseRun(id), run.id);
     await expect(turns.nth(2)).toHaveAttribute("data-direct-state", "stopped", { timeout: 10_000 });
     await expect(turns.nth(2).locator(".cora-turn-head").first()).toHaveText("Stopped");
     await expect(turns.nth(2).locator(".cora-turn-head--live")).toHaveCount(0);
     await expect(turns.nth(2)).not.toContainText("Failed");
-    await expect(panel.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
+    await expect(panel.getByRole("button", { name: "Resume", exact: true })).toHaveCount(0);
   } finally {
     await app?.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);

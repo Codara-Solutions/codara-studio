@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -21,7 +21,7 @@ import { join } from "node:path";
 
 test("finished steps fold, crashed workers explain, dead terminals say so", async () => {
   test.setTimeout(120_000);
-  const { userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-runs-readout-e2e-");
+  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-runs-readout-e2e-");
 
   // ── Launch 1: seed the run through the app's own IPC, then let it settle.
   let runId = "";
@@ -30,7 +30,7 @@ test("finished steps fold, crashed workers explain, dead terminals say so", asyn
     try {
       const page = await app.firstWindow();
       await page.waitForLoadState("domcontentloaded");
-      await expect(page.getByText("Cora", { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeVisible({ timeout: 20_000 });
       runId = await seedRun(page, workspaceDir);
       // The run store persists on a queue; give the final save a beat.
       await page.waitForTimeout(1_200);
@@ -97,7 +97,9 @@ test("finished steps fold, crashed workers explain, dead terminals say so", asyn
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1500, height: 950 });
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("tab", { name: "Cora" }).click({ timeout: 20_000 });
+    await page.getByRole("button", { name: "New tab", exact: true }).click();
+    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
     await page.getByRole("tab", { name: /Runs/ }).click();
     // Fold the inspector so the graph gets the full viewport (selecting a
     // worker card later re-reveals it), then frame the whole graph.
@@ -147,6 +149,7 @@ test("finished steps fold, crashed workers explain, dead terminals say so", asyn
     await shoot(page, "runs-inspector-terminal-miss.png");
   } finally {
     await app.close();
+    await rm(root, { recursive: true });
   }
 });
 
@@ -155,6 +158,8 @@ async function launchApp(userDataDir: string): Promise<ElectronApplication> {
     args: ["."],
     env: {
       ...process.env,
+        HOME: userDataDir,
+        USERPROFILE: userDataDir,
       SPARK_USER_DATA_DIR: userDataDir,
       CODARA_HOME_DIR: userDataDir,
       SPARK_HOME_DIR: userDataDir,
@@ -173,7 +178,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 
 async function prepareElectronWorkspace(
   prefix: string,
-): Promise<{ userDataDir: string; workspaceDir: string }> {
+): Promise<{ root: string; userDataDir: string; workspaceDir: string }> {
   const root = await mkdtemp(join(tmpdir(), prefix));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -200,7 +205,7 @@ async function prepareElectronWorkspace(
     ),
     "utf8",
   );
-  return { userDataDir, workspaceDir };
+  return { root, userDataDir, workspaceDir };
 }
 
 async function seedRun(page: Page, cwd: string): Promise<string> {
@@ -250,6 +255,5 @@ async function seedRun(page: Page, cwd: string): Promise<string> {
     });
     return run.id;
   }, cwd);
-  await expect(page.getByRole("tab", { name: "Cora" })).toBeVisible({ timeout: 10_000 });
   return runId;
 }

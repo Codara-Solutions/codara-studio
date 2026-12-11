@@ -236,8 +236,7 @@ async function runTests(
   const pool = serialMode ? [...tests] : tests.filter((f) => tags.get(f) !== "serial").sort(byLongest);
   const alone = serialMode ? [] : tests.filter((f) => tags.get(f) === "serial").sort();
 
-  let runDir = null;
-  if (!serialMode) runDir = fs.mkdtempSync(path.join(runDirBase(), "ct-"));
+  const runDir = fs.mkdtempSync(path.join(runDirBase(), "ct-"));
   const running = new Map();
   const failed = [];
   const durations = {};
@@ -260,7 +259,7 @@ async function runTests(
 
   const onSignal = (signal) => {
     for (const child of running.values()) killGroup(child, "SIGKILL");
-    if (runDir) fs.rmSync(runDir, { recursive: true, force: true });
+    fs.rmSync(runDir, { recursive: true, force: true });
     process.exit(signal === "SIGINT" ? 130 : 143);
   };
   process.on("SIGINT", onSignal);
@@ -269,20 +268,14 @@ async function runTests(
   const start = (file) => {
     const isHeavy = tags.get(file) === "heavy";
     if (isHeavy) heavyRunning += 1;
-    const env = { ...process.env };
-    let tmp = null;
-    if (runDir) {
-      tmp = path.join(runDir, String(index++));
-      fs.mkdirSync(tmp);
-      env.TMPDIR = tmp;
-      env.TMP = tmp;
-      env.TEMP = tmp;
-    }
+    const tmp = path.join(runDir, String(index++));
+    fs.mkdirSync(tmp);
+    const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
     if (serialMode) process.stdout.write(`${file.padEnd(52)}`);
     const done = runOne(file, { dir, env, onSpawn: (child) => running.set(file, child) }).then(async (result) => {
       running.delete(file);
       if (isHeavy) heavyRunning -= 1;
-      if (tmp) await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
+      await fs.promises.rm(tmp, { recursive: true, force: true, maxRetries: 2 }).catch(() => {});
       const wasStopped = stopped.has(file) && !result.ok;
       // A suite cut short says nothing about how long it takes.
       if (!wasStopped) durations[file] = result.ms;
@@ -330,7 +323,7 @@ async function runTests(
   }
   if (budgetTimer) clearTimeout(budgetTimer);
 
-  if (runDir) fs.rmSync(runDir, { recursive: true, force: true });
+  fs.rmSync(runDir, { recursive: true, force: true });
   process.off("SIGINT", onSignal);
   process.off("SIGTERM", onSignal);
   if (ownSuites) writeTimings(durations);
@@ -483,7 +476,13 @@ if (require.main === module) {
     console.error(error.message);
     process.exit(2);
   }
-  runTests(selectShard(selectPart(listTests(filter), part), shard)).then(
+  const matching = listTests(filter);
+  // A shard may legitimately be empty. A misspelled filter cannot validate anything.
+  if (filter && matching.length === 0) {
+    console.error(`No test suites matched ${filter}.`);
+    process.exit(2);
+  }
+  runTests(selectShard(selectPart(matching, part), shard)).then(
     (failed) => process.exit(failed.length > 0 ? 1 : 0),
     (error) => {
       console.error(error);
