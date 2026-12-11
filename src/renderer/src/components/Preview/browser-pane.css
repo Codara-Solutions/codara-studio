@@ -553,3 +553,34 @@
 .bp-tab__actions .spark-icon-btn[aria-disabled="true"] {
   opacity: 0.35;
 }
+/* A quiet line under the toolbar (PaneStrip.tsx): the private session and
+   the heavy-page hint. */
+.bp-strip {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 2px 8px 2px 12px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 11px;
+  border-bottom: 1px solid var(--rule-soft);
+}
+.bp-strip__eyebrow {
+  flex: 0 0 auto;
+  color: var(--ink);
+}
+.bp-strip__text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spark-btn.bp-strip__action {
+  flex: 0 0 auto;
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+}

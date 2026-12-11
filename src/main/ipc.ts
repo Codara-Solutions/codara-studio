@@ -95,6 +95,7 @@ import { readSystemCpuTimes, systemResourceSnapshot, type PaneRoot } from "./sys
 import { serversService } from "./servers/service";
 import { registerKeepAwakeIpc } from "./keep-awake";
 import { registerGpuDrawingIpc } from "./gpu-drawing";
+import { registerCpuDrawingHintIpc } from "./browser/cpu-drawing-hint";
 import {
   configuredOpenRouterCoraModels,
   validateOpenRouterConfiguration,
@@ -3523,6 +3524,8 @@ export function registerIpc(): void {
   registerKeepAwakeIpc(handle);
   // Drawing with the graphics card: Settings, General, Window.
   registerGpuDrawingIpc(handle);
+  // The browser pane's line about a page heavy to draw without it.
+  registerCpuDrawingHintIpc(handle);
   // Agent CLI updates (agent-cli-updates/): Settings and the worker picker.
   const agentCliUpdates = () => import("./agent-cli-updates");
   handle("agentCliUpdates:status", async () => (await agentCliUpdates()).agentCliUpdatesStatus());

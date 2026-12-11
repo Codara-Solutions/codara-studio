@@ -491,8 +491,9 @@ is hidden there.
 ### Draw with the graphics card
 
 **Draw with the graphics card (hardware acceleration)** in Settings,
-General, **Window** makes Codara smoother on slower computers. Where it
-applies depends on the system:
+General, **Window** makes animated pages, video and large canvases in the
+browser pane, and Codara's own drawing, smoother. Where it applies depends
+on the system:
 
 - **Windows, macOS and Linux on X11** (including a Wayland desktop that runs
   Codara through XWayland, `--ozone-platform=x11`): Codara never turns the
@@ -517,6 +518,13 @@ count. A quit called off at that question changes nothing. A logout that ends Co
 look like a crash. The row keeps the reason under the switch.
 Turn it on again to try once more. The record lives in
 `~/.codarastudio/gpu-drawing.json`.
+
+While Codara draws on the CPU by that default (not because of the variable
+or after a crash), a browser tab whose page keeps its process above half a
+core for about ten seconds while on screen shows one line under the
+toolbar: the page is heavy to draw without the graphics card, with **Open
+setting**, which opens this row, and a close button. It shows once per run,
+and never again once closed either way.
 
 `CODARA_WAYLAND_HARDWARE_ACCELERATION` wins over the switch on native
 Wayland, in both directions, and the row shows it has no effect while it is

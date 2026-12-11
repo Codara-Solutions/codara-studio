@@ -20,6 +20,8 @@ import { openingLevel } from "./site-zoom";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
 import PageDialogOverlay from "./PageDialogOverlay";
+import { CpuDrawingHint, useCpuDrawingHint } from "./CpuDrawingHint";
+import { PaneStrip } from "./PaneStrip";
 import AddressBar, { type AddressBarHandle } from "./AddressBar";
 import CaptureActions from "./capture/CaptureActions";
 import ResponsiveView from "./capture/ResponsiveView";
@@ -700,6 +702,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   useEffect(() => {
     if (tabId) noteTabVisible(tabId, visible);
   }, [tabId, visible]);
+  const [cpuHint, closeCpuHint] = useCpuDrawingHint(tabId, visible && domReady && !asleep && !!url);
 
   // A sleeping tab loads again as soon as it is on screen, as a discarded
   // tab does in a browser.
@@ -1068,28 +1071,11 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         }
       />
       {isFreshPartition(partition) ? (
-        <div
-          data-preview-isolated
-          style={{
-            flex: "0 0 auto",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "4px 12px",
-            background: "var(--panel)",
-            color: "var(--muted)",
-            fontSize: 11,
-            borderBottom: "1px solid var(--rule-soft)",
-          }}
-        >
-          <span className="spark-eyebrow" style={{ color: "var(--ink)", flex: "0 0 auto" }}>
-            Logged out
-          </span>
-          <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            Temporary session, separate from your other tabs. Nothing it stores is kept.
-          </span>
-        </div>
+        <PaneStrip eyebrow="Logged out" data-preview-isolated>
+          Temporary session, separate from your other tabs. Nothing it stores is kept.
+        </PaneStrip>
       ) : null}
+      {cpuHint ? <CpuDrawingHint onClose={closeCpuHint} /> : null}
       {error ? (
         <div
           style={{

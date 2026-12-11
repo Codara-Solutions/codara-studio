@@ -316,6 +316,7 @@ function normalize(
         : DEFAULT_PREFERENCES.agentCliAutoUpdate,
     // Opt-in: only a stored true draws with the graphics card on native Wayland.
     waylandHardwareAcceleration: src.waylandHardwareAcceleration === true,
+    browserCpuHintDismissed: src.browserCpuHintDismissed === true,
     claudeFollowsActiveAccount:
       typeof src.claudeFollowsActiveAccount === "boolean"
         ? src.claudeFollowsActiveAccount
