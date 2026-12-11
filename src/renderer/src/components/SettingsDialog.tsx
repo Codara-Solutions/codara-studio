@@ -1694,6 +1694,23 @@ function GithubWebhookSettings() {
   );
 }
 
+// Claude Code asks which account to use when a session continues on another
+// login than it started on; in Codara's account slot that is every open
+// session after a switch. On by default: those launches carry the variable
+// that turns the question off (claude-cli-profile-environment.ts).
+function ClaudeAccountSwitchSetting() {
+  const { preferences, setPreference } = usePreferences();
+  return (
+    <SettingsSection title="Switching accounts">
+      <ToggleRow
+        title="Continue Claude sessions after a switch"
+        desc="When you switch the Claude account in Codara, open Claude Code sessions carry on with the new account instead of asking which account to use, and background agents keep working. Turn it off to be asked each time. Applies to sessions started after you change it. Your own Claude login is never affected."
+        {...bindToggle("claudeSkipAccountPrompt", preferences, setPreference)}
+      />
+    </SettingsSection>
+  );
+}
+
 // A plain `claude` typed in another terminal app uses the Active Claude
 // account (src/main/claude-follow). On by default; turning it off takes
 // Codara's line back out of the user's startup files. Only an installed app
@@ -2757,6 +2774,8 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 
         {cliError ? <InlineMessage tone="danger" role="alert">{cliError}</InlineMessage> : null}
       </SettingsSection>
+
+      <ClaudeAccountSwitchSetting />
 
       <ClaudeFollowSetting />
 

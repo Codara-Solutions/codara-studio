@@ -95,6 +95,7 @@ import { readSystemCpuTimes, systemResourceSnapshot, type PaneRoot } from "./sys
 import { serversService } from "./servers/service";
 import { registerKeepAwakeIpc } from "./keep-awake";
 import { registerGpuDrawingIpc } from "./gpu-drawing";
+import { registerCpuDrawingHintIpc } from "./browser/cpu-drawing-hint";
 import {
   configuredOpenRouterCoraModels,
   validateOpenRouterConfiguration,
@@ -1171,6 +1172,19 @@ export function registerIpc(): void {
         .catch((err: unknown) => logMain("usage", `forecast reading not recorded: ${String(err).slice(0, 200)}`));
     }
     return overview;
+  });
+  // Open Codara shells follow "Continue Claude sessions after a switch"
+  // through the pointer, terminals outside Codara through the dialog flag
+  // their scripts test on every call; a running Claude Code keeps its
+  // environment. Here, not in preferences:set, so every writer reaches it.
+  onPreferenceChange((key) => {
+    if (key !== "claudeSkipAccountPrompt") return;
+    void import("./orchestration/active-cli-env-pointer")
+      .then(({ refreshActiveCliEnvPointer }) => refreshActiveCliEnvPointer())
+      .catch(() => undefined);
+    void import("./claude-follow/claude-follow-service")
+      .then(({ refreshClaudeFollowFlag }) => refreshClaudeFollowFlag())
+      .catch(() => undefined);
   });
   onPreferenceChange((key, prefs) => {
     if (key !== "usageForecast" || prefs.usageForecast === true) return;
@@ -3523,6 +3537,8 @@ export function registerIpc(): void {
   registerKeepAwakeIpc(handle);
   // Drawing with the graphics card: Settings, General, Window.
   registerGpuDrawingIpc(handle);
+  // The browser pane's line about a busy page drawn without it.
+  registerCpuDrawingHintIpc(handle);
   // Agent CLI updates (agent-cli-updates/): Settings and the worker picker.
   const agentCliUpdates = () => import("./agent-cli-updates");
   handle("agentCliUpdates:status", async () => (await agentCliUpdates()).agentCliUpdatesStatus());

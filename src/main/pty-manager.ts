@@ -36,7 +36,7 @@ import {
   remoteAgentRuntime,
 } from "./remote/remote-agents";
 import { createRemotePtyHandle, remoteAgentKillSettled, remoteExitStatus, type RemotePtyHandle } from "./remote/remote-pty";
-import { loadPreferences } from "./preferences-store";
+import { claudeSkipAccountPrompt, loadPreferences } from "./preferences-store";
 import {
   formatManualAgentStartup,
   parseManualAgentStartupCommand,
@@ -48,7 +48,11 @@ import { buildCodexCliSharedEnvironment } from "./orchestration/codex-cli-profil
 import { inspectNativeCliProcesses, nativeCliPtyRoots } from "./orchestration/native-cli-process-shutdown";
 import { isCodaraManagedCliPath } from "./orchestration/codara-managed-cli-roots";
 import { buildGrokCliProfileEnvironment } from "./orchestration/grok-cli-profile-execution";
-import { buildClaudeCliProfileEnvironment } from "./orchestration/claude-cli-profile-environment";
+import {
+  buildClaudeCliProfileEnvironment,
+  claudeAccountDialogDropScript,
+  withClaudeAccountDialogOff,
+} from "./orchestration/claude-cli-profile-environment";
 import {
   acquireNativeCodexProfileLease,
   resolveFrozenNativeCodexProfile,
@@ -534,6 +538,15 @@ export interface SpawnOptions {
    * worker, agent and caller-selected panes never carry it.
    */
   plainShellFollowsActiveAccount?: boolean;
+  /** A Claude pane in Codara's live slot with "Continue Claude sessions after a switch" on gets
+   * CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 unless the person set it; a plain shell never does (its
+   * `claude` wrapper adds it per call). "Set" means in the environment Codara gets: a value the
+   * person exports only in an rc file is not seen when the pane is built, and a profile-free
+   * agent pane reads no rc file at all (the Settings switch turns it off). The startup line
+   * removes Codara's value before the shell left after the agent (withStartupCommand; not in
+   * cmd), and the prompt hooks do the same for a pane whose agent is typed in instead.
+   * Set by spawn(), never over IPC. */
+  claudeAccountDialogOff?: boolean;
   /**
    * A user-launched agent pane (a Claude/Codex/Grok autorun, a restore, or a
    * frozen account picked for this pane) also exports
@@ -883,6 +896,7 @@ async function spawnWithSessionLock(
       nativeClaudeProfileId: execution.profileId,
       nativeClaudeConfigDirEnv: execution.env.CLAUDE_CONFIG_DIR ?? null,
       releaseNativeClaudeProfileLease,
+      claudeAccountDialogOff: execution.managed && (await claudeSkipAccountPrompt()),
     };
   }
   // Nobody can answer Claude Code's folder trust prompt in a pane Codara or
@@ -967,6 +981,7 @@ async function spawnWithSessionLock(
     preparedOpts.shell,
     resolvedStartup,
     noShellIntegration,
+    preparedOpts.claudeAccountDialogOff === true,
   );
   const spawnOpts: SpawnOptions =
     launch.shell === preparedOpts.shell
@@ -1243,9 +1258,16 @@ function withStartupCommand(
   shell: ShellInfo,
   command: string | undefined,
   noShellIntegration = false,
+  dropsClaudeAccountDialog = false,
 ): { shell: ShellInfo; handled: boolean; skipsProfile: boolean } {
-  const startup = command?.trim();
-  if (!startup) return { shell, handled: false, skipsProfile: false };
+  const agent = command?.trim();
+  if (!agent) return { shell, handled: false, skipsProfile: false };
+  // The pane's environment carries Codara's account dialog value for the
+  // agent. The shell left once the agent exits must not: a `claude` there on
+  // the person's own login, or after the setting was turned off, would
+  // inherit it. So the same line removes it between the two.
+  const drop = dropsClaudeAccountDialog ? claudeAccountDialogDropScript(shell.family) : null;
+  const startup = drop ? `${agent}; ${drop}` : agent;
 
   if (shell.family === "pwsh" || shell.family === "powershell") {
     if (noShellIntegration) {
@@ -1512,6 +1534,7 @@ function doSpawn(
   if (codexHome) plainShellSelections.push((base) => buildCodexCliSharedEnvironment(base, codexHome));
   const grokHome = opts.plainShellGrokHome;
   if (grokHome) plainShellSelections.push((base) => buildGrokCliProfileEnvironment(base, grokHome));
+  if (opts.claudeAccountDialogOff) plainShellSelections.push(withClaudeAccountDialogOff);
   for (const select of plainShellSelections) {
     const selectedEnv = select(env);
     for (const key of Object.keys(env)) delete env[key];
