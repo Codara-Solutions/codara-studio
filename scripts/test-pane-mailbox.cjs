@@ -265,7 +265,7 @@ test("the shipped hook: SessionStart names the mailbox and marks it ready; FileC
   assert.deepEqual(claude.watchPaths, [path.join(mailboxDir(home), "pane-7.msg")]);
   assert.equal((fs.statSync(mailboxDir(home)).mode & 0o777).toString(8), "700");
   await claude.listening();
-  const leave =mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 });
+  const leave = mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 });
   assert.equal(await leave("pane-7", `${LABEL}hello`), "taken");
   assert.deepEqual(claude.model, [`${LABEL}hello`]);
   // Any other file the session watches wakes nothing.
