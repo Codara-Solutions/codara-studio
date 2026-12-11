@@ -3,7 +3,7 @@ import type { GitConflictSide, GitOpResult } from "@shared/types";
 import { isRemotePath } from "@shared/remote";
 import { gitChildEnv } from "./git-env";
 import { errorText, runGit } from "./git-exec";
-import { invalidateGitCache } from "./git-ops";
+import { exactPath, invalidateGitCache } from "./git-ops";
 import { runRemoteGit } from "./remote/remote-git";
 
 // Partial (hunk / line) staging and merge-conflict resolution. Hunk staging
@@ -79,6 +79,9 @@ export function applyPatch(
 // empty result means git has no conflict recorded for it, so `checkout
 // --ours/--theirs` would either no-op or fail confusingly. We surface a clear
 // message instead.
+//
+// The path is the status read's, from the repository root, and a name:
+// exactPath keeps "[ab].ts" from also checking out and staging a.ts and b.ts.
 export async function resolveConflict(
   cwd: string,
   path: string,
@@ -89,12 +92,13 @@ export async function resolveConflict(
     return Promise.resolve({ ok: false, error: `Unknown conflict side "${side}".` });
   }
   try {
-    const { stdout } = await runGit(cwd, ["ls-files", "-u", "--", path]);
+    const spec = exactPath(path);
+    const { stdout } = await runGit(cwd, ["ls-files", "-u", "--", spec]);
     if (!stdout.trim()) {
       return { ok: false, error: "This file is not in a conflicted state." };
     }
-    await runGit(cwd, ["checkout", side === "ours" ? "--ours" : "--theirs", "--", path]);
-    await runGit(cwd, ["add", "--", path]);
+    await runGit(cwd, ["checkout", side === "ours" ? "--ours" : "--theirs", "--", spec]);
+    await runGit(cwd, ["add", "--", spec]);
     invalidateGitCache(cwd);
     return { ok: true };
   } catch (err) {

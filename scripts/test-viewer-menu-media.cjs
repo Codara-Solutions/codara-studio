@@ -269,8 +269,12 @@ async function main() {
   test("Copy image's word on View is the tab's one notice, not a second one in the image viewer", () => {
     const source = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", "ImagePreview.tsx"), "utf8");
     assert.doesNotMatch(source, /noticeTimer|NOTICE_MS|\.\.\.tab, notice/);
-    assert.match(source, /say\("Copied", true\)/);
-    assert.match(source, /say\("Copy failed", false\)/);
+    // The words (Copying..., Copied, Copy failed) are said through the tab's say.
+    assert.match(source, /copyWithNotice\(\s*copyImageFile\([\s\S]*?\),\s*say,/);
+    const words = fs.readFileSync(path.join(ROOT, "src", "renderer", "src", "components", "file-preview", "copyImage.ts"), "utf8");
+    assert.doesNotMatch(words, /noticeTimer|NOTICE_MS|setNotice/);
+    assert.match(words, /settle\("Copied", true\)/);
+    assert.match(words, /settle\("Copy failed", false\)/);
   });
 
   test("every copy in a file tab speaks through the one notice, and No text to copy has no check mark", () => {
