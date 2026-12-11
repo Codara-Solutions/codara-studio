@@ -98,11 +98,27 @@ function fakeClaude(installer, home, paneId) {
   const fake = { model: [], exits: [], watchPaths: JSON.parse(start.stdout).hookSpecificOutput.watchPaths, run };
   const [watched] = fake.watchPaths;
   const watcher = fs.watch(path.dirname(watched), (_type, name) => {
+    fake.heard = true;
     if (name !== path.basename(watched) || fake.closed || !fs.existsSync(watched)) return;
     const proc = run("FileChanged", { file_path: watched, event: "add", session_id: "s-1" });
     fake.exits.push(proc.status);
     if (proc.status === 2) fake.model.push(proc.stderr.trim());
   });
+  // fs.watch may not be listening yet when it returns (seen on macOS in CI),
+  // and a message left before it listens is never taken: a probe file is left
+  // again each half second until the watcher reports something.
+  fake.listening = async () => {
+    const probe = path.join(path.dirname(watched), "probe");
+    for (let waited = 0; waited < 8_000 && !fake.heard; waited += 50) {
+      if (waited % 500 === 0) {
+        fs.rmSync(probe, { force: true });
+        fs.writeFileSync(probe, "");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    fs.rmSync(probe, { force: true });
+    assert.ok(fake.heard, "the stand-in's watcher is listening");
+  };
   fake.end = () => {
     fake.closed = true;
     watcher.close();
@@ -248,6 +264,7 @@ test("the shipped hook: SessionStart names the mailbox and marks it ready; FileC
   const claude = fakeClaude(installer, home, "pane-7");
   assert.deepEqual(claude.watchPaths, [path.join(mailboxDir(home), "pane-7.msg")]);
   assert.equal((fs.statSync(mailboxDir(home)).mode & 0o777).toString(8), "700");
+  await claude.listening();
   const leave = mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 });
   assert.equal(await leave("pane-7", `${LABEL}hello`), "taken");
   assert.deepEqual(claude.model, [`${LABEL}hello`]);
@@ -318,6 +335,7 @@ test("a cd replaces the files a session watches: CwdChanged names the mailbox ag
 test("integration: one CI line and one Explain more line each arrive once in the session's mailbox, and nothing is typed into the pane", async ({ installer, mailbox, nudge, store, temp }) => {
   const home = path.join(temp, "home");
   const claude = fakeClaude(installer, home, "pane-9");
+  await claude.listening();
   const injected = [];
   const deliver = live(nudge, mailbox.createPaneMailbox({ dir: mailboxDir(home), takeMs: 3_000, pollMs: 25 }), injected);
 
