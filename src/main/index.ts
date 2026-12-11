@@ -249,7 +249,11 @@ if (safeUserDataDir) {
   console.error("[privacy] Ignored SPARK_USER_DATA_DIR inside a Git repository.");
 }
 // After the userData override above: the decision reads the Codara home.
-const gpuDrawing = decideGpuDrawingAtStartup(usesNativeWayland);
+// e2e only, never in an installed app: plan as on native Wayland, so a spec
+// on Xvfb reaches the opt-in path (tests/e2e/browser-cpu-drawing-hint.spec.ts).
+const gpuDrawingOptInForE2e =
+  E2E_BACKGROUND && !app.isPackaged && process.env.CODARA_E2E_GPU_DRAWING_OPT_IN === "1";
+const gpuDrawing = decideGpuDrawingAtStartup(usesNativeWayland || gpuDrawingOptInForE2e);
 if (!gpuDrawing.hardware) {
   // This is a pre-ready API. Calling it here ensures Chromium never creates
   // a hardware context in the GPU process whose Wayland/Vulkan surface
