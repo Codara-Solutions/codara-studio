@@ -65,7 +65,7 @@ export function CpuDrawingHint({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      This page is heavy to draw without the graphics card.
+      Heavy to draw without the graphics card.
     </PaneStrip>
   );
 }
