@@ -2344,7 +2344,10 @@ looks good!").
 - Image: **Copy image** first in Share: the picture itself as a PNG (drawn
   from the file's bytes, so a remote file copies too), and View says
   "Copied" with a check mark, or "Copy failed" without one, through the
-  tab's one notice as the other copies do. A PNG goes on as its own bytes;
+  tab's one notice as the other copies do; a copy still running after
+  0.4 s, or at once a picture over 10 megapixels, says "Copying..." there
+  until its result replaces it (a 39-megapixel PNG takes 1.2 to 3.4 s).
+  A PNG goes on as its own bytes;
   a picture of any type over 40 megapixels is refused, before its file is
   read, rather than stall the app. Off until the image has loaded.
 - Video and audio: **Speed** (a sub-menu of 0.5× to 2×, the value shown on
