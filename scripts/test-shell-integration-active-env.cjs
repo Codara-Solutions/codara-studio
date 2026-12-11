@@ -86,6 +86,7 @@ function writePointer(selectors, options = {}) {
   const rev = options.revision ?? ++revision;
   const lines = [`codara-active-cli-env 2 ${rev}`];
   if (selectors.claude) lines.push(`CLAUDE_CONFIG_DIR=${selectors.claude}`);
+  if (selectors.dialog) lines.push("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1");
   if (selectors.codex) lines.push(`CODEX_HOME=${selectors.codex}`);
   if (selectors.grok) lines.push(`GROK_HOME=${selectors.grok}`);
   writeRaw(`${lines.join("\n")}\n`);
@@ -194,6 +195,14 @@ class ShellDriver {
     );
     const match = await this.waitFor(new RegExp(`@@${id}:([^@%]*)\\|([^@%]*)@@`));
     return { claude: match[1], grok: match[2] };
+  }
+
+  async probeDialog(id) {
+    this.send(
+      `printf '@@${id}:%s|%s@@\\n' "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}" "\${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-unset}"`,
+    );
+    const match = await this.waitFor(new RegExp(`@@${id}:([^@%]*)\\|([^@%]*)@@`));
+    return { dialog: match[1], mark: match[2] };
   }
 
   async probeCodex(id) {
@@ -327,6 +336,53 @@ async function followScenario(shell) {
     `${shell.label}: the hook must stay silent (output mentioned the pointer):\n${driver.output}`,
   );
   pass(`${shell.label}: running shell follows managed -> personal -> managed and keeps user values`);
+}
+
+// "Continue Claude sessions after a switch": the shell carries
+// CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 exactly while CLAUDE_CONFIG_DIR is the
+// live slot and the pointer has the dialog line. The hook only takes back a
+// value carrying Codara's mark. Each step: [user action, pointer, dialog|mark].
+const DIALOG_ON = { claude: CLAUDE_LIVE, dialog: true };
+const DIALOG_STEPS = [
+  [null, DIALOG_ON, "1|1", "the spawn-time value survives the first prompt"],
+  [null, {}, "unset|unset", "the System login takes Codara's value back"],
+  [null, DIALOG_ON, "1|1", "back on a managed account it is set again"],
+  [null, { claude: CLAUDE_LIVE }, "unset|unset", "the setting off takes it back"],
+  [null, DIALOG_ON, "1|1", "the setting on again"],
+  ["own0", {}, "0|unset", "a value the user changed is never taken back"],
+  [null, DIALOG_ON, "0|unset", "nor overwritten"],
+  ["ownHome", DIALOG_ON, "unset|unset", "never on the user's own Claude home"],
+];
+const DIALOG_SPAWN_ENV = { SPARK_FOLLOW_ACTIVE_ACCOUNT: "1", CLAUDE_CONFIG_DIR: CLAUDE_LIVE, CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "1" };
+
+async function dialogScenario(shell) {
+  const posix = {
+    own0: "export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=0",
+    ownHome: `unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; export CLAUDE_CONFIG_DIR=${JSON.stringify(USER_OWN)}`,
+  };
+  writePointer(DIALOG_ON);
+  const env = { ...shell.env, ...DIALOG_SPAWN_ENV, SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1" };
+  const driver = new ShellDriver(shell.exe, shell.args, baseEnv(env));
+  try {
+    for (const [i, [action, pointer, want, why]] of DIALOG_STEPS.entries()) {
+      if (action) await driver.sendAndSettle(posix[action]);
+      writePointer(pointer);
+      const got = await driver.probeDialog(`d${i}`);
+      assert.equal(`${got.dialog}|${got.mark}`, want, `${shell.label}: ${why}`);
+    }
+  } finally {
+    await driver.close();
+  }
+  // The user's own value at spawn has no mark: no switch ever takes it back.
+  writePointer(DIALOG_ON);
+  const own = new ShellDriver(shell.exe, shell.args, baseEnv({ ...shell.env, ...DIALOG_SPAWN_ENV }));
+  try {
+    writePointer({});
+    assert.deepEqual(await own.probeDialog("own1"), { dialog: "1", mark: "unset" }, `${shell.label}: the user's own 1 stays`);
+  } finally {
+    await own.close();
+  }
+  pass(`${shell.label}: the dialog variable follows the live slot and the setting, never the user's value`);
 }
 
 // Codex follows the same way, from the Codex accounts directory only, and
@@ -537,6 +593,49 @@ function pwshScenario() {
   assert.deepEqual(read("p11"), { claude: CLAUDE_B, grok: GROK_G }, "restored personal homes can follow another switch");
   assert.deepEqual(read("p12"), { claude: USER_OWN, grok: PERSONAL_GROK }, "manual overrides remain untouched");
   pass("pwsh: Global:Prompt follows the pointer under the same rules");
+  pwshDialogScenario(quote, pointer);
+}
+
+function pwshDialogScenario(quote, pointer) {
+  const value = (name) => `$(if ($null -ne $env:${name}) { $env:${name} } else { 'unset' })`;
+  const probe = (id) =>
+    `Write-Output ("@@${id}:" + ${value("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG")} + "|" + ${value("SPARK_CLAUDE_ACCOUNT_DIALOG_SET")} + "@@")`;
+  const pwsh = {
+    own0: `$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '0'`,
+    ownHome: `Remove-Item Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; $env:CLAUDE_CONFIG_DIR = ${quote(USER_OWN)}`,
+  };
+  const lines = (selectors) => [
+    ...(selectors.claude ? [`CLAUDE_CONFIG_DIR=${selectors.claude}`] : []),
+    ...(selectors.dialog ? ["CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1"] : []),
+  ];
+  const script = [
+    `$ErrorActionPreference = 'Continue'`,
+    `Remove-Item Env:SPARK_NO_SHELL_INTEGRATION,Env:SPARK_SHELL_INTEGRATION_LOADED,Env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue`,
+    `$env:SPARK_HOME_DIR = ${quote(CODARA)}`,
+    ...Object.entries({ ...DIALOG_SPAWN_ENV, SPARK_CLAUDE_ACCOUNT_DIALOG_SET: "1" }).map(([k, v]) => `$env:${k} = ${quote(v)}`),
+    `. ${quote(PS1)}`,
+    ...DIALOG_STEPS.flatMap(([action, selectors], i) => [
+      ...(action ? [pwsh[action]] : []),
+      pointer(101 + i, lines(selectors)),
+      `Prompt | Out-Null`,
+      probe(`q${i}`),
+    ]),
+  ].join("\n");
+  const driverFile = path.join(TMP, "powershell", "drive-dialog.ps1");
+  fs.writeFileSync(driverFile, `${script}\n`);
+  const result = spawnSync("pwsh", ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverFile], {
+    cwd: HOME,
+    env: { ...process.env, HOME, SPARK_HOME_DIR: CODARA },
+    encoding: "utf8",
+    timeout: 60000,
+  });
+  const out = `${result.stdout}${result.stderr}`;
+  for (const [i, [, , want, why]] of DIALOG_STEPS.entries()) {
+    const match = out.match(new RegExp(`@@q${i}:([^@]*)\\|([^@]*)@@`));
+    assert.ok(match, `pwsh: probe q${i} missing:\n${out}`);
+    assert.equal(`${match[1]}|${match[2]}`, want, `pwsh: ${why}`);
+  }
+  pass("pwsh: the dialog variable follows the live slot and the setting, never the user's value");
 }
 
 // ---------------------------------------------------------------------------
@@ -611,6 +710,7 @@ async function main() {
   assert.ok(SHELLS.length > 0 || pwsh.status === 0, "no supported shell found to drive");
   for (const shell of SHELLS) {
     await followScenario(shell);
+    await dialogScenario(shell);
     await codexScenario(shell);
     await customPersonalScenario(shell);
     await noFlagScenario(shell);

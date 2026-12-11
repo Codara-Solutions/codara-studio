@@ -21,7 +21,6 @@ import {
   isGrokCliManagedProfileId,
   type GrokCliAccountProfileStore,
 } from "./grok-cli-account-profiles";
-import { loadPreferences } from "../preferences-store";
 import { CLAUDE_ACCOUNT_DIALOG_ENV } from "./claude-cli-profile-environment";
 import { nativeClaudeProfileStore } from "./native-claude-profile-runtime";
 import { atomicWritePrivateFile } from "./native-cli-atomic-file";
@@ -153,8 +152,12 @@ export interface RefreshActiveCliEnvPointerOptions extends WriteActiveCliEnvPoin
   claudeAccountDialogOff?: () => Promise<boolean>;
 }
 
+// Loaded on use: the preferences pull in Electron, which this module's
+// callers outside the app do not have.
 async function claudeSkipAccountPromptSetting(): Promise<boolean> {
-  const preferences = await loadPreferences().catch(() => null);
+  const preferences = await import("../preferences-store")
+    .then(({ loadPreferences }) => loadPreferences())
+    .catch(() => null);
   return preferences?.claudeSkipAccountPrompt !== false;
 }
 

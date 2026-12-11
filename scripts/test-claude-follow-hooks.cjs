@@ -83,6 +83,7 @@ if [ "\${1-}" = watch ]; then
   exit 0
 fi
 printf 'CONFIG=%s\\n' "\${CLAUDE_CONFIG_DIR-unset}"
+printf 'DIALOG=%s\\n' "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"
 for arg in "$@"; do printf 'ARG=[%s]\\n' "$arg"; done
 if [ -n "\${FAKE_CLAUDE_STDIN-}" ]; then IFS= read -r line; printf 'STDIN=%s\\n' "$line"; fi
 exit "\${FAKE_CLAUDE_EXIT-0}"
@@ -133,6 +134,11 @@ function sq(value) {
 function configOf(stdout) {
   const line = stdout.split("\n").find((entry) => entry.startsWith("CONFIG="));
   return line ? line.slice("CONFIG=".length) : null;
+}
+
+function dialogOf(stdout) {
+  const line = stdout.split("\n").find((entry) => entry.startsWith("DIALOG="));
+  return line ? line.slice("DIALOG=".length) : null;
 }
 
 async function main() {
@@ -214,6 +220,48 @@ async function main() {
   for (const shell of ["zsh", "bash"]) assert.equal(configOf(runShell(shell, "claude").stdout), "unset");
   await h.writeClaudeFollowFlag(paths, true);
   pass("with the System login active, claude runs untouched");
+
+  // "Continue Claude sessions after a switch": the live-slot branch alone
+  // carries CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1, a value of the user's wins,
+  // and the setting off writes nothing.
+  for (const shell of ["zsh", "bash"]) {
+    const run = runShell(shell, "claude");
+    assert.equal(configOf(run.stdout), live);
+    assert.equal(dialogOf(run.stdout), "unset", `${shell}: setting off, nothing is set`);
+  }
+  await h.installClaudeFollow({ ...context, accountDialogOff: true }, APP);
+  for (const shell of ["zsh", "bash"]) {
+    let run = runShell(shell, 'claude; echo "AFTER=${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"');
+    assert.equal(run.stderr, "", `${shell}: silent with the dialog off`);
+    assert.equal(configOf(run.stdout), live);
+    assert.equal(dialogOf(run.stdout), "1", `${shell}: the live slot runs without the dialog`);
+    assert.match(run.stdout, /AFTER=unset/, `${shell}: the shell itself never gets the variable`);
+    run = runShell(shell, shell === "zsh" ? "setopt nounset errexit; claude" : "set -eu; claude");
+    assert.equal(run.stderr, "", `${shell}: silent under set -u -e`);
+    assert.equal(dialogOf(run.stdout), "1");
+    run = runShell(shell, "claude", { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "0" });
+    assert.equal(dialogOf(run.stdout), "0", `${shell}: the user's own value wins`);
+    run = runShell(shell, "claude", { CLAUDE_CONFIG_DIR: path.join(TMP, "mine") });
+    assert.equal(dialogOf(run.stdout), "unset", `${shell}: not on the user's own Claude home`);
+    run = runShell(shell, "claude", { ANTHROPIC_API_KEY: "sk-test" });
+    assert.equal(dialogOf(run.stdout), "unset", `${shell}: not with the user's own API key`);
+  }
+  await h.writeClaudeFollowFlag(paths, false);
+  for (const shell of ["zsh", "bash"]) {
+    assert.equal(dialogOf(runShell(shell, "claude").stdout), "unset", `${shell}: not on the System login`);
+  }
+  await h.writeClaudeFollowFlag(paths, true);
+  const dialogText = (shell, accountDialogOff) =>
+    h.renderClaudeFollowScript(shell, { platform: "linux", appPath: "/a", flagFile: "/f", liveConfigDir: "/l", accountDialogOff });
+  const fishOn = dialogText("fish", true);
+  assert.match(fishOn, /set -lx CLAUDE_CONFIG_DIR '\/l'\n {16}set -q CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; or set -lx CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG 1\n {16}command claude \$argv\n {12}else\n {16}command claude \$argv\n/);
+  for (const shell of ["zsh", "bash", "fish", "powershell"]) {
+    assert.doesNotMatch(dialogText(shell, false), /CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG/, `${shell}: nothing with the setting off`);
+    assert.equal(dialogText(shell, true).split("CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG").length - 1, shell === "powershell" ? 3 : 2);
+  }
+  await h.installClaudeFollow(context, APP);
+  assert.equal(dialogOf(runShell("bash", "claude").stdout), "unset", "turning the setting off rewrites the scripts");
+  pass("the dialog variable rides the live-slot branch only, with the setting on, never over the user's value");
 
   // The user's own alias or function, before or after Codara's line.
   for (const [shell, rc, mine] of [
@@ -390,6 +438,19 @@ async function main() {
     await h.writeClaudeFollowFlag(paths, false);
     assert.equal(configOf(ps("claude").stdout), "unset");
     await h.writeClaudeFollowFlag(paths, true);
+    assert.equal(dialogOf(ps("claude").stdout), "unset", "setting off: no dialog variable");
+    fs.writeFileSync(
+      paths.script("powershell"),
+      h.renderClaudeFollowScript("powershell", { platform: "linux", appPath: APP, flagFile: paths.flagFile, liveConfigDir: live, accountDialogOff: true }),
+    );
+    run = ps("claude; \"AFTER=$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\"");
+    assert.equal(run.stderr, "");
+    assert.equal(dialogOf(run.stdout), "1", "the live slot runs without the dialog");
+    assert.match(run.stdout, /AFTER=\n/, "the dialog variable is removed again after the call");
+    run = ps("claude; \"AFTER=$env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG\"", { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: "0" });
+    assert.equal(dialogOf(run.stdout), "0", "the user's own value wins");
+    assert.match(run.stdout, /AFTER=0\n/, "and stays after the call");
+    assert.equal(dialogOf(ps("claude", { CLAUDE_CONFIG_DIR: path.join(TMP, "mine") }).stdout), "unset");
     fs.rmSync(paths.script("powershell"));
     run = ps("claude; 'OK'");
     assert.equal(run.stderr, "");

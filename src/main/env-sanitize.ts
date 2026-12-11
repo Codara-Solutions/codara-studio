@@ -33,6 +33,9 @@ const NESTED_AGENT_ENV_EXACT = new Set([
  *  prefix counts (ENTRYPOINT, SESSION_ID, CHILD_SESSION, EXECPATH, SSE_PORT,
  *  EXPERIMENTAL_AGENT_TEAMS, …) plus the exact names above. */
 export function isNestedAgentEnvKey(key: string): boolean {
+  // The person's choice about Claude Code's account dialog, not a nesting
+  // marker: it reaches the pane, where it wins over Codara's own value.
+  if (key === "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG") return false;
   return key.startsWith("CLAUDE_CODE_") || NESTED_AGENT_ENV_EXACT.has(key);
 }
 

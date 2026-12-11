@@ -121,6 +121,38 @@ async function main() {
     /canonical/i,
   );
 
+  // A launch in the live slot with "Continue Claude sessions after a switch"
+  // on turns Claude Code's account dialog off; the person's value wins, the
+  // setting off (or the person's own login) adds nothing, and a value an
+  // outer Codara pane marked as its own is dropped.
+  const DIALOG = "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG";
+  const MARK = "SPARK_CLAUDE_ACCOUNT_DIALOG_SET";
+  const live = { PATH: "/safe/bin", CLAUDE_CONFIG_DIR: exactConfigDir };
+  const on = mod.withClaudeAccountDialogOff(live, true);
+  assert.equal(on[DIALOG], "1");
+  assert.equal(on[MARK], "1");
+  assert.equal(on.CLAUDE_CONFIG_DIR, exactConfigDir);
+  assert.equal(DIALOG in live, false, "the caller's object is not mutated");
+  const off = mod.withClaudeAccountDialogOff(live, false);
+  assert.equal(DIALOG in off, false);
+  assert.equal(MARK in off, false);
+  for (const own of ["0", "1", ""]) {
+    const kept = mod.withClaudeAccountDialogOff({ ...live, [DIALOG]: own }, true);
+    assert.equal(kept[DIALOG], own, `the person's ${JSON.stringify(own)} wins`);
+    assert.equal(MARK in kept, false, "and is never marked as Codara's");
+  }
+  assert.equal(
+    mod.withClaudeAccountDialogOff({ ...live, claude_code_disable_account_dialog: "0" }, true)[DIALOG],
+    undefined,
+    "a differently cased copy of the person's value also wins",
+  );
+  const outer = { ...live, [DIALOG]: "1", [MARK]: "1" };
+  assert.deepEqual(mod.withClaudeAccountDialogOff(outer, false), live, "an outer pane's value never reaches the person's login");
+  assert.deepEqual(mod.withClaudeAccountDialogOff(outer, true), on);
+  assert.equal(mod.withClaudeAccountDialogOff({ ...live, [DIALOG]: "0", [MARK]: "1" }, false)[DIALOG], "0");
+  // The pane builder keeps the variable: it is not a credential route.
+  assert.equal(mod.buildClaudeCliProfileEnvironment(on, exactConfigDir)[DIALOG], "1");
+
   const storeRoot = path.join(TMP, "store");
   const personalConfigDir = path.join(TMP, "personal");
   privateDir(personalConfigDir);

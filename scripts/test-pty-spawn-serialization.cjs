@@ -106,6 +106,7 @@ function createController() {
       const selected = profileId ?? controller.currentDefaultClaudeProfileId;
       return {
         profileId: selected,
+        managed: selected !== "personal",
         env: {
           ...process.env,
           CLAUDE_CONFIG_DIR:
@@ -288,7 +289,14 @@ function stubPlugin() {
       export function codexLaunchArgs() { return []; }
       export function plainAgentLaunchArgs() { return []; }
     `,
+    "./orchestration/native-cli-shell-defaults": `
+      export { personalCliShellHomeEnvironment } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "native-cli-shell-defaults.ts"))};
+      export async function resolvePlainShellAccountSelectors() {
+        return globalThis.__codaraPtySpawnHarness.plainShellSelectors ?? {};
+      }
+    `,
     "./orchestration/claude-cli-profile-environment": `
+      export { withClaudeAccountDialogOff } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "claude-cli-profile-environment.ts"))};
       export function buildClaudeCliProfileEnvironment(baseEnv, configDir) {
         const env = {};
         for (const [key, value] of Object.entries(baseEnv)) {
@@ -413,6 +421,12 @@ async function main() {
       logLevel: "silent",
     });
 
+    // The account stores the bundle still builds read the Codara home: a
+    // temporary one, never the real home of whoever runs the suite.
+    process.env.CODARA_HOME_DIR = path.join(tmp, "codara-home");
+    // A runner inside Claude Code may export these; the cases below set them.
+    delete process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG;
+    delete process.env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET;
     const controller = createController();
     globalThis.__codaraPtySpawnHarness = controller;
     const pty = require(outfile);
@@ -617,6 +631,12 @@ async function main() {
     );
     assert.equal(firstClaudeSpawn.options.env.CLAUDE_CODE_HOST_CREDS_FILE, undefined);
     assert.equal(
+      firstClaudeSpawn.options.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG,
+      "1",
+      "a Claude pane in the live slot runs without the account dialog",
+    );
+    assert.equal(firstClaudeSpawn.options.env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET, "1");
+    assert.equal(
       firstClaudeSpawn.options.env.SPARK_FOLLOW_ACTIVE_ACCOUNT,
       "1",
       "a user's frozen agent pane follows the Active account once the agent exits",
@@ -690,6 +710,46 @@ async function main() {
       false,
       "Claude process-construction failure releases its account lease",
     );
+
+    // "Continue Claude sessions after a switch" in every local launch path:
+    // a frozen or resumed Claude pane (agent sessions, standing terminals and
+    // phone launches end here too) and a plain shell, each in the live slot.
+    const dialogOf = (id) => {
+      const env = controller.localSpawnCalls.at(-1).options.env;
+      pty.killImmediate(id);
+      return `${env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG ?? "unset"}|${env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET ?? "unset"}`;
+    };
+    const liveSlot = `/claude-profiles/${controller.currentDefaultClaudeProfileId}`;
+    controller.plainShellSelectors = { claudeConfigDir: liveSlot };
+    await pty.spawn(localOptions("dialog-plain"));
+    assert.equal(controller.localSpawnCalls.at(-1).options.env.CLAUDE_CONFIG_DIR, liveSlot);
+    assert.equal(dialogOf("dialog-plain"), "1|1", "a plain shell in the live slot");
+    await pty.spawn(localClaudeOptions("dialog-resume", controller.currentDefaultClaudeProfileId));
+    assert.equal(dialogOf("dialog-resume"), "1|1", "a resumed Claude pane");
+    await pty.spawn(localClaudeOptions("dialog-personal", "personal"));
+    assert.equal(dialogOf("dialog-personal"), "unset|unset", "never on the person's own login");
+    controller.plainShellSelectors = {};
+    await pty.spawn(localOptions("dialog-plain-personal"));
+    assert.equal(dialogOf("dialog-plain-personal"), "unset|unset", "nor in a plain shell on it");
+    controller.plainShellSelectors = { claudeConfigDir: liveSlot };
+    await pty.spawn(localCodexOptions("dialog-codex"));
+    assert.equal(dialogOf("dialog-codex"), "unset|unset", "a Codex pane gets nothing");
+    controller.preferences = { claudeSkipAccountPrompt: false };
+    await pty.spawn(localClaudeOptions("dialog-off"));
+    assert.equal(dialogOf("dialog-off"), "unset|unset", "the setting off sets nothing");
+    await pty.spawn(localOptions("dialog-plain-off"));
+    assert.equal(dialogOf("dialog-plain-off"), "unset|unset");
+    controller.preferences = {};
+    process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "0";
+    await pty.spawn(localClaudeOptions("dialog-own"));
+    assert.equal(dialogOf("dialog-own"), "0|unset", "the person's own value wins");
+    process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = "1";
+    process.env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET = "1";
+    await pty.spawn(localClaudeOptions("dialog-outer", "personal"));
+    assert.equal(dialogOf("dialog-outer"), "unset|unset", "an outer Codara pane's value never reaches the person's login");
+    delete process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG;
+    delete process.env.SPARK_CLAUDE_ACCOUNT_DIALOG_SET;
+    delete controller.plainShellSelectors;
     await assert.rejects(
       () =>
         pty.spawn({

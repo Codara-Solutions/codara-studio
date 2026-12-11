@@ -202,8 +202,10 @@ function Global:__Spark-FollowDialog {
         [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', '1')
         [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', '1')
     } elseif ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1') {
-        if ($current -eq '1') { [System.Environment]::SetEnvironmentVariable('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG', $null) }
-        [System.Environment]::SetEnvironmentVariable('SPARK_CLAUDE_ACCOUNT_DIALOG_SET', $null)
+        # Remove-Item, not SetEnvironmentVariable($null): PowerShell passes
+        # $null as an empty string, which leaves the variable set elsewhere.
+        if ($current -eq '1') { Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue }
+        Remove-Item -Path Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -ErrorAction SilentlyContinue
     }
 }
 
