@@ -200,12 +200,14 @@ export async function placeLink(
   return kind;
 }
 
-/** Two paths name one file: a hard link, or the same file reached twice. */
-export async function sameFileIdentity(a: string, b: string): Promise<boolean> {
-  const [first, second] = await Promise.all([
-    fs.stat(a, { bigint: true }).catch(() => null),
-    fs.stat(b, { bigint: true }).catch(() => null),
-  ]);
+/**
+ * Two paths name one file: a hard link, or the same file reached twice.
+ * noFollow compares the paths themselves, so a symbolic link is never the
+ * file it points to.
+ */
+export async function sameFileIdentity(a: string, b: string, options: { noFollow?: boolean } = {}): Promise<boolean> {
+  const read = (path: string) => (options.noFollow ? fs.lstat(path, { bigint: true }) : fs.stat(path, { bigint: true }));
+  const [first, second] = await Promise.all([read(a).catch(() => null), read(b).catch(() => null)]);
   return !!first && !!second && first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;
 }
 

@@ -180,6 +180,7 @@ import {
   runDir,
   runsRoot,
 } from "./event-log";
+import { sameFileIdentity } from "./cli-account-homes";
 import { buildRunStatusTransitionEvent } from "./run-lifecycle";
 import {
   autoReviewedTaskStatus,
@@ -16020,11 +16021,16 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
   const run = await requireRun(runId);
   // A copied or renamed folder keeps the id of the run it came from. Every
   // step below acts on that id, so it would delete the other run: remove only
-  // the folder asked for, which nothing else reads or writes.
+  // the folder asked for, which nothing else reads or writes. On a
+  // case-insensitive disk "run-A" can be the folder of run "run-a" itself:
+  // that one is deleted in full below. A link named like a run is never the
+  // folder it points to, so only the link goes.
   if (run.id !== runId) {
-    if (basename(runId) !== runId || runId.startsWith(".")) throw new Error(`Not a run folder: ${runId}`);
-    await rmRunDirHard(runDir(runId));
-    return;
+    if (!runId || basename(runId) !== runId || runId.startsWith(".")) throw new Error(`Not a run folder: ${runId}`);
+    if (!(await sameFileIdentity(runDir(runId), runDir(run.id), { noFollow: true }))) {
+      await rmRunDirHard(runDir(runId));
+      return;
+    }
   }
   if (run.workflow && workflowRunControls) await workflowRunControls.discard(run.id);
   const sandboxBlockers = unreconciledSandboxAttempts(run);

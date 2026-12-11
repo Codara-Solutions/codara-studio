@@ -174,6 +174,63 @@ async function misnamedDeleteStaysInsideRuns(runStore) {
   assert.equal(fs.existsSync(path.join(outside, "run.json")), true, "a folder outside runs/ is never removed");
 }
 
+// An empty name is the runs folder itself: never removed.
+async function emptyNameIsNotARunFolder(runStore) {
+  writeRunFolder("run-x", runFixture("run-x", "a run beside the stray file", "complete"));
+  fs.writeFileSync(path.join(HOME, "runs", "run.json"), JSON.stringify(runFixture("run-x", "a stray run.json in runs/", "complete")));
+  try {
+    await assert.rejects(runStore.deleteRun(""));
+    assert.equal(fs.existsSync(path.join(HOME, "runs", "run-x", "run.json")), true, "the runs folder is never removed");
+  } finally {
+    fs.rmSync(path.join(HOME, "runs", "run.json"), { force: true });
+  }
+}
+
+// A link named like a run is a copy, never the folder it points to: only the
+// link goes, the run it points to stays.
+async function linkNamedLikeARunRemovesOnlyTheLink(runStore) {
+  const before = await realRunAndCopy(runStore, "run-k", "run-scratch", "complete");
+  fs.rmSync(runFolder("run-scratch"), { recursive: true, force: true });
+  fs.symlinkSync(runFolder("run-k"), runFolder("run-j"), "dir");
+  const deleted = recordDeletedNotices(runStore);
+  try {
+    await runStore.deleteRun("run-j");
+  } finally {
+    deleted.stop();
+  }
+  await assertRealRunUntouched(runStore, "run-k", before, deleted.notices);
+  assert.equal(fs.existsSync(runFolder("run-j")), false, "the link is removed");
+}
+
+// On a case-insensitive disk (macOS, Windows) runs/run-I and runs/run-i are
+// one folder. Linux disks here are case-sensitive, so the test makes
+// runs/run-i an alias of runs/run-I for lstat and rm, the two calls that
+// decide and do the delete. Asking for "run-I" must delete run "run-i" in
+// full (its run-deleted notice is sent), not just drop its folder.
+async function caseOnlyDifferenceDeletesTheRunInFull(runStore) {
+  writeRunFolder("run-I", runFixture("run-i", "a run whose folder differs only in case", "complete"));
+  const alias = runFolder("run-i");
+  const real = runFolder("run-I");
+  const mapped = (target) => (typeof target === "string" && (target === alias || target.startsWith(alias + path.sep)) ? real + target.slice(alias.length) : target);
+  const { lstat, rm } = fs.promises;
+  fs.promises.lstat = (target, ...rest) => lstat.call(fs.promises, mapped(target), ...rest);
+  fs.promises.rm = (target, ...rest) => rm.call(fs.promises, mapped(target), ...rest);
+  const deleted = recordDeletedNotices(runStore);
+  try {
+    await runStore.deleteRun("run-I");
+  } finally {
+    deleted.stop();
+    fs.promises.lstat = lstat;
+    fs.promises.rm = rm;
+  }
+  assert.equal(fs.existsSync(real), false, "the folder is removed");
+  assert.deepEqual(
+    deleted.notices.map((notice) => notice.runId),
+    ["run-i"],
+    "the run was deleted in full, with its run-deleted notice",
+  );
+}
+
 async function waitFor(condition, what) {
   const deadline = Date.now() + 10_000;
   while (!condition()) {
@@ -244,6 +301,9 @@ async function main() {
     ["deleteRun with refuseLive of a misnamed folder removes only that folder", refuseLiveDeleteRemovesOnlyTheMisnamedFolder],
     ["a misnamed delete never leaves the runs folder", misnamedDeleteStaysInsideRuns],
     ["the retention sweep purging a misnamed folder removes only that folder", retentionPurgesOnlyTheMisnamedFolder],
+    ["a link named like a run removes only the link", linkNamedLikeARunRemovesOnlyTheLink],
+    ["a name differing only in case deletes that run in full", caseOnlyDifferenceDeletesTheRunInFull],
+    ["an empty name is not a run folder", emptyNameIsNotARunFolder],
   ];
   let failed = 0;
   for (const [name, fn] of cases) {
