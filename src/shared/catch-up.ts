@@ -158,6 +158,8 @@ export interface CatchUpPane {
   /** The pane's tab, as the agent's name. */
   title: string;
   runtime?: PublicAgentRuntime | null;
+  /** Fingerprints of recently observed transcript messages, for verified rewinds after a restart. */
+  transcriptMarks?: string[];
   /** One replaceable, session-local note, never included in the agent's read tool. */
   pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */
@@ -256,7 +258,7 @@ export interface CatchUpSeen {
 }
 
 const ITEM_MAX_CHARS = 280;
-const FINISHED_MAX = 20;
+export const FINISHED_MAX = 20;
 const QUESTIONS_MAX = 20;
 // A report can list any number of things as still running; the state file must stay small.
 const RUNNING_MAX = 20;

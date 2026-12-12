@@ -38,7 +38,7 @@ import { applyCatchUpAnswer, applyCatchUpAsk, applyCatchUpAskedExpiry, applyCatc
 import { CATCH_UP_EXPLAIN_REPEAT_MS, catchUpExplainText, catchUpReadView, type CatchUpExplainNote, type CatchUpRead } from "@shared/catch-up-notes";
 import { studioTypedMessage } from "@shared/studio-message";
 import type { TerminalAgentReport, TerminalNotifyPaneEntry } from "./terminal-agent-notify";
-import type { IndexedMessage } from "./session-search/transcript-parsers";
+import type { PaneTranscript } from "./pane-transcript";
 
 type BoundSession = Pick<TerminalAgentReport, "workspaceId" | "paneId" | "tabId" | "tabTitle"> & CatchUpSession & { requestedId?: string };
 
@@ -67,7 +67,7 @@ export interface CatchUpStoreDeps {
   file: string;
   /** The terminal notifier's report feed (onTerminalAgentReport). */
   subscribe: (listener: (event: TerminalAgentReport) => void) => () => void;
-  messages?: (paneId: string, runtime: CatchUpSession["runtime"], sessionId: string) => Promise<IndexedMessage[]>;
+  messages?: (paneId: string, runtime: CatchUpSession["runtime"], sessionId: string) => Promise<PaneTranscript | null>;
   conversation?: (paneId: string) => Promise<string | null>;
   /** A workspace's panes changed because a turn ended or Got it was pressed. */
   changed: (workspaceId: string) => void;
@@ -145,6 +145,10 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   if (clean.acks === undefined) delete clean.acks;
   if (clean.asked === undefined) delete clean.asked;
   else if (clean.sessionId) clean.asked = clean.asked.filter((entry) => !entry.sessionId || entry.sessionId === clean.sessionId);
+  if (clean.transcriptMarks !== undefined && (!Array.isArray(clean.transcriptMarks) || clean.transcriptMarks.length > 40 ||
+      !clean.transcriptMarks.every((id) => typeof id === "string" && /^\d{1,16}:[ua]:[\w-]{16}$/.test(id)))) {
+    delete clean.transcriptMarks;
+  }
   if (clean.pin !== undefined) {
     const pin = clean.pin;
     if (!pin || typeof pin.key !== "string" || !pin.key.startsWith("pin:") || !Number.isFinite(pin.at) || !catchUpPinContent({ ...pin })) delete clean.pin;
@@ -239,6 +243,8 @@ export class CatchUpStore {
   /** Each pane's last report, to drop a Stop the agent sent twice. */
   private lastReport = new Map<string, { message: string; at: number }>();
   private swept = false;
+  private refreshes = new Map<string, symbol>();
+  private pendingInput = new Map<string, NodeJS.Timeout>();
   /** The lines Explain more typed per pane, until the agent's prompt event for each arrives. */
   private explained = new Map<string, Array<{ line: string; at: number }>>();
   /** Notes whose Explain more is on its way, so a second press does not send it again. */
@@ -259,6 +265,9 @@ export class CatchUpStore {
     if (!on) {
       this.off?.();
       this.off = null;
+      for (const timer of this.pendingInput.values()) clearTimeout(timer);
+      this.pendingInput.clear();
+      this.refreshes.clear();
       return;
     }
     this.load();
@@ -400,7 +409,10 @@ export class CatchUpStore {
     const same = current && current.workspaceId === workspaceId &&
       (current.runtime === runtime || (!current.runtime && (!current.sessionId || runtime === "claude"))) &&
       (!current.sessionId || current.sessionId === sessionId);
-    if (same && current.sessionId === sessionId && current.runtime && current.tabId === tabId && current.title === title) return;
+    if (same && current.sessionId === sessionId && current.runtime && current.tabId === tabId && current.title === title) {
+      if (!binding.requestedId) void this.refresh(paneId);
+      return;
+    }
     if (current && !same) this.detach(current);
     // A restart can leave the old pane in the active portion of the file.
     const previous = key && [...this.panes.values()].find((pane) => pane.paneId !== paneId && !this.bindings.has(pane.paneId) &&
@@ -416,7 +428,7 @@ export class CatchUpStore {
       changed.add(workspaceId);
       if (current) changed.add(current.workspaceId);
     }
-    if (!pane && !binding.requestedId) void this.refresh(paneId);
+    if (!binding.requestedId) void this.refresh(paneId);
   }
 
   /** agy --continue has no ID until exactly one process holds exactly one conversation. */
@@ -461,6 +473,9 @@ export class CatchUpStore {
   private unbind(paneId: string, changed: Set<string>): void {
     this.load();
     this.bindings.delete(paneId);
+    this.refreshes.delete(paneId);
+    clearTimeout(this.pendingInput.get(paneId));
+    this.pendingInput.delete(paneId);
     const pane = this.panes.get(paneId);
     if (!pane) return;
     this.detach(pane);
@@ -564,6 +579,19 @@ export class CatchUpStore {
     return ours;
   }
 
+  /** Rewind menus can finish without a prompt or a turn-end hook. A key
+   * only schedules a read. Never treat an interrupt itself as an undo. */
+  input(paneId: string, data: string): void {
+    if (!this.enabled || !(data === "\x1b" || /[\r\n\x03\x1a]/.test(data))) return;
+    const binding = this.bindings.get(paneId);
+    if (!binding || binding.runtime === "antigravity") return;
+    clearTimeout(this.pendingInput.get(paneId));
+    this.pendingInput.set(paneId, setTimeout(() => {
+      this.pendingInput.delete(paneId);
+      if (this.bindings.get(paneId) === binding) void this.refresh(paneId);
+    }, 750).unref());
+  }
+
   /** A bounded transcript tail fills an empty resume, or a turn without native hooks (Pi and Grok). */
   async refresh(paneId: string, message?: string | null): Promise<void> {
     const binding = this.bindings.get(paneId);
@@ -575,31 +603,30 @@ export class CatchUpStore {
     }
     if (!this.deps.messages) return;
     const before = this.panes.get(paneId);
-    if (before && binding.runtime !== "pi" && binding.runtime !== "grok") return;
     const { workspaceId, runtime, sessionId, tabId, tabTitle } = binding;
-    const messages = await this.deps.messages(paneId, runtime, sessionId).catch(() => []);
+    const ticket = Symbol();
+    this.refreshes.set(paneId, ticket);
+    const [transcript, { projectTranscript }] = await Promise.all([
+      this.deps.messages(paneId, runtime, sessionId).catch(() => null),
+      import("./catch-up-transcript"),
+    ]);
+    if (this.refreshes.get(paneId) !== ticket) return;
+    this.refreshes.delete(paneId);
     // A close, a different session, or a real hook while the transcript was read wins.
-    if (!this.enabled || this.bindings.get(paneId) !== binding || this.panes.get(paneId) !== before) return;
-    const since = Math.max(this.now() - MAX_AGE_MS, before ? Math.max(before.updatedAt, catchUpAskedAt(before)) : 0);
-    let next = before;
-    // Keep the final answer in each turn, leaving out in-progress commentary.
-    const tail = messages.slice(-40);
-    for (const [index, message] of tail.entries()) {
-      if (!message.at || message.at <= since || !message.text.trim()) continue;
-      const at = message.at;
-      if (message.role === "assistant" && tail[index + 1]?.role === "assistant") continue;
-      next ??= { ...emptyCatchUpPane(paneId, workspaceId, tabId, tabTitle, at), runtime, sessionId, sessionSince: at };
-      if (message.role === "user") {
-        const asked = applyCatchUpAsk(next, { prompt: message.text, at, sessionId, typed: true });
-        if (asked !== next) next = applyCatchUpPrompt(asked, at);
-      } else {
-        next = this.answer(next, message.text, at);
-      }
+    if (!transcript || !this.enabled || this.bindings.get(paneId) !== binding || this.panes.get(paneId) !== before) return;
+    const result = projectTranscript(before, transcript,
+      (at) => ({ ...emptyCatchUpPane(paneId, workspaceId, tabId, tabTitle, at), runtime, sessionId, sessionSince: at }),
+      (pane, text, at) => this.answer(pane, text, at),
+      this.now() - MAX_AGE_MS, runtime === "pi" || runtime === "grok");
+    if (!result) return;
+    if (result.rewind && before) {
+      this.dropRecord(before);
+      this.lastReport.delete(paneId);
+      this.explained.delete(paneId);
     }
-    if (!next || next === before) return;
-    this.panes.set(paneId, { ...next, running: [] });
+    this.panes.set(paneId, result.pane);
     this.save();
-    this.deps.changed(workspaceId);
+    if (result.visible) this.deps.changed(workspaceId);
   }
 
   private onReport(event: TerminalAgentReport): void {

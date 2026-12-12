@@ -45,7 +45,7 @@ const compiled = { exports: {} };
 new Function("module", "require", "process", outputFiles[0].text)(
   compiled, (name) => mocks[name] ?? require(name), { platform: "darwin" },
 );
-const { readPaneChat, actOnPaneChat, paneChatMessages } = compiled.exports;
+const { readPaneChat, actOnPaneChat, paneChatMessages, paneTranscript } = compiled.exports;
 const id = "00000000-0000-4000-8000-000000000001";
 const prompt = "Check the change";
 const reply = "    indented\n      code";
@@ -58,6 +58,107 @@ function line(runtime, role, text) {
     case "grok": return { type: role, content: [part] };
     case "claude": return { type: role, message };
   }
+}
+
+function jsonl(rows) {
+  return rows.map(row => JSON.stringify(row) + "\n").join("");
+}
+
+async function checkHistory(runtime, file) {
+  const read = () => paneTranscript("demo", runtime, id);
+  const user = text => line(runtime, "user", text);
+  const assistant = text => line(runtime, "assistant", text);
+  const texts = messages => messages.map(message => message.text);
+  const write = (...rows) => fs.writeFileSync(file, jsonl(rows));
+  const append = (...rows) => fs.appendFileSync(file, jsonl(rows));
+  const expect = async (active, removed = [], complete = true) => {
+    const snapshot = await read();
+    assert.ok(snapshot, runtime);
+    assert.deepEqual(texts(snapshot.messages), active, runtime + " active");
+    assert.deepEqual(texts(snapshot.removed), removed, runtime + " removed");
+    assert.equal(snapshot.complete, complete, runtime + " complete");
+    assert.equal(await read(), snapshot, "unchanged history reuses its snapshot");
+    assert.equal(await paneChatMessages("demo", runtime, id), snapshot.messages, "Chat uses the same revision");
+    return snapshot;
+  };
+  assert.equal(await paneTranscript("demo", runtime, "../elsewhere"), null);
+  write();
+  assert.equal(await read(), null, "an empty file could be in the middle of a rewrite");
+  write(user("old"));
+  await expect(["old"]);
+  const longer = "A replacement longer than the previous transcript";
+  write(user(longer), assistant("answer"));
+  await expect([longer, "answer"]);
+  const toolOutput = { type: "tool", text: "z".repeat(8192) };
+  write(user("AAA"), toolOutput);
+  await expect(["AAA"]);
+  write(user("BBB"), toolOutput, assistant("answer"));
+  await expect(["BBB", "answer"]);
+  fs.appendFileSync(file, '{"type":');
+  await expect(["BBB", "answer"], [], false);
+  fs.appendFileSync(file, "broken}\n");
+  assert.equal(await read(), null, "invalid JSON cannot confirm a removal");
+  write(user("keep"), assistant(123));
+  assert.equal(await read(), null, "malformed messages cannot prove removal");
+  write(...Array.from({ length: 130 }, (_, i) => user(String(i))));
+  await expect(Array.from({ length: 120 }, (_, i) => String(i + 10)), [], false);
+  append(assistant("tail"));
+  assert.equal((await read()).complete, false, "append must remember omitted history");
+  if (runtime === "grok") return;
+  if (runtime !== "claude") {
+    const header = session => runtime === "pi" ? { type: "session", id: session }
+      : { type: "session_meta", payload: { id: session, source: "cli" } };
+    write(header("other"), user("wrong session"));
+    assert.equal(await read(), null);
+    write(header(id));
+    await expect([]);
+  }
+  const cold = async (snapshot) => {
+    const second = path.join(path.dirname(file), "cold", path.basename(file));
+    fs.mkdirSync(path.dirname(second));
+    fs.copyFileSync(file, second);
+    record.transcriptPath = second;
+    assert.deepEqual(await read(), snapshot, "a cold read finds the same branch and dropped messages");
+    record.transcriptPath = file;
+  };
+  if (runtime === "codex") {
+    const rollback = num_turns => ({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns } });
+    write(user("keep"), assistant("kept"), user("first"), assistant("progress"), assistant("done"),
+      user("second"), { type: "event_msg", payload: { type: "user_message", message: "second" } });
+    await expect(["keep", "kept", "first", "progress", "done", "second"]);
+    append(rollback(2), user("replacement"));
+    const removed = ["first", "progress", "done", "second"];
+    await cold(await expect(["keep", "kept", "replacement"], removed));
+    append(rollback(1));
+    await expect(["keep", "kept"], [...removed, "replacement"]);
+    append(rollback(1));
+    await expect([], ["keep", "kept", ...removed, "replacement"]);
+    append(rollback(-1));
+    assert.equal(await read(), null, "bad turn count");
+    const image = { type: "message", role: "user", content: [{ type: "input_image" }] };
+    write(user("keep"), { type: "response_item", payload: image }, assistant("image answer"), rollback(1));
+    await expect(["keep"], ["image answer"]);
+    return;
+  }
+  const linked = (row, key, parent) => runtime === "pi" ? { ...row, id: key, parentId: parent }
+    : { ...row, uuid: key, parentUuid: parent };
+  const tool = runtime === "pi" ? { type: "model_change" }
+    : { type: "user", message: { role: "user", content: [{ type: "tool_result" }] } };
+  write(linked(user("keep"), "a", null), linked(assistant("kept"), "b", "a"), linked(tool, "tool", "b"),
+    linked(user("old prompt"), "c", "tool"), linked(assistant("old answer"), "d", "c"));
+  if (runtime === "claude") {
+    append(linked({ ...assistant("side task"), isSidechain: true }, "side", "a"),
+      linked({ type: "system", subtype: "turn_duration" }, "meta", null));
+  }
+  await expect(["keep", "kept", "old prompt", "old answer"]);
+  append(linked(user("new prompt"), "e", "tool"), linked(assistant("new answer"), "f", "e"));
+  await cold(await expect(["keep", "kept", "new prompt", "new answer"], ["old prompt", "old answer"]));
+  append(linked(user("resumed"), "g", "d"));
+  await expect(["keep", "kept", "old prompt", "old answer", "resumed"], ["new prompt", "new answer"]);
+  append(linked(user("restart"), "h", null));
+  await expect(["restart"], ["keep", "kept", "old prompt", "old answer", "new prompt", "new answer", "resumed"]);
+  append(linked(user("orphan"), "i", "unknown"));
+  await expect(["orphan"], [], false);
 }
 
 async function check() {
@@ -87,10 +188,12 @@ async function check() {
       assert.deepEqual(await paneChatMessages("demo", runtime, "../elsewhere"), []);
       fs.writeFileSync(file, user + "\n");
       assert.equal((await paneChatMessages("demo", runtime, id)).length, 1, "truncation drops the older tail");
+      await checkHistory(runtime, file);
       if (runtime === "claude") {
         fs.writeFileSync(file, JSON.stringify({ type: "tool", text: "z".repeat(5 * 1024 * 1024) }) + "\n" + assistant + "\n");
         assert.deepEqual((await paneChatMessages("demo", runtime, id)).map(m => m.text), [reply],
           "the first complete answer survives a seek into an oversized tool event");
+        assert.equal((await paneTranscript("demo", runtime, id)).complete, false, "a seek is never a full transcript");
       }
     }
     const { identity } = await readPaneChat(target);

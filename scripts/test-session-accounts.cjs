@@ -82,9 +82,15 @@ async function main() {
   let login;
   try {
     await fs.mkdir(dir, { recursive: true });
+    const guard = path.join(home, ".pi", "extensions", "guard.js");
+    await fs.mkdir(path.dirname(guard), { recursive: true });
+    await fs.writeFile(guard, "module.exports = () => {}");
     await fs.writeFile(path.join(dir, "auth.json"), original);
     login = await piLoginArgs(id, cwd, inspect);
     assert.notEqual(login.dir, dir);
+    if (process.platform !== "win32") {
+      assert.equal(await fs.realpath(path.join(login.dir, "extensions", "guard.js")), await fs.realpath(guard));
+    }
     assert.equal(path.basename(login.args[1]).endsWith("sample checkout--"), true);
     assert.equal(login.args[5], "openai-codex/*");
     const temporary = path.join(login.dir, "auth.json");
@@ -138,6 +144,7 @@ async function main() {
     }
   } finally {
     await login?.release();
+    await fs.stat(path.join(home, ".pi", "extensions", "guard.js"));
     await fs.rm(fixture, { recursive: true, force: true });
   }
   await assert.rejects(fs.stat(login.dir), { code: "ENOENT" });

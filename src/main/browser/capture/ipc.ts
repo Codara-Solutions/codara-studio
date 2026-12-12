@@ -17,7 +17,6 @@ import type {
   CaptureRecordRequest,
   CaptureRecordResponse,
 } from "../../../shared/capture";
-import { writeClipboardFilePaths } from "../../clipboard-files";
 import { workspaceDataRoot } from "../../workspace-data";
 import type { IpcHandle } from "../../ipc";
 import { getTrustedMainWindow, isTrustedPreviewGuest } from "../../main-window-trust";
@@ -85,6 +84,7 @@ export function registerCaptureIpc(handle: IpcHandle): void {
     if (request.action === "copy") {
       // The file itself where the system clipboard holds files (macOS,
       // Windows), so it pastes into a chat or an issue; its path elsewhere.
+      const { writeClipboardFilePaths } = await import("../../clipboard-files");
       if (await writeClipboardFilePaths([path])) return { copied: "file" };
       clipboard.writeText(path);
       return { copied: "path" };

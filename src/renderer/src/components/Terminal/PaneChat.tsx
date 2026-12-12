@@ -96,6 +96,15 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
     const refresh = async () => {
       const next = await window.spark.paneChat.read({ paneId, runtime, sessionId, revision }).catch(() => null);
       if (request.current !== id) return;
+      // Once the transcript owns a sent message, its optimistic bubble
+      // must not return if the user later removes that turn in Terminal.
+      if (next?.messages.length) {
+        setSubmissions((previous) => {
+          const last = previous.at(-1);
+          if (!last || !next.messages.some((m) => m.role === "user" && m.text.trim() === last.prompt)) return previous;
+          return previous.filter((turn) => turn.identity !== last.identity);
+        });
+      }
       revision = next?.revision;
       setSnapshot((prior) => {
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;

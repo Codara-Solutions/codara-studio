@@ -1,51 +1,100 @@
 // Chat follows a single live transcript. A whole-index refresh would reread
 // every agent's history, and may be minutes behind the turn on screen.
-import { realpath, stat } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import type { Stats } from "node:fs";
+import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import { isSafeSessionId } from "@shared/session-search";
 import { latestSessionStart } from "./agent-session-registry";
 import { extractSessionUuid } from "./orchestration/codex-sessions";
-import { endsWithNewlineAt, readJsonlLines } from "./session-search/jsonl-reader";
 import {
-  initialTranscriptState, parseClaudeLine, parseCodexLine, parseGrokLine, parsePiLine,
-  type IndexedMessage,
-} from "./session-search/transcript-parsers";
+  boundHistory, projectHistory, transcriptEntry, type FileRuntime, type PaneTranscript, type TranscriptEntry,
+} from "./pane-transcript";
+import { endsWithNewlineAt, readJsonlLines } from "./session-search/jsonl-reader";
+import { initialTranscriptState, type IndexedMessage } from "./session-search/transcript-parsers";
 
-type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
-const parsers = { claude: parseClaudeLine, codex: parseCodexLine, grok: parseGrokLine, pi: parsePiLine };
 const READ_LIMIT = 4 * 1024 * 1024;
-const tails = new Map<string, {
-  inode: number; size: number; modified: number; offset: number; messages: IndexedMessage[];
-}>();
+interface History {
+  offset: number;
+  boundary: string;
+  entries: TranscriptEntry[];
+  fromStart: boolean;
+  header: boolean;
+  snapshot: PaneTranscript;
+}
+const tails = new Map<string, { file: Stats; history: History | null }>();
 
-export async function readPaneTranscript(path: string, runtime: FileRuntime, sessionId: string): Promise<IndexedMessage[]> {
-  const file = await stat(path);
-  if (!file.isFile()) return [];
-  const key = JSON.stringify([path, runtime, sessionId]);
-  const prior = tails.get(key);
-  if (prior?.inode === file.ino && prior.size === file.size && prior.modified === file.mtimeMs) return prior.messages;
-  const append = prior?.inode === file.ino && file.size > prior.size && file.size - prior.offset <= READ_LIMIT;
-  const start = append ? prior.offset : Math.max(0, file.size - READ_LIMIT);
-  const messages = append ? prior.messages.slice() : [];
+function unchanged(a: Stats, b: Stats): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+// An agent can truncate and write a longer replacement between polls. Check
+// the bytes before the resume offset even when the file grew in place.
+async function boundary(path: string, offset: number): Promise<string> {
+  const bytes = Buffer.alloc(Math.min(4096, offset));
+  const file = await open(path, "r");
+  try {
+    const hash = createHash("sha256");
+    const positions = offset > bytes.length ? [0, offset - bytes.length] : [0];
+    for (const position of positions) {
+      const { bytesRead } = await file.read(bytes, 0, bytes.length, position);
+      if (bytesRead !== bytes.length) throw new Error("Transcript changed during read");
+      hash.update(bytes);
+    }
+    return hash.digest("hex");
+  } finally {
+    await file.close();
+  }
+}
+
+async function readHistory(
+  path: string, runtime: FileRuntime, sessionId: string, size: number, previous?: History,
+): Promise<History | null> {
+  const append = previous && size - previous.offset <= READ_LIMIT &&
+    previous.boundary === await boundary(path, previous.offset);
+  const start = append ? previous.offset : Math.max(0, size - READ_LIMIT);
+  const entries = append ? previous.entries.slice() : [];
   const state = initialTranscriptState();
   state.preserveFormatting = true;
-  const { offset } = await readJsonlLines(path, start, {
-    end: file.size,
+  const { offset, skippedLines } = await readJsonlLines(path, start, {
+    end: size,
+    maxLineBytes: READ_LIMIT,
     skipInitialFragment: !append && start > 0 && !(await endsWithNewlineAt(path, start)),
     onLine(line) {
-      parsers[runtime](line, state, (message) => messages.push(message));
+      try {
+        const entry = transcriptEntry(line, runtime, state);
+        if (entry) entries.push(entry);
+      } catch {
+        state.rejected = true;
+      }
+      if (state.rejected || state.sessionId && state.sessionId !== sessionId) return false;
     },
   });
-  if (state.rejected || (state.sessionId && state.sessionId !== sessionId)) return [];
-  let chars = 0;
-  let from = messages.length;
-  while (from > 0 && messages.length - from < 120 && chars < 120_000) chars += messages[--from].text.length;
-  messages.splice(0, from);
+  if (state.rejected || state.sessionId && state.sessionId !== sessionId) return null;
+  const fromStart = boundHistory(entries) && !skippedLines && (append ? previous.fromStart : start === 0);
+  const header = state.sessionId === sessionId || !!(append && previous.header);
+  const snapshot = projectHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)));
+  return { entries, fromStart, header, offset, boundary: await boundary(path, offset), snapshot };
+}
+
+async function readSnapshot(path: string, runtime: FileRuntime, sessionId: string): Promise<PaneTranscript | null> {
+  const file = await stat(path);
+  if (!file.isFile() || !file.size) return null;
+  const key = JSON.stringify([path, runtime, sessionId]);
+  const prior = tails.get(key);
+  if (prior && unchanged(prior.file, file)) return prior.history?.snapshot ?? null;
+  const growing = prior && prior.file.dev === file.dev && prior.file.ino === file.ino && file.size > prior.file.size;
+  const history = await readHistory(path, runtime, sessionId, file.size, growing ? prior.history ?? undefined : undefined);
+  if (!unchanged(file, await stat(path))) return null;
   tails.delete(key);
   if (tails.size >= 24) tails.delete(tails.keys().next().value!);
-  tails.set(key, { inode: file.ino, size: file.size, modified: file.mtimeMs, offset, messages });
-  return messages;
+  tails.set(key, { file, history });
+  return history?.snapshot ?? null;
+}
+
+export async function readPaneTranscript(path: string, runtime: FileRuntime, sessionId: string): Promise<IndexedMessage[]> {
+  return (await readSnapshot(path, runtime, sessionId))?.messages ?? [];
 }
 
 async function livePath(paneId: string, runtime: FileRuntime, id: string): Promise<string | null> {
@@ -79,10 +128,16 @@ async function livePath(paneId: string, runtime: FileRuntime, id: string): Promi
   return roots.some((root) => root.agent === runtime && path.startsWith(root.dir + sep)) ? path : null;
 }
 
+export async function paneTranscript(
+  paneId: string, runtime: PublicAgentRuntime, sessionId: string,
+): Promise<PaneTranscript | null> {
+  if (runtime === "antigravity" || !isSafeSessionId(sessionId)) return null;
+  const path = await livePath(paneId, runtime, sessionId).catch(() => null);
+  return path ? readSnapshot(path, runtime, sessionId).catch(() => null) : null;
+}
+
 export async function paneChatMessages(
   paneId: string, runtime: PublicAgentRuntime, sessionId: string,
 ): Promise<IndexedMessage[]> {
-  if (runtime === "antigravity" || !isSafeSessionId(sessionId)) return [];
-  const path = await livePath(paneId, runtime, sessionId).catch(() => null);
-  return path ? readPaneTranscript(path, runtime, sessionId).catch(() => []) : [];
+  return (await paneTranscript(paneId, runtime, sessionId))?.messages ?? [];
 }

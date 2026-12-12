@@ -68,6 +68,14 @@ async function explainInPane(paneId: string, line: string): Promise<string | nul
   return sent ? null : catchUpExplainUndelivered(refusalNow(), unsure);
 }
 
+export function catchUpInput(paneId: string, data: string): void {
+  store?.input(paneId, data);
+}
+
+export function catchUpRevision(paneId: string): void {
+  void store?.refresh(paneId);
+}
+
 /** The user closed a pane (pty:dispose). */
 export function forgetCatchUpPane(paneId: string): void {
   store?.forget(paneId);
@@ -77,7 +85,7 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
   store = new CatchUpStore({
     file: join(codaraHome(), CATCH_UP_FILE),
     conversation: antigravityPaneConversation,
-    messages: (paneId, runtime, sessionId) => messages?.(paneId, runtime, sessionId) ?? Promise.resolve([]),
+    messages: (paneId, runtime, sessionId) => messages?.(paneId, runtime, sessionId) ?? Promise.resolve(null),
     subscribe: (listener) => {
       const reports = onTerminalAgentReport(listener);
       const turns = onTerminalAgentTurnEnded(({ paneId, message }) => void store?.refresh(paneId, message));

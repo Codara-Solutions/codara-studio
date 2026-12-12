@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ShellInfo } from "@shared/types";
@@ -36,6 +36,17 @@ export async function piLoginArgs(id: string, cwd: string, inspect = inspectPiAc
     // Pi requires a string for refresh, even on an access-only grant.
     await writeFile(join(dir, "auth.json"), JSON.stringify({ [provider]: { type, access, accountId, expires, refresh: "" } }),
       { flag: "wx", mode: 0o600 });
+    // Keep the user's local tool guards when moving auth into an isolated
+    // profile. Link only Pi's auto-discovered extensions, never its settings
+    // or credentials. Pi still honors --no-extensions at launch.
+    const extensions = join(piAgentDir(), "extensions");
+    const installed = await stat(extensions).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== "ENOENT") throw e;
+      return null;
+    });
+    if (installed?.isDirectory() && process.platform !== "win32") {
+      await symlink(extensions, join(dir, "extensions"), "dir");
+    }
     // --models controls cycling only. A resumed conversation would otherwise
     // restore its previous provider, even if it billed a different account.
     const model = provider === "xai" ? "grok-4.7" : "gpt-6.1-sol";

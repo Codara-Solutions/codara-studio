@@ -277,6 +277,32 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect.poll(clipboard).toBe("npm test -- catch-up");
     await panel.getByRole("button", { name: /Dismiss/ }).click();
     await expect(panel).not.toContainText("Check the thread");
+
+    // A native undo can rewrite the transcript without sending any hooks.
+    const transcript = join(env.CLAUDE_CONFIG_DIR, "projects", "-project", parent + ".jsonl");
+    const first = await readFile(transcript, "utf8");
+    await mode.getByText("Chat", { exact: true }).click();
+    await composer.fill("Check the empty state.");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+    await composer.press("Enter");
+    await writeFile(join(home, "release.tmp"), "No items yet.");
+    await rename(join(home, "release.tmp"), join(home, "release"));
+    await expect(reply.last()).toContainText("No items yet.");
+    await expect(panel).toContainText("Check the empty state.");
+    await expect(panel).toContainText("Check the thread");
+    await mode.getByText("Terminal", { exact: true }).click();
+    await letGo(page);
+    await writeFile(transcript + ".tmp", first);
+    await rename(transcript + ".tmp", transcript);
+    await input.press("Escape");
+    await expect(panel).not.toContainText("Check the empty state.");
+    await expect(panel).not.toContainText("Check the thread");
+    await expect(panel).toContainText("Check project order.");
+    await mode.getByText("Chat", { exact: true }).click();
+    await expect(reply).toHaveCount(1);
+    await expect(reply).toContainText("Both checks passed.");
+    await expect(chat).not.toContainText("Check the empty state.");
+    expect(await latest()).toBe(parent);
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

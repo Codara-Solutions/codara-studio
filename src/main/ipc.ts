@@ -20,7 +20,6 @@ import {
 import type { PaneFolderAnswer } from "@shared/explorer-follow";
 import { createHomeSearchService } from "./quick-open-anywhere";
 import { createPathQueryService } from "./quick-open-path";
-import { readClipboardFilePaths, writeClipboardFilePaths } from "./clipboard-files";
 import { deleteManualHost, listHosts, saveCodaraHost, saveManualHost } from "./remote/ssh-hosts";
 import { codaraBoxConnectInfo, isBoxId, listCodaraBoxes } from "./remote/codara-boxes";
 import {
@@ -208,7 +207,7 @@ import {
   type TerminalNotifyPaneEntry,
 } from "./terminal-agent-notify";
 import { registerAgentBoardIpc } from "./agent-board";
-import { forgetCatchUpPane, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
+import { catchUpInput, catchUpRevision, forgetCatchUpPane, provideCatchUpMessages, registerCatchUpIpc, syncCatchUpPanes } from "./catch-up-ipc";
 import { registerSessionRelayIpc } from "./session-relay";
 import type {
   InlineAiCompletionRequest,
@@ -3464,7 +3463,11 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
-  handle("paneChat:read", async (_e, target: PaneChatTarget) => (await import("./pane-chat")).readPaneChat(target));
+  handle("paneChat:read", async (_e, target: PaneChatTarget) => {
+    const snapshot = await (await import("./pane-chat")).readPaneChat(target);
+    if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);
+    return snapshot;
+  });
   handle("paneChat:act", async (_e, action: PaneChatAction) => (await import("./pane-chat")).actOnPaneChat(action));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
@@ -3472,6 +3475,7 @@ export function registerIpc(): void {
     // A submit starts the pane's next agent turn; other keys can answer a
     // prompt or interrupt (see noteTerminalUserInput).
     noteTerminalUserInput(args.id, args.data);
+    catchUpInput(args.id, args.data);
   });
 
   // UI sends to an agent: pasted into a pane's prompt, added to a Cora chat,
@@ -4060,7 +4064,7 @@ export function registerIpc(): void {
   // The rail's Agents view: per-pane activity and its change ping.
   registerAgentBoardIpc(handle);
   // The Catch-up panel: agents' reports, read only while its setting is on.
-  provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneChatMessages(...args));
+  provideCatchUpMessages(async (...args) => (await import("./pane-chat-messages")).paneTranscript(...args));
   registerCatchUpIpc(handle);
   // Messages an outside caller asked to send, waiting for the user's Send.
   registerSessionRelayIpc(handle);
@@ -4481,6 +4485,7 @@ export function registerIpc(): void {
   // CF_HDROP, macOS NSPasteboard file URLs); both directions fail soft so the
   // renderer's in-app clipboard keeps working regardless.
   handle("clipboard:readFilePaths", async (): Promise<string[] | null> => {
+    const { readClipboardFilePaths } = await import("./clipboard-files");
     return readClipboardFilePaths();
   });
   handle(
@@ -4489,6 +4494,7 @@ export function registerIpc(): void {
       const paths = Array.isArray(args?.paths)
         ? args.paths.filter((p): p is string => typeof p === "string" && p.length > 0)
         : [];
+      const { writeClipboardFilePaths } = await import("./clipboard-files");
       return writeClipboardFilePaths(paths);
     },
   );

@@ -1,0 +1,102 @@
+import { createHash } from "node:crypto";
+import { applyCatchUpPrompt, FINISHED_MAX, type CatchUpPane } from "@shared/catch-up";
+import { applyCatchUpAsk, catchUpAskedAt } from "@shared/catch-up-asked";
+import type { IndexedMessage } from "./session-search/transcript-parsers";
+import type { PaneTranscript } from "./pane-transcript";
+
+const mark = (m: IndexedMessage) => m.at + ":" + m.role[0] + ":" +
+  createHash("sha256").update(m.text).digest("base64url").slice(0, 16);
+
+// Keep a bounded fingerprint of what actually reached the transcript. A hook
+// can beat the file write, and a clipped tail cannot prove a turn disappeared.
+function rewindAt(pane: CatchUpPane, transcript: PaneTranscript, ids: string[], oldest: number): number {
+  const prior = pane.transcriptMarks;
+  const active = new Set(ids);
+  let cut = Infinity;
+  if (transcript.complete && prior) {
+    for (const id of prior) {
+      const at = Number(id.split(":")[0]);
+      if (at > oldest && !active.has(id)) cut = Math.min(cut, at);
+    }
+  }
+  for (const message of transcript.removed) {
+    const at = message.at;
+    if (!at || at <= oldest) continue;
+    const id = mark(message);
+    if (active.has(id)) continue;
+    // Explicit rollback records also cover a prompt undone before the next
+    // refresh. Old rollback markers in an append-only log must not fire twice.
+    if (prior?.includes(id)) {
+      cut = Math.min(cut, at);
+    } else if (message.role === "user") {
+      const text = message.text.trim();
+      const awaiting = pane.asked?.some((q) => q.at <= at + 5000 && q.lastAt >= at - 5000 && q.text.split("\n\n").includes(text));
+      if (awaiting && !transcript.messages.some((m) => m.role === "user" && m.text.trim() === text)) cut = Math.min(cut, at);
+    }
+  }
+  return cut;
+}
+
+export function projectTranscript(
+  before: CatchUpPane | undefined,
+  transcript: PaneTranscript,
+  empty: (at: number) => CatchUpPane,
+  answer: (pane: CatchUpPane, text: string, at: number) => CatchUpPane,
+  oldest: number,
+  append: boolean,
+): { pane: CatchUpPane; rewind: boolean; visible: boolean } | null {
+  const recent = transcript.messages.filter((m) => m.at && m.at > oldest && m.text.trim());
+  const ids = recent.map(mark);
+  const cut = before ? rewindAt(before, transcript, ids, oldest) : Infinity;
+  const rewind = Number.isFinite(cut);
+  const observed = ids.slice(-40);
+  const marks = transcript.complete || rewind || !before?.transcriptMarks ? observed
+    : [...new Set([...before.transcriptMarks, ...observed])].slice(-40);
+  const since = before && !rewind ? Math.max(before.updatedAt, catchUpAskedAt(before)) : oldest;
+  let next = rewind ? undefined : before;
+  const tail = recent.slice(-40);
+  if (before && rewind) {
+    const floor = Math.min(cut, tail[0]?.at ?? cut);
+    next = empty(floor);
+    next.sessionSince = before.sessionSince;
+    // Keep notes older than a clipped replay window, including questions
+    // whose only reply was in the turn that just disappeared.
+    next.questions = before.questions.filter((q) => q.lastAt < floor).map((q) =>
+      q.answeredAt !== undefined && q.answeredAt >= cut ? { ...q, answeredAt: undefined } : q);
+    next.closed = before.closed?.filter((q) => q.lastAt < floor);
+    next.finished = before.finished.filter((item) => item.at < floor);
+    next.asked = before.asked?.filter((q) => (q.doneAt ?? q.lastAt) < floor);
+  }
+  if (rewind || append || !before) {
+    for (const [index, m] of tail.entries()) {
+      if (!m.at || m.at <= since) continue;
+      if (m.role === "assistant" && tail[index + 1]?.role === "assistant") continue;
+      next ??= empty(m.at);
+      if (m.role === "user") {
+        const asked = applyCatchUpAsk(next, { prompt: m.text, at: m.at, sessionId: next.sessionId, typed: true });
+        if (asked !== next) next = applyCatchUpPrompt(asked, m.at);
+      } else {
+        next = answer(next, m.text, m.at);
+      }
+    }
+  }
+  if (before && rewind && next) {
+    // Replay the surviving turns so an unsent reply can reopen the question
+    // it had answered. Preserve explicit acknowledgements of surviving notes.
+    next.asked = next.asked?.filter((q) => q.lastAt >= cut ||
+      before.asked?.some((prior) => prior.at === q.at || prior.text === q.text || prior.text.startsWith(q.text + "\n\n"))) ?? [];
+    const old = before.questions.concat(before.closed ?? []);
+    next.questions = next.questions.map((q) => {
+      const match = old.find((prev) => prev.key === q.key && prev.firstAt < cut && q.firstAt < cut);
+      return match ? { ...q, seenAt: match.seenAt, gotItAt: match.gotItAt, explainAt: match.explainAt } : q;
+    });
+    next.finished = [...before.finished.filter((item) => item.at < cut), ...next.finished.filter((item) => item.at >= cut)].slice(-FINISHED_MAX);
+    next.acks = before.acks?.filter((item) => item.at !== undefined && item.at < cut);
+    next.gotItAt = before.gotItAt;
+    if (before.pin && before.pin.at < cut) next.pin = before.pin;
+  }
+  if (!next) return null;
+  const visible = next !== before;
+  if (!visible && JSON.stringify(before?.transcriptMarks ?? []) === JSON.stringify(marks)) return null;
+  return { pane: { ...next, transcriptMarks: marks, ...(visible ? { running: [] } : {}) }, rewind, visible };
+}

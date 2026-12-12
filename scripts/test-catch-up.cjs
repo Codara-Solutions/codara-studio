@@ -1363,7 +1363,7 @@ test("a bounded transcript tail fills a resume; a late response cannot overwrite
   const requests = [];
   const store = new mod.CatchUpStore({
     file: path.join(temp, "catch-up.json"), subscribe: () => () => {}, now: () => 10 * MIN, changed: () => {},
-    messages: () => new Promise((resolve) => requests.push(resolve)),
+    messages: () => new Promise((resolve) => requests.push((messages) => resolve({ messages, complete: false, removed: [] }))),
   });
   const bind = (sessionId) => store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "grok", sessionId } }]);
   store.setEnabled(true);
@@ -1377,6 +1377,112 @@ test("a bounded transcript tail fills a resume; a late response cannot overwrite
   requests[2]([{ role: "assistant", text: "The front beds.", at: 3 * MIN }, { role: "assistant", text: "Should I water them?", at: 4 * MIN }]);
   await update;
   assert.equal(store.list()[0].questions.length, 1);
+});
+
+test("an unsent turn is removed on screen, on disk and from the resumed session", async ({ store: mod, temp }) => {
+  for (const runtime of ["codex", "claude", "pi", "grok"]) {
+    const file = path.join(temp, runtime + ".json");
+    const messages = [
+      { role: "user", text: "Which beds?", at: MIN },
+      { role: "assistant", text: report(["Water the front beds?"]), at: 2 * MIN },
+      { role: "user", text: "Yes, use the sprinkler.", at: 3 * MIN },
+      { role: "assistant", text: "Sprinkler scheduled.", at: 4 * MIN },
+    ];
+    let tail = { messages, complete: true, removed: [] };
+    const open = async (paneId) => {
+      const store = new mod.CatchUpStore({
+        file, subscribe: () => () => {}, now: () => 10 * MIN, changed: () => {}, messages: async () => tail,
+      });
+      store.setEnabled(true);
+      store.sync("ws", [{ paneId, tabId: "t", tabTitle: "Garden", catchUpSession: { runtime, sessionId: "garden" } }]);
+      await new Promise(setImmediate);
+      return store;
+    };
+    const store = await open("a");
+    const original = store.list()[0];
+    assert.equal(original.asked.length, 2, runtime);
+    store.gotIt("ws", [{ paneId: "a", asked: [original.asked[0].key], questions: [], finished: [] }]);
+    await store.pin("a", "ws", runtime, "garden", { kind: "next", text: "Turn on sprinkler" });
+    tail = null;
+    await store.refresh("a");
+    tail = { messages: [], complete: false, removed: [] };
+    await store.refresh("a");
+    assert.equal(store.list()[0].asked.at(-1).answer, "Sprinkler scheduled.", "unavailable or clipped input is not an undo");
+    tail = { messages: messages.slice(0, 2), complete: true, removed: runtime === "codex" ? messages.slice(2) : [] };
+    await store.refresh("a");
+    const next = store.list()[0];
+    assert.equal(next.asked.length, 0, "an older dismissed question must stay dismissed");
+    assert.equal(next.pin, undefined);
+    assert.equal(next.questions[0].answeredAt, undefined, "the unsent reply no longer answers the earlier question");
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /sprinkler/i);
+    assert.doesNotMatch(JSON.stringify(store.readNotes("a", "garden")), /sprinkler/i);
+    store.forget("a");
+    const restored = await open("b");
+    assert.doesNotMatch(JSON.stringify(restored.list()), /sprinkler/i);
+    assert.equal(restored.list()[0].questions.length, 1);
+    restored.forget("b");
+    tail = { messages: [], complete: true, removed: [] };
+    const afterOfflineUndo = await open("c");
+    assert.equal(afterOfflineUndo.list()[0].questions.length, 0, "offline removal on reopen");
+    assert.doesNotMatch(fs.readFileSync(file, "utf8"), /water the front/i);
+  }
+});
+
+test("replacing part of a queued turn keeps its surviving prompt and ignores late reads", async ({ store: mod, temp }) => {
+  const first = { role: "user", text: "Check the plan", at: MIN };
+  const last = { role: "user", text: "and publish it", at: MIN + 5 };
+  let snapshot = { messages: [first, last], complete: true, removed: [] };
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "catch-up.json"), changed: () => {}, now: () => 10 * MIN,
+    subscribe: () => () => {}, messages: async () => snapshot,
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Plan", catchUpSession: { runtime: "pi", sessionId: "plan" } }]);
+  await new Promise(setImmediate);
+  assert.equal(store.list()[0].asked[0].prompts, 2);
+  let deliver;
+  snapshot = new Promise((resolve) => { deliver = resolve; });
+  const slow = store.refresh("p");
+  snapshot = { messages: [first, { ...last, text: "keep it private" }], complete: false, removed: [last] };
+  await store.refresh("p");
+  deliver({ messages: [first, last], complete: true, removed: [] });
+  await slow;
+  const entry = store.list()[0].asked[0];
+  assert.equal(entry.prompts, 2);
+  assert.match(entry.text, /keep it private/);
+  assert.doesNotMatch(entry.text, /publish it/);
+});
+
+test("an old rollback does not erase older notes or replay when the same prompt is sent again", async ({ store: mod, temp }) => {
+  const question = { role: "assistant", text: report(["Water the front beds?"]), at: MIN };
+  const yes = { role: "user", text: "Yes, use the sprinkler.", at: 2 * MIN };
+  let tail = { messages: [question, yes], complete: true, removed: [] };
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "catch-up.json"), changed: () => {}, now: () => 10 * MIN,
+    subscribe: () => () => {}, messages: async () => tail,
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "codex", sessionId: "garden" } }]);
+  await new Promise(setImmediate);
+  tail = { messages: [], complete: false, removed: [yes] };
+  await store.refresh("p");
+  assert.match(store.list()[0].questions[0].text, /front beds/);
+  assert.equal(store.list()[0].questions[0].answeredAt, undefined);
+  const resend = { ...yes, at: yes.at + 1000 };
+  const other = { role: "user", text: "No, wait.", at: yes.at + 700 };
+  tail = { messages: [question, other], complete: true, removed: [yes] };
+  store.forget("p");
+  store.sync("ws", [{ paneId: "q", tabId: "t", tabTitle: "Garden", catchUpSession: { runtime: "codex", sessionId: "other" } }]);
+  await new Promise(setImmediate);
+  tail = { messages: [question, resend], complete: true, removed: [yes, other] };
+  await store.refresh("q");
+  const asked = store.list()[0].asked;
+  assert.equal(asked.at(-1).text, yes.text);
+  assert.equal(asked.at(-1).at, resend.at);
+  assert.ok(!asked.some((q) => q.text === other.text));
+  await store.pin("q", "ws", "codex", "other", { kind: "next", text: "Surviving note" });
+  await store.refresh("q");
+  assert.equal(store.list()[0].pin.text, "Surviving note");
 });
 
 test("a closed pane takes its entries with it", ({ store: mod, temp }) => {
