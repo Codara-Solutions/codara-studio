@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 
 import { DEFAULT_CAPTURE_SIZES, type CaptureColorScheme, type CaptureSizePreset } from "@shared/capture";
 import { CloseIcon } from "../../icons";
+import { chooseResponsiveScheme, SCHEME_CHOICES, useResponsiveScheme } from "./responsiveScheme";
 
 // The responsive view: the tab's page at several sizes side by side, each
 // in its own guest laid out at the preset's size and scaled to fit, with
@@ -25,10 +26,7 @@ function defaultSizes(): EditablePreset[] {
   return DEFAULT_CAPTURE_SIZES.map((size) => ({ ...size, enabled: true, id: newSizeId() }));
 }
 
-type SchemeChoice = "auto" | "light" | "dark";
-
 const SIZES_KEY = "codara.preview.responsiveSizes";
-const SCHEME_KEY = "codara.preview.responsiveScheme";
 const SYNC_MARK = "__codara_responsive_scroll__";
 const PADDING = 16;
 const GAP = 16;
@@ -71,14 +69,6 @@ function writeSizes(sizes: EditablePreset[]): void {
   }
 }
 
-function readScheme(): SchemeChoice {
-  try {
-    const value = localStorage.getItem(SCHEME_KEY);
-    return value === "light" || value === "dark" ? value : "auto";
-  } catch {
-    return "auto";
-  }
-}
 
 function clampSide(value: number): number {
   return Math.max(120, Math.min(3840, Math.round(Number.isFinite(value) ? value : 400)));
@@ -128,7 +118,7 @@ interface Props {
 
 export default function ResponsiveView({ url, onNavigate, onClose }: Props) {
   const [sizes, setSizes] = useState<EditablePreset[]>(readSizes);
-  const [scheme, setScheme] = useState<SchemeChoice>(readScheme);
+  const scheme = useResponsiveScheme();
   const [editing, setEditing] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const editButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -186,15 +176,6 @@ export default function ResponsiveView({ url, onNavigate, onClose }: Props) {
     writeSizes(next);
   };
 
-  const chooseScheme = (next: SchemeChoice) => {
-    setScheme(next);
-    try {
-      localStorage.setItem(SCHEME_KEY, next);
-    } catch {
-      /* not persisted this time */
-    }
-  };
-
   const onScrolled = useCallback((from: string, fraction: number) => {
     for (const [key, frame] of frames.current) {
       if (key === from || !frame.ready) continue;
@@ -248,16 +229,16 @@ export default function ResponsiveView({ url, onNavigate, onClose }: Props) {
           </button>
         </div>
         <div role="radiogroup" aria-label="Color scheme" style={segmentGroupStyle}>
-          {(["auto", "light", "dark"] as const).map((choice) => (
+          {SCHEME_CHOICES.map((choice) => (
             <button
-              key={choice}
+              key={choice.id}
               type="button"
               role="radio"
-              aria-checked={scheme === choice}
-              onClick={() => chooseScheme(choice)}
-              style={segmentStyle(scheme === choice)}
+              aria-checked={scheme === choice.id}
+              onClick={() => chooseResponsiveScheme(choice.id)}
+              style={segmentStyle(scheme === choice.id)}
             >
-              {choice === "auto" ? "Auto" : choice === "light" ? "Light" : "Dark"}
+              {choice.label}
             </button>
           ))}
         </div>

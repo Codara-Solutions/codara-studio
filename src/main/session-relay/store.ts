@@ -44,7 +44,8 @@ export interface RelayDeps {
   /** Why the session cannot take a prompt right now (working, waiting on the user, ...). */
   busy(target: RelayTarget): string | null;
   /** Types the prompt into the session and submits it. */
-  deliver(target: RelayTarget, prompt: string): void;
+  /** `answer`: the user's own answer from their phone, not another session's message. */
+  deliver(target: RelayTarget, prompt: string, answer: boolean): void;
   /** `grouped`: the same caller already has one waiting, so this one stays quiet. */
   announce(relay: PendingRelay, grouped: boolean): void;
   /** The answers setting as it stands now: read on every call, so Off is immediate. */
@@ -196,7 +197,7 @@ export class SessionRelays {
     this.answeredTurns.add(turnKey);
     if (this.answeredTurns.size > FINISHED_KEPT) this.answeredTurns.delete(this.answeredTurns.values().next().value as string);
     try {
-      this.deps.deliver(target, relayAnswerPrompt(relay));
+      this.deps.deliver(target, relayAnswerPrompt(relay), true);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       this.remember(relay.id, "undeliverable");
@@ -242,7 +243,7 @@ export class SessionRelays {
     // double click, a retry after an error) can never deliver it again.
     this.pendingById.delete(relay.id);
     try {
-      this.deps.deliver(target, relayPrompt(relay));
+      this.deps.deliver(target, relayPrompt(relay), false);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       this.finish(relay, "undeliverable", detail);

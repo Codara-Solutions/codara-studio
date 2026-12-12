@@ -1735,6 +1735,9 @@ async function getGitStatusForRemote(
     behind: status.behind,
     staged: fitChanges(status.staged),
     unstaged: fitChanges(status.unstaged),
+    ...(status.untrackedNotListed
+      ? { untrackedNotListed: status.untrackedNotListed.count }
+      : {}),
     hasConflicts: status.hasConflicts,
     ...(status.error ? { error: truncateUtf8(status.error, 1000) } : {}),
   };

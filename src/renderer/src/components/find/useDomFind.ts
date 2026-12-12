@@ -41,6 +41,12 @@ export interface DomFindConfig {
   scrollerRef: RefObject<HTMLElement>;
   enabled?: boolean;
   label: string;
+  /**
+   * Before a match is scrolled to, a document that draws only part of itself
+   * (the slide strip) may show the part holding it. True when that waits for
+   * a render: the document then calls `reveal` once the match is drawn.
+   */
+  showMatch?: (range: Range, reveal: () => void) => boolean;
 }
 
 export interface SurfaceFind {
@@ -58,7 +64,14 @@ export function barInset(host: HTMLElement | null, scroller: HTMLElement | null)
   return Math.max(0, bar.getBoundingClientRect().bottom - scroller.getBoundingClientRect().top);
 }
 
-export function useDomFind({ hostRef, contentRef, scrollerRef, enabled = true, label }: DomFindConfig): SurfaceFind {
+export function useDomFind({
+  hostRef,
+  contentRef,
+  scrollerRef,
+  enabled = true,
+  label,
+  showMatch,
+}: DomFindConfig): SurfaceFind {
   // The selection when Ctrl+F was pressed: the search starts there. Read at
   // the keypress, before the bar takes focus and the selection with it.
   const selectionAtOpen = useRef<Range | null>(null);
@@ -96,12 +109,18 @@ export function useDomFind({ hostRef, contentRef, scrollerRef, enabled = true, l
     searched: null,
   });
 
+  // Read at the reveal, so a new callback each render does not re-run the search.
+  const showMatchRef = useRef(showMatch);
+  showMatchRef.current = showMatch;
   const reveal = useCallback(
     (range: Range | null) => {
       const scroller = scrollerRef.current;
       if (!range || !scroller) return;
-      revealCollapsed(range);
-      scrollRangeIntoView(range, scroller, barInset(hostRef.current, scroller));
+      const scroll = () => {
+        revealCollapsed(range);
+        scrollRangeIntoView(range, scroller, barInset(hostRef.current, scroller));
+      };
+      if (!showMatchRef.current?.(range, scroll)) scroll();
     },
     [hostRef, scrollerRef],
   );

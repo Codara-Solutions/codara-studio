@@ -3,7 +3,8 @@ import AutomationsPage from "../components/automations/AutomationsPage";
 import type { Workspace } from "@shared/types";
 import DockedSurface from "./DockedSurface";
 import type { DockRef } from "./dock";
-import type { AutomationsTab, Tab, TabId } from "./types";
+import type { TabViewPatch } from "./tabView";
+import type { AutomationsTab, AutomationsTabView, Tab, TabId } from "./types";
 
 // AutomationsStack mirrors RunsStack: a single AutomationsPage mounted
 // absolutely at inset 0 per automations tab (there is generally only one). We
@@ -24,6 +25,9 @@ interface Props {
   onOpenRunChat?: (runId: string) => void;
   // Opens a Cora chat with text waiting in its message box.
   onAskCora?: (prompt: string) => void;
+  // Saves the search word and a New automation form on the tab
+  // (AutomationsTab.view): a workspace switch unmounts the page.
+  onViewChange?: (id: TabId, scope: string, patch: TabViewPatch<AutomationsTabView>) => void;
 }
 
 // React.memo so AutomationsStack only re-renders when its real inputs change
@@ -36,6 +40,7 @@ function AutomationsStack({
   workspace,
   onOpenRunChat,
   onAskCora,
+  onViewChange,
 }: Props) {
   // Memoize the filtered list so it isn't reallocated on every render.
   const automationsTabs = useMemo(
@@ -65,6 +70,8 @@ function AutomationsStack({
                 active={visible}
                 onOpenRunChat={onOpenRunChat}
                 onAskCora={onAskCora}
+                view={t.view}
+                onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
               />
             ) : (
               <div

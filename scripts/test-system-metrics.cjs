@@ -321,6 +321,34 @@ assert.equal(metrics.pciDeviceName(pciIds, "0x8086", "0x7d67"), "Intel Graphics 
 assert.equal(metrics.pciDeviceName(pciIds, "0x10de", "0x2702"), "GeForce RTX 4080 SUPER");
 assert.equal(metrics.pciDeviceName(pciIds, "0x10de", "0x2703"), "AD103");
 assert.equal(metrics.pciDeviceName(pciIds, "0x1002", "0x7d67"), null, "a device id is looked up within its vendor only");
+// The name is a copy, not a slice of the 1.4 MB database: a cached card would
+// otherwise keep the whole database alive. Forty 1.5 MB databases, each name
+// kept, must leave well under one database behind.
+{
+  const probe = path.join(TMP, "pci-retention.cjs");
+  fs.writeFileSync(
+    probe,
+    `const { pciDeviceName } = require(${JSON.stringify(out)});
+global.gc();
+const before = process.memoryUsage().heapUsed;
+const pad = "0000  Padding Vendor Entry With A Long Description Line For The Heap Test\\n".repeat(20000);
+const kept = [];
+for (let i = 0; i < 40; i += 1) {
+  const db = pad + "10de  NVIDIA Corporation\\n\\t2702  AD103 [GeForce RTX 4080 SUPER #" + i + "]\\n\\t2703  Plain " + i + "\\n";
+  kept.push(pciDeviceName(db, "0x10de", "0x2702"), pciDeviceName(db, "0x10de", "0x2703"));
+}
+global.gc();
+global.gc();
+console.log(JSON.stringify({ kept, mb: (process.memoryUsage().heapUsed - before) / 1048576 }));
+`,
+  );
+  const result = JSON.parse(
+    require("node:child_process").execFileSync(process.execPath, ["--expose-gc", probe], { encoding: "utf8" }),
+  );
+  assert.equal(result.kept[0], "GeForce RTX 4080 SUPER #0");
+  assert.equal(result.kept[1], "Plain 0");
+  assert.ok(result.mb < 8, `pciDeviceName's names keep ${result.mb.toFixed(1)} MB of databases alive`);
+}
 
 // ── Linux parsers ───────────────────────────────────────────────────────────
 

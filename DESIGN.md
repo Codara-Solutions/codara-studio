@@ -291,8 +291,11 @@ Simple Browser (a browser that belongs to the editor), the Vercel toolbar
 - Menus and popovers over a page are solid (`.spark-menu.bp-menu`), never
   glass: the page behind them is unknown and would make the text unreadable.
 - A tool used most days has a word next to its icon; a tool used rarely goes
-  in More. When the pane is narrower than 700px the words go and every icon
-  stays, with its name as the tooltip and accessible name.
+  in the View menu (since 2026-12 the same menu every viewer has, see
+  "Viewer bar and View menu"; More became View, full screen moved into it,
+  and the zoom chip sits before View, 100% too). When the pane is narrower
+  than 700px the words go and every icon stays, with its name as the
+  tooltip and accessible name; View keeps its eye and arrow.
 - A tab sleeps by hand or after 30 minutes unseen (on by default, one switch
   in the tabs view). It never sleeps while on screen, while recording, within
   ten minutes of an agent's call, or when it has its own private session
@@ -1360,6 +1363,64 @@ setting in codara studio is".
 - Opening the page reads the row and closes the panel; Copy link leaves
   both. Escape closes only the menu and gives the row its focus back.
 
+## Notification center clears itself (2026-12)
+
+**Chosen:** the list the bell opens holds only what still matters now. A row
+that has done its job leaves on its own, without a click, for a **History**
+section folded at the bottom of All ("History 12", Show). Nothing is deleted
+there: History keeps rows as long as the age limits always did (a week once
+read, a month at most), so a mis-click can be found again. Mark unread
+brings back a row that left only because it was opened or marked read; a row
+that left by age, was answered or settled, or lost its target offers no read
+toggle, since it would change nothing.
+
+**Why:** the owner (2026-12-09): "things dont disappear on their own once they
+have passed or the user open and accepted something ... it should be like
+smart". The center was a log: a row opened or answered was only marked read
+and stayed in its day for a week.
+
+**Rejected:** deleting a row the moment it is read (no way back from a
+mis-click); a model call to judge relevance (the events already say when a
+row is over); a stored "left" flag (the rule is derived on every read, so a
+file written by an older build reads the same and nothing new is persisted).
+
+**Leave rules** (`isCurrent` in `src/shared/notify-center.ts`). A row leaves
+the main list when:
+
+- **(a) it was opened:** the row was pressed, its page opened, or its pane,
+  run or automation page came into view (`isTargetViewed`).
+- **(b) it was answered, or its source moved on:** a reply, an approval given
+  or refused, a setup run or stopped, an agent or run that resumed
+  (`settleSource`, `settleJob`).
+- **(c) a newer event from the same source replaced it:** it folds into the
+  newer row (`insertEntry`).
+- **(d) what it points at is gone:** pane closed, run deleted, workspace or
+  worktree removed (its rows end, `endWorkspaces`), pull request merged or
+  closed (its CI and "opened" rows end, `endSource`).
+- **(e) it is a notice a day old:** finished work, a push, a pull request
+  opened, green checks, a loom's own message or a phone answer that nobody
+  opened, 24 hours after it arrived (`NOTICE_MAX_AGE_MS`).
+
+**Rules it implies:**
+
+- An open question stays until (b), (c) or (d), seen or not, however old: it
+  is still waiting, and a row that vanished would make it look handled. Seen,
+  it sits in its day with the Waiting tag, as before.
+- A failure nobody opened never leaves by age. Past a week it sits under an
+  open Older, not a folded one.
+- The badge, the quiet dot and the Unread count look at the main list only.
+- History is in All only, stacked like a day, 20 rows before "Show N more",
+  and folds again each time the panel opens. Its rows keep their tags
+  (Resolved, Pane closed).
+- An empty main list is one calm line, "Nothing needs you", with History
+  folded under it. With no rows at all, the first-run empty state stays.
+- Mark read on a row in the main list moves it to History; focus goes to the
+  row that took its place. Clear all and Dismiss still delete, with Undo.
+- Until the workspace list has arrived at startup, no target counts as gone,
+  so the list does not drop into History for a moment.
+- With the panel closed, the bell wakes once (never sooner than a minute)
+  when the next unread notice turns 24 h old, so its dot drops on time.
+
 ## Feedback (2026-11)
 
 **Chosen:** Send feedback sits top centered over the light palette scrim on
@@ -1792,242 +1853,167 @@ name).
   motion. The surface is `--panel-2` with `--rule-strong`, and the caps are
   the app's `.spark-kbd`, smaller.
 
-## Catch-up panel (2026-11)
+## Catch-up panel (2026-12)
 
-**Chosen:** option F of six drawn on a real window on 2026-11-30, a panel under
-the Explorer's file tree, the way Source Control sits under the workspace list.
-It is a section of the Explorer column with the shared header band: "Catch-up",
-the count of open questions not yet seen, then three groups, Needs you, Finished
-and Running, a **Got it** button and, while held, one "2 newer · show" line.
+**Chosen (9 Dec 2026):** a read-only thread of the tab in focus, under the
+Explorer's file tree in a section of its own. Top to bottom: "While you were
+away" (after more than 10 minutes out of focus), "Your move" (one card per
+open ask), the thread (his prompts on the right, the agent's one answer per
+question on the left, oldest at the top), a "New since you looked" line, and
+one line for what still runs in the tab. Nothing in it is a button: pressing a
+prompt, an answer or an ask scrolls that tab's terminal to where it came from.
 On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
 can use what it records. Only a stored "off" keeps it off.
 
-**Why:** a person running several agents comes back after half an hour to about
-eight new agent messages, and in about a third of those returns the newest
-message is a background wake-up that hides a question still open, so the agent
-asks the same thing three or four times. The panel answers "what did they ask
-and what did they finish while I was away" in one place that does not move.
+**Why:** the owner on 9 Dec 2026, after four drawn options: the panel should
+be "per tab and not shared across tabs per workspace", "a mini chat where I
+can see what I asked in the right side and then just a message of the ai on
+the left", "answered in a simple way", and "the user doesn't really do or
+press anything in the catch-up, just read". He comes back to a tab, reads
+what he asked and what it said, sees what waits on him, and answers in the
+terminal, where the agent is.
 
-**Rejected:** a card over the pane (covers the chat it summarises), a list in
-the Agents tab (that tab is "where is everyone", and the session picker and the
-tab change on other branches), a bar above the input and a slimmer line above
-the input (both change with every turn and sit where the user types), a tab of
-its own (one more tab to open, so it is not seen). A list across all workspaces
-was rejected too: the panel follows the workspace in view.
+**Rejected:**
+
+- The earlier three-group list (Needs you, You asked, Finished, Running, from
+  30 Nov 2026 to 9 Dec 2026): it read as a report about the agents, not as
+  the conversation with this one, and the same answer showed in two groups.
+- Tab chips or a session picker, and a line about asks in other tabs: the
+  panel is the tab in focus, nothing else.
+- Buttons (Got it, Explain more, "N newer · show", Go to session) and a reply
+  box: answering happens in the terminal, and a button beside a line was
+  pressed when the line was meant to be read.
+- Hover explanations: what a line says is on the line.
+- Earlier, on 30 Nov 2026: a card over the pane, a list in the Agents tab, a
+  bar or a line above the input, a tab of its own, and a list across all
+  workspaces.
 
 **Rules:**
 
 - No model call and no tokens: everything comes from the agent's own
-  end-of-turn message (`src/shared/catch-up.ts`). The parser reads bold
-  headings Changed, Verified, Still running and Need from you with numbered or
-  bulleted items, other words for the same blocks (Summary, Open questions, In
-  progress), and single `Still waiting:` lines. A message with no such block
-  gives its first sentence as finished, and a closing question as an ask.
-- The reports change only when an agent turn ends (each lead Stop, wake-ups
-  after background work included) or the user answers or ends the session,
-  never otherwise during a turn, and never while the
-  pointer or the keyboard is in it. What arrived meanwhile waits behind "N
-  newer · show". The ages are drawn with the list and do not tick.
-- While a turn runs, each working agent has one live line under Running: its
-  own rail note (`codara_workspace_status`), else its own newest message, else
-  its tab's title, never the prompt it was sent, with how long it has worked; a prompt it raises mid-turn (a question, a
-  permission) shows under Needs you. Both come from the rail's agent state,
-  never from the screen or a model. One agent's live line changes at most once
-  a minute (`throttleCatchUpLive`), and holds with the rest while the panel is
-  held. A question written in the agent's text mid-turn does not show: Claude's
-  hooks carry only the end-of-turn message, so it would need the session
-  transcript read as it grows.
-- Needs you shows the asks of each session's newest report only, so a newer
-  report replaces the older ones; a question asked again is one row, "asked 3
-  times since 2h ago". A message the user sends to that session clears its
-  asks at once, as does a session he ends (or an agent that hands the pane back
-  to its shell); an agent stopped by Codara (hibernation, quitting) keeps them.
-  The count is the open asks.
-- An ask is answered from its row (owner, 3 Dec 2026: "able to answer the
-  questions" from Catch-up alone). Closed, the row shows the whole ask up to
-  eight lines, then its options one per line (two lines each, at most four,
-  then "+N more") and the agent's own pick ("My pick: (a)", "I'd go with
-  ...") on a line of its own; the rest shows once the row opens. This is
-  read from the ask as written, without a Markdown parser. Eight lines, not
-  four (3 Dec 2026): at a 320 px panel an ask of 280 characters with its
-  subject, what a yes changes and its conditions takes seven, and four cut
-  its last condition; a shorter ask is drawn as before.
-- Catch-up lists only what matters (owner, 3 Dec 2026): outcomes and
-  blockers, what needs his decision, and the answers to what he asked.
-  Routine activity stays in the session's history. A line under Need from
-  you that says nothing is needed ("Nothing right now; the board is the
-  next thing you get.") is no ask, alone, as a list item or in front of the
-  real question, which is then the ask; a question after a blank line that
-  follows it stays in the block. An ask leads with its subject: filler
-  before it ("Still waiting:", "One question when you have a minute:") is
-  cut, and nothing else of the agent's words; a question word left lower
-  case is raised. A real ask opening with a no-word ("Nothing new, but can I
-  merge #41?", "No rush: pick a name") stays. A result line whose first
-  sentence only says work started or goes on ("A builder agent is now
-  building ...", "an agent is collecting ...", "Started a reviewer on #12",
-  "Watching CI") is no Finished line, unless it names an outcome (merged,
-  ready, blocked, found, failed, ...); a message with no blocks that only
-  says so is a no-result wake-up. A watch or monitor under Still running is
-  no Running row unless it found something. Something ready for him to
-  judge is an outcome. Panes stored before this are read the same way when
-  listed; the file is not rewritten.
-- A "Still waiting" line that repeats open asks in fewer words ("Still
-  waiting: your Approve on #182, the bucket name") never replaces them and
-  adds no row: each part of the line (split at commas, "and", "plus") that
-  names the same pull request, or holds every word of an open ask, is that
-  ask asked once more, with its fuller words, options and pick kept. One
-  line naming several asks matches each; a part that names none is an ask
-  of its own. A report with a result that names no asks still closes them,
-  but the pane keeps the closed asks (at most eight, not shown), so the
-  agent's next Still waiting line brings back the fuller ask with its count.
-  The user's message, the session ending or another session in the pane
-  clears them.
-- A message that says nothing came of the turn ("Nothing finished yet since
-  the last report", "The watch is re-armed; nothing new", "Still waiting:
-  ...") is no result: it makes no Finished line, is not counted and takes
-  over no subject. What it says still runs or still waits for goes to
-  Running and Needs you as any report's does, and when it names neither,
-  the asks and Running stay as they were. Only the opening line's first
-  sentence decides it, so "Nothing new on #191 yet. Merged #190." is no
-  result: a later sentence is often a plan ("I'll check again in 30
-  minutes."), and a result goes first or in a Changed block. A "Waiting
-  for your answer." that names no ask is no ask either: the open asks stay.
-- Finished is a summary of what was done (owner's third round, 30 Nov 2026:
-  an hour of one coordinator's work gave seven tall rows, several about the
-  same pull request; and 3 Dec 2026: "this should feel much more like a
-  summary of what was done"). The unit is a result, not a message: each line
-  of a report's Changed block is one result, a report with no blocks is one.
-  A result's subject is the pull request or issue the result itself names
-  (the same number in the same repository), else its bold lead phrase within
-  its session, else its session (`src/shared/catch-up-summary.ts`, plain
-  rules, no model). A pull request named in what a message asks or says
-  still runs sets no subject. The newest result about a subject gives the
-  line, in that result's own words (its first sentence), with a quiet state
-  word when it says merged, approved, failed or waiting, and "N updates"
-  when older results exist. Addresses and brackets holding only links or
-  numbers are left out of a line (the tag shows the number, the opened row
-  the links). Newest subject first, at most five lines, the fifth "and N
-  more" past that; one quiet line above says "7 updates from 1 session,
-  since 17:12", counting the results listed.
-- A line's words, its tag first, wrap to two lines before they end in an
-  ellipsis (3 Dec 2026: cut on one line, "Builder 2 is done: the planting
-  calendar ..." and "Merged th..." read as fragments, not a summary). The
-  state word, "N updates" and the session's name go on one quiet line under
-  the words, as a Needs you row's details do, so at any width they never
-  take the words' room; a closed line is no taller than a Needs you row.
-  The session's name shows only when the lines come from two or more
-  sessions: with one, the count above already says so.
-- A line opens like any row, on the report of its newest result, then
-  "Earlier": the older results as one-line rows (time, their own words),
-  each opening its report. Up and Down move between the lines. Notes stored
-  before results were read this way are read the same way when shown;
-  nothing in the file is rewritten.
-- A row opens in place on a press (click, Enter, Space; `aria-expanded`), one
-  at a time, not saved: the text in full with its lists, bold, code and links
-  (through the terminal's link menu and routing), the Verified lines under a
-  label, where it came from, and the note's own Got it and Explain more.
-  Nothing answers for the user. The text is Markdown drawn with the
-  preview's remark plugins and sanitizer, loaded on the first opened row
-  (plain lines show until then): no raw HTML, no picture fetched, no
-  diagram. A table is a grid while the panel is 420 px or wider and has at
-  most three columns, else one record per row (the first cell as title,
-  then each column name and value). Headlines, summary lines and the
-  Explain more quote stay plain text: no pipes, quote or heading marks.
-- It lists the notes of the session in the focused pane, its name on one
-  quiet line at the top (owner, 1 Dec 2026: the notes of every session at
-  once read as noise). The count is the open asks of what is listed. When
-  other sessions have open asks, one quiet line under the lists says "N asks
-  in other sessions" and opens to list them, each named; pressing one goes
-  to its pane, where it is listed and open. With no agent in the focused
-  pane (a shell, a file, a diff), every session is listed, each row named,
-  and opening a row also goes to its pane. No row has a Go to session button.
-- Every ask and every Finished line (a subject's line, and each report under
-  Earlier) has its own Got it and Explain more, in its open row only, at the
-  end of the note: Enter opens the row, then Tab reaches them after the
-  note's links. A closed row is only a press to open (its text, its mark, its
-  counters), with no button on it, pointed at or focused (owner, 1 Dec 2026:
-  a Got it beside a closed row was pressed when the row was meant to open).
-  Opening a row can bring them under the pointer (the open row above closes,
-  or the list narrows to the session pressed), so a second press within a
-  second at the same point, or any double click, does not press them. Got it
-  takes that note alone (a subject's line takes its results: a report all of
-  whose listed results are among them goes, else only those results are
-  marked done, and its other results keep their lines): a report goes,
-  an ask stays out of the list while it is the same ask. It tells the agent
-  nothing; the panel's state keeps which note and when. Focus goes to the row
-  now in its place. The Got it at the foot is every listed note.
-- Explain more sends one line to the session (mailbox or typed, see docs) that names the note by kind
-  and local time and quotes its headline: `Explain more, simply, your ask
-  from 12:05: "..."`, or `your report from ...` (a subject's line: its newest
-  report). The quote goes past a short or empty first sentence ("Nothing
-  now.") up to 200 characters, cut at a word with an ellipsis; the line has
-  at most 260 characters and no control, bidi or invisible characters, and
-  quotes inside the note stay as written. It goes through the path a session
-  message takes: queued behind a running turn like a typed message, never an
-  interrupt. Not
-  into a question the agent shows on screen, a sleeping pane or a draft Codex
-  would send with it; the row then says why. A second press within a minute
-  sends nothing. The row says "asked to explain" until that session's next
-  report, and the line's own prompt answers none of its asks.
-- An agent reads its own notes when it wants, never pushed:
-  `codara_catch_up_read` (docs/mcp-tools.md).
-- You asked (owner, 1 Dec 2026: "what I asked and the answer appears once the
-  model answers me"): a group under Needs you, newest first, with the
-  questions the user typed to the session himself
-  (`src/shared/catch-up-asked.ts`, plain rules). A question is a prompt he
-  sent with Enter from the keyboard in that pane (no line Studio typed, no
-  session message, no brief on the command line, no mailbox wake) whose text,
-  code and web addresses aside, has a "?" ending a sentence; not a slash
-  command or a shell line. A long message with several questions is one row,
-  its first question the headline. The row says "waiting for the answer"
-  while the turn runs; a prompt sent before the answer joins it, and the
-  turn's final message answers them together, its first sentence on the row
-  (two lines at most), the whole as Markdown when opened under "Your
-  message" and "Answer". What the reply asks back stays under Needs you
-  alone: the answer leaves out its Need from you block, Still waiting lines
-  and closing question, and a reply that only asks back takes the row away.
-  Esc or Ctrl+C before the answer closes it as stopped at the next prompt, or
-  when a turn no prompt started ends (Claude Code reports nothing for a
-  stopped turn); a turn with no message or an ended session closes it with
-  a line saying so. The turn that
-  answers adds no Finished row unless it is a work report with Finished
-  lines. After /clear or a restart, the first typed prompt starts the new
-  session's rows. Only its open row has a Got it, no Explain more; nothing is
-  sent to the agent, and its read tool and Got it record leave the group out.
-  At most 10 per session, kept in `catch-up.json`; a closed one goes after
-  14 days. Codex reports no prompt text, so it has none. The other placement,
-  the top of Finished with a mark, is drawn in pull request 390 for the owner.
-- No tooltip carries a row's content: what a row says is on the row or in it
-  once open.
-- Got it at the foot marks what is listed as read: Finished items go, questions stay,
-  shown as seen, with a grey dot instead of yellow. Nothing that arrived after
-  the screen was drawn is marked.
-- Colour only for what needs the user: the count and the dot of an unseen
-  question in `--warn`, finished ticks in `--ok`, everything else muted ink.
-  Rows reuse the Agents tab's spacing and the rail's badge.
-- Off, nothing listens to the agents' reports and the panel's code is not
-  loaded. On, its state lives in `<codara home>/catch-up.json` and survives a
-  restart; closing a pane removes its entries.
+  end-of-turn message and his prompts (`src/shared/catch-up.ts`,
+  `src/shared/catch-up-asked.ts`, `catch-up-thread.ts` in the panel's folder).
+  The parser reads bold headings Changed, Verified, Still running and Need
+  from you with numbered or bulleted items, other words for the same blocks
+  (Summary, Open questions, In progress) and single `Still waiting:` lines. A
+  message with no such block gives its first sentence as its result, and a
+  closing question as an ask.
+- Scope: the agent session of the pane in focus. A tab with no agent in focus
+  (a shell, a file, a diff, a page) keeps the agent pane focused last in this
+  workspace, its name quiet in the header, so the panel does not empty when he
+  opens a file. With no agent pane focused yet, the panel is its header line,
+  "Nothing new", with no chevron and no divider to drag.
+- The thread: every prompt he typed from the keyboard in that pane opens an
+  exchange (no line Studio typed, no session message, no slash command or
+  shell line). Prompts sent before the answer are one question, drawn as one
+  bubble with their paragraphs kept: Esc or Ctrl+C in between stops nothing
+  in the panel, so there is no "Stopped" row. The turn's final message is the
+  one answer, on the left, with a state label (Done, Answered, Working, Asked
+  you, Failed) and its first sentence in bold as the verdict, then the rest
+  of its opening paragraph and what follows (lists, tables, code) as
+  Markdown, clamped to about six lines. An answer that opens with a section
+  title ("**Changed**", "## Summary") takes its first line under that title
+  as the verdict. Links in it open through the terminal's link menu and
+  routing.
+- A later end-of-turn message no prompt started (a wake-up after background
+  work) adds a "+ New" line to the newest answer (its first sentence), never a
+  second bubble; at most five are kept. One that says nothing new (no result,
+  or only that work started or goes on) only raises the "N quiet updates"
+  count on the bottom line. With no exchange yet, a wake-up starts one with no
+  prompt. Labels: Asked you while an ask from the newest answer is open,
+  Failed when its newest line says something failed (not "no test failed"),
+  Working while the agent works on the newest exchange (a working line that
+  began before the answer came is that answer's turn, held by the rail, and
+  does not count) or its newest line only says work goes on, Done when it
+  says something was done (merged, released, fixed, renamed, ...), else
+  Answered.
+- Your move: one card per open ask, the question first, then the rest of the
+  ask's own words, its options (at most four, then "+N more") and the agent's
+  pick, and "asked 3 times since 2h ago" when asked again. A prompt the agent
+  shows in its pane (a permission, a choice, trusting a folder) is a card
+  too, for as long as it is up: it goes the moment the agent takes the
+  answer and works again, ends its turn or its pane closes, not a minute
+  later, and an alert for it he has not seen keeps the rail's needs you but
+  not the card (9 Dec 2026: a trust question answered at once stayed a card,
+  counted in the header, while the agent answered prompts). The panel has one
+  scroll (10 Dec 2026: the cards sat above the thread with a scroll of their
+  own, and the owner wanted "all one single scroll"): the cards end the
+  thread, after its newest exchange, which is where the thread opens, and the
+  header's count says how many there are when they are out of view. With no
+  card, one quiet line there says "Nothing needs you in this tab."; with no
+  card and no thread, a calm card says "You're caught up".
+- An ask stays open until it is settled (9 Dec 2026: agents reprinted every
+  open ask in every message, 3.4 times per ask, because a report that left
+  one out closed it). A report adds its asks and never closes one by leaving
+  it out; a question asked again is one card. An ask closes when the agent
+  writes `Withdrawn: <ask>` or `Answered: <ask>`, when the session ends, or
+  when he writes in the pane. Only another wording of an ask is that ask. At
+  most 20 asks per pane. The answer leaves its asks out: they are cards.
+- Only what matters (owner, 3 Dec 2026): filler before an ask ("Still
+  waiting:") is cut; a "Still waiting" line that repeats open asks adds no
+  card; a line under Need from you that says nothing is needed is no ask; a
+  message that says nothing came of the turn is no result.
+- While you were away: when he comes back to the tab after more than 10
+  minutes out of focus (another pane in front, or the window without focus),
+  a box at the top says "While you were away · 14 min" with at most three
+  lines: the headlines the thread and the cards already show (an ask's
+  question, an answer's or a "+ New" line's first sentence), each with its
+  state dot, an ask first, then a failure, then the newest. Only what came
+  while he was away; nothing when nothing came. It stays for that visit.
+- New since you looked: one line, "New since you looked", before the first
+  answer or "+ New" line that came after he last had this tab in front
+  (inside an older answer when only its "+ New" lines are new). His own
+  prompts are not news. It replaces Got it: nothing is marked by hand. When
+  he last looked is saved per pane in localStorage when the pane leaves the
+  front or the window loses focus; never looked, no line. When what came is
+  taller than the thread, it opens at that line instead of the bottom.
+- Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
+  ask scrolls that tab's terminal to where it was said and lights the line
+  for a moment (`terminalReveal.ts`); a tab not in front is brought to
+  the front first. The terminal looks for the words' start in its own
+  scrollback, newest first (Markdown marks, box lines and the TUI's bullets
+  aside, a line read with the next), so nothing is marked while the agent
+  writes. Scrolled out of the scrollback, or never printed: only a quiet "No
+  longer in the terminal" under the line for four seconds. Claude Code draws
+  its own full screen and keeps its transcript inside itself, so a press
+  there turns its own view: the pane sends the wheel reports his mouse
+  wheel sends over that view, a step at a time, and reads the screen after
+  each, until the words are below its top rows (where Claude Code pins the
+  prompt of the section in view), then lights them. Up first; at the top of
+  the transcript it turns back down, so a line below the view (he had
+  scrolled up) is found too. At most 60 steps and 8 seconds; his own key or
+  wheel, or a newer press, ends it. Nothing but wheel reports is sent, so his
+  draft and a running turn are untouched, and the view stays where the line
+  is: his next wheel turn or Ctrl+End takes it back to the live end, as
+  after scrolling it himself. While the agent shows a prompt in its pane (a
+  permission, a choice) nothing is sent at all: a wheel there could move the
+  prompt's selection, and his next Enter would pick another answer. Not
+  reached, a prompt up, or a full-screen program that does not read the
+  mouse (the wheel would be arrow keys there): "Not on screen: scroll up in
+  the terminal". A link in an answer opens instead; a press that ends a
+  text selection is none. This is the panel's only interaction.
+- The bottom line: what still runs in this tab, the agent's live line with
+  how long it has worked, else the one thing its last report says still
+  runs, else "N things running in this tab", else "Nothing running".
+- The panel never changes while the pointer or the keyboard is in it, and the
+  link menu holds it too: what arrived waits until they leave. One agent's
+  live line changes at most once a minute (`throttleCatchUpLive`); a prompt
+  in its pane shows and goes at once.
+- Colour only for state: a warm card for Your move, a red edge for Failed, a
+  green bar for "+ New" (red when that line is what made the answer Failed),
+  muted ink for the rest.
+- At most 20 exchanges per session, kept in `<codara home>/catch-up.json`
+  with the panes' asks and reports; it survives a restart and closing a pane
+  removes its entries. A plain instruction's result is still a Finished
+  report for `codara_catch_up_read` (docs/mcp-tools.md); the panel no longer
+  draws Finished, and the Got it and Explain more paths are unused.
 - On, a finished agent whose last report leaves a question open counts as
-  Needs you in the Agents tab and on the rail, with that question as its line
-  (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep:
-  asleep wins there ("Sleeping agents in the rail"). The tab's design does not change; off,
-  the board is built exactly as before.
+  Needs you in the Agents tab and on the rail, with that question as its
+  line (`openQuestions` in `buildAgentBoard`), unless Codara put it to sleep.
 - It is a section of the side panels like Workspaces, Source Control and
-  Explorer, with their header, divider and drop indicator: the header folds
-  it, dragging the header moves it within or across the two panels, and the
-  line above it sets its height (16px per arrow key, 64 with Shift, once
-  focused; the other dividers have no keys yet). Its height is its own, in
-  pixels, not a share of the split, so the sections beside it divide their
-  panel as before. It is at least 96px open, and never leaves an open
-  neighbour under 140px (the strip an attached folder leaves the Explorer).
-  Fold, height and place are saved with the panel layout, for all
-  workspaces, as the other sections' are.
-- With nothing to show it is its header line, "Nothing new", with no
-  chevron and no divider to drag.
-- Got it writes the session's record to
-  `<codara home>/workspace-data/<workspace>/catch-up/<session id>.json`
-  (format in docs/on-your-machine.md), so the agent can see what was read.
+  Explorer: the header folds it, dragging the header moves it, and the line
+  above it sets its height (at least 96px open, never leaving an open
+  neighbour under 140px), saved with the panel layout.
 
 ## Soft depth, edge to edge (2026-11)
 
@@ -2151,3 +2137,437 @@ or more. Only the lanes fell under them.
   Workspace rail while other branches rework them, and the step digits) are
   the `ALLOWED` list at the top of the spec, each with its reason.
   `TEXT_EDGE_SHOTS` and `TEXT_EDGE_REPORT` write the pictures and every gap.
+
+## Viewer bar and View menu (2026-12)
+
+**Chosen:** every file viewer gets one short bar and one menu (variant B of
+the menus design round). On the bar's right end, in this order: the type's
+own control (Preview / Edit, Table / Source), a **zoom chip** ("100%", always
+shown, a click goes back to how the file opened) and a **View** button (eye,
+the word "View", a small arrow). View opens the **View menu**, which holds
+everything else the tab can do, in sections that keep one order in every
+type: **Zoom**, **View**, the type's own section, **Share**, **Tools**. The
+parts live in `src/renderer/src/components/viewer-bar/` (`ViewerBar`,
+`ZoomChip`, `ViewMenu`, `menuModel`); a viewer hands its zoom and tools up
+through `viewerControls` and the tab builds the menu (`fileMenus` for
+Markdown, HTML and code or text, the first three types to move).
+
+**Why:** the owner (2026-12-09) found a "100%" button beside the minus and
+plus he already had, and asked to rethink the sub-menus of every file type
+and the browser so they look good. Each viewer had grown its own toolbar,
+footer and words; the same action sat in different places and names. He
+picked B and its chip and word variants ("B is also my favourite", "yes
+looks good").
+
+**Rejected:** a Fit button on the bar (a viewer that fits does it on open,
+and the chip resets to that); minus and plus on the bar (the menu and the
+keys have them, the chip shows the level); an icon-only View (the word
+is shown while there is room).
+
+**Rules it implies:**
+
+- Section order is fixed: Zoom (or, for video and audio, the playback
+  sliders), View, the type's section, Share, Tools. An empty section is not
+  drawn. A type never reorders them.
+- The same action has the same words and icon in every type (Word wrap,
+  Full screen, Share as link, Copy source, Copy path, Reveal in Finder / File
+  Explorer / File Manager, Find, Reload, Developer tools).
+- A row shows its keys right-aligned, one cap per key, only where those keys
+  work in that tab today (F11 only in the code editor, no F12 for a file,
+  no Ctrl R for an HTML file's page). A row carries its binding's chord, and the shortcuts
+  table's helpers (`chordToDisplay`, `chordToAria`) give both the caps and
+  the `aria-keyshortcuts` screen readers hear.
+- A right end column holds a toggle's check mark and a sub-menu's arrow, so
+  labels and keys line up across rows.
+- A sub-menu opens to the left of the menu, level with its row (View sits at
+  the pane's right end). When the pane leaves no room (480 px), it drops under
+  its row, inside the menu. It stays inside the pane (`placeSubmenu`).
+- The chip is always shown, 100% too, and a click resets. Its name says so
+  ("Zoom 110%, reset"). Minus and plus are in the menu's Zoom row, which
+  keeps the menu open so the level can be stepped and read.
+- View shows its word, and only its eye and arrow when the bar is under
+  400 px wide. A row that copies says "Copied" on the View button for a
+  moment and to screen readers.
+- A row that ran gives focus back to where it was before the menu opened
+  (the editor, the page), so typing and the zoom keys keep landing there.
+  Escape closes the menu (not full screen) and returns to View, or to the
+  viewer when a zoom step ran from the menu, so the next zoom key zooms
+  the document and not the window; a click elsewhere, another pane's View
+  too, leaves focus where it lands. The menu closes when its tab is hidden
+  (`shown`, which every viewer must pass).
+- Menus are solid surfaces from the existing tokens and menu parts
+  (`spark-menu`, `bp-menu`, `spark-kbd`); nothing here adds a colour.
+- Rows are only actions the tab already has; a new action is its own
+  decision, added to the type's section or Tools in this order.
+- PDF and Word (first new rows, 2026-12-10): **Whole page** heads View,
+  above Full screen. It is a toggle: on, the zoom fits the whole first page
+  in the pane (height and width, the pane's padding kept free), follows the
+  pane as the width fit does, and shows the page being read from its top.
+  The chip shows the level it gives ("62%"); a zoom step goes on from that
+  level and turns it off; Whole page again comes back to it; Whole page while
+  on, the chip or Ctrl 0 go back to the width the file opened at (a PDF's
+  fitted width, a Word page's own size). It rides on the tab's saved zoom
+  (`page: true`), so a tab or workspace switch and a restart keep it. Below
+  50% the zoom out stops at Whole page. No key is shown: none is bound.
+  `tests/e2e/viewer-bar-documents.spec.ts` runs it in the built app.
+- **Copy text** heads Share on both, and Word adds **Copy as Markdown**
+  under it; both sit above Copy path and say Copied as it does. Copy text is
+  the whole document: a PDF's pages one blank line apart, a Word document's
+  paragraphs one per line (bullets and numbers kept, a table's cells a tab
+  apart). Copy as Markdown reads the .docx package itself, not the drawn
+  pages: headings (from the style's name or outline level), bullet and
+  numbered lists nested by level, tables with the first row as header, bold,
+  italic and outside links; headers, footers, notes and pictures are left
+  out. A document with no text (a scanned PDF, a Word file of pictures)
+  leaves the clipboard as it was and the bar says No text to copy. The file
+  is read again at each copy, so an open tab keeps no copy of its bytes.
+  `scripts/test-document-text.cjs` checks both texts;
+  `tests/e2e/viewer-bar-documents.spec.ts` runs the rows in the built app.
+- `scripts/test-viewer-menu.cjs` checks the order, the placement and the
+  rows of each type; `tests/e2e/viewer-bar-menu.spec.ts` proves every old
+  action on Markdown, HTML and code tabs is in the bar or menu and works,
+  and where focus lands, in one pane and in two.
+
+### New rows for data and board tabs (2026-12, round 2, first cut)
+
+**Chosen:** the first new actions in these menus, from the round 2 list the
+owner approved ("yes looks good!"): **Copy as Markdown table** in Share on a
+CSV table and a spreadsheet, **Freeze top row** in a spreadsheet's View, and
+**Copy as Markdown** in a board's Share. The Markdown is built in
+`viewer-bar/markdownCopy.ts`.
+
+**Rules it implies:**
+
+- A copy row is first in Share, before Copy path, and goes through the
+  tab's copy (`FileTabBar.copyText`), so the View button says "Copied" as it
+  does for Copy path.
+- A table copy is the table as shown: a CSV table's shown columns, its
+  search and its sort, and its header row (or the "Column A" names when the
+  first row is not a header); a spreadsheet's current sheet, its first row
+  as the header (a blank cell there is named by its column letter). A cell
+  shows what it holds: a backslash, Markdown's marks (`` ` * _ [ ] ``), HTML's
+  `< >` and a pipe are escaped, and a line break is `<br>`, so a cell stays
+  one cell. Leading and trailing spaces are kept in the text, but every
+  Markdown renderer drops them; that is accepted (no `&nbsp;`).
+- A copy holds at most 1,000 rows and 500,000 characters. A table longer
+  than that says "First 1,000 rows" on the row before it runs, and the copy
+  ends with a line naming the rows it holds ("First 1,000 of 1,199 rows.").
+- A board copy is an outline for agents: the title, the summary, then each
+  card in reading order (top to bottom, then left to right) with its kind,
+  its text and sources as paragraphs of its item, and the cards it links
+  to (with the link's words). Cards with no link are listed too; a link to
+  a missing card is left out. It copies the board as it is on screen,
+  unsaved edits included.
+- Freeze top row moves the sheet's first row into the fixed header, under
+  the column letters, with the header's firmer line under it. It is a
+  toggle that keeps the menu open, has no keys, and is kept on the tab
+  (`EditorViewState.freezeTopRow`), so it survives a tab switch, a
+  workspace switch and a restart.
+- `scripts/test-viewer-menu-copy.cjs` checks the copies and the rows;
+  `tests/e2e/viewer-bar-data-copy.spec.ts` runs them in the built app and
+  checks Freeze top row across a tab and a workspace switch.
+
+### New rows: the code editor (2026-12-10)
+
+**Chosen:** the first cut of new rows the owner approved for code and
+text (the round 2 page, "yes looks good!"). Wherever the code editor is on
+screen in a tab with the bar (a code or text file, and Markdown or HTML in
+Edit), its menu adds: the **Zoom** row and the chip, which size the
+editor's text (100% is its 13 px); **Full screen** in View on F11; **Copy
+source** in Share; **Go to line** in Tools on Ctrl G.
+
+**Why:** the text was fixed at 13 px and only the whole window zoomed; code
+had no full screen while every other viewer had one; copying a file meant
+select all; CodeMirror's Go to line was bound to a chord nobody knew.
+
+**Rules it implies:**
+
+- The text size is kept per tab (`EditorTab.view.editorZoom`, beside the
+  preview's `zoom`), so it is back after a tab or workspace switch and a
+  restart. Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+wheel size the text only while
+  focus is in the editor; with focus elsewhere they zoom the window as
+  before (`zoom-router`).
+- F11 and Ctrl G are the editor's own keys (its keymap), so they act only
+  in the focused editor: a terminal keeps Ctrl G (an agent CLI's external
+  editor) and both keys, a browser tab keeps F11. Ctrl G sits above the
+  find bar's Ctrl G (find next on Windows and Linux, where F3 and Enter
+  still do it); on a Mac Cmd G stays find next.
+- In the editor's full screen, Escape stays the editor's (Vim, find,
+  completion, the Go to line field) and F11 leaves; its row shows F11 both
+  ways. A preview's full screen still leaves on Escape.
+- Go to line asks in CodeMirror's own dialog under the text, drawn with the
+  find bar's field and button tokens.
+- `tests/e2e/viewer-code-rows.spec.ts` proves each row, the level through
+  tab and workspace switches, the window's own zoom keys, and that a
+  terminal still receives Ctrl G and F11.
+
+### New rows: the Markdown preview (2026-12-10)
+
+**Chosen:** the Markdown rows of the same first cut. **Outline** in View
+(the preview only): the headings of the rendered document as a list beside
+the text; a click scrolls to one, and the one at the top of the view is
+marked. **Copy as rich text** in Share (any Markdown tab): the rendered
+document as HTML for mail and documents.
+
+**Why:** a long document had no map and no way to jump; pasting a Markdown
+file into mail gave its raw marks.
+
+**Rules it implies:**
+
+- Outline is kept per tab (`EditorTab.view.outline`), so it is back after a
+  tab or workspace switch and a restart; it has no key.
+- Its list is read from the rendered headings (h1 to h6, so headings in raw
+  HTML count too) and read again when the text changes. The read is a
+  passive effect: when a tab comes back from another workspace, React
+  re-attaches the text's ref after the outline's layout effects.
+- The outline uses the preview's tokens only (`--rule-soft`, `--panel-2`,
+  `--accent-soft`, `--accent-text`, `--focus-ring`); the current heading is
+  `aria-current="location"`.
+- Copy as rich text renders with the preview's plugins and sanitizer, with no
+  page styles (mail and documents bring their own), and puts the Markdown
+  source beside it as the plain text; where the clipboard takes no HTML it
+  copies the source alone. Diagrams stay as their source and local images
+  keep their relative paths.
+- `tests/e2e/viewer-markdown-rows.spec.ts` proves both rows, the outline
+  through tab and workspace switches, and the clipboard's HTML and text.
+
+### New rows on images, video and audio (2026-12)
+
+The first cut of new rows the owner approved on the round 2 page ("yes
+looks good!").
+
+- Image: **Background** in View, after Actual pixels, a sub-menu of
+  Checkerboard (the default, as before), Light (white) and Dark (black), so
+  a transparent picture can be judged on the page it will sit on. These two
+  are the picture's ground, not the app's: they stay white and black in
+  either theme, and only the image's own box takes them.
+- Image: **Copy image** first in Share: the picture itself as a PNG (drawn
+  from the file's bytes, so a remote file copies too), and View says
+  "Copied" with a check mark, or "Copy failed" without one, through the
+  tab's one notice as the other copies do; a copy still running after
+  0.4 s, or at once a picture over 10 megapixels, says "Copying..." there
+  until its result replaces it (a 39-megapixel PNG takes 1.2 to 3.4 s).
+  A PNG goes on as its own bytes;
+  a picture of any type over 40 megapixels is refused, before its file is
+  read, rather than stall the app. Off until the image has loaded.
+- Video and audio: **Speed** (a sub-menu of 0.5× to 2×, the value shown on
+  the row and on the speed chip) and **Loop** (a toggle) in Playback, after
+  the volume. A speed set in the player's own menu or by the chip is the
+  same speed, and is kept the same way.
+- What these rows set rides on the tab's view record (`EditorViewState.media`
+  in `tabs/editorView.ts`), as the zoom does: it is still set after the tab
+  is left and after a workspace switch, which unmount the viewer. A file
+  opened in another tab starts with the defaults.
+- `tests/e2e/viewer-media-rows.spec.ts` proves each row in the built app,
+  the clipboard's picture included, and that it is kept.
+
+### Slides, first new rows (2026-12-10)
+
+The owner said "yes looks good!" to the page of new rows; a slides tab gets its first cut of them
+(`viewer-bar/slidesMenus.tsx`).
+
+- View, **Slide strip** (a toggle): small slides beside one large slide, in
+  place of the long column. A click, the arrow keys, Page Up and Down, Home
+  and End pick the slide, and the page field follows it (typing in the field
+  picks too). It opens on the slide being read; turned off, the column comes
+  back on the slide picked. The large slide is the deck's own drawing with
+  the others hidden, so Find and the zoom work on it unchanged.
+- View, **Whole slide** (a toggle): PDF's and Word's Whole page under a
+  slide's name and icon, one fit model for the three. On, the zoom fits the
+  whole slide in the pane, not only its width, follows the pane and shows
+  the slide being read from its top. The chip shows its level ("56%"), a
+  zoom step goes on from there and turns it off, and the chip's reset goes
+  back to the width (100%). There is still no Fit button.
+- A new **Present** section (the type's own section, between View and
+  Share), **From the start**, F5: the slides full screen, one at a time,
+  over the whole window. The arrows, Space, Enter and a click go on;
+  Backspace and a right click go back. Escape leaves, and the tab is as it
+  was (layout, zoom, its own full screen) on the slide the show ended on, as
+  PowerPoint does. F5 is bound by the deck itself, on its own keydown, so it
+  runs only while a slides tab has focus and never takes the key from a
+  terminal, an editor or the browser pane; the menu shows it because it is
+  really bound, and shows no key once the shortcuts table binds F5 to a
+  command (the app then takes it first). The deck follows the show, so a
+  show whose tab leaves the front (the next tab, a workspace switch, a file
+  an agent opens) ends with the deck on the slide shown, and a reload of the
+  file keeps the slide.
+- Share, **Copy text**: every slide's text, slide by slide ("Slide 1", then
+  its paragraphs; a table row as `a | b`; chart labels left out), with
+  "Copied" on View, or "No text to copy" and no check mark for a deck with
+  no text, the clipboard left as it was (as a PDF's Copy text does).
+- Whole slide rides on the tab's saved zoom (`page: true`), as Whole page
+  does; the strip and the slide picked in it ride on the tab beside it
+  (`EditorViewState.slides`: a strip is not a zoom). A tab switch, a
+  workspace switch or a restart brings both back.
+- `scripts/test-viewer-menu-slides.cjs` checks the rows, the two fits, the
+  strip's keys and what is saved; `tests/e2e/viewer-bar-slides.spec.ts`
+  runs each row in the built app, through a workspace and a tab switch.
+
+### Open in default app (2026-12-10)
+
+**Chosen:** one row in Share on Markdown, code and text, PDF, CSV,
+spreadsheet, Word, slides, image, video and audio (round 2, "yes looks
+good!"), between Copy path and the reveal row on all ten. It opens the
+tab's file in the system's app for its type. No key, chooser or setting.
+
+**Rules it implies:**
+
+- Opening a file runs whatever is registered for its type, and an agent
+  can write any file into a workspace, so a click must never run a program
+  or a script. The check is in main (`src/main/open-in-app.ts`), never
+  only in the renderer.
+- The types are an allow list in one shared table
+  (`src/shared/open-in-app.ts`), read by the renderer to show the row and
+  by main before opening: the previewers' picture, PDF, video, sound and
+  Office types less those that carry macros (.docm, .xlsm, .pptm, ...)
+  and the slide show .ppsx, and text and source types.
+- Source types: one is on the list only when no common system or
+  installer registers it to run on a double-click. So .ts, .rs, .go, .c,
+  .java, .kt, .swift, .cs, .sql, .css and .txt, .md, .json, .yaml, .csv
+  are on it; .py (the Python launcher on Windows), .js (Windows Script
+  Host), .rb, .pl, .php, .ps1, .sh, every program type, HTML, SVG and XML
+  (a browser runs their scripts) and a name with no extension are not.
+  When in doubt a type stays out: a missing row is fine, a started
+  program is not.
+- Main opens only an existing regular file of a listed type under its own
+  name and under the file a link reaches (which is what opens), with no
+  executable bit (not checked on Windows) and first bytes that are not a
+  program or a script (`#!`, Windows, ELF, Mach-O), nor an old binary
+  Office file or RTF (Office opens those by content, macros included); a
+  .docx, .xlsx or .pptx must be a zip, and a .csv or .tsv must not start
+  with "ID" (Excel reads that as SYLK, which can carry macros, so a table
+  whose first header is "ID" is refused too). A Windows name ending in a dot or
+  a space or naming a stream, a network path (asked or reached through a
+  link) and a path the app may not read are refused.
+- Known limit: a macOS per-file "open with" attribute
+  (`com.apple.LaunchServices.OpenWith`) is not checked; git does not keep
+  it, and an agent that could set it can already run code.
+- Known limit: a .csv cell holding a DDE formula (`=cmd|' /c calc'!A0`)
+  can start a program from Excel, behind Excel's own prompts. Catching it
+  needs the whole file read, not its first bytes; dropping .csv from the
+  list is the owner's call.
+- A refusal says why on View: "Not opened: could run code", "File not
+  found", "No app for this file type".
+- Not on HTML (it has Open in browser), a board, the browser pane or an
+  SSH file.
+- `scripts/test-open-in-app.cjs` tries the script and program types and
+  the cases above; `tests/e2e/viewer-open-in-app.spec.ts` clicks the row
+  on the ten types with the system's open call replaced.
+
+### Remember the view per file (2026-12-10)
+
+**Chosen:** two rows in Settings, Editor, a new **Opening files** section,
+from the round 2 list the owner approved ("yes looks good!"). **Remember
+the view per file** (on by default): a file whose tab was closed opens
+again with the view it was left with, in the same workspace, another one
+or after a restart. **Markdown and HTML open in** Automatic, Preview or
+Edit: the first open of a file, or every open when remembering is off.
+Automatic is what the app did before (Markdown in Edit, HTML and SVG in
+Preview), so nothing changes until someone picks.
+
+**Why:** the owner read a Markdown file in Preview, zoomed, and found it
+back in Edit at 100% (2026-12-09). The view already rode on the tab, so a
+tab and workspace switch kept it; a closed tab took it away.
+
+**Rules it implies:**
+
+- What is remembered is the tab's whole record (`EditorTab.view`, through
+  `sanitizeEditorView`): mode, zoom, View toggles such as Freeze top row,
+  and where each surface was scrolled. A field a viewer adds to that record
+  is remembered with it, with no change to the store. It never holds what
+  the file contains.
+- The scroll is remembered too, as an editor keeps it: the file is the same
+  file, and the restore already lands by proportion when its length
+  changed. A link to a line still wins over it.
+- It covers every file type with a saved view, since they all keep it on
+  the editor tab: Markdown, HTML, SVG, code and text, CSV, PDF, Word,
+  slides, spreadsheets and images. Video and audio keep none.
+- A new tab, or a preview tab taken over for the file, starts with the
+  file's record; a tab already open keeps its own. A tab that closes, or a
+  preview tab taken over for another file, hands its record to the store
+  even when nothing changed since (a tab set before this setting existed).
+- A record with no mode follows **Markdown and HTML open in** as it is
+  now: a file read in the mode it opened in, without touching the mode
+  button, keeps no mode of its own. Each pane gets the choice from the
+  window, already loaded, so a file never shows the other mode first.
+- The store is one list in `localStorage` (`spark.fileViews`), beside the
+  tab layouts, for every workspace (`tabs/fileViews.ts`). It keeps 500
+  files; the one set longest ago goes first. A file over SSH keeps its host
+  in its path, so it never shares a local file's record.
+- Off, nothing is read or written, and what was remembered is dropped. A
+  tab still keeps its own view through switches and a restart.
+- `scripts/test-file-views.cjs` checks the store and the preferences;
+  `scripts/test-editor-open-mode-ui.cjs` that a new pane opens straight in
+  the chosen mode; `tests/e2e/file-views-remembered.spec.ts` runs it in the
+  built app.
+
+### Browser default zoom (2026-12, round 2)
+
+**Chosen:** two rows in Settings, Browser, Zoom, from the round 2 list the
+owner approved ("yes looks good!"): **Default zoom** (90%, 100%, 110% or
+125%; 100% unless changed) and **A zoom applies to** (This tab, the
+default, or The whole site).
+
+**Why:** the owner asked what to do "when in a browser what if I want to
+zoom in", and for a few more settings. A browser has both: a default page
+zoom, and a zoom that sticks to the site.
+
+**Rules it implies:**
+
+- A new browser tab opens at the default level. A tab saves the level it
+  opened at with its record, 100% too, so an open tab keeps its level when
+  the default changes; only a tab with none saved opens at it.
+- A reset goes to the default level, not to 100%, as Ctrl+0 does in a
+  browser: the chip's click, the View menu's level row and Ctrl+0 (Cmd+0)
+  alike. The chip and the row say where ("Click to reset to 110%").
+- With the whole site, the level belongs to the page's site, keyed as
+  Chromium keys its own zoom (the session and the host), so the app's level
+  and Chromium's never disagree. A level set there is the level of every
+  tab on that site, the next visit and after a restart; a site with none
+  of its own shows the default, and a reset forgets the site's level.
+  Switching to the whole site moves open tabs to their site's level.
+- The per-site levels hold only the site key and the level, at most 200
+  sites (the one set longest ago goes first). A logged-out tab's session
+  lives in memory, so its levels last for the run only.
+- An HTML file tab keeps its own zoom, which resets to 100%: these
+  settings are the browser's.
+- An agent's screenshot and pointer input already scale by the page's zoom
+  (`preview-input.ts`, `preview-target.ts`), so a default other than 100%
+  shifts neither; `tests/e2e/browser-default-zoom.spec.ts` checks both at
+  110%, and the levels, reset and both scopes across two tabs and a
+  restart; `scripts/test-browser-default-zoom.cjs` checks the pure parts.
+
+### HTML files at phone, tablet and desktop widths (2026-12-10)
+
+**Chosen:** from the round 2 list the owner approved ("yes looks good!"),
+an HTML file's View menu in Preview gets **Phone, tablet and desktop** in
+its View section, above Full screen: the browser pane's row, with its
+words and icon, and its sizes view (`Preview/capture/ResponsiveView`)
+mounted over the page as the browser pane mounts it. Choosing it again, the
+view's close button or Escape in the view goes back to the plain preview.
+
+**Rejected:** a second sizes view for files; custom widths, device names,
+rotate or a key for this row (none is bound, so none is shown).
+
+**Rules it implies:**
+
+- One sizes view for both. It takes a URL, so the file's own `file://`
+  address (with the preview's change stamp) is all it needs; the view
+  itself did not change. The sizes, their editor and the light or dark
+  switch are the same ones the browser pane uses and keeps.
+- No more rights than the preview: each size is a webview guest like the
+  preview's own (context isolation, no preload, no popups, the default
+  session), and the window's attach guard strips Node and any preload from
+  both. A link followed in one size takes the others with it; the tab
+  stays on the file.
+- As in the browser pane, the page under the view stays loaded and the
+  zoom chip and the Zoom row keep working on it; the sizes are not zoomed.
+- It is kept per tab (`EditorViewState.responsive`, only true is kept), so
+  a tab switch, a workspace switch and a restart keep it, and with Remember
+  the view per file it comes back when the file opens again. Edit has no
+  row; back in Preview, the sizes are back. A tab off screen runs no sizes.
+- A page over SSH has no preview, so no row.
+- `scripts/test-viewer-menu.cjs` checks the row and its words against the
+  browser pane's; `scripts/test-editor-view.cjs` and
+  `scripts/test-file-views.cjs` the saved field;
+  `tests/e2e/viewer-html-sizes.spec.ts` runs it in the built app.

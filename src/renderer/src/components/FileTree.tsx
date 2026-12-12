@@ -15,6 +15,7 @@ import {
   setExplorerClipboard,
   subscribeExplorerClipboard,
 } from "../lib/explorerClipboard";
+import { explorerOpenFolders } from "../lib/explorerOpenFolders";
 import SectionHeader, { type SectionHeaderDragProps } from "../panels/SectionHeader";
 
 // Tree row geometry. Hoisted to module scope so the values are shared by
@@ -169,24 +170,87 @@ type Node = (DirNode & { kind: "dir" }) | (FileNode & { kind: "file" });
 // async reload/watch path reconciles the snapshot with disk.
 const FILE_TREE_CACHE_LIMIT = 12;
 const fileTreeCache = new Map<string, DirNode & { kind: "dir" }>();
-const expandedPathsByWorkspace = new Map<string, Set<string>>();
 
+// A remembered folder that is not listed yet keeps its current state: it is
+// opened by openRememberedFolders once its children are loaded, so it never
+// shows as an open folder with nothing under it.
 function restoreExpandedPaths(cwd: string, node: Node): void {
   if (node.kind !== "dir") return;
-  if (node.entry.path !== cwd) {
-    node.open = expandedPathsByWorkspace.get(cwd)?.has(node.entry.path) ?? node.open;
+  const remembered = explorerOpenFolders.get(cwd);
+  if (remembered && node.entry.path !== cwd) {
+    node.open = remembered.has(node.entry.path) ? node.open || node.loaded : false;
   }
   for (const child of node.children) restoreExpandedPaths(cwd, child);
 }
 
 function rememberExpandedPath(cwd: string, path: string, expanded: boolean): void {
-  let paths = expandedPathsByWorkspace.get(cwd);
-  if (!paths) {
-    paths = new Set<string>();
-    expandedPathsByWorkspace.set(cwd, paths);
+  explorerOpenFolders.set(cwd, path, expanded);
+}
+
+// Where the list was scrolled and what was selected, per tree root, for the
+// remount on every workspace switch. In memory only, bounded like the tree
+// cache. `activePath` is the open file the tree last scrolled to, so coming
+// back does not scroll to it again over the person's own scroll.
+interface TreeView {
+  scrollTop: number;
+  selection: string[];
+  anchor: string | null;
+  activePath: string | null | undefined;
+}
+const treeViewByRoot = new Map<string, TreeView>();
+
+function rememberTreeView(cwd: string, patch: Partial<TreeView>): void {
+  const current = treeViewByRoot.get(cwd) ?? {
+    scrollTop: 0,
+    selection: [],
+    anchor: null,
+    activePath: undefined,
+  };
+  treeViewByRoot.delete(cwd);
+  treeViewByRoot.set(cwd, { ...current, ...patch });
+  while (treeViewByRoot.size > FILE_TREE_CACHE_LIMIT) {
+    treeViewByRoot.delete(treeViewByRoot.keys().next().value as string);
   }
-  if (expanded) paths.add(path);
-  else paths.delete(path);
+}
+
+// Folders remembered open come back (after a restart, or once the tree cache
+// dropped this root) as closed nodes that were never listed. List each one,
+// then its own remembered subfolders. A remembered folder its parent no longer
+// lists is forgotten without a word.
+async function openRememberedFolders(
+  cwd: string,
+  dir: DirNode & { kind: "dir" },
+  isCancelled: () => boolean,
+): Promise<void> {
+  const remembered = explorerOpenFolders.get(cwd);
+  if (!remembered || remembered.size === 0 || !dir.loaded || isCancelled()) return;
+  const listed = new Set(dir.children.map((child) => child.entry.path));
+  const gone = Array.from(remembered).filter(
+    (path) => parentPath(path) === dir.entry.path && !listed.has(path),
+  );
+  if (gone.length > 0) explorerOpenFolders.forget(cwd, gone);
+  const toOpen = dir.children.filter(
+    (child): child is DirNode & { kind: "dir" } =>
+      child.kind === "dir" && remembered.has(child.entry.path),
+  );
+  await Promise.all(
+    toOpen.map(async (child) => {
+      if (!child.loaded) {
+        try {
+          child.children = await loadDir(child.entry.path);
+        } catch {
+          // Possibly a passing failure (a remote path briefly unreachable):
+          // stay closed this time but keep it remembered.
+          return;
+        }
+        if (isCancelled()) return;
+        child.loaded = true;
+        child.error = undefined;
+      }
+      child.open = true;
+      await openRememberedFolders(cwd, child, isCancelled);
+    }),
+  );
 }
 
 function cachedFileTree(cwd: string): (DirNode & { kind: "dir" }) | null {
@@ -205,7 +269,6 @@ function rememberFileTree(cwd: string, root: DirNode & { kind: "dir" }): void {
     const oldest = fileTreeCache.keys().next().value as string | undefined;
     if (!oldest) break;
     fileTreeCache.delete(oldest);
-    expandedPathsByWorkspace.delete(oldest);
   }
 }
 
@@ -308,8 +371,12 @@ export default function FileTree({
   const [blankMenu, setBlankMenu] = useState<{ x: number; y: number } | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [pendingCreate, setPendingCreate] = useState<PendingCreate | null>(null);
-  const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(() => new Set());
-  const [selectionAnchorPath, setSelectionAnchorPath] = useState<string | null>(null);
+  const [selectedFilePaths, setSelectedFilePaths] = useState<Set<string>>(
+    () => new Set(treeViewByRoot.get(cwd)?.selection),
+  );
+  const [selectionAnchorPath, setSelectionAnchorPath] = useState<string | null>(
+    () => treeViewByRoot.get(cwd)?.anchor ?? null,
+  );
   const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null);
   // The directory an in-flight external-file drag would copy into, or null when
   // no file drag is hovering the Explorer. Equal to `cwd` for a drop onto empty
@@ -355,6 +422,34 @@ export default function FileTree({
   // sender the watcher effect installs once the root is armed.
   const watchedDirsRef = useRef<string[]>([]);
   const scheduleWatchedDirsSyncRef = useRef<() => void>(() => undefined);
+  // The scroll offset this root had when the tree last unmounted, applied
+  // once the list is on screen; and the open file the tree last scrolled to.
+  const pendingScrollTopRef = useRef<number | null>(treeViewByRoot.get(cwd)?.scrollTop || null);
+  const scrolledToActivePathRef = useRef(treeViewByRoot.get(cwd)?.activePath);
+
+  useEffect(() => {
+    rememberTreeView(cwd, { selection: Array.from(selectedFilePaths), anchor: selectionAnchorPath });
+  }, [cwd, selectedFilePaths, selectionAnchorPath]);
+
+  // Scroll does not bubble, so one capture listener on the list box sees both
+  // renderers' scrollers (the plain list and Virtuoso's).
+  useEffect(() => {
+    const viewport = listViewportRef.current;
+    if (collapsed) {
+      // Folding the section unmounts the list; unfolding it scrolls back.
+      pendingScrollTopRef.current = treeViewByRoot.get(cwd)?.scrollTop || null;
+      return;
+    }
+    if (!viewport) return;
+    const onScroll = (event: Event) => {
+      // The inline rename and new-file inputs scroll too; only the list counts.
+      if (event.target !== viewport.firstElementChild) return;
+      if (pendingScrollTopRef.current !== null) return;
+      rememberTreeView(cwd, { scrollTop: (event.target as HTMLElement).scrollTop });
+    };
+    viewport.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => viewport.removeEventListener("scroll", onScroll, { capture: true });
+  }, [cwd, collapsed]);
 
   const updateRowElement = useCallback((path: string, element: HTMLDivElement | null) => {
     if (element) rowElementsRef.current.set(path, element);
@@ -435,8 +530,11 @@ export default function FileTree({
     setContextMenu(null);
     setRenamingPath(null);
     setPendingCreate(null);
-    setSelectedFilePaths(new Set());
-    setSelectionAnchorPath(null);
+    const view = treeViewByRoot.get(cwd);
+    setSelectedFilePaths((prev) =>
+      view && sameSet(prev, view.selection) ? prev : new Set(view?.selection),
+    );
+    setSelectionAnchorPath(view?.anchor ?? null);
     setSelectionRect(null);
     marqueeSelectionRef.current = null;
     // `rowElementsRef` is left alone: rows add and remove themselves through
@@ -450,6 +548,7 @@ export default function FileTree({
         // main-process watch root is armed, covering changes made while away.
         try {
           await reloadExpandedTreeInPlace(next);
+          await openRememberedFolders(cwd, next, () => cancelled);
           if (!cancelled) {
             restoreExpandedPaths(cwd, next);
             force((n) => n + 1);
@@ -482,6 +581,8 @@ export default function FileTree({
       next.loaded = true;
       next.loading = false;
       force((n) => n + 1);
+      await openRememberedFolders(cwd, next, () => cancelled);
+      if (!cancelled) force((n) => n + 1);
     })();
     return () => {
       cancelled = true;
@@ -522,8 +623,9 @@ export default function FileTree({
       node.loading = false;
     }
     node.open = true;
+    rememberExpandedPath(cwd, node.entry.path, true);
     force((n) => n + 1);
-  }, []);
+  }, [cwd]);
 
   const refreshDir = useCallback(async (dirPath: string) => {
     const dir = findDir(rootRef.current, dirPath);
@@ -1546,8 +1648,13 @@ export default function FileTree({
   // Keep the active node scrolled into view. With the list virtualized the
   // active row may not be mounted at all (it scrolled off, or was opened from
   // search), so we drive Virtuoso's imperative API. `scrollIntoView` is a no-op
-  // when the row is already on screen, so this stays cheap.
+  // when the row is already on screen, so this stays cheap. A remount does not
+  // scroll to the file the tree already scrolled to before it: the person may
+  // have scrolled away from it since.
   useEffect(() => {
+    if (activePath === scrolledToActivePathRef.current) return;
+    scrolledToActivePathRef.current = activePath;
+    rememberTreeView(cwd, { activePath });
     if (!activePath) return;
     const index = flat.findIndex(
       (r) => r.kind === "node" && r.node.entry.path === activePath,
@@ -1564,6 +1671,31 @@ export default function FileTree({
     // the selection changes (the only time we want to scroll).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePath]);
+
+  // Puts the list back where it was before the remount. The plain list is set
+  // here, before paint. Virtuoso first renders only `initialItemCount` rows,
+  // which would clamp the offset, and reports the full height a frame or so
+  // before its DOM has it, so the offset waits for the scroller to be that
+  // tall. A tree still loading (cache dropped) waits for its rows.
+  const direct = flat.length <= DIRECT_TREE_RENDER_LIMIT;
+  const fullListHeight = flat.length * ROW_HEIGHT;
+  const applyPendingScroll = (framesLeft = 0) => {
+    const top = pendingScrollTopRef.current;
+    const scroller = listViewportRef.current?.firstElementChild;
+    if (top === null || !(scroller instanceof HTMLElement)) return;
+    if (!direct && scroller.scrollHeight < fullListHeight && framesLeft > 0) {
+      window.requestAnimationFrame(() => applyPendingScroll(framesLeft - 1));
+      return;
+    }
+    scroller.scrollTop = top;
+    pendingScrollTopRef.current = null;
+  };
+  useLayoutEffect(() => {
+    if (direct && !collapsed && root.loaded) applyPendingScroll();
+  });
+  const onTotalListHeight = (height: number) => {
+    if (height >= fullListHeight) applyPendingScroll(10);
+  };
 
   const renderFlatRow = (row: FlatRow): React.ReactNode => {
     if (row.kind === "placeholder") {
@@ -1760,7 +1892,7 @@ export default function FileTree({
           transition: "background var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
         }}
       >
-        {flat.length <= DIRECT_TREE_RENDER_LIMIT ? (
+        {direct ? (
           <div style={{ height: "100%", width: "100%", overflow: "auto", padding: "2px 0 8px" }}>
             {flat.map((row) => (
               <React.Fragment
@@ -1784,6 +1916,7 @@ export default function FileTree({
             data={flat}
             fixedItemHeight={ROW_HEIGHT}
             initialItemCount={Math.min(flat.length, 24)}
+            totalListHeightChanged={onTotalListHeight}
             overscan={400}
             components={LIST_COMPONENTS}
             computeItemKey={(_index, row) =>
@@ -2282,6 +2415,10 @@ function rectsIntersect(a: SelectionRect, b: DOMRect): boolean {
   const aRight = a.left + a.width;
   const aBottom = a.top + a.height;
   return a.left <= b.right && aRight >= b.left && a.top <= b.bottom && aBottom >= b.top;
+}
+
+function sameSet(set: ReadonlySet<string>, list: readonly string[]): boolean {
+  return set.size === list.length && list.every((item) => set.has(item));
 }
 
 function makeDir(entry: FsEntry, open = false): DirNode & { kind: "dir" } {

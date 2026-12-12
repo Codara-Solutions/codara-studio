@@ -9,10 +9,11 @@ import { InlineMessage, ToggleRow, ValueRow } from "./SettingsPrimitives";
 
 // Settings, General, Window: drawing with the graphics card. Only native
 // Wayland has a switch; everywhere else Codara already uses the graphics card
-// and the row says so, so there is never a switch that does nothing.
+// and the row says so, so there is never a switch that does nothing. The
+// browser pane's heavy-page line opens this row by its title.
 
 const GPU_DRAWING_DESC =
-  "Makes Codara smoother on slower computers. Needs a restart. If the graphics driver crashes, Codara turns it off again.";
+  "Animated pages, video and large canvases in the browser, and Codara itself, draw more smoothly with it. Needs a restart. If the graphics driver crashes, Codara turns it off again.";
 
 type SetPreference = <K extends PrefKey>(key: K, value: AppPreferences[K]) => Promise<void>;
 

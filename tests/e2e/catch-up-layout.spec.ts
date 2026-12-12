@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { dispatchDrag } from "./drag";
 
 // The Catch-up panel as a section of the side panels, on a fresh profile with
-// invented reports: on by default under the file tree; folds from its header,
+// an invented thread for the focused terminal (main's catchUp:list answers
+// with it): on by default under the file tree; folds from its header,
 // resizes by dragging the line above it and by the arrow keys, moves by its
 // header to the other panel like the other sections, and keeps all three
 // after a restart. Its height never leaves the Explorer under its minimum,
@@ -39,12 +40,24 @@ function entry(text: string, at: number) {
   return { key: text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(), text, at };
 }
 
-function reports(now: number) {
+function thread(paneId: string, tabId: string, now: number) {
+  const exchange = (prompt: string, answer: string, at: number) => ({
+    key: entry(prompt, at).key,
+    text: prompt,
+    headline: prompt,
+    at,
+    lastAt: at,
+    prompts: 1,
+    state: "answered",
+    answer,
+    answerLine: answer,
+    doneAt: at + MIN,
+  });
   return [
     {
-      paneId: "pane-beds",
+      paneId,
       workspaceId: WS,
-      tabId: "tab-beds",
+      tabId,
       title: "Seed planner",
       sessionId: "session-beds",
       questions: [
@@ -56,16 +69,49 @@ function reports(now: number) {
           seenAt: null,
         },
       ],
-      finished: [entry("Watering times follow the sunrise table", now - 30 * MIN), entry("Frost alerts read the local forecast", now - 8 * MIN)],
-      running: [entry("Import of last season's harvest log", now - 8 * MIN)],
+      finished: [],
+      running: [],
       answered: false,
       updatedAt: now - 8 * MIN,
       gotItAt: null,
+      asked: [
+        exchange("When should the beds be watered?", "Watering times follow the sunrise table.", now - 30 * MIN),
+        exchange("Do frost alerts work yet?", "Frost alerts read the local forecast.", now - 9 * MIN),
+      ],
     },
   ];
 }
 
-async function prepare(options: { reports: boolean }): Promise<Fixture> {
+// The focused terminal holds an agent session: its thread fills the panel.
+// Set again after a restart, which starts a new main process.
+async function showThread(app: ElectronApplication, page: Page): Promise<void> {
+  // The app can open on a chat tab; the thread belongs to the terminal's tab,
+  // so that tab is put in front and its terminal focused first.
+  const terminalTab = page.getByRole("tab", { name: /terminals/i }).first();
+  if ((await terminalTab.count()) > 0) await terminalTab.click();
+  await page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first().focus();
+  const paneId =await page.locator(".codara-terminal-session[data-pane-id]").first().getAttribute("data-pane-id");
+  const tabId = await page.locator('[role="tab"][aria-selected="true"][data-tab-id]').first().getAttribute("data-tab-id");
+  expect(paneId && tabId).toBeTruthy();
+  const panes = thread(paneId!, tabId!, Date.now());
+  await page.mouse.move(700, 6);
+  await expect(async () => {
+    await app.evaluate(
+      ({ ipcMain, BrowserWindow }, { panes, ws }) => {
+        ipcMain.removeHandler("catchUp:list");
+        ipcMain.handle("catchUp:list", async (_event, workspaceId) => (workspaceId === ws ? panes : []));
+        for (const win of BrowserWindow.getAllWindows()) win.webContents.send("catch-up:changed", ws);
+      },
+      { panes, ws: WS },
+    );
+    // Folded or not, a panel with a session has a header that folds.
+    await expect(page.getByTestId("catch-up-panel").getByRole("button", { name: /^Catch-up/ })).toHaveAttribute("aria-expanded", /^(true|false)$/, {
+      timeout: 3_000,
+    });
+  }).toPass({ timeout: 20_000 });
+}
+
+async function prepare(): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "codara-catch-up-layout-"));
   const home = join(root, "codara-home");
   const userHome = join(root, "user-home");
@@ -87,9 +133,6 @@ async function prepare(options: { reports: boolean }): Promise<Fixture> {
     // A fresh profile: no catchUpPanel key at all.
     writeFile(join(home, "spark-preferences.json"), JSON.stringify(THEME ? { theme: THEME } : {}), "utf8"),
   ]);
-  if (options.reports) {
-    await writeFile(join(home, "catch-up.json"), JSON.stringify({ version: 1, panes: reports(Date.now()) }), "utf8");
-  }
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) if (value !== undefined) env[key] = value;
   return {
@@ -179,13 +222,15 @@ async function shots(page: Page, name: string): Promise<void> {
 
 test("on by default: fold, resize by drag and keys, move, and all three after a restart", async () => {
   test.setTimeout(240_000);
-  const fixture = await prepare({ reports: true });
+  const fixture = await prepare();
   let { app, page } = await launch(fixture);
   try {
     const section = page.locator(CATCH_UP);
     const panel = page.locator('[data-testid="catch-up-panel"]');
     const explorer = page.locator(EXPLORER);
-    await expect(panel.getByRole("region", { name: "Needs you" })).toBeVisible();
+    await showThread(app, page);
+    await expect(panel.getByTestId("catch-up-answer")).toHaveCount(2);
+    await expect(panel.getByTestId("catch-up-move")).toHaveCount(1);
     // Under the file tree, in the same panel, at its default height.
     await expect(page.locator(`[data-responsive-panel="right"] ${CATCH_UP}`)).toHaveCount(1);
     const tree = (await page.getByText("README.md", { exact: true }).boundingBox())!;
@@ -200,7 +245,7 @@ test("on by default: fold, resize by drag and keys, move, and all three after a 
     await header.click();
     await expect(header).toHaveAttribute("aria-expanded", "false");
     await expect.poll(() => height(section)).toBe(HEADER_H);
-    await expect(panel.getByRole("region", { name: "Needs you" })).toHaveCount(0);
+    await expect(panel.getByTestId("catch-up-thread")).toHaveCount(0);
     await shots(page, "4-folded");
     await header.press("Enter");
     await expect(header).toHaveAttribute("aria-expanded", "true");
@@ -260,6 +305,7 @@ test("on by default: fold, resize by drag and keys, move, and all three after a 
     await page.waitForTimeout(600);
     await app.close();
     ({ app, page } = await launch(fixture));
+    await showThread(app, page);
     const again = page.locator(CATCH_UP);
     await expect(page.locator(`[data-responsive-panel="left"] ${CATCH_UP}`)).toHaveCount(1);
     const headerAgain = page.locator('[data-testid="catch-up-panel"]').getByRole("button", { name: /^Catch-up/ });
@@ -274,7 +320,7 @@ test("on by default: fold, resize by drag and keys, move, and all three after a 
 
 test("with nothing to catch up on it is one header line", async () => {
   test.setTimeout(120_000);
-  const fixture = await prepare({ reports: false });
+  const fixture = await prepare();
   const { app, page } = await launch(fixture);
   try {
     const section = page.locator(CATCH_UP);

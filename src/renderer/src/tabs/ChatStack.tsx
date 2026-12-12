@@ -1,8 +1,9 @@
 import React, { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import type { BoardCard, RunState, Workspace } from "@shared/types";
 import OrchestrationSidebar from "../components/OrchestrationSidebar";
-import type { ChatTab, Tab, TabId } from "./types";
+import type { ChatTab, ChatTabView, Tab, TabId } from "./types";
 import type { CoraView } from "../components/chat/cora-view";
+import { ChatPlaceContext, type ChatPlaceMemory } from "../components/chat/chat-place";
 import type { DockRef } from "./dock";
 import {
   DOCK_CONTENT_Z,
@@ -49,6 +50,8 @@ interface Props {
     run: RunState,
     options?: { select?: boolean; focusRuns?: boolean },
   ) => void;
+  // Records where a chat was left on its tab (useTabs.setChatTabView).
+  onSaveChatView: (workspaceId: string, tabId: TabId, patch: Partial<ChatTabView>) => void;
 }
 
 function ChatStack({
@@ -69,11 +72,30 @@ function ChatStack({
   onCreateBoardRun,
   onSelectRun,
   onRunSnapshot,
+  onSaveChatView,
 }: Props) {
   const chatTabs = useMemo(
     () => tabs.filter((tab): tab is ChatTab => tab.kind === "chat"),
     [tabs],
   );
+  // Read at mount and written at unmount, so through refs: the memory object
+  // a chat holds stays the same while the tabs around it change.
+  const chatTabsRef = useRef(chatTabs);
+  chatTabsRef.current = chatTabs;
+  const saveChatViewRef = useRef(onSaveChatView);
+  saveChatViewRef.current = onSaveChatView;
+  const placeMemories = useRef(new Map<string, ChatPlaceMemory>());
+  const getPlaceMemory = (key: string, workspaceId: string, tabId: TabId): ChatPlaceMemory => {
+    let memory = placeMemories.current.get(key);
+    if (!memory) {
+      memory = {
+        read: () => chatTabsRef.current.find((tab) => tab.id === tabId)?.view,
+        save: (patch) => saveChatViewRef.current(workspaceId, tabId, patch),
+      };
+      placeMemories.current.set(key, memory);
+    }
+    return memory;
+  };
   const noop = useCallback(() => undefined, []);
   // Re-render when a docked cell's shown-state flips (one subscription for the
   // whole stack — hooks can't be called per entry below).
@@ -99,7 +121,9 @@ function ChatStack({
   // Keep one Cora surface mounted per visited workspace. This preserves the
   // conversation DOM, scroll position, composer state, and controller state
   // while an editor/terminal or another workspace is in front. Only one panel
-  // per workspace is retained because chat tabs share the same run store.
+  // per workspace is retained because chat tabs share the same run store; a
+  // chat left for another chat tab is unmounted, and ChatPlaceContext puts its
+  // scroll and whiteboard view back when it mounts again.
   // Keyed `workspaceId::tabId`: a workspace may need TWO surfaces alive at
   // once — the chat filling the workbench and a different chat docked inside a
   // terminal tab's grid. Without that, docking a chat and then selecting
@@ -146,6 +170,10 @@ function ChatStack({
     }
   }
 
+  for (const key of Array.from(placeMemories.current.keys())) {
+    if (!retained.has(key)) placeMemories.current.delete(key);
+  }
+
   if (retained.size === 0) return null;
   return (
     <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
@@ -182,6 +210,7 @@ function ChatStack({
             }}
           >
             {docked ? dockedStrip : null}
+            <ChatPlaceContext.Provider value={getPlaceMemory(key, workspaceId, entry.tab.id)}>
             <OrchestrationSidebar
               workspace={entry.workspace}
               runs={entry.runs}
@@ -199,6 +228,7 @@ function ChatStack({
               onToggleCollapse={noop}
               collapsible={false}
             />
+            </ChatPlaceContext.Provider>
           </div>
         );
       })}

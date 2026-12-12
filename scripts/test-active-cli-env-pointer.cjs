@@ -197,11 +197,12 @@ async function main() {
   });
   await claudeStore.createProfile({ label: "Work" });
   await codexStore.createProfile({ label: "Work" });
-  await M.refreshActiveCliEnvPointer({ claudeStore, codexStore, grokStore });
+  await M.refreshActiveCliEnvPointer({ claudeStore, codexStore, grokStore, claudeAccountDialogOff: async () => true });
   assert.deepEqual(read().split("\n").slice(1), [`GROK_HOME=${grokDir}`, ""], "System defaults add no line");
   await claudeStore.setDefaultProfile(CLAUDE_ID);
   await codexStore.setDefaultProfile(CODEX_ID);
-  await M.refreshActiveCliEnvPointer({ claudeStore, codexStore, grokStore });
+  const dialogOff = async () => false;
+  await M.refreshActiveCliEnvPointer({ claudeStore, codexStore, grokStore, claudeAccountDialogOff: dialogOff });
   assert.deepEqual(read().split("\n").slice(1), [
     `CLAUDE_CONFIG_DIR=${claudeStore.liveConfigDir}`,
     `CODEX_HOME=${codexDir}`,
@@ -209,6 +210,25 @@ async function main() {
     "",
   ]);
   assert.equal(claudeStore.liveConfigDir, claudeDir, "every managed Claude account shares the live slot");
+  // "Continue Claude sessions after a switch" adds the dialog line, only
+  // after the live slot's line.
+  const dialogOn = async () => true;
+  await M.refreshActiveCliEnvPointer({ claudeStore, codexStore, grokStore, claudeAccountDialogOff: dialogOn });
+  assert.deepEqual(read().split("\n").slice(1), [
+    `CLAUDE_CONFIG_DIR=${claudeStore.liveConfigDir}`,
+    "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1",
+    `CODEX_HOME=${codexDir}`,
+    `GROK_HOME=${grokDir}`,
+    "",
+  ]);
+  assert.equal(
+    M.formatActiveCliEnvPointer({ claudeConfigDir: path.join(TMP, ".claude"), claudeAccountDialogOff: true }, 7, HOME),
+    "codara-active-cli-env 2 7\n",
+    "never next to the user's own Claude home",
+  );
+  await claudeStore.setDefaultProfile("personal");
+  await M.refreshActiveCliEnvPointer({ claudeStore, codexStore, grokStore, claudeAccountDialogOff: dialogOn });
+  assert.deepEqual(read().split("\n").slice(1), [`CODEX_HOME=${codexDir}`, `GROK_HOME=${grokDir}`, ""], "nor on the System login");
   await claudeStore.setDefaultProfile("personal");
   await codexStore.setDefaultProfile("personal");
   // An unreadable store contributes nothing rather than failing the write.

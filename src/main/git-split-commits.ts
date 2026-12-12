@@ -14,6 +14,7 @@ import {
   stageFiles,
   unstageAll,
   commitChanges,
+  exactPath,
   readUntrackedAsDiff,
 } from "./git-ops";
 import { readGitText } from "./git-exec";
@@ -159,13 +160,13 @@ async function runModel(
 }
 
 /** The exact diff of one group's files (staged + unstaged + untracked). */
-async function groupDiff(cwd: string, status: GitStatus, files: string[]): Promise<string> {
+export async function groupDiff(cwd: string, status: GitStatus, files: string[]): Promise<string> {
   const fileSet = new Set(files);
   const untracked = status.unstaged.filter((f) => f.untracked && fileSet.has(f.path));
   const tracked = files.filter((p) => !untracked.some((f) => f.path === p));
   const parts = await Promise.all([
     tracked.length > 0
-      ? readGitText(cwd, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--unified=3", "--", ...tracked]).catch(() => "")
+      ? readGitText(cwd, ["diff", "HEAD", "--no-color", "--no-ext-diff", "--unified=3", "--", ...tracked.map(exactPath)]).catch(() => "")
       : Promise.resolve(""),
     ...untracked.map(async (f) => {
       const diff = await readUntrackedAsDiff(cwd, f.path).catch(() => null);

@@ -16,6 +16,64 @@
 #
 # OSC = ESC ]   ST = BEL (0x07)
 
+# The variables that pick a Claude login other than the home's
+# (CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES in
+# claude-cli-profile-environment.ts; a test keeps the two lists equal).
+if (-not (Test-Path -Path Variable:Global:__SparkClaudeNoDialog)) { $Global:__SparkClaudeNoDialog = '' }
+$Global:__SparkClaudeOwnLoginNames = @(
+    'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_CUSTOM_HEADERS', 'ANTHROPIC_AWS_API_KEY', 'ANTHROPIC_AWS_BASE_URL', 'ANTHROPIC_AWS_WORKSPACE_ID',
+    'ANTHROPIC_BEDROCK_BASE_URL', 'ANTHROPIC_BEDROCK_MANTLE_BASE_URL', 'ANTHROPIC_MANTLE_BASE_URL',
+    'ANTHROPIC_FOUNDRY_API_KEY', 'ANTHROPIC_FOUNDRY_AUTH_TOKEN', 'ANTHROPIC_FOUNDRY_BASE_URL',
+    'ANTHROPIC_FOUNDRY_RESOURCE', 'ANTHROPIC_VERTEX_BASE_URL', 'ANTHROPIC_VERTEX_PROJECT_ID',
+    'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_OAUTH_REFRESH_TOKEN', 'CLAUDE_CODE_OAUTH_SCOPES',
+    'CLAUDE_SECURESTORAGE_CONFIG_DIR', 'CLAUDE_CODE_HOST_CREDS_FILE', 'CLAUDE_CODE_HOST_AUTH_ENV_VAR',
+    'CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST', 'USE_LOCAL_OAUTH', 'USE_STAGING_OAUTH', 'CLAUDE_LOCAL_OAUTH_API_BASE',
+    'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX',
+    'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_SKIP_BEDROCK_AUTH',
+    'CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH', 'CLAUDE_CODE_SKIP_VERTEX_AUTH', 'CLAUDE_CODE_SKIP_FOUNDRY_AUTH',
+    'CLAUDE_CODE_SKIP_MANTLE_AUTH', 'AWS_BEARER_TOKEN_BEDROCK'
+)
+
+# True when this very `claude` runs in Codara's live slot with "Continue
+# Claude sessions after a switch" on ($Global:__SparkClaudeNoDialog, from
+# the prompt hook; a shell variable no child sees), with no
+# CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG of the person's and none of those
+# variables set.
+function Global:__Spark-ClaudeNoDialog {
+    if ($null -ne $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG) { return $false }
+    return (__Spark-ClaudeOnAllowedSlot)
+}
+
+# True when the shell is in the slot the pointer allows
+# ($Global:__SparkClaudeNoDialog) with none of those variables set.
+function Global:__Spark-ClaudeOnAllowedSlot {
+    $slot = [string]$Global:__SparkClaudeNoDialog
+    if (-not $slot) { return $false }
+    $cmp = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+    if (-not [string]::Equals([string]$env:CLAUDE_CONFIG_DIR, $slot, $cmp)) { return $false }
+    foreach ($name in $Global:__SparkClaudeOwnLoginNames) {
+        if ([System.Environment]::GetEnvironmentVariable($name)) { return $false }
+    }
+    return $true
+}
+
+# An agent pane starts with Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 and
+# its mark SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1 in the whole environment. Here the
+# agent is typed into the live shell, so no startup line removes them and the
+# shell left after the agent keeps both. Once that shell is off the slot the
+# pointer allows or has a login of the person's own, the pair goes and the
+# `claude` wrapper decides each call. A value the person changed stays; only
+# the mark goes.
+function Global:__Spark-ClaudeDialogMarkDrop {
+    if ($env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -ne '1') { return }
+    if ($env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ceq '1') {
+        if (__Spark-ClaudeOnAllowedSlot) { return }
+        Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue
+    }
+    Remove-Item -Path Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -ErrorAction SilentlyContinue
+}
+
 # A `claude` or `codex` typed in a Codara pane gets Codara's hooks, MCP
 # server and Codex notify as flags read from $env:SPARK_AGENT_ARGS_DIR (one
 # argument per line, data that is never evaluated), so nothing is written to
@@ -73,7 +131,19 @@ function Global:__Spark-AgentExec {
             $extra += $lines[$i]
         }
     }
-    & $target @extra @rest
+    # Only this child gets CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1, decided at
+    # the call (__Spark-ClaudeNoDialog), and only while the person set none.
+    $dialog = $cli -eq 'claude' -and ($passThrough -cnotcontains $first) -and (__Spark-ClaudeNoDialog)
+    if (-not $dialog) {
+        & $target @extra @rest
+        return
+    }
+    $env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG = '1'
+    try {
+        & $target @extra @rest
+    } finally {
+        Remove-Item -Path Env:CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG -ErrorAction SilentlyContinue
+    }
 }
 
 if ($env:SPARK_AGENT_ARGS_DIR) {
@@ -206,7 +276,10 @@ function Global:__Spark-FollowActiveAccount {
         $parts = ([string]$header) -split ' '
         if ($parts.Length -lt 3 -or $parts[0] -ne 'codara-active-cli-env' -or -not $parts[2]) { return }
         $rev = $parts[2]
-        if ($rev -eq $Global:__SparkActiveEnvRev) { return }
+        if ($rev -eq $Global:__SparkActiveEnvRev) {
+            __Spark-ClaudeDialogMarkDrop
+            return
+        }
         $lines = [System.IO.File]::ReadAllLines($file)
         if ($null -eq $lines) { return }
         $sep = [System.IO.Path]::DirectorySeparatorChar
@@ -219,8 +292,10 @@ function Global:__Spark-FollowActiveAccount {
         $claude = ''
         $codex = ''
         $grok = ''
+        $dialog = $false
         foreach ($line in @($lines)) {
             $text = [string]$line
+            if ($text -ceq 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1') { $dialog = $true; continue }
             $eq = $text.IndexOf('=')
             if ($eq -lt 1) { continue }
             $key = $text.Substring(0, $eq)
@@ -238,7 +313,11 @@ function Global:__Spark-FollowActiveAccount {
         __Spark-FollowVar 'CLAUDE_CONFIG_DIR' $claudeRoot $claude $cmp $env:SPARK_PERSONAL_CLAUDE_CONFIG_DIR
         __Spark-FollowVar 'CODEX_HOME' $codexRoot $codex $cmp $env:SPARK_PERSONAL_CODEX_HOME
         __Spark-FollowVar 'GROK_HOME' $grokRoot $grok $cmp $env:SPARK_PERSONAL_GROK_HOME
+        # The live slot while "Continue Claude sessions after a switch" is
+        # on, for the `claude` wrapper; never in the environment.
+        $Global:__SparkClaudeNoDialog = if ($dialog) { $claude } else { '' }
         $Global:__SparkActiveEnvRev = $rev
+        __Spark-ClaudeDialogMarkDrop
     } catch {
         # Silent by contract: the environment is left alone.
     }

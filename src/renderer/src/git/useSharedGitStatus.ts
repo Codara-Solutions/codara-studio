@@ -33,7 +33,8 @@ export function sameStatus(a: GitStatus | null, b: GitStatus | null): boolean {
     a.error !== b.error ||
     a.prefix !== b.prefix ||
     a.staged.length !== b.staged.length ||
-    a.unstaged.length !== b.unstaged.length
+    a.unstaged.length !== b.unstaged.length ||
+    !sameNotListed(a.untrackedNotListed, b.untrackedNotListed)
   ) {
     return false;
   }
@@ -64,6 +65,12 @@ export function sameStatus(a: GitStatus | null, b: GitStatus | null): boolean {
     }
   }
   return true;
+}
+
+function sameNotListed(a: GitStatus["untrackedNotListed"], b: GitStatus["untrackedNotListed"]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.count !== b.count || a.folders.length !== b.folders.length) return false;
+  return a.folders.every((folder, i) => folder.path === b.folders[i].path && folder.count === b.folders[i].count);
 }
 
 // Cheap shallow equality on git log. Commit shas are the identity here — if

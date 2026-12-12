@@ -37,21 +37,29 @@ const LEFT_OUT_REASON: Record<string, string> = {
 };
 
 interface Props {
+  /** False while its tab is hidden: drawn nowhere and deaf to keys, its stage kept. */
+  shown: boolean;
   anchorRef: React.RefObject<HTMLElement | null>;
   path: string;
   getText: () => string;
   onClose: () => void;
+  /** Above a full-screen preview, which would cover the prompt. */
+  zIndex?: number;
 }
 
-export default function SharePopover({ anchorRef, path, getText, onClose }: Props) {
+export default function SharePopover({ shown, anchorRef, path, getText, onClose, zIndex }: Props) {
   const [stage, setStage] = useState<Stage>({ kind: "preparing" });
   const [ttlDays, setTtlDays] = useState<ShareExpiryDays>(SHARE_DEFAULT_EXPIRY_DAYS);
-  // The text as it was when the prompt opened: the page the user is looking
-  // at, even if they keep typing behind the prompt.
+  // The text as it was when the prompt first showed: the page the user is
+  // looking at, even if they keep typing behind the prompt. An agent's offer
+  // for a tab in the background waits for that tab: an edit made before it
+  // comes to the front is in what the prompt packages, sizes and shares.
   const textRef = useRef<string | null>(null);
-  textRef.current ??= getText();
+  if (shown) textRef.current ??= getText();
+  const taken = textRef.current !== null;
 
   useEffect(() => {
+    if (!taken) return;
     let cancelled = false;
     void packageForShare(
       { path, text: textRef.current ?? "", workspaceRoots: shareWorkspaceRoots() },
@@ -67,7 +75,7 @@ export default function SharePopover({ anchorRef, path, getText, onClose }: Prop
     return () => {
       cancelled = true;
     };
-  }, [path]);
+  }, [path, taken]);
 
   const share = async (page: PackagedShare) => {
     setStage({ kind: "uploading", page });
@@ -103,7 +111,7 @@ export default function SharePopover({ anchorRef, path, getText, onClose }: Prop
   return (
     <AnchoredMenu
       anchorRef={anchorRef}
-      open
+      open={shown}
       onClose={onClose}
       className="spark-menu share-pop"
       role="dialog"
@@ -111,6 +119,7 @@ export default function SharePopover({ anchorRef, path, getText, onClose }: Prop
       placement="below"
       align="end"
       focusSignal={stage.kind}
+      zIndex={zIndex}
     >
       <div className="share-pop__head">
         <span className="share-pop__title">Share as link</span>

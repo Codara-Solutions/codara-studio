@@ -15,12 +15,13 @@ import { codaraHome } from "../codara-home";
 import {
   clearExceptOpen,
   coalesceEntries,
+  endSource,
+  endWorkspaces,
   evictToCap,
   insertEntry,
   markViewed,
   pruneByAge,
   removeIds,
-  removeWorkspaces,
   restoreEntries,
   sanitizeEntries,
   sanitizeMutes,
@@ -272,6 +273,10 @@ export function settleCenterSource(sourceKey: string): Promise<void> {
   return enqueue(() => commit({ entries: settleSource(entries, sourceKey) }));
 }
 
+export function endCenterSource(sourceKey: string): Promise<void> {
+  return enqueue(() => commit({ entries: endSource(entries, sourceKey) }));
+}
+
 export function settleCenterJob(jobId: string): Promise<void> {
   return enqueue(() => commit({ entries: settleJob(entries, jobId) }));
 }
@@ -320,7 +325,8 @@ export function unmuteCenterSource(key: string): Promise<void> {
 // that were present before and are gone now count as deletions: a first save,
 // or a transiently empty set, must never wipe the history. The first save
 // only settles questions from workspaces deleted in an earlier session, so
-// they stop counting toward the badge; their rows stay, marked gone.
+// they stop counting toward the badge; their rows stay, marked gone. A
+// deletion seen live ends every row of the workspace: they move to History.
 export function noteCenterWorkspaces(workspaceIds: readonly string[]): Promise<void> {
   const next = new Set(workspaceIds);
   const previous = knownWorkspaceIds;
@@ -329,5 +335,5 @@ export function noteCenterWorkspaces(workspaceIds: readonly string[]): Promise<v
   if (!previous) return enqueue(() => commit({ entries: settleMissingWorkspaces(entries, next) }));
   const removed = new Set([...previous].filter((id) => !next.has(id)));
   if (removed.size === 0) return Promise.resolve();
-  return enqueue(() => commit({ entries: removeWorkspaces(entries, removed) }));
+  return enqueue(() => commit({ entries: endWorkspaces(entries, removed) }));
 }

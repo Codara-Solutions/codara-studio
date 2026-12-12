@@ -28,9 +28,11 @@ const styles = fs.readFileSync(
   path.join(root, "src/renderer/src/styles.css"),
   "utf8",
 );
+// A sleeping pane's hibernation mark also names it (test-sleeping-agent-tab.cjs).
+assert.match(tabBar, /terminalTabAgents\(tab\)/);
 assert.match(
-  tabBar,
-  /liveTerminalRuntime\(leaf\.worker\)/,
+  fs.readFileSync(path.join(root, "src/renderer/src/tabs/terminalAgentState.ts"), "utf8"),
+  /leaf\.hibernation\?\.runtime \?\? liveTerminalRuntime\(leaf\.worker\)/,
   "the tab glyph must follow the live worker chip, not a leftover agentSession runtime",
 );
 assert.match(tabBar, /<CodaraMark size=\{11\} \/>/);

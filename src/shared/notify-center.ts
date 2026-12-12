@@ -139,6 +139,28 @@ export function isOpenQuestion(entry: Pick<NotificationCenterEntry, "kind" | "se
 
 export type IsGone = (entry: NotificationCenterEntry) => boolean;
 
+// A notice that asks nothing (finished work, a push, a pull request opened,
+// green checks, a loom's own message) stops mattering a day after it
+// arrived, seen or not.
+export const NOTICE_MAX_AGE_MS = 24 * 60 * 60_000;
+
+// Whether a row still matters now, and so sits in the center's main list;
+// every other row is History. A question stays while it is open, seen or
+// not, until it is answered, its source moves on or its target is gone. Any
+// other row leaves once it is opened, its source ends (settled), its pane,
+// run or workspace is gone, or, for a notice, once it is a day old. An
+// unseen failure never leaves by age. Derived on every read rather than
+// stored, so a file written by an older build reads the same and "Mark
+// unread" brings a row back.
+export function isCurrent(entry: NotificationCenterEntry, now: number, isGone?: IsGone): boolean {
+  if (isOpenQuestion(entry)) return !isGone?.(entry);
+  if (entry.read || entry.settled || NEEDS_YOU_KINDS.has(entry.kind)) return false;
+  if (isGone?.(entry)) return false;
+  if (FAILED_KINDS.has(entry.kind)) return true;
+  const at = Date.parse(entry.createdAt);
+  return !(Number.isFinite(at) && now - at > NOTICE_MAX_AGE_MS);
+}
+
 // The one rule behind the bell badge, the "Needs you" tab count and the
 // pinned section: an open question the user has not seen, whose source is
 // not muted, and whose pane, run or workspace still exists. Main has no view
@@ -158,14 +180,15 @@ export function countsAsNeedsYou(
 }
 
 // Unread rows that earn the bell's quiet dot when nothing needs the user:
-// not muted, and not a teammate's push, which arrives all day and never asks
-// for anything.
+// in the main list, not muted, and not a teammate's push, which arrives all
+// day and never asks for anything.
 export function countsAsNotable(
   entry: NotificationCenterEntry,
   mutes: readonly NotificationMute[],
   now: number,
+  isGone?: IsGone,
 ): boolean {
-  if (entry.read || entry.kind === "git.teammate-push") return false;
+  if (entry.read || entry.kind === "git.teammate-push" || !isCurrent(entry, now, isGone)) return false;
   return !(mutes.length > 0 && mutedBy(entry, mutes, now));
 }
 
@@ -185,11 +208,12 @@ export function countCenter(
   let unread = 0;
   let needsYou = 0;
   let notable = 0;
+  // History is out of every count: only the main list asks for anything.
   for (const entry of list) {
-    if (entry.read) continue;
+    if (entry.read || !isCurrent(entry, now, isGone)) continue;
     unread += 1;
     if (countsAsNeedsYou(entry, live, now, isGone)) needsYou += 1;
-    else if (countsAsNotable(entry, live, now)) notable += 1;
+    else if (countsAsNotable(entry, live, now, isGone)) notable += 1;
   }
   return { unread, needsYou, notable };
 }

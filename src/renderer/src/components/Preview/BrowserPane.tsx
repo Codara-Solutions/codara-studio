@@ -5,14 +5,23 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
+import { openFindIn } from "../find/find-router";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import type { ZoomAction } from "../zoom/zoom-math";
 import { isFreshPartition } from "@shared/browser-partition";
+import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
+import { usePreferences } from "../../preferences/usePreferences";
+import { openingLevel } from "./site-zoom";
 import { captureFrameDataUrl, holdPreviewCapturePaint, withPreviewCapturePaint } from "./capturePaint";
 import AgentPresence from "./agent-presence/AgentPresence";
 import PageDialogOverlay from "./PageDialogOverlay";
+import { CpuDrawingHint, useCpuDrawingHint } from "./CpuDrawingHint";
+import { PaneStrip } from "./PaneStrip";
 import AddressBar, { type AddressBarHandle } from "./AddressBar";
 import CaptureActions from "./capture/CaptureActions";
 import ResponsiveView from "./capture/ResponsiveView";
@@ -37,6 +46,7 @@ import {
   wakeTab,
 } from "./tabs-memory/browserTabs";
 import type { PointInspection } from "@shared/point-format";
+import type { PreviewTabView } from "../../tabs/types";
 import { formatTabReference } from "@shared/point-format";
 import { useOptionalSelectionRouting } from "../../routing/SelectionRoutingContext";
 
@@ -159,6 +169,11 @@ interface Props {
   onReady?: (webContentsId: number) => void;
   // Where a recording or pick details started from this pane are saved.
   workspaceId?: string | null;
+  // The view saved with the tab, applied when the pane mounts (a restart).
+  savedZoom?: number;
+  savedResponsive?: boolean;
+  // A change of the page zoom or the device view, saved with the tab.
+  onViewChange?: (view: PreviewTabView) => void;
 }
 
 type PointMode = "pick" | "compose" | "comment";
@@ -167,7 +182,18 @@ const BrowserPageFind = lazy(() => import("./BrowserPageFind"));
 const BrowserPageZoom = lazy(() => import("./BrowserPageZoom"));
 
 const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
-  { tabId, url, partition, visible, onUrlChange, onReady, workspaceId = null },
+  {
+    tabId,
+    url,
+    partition,
+    visible,
+    onUrlChange,
+    onReady,
+    workspaceId = null,
+    savedZoom,
+    savedResponsive = false,
+    onViewChange,
+  },
   ref,
 ) {
   const paneRef = useRef<HTMLDivElement | null>(null);
@@ -179,7 +205,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   const [canGoForward, setCanGoForward] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentUrl, setCurrentUrl] = useState(url);
-  const [responsive, setResponsive] = useState(false);
+  const [responsive, setResponsive] = useState(savedResponsive);
   const [pointMode, setPointMode] = useState<PointMode | null>(null);
   const [picked, setPicked] = useState<PickedElement[]>([]);
   const [inspection, setInspection] = useState<PointInspection | null>(null);
@@ -227,6 +253,60 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   useEffect(() => {
     onReadyRef.current = onReady;
   }, [onReady]);
+  const onViewChangeRef = useRef(onViewChange);
+  onViewChangeRef.current = onViewChange;
+  const saveZoom = useCallback((zoom: number) => onViewChangeRef.current?.({ zoom }), []);
+  // The page's zoom as BrowserPageZoom hands it up, for the chip and the
+  // View menu: while the tab has an address, ready page or not, so the bar
+  // does not shift as the page loads.
+  const [pageZoom, setPageZoom] = useState<{ level: number; apply: (action: ZoomAction) => void } | null>(null);
+  const focusPage = useCallback(() => {
+    try {
+      webviewRef.current?.focus();
+    } catch {
+      /* not attached */
+    }
+  }, []);
+  const hasUrl = Boolean(url);
+  // Settings, Browser: the level a new tab opens at and a reset goes to, and
+  // whether a zoom belongs to the tab or to the page's site.
+  const { preferences, hydrated: preferencesReady } = usePreferences();
+  const defaultZoom = normalizeBrowserDefaultZoom(preferences.browserDefaultZoom);
+  const zoomScope = normalizeBrowserZoomScope(preferences.browserZoomScope);
+  // A tab keeps the level it opened at when the default changes later: a tab
+  // with none saved (new, or from before the setting) saves it once.
+  const openingSaved = useRef(false);
+  useEffect(() => {
+    if (openingSaved.current || !preferencesReady || !hasUrl) return;
+    openingSaved.current = true;
+    if (savedZoom === undefined) saveZoom(defaultZoom);
+  }, [preferencesReady, hasUrl, savedZoom, defaultZoom, saveZoom]);
+  // Steps taken on the chip or the menu before BrowserPageZoom has loaded (a
+  // separate chunk, which a busy machine can hold for a second): run once it
+  // hands its level up, in order, so no click is lost.
+  const waitingZoom = useRef<ZoomAction[]>([]);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(() => {
+    if (pageZoom) return { ...pageZoom, focus: focusPage, resetTo: defaultZoom };
+    // BrowserPageZoom is still loading: the level it starts at.
+    if (!hasUrl) return null;
+    return {
+      level: openingLevel(savedZoom, defaultZoom),
+      apply: (action) => void waitingZoom.current.push(action),
+      focus: focusPage,
+      resetTo: defaultZoom,
+    };
+  }, [pageZoom, focusPage, hasUrl, savedZoom, defaultZoom]);
+  useEffect(() => {
+    if (!hasUrl) waitingZoom.current = [];
+    if (!pageZoom) return;
+    for (const action of waitingZoom.current.splice(0)) pageZoom.apply(action);
+  }, [pageZoom, hasUrl]);
+  const savedResponsiveRef = useRef(savedResponsive);
+  useEffect(() => {
+    if (savedResponsiveRef.current === responsive) return;
+    savedResponsiveRef.current = responsive;
+    onViewChangeRef.current?.({ responsive });
+  }, [responsive]);
 
   // The latest url prop, readable from the create-once listeners (which are
   // attached before any navigation and would otherwise capture the initial
@@ -270,8 +350,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   // must NOT re-run on every url change or unrelated parent re-render —
   // navigation and readiness are handled by the separate effects below.
   // Reacting to the empty -> non-empty flip lets a pane that mounted with
-  // no url still get its webview created when one finally arrives.
-  const hasUrl = Boolean(url);
+  // no url still get its webview created when one finally arrives (hasUrl).
   // Wait for the inspector preload URL to resolve before creating the
   // webview. The IPC roundtrip is sub-millisecond after main is ready, and
   // gating here means we never end up with a webview that silently lacks
@@ -623,6 +702,7 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
   useEffect(() => {
     if (tabId) noteTabVisible(tabId, visible);
   }, [tabId, visible]);
+  const [cpuHint, closeCpuHint] = useCpuDrawingHint(tabId, visible && domReady && !asleep && !!url);
 
   // A sleeping tab loads again as soon as it is on screen, as a discarded
   // tab does in a browser.
@@ -957,14 +1037,25 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         onTogglePoint={() => startPointing("pick")}
         onToggleComment={() => startPointing("comment")}
         onCopyTabId={(detail) => void copyTabReference(detail)}
+        onFind={() => openFindIn(paneRef.current)}
+        zoom={zoomHandle}
+        shown={visible}
+        boundsRef={paneRef}
         zoomTool={
-          url ? (
+          // Mounted once the settings are read: the level it opens at depends on them.
+          url && preferencesReady ? (
             <Suspense fallback={null}>
               <BrowserPageZoom
                 rootRef={paneRef}
                 webviewRef={webviewRef as unknown as RefObject<Electron.WebviewTag | null>}
                 ready={domReady && !asleep}
                 shown={visible}
+                initialZoom={openingLevel(savedZoom, defaultZoom)}
+                onZoomChange={saveZoom}
+                onLevel={setPageZoom}
+                levelBeforeReady
+                defaultZoom={defaultZoom}
+                scope={zoomScope}
               />
             </Suspense>
           ) : null
@@ -980,28 +1071,11 @@ const BrowserPane = forwardRef<BrowserPaneHandle, Props>(function BrowserPane(
         }
       />
       {isFreshPartition(partition) ? (
-        <div
-          data-preview-isolated
-          style={{
-            flex: "0 0 auto",
-            display: "flex",
-            alignItems: "center",
-            gap: 8,
-            padding: "4px 12px",
-            background: "var(--panel)",
-            color: "var(--muted)",
-            fontSize: 11,
-            borderBottom: "1px solid var(--rule-soft)",
-          }}
-        >
-          <span className="spark-eyebrow" style={{ color: "var(--ink)", flex: "0 0 auto" }}>
-            Logged out
-          </span>
-          <span style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-            Temporary session, separate from your other tabs. Nothing it stores is kept.
-          </span>
-        </div>
+        <PaneStrip eyebrow="Logged out" data-preview-isolated>
+          Temporary session, separate from your other tabs. Nothing it stores is kept.
+        </PaneStrip>
       ) : null}
+      {cpuHint ? <CpuDrawingHint onClose={closeCpuHint} /> : null}
       {error ? (
         <div
           style={{

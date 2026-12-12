@@ -28,11 +28,13 @@ import {
 import type {
   AutomationsTab,
   ChatTab,
+  ChatTabView,
   DiffTab,
   DockableTabKind,
   EditorTab,
   PaneNode,
   PreviewTab,
+  PreviewTabView,
   RunsTab,
   Tab,
   TabGroup,
@@ -50,6 +52,7 @@ import type {
   WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
+import { mergeChatTabView } from "./chatTabView";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
@@ -72,6 +75,9 @@ import {
   type StripDrop,
 } from "./tabGroups";
 import { insertTabAfter } from "./agentTerminalPlacement";
+import { flushHeldEditorViews, mergeEditorView, sanitizeEditorView, type EditorViewPatch } from "./editorView";
+import { createFileViewMemory, viewsLeaving } from "./fileViews";
+import { mergeTabView, sanitizeDiffTabView, savesTabView, withoutRunOnlyTabViews, type ScopedTabView } from "./tabView";
 import { applySplitDrop, type SplitDropSource, type SplitDropPlacement } from "./splitDrop";
 import {
   extractMergedTab,
@@ -84,6 +90,7 @@ import {
 } from "./tabLinks";
 import { resolveBootActiveTabId } from "./bootSelection";
 import { mergeSessionStart, type SessionStartRecord } from "../components/Terminal/resume-policy";
+import { mergePreviewView } from "../components/Preview/site-zoom";
 import { runtimeFromAgentSessionLaunchCommand } from "../workers/launch-commands";
 import {
   DOCKABLE_KINDS,
@@ -695,6 +702,16 @@ function loadPersisted(workspaceId: string | null, scrollbackLineLimit: number):
     parsed.tabs = normalizeTabGroups(validateDockLeaves(parsed.tabs));
     for (const tab of parsed.tabs) {
       if (tab.kind === "terminal") cleanupTransientTerminalState(tab.root);
+      if (tab.kind === "editor") {
+        const view = sanitizeEditorView(tab.view);
+        if (view) tab.view = view;
+        else delete tab.view;
+      }
+      if (tab.kind === "diff") {
+        const view = sanitizeDiffTabView(tab.view);
+        if (view) tab.view = view;
+        else delete tab.view;
+      }
       if (tab.kind === "runs" && (tab.title === "Runs" || tab.title === "Ops")) tab.title = "Runs";
     }
     parsed.tabs = trimTabsScrollback(parsed.tabs, scrollbackLineLimit);
@@ -772,7 +789,7 @@ function persist(
       v: TAB_VERSION,
       tabs: trimTabsScrollback(
         stripTransientTerminalState(
-          normalizeTerminalTitles(normalizeTabGroups(tabs)),
+          withoutRunOnlyTabViews(normalizeTerminalTitles(normalizeTabGroups(tabs))),
           persistAgentState,
         ),
         scrollbackLineLimit,
@@ -801,6 +818,25 @@ function persistBackgroundPreviews(workspaceId: string, tabs: Tab[]): void {
     window.localStorage.setItem(key, JSON.stringify({
       ...(saved ?? { v: TAB_VERSION, activeId: null }),
       tabs: [...(saved?.tabs ?? []).filter((tab) => !ids.has(tab.id)), ...previews],
+    }));
+  } catch {
+    // Match normal layout persistence when storage is unavailable or full.
+  }
+}
+
+// The workspace on screen persists on its own; one in the background only
+// through its saved blob, where this tab's view is replaced in place.
+function persistBackgroundTabView(workspaceId: string, tab: Tab | undefined): void {
+  const key = storageKey(workspaceId);
+  if (!key || !tab || !("view" in tab) || !savesTabView(tab.kind)) return;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return;
+    const saved = migratePersisted(JSON.parse(raw) as PersistedShape);
+    if (!saved?.tabs?.some((t) => t.id === tab.id)) return;
+    window.localStorage.setItem(key, JSON.stringify({
+      ...saved,
+      tabs: saved.tabs.map((t) => (t.id === tab.id && t.kind === tab.kind ? { ...t, view: tab.view } : t)),
     }));
   } catch {
     // Match normal layout persistence when storage is unavailable or full.
@@ -1646,6 +1682,9 @@ export interface UseTabsApi {
   // gives an immediate visual update without waiting for the run snapshot
   // to round-trip back.
   renameChatTab: (id: TabId, title: string) => void;
+  // Record where a chat tab was left (ChatTab.view). Ignored when `workspaceId`
+  // no longer owns the store or the tab is gone.
+  setChatTabView: (workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => void;
   // Open a preview tab. `focus` defaults to true so explicit user opens
   // ("+ New preview", openInSparkBrowser) select the new tab. Automated
   // openers (dev-server URL auto-detect, the MCP preview bridge) pass
@@ -1694,6 +1733,12 @@ export interface UseTabsApi {
   pruneDeletedRunTabsFromInactiveWorkspaces: (runId: string) => void;
   openEditorTab: (entry: FsEntry, options?: OpenEditorOptions) => TabId;
   pinEditorTab: (id: TabId) => void;
+  // Records what the person set in an editor tab's viewer (EditorTab.view),
+  // in whichever workspace holds the tab: a viewer saves its last scroll as it
+  // unmounts, after a workspace switch has already swapped the tab list.
+  setEditorView: (id: TabId, path: string, patch: EditorViewPatch) => void;
+  // The same for a diff, review, Automations or Usage tab (tabView.ts).
+  setTabView: (id: TabId, scope: string, patch: Record<string, unknown>) => void;
   // Promote a preview commit-diff tab to persistent (double-click its pill).
   pinDiffTab: (id: TabId) => void;
   setEditorEntry: (oldPath: string, entry: FsEntry) => void;
@@ -1701,6 +1746,8 @@ export interface UseTabsApi {
   setActiveEditorPath: (path: string) => void;
   setActiveRunId: (runId: string | null) => void;
   setPreviewUrl: (id: TabId, url: string) => void;
+  // Saves a browser tab's zoom or device view with its record for a restart.
+  setPreviewView: (id: TabId, view: PreviewTabView) => void;
   closePreviewTab: (id: TabId) => void;
   registerDispose: (id: TabId, fn: () => void) => void;
 }
@@ -1714,6 +1761,9 @@ export function useTabs(
   // replay output and `--resume`. False (default, and pre-preferences-load)
   // persists layout/cwd only — the fresh-shell contract.
   persistAgentState = false,
+  // Mirrors the rememberFileViews preference: a file opens again with the
+  // view it was left with, after its tab closed too (fileViews.ts).
+  rememberFileViews = true,
 ): UseTabsApi {
   const normalizedTerminalScrollbackLineLimit = normalizeTerminalScrollbackLineLimit(
     terminalScrollbackLineLimit,
@@ -1812,6 +1862,12 @@ export function useTabs(
   terminalScrollbackLineLimitRef.current = normalizedTerminalScrollbackLineLimit;
   const persistAgentStateRef = useRef(persistAgentState);
   persistAgentStateRef.current = persistAgentState;
+  const rememberFileViewsRef = useRef(rememberFileViews);
+  rememberFileViewsRef.current = rememberFileViews;
+  const fileViews = useMemo(() => createFileViewMemory(window.localStorage, () => rememberFileViewsRef.current), []);
+  useEffect(() => {
+    if (!rememberFileViews) fileViews.forget();
+  }, [rememberFileViews, fileViews]);
   const quitActiveAgentPaneIdsRef = useRef<ReadonlySet<string> | null>(null);
 
   // Cold-layout prefetch. Enumerating keys is cheap; each JSON parse is placed
@@ -2142,6 +2198,7 @@ export function useTabs(
           curr.filter((t) => t.id !== id),
           id,
         );
+        for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId((active) => {
           if (active !== id) return active;
           // Nearest free (non-run-owned) neighbor, else null (no eligible
@@ -2152,7 +2209,7 @@ export function useTabs(
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose],
+    [fireDispose, fileViews],
   );
 
   const closeOthers = useCallback(
@@ -2171,11 +2228,12 @@ export function useTabs(
           disposeTerminalTabPanes(t);
           fireDispose(t.id);
         }
+        for (const view of viewsLeaving(curr, next)) fileViews.remember(view);
         setActiveId(keepId);
         return normalizeTerminalTitles(next);
       });
     },
-    [fireDispose],
+    [fireDispose, fileViews],
   );
 
   // Read the latest tabs through a ref so cycleBy keeps a stable identity
@@ -3905,6 +3963,20 @@ export function useTabs(
     });
   }, []);
 
+  const setChatTabView = useCallback((workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => {
+    if (tabsWorkspaceIdRef.current !== workspaceId) return;
+    setTabs((curr) => {
+      const index = curr.findIndex((t) => t.id === id && t.kind === "chat");
+      if (index < 0) return curr;
+      const target = curr[index] as ChatTab;
+      const view = mergeChatTabView(target.view, patch);
+      if (view === target.view) return curr;
+      const next = curr.slice();
+      next[index] = { ...target, view };
+      return next;
+    });
+  }, []);
+
   const newPreviewTab = useCallback(
     (url: string, options?: { runId?: string | null; workspaceId?: string | null; focus?: boolean; partition?: string; group?: string }): TabId => {
       const id = makeId("preview");
@@ -4191,6 +4263,7 @@ export function useTabs(
   // quit leaves the in-memory tree consistent with what was persisted.
   const flushScrollbackNow = useCallback(
     (entries: Array<{ tabId: TabId; paneId: string; text: string }>) => {
+      flushHeldEditorViews();
       const limit = terminalScrollbackLineLimitRef.current;
       let scrollbackChanged = false;
       const mappedTabs = tabsRef.current.map((t) => {
@@ -4279,6 +4352,7 @@ export function useTabs(
   );
 
   const flushAgentSessionsNow = useCallback((activePaneIds: string[]) => {
+    flushHeldEditorViews();
     const paneIds = new Set(activePaneIds);
     quitActiveAgentPaneIdsRef.current = paneIds;
     if (persistTimer.current !== null) {
@@ -4487,14 +4561,16 @@ export function useTabs(
   const openEditorTab = useCallback((entry: FsEntry, options: OpenEditorOptions = {}): TabId => {
     const ids = { editor: makeId("editor"), host: makeId("term"), targetCell: makeId("dock"), sourceCell: makeId("dock") };
     let editorId = ids.editor;
+    const remembered = fileViews.recall(entry.path);
     setTabs((curr) => {
-      const result = openEditor(curr, activeIdRef.current, entry, options, ids);
+      const result = openEditor(curr, activeIdRef.current, entry, options, ids, remembered);
+      for (const view of viewsLeaving(curr, result.tabs)) fileViews.remember(view);
       editorId = result.editorId;
       setActiveId(result.activeId);
       return normalizeTerminalTitles(result.tabs);
     });
     return editorId;
-  }, []);
+  }, [fileViews]);
 
   const pinEditorTab = useCallback((id: TabId) => {
     setTabs((curr) =>
@@ -4505,6 +4581,71 @@ export function useTabs(
       ),
     );
   }, []);
+
+  // Replaces one tab's view record, in whichever workspace holds the tab: a
+  // surface saves what still waits in it as it unmounts, after a workspace
+  // switch has already swapped the tab list.
+  const updateTabView = useCallback((id: TabId, change: (tab: Tab) => Tab) => {
+    const update = (tabs: Tab[]) => {
+      let changed = false;
+      const next = tabs.map((tab) => {
+        if (tab.id !== id) return tab;
+        const updated = change(tab);
+        if (updated === tab) return tab;
+        changed = true;
+        return updated;
+      });
+      return changed ? next : tabs;
+    };
+    // The quit and sleep saves read tabsRef at once, before any render.
+    tabsRef.current = update(tabsRef.current);
+    setTabs(update);
+    for (const [workspaceId, live] of liveWorkspaceTabsRef.current) {
+      if (workspaceId === tabsWorkspaceIdRef.current || !live.tabs.some((tab) => tab.id === id)) continue;
+      const tabs = update(live.tabs);
+      if (tabs === live.tabs) continue;
+      const next = { ...live, tabs };
+      liveWorkspaceTabsRef.current.set(workspaceId, next);
+      preloadedWorkspaceTabsRef.current.delete(workspaceId);
+      // After the switch's own deferred write of the leaving layout, which
+      // still holds the view from before this save.
+      window.requestAnimationFrame(() => {
+        window.setTimeout(() => {
+          const tab = liveWorkspaceTabsRef.current.get(workspaceId)?.tabs.find((t) => t.id === id);
+          persistBackgroundTabView(workspaceId, tab);
+        }, 0);
+      });
+    }
+  }, []);
+
+  const setEditorView = useCallback(
+    (id: TabId, path: string, patch: EditorViewPatch) => {
+      if (rememberFileViewsRef.current) {
+        // A pane saves what still waits in it as it unmounts, after its tab
+        // closed: the file's remembered record takes it then.
+        const tab = [tabsRef.current, ...Array.from(liveWorkspaceTabsRef.current.values(), (live) => live.tabs)]
+          .flat()
+          .find((t): t is EditorTab => t.id === id && t.kind === "editor" && t.path === path);
+        fileViews.remember(mergeEditorView(tab ? tab.view : fileViews.recall(path), path, patch));
+      }
+      updateTabView(id, (tab) => {
+        if (tab.kind !== "editor" || tab.path !== path) return tab;
+        const view = mergeEditorView(tab.view, path, patch);
+        return view === tab.view ? tab : { ...tab, view };
+      });
+    },
+    [updateTabView, fileViews],
+  );
+
+  const setTabView = useCallback(
+    (id: TabId, scope: string, patch: Record<string, unknown>) =>
+      updateTabView(id, (tab) => {
+        if (tab.kind !== "diff" && tab.kind !== "automations" && tab.kind !== "usage") return tab;
+        const view = mergeTabView<ScopedTabView>(tab.view, scope, patch);
+        return view === tab.view ? tab : ({ ...tab, view } as Tab);
+      }),
+    [updateTabView],
+  );
 
   // Promote a preview commit-diff tab to persistent (double-click on its pill).
   const pinDiffTab = useCallback((id: TabId) => {
@@ -4521,7 +4662,14 @@ export function useTabs(
     setTabs((curr) =>
       curr.map((t) =>
         t.kind === "editor" && t.path === oldPath
-          ? { ...t, path: entry.path, entry, title: basename(entry.path) }
+          ? {
+              ...t,
+              path: entry.path,
+              entry,
+              title: basename(entry.path),
+              // A rename keeps the view the person set.
+              ...(t.view?.path === oldPath ? { view: { ...t.view, path: entry.path } } : {}),
+            }
           : t,
       ),
     );
@@ -4545,10 +4693,19 @@ export function useTabs(
     });
   }, []);
 
-  const setPreviewUrl = useCallback((id: TabId, url: string) => {
+  // A browser tab can live in a workspace that is not on screen (an agent
+  // navigating there); its record in that workspace is updated as well.
+  const updatePreviewTab = useCallback((id: TabId, change: (tab: PreviewTab) => PreviewTab | null) => {
     const update = (tabs: Tab[]) => {
-      if (!tabs.some((tab) => tab.id === id && tab.kind === "preview" && tab.url !== url)) return tabs;
-      return tabs.map((tab) => tab.id === id && tab.kind === "preview" ? { ...tab, url, title: titleFromUrl(url) } : tab);
+      let changed = false;
+      const next = tabs.map((tab) => {
+        if (tab.id !== id || tab.kind !== "preview") return tab;
+        const updated = change(tab);
+        if (!updated) return tab;
+        changed = true;
+        return updated;
+      });
+      return changed ? next : tabs;
     };
     setTabs(update);
     for (const [workspaceId, live] of liveWorkspaceTabsRef.current) {
@@ -4560,6 +4717,18 @@ export function useTabs(
       setInactiveWorkspaceLayouts((current) => upsertInactiveWorkspaceLayout(current, { workspaceId, ...next }));
     }
   }, []);
+
+  const setPreviewUrl = useCallback((id: TabId, url: string) => {
+    updatePreviewTab(id, (tab) => (tab.url === url ? null : { ...tab, url, title: titleFromUrl(url) }));
+  }, [updatePreviewTab]);
+
+  const setPreviewView = useCallback((id: TabId, view: PreviewTabView) => {
+    updatePreviewTab(id, (tab) => {
+      const next = mergePreviewView(tab.view, view);
+      if (next?.zoom === tab.view?.zoom && next?.responsive === tab.view?.responsive) return null;
+      return { ...tab, view: next };
+    });
+  }, [updatePreviewTab]);
 
   // A preview tab may live in a workspace that is not on screen (an agent
   // discarding the logged-out tab it opened there), which closeTab cannot see.
@@ -4677,6 +4846,7 @@ export function useTabs(
       promoteDraftChatTab,
       closeChatTabForRun,
       renameChatTab,
+      setChatTabView,
       newPreviewTab,
       openRunsTab,
       hideRunsTabs,
@@ -4692,12 +4862,15 @@ export function useTabs(
       pruneDeletedRunTabsFromInactiveWorkspaces,
       openEditorTab,
       pinEditorTab,
+      setEditorView,
+      setTabView,
       pinDiffTab,
       setEditorEntry,
       closeEditorByPath,
       setActiveEditorPath,
       setActiveRunId,
       setPreviewUrl,
+      setPreviewView,
       closePreviewTab,
       registerDispose,
     }),

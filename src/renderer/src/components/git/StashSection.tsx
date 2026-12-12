@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { GitStashEntry, GitStashList } from "@shared/types";
+import { gitChangeCount, type GitStashEntry, type GitStashList } from "@shared/types";
 import { ChevronIcon } from "../icons";
 import { InlineInput } from "../file-icons/InlineInput";
 import { IconButton, Spinner } from "./git-ui";
@@ -53,7 +53,7 @@ export default function StashSection({
     setList(stashes);
     setHasChanges(
       Boolean(status?.isRepo) &&
-        (status.staged.length > 0 || status.unstaged.length > 0),
+        gitChangeCount(status) > 0,
     );
   }, []);
 

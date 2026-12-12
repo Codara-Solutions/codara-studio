@@ -1,5 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { GitDiff, GitFileChange, GitStatus } from "@shared/types";
+import { diffLoadKey, shownDiff, useTabScrollMemory, useTabViewMemory, type LoadedDiff, type TabViewPatch } from "../../tabs/tabView";
+import type { DiffTabView } from "../../tabs/types";
+import { useScrollMemory } from "../viewerMemory";
 import DiffView from "./DiffView";
 
 interface Props {
@@ -16,6 +19,11 @@ interface Props {
   onOpenFile: (absolutePath: string) => void;
   onChanged: () => void;
   onClose: () => void;
+  /** On screen: leaving it writes its waiting scroll to the tab. */
+  visible: boolean;
+  /** Where the tab was scrolled (DiffTab.view), and where changes go. */
+  view?: DiffTabView;
+  onViewChange?: (scope: string, patch: TabViewPatch<DiffTabView>) => void;
 }
 
 // Hosts one diff tab: what used to be GitPanel's inline diff-loading state,
@@ -39,9 +47,16 @@ export default function DiffTabHost({
   onOpenFile,
   onChanged,
   onClose,
+  visible,
+  view,
+  onViewChange,
 }: Props): React.ReactElement {
-  const [diff, setDiff] = useState<GitDiff | null>(null);
-  const [loading, setLoading] = useState(false);
+  // The scope names the diff, since a preview tab is reused for the next one.
+  // A reload of the same diff keeps the one on screen until it lands, so the
+  // place being read does not jump to the top after every stage or edit; it
+  // stays read-only meanwhile (shownDiff), since its hunks may be gone.
+  const scope = JSON.stringify([cwd, path, commitHash ?? (staged ? "staged" : "working")]);
+  const [loaded, setLoaded] = useState<LoadedDiff<GitDiff> | null>(null);
 
   // Live lookup: is this (path, staged) still a change? A rename shows up as
   // a change whose oldPath is our path. Commit tabs skip this — history is
@@ -59,22 +74,32 @@ export default function DiffTabHost({
     return { change: null, renamedTo: renamed?.path ?? null };
   }, [status, path, staged, commitHash]);
   const untracked = change?.untracked ?? false;
+  const key = diffLoadKey(scope, gitVersion, untracked);
+  const { diff, refreshing } = shownDiff(loaded, scope, key);
+
+  // A workspace switch unmounts this tab: its scroll comes back from the tab.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const memory = useTabViewMemory({ scope, view, save: onViewChange, active: visible });
+  useScrollMemory({
+    rootRef,
+    scrollerRef,
+    surface: "preview",
+    enabled: !!diff && !diff.error,
+    memory: useTabScrollMemory(memory),
+  });
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     (commitHash
       ? window.spark.git.commitFileDiff(cwd, commitHash, path)
       : window.spark.git.diff(cwd, path, staged, untracked)
     )
       .then((result) => {
-        if (!cancelled) setDiff(result);
+        if (!cancelled) setLoaded({ scope, key, diff: result });
       })
       .catch((err: Error) => {
-        if (!cancelled) setDiff({ path, binary: false, lines: [], error: err.message });
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoaded({ scope, key, diff: { path, binary: false, lines: [], error: err.message } });
       });
     return () => {
       cancelled = true;
@@ -82,7 +107,7 @@ export default function DiffTabHost({
     // gitVersion in deps so the open diff reloads after a partial stage /
     // unstage / discard (the working or staged side changed underneath it).
     // Harmless for commit tabs: the refetch returns identical content.
-  }, [cwd, path, staged, untracked, gitVersion, commitHash]);
+  }, [cwd, path, staged, untracked, gitVersion, commitHash, scope, key]);
 
   const openFileInEditor = () => {
     const sep = cwd.includes("\\") ? "\\" : "/";
@@ -92,6 +117,7 @@ export default function DiffTabHost({
 
   return (
     <div
+      ref={rootRef}
       style={{
         flex: 1,
         display: "flex",
@@ -123,10 +149,12 @@ export default function DiffTabHost({
         commitHash={commitHash}
         cwd={cwd}
         diff={diff}
-        loading={loading}
+        loading={!diff}
+        refreshing={refreshing}
         onBack={onClose}
         onOpenFile={openFileInEditor}
         onChanged={onChanged}
+        scrollerRef={scrollerRef}
       />
     </div>
   );

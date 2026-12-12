@@ -27,6 +27,7 @@
     "src/shared/**/*",
     "src/renderer/src/components/Preview/domSnapshot.ts",
     "src/renderer/src/components/Preview/domActions.ts",
-    "electron.vite.config.ts"
+    "electron.vite.config.ts",
+    "scripts/build/**/*.ts"
   ]
 }

@@ -105,8 +105,10 @@ function harness(lib) {
     newId: () => `relay-${++h.ids}`,
     resolveTarget: (id) => (h.alive.has(id) ? { ...TARGET, id, ...h.swapped.get(id) } : "no live session has that id"),
     busy: (target) => h.busy.get(target.id) ?? null,
-    deliver: (target, prompt) => {
+    deliver: (target, prompt, answer) => {
       if (h.throws) throw new Error(h.throws);
+      // Only the user's answer from their phone counts as the user writing (the Catch-up panel's asks).
+      assert.equal(answer, prompt.startsWith("[Answer from the user"));
       h.delivered.push({ id: target.id, prompt });
     },
     announce: (relay, grouped) => {

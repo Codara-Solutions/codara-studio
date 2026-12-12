@@ -3,7 +3,8 @@ import type { GitStatus } from "@shared/types";
 import DiffTabHost from "../components/git/DiffTabHost";
 import DockedSurface from "./DockedSurface";
 import type { DockRef } from "./dock";
-import type { DiffTab, Tab, TabId } from "./types";
+import type { TabViewPatch } from "./tabView";
+import type { DiffTab, DiffTabView, Tab, TabId } from "./types";
 
 // DiffStack mirrors the other stacks (RunsStack et al): every diff tab stays
 // mounted in an absolutely-positioned wrapper and visibility toggles on the
@@ -30,6 +31,8 @@ interface Props {
   // The review tab opens a file's own diff and can start an agent on its notes.
   onOpenFileDiff?: (path: string, staged: boolean) => void;
   onLaunchAgent?: (command: string, cwd: string) => void;
+  // Saves the scroll and folded files on the tab (DiffTab.view).
+  onViewChange?: (id: TabId, scope: string, patch: TabViewPatch<DiffTabView>) => void;
 }
 
 function DiffStack({
@@ -44,6 +47,7 @@ function DiffStack({
   onCloseTab,
   onOpenFileDiff,
   onLaunchAgent,
+  onViewChange,
 }: Props) {
   const diffTabs = useMemo(
     () => tabs.filter((t): t is DiffTab => t.kind === "diff"),
@@ -72,6 +76,8 @@ function DiffStack({
                   onOpenFileDiff={onOpenFileDiff}
                   onChanged={onChanged}
                   onLaunchAgent={onLaunchAgent}
+                  view={t.view}
+                  onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
                 />
               </Suspense>
             ) : (
@@ -89,6 +95,9 @@ function DiffStack({
                 onOpenFile={onOpenFile}
                 onChanged={onChanged}
                 onClose={() => onCloseTab(t.id)}
+                visible={visible}
+                view={t.view}
+                onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
               />
             )
           }

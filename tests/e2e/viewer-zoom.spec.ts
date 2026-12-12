@@ -315,9 +315,12 @@ test("images and PDFs zoom at the pointer and take the zoom keys while focused",
     expect(Math.abs(b125.y + fraction.y * b125.height - at.y)).toBeLessThan(8);
     await ctrlWheel(page, pdfBox.x + pdfBox.width / 2, pdfBox.y + 200, 100);
     await expect(level).toHaveText("110%");
-    await page.getByRole("button", { name: "Zoom in" }).filter({ visible: true }).click();
+    // Zoom in from the View menu, on the tab's bar.
+    await page.locator(".viewer-bar__view:visible").click();
+    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom in" }).click();
     await expect(level).toHaveText("125%");
-    // The zoom keys still reach the PDF after a click on its toolbar.
+    await page.keyboard.press("Escape");
+    // The zoom keys still reach the PDF after a click on its bar.
     await page.keyboard.press("Control+-");
     await expect(level).toHaveText("110%");
     await page.keyboard.press("Control+=");

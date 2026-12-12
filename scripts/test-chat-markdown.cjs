@@ -364,7 +364,8 @@ async function main() {
   });
 
   test("chat and preview markdown attach the shared highlighter", () => {
-    assert.match(markdown, /const REHYPE_PLUGINS = \[rehypeHighlightShared\];/);
+    assert.match(markdown, /const REHYPE_PLUGINS: PluggableList = \[rehypeHighlightShared\];/);
+    assert.match(markdown, /const STREAMING_REHYPE_PLUGINS: PluggableList = \[\[rehypeHighlightShared, \{ cache: false \}\]\];/);
     assert.doesNotMatch(markdown, /from "rehype-highlight"/);
     const pipeline = read("src/renderer/src/components/markdown-preview/pipeline-rehype.ts");
     assert.match(pipeline, /\.\.\.afterSanitize, rehypeHighlightShared\]/);
@@ -404,8 +405,9 @@ async function main() {
   });
 
   test("Markdown renders memoized pieces with the separator a whole render has", () => {
-    assert.match(markdown, /const blocks = useMemo\(\(\) => \(streaming \? splitMarkdownBlocks\(text\) : \[text\]\), \[streaming, text\]\);/);
-    // Only the live turn's prose streams; settled messages render whole.
+    // A finished reply keeps the pieces it streamed with, so its DOM stays.
+    assert.match(markdown, /const blocks = useMemo\(\(\) => splitMarkdownBlocks\(text\), \[text\]\);/);
+    // Only the live turn's prose streams.
     const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
     assert.match(conversation, /<Markdown text=\{segment\.text\} streaming=\{live\} \/>/);
     assert.equal((conversation.match(/streaming=/g) ?? []).length, 1);

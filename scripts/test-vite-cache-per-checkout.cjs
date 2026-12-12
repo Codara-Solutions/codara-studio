@@ -43,7 +43,12 @@ async function rendererCacheDir(checkout) {
 
 async function main() {
   const second = path.join(TMP, "second checkout");
-  for (const file of ["electron.vite.config.ts", "package.json", "src/main/studio-csp.ts"]) copy(file, second);
+  for (const file of [
+    "electron.vite.config.ts",
+    "package.json",
+    "src/main/studio-csp.ts",
+    "scripts/build/ascii-regexp.ts",
+  ]) copy(file, second);
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(second, "node_modules"));
   assert.equal(
     fs.realpathSync(path.join(second, "node_modules")),

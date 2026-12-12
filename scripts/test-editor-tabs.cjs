@@ -59,7 +59,22 @@ async function main() {
     const withShell = open({ tabs: [shell], activeId: shell.id }, "one.md", { toSide: true });
     assert.equal(withShell.activeId, shell.id);
     assert.equal(withShell.tabs[0].root.a, shell.root, "terminal identity survives opening a file beside it");
-    console.log("PASS editor tabs: preview reuse, double-click promotion, all file types in splits, focused docking, and preserved layouts");
+    // The view remembered for a file (fileViews.ts) seeds a new tab and a
+    // preview tab taken over for the file; an open tab keeps its own.
+    const remembered = { path: "/project/two.md", mode: "preview", zoom: { zoom: 1.5, fitted: false } };
+    const withView = (state, file, view) => openEditor(state.tabs, state.activeId, entry(file), {}, {
+      editor: `editor-v-${file}`, host: "host-v", targetCell: "target-v", sourceCell: "source-v",
+    }, view);
+    assert.deepEqual(withView({ tabs: [], activeId: null }, "two.md", remembered).tabs[0].view, remembered, "a new tab starts with it");
+    const takenOver = withView({ ...first, tabs: first.tabs.map((tab) => ({ ...tab, view: { path: "/project/one.md", mode: "edit" } })) }, "two.md", remembered);
+    assert.equal(takenOver.tabs.length, 1);
+    assert.deepEqual(takenOver.tabs[0].view, remembered, "a reused preview tab drops the other file's view for it");
+    assert.equal(withView({ tabs: [], activeId: null }, "two.md", undefined).tabs[0].view, undefined, "nothing remembered, no view");
+    assert.equal(withView({ tabs: [], activeId: null }, "one.md", remembered).tabs[0].view, undefined, "another file's record is not used");
+    const own = { path: "/project/one.md", mode: "edit" };
+    const open1 = { ...first, tabs: first.tabs.map((tab) => ({ ...tab, view: own })) };
+    assert.equal(withView(open1, "one.md", { path: "/project/one.md", mode: "preview" }).tabs[0].view, own, "an open tab keeps its own");
+    console.log("PASS editor tabs: preview reuse, double-click promotion, all file types in splits, focused docking, preserved layouts, and remembered views");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

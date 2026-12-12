@@ -359,7 +359,8 @@ test("text keeps its room from the edge of its surface", async () => {
       await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
       await expect(lane("feat/idle").getByTestId("source-lane-size")).toBeVisible({ timeout: 20_000 });
       await expect(page.getByText("README.md", { exact: true })).toBeVisible();
-      await expect(page.locator('[data-testid="catch-up-panel"]')).toContainText("grid lines", { timeout: 10_000 });
+      // No agent pane was focused in this window: the panel is its header line.
+      await expect(page.locator('[data-testid="catch-up-panel"]')).toContainText("Nothing new", { timeout: 10_000 });
       await expect(lane("feat/dark-charts").getByTestId("workspace-pull-request")).toHaveAttribute("data-checks", "passing", { timeout: 30_000 });
       const idleRow = lane("feat/idle").locator('.lane-row[aria-expanded="false"]');
       if (await idleRow.count()) await idleRow.click();

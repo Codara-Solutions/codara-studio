@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// test-runner: heavy (launches Chromium through Playwright)
+"use strict";
+
+// Source Control (GitPanel.tsx) when the panel moves to another repository
+// while a git call is still running, in a browser with the real component:
+//   - a commit that fails after the move shows nothing in the new repository;
+//     back in the first one, its error and its message are there again;
+//   - a commit that succeeds after the move does not clear the message typed
+//     in the new repository;
+//   - a generated commit message lands only in the repository it was asked for;
+//   - Amend on a clean tree enables the commit button (a reword), and the Amend
+//     tick clears when HEAD moves, so a commit an agent just made is not
+//     reworded by mistake.
+//
+//   node scripts/test-git-panel-repo-switch.cjs
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const esbuild = require("esbuild");
+const { chromium } = require("@playwright/test");
+
+const ROOT = path.resolve(__dirname, "..");
+
+async function launchBrowser() {
+  try {
+    return await chromium.launch();
+  } catch (error) {
+    const cache = path.join(os.homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright");
+    const candidates = [];
+    for (const directory of fs.existsSync(cache) ? fs.readdirSync(cache) : []) {
+      for (const binary of ["chrome-headless-shell-mac-arm64/chrome-headless-shell", "chrome-headless-shell-mac-x64/chrome-headless-shell", "chrome-headless-shell-linux64/chrome-headless-shell", "chrome-linux/headless_shell"]) {
+        const candidate = path.join(cache, directory, binary);
+        if (fs.existsSync(candidate)) candidates.push(candidate);
+      }
+    }
+    if (!candidates.length) throw error;
+    return chromium.launch({ executablePath: candidates.sort().pop() });
+  }
+}
+
+// The panel reads its status and log from props. The harness owns them per
+// repository and lets the test switch repository, move HEAD and type.
+const HARNESS = `
+import React from "react";
+import { createRoot } from "react-dom/client";
+import GitPanel from "./src/renderer/src/components/git/GitPanel";
+
+const change = { path: "a.txt", status: "modified", staged: false, untracked: false };
+function statusFor(clean) {
+  return { isRepo: true, branch: "main", detached: false, ahead: 0, behind: 0, staged: [], unstaged: clean ? [] : [change], hasConflicts: false };
+}
+function logFor(head) {
+  return { isRepo: true, rows: [{ graph: "", hash: head, shortHash: head.slice(0, 7), subject: "s", isHead: true, parentHashes: [] }] };
+}
+
+function Harness() {
+  const [cwd, setCwd] = React.useState("/repo-a");
+  const [clean, setClean] = React.useState(false);
+  const [head, setHead] = React.useState("aaaaaaaaaa");
+  window.__setCwd = setCwd;
+  window.__setClean = setClean;
+  window.__setHead = setHead;
+  const workspace = React.useMemo(() => ({ id: "w", name: "w", cwd: "/repo-a", color: "#000", workers: [] }), []);
+  const git = React.useMemo(() => ({
+    status: statusFor(clean),
+    log: logFor(head),
+    loading: false,
+    readError: null,
+    gitVersion: 0,
+    refresh: async () => {},
+    bumpVersion: () => {},
+    notifyChanged: () => {},
+  }), [clean, head]);
+  return (
+    <GitPanel
+      cwd={cwd}
+      workspace={workspace}
+      collapsed={false}
+      onToggleCollapse={() => {}}
+      onOpenGitHubQueueItem={async () => {}}
+      git={git}
+      onOpenDiffTab={() => {}}
+      onOpenCommitDiffTab={() => {}}
+      activeDiffTarget={null}
+      workspaces={[workspace]}
+      branchByWorkspaceId={{}}
+      worktreeByWorkspaceId={{}}
+      worktreeStatesLoaded={true}
+      externalWorktrees={[]}
+      onActivateWorkspace={() => {}}
+    />
+  );
+}
+createRoot(document.getElementById("root")).render(<Harness />);
+`;
+
+// window.spark: every call is recorded; the ones a test drives are held until
+// the test settles them, everything else never answers (the panel only
+// decorates with it).
+function sparkStub() {
+  window.__calls = [];
+  window.__pending = [];
+  const held = new Set(["git.commit", "git.stageAll", "git.generateCommitMessage"]);
+  const make = (name) =>
+    new Proxy(function () {}, {
+      get(_target, prop) {
+        if (prop === "then" || typeof prop === "symbol") return undefined;
+        return make(name ? `${name}.${prop}` : prop);
+      },
+      apply(_target, _this, args) {
+        window.__calls.push([name, ...args]);
+        const last = name.split(".").pop();
+        if (/^on[A-Z]/.test(last) || /^subscribe/.test(last)) return () => {};
+        if (held.has(name)) return new Promise((resolve) => window.__pending.push({ name, args, resolve }));
+        return new Promise(() => {});
+      },
+    });
+  window.spark = make("");
+}
+
+async function main() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "codara-git-panel-switch-"));
+  let browser;
+  try {
+    await esbuild.build({
+      stdin: { contents: HARNESS, resolveDir: ROOT, sourcefile: "harness.tsx", loader: "tsx" },
+      bundle: true,
+      platform: "browser",
+      format: "iife",
+      outfile: path.join(directory, "harness.js"),
+      jsx: "automatic",
+      alias: { "@shared": path.join(ROOT, "src", "shared") },
+      loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl" },
+      logLevel: "silent",
+      define: { "process.env.NODE_ENV": '"production"' },
+    });
+    fs.writeFileSync(
+      path.join(directory, "harness.html"),
+      `<!doctype html><html><body><div id="root"></div><script src="harness.js"></script></body></html>`,
+    );
+    browser = await launchBrowser();
+
+    const open = async () => {
+      const page = await browser.newPage();
+      const errors = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      await page.addInitScript(sparkStub);
+      await page.goto("file://" + path.join(directory, "harness.html"));
+      await page.getByLabel("Commit message").waitFor({ timeout: 10_000 });
+      return { page, errors };
+    };
+    const message = (page) => page.getByLabel("Commit message");
+    const commitButton = (page) => page.locator("button.scm-split-part").first();
+    const settle = (page, name, value) =>
+      page.evaluate(
+        ({ name, value }) => {
+          const index = window.__pending.findIndex((entry) => entry.name === name);
+          if (index < 0) throw new Error(`no pending ${name}`);
+          const [entry] = window.__pending.splice(index, 1);
+          entry.resolve(value);
+        },
+        { name, value },
+      );
+    const waitPending = (page, name) =>
+      page.waitForFunction((name) => window.__pending.some((entry) => entry.name === name), name);
+    let failed = 0;
+    const scenario = async (name, fn) => {
+      const { page, errors } = await open();
+      try {
+        await fn(page);
+        assert.deepEqual(errors, [], "no page errors");
+        console.log(`PASS ${name}`);
+      } catch (err) {
+        failed += 1;
+        console.error(`FAIL ${name}`);
+        console.error(err && err.stack ? err.stack : err);
+      } finally {
+        await page.close();
+      }
+    };
+    const startCommit = async (page, text) => {
+      await message(page).fill(text);
+      await commitButton(page).click();
+      await waitPending(page, "git.stageAll");
+      await settle(page, "git.stageAll", { ok: true });
+      await waitPending(page, "git.commit");
+    };
+    const moveTo = async (page, cwd) => {
+      await page.evaluate((cwd) => window.__setCwd(cwd), cwd);
+      await page.waitForFunction(() => document.querySelector('[aria-label="Commit message"]').value === "");
+    };
+    const bodyText = (page) => page.evaluate(() => document.body.innerText);
+
+    await scenario("a commit that fails after the move waits for its own repository", async (page) => {
+      await startCommit(page, "fix the parser");
+      await moveTo(page, "/repo-b");
+      await message(page).fill("message typed in b");
+      await settle(page, "git.commit", { ok: false, error: "hook said no: lint failed" });
+      await page.waitForTimeout(100);
+      assert.ok(!(await bodyText(page)).includes("hook said no"), "repository b shows nothing of a's failure");
+      assert.equal(await message(page).inputValue(), "message typed in b");
+      await page.evaluate(() => window.__setCwd("/repo-a"));
+      await page.waitForFunction(() => document.body.innerText.includes("hook said no: lint failed"), null, { timeout: 5_000 });
+      assert.equal(await message(page).inputValue(), "fix the parser", "the failed commit's message is back");
+    });
+
+    await scenario("a commit that succeeds after the move leaves the new message alone", async (page) => {
+      await startCommit(page, "first");
+      await moveTo(page, "/repo-b");
+      await message(page).fill("second, in b");
+      await settle(page, "git.commit", { ok: true });
+      await page.waitForTimeout(100);
+      assert.equal(await message(page).inputValue(), "second, in b");
+    });
+
+    await scenario("a generated message lands only where it was asked for", async (page) => {
+      await page.locator('[title="Draft a commit message with your configured model"]').click();
+      await waitPending(page, "git.generateCommitMessage");
+      await page.evaluate(() => window.__setCwd("/repo-b"));
+      await page.waitForTimeout(50);
+      await settle(page, "git.generateCommitMessage", { ok: true, message: "generated for a" });
+      await page.waitForTimeout(100);
+      assert.equal(await message(page).inputValue(), "", "b's box stays empty");
+    });
+
+    await scenario("Amend rewords on a clean tree, and its tick clears when HEAD moves", async (page) => {
+      await page.evaluate(() => window.__setClean(true));
+      await message(page).fill("better wording");
+      assert.equal(await commitButton(page).isDisabled(), true, "nothing to commit without Amend");
+      await page.getByLabel("More commit options").click();
+      await page.getByRole("menuitemcheckbox", { name: "Amend last commit" }).click();
+      await page.waitForFunction(() => document.body.innerText.includes("Amend Last Commit"));
+      assert.equal(await commitButton(page).isDisabled(), false, "Amend rewords the last commit");
+      await page.evaluate(() => window.__setHead("bbbbbbbbbb"));
+      await page.waitForFunction(() => !document.body.innerText.includes("Amend Last Commit"), null, { timeout: 5_000 });
+      assert.equal(await commitButton(page).isDisabled(), true, "the tick is gone, and with it the reword");
+    });
+
+    if (failed) throw new Error(`${failed} Source Control scenario(s) failed`);
+
+    console.log("PASS: Source Control keeps each git result in its own repository");
+  } finally {
+    if (browser) await browser.close();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

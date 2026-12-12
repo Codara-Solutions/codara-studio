@@ -221,8 +221,9 @@ async function runTests(
   } = {},
 ) {
   // Suites that boot Electron (test-agent-socket and friends) would otherwise
-  // open their windows on the desktop of whoever is using the machine.
-  require("./virtual-display.cjs").useVirtualDisplay();
+  // open their windows on the desktop of whoever is using the machine; without
+  // a private display those suites refuse and the rest still run.
+  require("./virtual-display.cjs").keepTestRunOffDesktop();
 
   const started = Date.now();
   const serialMode = jobs <= 1;

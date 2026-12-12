@@ -180,6 +180,7 @@ import {
   runDir,
   runsRoot,
 } from "./event-log";
+import { sameFileIdentity } from "./cli-account-homes";
 import { buildRunStatusTransitionEvent } from "./run-lifecycle";
 import {
   autoReviewedTaskStatus,
@@ -645,6 +646,13 @@ const SKIPPED_DIRECT_FILE_MENTION_DIRS = new Set([
 // the renderer, so no caller relies on getRun handing back a fresh deep copy.
 const runCache = new Map<string, RunState>();
 
+// Raised each time deleteRun evicts a run. getRun notes it before reading
+// run.json and caches what it read only if it has not moved: a read that
+// opened the file before the folder was removed must not bring the deleted
+// run back. Never reset or pruned, so a raise cannot be undone (one number
+// per run deleted while the app runs).
+const runCacheEvictions = new Map<string, number>();
+
 const drainRunRuntimeResources = createRunRuntimeShutdown({
   activeWorkers: () => activeWorkerProcesses.values(),
   activeRunIds: () => runCache.keys(),
@@ -1087,6 +1095,7 @@ export async function getRun(runId: string): Promise<RunState | null> {
   if (cached) return cached;
 
   // Cache MISS: read + parse + normalize from disk, then populate the cache.
+  const evictions = runCacheEvictions.get(runId) ?? 0;
   try {
     const raw = await fs.readFile(runPath(runId), "utf8");
     // Another caller may have cached this run while the file was read, and
@@ -1095,8 +1104,12 @@ export async function getRun(runId: string): Promise<RunState | null> {
     // save would write the change away (a manager plan, a status).
     const raced = runCache.get(runId);
     if (raced) return raced;
+    // The run was deleted while the file was read.
+    if ((runCacheEvictions.get(runId) ?? 0) !== evictions) return null;
     const run = normalizeRun(JSON.parse(raw) as RunState);
-    runCache.set(run.id, run);
+    // A folder whose run.json carries another id is not that run: caching it
+    // under its id would replace the run that really has it.
+    if (run.id === runId) runCache.set(run.id, run);
     return run;
   } catch (err: unknown) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
@@ -16006,6 +16019,19 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
     return;
   }
   const run = await requireRun(runId);
+  // A copied or renamed folder keeps the id of the run it came from. Every
+  // step below acts on that id, so it would delete the other run: remove only
+  // the folder asked for, which nothing else reads or writes. On a
+  // case-insensitive disk "run-A" can be the folder of run "run-a" itself:
+  // that one is deleted in full below. A link named like a run is never the
+  // folder it points to, so only the link goes.
+  if (run.id !== runId) {
+    if (!runId || basename(runId) !== runId || runId.startsWith(".")) throw new Error(`Not a run folder: ${runId}`);
+    if (!(await sameFileIdentity(runDir(runId), runDir(run.id), { noFollow: true }))) {
+      await rmRunDirHard(runDir(runId));
+      return;
+    }
+  }
   if (run.workflow && workflowRunControls) await workflowRunControls.discard(run.id);
   const sandboxBlockers = unreconciledSandboxAttempts(run);
   if (sandboxBlockers.length > 0) {
@@ -16113,6 +16139,7 @@ export async function deleteRun(runId: string, options: { refuseLive?: boolean }
   // Evict from the in-memory cache so a later getRun for this id falls
   // through to disk (and correctly returns null now that the file is gone).
   runCache.delete(run.id);
+  runCacheEvictions.set(run.id, (runCacheEvictions.get(run.id) ?? 0) + 1);
   for (const listener of runDeletedListeners) {
     try {
       await listener({ workspaceId: run.workspaceId, runId: run.id });

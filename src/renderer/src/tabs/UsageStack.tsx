@@ -2,7 +2,8 @@ import React, { useMemo } from "react";
 import UsagePage from "../components/usage/UsagePage";
 import DockedSurface from "./DockedSurface";
 import type { DockRef } from "./dock";
-import type { Tab, TabId, UsageTab } from "./types";
+import type { TabViewPatch } from "./tabView";
+import type { Tab, TabId, UsageTab, UsageTabView } from "./types";
 
 // UsageStack mirrors AutomationsStack: one UsagePage mounted absolutely per
 // usage tab (there is only ever one — openUsageTab is a singleton). Same
@@ -16,9 +17,12 @@ interface Props {
   // Usage docked into a terminal tab's split grid is positioned by that grid
   // rather than filling the workbench (see dockGeometry.ts).
   dockIndex: ReadonlyMap<TabId, DockRef>;
+  // Saves the window, metric and breakdown on the tab (UsageTab.view): a
+  // workspace switch unmounts the page.
+  onViewChange?: (id: TabId, scope: string, patch: TabViewPatch<UsageTabView>) => void;
 }
 
-function UsageStack({ tabs, activeId, dockIndex }: Props) {
+function UsageStack({ tabs, activeId, dockIndex, onViewChange }: Props) {
   const usageTabs = useMemo(() => tabs.filter((t): t is UsageTab => t.kind === "usage"), [tabs]);
   if (usageTabs.length === 0) return null;
   return (
@@ -32,7 +36,13 @@ function UsageStack({ tabs, activeId, dockIndex }: Props) {
           docked={dockIndex.has(t.id)}
           active={t.id === activeId}
         >
-          {() => <UsagePage />}
+          {(visible) => (
+            <UsagePage
+              view={t.view}
+              onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
+              active={visible}
+            />
+          )}
         </DockedSurface>
       ))}
     </div>

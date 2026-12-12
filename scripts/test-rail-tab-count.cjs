@@ -112,6 +112,21 @@ test("worker and Runs tabs and docked tabs have no pill, so they do not count", 
   assert.deepEqual(mod.railTabCount(tabs, signals), { open: 1, running: 1 }, "the host runs through its docked chat");
 });
 
+test("a sleeping agent's pane is open but not running, whatever its last state said", ({ mod }) => {
+  const asleep = { runtime: "claude", sleptAt: 1 };
+  const tabs = [
+    terminal("t-sleep", leaf("p-sleep", { worker: agent("working"), hibernation: asleep })),
+    terminal("t-awake", leaf("p-awake", { worker: agent("working") })),
+  ];
+  const signals = {
+    ...quiet,
+    workingPaneIds: { "p-sleep": true, "p-awake": true },
+    busyShellPaneIds: new Set(["p-sleep", "p-awake"]),
+  };
+  assert.deepEqual(mod.railTabCount(tabs, signals), { open: 2, running: 1 });
+  assert.deepEqual(mod.railTabCount([tabs[0]], signals), { open: 1, running: 0 });
+});
+
 test("shell markers: C runs a command until D or the next prompt", ({ mod }) => {
   const C = "\x1b]133;C\x07";
   const D = "\x1b]133;D;0\x07";

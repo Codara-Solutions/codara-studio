@@ -29,11 +29,14 @@ import { createPortal } from "react-dom";
  * column instead. Portalling is the fix for that class of bug, so new
  * dropdowns should come here instead of hand-rolling `position: absolute`.
  */
+/** Why a menu closed: a menu that hands focus back does it only after Escape. */
+export type MenuCloseReason = "escape" | "outside" | "scroll" | "replaced" | "hidden";
+
 interface Props {
   /** The trigger element the menu is anchored to. */
   anchorRef: React.RefObject<HTMLElement | null>;
   open: boolean;
-  onClose: () => void;
+  onClose: (reason: MenuCloseReason) => void;
   /** Menu surface classes — keep `spark-menu` for the glass material. */
   className?: string;
   role?: string;
@@ -95,6 +98,23 @@ const EDGE_PAD = 8;
 const ANCHOR_GAP = 6;
 
 /**
+ * The most height a menu can take and still fit the window on the side it
+ * ends up on: the roomier of below and above for a "below" menu (the flip
+ * below then always finds a side it fits), the room above otherwise. Set as
+ * `--anchored-menu-room` on the panel; a tall menu caps its own scrolling part
+ * with it and keeps anything that hangs outside (a sub-menu) unclipped.
+ */
+export function menuRoom(
+  anchor: { top: number; bottom: number },
+  viewportHeight: number,
+  placement: "above" | "below",
+): number {
+  const above = anchor.top - ANCHOR_GAP - EDGE_PAD;
+  const below = viewportHeight - EDGE_PAD - (anchor.bottom + ANCHOR_GAP);
+  return Math.max(0, placement === "below" ? Math.max(above, below) : above);
+}
+
+/**
  * At most ONE AnchoredMenu is open at a time, app-wide. Click-outside cannot
  * be trusted to enforce that on its own: the Settings dialog surface stops
  * mousedown propagation (SettingsDialog, to keep inside-clicks off the
@@ -140,6 +160,7 @@ export default function AnchoredMenu({
     top?: number;
     bottom?: number;
     width?: number;
+    room: number;
   } | null>(null);
 
   const measure = useCallback(() => {
@@ -163,14 +184,16 @@ export default function AnchoredMenu({
     // the boundary it passes.
     const boundaryRect = boundaryRef?.current?.getBoundingClientRect() ?? null;
     if (boundaryRect && rect.top >= boundaryRect.bottom) {
-      onCloseRef.current();
+      onCloseRef.current("hidden");
       return;
     }
+    const room = menuRoom(rect, window.innerHeight, placement === "below" && !matchAnchorWidth ? "below" : "above");
     if (matchAnchorWidth) {
       setPosition({
         left: rect.left + inset,
         bottom: Math.max(EDGE_PAD, window.innerHeight - rect.top + ANCHOR_GAP),
         width: Math.max(0, rect.width - inset * 2),
+        room,
       });
       return;
     }
@@ -191,7 +214,9 @@ export default function AnchoredMenu({
     );
     if (placement === "below") {
       const top = rect.bottom + ANCHOR_GAP;
-      const height = menuRef.current?.offsetHeight ?? 0;
+      // A menu that caps itself with the room shrinks to it on the next
+      // render; deciding on the capped height keeps the side it will fit.
+      const height = Math.min(menuRef.current?.offsetHeight ?? 0, room);
       // Flip above the trigger when the panel would spill past the viewport
       // bottom — the last account card's menu, with Settings scrolled to the
       // end, is the case this exists for. A boundaryRef tightens the limit to
@@ -218,13 +243,13 @@ export default function AnchoredMenu({
         (height <= roomAbove ||
           (top + height > viewportBottom && roomAbove > viewportBottom - top));
       if (flip) {
-        setPosition({ left, bottom: bottomAnchored });
+        setPosition({ left, bottom: bottomAnchored, room });
       } else {
-        setPosition({ left, top });
+        setPosition({ left, top, room });
       }
       return;
     }
-    setPosition({ left, bottom: bottomAnchored });
+    setPosition({ left, bottom: bottomAnchored, room });
   }, [anchorRef, matchAnchorWidth, inset, placement, boundaryRef, align]);
 
   // Measure before paint so the menu never flashes at the wrong coordinates,
@@ -255,7 +280,7 @@ export default function AnchoredMenu({
     if (!open) return;
     const id = menuIdRef.current!;
     if (activeMenu !== null && activeMenu.id !== id) activeMenu.close();
-    activeMenu = { id, close: () => onCloseRef.current() };
+    activeMenu = { id, close: () => onCloseRef.current("replaced") };
     return () => {
       if (activeMenu?.id === id) activeMenu = null;
     };
@@ -292,7 +317,7 @@ export default function AnchoredMenu({
       // register as "outside" and immediately reopen it.
       if (anchorRef.current?.contains(target)) return;
       if (menuRef.current?.contains(target)) return;
-      onClose();
+      onClose("outside");
     };
     // Escape closes; the arrows walk the option rows. Roving focus (rather
     // than an aria-activedescendant index) keeps this generic: every consumer
@@ -306,7 +331,7 @@ export default function AnchoredMenu({
         // Capability Center) leaves its own Escape alone: one press closes
         // the menu, the next one the dialog.
         event.preventDefault();
-        onClose();
+        onClose("escape");
         return;
       }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
@@ -373,7 +398,7 @@ export default function AnchoredMenu({
       ) {
         return;
       }
-      onClose();
+      onClose("scroll");
     };
     // The anchor can change size while the menu is open, and the old absolute
     // positioning tracked that for free. The @-mention popover is anchored to
@@ -422,6 +447,7 @@ export default function AnchoredMenu({
       role={role}
       aria-label={ariaLabel}
       style={{
+        ["--anchored-menu-room" as string]: position ? `${position.room}px` : undefined,
         position: "fixed",
         left: position?.left ?? 0,
         top: position?.top,

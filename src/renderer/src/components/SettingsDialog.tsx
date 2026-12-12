@@ -19,6 +19,7 @@ import type {
   AppSettings,
   EditorThemeId,
   EditorWordWrap,
+  MarkupOpenMode,
   LinkOpenTarget,
   NativeCliAccountsInspection,
   PiSubscriptionOverview,
@@ -60,6 +61,9 @@ import { IS_MAC } from "../shortcuts/platform";
 import { isRecording } from "../shortcuts/recording";
 import { useOpenAiFastMode } from "../lib/useOpenAiFastMode";
 import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
+import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
+import { zoomPercent } from "./zoom/zoom-math";
+import { defaultZoomDesc } from "./Preview/site-zoom";
 import {
   AGENT_HIBERNATION_MAX_MINUTES,
   AGENT_HIBERNATION_PRESETS,
@@ -67,6 +71,7 @@ import {
   normalizeAgentHibernationMinutes,
 } from "@shared/agent-hibernation";
 import { formatIdleMinutes, IdleMinutesField, WorkspaceIdleTimes } from "./settings/IdleAgentsControls";
+import { mergeSettingsRefresh, trackDraftEdit } from "./settings/settings-draft";
 import { DEFAULT_RELAY_ANSWER_ASSISTANT, RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
 import {
   UsageEntryBody,
@@ -229,25 +234,44 @@ interface SettingsDialogProps {
   ) => void;
 }
 
+// The page Settings was left on, for the next open that names none. Kept for
+// this run only: the dialog unmounts on close, and a restart opens on General.
+let lastTab: SettingsTab = "general";
+
 export default function SettingsDialog({
   settings,
   shells,
   defaultShell,
   workspaceCwd,
-  initialTab = "general",
+  initialTab,
   initialAnchor,
   onClose,
   onSave,
   onOpenRun,
   onOpenWorkerSession,
 }: SettingsDialogProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => initialTab ?? lastTab);
+  useEffect(() => {
+    lastTab = activeTab;
+  }, [activeTab]);
   // Selecting a section should acknowledge the click before a large section
   // (Runs, Sessions, Agents, or the theme gallery) builds its DOM and starts
   // background IPC. The nav follows activeTab immediately while React renders
   // the section body at deferred priority.
   const renderedTab = useDeferredValue(activeTab);
   const [draft, setDraft] = useState<AppSettings>(settings);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  // Keys edited on the Terminal and API pages: a save from another page
+  // refreshes `settings` and must not throw these unsaved edits away.
+  const dirtyKeysRef = useRef<Set<keyof AppSettings>>(new Set());
+  const updateDraft: React.Dispatch<React.SetStateAction<AppSettings>> = useCallback((next) => {
+    setDraft((current) => {
+      const resolved = typeof next === "function" ? next(current) : next;
+      trackDraftEdit(dirtyKeysRef.current, current, resolved, settingsRef.current);
+      return resolved;
+    });
+  }, []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -275,7 +299,7 @@ export default function SettingsDialog({
   );
 
   useEffect(() => {
-    setDraft(settings);
+    setDraft((current) => mergeSettingsRefresh(settings, current, dirtyKeysRef.current));
     setError(null);
   }, [settings]);
 
@@ -427,6 +451,7 @@ export default function SettingsDialog({
         openRouterApiKey: draft.openRouterApiKey.trim(),
         openRouterModel: draft.openRouterModel.trim(),
       });
+      dirtyKeysRef.current.clear();
       onClose();
     } catch (err) {
       setError((err as Error).message);
@@ -499,20 +524,20 @@ export default function SettingsDialog({
                   scrollbackLineLimit={draft.terminalScrollbackLineLimit}
                   osc52Clipboard={draft.terminalOsc52Clipboard !== false}
                   onSelect={(defaultShellId) =>
-                    setDraft((current) => ({ ...current, defaultShellId }))
+                    updateDraft((current) => ({ ...current, defaultShellId }))
                   }
                   onScrollbackLineLimitChange={(terminalScrollbackLineLimit) =>
-                    setDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
+                    updateDraft((current) => ({ ...current, terminalScrollbackLineLimit }))
                   }
                   onOsc52ClipboardChange={(terminalOsc52Clipboard) =>
-                    setDraft((current) => ({ ...current, terminalOsc52Clipboard }))
+                    updateDraft((current) => ({ ...current, terminalOsc52Clipboard }))
                   }
                 />
               )}
               {renderedTab === "quick-commands" && <QuickCommandsSettings />}
               {renderedTab === "git" && <GitSettings workspaceCwd={workspaceCwd} />}
               {renderedTab === "browser" && <BrowserSettings />}
-              {renderedTab === "api" && <ApiSettings draft={draft} onChange={setDraft} />}
+              {renderedTab === "api" && <ApiSettings draft={draft} onChange={updateDraft} />}
               {renderedTab === "agents" && <AgentsSettings onClose={onClose} />}
               {renderedTab === "sessions" && (
                 <SessionsSettings onOpenWorkerSession={onOpenWorkerSession} />
@@ -1562,6 +1587,32 @@ function BrowserSettings() {
         </SettingsSection>
       ) : null}
 
+      {hydrated ? (
+        <SettingsSection title="Zoom">
+          <SelectRow
+            title="Default zoom"
+            desc={defaultZoomDesc(commandHint(preferences.keybindings, "view.zoomReset"))}
+            setting="browser-default-zoom"
+            width={120}
+            value={String(normalizeBrowserDefaultZoom(preferences.browserDefaultZoom))}
+            options={BROWSER_DEFAULT_ZOOMS.map((level) => ({ value: String(level), label: zoomPercent(level) }))}
+            onChange={(v) => void setPreference("browserDefaultZoom", normalizeBrowserDefaultZoom(Number(v)))}
+          />
+          <SelectRow
+            title="A zoom applies to"
+            desc="This tab: the level stays with the tab, on every page it opens. The whole site: the level stays with the site, in every tab and after a restart."
+            setting="browser-zoom-scope"
+            width={150}
+            value={normalizeBrowserZoomScope(preferences.browserZoomScope)}
+            options={[
+              { value: "tab", label: "This tab" },
+              { value: "site", label: "The whole site" },
+            ]}
+            onChange={(v) => void setPreference("browserZoomScope", normalizeBrowserZoomScope(v))}
+          />
+        </SettingsSection>
+      ) : null}
+
       <ChromeLinkSection />
     </>
   );
@@ -1640,6 +1691,23 @@ function GithubWebhookSettings() {
         </SettingRow>
       </Advanced>
     </>
+  );
+}
+
+// Claude Code asks which account to use when a session continues on another
+// login than it started on; in Codara's account slot that is every open
+// session after a switch. On by default: those launches carry the variable
+// that turns the question off (claude-cli-profile-environment.ts).
+function ClaudeAccountSwitchSetting() {
+  const { preferences, setPreference } = usePreferences();
+  return (
+    <SettingsSection title="Switching accounts">
+      <ToggleRow
+        title="Continue Claude sessions after a switch"
+        desc="When you switch the Claude account in Codara, open Claude Code sessions carry on with the new account instead of asking which account to use, and background agents keep working. Turn it off to be asked each time. Applies to sessions started after you change it. Your own Claude login is never affected."
+        {...bindToggle("claudeSkipAccountPrompt", preferences, setPreference)}
+      />
+    </SettingsSection>
   );
 }
 
@@ -1988,6 +2056,29 @@ function EditorSettings() {
             }
           />
         </Advanced>
+      </SettingsSection>
+
+      <SettingsSection title="Opening files">
+        <ToggleRow
+          title="Remember the view per file"
+          desc="A file opens again with the mode, zoom, View toggles and place it was left with, after its tab closed and after a restart. Off, files open fresh and what was kept is forgotten."
+          {...bindToggle("rememberFileViews", preferences, setPreference)}
+        />
+        <SelectRow
+          title="Markdown and HTML open in"
+          desc={
+            preferences.rememberFileViews === false
+              ? "Every time a Markdown, HTML or SVG file opens. Automatic opens Markdown in Edit and HTML in Preview."
+              : "The first time a Markdown, HTML or SVG file opens. Automatic opens Markdown in Edit and HTML in Preview."
+          }
+          value={preferences.markupOpenMode}
+          options={[
+            { value: "auto", label: "Automatic" },
+            { value: "preview", label: "Preview" },
+            { value: "edit", label: "Edit" },
+          ]}
+          onChange={(v) => void setPreference("markupOpenMode", v as MarkupOpenMode)}
+        />
       </SettingsSection>
 
       <SettingsSection title="Quick Open">
@@ -2683,6 +2774,8 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 
         {cliError ? <InlineMessage tone="danger" role="alert">{cliError}</InlineMessage> : null}
       </SettingsSection>
+
+      <ClaudeAccountSwitchSetting />
 
       <ClaudeFollowSetting />
 

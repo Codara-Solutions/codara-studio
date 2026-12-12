@@ -9,6 +9,7 @@ import type { WorkflowCallMarker, WorkflowRunInfo } from "./workflow";
 import type { QuickCommand, TerminalRightClickPref } from "./quick-commands";
 import type { SessionSearchPreferences } from "./session-search";
 import type { ForecastIdeas } from "./usage-forecast";
+import type { BrowserDefaultZoom, BrowserZoomScope } from "./browser-zoom";
 
 export type ShellId = string;
 
@@ -1327,6 +1328,11 @@ export interface NotificationChannelsPref {
 export type EditorWordWrap = "auto" | "on" | "off";
 export const EDITOR_WORD_WRAP_VALUES: readonly EditorWordWrap[] = ["auto", "on", "off"];
 
+// The mode Markdown, HTML and SVG files open in when nothing was set for the
+// file: "auto" opens Markdown in Edit and HTML or SVG in Preview.
+export type MarkupOpenMode = "auto" | "preview" | "edit";
+export const MARKUP_OPEN_MODES: readonly MarkupOpenMode[] = ["auto", "preview", "edit"];
+
 export interface AppPreferences {
   theme: ThemePref;
   vimMode: boolean;
@@ -1391,10 +1397,18 @@ export interface AppPreferences {
   // applies at the next start; CODARA_WAYLAND_HARDWARE_ACCELERATION wins over
   // it. Codara turns it off itself after a GPU crash (shared/gpu-drawing.ts).
   waylandHardwareAcceleration?: boolean;
+  // The browser pane's line about a busy page while Codara draws without the
+  // graphics card (shared/browser-cpu-hint.ts) was closed: it never shows again.
+  browserCpuHintDismissed?: boolean;
   // When true (default), a plain `claude` typed in a terminal outside Codara
   // uses the Claude account active in Codara (src/main/claude-follow). Only
   // an installed app sets it up; turning it off takes it out again.
   claudeFollowsActiveAccount?: boolean;
+  // When true (default), Claude Code sessions Codara starts on its own
+  // account slot carry CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1, so a switch in
+  // Codara does not make each open session ask which account to use. Never
+  // set on the person's own Claude login or home.
+  claudeSkipAccountPrompt?: boolean;
   // Keep the computer out of idle sleep (src/main/keep-awake/): "agents"
   // (default) only while a terminal agent, Cora run, automation or worker is
   // working, "always" while Codara is open, "off" never. The display may
@@ -1430,6 +1444,12 @@ export interface AppPreferences {
   // follow it; explicit "open in Codara browser" actions, agent browser tools
   // and sign-in flows keep their fixed destination (src/main/link-routing.ts).
   linkOpenTarget?: LinkOpenTarget;
+  // The level a new Codara browser tab opens at, and the one its zoom
+  // resets to (0.9, 1, 1.1 or 1.25). Default 1.
+  browserDefaultZoom?: BrowserDefaultZoom;
+  // Whether a browser zoom stays with its tab ("tab", the default) or with
+  // the page's site, for every tab and after a restart ("site").
+  browserZoomScope?: BrowserZoomScope;
   // A plain click on a terminal link opens a small menu (Codara browser,
   // default browser, copy); Ctrl or Cmd+click opens it per linkOpenTarget.
   // Off: a plain click opens it straight away. Default on.
@@ -1437,6 +1457,12 @@ export interface AppPreferences {
   // Quick Open (Mod+P) also lists matching files anywhere in the home folder,
   // below the workspace's own. Default on.
   quickOpenAnywhere?: boolean;
+  // A file opens again with the view it was left with (mode, zoom, scroll,
+  // View toggles), after its tab closed too (tabs/fileViews.ts). Default on.
+  rememberFileViews?: boolean;
+  // What Markdown, HTML and SVG files open in the first time (every time
+  // when rememberFileViews is off).
+  markupOpenMode: MarkupOpenMode;
   // "Create copy branch" setup command, keyed by absolute repo cwd. Run live
   // in a terminal in the new worktree after creation. Repos with no entry use
   // DEFAULT_COPY_BRANCH_SETUP_COMMAND.
@@ -1685,15 +1711,21 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   keepRunningInBackground: true,
   agentCliAutoUpdate: true,
   waylandHardwareAcceleration: false,
+  browserCpuHintDismissed: false,
   claudeFollowsActiveAccount: true,
+  claudeSkipAccountPrompt: true,
   keepAwakeMode: "agents",
   keepAwakeLidClosed: false,
   keepAgentsInYourChrome: true,
   usageForecast: true,
   autoOpenPreview: false,
   linkOpenTarget: "system",
+  browserDefaultZoom: 1,
+  browserZoomScope: "tab",
   terminalLinkMenu: true,
   quickOpenAnywhere: true,
+  rememberFileViews: true,
+  markupOpenMode: "auto",
   copyBranchSetupCommandByRepo: {},
   quickCommands: [],
   terminalRightClick: "paste",
@@ -2749,6 +2781,30 @@ export interface GitStatus {
    * slash ("src/"), or "" at the root. File paths are from the root.
    */
   prefix?: string;
+  /**
+   * Untracked files left out of `unstaged` because there were too many to
+   * list. Staged and tracked changes are always listed in full.
+   */
+  untrackedNotListed?: GitUntrackedNotListed;
+}
+
+export interface GitUntrackedNotListed {
+  count: number;
+  /** The folders holding most of them, largest first. */
+  folders: GitUntrackedFolder[];
+}
+
+export interface GitUntrackedFolder {
+  /** From the repository root, with a trailing slash; "" for the root. */
+  path: string;
+  count: number;
+}
+
+/** Every changed file, including untracked files too many to list. */
+export function gitChangeCount(
+  status: Pick<GitStatus, "staged" | "unstaged" | "untrackedNotListed">,
+): number {
+  return status.staged.length + status.unstaged.length + (status.untrackedNotListed?.count ?? 0);
 }
 
 /** Added/removed line counts for one changed file (git diff --numstat). */

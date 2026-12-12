@@ -231,10 +231,14 @@ const panel = (page: Page) => page.getByRole("dialog", { name: "Notifications" }
 const row = (page: Page, id: string) => panel(page).locator(`[data-entry-id="${id}"]`);
 const menu = (page: Page) => page.locator("[data-terminal-link-menu]");
 
+// Rows opened here leave for History, which opens folded; links work the
+// same there, so the panel is opened with History unfolded.
 async function openPanel(page: Page): Promise<void> {
   if (await panel(page).isVisible()) return;
   await bell(page).click();
   await expect(panel(page)).toBeVisible();
+  const toggle = panel(page).locator('section[data-section="history"] .nc-section-toggle[aria-expanded="false"]');
+  if (await toggle.count()) await toggle.click();
 }
 
 // A press on the row's body text, away from its controls.

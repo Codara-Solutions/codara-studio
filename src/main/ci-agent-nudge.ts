@@ -208,7 +208,7 @@ export interface AgentPaneTyperDeps {
   foregroundGroup(shellPid: number): Promise<number | null>;
   inject(paneId: string, line: string, opts: { submit: true; stashDraft?: boolean }): void;
   /** The submitted line starts the agent's turn, as the user's Enter would. */
-  noteSubmit(paneId: string): void;
+  noteSubmit(paneId: string, line: string): void;
 }
 
 /**
@@ -228,7 +228,7 @@ export function createAgentPaneTyper(
     // The watcher may have withdrawn the line while the lookup ran.
     if (!deps.hasSession(paneId) || opts.wanted?.() === false) return false;
     deps.inject(paneId, line, opts.stashDraft ? { submit: true, stashDraft: true } : { submit: true });
-    deps.noteSubmit(paneId);
+    deps.noteSubmit(paneId, line);
     return true;
   };
 }

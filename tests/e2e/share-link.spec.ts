@@ -153,13 +153,14 @@ test("a page is shared from the editor, served sealed, managed in Settings, and 
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.waitForLoadState("domcontentloaded");
 
-    // Share the Markdown file from its toolbar.
+    // Share the Markdown file from its View menu.
     const reportPath = join(workspaceDir, "report.md");
     const fileRow = page.locator(`[data-fs-path="${reportPath.replace(/\\/g, "\\\\")}"]`);
     await expect(fileRow).toBeVisible({ timeout: 20_000 });
     await fileRow.dispatchEvent("click");
     await expect(page.getByRole("tab", { name: "report.md" })).toBeVisible();
-    await page.getByRole("button", { name: "Share as link" }).click();
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Share as link" }).click();
     const prompt = page.getByRole("dialog", { name: "Share as link" });
     await expect(prompt.getByText("Anyone with the link can open this page.")).toBeVisible({ timeout: 20_000 });
     await expect(prompt.getByText("Includes 1 file from this computer.")).toBeVisible();
@@ -300,10 +301,14 @@ test("without a share service, Share as link is not offered anywhere", async () 
     await expect(fileRow).toBeVisible({ timeout: 20_000 });
     await fileRow.dispatchEvent("click");
     await expect(page.getByRole("tab", { name: "report.md" })).toBeVisible();
-    // The toolbar the Share button sits in is up: Copy source, Preview, Edit.
+    // The bar whose View menu would hold Share as link is up.
     await expect(page.getByRole("group", { name: "File view mode" })).toBeVisible({ timeout: 20_000 });
     expect(await page.evaluate(() => window.spark.share.status())).toMatchObject({ available: false });
-    await expect(page.getByRole("button", { name: "Share as link" })).toHaveCount(0);
+    await page.getByRole("button", { name: "View", exact: true }).click();
+    const viewMenu = page.getByRole("menu", { name: "View" });
+    await expect(viewMenu.getByRole("menuitem", { name: "Copy source" })).toBeVisible();
+    await expect(viewMenu.getByRole("menuitem", { name: "Share as link" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     // No page is being built for a service, so main downloads nothing for one.
     const download = await page.evaluate(() =>
       window.spark.share

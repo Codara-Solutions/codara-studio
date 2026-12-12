@@ -813,6 +813,7 @@ async function dispatchEnvelope(state: WatcherState, envelope: HookFileEnvelope)
     envelope.payload && typeof envelope.payload === "object" && !Array.isArray(envelope.payload)
       ? (envelope.payload as Record<string, unknown>)
       : null,
+    typeof envelope.timestamp === "string" ? envelope.timestamp : null,
   );
   // Codex's notify program (codara-codex-notify.py) shares this directory.
   // Its events carry no Claude session and must not reach the Claude-shaped

@@ -445,7 +445,6 @@ export function registerChromeLinkIpc(handle: IpcHandle): void {
     if (failure) shell.showItemInFolder(join(folder, "manifest.json"));
     return folder;
   });
-  handle("chromeLink:prepareFirefoxExtension", async (): Promise<string> => prepareFirefoxExtensionFolder());
   handle("chromeLink:prepareFirefoxManifest", async (): Promise<string> => join(await prepareFirefoxExtensionFolder(), "manifest.json"));
   handle("chromeLink:canOpenFirefoxDebugging", async (): Promise<boolean> => findUserFirefox() !== null);
   // Only the fixed about:debugging address, in the user's own Firefox, on their click.

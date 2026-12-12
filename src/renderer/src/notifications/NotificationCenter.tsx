@@ -21,10 +21,13 @@ import {
   fullTime,
   isWaiting,
   muteChoices,
+  nextAgeOut,
+  readToggle,
   remainingLabel,
   rowTime,
   stackMoreLabel,
   stackTitle,
+  targetStatusOf,
   untilMorningMs,
   workspaceOf,
   type CenterFilter,
@@ -53,22 +56,23 @@ import {
 // Questions the user has not seen are pinned under "Needs you", and that one
 // set is what the badge, the tab and the pinned header count. A question
 // already read or muted stays open in its day with a Waiting tag. The rest
-// group by day or by workspace, with similar rows stacked. Opening a row
-// routes its target and marks it read; it stays in the history until
-// dismissed. A row whose pane, run or workspace is gone says so, and opening
-// it lands on the workspace when that still exists. A blocked Cora run or
-// automation can be answered in place.
+// of what still matters (isCurrent) groups by day or by workspace, with
+// similar rows stacked. A row that was opened, answered, ended, whose pane,
+// run or workspace is gone, or a notice a day old, moves on its own to the
+// History folded at the bottom; it is never deleted there. A row whose
+// target is gone says so, and opening it lands on the workspace when that
+// still exists. A blocked Cora run or automation can be answered in place.
 
 type AppRegionStyle = React.CSSProperties & {
   WebkitAppRegion?: "drag" | "no-drag";
 };
 
-const LIVE: NotifyTargetStatus = { state: "live" };
 const HOUR_MS = 60 * 60_000;
 // A renderer that has just booted, or just closed a tab, can briefly hold a
 // layout that does not yet list every pane. A question has to stay gone this
 // long before main is told to settle it.
 const SETTLE_GONE_MS = 2_000;
+const HISTORY_TOGGLE = "section:history";
 const FILTER_KEY = "spark.notify.filter";
 const GROUPING_KEY = "spark.notify.grouping";
 
@@ -166,6 +170,10 @@ interface RowView {
   stackTitle: string | null;
   // A message waiting for Send or Dismiss (session.relay), or how it ended.
   relay: RelayRowState;
+  // What Mark read / Mark unread would do (readToggle): "read" means unread
+  // and still in the main list. A notice that left by age is in History,
+  // reads as seen there and offers no toggle, since it would change nothing.
+  toggle: "read" | "unread" | null;
 }
 
 interface RowProps {
@@ -258,6 +266,13 @@ export default function NotificationCenter({
     setOpen(false);
     setMenuFor(null);
     setLinkMenu(null);
+    // History opens folded every time.
+    setToggled((current) => {
+      if (!current.has(HISTORY_TOGGLE)) return current;
+      const next = new Set(current);
+      next.delete(HISTORY_TOGGLE);
+      return next;
+    });
     panelEpoch.current += 1;
     setAnswers((current) => (current.size === 0 ? current : new Map()));
     if (restoreFocus) bellRef.current?.focus();
@@ -330,10 +345,12 @@ export default function NotificationCenter({
     () => new Map((workspaces ?? []).map((w) => [w.id, w] as const)),
     [workspaces],
   );
-  const statusOf = useCallback(
-    (entry: NotificationCenterEntry): NotifyTargetStatus =>
-      describeTarget ? describeTarget(entry.target) : LIVE,
-    [describeTarget],
+  // Until the workspace list arrives every target would look gone, so no
+  // target counts as gone before then.
+  const knowsWorkspaces = (workspaces?.length ?? 0) > 0;
+  const statusOf = useMemo(
+    () => targetStatusOf(describeTarget, knowsWorkspaces),
+    [describeTarget, knowsWorkspaces],
   );
   const isGone = useCallback(
     (entry: NotificationCenterEntry) => statusOf(entry).state === "gone",
@@ -344,11 +361,9 @@ export default function NotificationCenter({
 
   // A question whose pane, run or workspace is gone can never be answered.
   // Only main can settle it, and only this window can see that it is gone,
-  // so the window says so once the target has stayed gone a moment. Until
-  // the workspace list arrives every target would look gone.
+  // so the window says so once the target has stayed gone a moment.
   // Rows arrive all the time in a busy session, so each question keeps the
   // moment it was first seen gone rather than restarting a debounce.
-  const knowsWorkspaces = (workspaces?.length ?? 0) > 0;
   const goneSince = useRef(new Map<string, number>());
   useEffect(() => {
     if (!center.loaded || !knowsWorkspaces) return;
@@ -383,6 +398,17 @@ export default function NotificationCenter({
     return { ...total, ...filterCounts(center.entries, { now: at, mutes: center.mutes, isGone }) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [center.loaded, center.summary, center.entries, center.mutes, center.muteClock, isGone, now]);
+
+  // With the panel closed `now` stands still, and main sends nothing when a
+  // notice turns 24 h old. One wake-up then (never sooner than a minute)
+  // lets the badge and the quiet dot drop it on time.
+  useEffect(() => {
+    if (open || !center.loaded) return;
+    const at = nextAgeOut(center.entries, Date.now(), isGone);
+    if (at === null) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(at - Date.now(), 60_000));
+    return () => window.clearTimeout(timer);
+  }, [open, center.loaded, center.entries, isGone, now]);
 
   const nowMinute = Math.floor(now / 60_000);
   const held = useMemo(() => new Set(answers.keys()), [answers]);
@@ -494,6 +520,8 @@ export default function NotificationCenter({
       return next;
     });
 
+  const unreadNow = (entry: NotificationCenterEntry) => readToggle(entry, now, isGone) === "read";
+
   const viewOf = (entry: NotificationCenterEntry, withDay: boolean, stack: string | null): RowView => {
     const status = statusOf(entry);
     const open = isWaiting(entry) && status.state !== "gone";
@@ -510,6 +538,7 @@ export default function NotificationCenter({
       answer,
       stackTitle: stack,
       relay: relayOf(entry.kind === "session.relay" ? relayIdOfSource(entry.sourceKey) : null, Date.parse(entry.createdAt)),
+      toggle: readToggle(entry, now, isGone),
     };
   };
 
@@ -549,13 +578,19 @@ export default function NotificationCenter({
     if (!entryId) return;
     const entry = center.entries.find((x) => x.id === entryId);
     if (!entry) return;
-    if (key === "r" || key === "R") {
+    if (key === "r" || key === "R" || key === "Delete" || key === "Backspace") {
       e.preventDefault();
-      actions.setRead(entry, !entry.read);
-    } else if (key === "Delete" || key === "Backspace") {
-      e.preventDefault();
-      actions.dismiss(entry);
+      // Read moves a row to History or back, Delete removes it: either way
+      // the row can leave, and focus goes to whatever took its place.
+      if (key === "r" || key === "R") {
+        // A row that left by age, was settled or lost its target stays in
+        // History either way: R does nothing there, like the hidden button.
+        const toggle = readToggle(entry, Date.now(), isGone);
+        if (!toggle) return;
+        actions.setRead(entry, toggle === "read");
+      } else actions.dismiss(entry);
       window.requestAnimationFrame(() => {
+        if (list.contains(document.activeElement) && document.activeElement !== list) return;
         const after = Array.from(list.querySelectorAll<HTMLElement>("[data-nc-nav]"));
         after[Math.min(current, after.length - 1)]?.focus();
       });
@@ -585,7 +620,7 @@ export default function NotificationCenter({
     if (item.type === "row") return renderRow(item.entry, withDay, inWorkspace);
     const expanded = toggled.has(`stack:${item.key}`);
     const [head, ...rest] = item.entries;
-    const unread = item.entries.filter((e) => !e.read).length;
+    const unread = item.entries.filter(unreadNow).length;
     const ws = workspaceOf(head, workspaceMap);
     const title = expanded ? null : stackTitle(item.entries, inWorkspace ? null : ws.name);
     return (
@@ -614,9 +649,20 @@ export default function NotificationCenter({
     const showAll = toggled.has(`all:${section.key}`);
     const limit = section.limit && !showAll ? section.limit : section.items.length;
     const isWorkspace = section.key.startsWith("ws:");
-    const withDay = grouping === "workspace" || section.key === "older" || section.tone === "needs-you" || section.key === "seen";
+    const withDay =
+      grouping === "workspace" ||
+      section.key === "older" ||
+      section.key === "history" ||
+      section.tone === "needs-you" ||
+      section.key === "seen";
     return (
-      <section key={section.key} className="nc-section" data-tone={section.tone} aria-label={section.label}>
+      <section
+        key={section.key}
+        className="nc-section"
+        data-tone={section.tone}
+        data-section={section.key}
+        aria-label={section.label}
+      >
         <div className="nc-section-head" data-workspace={isWorkspace}>
           {isWorkspace && (
             <span
@@ -796,8 +842,13 @@ export default function NotificationCenter({
             aria-label="Notification history"
             onKeyDown={onListKeyDown}
           >
-            {center.loaded && sections.length === 0 && (
-              <EmptyState filter={filter} hasAny={center.entries.length > 0} dnd={dnd} />
+            {center.loaded && sections.every((s) => s.key === "history") && (
+              <EmptyState
+                filter={filter}
+                hasAny={center.entries.length > 0}
+                hasHistory={sections.length > 0}
+                dnd={dnd}
+              />
             )}
             {sections.map(renderSection)}
           </div>
@@ -1005,14 +1056,14 @@ const CenterRow = memo(function CenterRow({
       role="article"
       data-nc-nav
       data-entry-id={entry.id}
-      data-unread={!entry.read}
+      data-unread={view.toggle === "read"}
       data-waiting={view.waiting ?? undefined}
       data-answer={answer.phase === "idle" ? undefined : answer.phase}
       data-gone={Boolean(gone)}
       data-menu={menuOpen}
       data-link={link !== null}
       tabIndex={-1}
-      aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${entry.read ? "" : ", unread"}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
+      aria-label={`${title}${view.workspace.name ? `, ${view.workspace.name}` : ""}${state}${view.toggle === "read" ? ", unread" : ""}${gone ? `, ${GONE_LABEL[gone].toLowerCase()}` : ""}`}
       style={{ ["--nc-tone" as string]: tone }}
       onClick={(e) => {
         if (!openable || (e.target as Element).closest("button, input, pre, .nc-answer, .nc-menu, .nc-earlier-list")) return;
@@ -1061,7 +1112,7 @@ const CenterRow = memo(function CenterRow({
           <span className="nc-time" title={fullTime(entry.createdAt)}>
             {view.time}
           </span>
-          {!entry.read && <span className="nc-unread-dot" aria-hidden />}
+          {view.toggle === "read" && <span className="nc-unread-dot" aria-hidden />}
         </div>
         {showMeta && (
           <div className="nc-meta">
@@ -1219,16 +1270,18 @@ const CenterRow = memo(function CenterRow({
             <ExternalLinkIcon size={12} />
           </button>
         )}
-        <button
-          type="button"
-          className="nc-action"
-          tabIndex={-1}
-          title={entry.read ? "Mark unread (R)" : "Mark read (R)"}
-          aria-label={entry.read ? "Mark unread" : "Mark read"}
-          onClick={() => actions.setRead(entry, !entry.read)}
-        >
-          {entry.read ? <DotIcon /> : <CheckIcon />}
-        </button>
+        {view.toggle && (
+          <button
+            type="button"
+            className="nc-action"
+            tabIndex={-1}
+            title={view.toggle === "unread" ? "Mark unread (R)" : "Mark read (R)"}
+            aria-label={view.toggle === "unread" ? "Mark unread" : "Mark read"}
+            onClick={() => actions.setRead(entry, view.toggle === "read")}
+          >
+            {view.toggle === "unread" ? <DotIcon /> : <CheckIcon />}
+          </button>
+        )}
         <button
           type="button"
           className="nc-action"
@@ -1339,6 +1392,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
     a.view.time === b.view.time &&
     a.view.waiting === b.view.waiting &&
     a.view.stackTitle === b.view.stackTitle &&
+    a.view.toggle === b.view.toggle &&
     a.view.answer === b.view.answer &&
     a.view.relay.pending === b.view.relay.pending &&
     a.view.relay.outcome === b.view.relay.outcome &&
@@ -1353,13 +1407,31 @@ function sameRow(a: RowProps, b: RowProps): boolean {
   );
 }
 
-function EmptyState({ filter, hasAny, dnd }: { filter: CenterFilter; hasAny: boolean; dnd: boolean }) {
-  const title =
-    filter === "needs-you" ? "Nothing needs you" : filter === "unread" ? "All read" : "You're all caught up";
+function EmptyState({
+  filter,
+  hasAny,
+  hasHistory,
+  dnd,
+}: {
+  filter: CenterFilter;
+  hasAny: boolean;
+  hasHistory: boolean;
+  dnd: boolean;
+}) {
+  // Everything has moved on to History: one calm line above it.
+  if (hasHistory) {
+    return (
+      <div className="nc-calm" role="status">
+        <NotifyGlyphSvg glyph="check" size={12} />
+        Nothing needs you
+      </div>
+    );
+  }
+  const title = filter === "unread" ? "All read" : "Nothing needs you";
   const body = hasAny
     ? filter === "needs-you"
       ? "When an agent asks a question or Cora is blocked on you, it waits here."
-      : "Older notifications are under All."
+      : "What you have seen is in History, under All."
     : dnd
       ? "Do Not Disturb is on. New alerts will still collect here quietly."
       : "Finished turns, questions from agents and Cora runs, failures and teammate pushes will collect here.";

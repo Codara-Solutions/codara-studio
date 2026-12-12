@@ -23,16 +23,6 @@ function Svg({ size = 14, children }: IconProps & { children: ReactNode }) {
   );
 }
 
-export function MoreIcon({ size }: IconProps) {
-  return (
-    <Svg size={size}>
-      <circle cx="3" cy="7" r="0.9" fill="currentColor" stroke="none" />
-      <circle cx="7" cy="7" r="0.9" fill="currentColor" stroke="none" />
-      <circle cx="11" cy="7" r="0.9" fill="currentColor" stroke="none" />
-    </Svg>
-  );
-}
-
 export function TabsIcon({ size }: IconProps) {
   // Two stacked windows: "the tabs you have open".
   return (

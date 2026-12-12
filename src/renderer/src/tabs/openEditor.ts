@@ -3,6 +3,7 @@ import { basename } from "../path-utils";
 import { buildDockIndex, canDockTab, dockLeaf, pinDockedTabs } from "./dock";
 import { findLeaf, insertLeafAtLeaf } from "./paneTree";
 import { applySplitDrop } from "./splitDrop";
+import type { EditorViewState } from "./editorView";
 import { isRunOwnedTab, type EditorTab, type Tab } from "./types";
 
 export interface OpenEditorOptions {
@@ -16,6 +17,9 @@ export function openEditor(
   entry: FsEntry,
   options: OpenEditorOptions,
   ids: { editor: string; host: string; targetCell: string; sourceCell: string },
+  // The view remembered for the file (fileViews.ts): a new tab, or a preview
+  // tab taken over for it, starts with it. A tab already open keeps its own.
+  remembered?: EditorViewState,
 ): { tabs: Tab[]; activeId: string; editorId: string } {
   const docked = buildDockIndex(tabs);
   const preview = options.preview !== false && !options.toSide;
@@ -25,7 +29,10 @@ export function openEditor(
     : undefined;
   const editor: EditorTab = existing
     ? (!preview && existing.preview ? { ...existing, preview: false } : existing)
-    : { id: reusable?.id ?? ids.editor, kind: "editor", title: basename(entry.path), path: entry.path, entry, dirty: false, preview };
+    : {
+        id: reusable?.id ?? ids.editor, kind: "editor", title: basename(entry.path), path: entry.path, entry, dirty: false, preview,
+        ...(remembered?.path === entry.path ? { view: remembered } : {}),
+      };
   let next = existing || reusable
     ? tabs.map((tab) => tab.id === editor.id ? editor : tab)
     : [...tabs, editor];

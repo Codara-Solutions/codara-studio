@@ -552,6 +552,9 @@ export function RangeControl({
   onChange,
   onCommit,
   onPointerDown,
+  tabIndex,
+  hidden,
+  valueClassName,
 }: {
   ariaLabel: string;
   min: number;
@@ -563,6 +566,12 @@ export function RangeControl({
   /** Fires on release, blur and key-up for callers that persist once per gesture. */
   onCommit?: (next: number) => void;
   onPointerDown?: () => void;
+  /** -1 where the row around it takes the keys instead (a View menu row). */
+  tabIndex?: number;
+  /** Hidden from screen readers where the row around it already speaks the value. */
+  hidden?: boolean;
+  /** An extra class on the printed value, for a host that draws it its own way. */
+  valueClassName?: string;
 }) {
   const commit = onCommit
     ? (event: React.SyntheticEvent<HTMLInputElement>) =>
@@ -573,6 +582,8 @@ export function RangeControl({
       <input
         aria-label={ariaLabel}
         aria-valuetext={display}
+        aria-hidden={hidden || undefined}
+        tabIndex={tabIndex}
         type="range"
         min={min}
         max={max}
@@ -585,7 +596,7 @@ export function RangeControl({
         onBlur={commit}
         onKeyUp={commit}
       />
-      <span className="st-range__value" aria-hidden>
+      <span className={valueClassName ? `st-range__value ${valueClassName}` : "st-range__value"} aria-hidden>
         {display}
       </span>
     </span>

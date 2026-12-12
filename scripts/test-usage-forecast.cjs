@@ -782,15 +782,24 @@ async function main() {
     const week = { nowMs, windowStartMs: nowMs - 2 * DAY, resetsAtMs: nowMs + 5 * DAY, usedPercent: 30, kind: "7d", history, percentPerUnit: [1], inUse: true, seed: 3 };
     const far = forecastWindow({ ...week, resetsAtMs: nowMs + 1000 * DAY });
     check(`engine: a reset 1000 days out stays a bounded forecast (${far.cone.length} points)`, far.cone.length <= 8 * 24 + 2);
-    const inUseStarted = Date.now();
     const busy = forecastWindow(week);
-    const inUseMs = Date.now() - inUseStarted;
     check(`engine: a week's cone is hourly (${busy.cone.length} points)`, busy.cone.length <= 5 * 24 + 2);
-    const idleStarted = Date.now();
-    for (let i = 0; i < 20; i += 1) forecastWindow({ ...week, inUse: false });
-    const idleMs = (Date.now() - idleStarted) / 20;
-    // 400 identical flat replays took about 6 ms a week; one takes well under 1.
-    check(`engine: an account not in use runs no replays (${idleMs.toFixed(1)} ms vs ${inUseMs} ms in use)`, idleMs < 1.5);
+    // A shared runner pauses for tens of milliseconds now and then: a mean
+    // against a fixed limit read one pause as 400 replays. The median ignores
+    // a pause, and one real replay timed on the same machine is the measure:
+    // an account not in use costs about a quarter of it, 400 identical flat
+    // replays about twelve times it.
+    const medianMs = (input) => {
+      const each = Array.from({ length: 21 }, () => {
+        const started = performance.now();
+        forecastWindow(input);
+        return performance.now() - started;
+      }).sort((a, b) => a - b);
+      return each[10];
+    };
+    const oneReplayMs = medianMs({ ...week, paths: 1 });
+    const idleMs = medianMs({ ...week, inUse: false });
+    check(`engine: an account not in use runs no replays (${idleMs.toFixed(2)} ms vs ${oneReplayMs.toFixed(2)} ms for one replay)`, idleMs < 3 * oneReplayMs);
     const idle = forecastWindow({ ...week, inUse: false });
     eq("engine: an account not in use still ends where it is", `${idle.endPercent.p10},${idle.endPercent.p90},${idle.hitProbability}`, "30,30,0");
 

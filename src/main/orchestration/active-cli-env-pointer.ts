@@ -21,6 +21,7 @@ import {
   isGrokCliManagedProfileId,
   type GrokCliAccountProfileStore,
 } from "./grok-cli-account-profiles";
+import { CLAUDE_ACCOUNT_DIALOG_ENV } from "./claude-cli-profile-environment";
 import { nativeClaudeProfileStore } from "./native-claude-profile-runtime";
 import { atomicWritePrivateFile } from "./native-cli-atomic-file";
 import { nativeCodexProfileStore } from "./native-codex-profile-runtime";
@@ -38,12 +39,15 @@ import { nativeGrokProfileStore } from "./native-grok-profile-runtime";
  *
  *   codara-active-cli-env 2 <revision>
  *   CLAUDE_CONFIG_DIR=<the Claude live slot>
+ *   CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
  *   CODEX_HOME=<absolute managed home>
  *   GROK_HOME=<absolute managed home>
  *
  * with the header first, then at most one line per CLI. A CLI on the System
  * login omits its line (absence is the value): the hook unsets what it set,
- * and the CLI uses its own home as in any other terminal app. The hooks
+ * and the CLI uses its own home as in any other terminal app. The dialog
+ * line only follows a Claude line, while "Continue Claude sessions after a switch"
+ * is on (claude-cli-profile-environment.ts says why). The hooks
  * accept version 1 files too; the header version is informational. The revision
  * strictly increases on every write, so a shell that missed an intermediate
  * switch still converges on the next prompt. It lives under shell/, never
@@ -57,6 +61,8 @@ export const ACTIVE_CLI_ENV_FORMAT_VERSION = 2;
 export interface ActiveCliEnvSelectors {
   /** The Claude live slot while a managed Claude account is Active. */
   claudeConfigDir?: string;
+  /** Sessions in the live slot run without Claude Code's account dialog. */
+  claudeAccountDialogOff?: boolean;
   /** Managed CODEX_HOME for the Active Codex account. */
   codexHome?: string;
   /** Managed GROK_HOME for the Active Grok account. */
@@ -100,6 +106,7 @@ export function formatActiveCliEnvPointer(
   const lines = [`${ACTIVE_CLI_ENV_HEADER_WORD} ${ACTIVE_CLI_ENV_FORMAT_VERSION} ${revision}`];
   const claude = managedValue(selectors.claudeConfigDir, homeDir, CODARA_CLAUDE_CLI_DIRNAME);
   if (claude) lines.push(`CLAUDE_CONFIG_DIR=${claude}`);
+  if (claude && selectors.claudeAccountDialogOff) lines.push(`${CLAUDE_ACCOUNT_DIALOG_ENV}=1`);
   const codex = managedValue(selectors.codexHome, homeDir, join(CODARA_CODEX_CLI_DIRNAME, "accounts"));
   if (codex) lines.push(`CODEX_HOME=${codex}`);
   const grok = managedValue(selectors.grokHome, homeDir, join(CODARA_GROK_CLI_DIRNAME, "accounts"));
@@ -141,6 +148,16 @@ export interface RefreshActiveCliEnvPointerOptions extends WriteActiveCliEnvPoin
   claudeStore?: Pick<ClaudeCliAccountProfileStore, "liveConfigDir" | "snapshot">;
   codexStore?: Pick<CodexCliAccountProfileStore, "rootDir" | "snapshot">;
   grokStore?: Pick<GrokCliAccountProfileStore, "rootDir" | "snapshot">;
+  /** Test seam; production reads Settings, Accounts. */
+  claudeAccountDialogOff?: () => Promise<boolean>;
+}
+
+// Settings, Accounts, "Continue Claude sessions after a switch". The app
+// registers the reader at startup; the preferences pull in Electron, which
+// this module's callers outside the app do not have.
+let claudeSkipAccountPromptSetting: () => Promise<boolean> = async () => true;
+export function setClaudeSkipAccountPromptReader(read: () => Promise<boolean>): void {
+  claudeSkipAccountPromptSetting = read;
 }
 
 /**
@@ -168,6 +185,8 @@ export async function activeCliEnvSelectors(
   const selectors: ActiveCliEnvSelectors = {};
   if (claudeDefault && isClaudeCliManagedProfileId(claudeDefault)) {
     selectors.claudeConfigDir = claudeStore.liveConfigDir;
+    const dialogOff = options.claudeAccountDialogOff ?? claudeSkipAccountPromptSetting;
+    if (await dialogOff()) selectors.claudeAccountDialogOff = true;
   }
   if (codexDefault && isCodexCliManagedProfileId(codexDefault)) {
     selectors.codexHome = codexCliManagedProfilePaths(codexStore.rootDir, codexDefault).homeDir;

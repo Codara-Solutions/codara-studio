@@ -58,7 +58,8 @@ def _clamp(value):
 
 def _trim(payload):
     # Only the fields the notifier reads. Input messages can be whole pasted
-    # files; the notifier only needs to know whether there was one.
+    # files; the notifier needs to know whether there was one, and how the
+    # newest starts. Codex lists the whole conversation's, oldest first.
     if not isinstance(payload, dict):
         return None
     out = {}
@@ -67,7 +68,7 @@ def _trim(payload):
             out[key] = _clamp(payload[key])
     inputs = payload.get("input-messages")
     if isinstance(inputs, list):
-        out["input-messages"] = [item[:200] if isinstance(item, str) else item for item in inputs[:_MAX_INPUTS]]
+        out["input-messages"] = [item[:200] if isinstance(item, str) else item for item in inputs[-_MAX_INPUTS:]]
     return out
 
 

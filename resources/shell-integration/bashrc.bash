@@ -33,14 +33,18 @@ _spark_follow_active_account() {
   { IFS=' ' read -r word version rev < "$file"; } 2>/dev/null || return 0
   [ "$word" = "codara-active-cli-env" ] || return 0
   [ -n "$rev" ] || return 0
-  [ "$rev" = "${__SPARK_ACTIVE_ENV_REV-}" ] && return 0
+  if [ "$rev" = "${__SPARK_ACTIVE_ENV_REV-}" ]; then
+    _spark_claude_dialog_mark_drop
+    return 0
+  fi
   local claude_root="$home/claude-cli/"
   local codex_root="$home/codex-cli/accounts/"
   local grok_root="$home/grok-cli/accounts/"
-  local line value claude="" codex="" grok=""
+  local line value claude="" codex="" grok="" dialog=""
   {
     while IFS= read -r line || [ -n "$line" ]; do
       case "$line" in
+        CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1) dialog=1; continue ;;
         CLAUDE_CONFIG_DIR=*|CODEX_HOME=*|GROK_HOME=*) ;;
         *) continue ;;
       esac
@@ -61,7 +65,12 @@ _spark_follow_active_account() {
   _spark_follow_var CLAUDE_CONFIG_DIR "$claude_root" "$claude" "${SPARK_PERSONAL_CLAUDE_CONFIG_DIR-}"
   _spark_follow_var CODEX_HOME "$codex_root" "$codex" "${SPARK_PERSONAL_CODEX_HOME-}"
   _spark_follow_var GROK_HOME "$grok_root" "$grok" "${SPARK_PERSONAL_GROK_HOME-}"
+  # The live slot while "Continue Claude sessions after a switch" is on, for
+  # the `claude` wrapper. A shell variable, never exported: no child takes it
+  # for the person's own choice.
+  __SPARK_CLAUDE_NO_DIALOG="${dialog:+$claude}"
   __SPARK_ACTIVE_ENV_REV="$rev"
+  _spark_claude_dialog_mark_drop
 }
 
 # Write one selector: only when the current value is unset, empty, or
@@ -83,6 +92,48 @@ _spark_follow_var() {
   elif [ -n "$current" ]; then
     unset "$name"
   fi
+}
+
+# True when a variable that picks a Claude login other than the home's is
+# set (CLAUDE_CLI_CREDENTIAL_OVERRIDE_ENV_NAMES in
+# claude-cli-profile-environment.ts; a test keeps the two lists equal).
+_spark_claude_own_login() {
+  [ -z "${ANTHROPIC_API_KEY-}${ANTHROPIC_AUTH_TOKEN-}${ANTHROPIC_OAUTH_TOKEN-}${ANTHROPIC_BASE_URL-}" ] || return 0
+  [ -z "${ANTHROPIC_CUSTOM_HEADERS-}${ANTHROPIC_AWS_API_KEY-}${ANTHROPIC_AWS_BASE_URL-}" ] || return 0
+  [ -z "${ANTHROPIC_AWS_WORKSPACE_ID-}${ANTHROPIC_BEDROCK_BASE_URL-}${ANTHROPIC_BEDROCK_MANTLE_BASE_URL-}" ] || return 0
+  [ -z "${ANTHROPIC_MANTLE_BASE_URL-}${ANTHROPIC_FOUNDRY_API_KEY-}${ANTHROPIC_FOUNDRY_AUTH_TOKEN-}" ] || return 0
+  [ -z "${ANTHROPIC_FOUNDRY_BASE_URL-}${ANTHROPIC_FOUNDRY_RESOURCE-}${ANTHROPIC_VERTEX_BASE_URL-}" ] || return 0
+  [ -z "${ANTHROPIC_VERTEX_PROJECT_ID-}${CLAUDE_CODE_OAUTH_TOKEN-}${CLAUDE_CODE_OAUTH_REFRESH_TOKEN-}" ] || return 0
+  [ -z "${CLAUDE_CODE_OAUTH_SCOPES-}${CLAUDE_SECURESTORAGE_CONFIG_DIR-}${CLAUDE_CODE_HOST_CREDS_FILE-}" ] || return 0
+  [ -z "${CLAUDE_CODE_HOST_AUTH_ENV_VAR-}${CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST-}" ] || return 0
+  [ -z "${USE_LOCAL_OAUTH-}${USE_STAGING_OAUTH-}${CLAUDE_LOCAL_OAUTH_API_BASE-}${CLAUDE_CODE_USE_ANTHROPIC_AWS-}" ] || return 0
+  [ -z "${CLAUDE_CODE_USE_BEDROCK-}${CLAUDE_CODE_USE_VERTEX-}${CLAUDE_CODE_USE_FOUNDRY-}" ] || return 0
+  [ -z "${CLAUDE_CODE_USE_MANTLE-}${CLAUDE_CODE_SKIP_BEDROCK_AUTH-}${CLAUDE_CODE_SKIP_ANTHROPIC_AWS_AUTH-}" ] || return 0
+  [ -z "${CLAUDE_CODE_SKIP_VERTEX_AUTH-}${CLAUDE_CODE_SKIP_FOUNDRY_AUTH-}${CLAUDE_CODE_SKIP_MANTLE_AUTH-}" ] || return 0
+  [ -z "${AWS_BEARER_TOKEN_BEDROCK-}" ] || return 0
+  return 1
+}
+
+# An agent pane starts with Codara's CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1
+# and its mark SPARK_CLAUDE_ACCOUNT_DIALOG_SET=1 in the whole environment.
+# Its startup line removes both before the shell left after the agent; this
+# covers a shell that still carries them (the agent is not on that line).
+# Once that shell is
+# off the slot the pointer allows (a switch to the System login, the setting
+# turned off, a home of the person's own) or has a login of the person's
+# own, the pair goes and the `claude` wrapper decides each call. Before the
+# agent starts this holds only when the agent itself would run on such a
+# login. A value the person changed stays; only the mark goes.
+_spark_claude_dialog_mark_drop() {
+  [ "${SPARK_CLAUDE_ACCOUNT_DIALOG_SET-}" = "1" ] || return 0
+  if [ "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-}" = "1" ]; then
+    if [ -n "${__SPARK_CLAUDE_NO_DIALOG-}" ] && [ "${CLAUDE_CONFIG_DIR-}" = "$__SPARK_CLAUDE_NO_DIALOG" ] && ! _spark_claude_own_login; then
+      return 0
+    fi
+    unset CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG
+  fi
+  unset SPARK_CLAUDE_ACCOUNT_DIALOG_SET
+  return 0
 }
 
 # Worker and agent sessions (Claude / Codex hosted in bash) set this var so
@@ -233,7 +284,22 @@ _spark_agent_exec() {
       done < "$file"
     } 2>/dev/null
   fi
+  if [ "$cli" = claude ] && _spark_claude_no_dialog; then
+    CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 command "$cli" ${extra[@]+"${extra[@]}"} "$@"
+    return
+  fi
   command "$cli" ${extra[@]+"${extra[@]}"} "$@"
+}
+
+# True when this very `claude` runs in Codara's live slot with "Continue
+# Claude sessions after a switch" on (__SPARK_CLAUDE_NO_DIALOG, from the
+# prompt hook), the person set no CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG and no
+# variable that picks another login (_spark_claude_own_login). Checked at
+# the call, so a prefix or an export on the same line counts.
+_spark_claude_no_dialog() {
+  [ -n "${__SPARK_CLAUDE_NO_DIALOG-}" ] && [ "${CLAUDE_CONFIG_DIR-}" = "$__SPARK_CLAUDE_NO_DIALOG" ] || return 1
+  [ -z "${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG+x}" ] || return 1
+  ! _spark_claude_own_login
 }
 
 if [ -n "${SPARK_AGENT_ARGS_DIR-}" ]; then

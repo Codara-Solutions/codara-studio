@@ -1,6 +1,6 @@
 import { terminalAgentPlacement } from "@shared/agent-board";
 import type { RuntimeState, TerminalAgentRuntime } from "@shared/types";
-import type { Tab, TerminalAgentSession, TerminalLeafWorker } from "./types";
+import type { Tab, TerminalAgentSession, TerminalLeafWorker, TerminalTab } from "./types";
 import { collectLeaves } from "./paneTree";
 
 type LiveAgentRuntime = TerminalAgentRuntime;
@@ -182,6 +182,26 @@ export function liveTerminalRuntime(
 ): LiveAgentRuntime | null {
   const chip = visibleWorkerChip(worker);
   return chip ? liveAgentRuntime(chip.runtime) : null;
+}
+
+/**
+ * The agents a terminal tab's icon shows, and whether every one of them is
+ * asleep. A sleeping pane is still its agent: one put to sleep keeps its
+ * chip, but one restored asleep at launch has none (hydration strips the
+ * worker and its CLI never ran), so the leaf's hibernation mark names it.
+ * The durable agentSession pointer alone never counts: it outlives an agent
+ * that exited to its shell, and that tab is a shell again.
+ */
+export function terminalTabAgents(tab: TerminalTab): { runtimes: LiveAgentRuntime[]; asleep: boolean } {
+  const runtimes: LiveAgentRuntime[] = [];
+  let awake = false;
+  for (const leaf of collectLeaves(tab.root)) {
+    const runtime = leaf.hibernation?.runtime ?? liveTerminalRuntime(leaf.worker);
+    if (!runtime) continue;
+    if (!leaf.hibernation) awake = true;
+    if (!runtimes.includes(runtime)) runtimes.push(runtime);
+  }
+  return { runtimes, asleep: runtimes.length > 0 && !awake };
 }
 
 export function terminalAgentCensus(

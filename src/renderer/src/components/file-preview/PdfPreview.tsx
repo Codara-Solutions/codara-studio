@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 // Legacy build required: the modern build assumes Uint8Array.prototype.toHex
 // (Chromium 140+), but Electron 32 ships Chromium 128 — every document load
 // died with "a.toHex is not a function" while computing the fingerprint.
@@ -7,11 +7,12 @@ import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 // Vite bundles the worker as a same-origin asset, so `script-src 'self'`
 // (which worker-src falls back to) covers it — no CDN, no CSP exception.
 import pdfWorkerUrl from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
-import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import FindBar from "../find/FindBar";
 import { usePdfFind } from "./usePdfFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { usePublishDocumentPager, usePublishDocumentRows } from "../viewer-bar/documentPager";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
+import { joinPages, pdfPageText } from "./documentText";
 import "./pdf-text-layer.css";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -22,17 +23,20 @@ interface Props {
   path: string;
   // Bumps when the file changes on disk — triggers a re-load.
   mtimeMs: number;
-  toolbarAction?: ReactNode;
-  forceLocalToolbar?: boolean;
 }
+
+// The scroller's padding, both sides together: the fits leave it free.
+const PAD_X = 48;
+const PAD_Y = 32;
 
 // Scrollable, lazily-rendered pdf.js viewer. Document bytes arrive over IPC
 // (fetch()/XHR cannot read file:// URLs from either the dev http origin or
 // the packaged file origin); pages render to canvases only when scrolled
 // near the viewport so 1000-page documents stay cheap. Each rendered page
 // also gets pdf.js's text layer, which makes its text findable (Ctrl+F) and
-// selectable.
-export default function PdfPreview({ path, mtimeMs, toolbarAction, forceLocalToolbar }: Props) {
+// selectable. Its page field, zoom and menu are on the tab's bar
+// (viewer-bar/DocumentBar.tsx).
+export default function PdfPreview({ path, mtimeMs }: Props) {
   const rootRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -43,6 +47,7 @@ export default function PdfPreview({ path, mtimeMs, toolbarAction, forceLocalToo
   const [baseSize, setBaseSize] = useState<{ w: number; h: number } | null>(null);
   const baseWidth = baseSize?.w ?? null;
   const [containerWidth, setContainerWidth] = useState(0);
+  const [containerHeight, setContainerHeight] = useState(0);
   const findHostRef = useRef<HTMLDivElement>(null);
 
   // One text extraction per page, shared by find (which needs every page)
@@ -66,15 +71,27 @@ export default function PdfPreview({ path, mtimeMs, toolbarAction, forceLocalToo
   );
   const find = usePdfFind({ doc, hostRef: findHostRef, scrollerRef: containerRef, getTextContent });
   // 1 is the page width fitted to the pane; pdf.js repaints every page on a
-  // change, so the wheel moves in steps.
-  const { zoom, controls } = useViewerZoom({
+  // change, so the wheel moves in steps. Whole page is page 1's height fitted
+  // to the pane too, as a share of the width fit, and never wider than it.
+  const pageZoom =
+    baseSize && containerWidth > 0 && containerHeight > 0
+      ? Math.min(1, (containerHeight - PAD_Y) / baseSize.h / Math.max(0.1, (containerWidth - PAD_X) / baseSize.w))
+      : undefined;
+  const viewerZoom = useViewerZoom({
     rootRef,
     scrollerRef: containerRef,
-    min: 0.5,
+    // A tall page in a wide pane fits below 50%; zooming out stops there.
+    min: Math.min(0.5, pageZoom ?? 0.5),
     max: 3,
     wheel: "steps",
+    pageZoom,
     enabled: doc !== null && baseWidth !== null,
   });
+  const { zoom, apply, focus, stopScrollRestore } = viewerZoom;
+  usePublishViewerControl(
+    "zoom",
+    useMemo(() => (doc && baseWidth !== null ? { level: zoom, apply, focus } : undefined), [doc, baseWidth, zoom, apply, focus]),
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -110,11 +127,36 @@ export default function PdfPreview({ path, mtimeMs, toolbarAction, forceLocalToo
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setContainerWidth(el.clientWidth));
+    const measure = () => {
+      setContainerWidth(el.clientWidth);
+      setContainerHeight(el.clientHeight);
+    };
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
-    setContainerWidth(el.clientWidth);
+    measure();
     return () => ro.disconnect();
   }, [doc, baseWidth]);
+
+  const pager = usePublishDocumentPager({
+    scrollerRef: containerRef,
+    selector: "[data-pdf-page]",
+    unit: "page",
+    ready: doc !== null && containerWidth > 0,
+    layout: zoom * containerWidth,
+    stopScrollRestore,
+  });
+  const copyText = useCallback(async () => {
+    if (!doc) return "";
+    // One page after another, as Find reads them: a long PDF does not ask
+    // pdf.js for every page at once.
+    const pages: string[] = [];
+    for (let page = 1; page <= doc.numPages; page++) {
+      const content = await getTextContent(page);
+      pages.push(pdfPageText(content.items as Array<{ str?: string; hasEOL?: boolean }>));
+    }
+    return joinPages(pages);
+  }, [doc, getTextContent]);
+  usePublishDocumentRows({ ready: doc !== null && pageZoom !== undefined, zoom: viewerZoom, pager, copyText });
 
   if (error) {
     return (
@@ -131,25 +173,18 @@ export default function PdfPreview({ path, mtimeMs, toolbarAction, forceLocalToo
   }
 
   // Fit the page width into the container (minus padding), scaled by zoom.
-  const fitScale = containerWidth > 0 ? Math.max(0.1, (containerWidth - 48) / baseWidth) : 1;
+  const fitScale = containerWidth > 0 ? Math.max(0.1, (containerWidth - PAD_X) / baseWidth) : 1;
   const scale = fitScale * zoom;
 
   return (
     <div ref={rootRef} style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
-      <DockablePaneBar forceLocal={forceLocalToolbar}>
-        <span style={{ fontFamily: "var(--font-mono)", marginRight: "auto", whiteSpace: "nowrap" }}>
-          {doc.numPages} page{doc.numPages === 1 ? "" : "s"}
-        </span>
-        <ZoomControl {...controls} fitTitle="Fit width" />
-        {toolbarAction}
-      </DockablePaneBar>
       <div ref={findHostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
         <div
           ref={containerRef}
           className="codara-find-scroller"
           // Focusable so a click inside makes Ctrl+F find in this document.
           tabIndex={-1}
-          style={{ flex: 1, minHeight: 0, overflow: "auto", padding: "16px 24px", display: "grid", gap: 16 }}
+          style={{ flex: 1, minHeight: 0, overflow: "auto", padding: `${PAD_Y / 2}px ${PAD_X / 2}px`, display: "grid", gap: 16 }}
         >
           {/* Pages wait for the pane's width, so the first pages are not
               drawn once at a guessed size and again right after. */}

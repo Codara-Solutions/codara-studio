@@ -6,6 +6,7 @@
 // SleepingPaneCard.tsx, loaded only once a pane sleeps.
 
 import type { TerminalLeafHibernation } from "../../tabs/types";
+import { SunIcon } from "../icons";
 
 const RUNTIME_LABEL: Record<TerminalLeafHibernation["runtime"], string> = {
   claude: "CLAUDE",
@@ -29,24 +30,6 @@ export function MoonIcon({ size = 12 }: { size?: number }) {
       aria-hidden
     >
       <path d="M11.5 8.6 A5 5 0 1 1 5.4 2.5 A4 4 0 0 0 11.5 8.6 Z" />
-    </svg>
-  );
-}
-
-function SunIcon({ size = 12 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 14 14"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinecap="round"
-      aria-hidden
-    >
-      <circle cx="7" cy="7" r="2.4" />
-      <path d="M7 1.4 V2.6 M7 11.4 V12.6 M1.4 7 H2.6 M11.4 7 H12.6 M3 3 L3.8 3.8 M10.2 10.2 L11 11 M11 3 L10.2 3.8 M3.8 10.2 L3 11" />
     </svg>
   );
 }

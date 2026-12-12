@@ -323,6 +323,19 @@ export function settleSource(list: NotificationCenterEntry[], sourceKey: string)
   return changed;
 }
 
+// What the source is about is over (a pull request merged or closed): every
+// row it raised, whatever its kind, moves to History.
+export function endSource(list: NotificationCenterEntry[], sourceKey: string): boolean {
+  let changed = false;
+  for (const entry of list) {
+    if (entry.sourceKey !== sourceKey || (entry.settled && entry.read)) continue;
+    entry.settled = true;
+    entry.read = true;
+    changed = true;
+  }
+  return changed;
+}
+
 // An automation stopped: every question one of its iterations asked can no
 // longer be answered. Iteration questions carry their run's source key, so
 // only the target's job id ties them to the loop.
@@ -419,14 +432,19 @@ export function clearExceptOpen(list: NotificationCenterEntry[]): boolean {
   return list.length !== before;
 }
 
-// A deleted workspace takes its rows with it.
-export function removeWorkspaces(list: NotificationCenterEntry[], workspaceIds: ReadonlySet<string>): boolean {
-  const before = list.length;
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    const workspaceId = targetWorkspaceId(list[i].target);
-    if (workspaceId && workspaceIds.has(workspaceId)) list.splice(i, 1);
+// A deleted workspace (a removed worktree) ends every row it raised. They
+// stay in History under the age limits, so a row about work that is gone
+// can still be found.
+export function endWorkspaces(list: NotificationCenterEntry[], workspaceIds: ReadonlySet<string>): boolean {
+  let changed = false;
+  for (const entry of list) {
+    const workspaceId = targetWorkspaceId(entry.target);
+    if (!workspaceId || !workspaceIds.has(workspaceId) || (entry.settled && entry.read)) continue;
+    entry.settled = true;
+    entry.read = true;
+    changed = true;
   }
-  return list.length !== before;
+  return changed;
 }
 
 // Undo for Dismiss and Clear: put rows back where their dates say, skipping

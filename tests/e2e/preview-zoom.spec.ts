@@ -12,7 +12,8 @@ import JSZip from "jszip";
 // window's zoom.
 //
 // SPARK_ZOOM_SHOTS=<dir> also saves screenshots of the zoomed Markdown
-// preview, light and dark, at the default and the minimum window width.
+// preview, light and dark, at the default and the minimum window width, and
+// of its toolbar at 2x.
 
 const SHOTS = process.env.SPARK_ZOOM_SHOTS;
 
@@ -155,6 +156,33 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
       await page.setViewportSize(size);
       await setTheme(page, "dark");
     }
+    // One zoom chip on the bar; minus and plus are in the View menu.
+    const toolbar = page.locator('[aria-label="File view mode"]:visible').locator("..");
+    if (SHOTS) {
+      await page.mouse.move(0, 0);
+      const row = (await toolbar.boundingBox())!;
+      const from = (await level.boundingBox())!.x - 16;
+      // Drawn again at 2x, as on a Retina screen.
+      const cdp = await page.context().newCDPSession(page);
+      const capture = async (name: string) => {
+        const shot = (await cdp.send("Page.captureScreenshot", {
+          format: "png",
+          clip: { x: from, y: row.y, width: row.x + row.width - from, height: row.height, scale: 2 },
+        })) as { data: string };
+        await writeFile(join(SHOTS, name), Buffer.from(shot.data, "base64"));
+      };
+      await capture("markdown-toolbar.png");
+      await level.hover();
+      await capture("markdown-toolbar-percent-hover.png");
+      await page.mouse.move(0, 0);
+    }
+    await expect(toolbar.getByRole("button", { name: "100%", exact: true })).toHaveCount(0);
+    await expect(toolbar.getByRole("button", { name: /^Zoom (in|out)$/ })).toHaveCount(0);
+    await expect(level).toHaveAccessibleName(/^Zoom \d+%, reset$/);
+    await toolbar.getByRole("button", { name: "View", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "View" });
+    await expect(menu.getByRole("menuitem", { name: /^Zoom (in|out)$/ })).toHaveCount(2);
+    await page.keyboard.press("Escape");
     // Ctrl+F still finds in the zoomed preview.
     await preview.click({ position: { x: 20, y: 20 } });
     await page.keyboard.press("Control+f");
@@ -163,7 +191,8 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     await bar.getByRole("textbox", { name: "Find", exact: true }).fill("needle");
     await expect(bar.getByRole("status")).toHaveText(/ of 2$/);
     await page.keyboard.press("Escape");
-    await page.getByTitle("Reset zoom").filter({ visible: true }).click();
+    // The percent is the reset.
+    await level.click();
     await expect(level).toHaveText("100%");
 
     // ── CSV: the zoom steps its Text size.
@@ -210,7 +239,11 @@ test("Markdown, CSV, spreadsheet and whiteboard previews zoom on their own", asy
     const sheetBox = (await page.locator("table:visible").first().boundingBox())!;
     await ctrlWheel(page, sheetBox.x + 60, sheetBox.y + 80, 100);
     await expect(level).not.toHaveText("125%");
-    await page.getByRole("button", { name: "Zoom out" }).filter({ visible: true }).click();
+    // The zoom steps are in the View menu; Escape after a step goes back to the sheet.
+    await page.locator(".viewer-bar__view:visible").click();
+    await page.getByRole("menu", { name: "View" }).getByRole("menuitem", { name: "Zoom out" }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu", { name: "View" })).toHaveCount(0);
     await page.keyboard.press("Control+0");
     await expect(level).toHaveText("100%");
     // The last row is still reachable at a zoomed row height.

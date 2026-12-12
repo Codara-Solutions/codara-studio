@@ -294,7 +294,12 @@ async function loadCleanup() {
   check("an empty workspace list never wipes the history", (await store.listCenterEntries()).length === live.length);
   await store.noteCenterWorkspaces(["w2"]);
   live = await store.listCenterEntries();
-  check("deleting a workspace removes its rows", live.every((e) => e.target.workspaceId !== "w1"));
+  const ofW1 = live.filter((e) => e.target.workspaceId === "w1");
+  check(
+    "deleting a workspace ends its rows: kept for History, out of the counts",
+    ofW1.length > 0 && ofW1.every((e) => e.settled === true && e.read === true),
+  );
+  check("a deleted workspace's question no longer counts", (await store.centerSummary()).needsYou === 0);
   await store.flushNotificationCenter();
 }
 

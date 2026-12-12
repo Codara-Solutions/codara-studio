@@ -26,11 +26,13 @@ process.env.CODARA_FX_RATE ??= "1.25";
 
 // On Linux the run's windows open on a private Xvfb display instead of the
 // desktop (scripts/virtual-display.cjs). The runner starts it while loading
-// this file; workers load it again and inherit the same display.
-const { useVirtualDisplay } = require("./scripts/virtual-display.cjs") as {
-  useVirtualDisplay: (env?: NodeJS.ProcessEnv) => string | null;
+// this file; workers load it again and inherit the same display. When none can
+// be started on a Linux desktop, the run refuses rather than show every spec's
+// window (CI, CODARA_TEST_ALLOW_VISIBLE=1 or SPARK_E2E_BACKGROUND=0 go ahead).
+const { keepTestAppOffDesktop } = require("./scripts/virtual-display.cjs") as {
+  keepTestAppOffDesktop: (env?: NodeJS.ProcessEnv) => string | null;
 };
-useVirtualDisplay();
+keepTestAppOffDesktop();
 
 // A run started from a Codara pane inherits the pane's environment, and the
 // test app must see what a plain terminal would give it instead:

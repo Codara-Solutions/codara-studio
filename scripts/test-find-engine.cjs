@@ -20,7 +20,7 @@ const read = (...segments) => fs.readFileSync(path.join(ROOT, ...segments), "utf
 async function loadEngine() {
   const out = await esbuild.build({
     stdin: {
-      contents: 'export * from "./find-engine";\nexport * from "./text-index";\n',
+      contents: 'export * from "./find-engine";\nexport * from "./text-index";\nexport { firstVisibleOffset } from "./dom-find";\n',
       resolveDir: FIND,
       loader: "ts",
     },
@@ -194,6 +194,30 @@ async function main() {
     assert.equal(E.firstCellMatchFrom(out, 1, 1), 2);
     assert.equal(E.firstCellMatchFrom(out, 1, 3), 0);
     assert.equal(E.firstCellMatchFrom([], 0, 0), -1);
+  });
+
+  test("Find starts from the top of the view, past nodes that are not drawn", () => {
+    // Ten nodes, one per 100 px from y=0; null is a node not drawn (a slide
+    // the strip hides). The view starts at y=450.
+    const offset = (bottoms) => {
+      const nodes = bottoms.map((bottom) => ({
+        parentElement: {
+          getClientRects: () => (bottom === null ? [] : [{}]),
+          getBoundingClientRect: () => (bottom === null ? { bottom: 0 } : { bottom }),
+        },
+      }));
+      const index = { nodes, starts: nodes.map((_, i) => i * 10) };
+      return E.firstVisibleOffset(index, { getBoundingClientRect: () => ({ top: 450 }) });
+    };
+    const all = [100, 200, 300, 400, 500, 600, 700, 800, 900, 1000];
+    assert.equal(offset(all), 40);
+    // Only nodes 6 to 8 drawn, at the top of the view: the search starts at
+    // node 6, whichever node the halving lands on first.
+    const hidden = (shown) => all.map((_, i) => (shown.includes(i) ? 500 + (i - shown[0]) * 100 : null));
+    assert.equal(offset(hidden([6, 7, 8])), 60);
+    assert.equal(offset(hidden([1, 2])), 10);
+    assert.equal(offset(hidden([8, 9])), 80);
+    assert.equal(offset(all.map(() => null)), 0);
   });
 
   test("a 2 MB document is searched quickly", () => {

@@ -94,6 +94,12 @@ export interface AgentLine {
   origin?: AgentWorkOrigin;
   /** Needs you only because its last report left a question open (the Catch-up panel lists that question itself). */
   fromOpenQuestion?: true;
+  /**
+   * The agent's state now, when `state` is needs you only because an alert for
+   * a prompt it raised is still unseen (agentLineState). The Catch-up panel
+   * reads this one: the agent may have taken its answer and moved on.
+   */
+  ownState?: AgentLineState;
   /** Codara stopped its session to save memory (agent hibernation); `since` is when. */
   asleep?: true;
 }
@@ -261,18 +267,19 @@ export function buildAgentLines(input: AgentLinesInput): Record<string, AgentLin
   for (const card of cards) {
     const paneId = card.target.type === "terminal" ? card.target.paneId : null;
     const note = input.notes[card.key]?.entry.note ?? null;
+    // A sleeper's card sits with the finished ones (the Agents view's own
+    // rule), but its line keeps what it really is, a question left open
+    // included: the rail reads it through agentRailState, and Source
+    // Control's lanes and Catch-up read it as is.
+    const unseen = paneId ? input.unseenPanes?.[paneId] : null;
+    const state = card.sleeping && card.fromOpenQuestion ? "needs-you" : agentLineState(card, unseen);
+    const ownState = unseen === "blocked" && state === "needs-you" && !card.fromOpenQuestion ? agentLineState(card) : state;
     push({
       key: card.key,
       workspaceId: card.workspaceId,
       name: cardName(card, shared),
-      // A sleeper's card sits with the finished ones (the Agents view's own
-      // rule), but its line keeps what it really is, a question left open
-      // included: the rail reads it through agentRailState, and Source
-      // Control's lanes and Catch-up read it as is.
-      state:
-        card.sleeping && card.fromOpenQuestion
-          ? "needs-you"
-          : agentLineState(card, paneId ? input.unseenPanes?.[paneId] : null),
+      state,
+      ...(ownState !== state ? { ownState } : {}),
       text: note ?? card.message,
       fromNote: note !== null,
       task: card.title,

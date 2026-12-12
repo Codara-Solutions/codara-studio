@@ -354,11 +354,11 @@ The pages:
 | General | Getting started (reopens the first-run guide, turns feature tips on or off, and lets tips you have seen come back), Window (keep running in the background when the window is closed, middle-click to close tabs, the workspace switch badge, and drawing with the graphics card; see [Draw with the graphics card](#draw-with-the-graphics-card)), Sleep (keep the computer awake while agents work, always or never, and on a Linux laptop with the lid closed; see [Keep the computer awake](#keep-the-computer-awake)). |
 | Appearance | Theme, and Glass (liquid glass for menus, popovers, toasts and dialogs, with tint, blur, refraction and fringe under **Fine-tune glass**). |
 | Notifications | In the app (toast and how long it stays), On your computer (native OS notification, sound, dock badge and taskbar flash). |
-| Editor | Code editor (Vim mode, word wrap, autosave) and inline AI autocomplete. |
+| Editor | Code editor (Vim mode, word wrap, autosave), inline AI autocomplete, and how files open: whether a file comes back with the view it was left with, and whether Markdown and HTML open in Preview or Edit. |
 | Terminal | The shell for new panes, output history and scrollback lines (3,000 by default, 2,000 on a computer with 8 GB of memory or less), whether programs may copy to the clipboard, clearing the terminal output Codara saved (**Clear saved terminal output**), a resource overview, and the run terminal lifecycle for worker panes. |
 | Quick commands | Saved shell commands and agent prompts: add, edit, reorder, delete, and where each is offered. Also what a right-click in a terminal does. See [Quick commands](#quick-commands). |
 | Git | Remotes (background fetch, Instant git triggers, and a custom webhook receiver under Advanced), Alerts (notify on teammate pushes, new pull requests, and CI failing on your pull request; watch pull requests on the rail and tell agents when CI fails), Worktrees (whether agents may create and remove worktrees, and remove ones you created, whether merged worktrees leave on their own, the repository's worktree setup file, and under Advanced your own setup command for new worktrees and extra ignored files an agent may delete with a merged worktree). |
-| Browser | Links (auto-open the browser for local dev servers, open links in the default browser or the Codara browser, ask where terminal links open), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
+| Browser | Links (auto-open the browser for local dev servers, open links in the default browser or the Codara browser, ask where terminal links open), Zoom (**Default zoom**, the level a new browser tab opens at and a reset goes back to: 90, 100, 110 or 125%; **A zoom applies to** this tab, or the whole site in every tab and after a restart), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
 | Shared pages | The links you shared from the editor: copy one, change when it expires, or delete it (see [share-links.md](./share-links.md)). |
 | API and model | An OpenRouter key, and how Git commit messages are generated. |
 | Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. |
@@ -491,8 +491,9 @@ is hidden there.
 ### Draw with the graphics card
 
 **Draw with the graphics card (hardware acceleration)** in Settings,
-General, **Window** makes Codara smoother on slower computers. Where it
-applies depends on the system:
+General, **Window** makes animated pages, video and large canvases in the
+browser pane, and Codara's own drawing, smoother. Where it applies depends
+on the system:
 
 - **Windows, macOS and Linux on X11** (including a Wayland desktop that runs
   Codara through XWayland, `--ozone-platform=x11`): Codara never turns the
@@ -517,6 +518,15 @@ count. A quit called off at that question changes nothing. A logout that ends Co
 look like a crash. The row keeps the reason under the switch.
 Turn it on again to try once more. The record lives in
 `~/.codarastudio/gpu-drawing.json`.
+
+While Codara draws on the CPU by that default (not because of the variable
+or after a crash), a browser tab whose page keeps its process above half a
+core for about ten seconds while on screen (in a window that is shown, not
+minimized or in the tray) shows one line under the toolbar: **Busy page**,
+drawing with the graphics card may make it smoother. It does not say the
+drawing is the cause, since a page can be busy computing. It has **Open
+setting**, which opens this row, and a close button. It shows once per run,
+and never again once closed either way.
 
 `CODARA_WAYLAND_HARDWARE_ACCELERATION` wins over the switch on native
 Wayland, in both directions, and the row shows it has no effect while it is
@@ -839,7 +849,8 @@ whenever it cannot tell:
   the box);
 - nothing is scheduled: a Claude Code `/loop` wake-up holds its pane until
   a little after the wake-up time (an hour at most), a repeating cron job
-  until it is deleted (a week at most), a one-time cron job until two
+  until it is deleted (30 days at most, Claude Code's own limit for a
+  repeating task, plus an hour for its last run), a one-time cron job until two
   minutes after it fires (a week at most, or 24 hours when its time cannot
   be read), and a dialog at startup (an MCP server approval) for up to 10
   minutes;
@@ -1028,10 +1039,13 @@ it folds from its header, moves by dragging the header, and takes its height
 from the line above it (arrow keys too, once focused); with nothing to show it
 is one header line. For the agents of the workspace in view it lists:
 
-- **Needs you**: what each session's newest report asks you. A newer report
-  replaces what the session asked before, a message you send to that session
-  clears its asks at once, and so does ending the session. A question asked
-  again is one row that says how many times and since when.
+- **Needs you**: what each session asks you. An ask stays until it is
+  settled: a newer report that leaves it out does not close it. It goes when
+  the agent writes `Withdrawn: <the ask>`, when you press its own **Got it**,
+  when you end the session, or when you send that session a message: then
+  it leaves at once, and comes back only if the agent's next report asks it
+  again. A question asked again is one row that says how many times and
+  since when.
 - **Finished**: a short summary of the reports since you last pressed **Got
   it**, one line per subject with where it stands now ("7 reports from 1
   session, since 17:12" above them). A subject is the first pull request or

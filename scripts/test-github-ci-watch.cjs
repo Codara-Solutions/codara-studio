@@ -26,7 +26,7 @@ async function loadModule() {
     "./git-exec": `export async function runGit() { throw new Error("production stub"); }`,
     "./binary-resolver": `export async function resolveBinary() { return null; }`,
     "./github-cli": `export async function runGitHubCliCommand() { throw new Error("production stub"); } export function sanitizeGitHubFailure(_c, f) { return f; } export const GITHUB_CLI_READ_TIMEOUT_MS = 1; export const GITHUB_CLI_MAX_OUTPUT_BYTES = 1;`,
-    "./notify": `export function publish() { throw new Error("production stub"); } export function rearm() {}`,
+    "./notify": `export function publish() { throw new Error("production stub"); } export function rearm() {} export async function endCenterSource() {}`,
     "./preferences-store": `export function getPreferenceCached() { return undefined; } export function onPreferenceChange() { return () => {}; }`,
     "./storage": `export async function loadState() { throw new Error("production stub"); }`,
     "./pty-manager": `export function hasSession() { return false; } export function inject() {} export function sessionCwd() { return null; } export function hibernationSessionInfo() { return null; }`,
@@ -97,6 +97,7 @@ function harness(mod, { workspaces = [ws("ws-1", "/repo")], refs = { "/repo": "h
     reads: [],
     published: [],
     rearmed: [],
+    ended: [],
     entries: [],
     failing: [],
     settled: [],
@@ -125,6 +126,7 @@ function harness(mod, { workspaces = [ws("ws-1", "/repo")], refs = { "/repo": "h
     },
     publish: (input) => h.published.push(input),
     rearm: (key) => h.rearmed.push(key),
+    endSource: (key) => h.ended.push(key),
     onEntry: (workspaceId, entry) => h.entries.push({ workspaceId, entry }),
     nudger: {
       failing: (workspace, failure) => h.failing.push({ workspaceId: workspace.id, ...failure }),
@@ -750,6 +752,14 @@ test("branches with no pull request, merged and closed ones are asked every 15 m
   assert.equal(h.reads.length, 4);
   assert.equal(h.published.length, 0);
   assert.equal(h.failing.length, 0, "a merged pull request's old failure tells nobody");
+  // Its CI and "opened" alerts in the center are over: they move to History.
+  assert.deepEqual([...new Set(h.ended)], ["github-ci:acme/widgets#42", "github-pr:acme/widgets#42"]);
+});
+
+test("an open pull request ends nothing in the center", async ({ mod }) => {
+  const h = harness(mod, { prs: { "/repo": pr(HEAD_A, { failed: ["x"] }) } });
+  await h.pass();
+  assert.deepEqual(h.ended, []);
 });
 
 test("remote, missing and upstream-less workspaces cost nothing", async ({ mod }) => {

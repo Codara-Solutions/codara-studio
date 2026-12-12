@@ -7,6 +7,7 @@ import type {
   GitFileStatus,
 } from "@shared/types";
 import { errorText, runGit } from "./git-exec";
+import { exactPath } from "./git-ops";
 
 // Read-only commit inspection for the History view: full metadata + the list
 // of changed files (with +/- counts), and the diff of a single file inside a
@@ -78,12 +79,15 @@ export async function getCommitDetail(cwd: string, hash: string): Promise<GitCom
     // -M -C turn on rename/copy detection so the status code carries the R###/
     //   C### form (→ oldPath) regardless of the repo's diff.renames config; both
     //   commands must use the same flags or their line counts diverge.
+    // diff.relative=false keeps paths from the repository root even when the
+    //   person's config sets it, since getCommitFileDiff reads them from there.
     const diffArgs = ["--no-color", "--first-parent", "-M", "-C"];
+    const rootPaths = ["-c", "diff.relative=false"];
     const nameStatus = (
-      await runGit(cwd, ["show", hash, "--format=", "--name-status", ...diffArgs])
+      await runGit(cwd, [...rootPaths, "show", hash, "--format=", "--name-status", ...diffArgs])
     ).stdout;
     const numstat = (
-      await runGit(cwd, ["show", hash, "--format=", "--numstat", ...diffArgs])
+      await runGit(cwd, [...rootPaths, "show", hash, "--format=", "--numstat", ...diffArgs])
     ).stdout;
 
     const statusLines = nameStatus.split(/\r?\n/).filter(Boolean);
@@ -155,14 +159,18 @@ function classifyDiffLine(line: string): GitDiffLine["kind"] {
 export async function getCommitFileDiff(cwd: string, hash: string, path: string): Promise<GitDiff> {
   if (!hash || !path) return { path, binary: false, lines: [], error: "Missing commit or path." };
   try {
+    // diff.relative=false: with it set, git leaves out a file above the
+    // workspace folder, and the list this path came from shows those files.
     const { stdout } = await runGit(cwd, [
+      "-c",
+      "diff.relative=false",
       "show",
       hash,
       "--no-color",
       "--first-parent",
       "--format=",
       "--",
-      path,
+      exactPath(path),
     ]);
     if (/^Binary files /m.test(stdout)) return { path, binary: true, lines: [] };
     const all = stdout.split(/\r?\n/);

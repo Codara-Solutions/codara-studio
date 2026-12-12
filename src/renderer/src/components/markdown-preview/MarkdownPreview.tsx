@@ -1,12 +1,15 @@
-import { memo, useMemo, useRef } from "react";
-import { createPortal } from "react-dom";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import ReactMarkdown from "react-markdown";
+import {
+  getHighlightLanguageVersion,
+  subscribeHighlightLanguageLoaded,
+} from "../../lib/rehype-highlight-shared";
 import MermaidBlock from "./MermaidBlock";
 import MarkdownReviewLayer from "../review/MarkdownReviewLayer";
 import FindBar from "../find/FindBar";
 import { useDomFind } from "../find/useDomFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { usePublishViewerControl } from "../viewer-bar/viewerControls";
 import { markdownRemarkPlugins } from "./pipeline";
 import { markdownRehypePipeline } from "./pipeline-rehype";
 import "./markdown.css";
@@ -53,8 +56,108 @@ const previewRehypePlugins = markdownRehypePipeline([rehypeSourceLines]);
 interface Props {
   text: string;
   basePath: string;
-  /** Where the zoom row goes: a slot in the editor's toolbar. */
-  zoomSlot?: HTMLElement | null;
+  /** The outline (the headings) beside the text; the tab keeps it (View, Outline). */
+  outline?: boolean;
+}
+
+interface OutlineEntry {
+  level: number;
+  text: string;
+}
+
+const HEADINGS = "h1, h2, h3, h4, h5, h6";
+
+/**
+ * The headings of the rendered document as a list beside it: a click scrolls
+ * to one, and the one at the top of the view is marked.
+ */
+function MarkdownOutline({ text, scrollerRef, contentRef }: {
+  text: string;
+  scrollerRef: React.RefObject<HTMLDivElement | null>;
+  contentRef: React.RefObject<HTMLDivElement | null>;
+}) {
+  // Null until the document is read, so "No headings" never flashes.
+  const [entries, setEntries] = useState<OutlineEntry[] | null>(null);
+  const [current, setCurrent] = useState(0);
+  // The heading last clicked: near the end the view cannot scroll it to the
+  // top, so while the view stays at its bottom that heading keeps the mark.
+  const picked = useRef<number | null>(null);
+  const headings = useCallback(
+    () => Array.from(contentRef.current?.querySelectorAll<HTMLElement>(HEADINGS) ?? []),
+    [contentRef],
+  );
+
+  // Read from the rendered document, and again whenever it changes. A passive
+  // effect: when the tab comes back from another workspace, React re-attaches
+  // the text's ref after this (earlier) sibling's layout effects run.
+  useEffect(() => {
+    const read = () => {
+      const next = headings().map((el) => ({ level: Number(el.tagName.slice(1)), text: el.textContent?.trim() ?? "" }));
+      setEntries((prev) =>
+        prev && prev.length === next.length && prev.every((e, i) => e.level === next[i]!.level && e.text === next[i]!.text) ? prev : next,
+      );
+    };
+    read();
+    const content = contentRef.current;
+    if (!content) return;
+    const observer = new MutationObserver(read);
+    observer.observe(content, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [text, headings, contentRef]);
+
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let frame = 0;
+    const mark = () => {
+      frame = 0;
+      const top = scroller.getBoundingClientRect().top + 24;
+      let at = 0;
+      headings().forEach((el, i) => {
+        if (el.getBoundingClientRect().top <= top) at = i;
+      });
+      if (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 1) picked.current = null;
+      else if (picked.current !== null && picked.current > at) at = picked.current;
+      setCurrent(at);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(mark);
+    };
+    mark();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [scrollerRef, headings, entries]);
+
+  const go = (index: number) => {
+    const scroller = scrollerRef.current;
+    const el = headings()[index];
+    if (!scroller || !el) return;
+    picked.current = index;
+    scroller.scrollTop += el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+    setCurrent(index);
+  };
+
+  return (
+    <nav className="spark-markdown-outline" aria-label="Outline">
+      {entries?.length === 0 && <p className="spark-markdown-outline__empty">No headings</p>}
+      {entries?.map((entry, i) => (
+        <button
+          key={i}
+          type="button"
+          className="spark-markdown-outline__item"
+          style={{ paddingLeft: 10 + (entry.level - 1) * 10 }}
+          aria-current={i === current ? "location" : undefined}
+          title={entry.text}
+          onClick={() => go(i)}
+        >
+          {entry.text}
+        </button>
+      ))}
+    </nav>
+  );
 }
 
 function dirnameOf(p: string): string {
@@ -78,12 +181,15 @@ function resolveResource(href: string, baseDir: string): string {
   return `file://${baseDir}/${trimmed}`;
 }
 
-function MarkdownPreview({ text, basePath, zoomSlot }: Props) {
+function MarkdownPreview({ text, basePath, outline = false }: Props) {
+  useSyncExternalStore(subscribeHighlightLanguageLoaded, getHighlightLanguageVersion);
   const baseDir = useMemo(() => dirnameOf(basePath), [basePath]);
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const zoomRef = useRef<HTMLDivElement>(null);
-  const { zoom, controls } = useViewerZoom({ rootRef: hostRef, scrollerRef: rootRef, contentRef: zoomRef, min: 0.5, max: 3 });
+  const { zoom, apply, focus } = useViewerZoom({ rootRef: hostRef, scrollerRef: rootRef, contentRef: zoomRef, min: 0.5, max: 3 });
+  // The level and its steps go to the tab's bar (its chip and View menu).
+  usePublishViewerControl("zoom", useMemo(() => ({ level: zoom, apply, focus }), [zoom, apply, focus]));
   const find = useDomFind({
     hostRef,
     contentRef: rootRef,
@@ -148,41 +254,35 @@ function MarkdownPreview({ text, basePath, zoomSlot }: Props) {
 
   return (
     <div ref={hostRef} className="codara-find-host" onKeyDown={find.onKeyDown}>
-      <div
-        ref={rootRef}
-        className="spark-markdown codara-find-scroller"
-        // Focusable so a click inside makes Ctrl+F find in this document.
-        tabIndex={-1}
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: "auto",
-          background: "var(--bg)",
-        }}
-      >
-        <MarkdownReviewLayer containerRef={rootRef} basePath={basePath} text={text} />
-        {/* CSS zoom scales the CSS pixel inside, so the text reflows in the
-            same column, as a browser's zoom does. */}
-        <div ref={zoomRef} className="spark-markdown__zoom" style={{ zoom }}>
-          <ReactMarkdown
-            remarkPlugins={markdownRemarkPlugins}
-            rehypePlugins={previewRehypePlugins}
-            components={components}
-          >
-            {text}
-          </ReactMarkdown>
+      <div className="spark-markdown-frame">
+        {outline && <MarkdownOutline text={text} scrollerRef={rootRef} contentRef={zoomRef} />}
+        <div
+          ref={rootRef}
+          className="spark-markdown codara-find-scroller"
+          // Focusable so a click inside makes Ctrl+F find in this document.
+          tabIndex={-1}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            overflowY: "auto",
+            background: "var(--bg)",
+          }}
+        >
+          <MarkdownReviewLayer containerRef={rootRef} basePath={basePath} text={text} />
+          {/* CSS zoom scales the CSS pixel inside, so the text reflows in the
+              same column, as a browser's zoom does. */}
+          <div ref={zoomRef} className="spark-markdown__zoom" style={{ zoom }}>
+            <ReactMarkdown
+              remarkPlugins={markdownRemarkPlugins}
+              rehypePlugins={previewRehypePlugins}
+              components={components}
+            >
+              {text}
+            </ReactMarkdown>
+          </div>
         </div>
       </div>
       {find.bar && <FindBar {...find.bar} />}
-      {zoomSlot &&
-        createPortal(
-          <ZoomControl
-            {...controls}
-            fitLabel="100%"
-            fitTitle="Reset zoom"
-          />,
-          zoomSlot,
-        )}
     </div>
   );
 }

@@ -57,6 +57,9 @@ import {
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { useWorkspaceAgentLines } from "../workspace-status/agentLinesStore";
 import { readReviewViewPrefs as readPrefs, writeReviewViewPrefs as writePrefs, type ReviewViewPrefs as ViewPrefs } from "./review-view-prefs";
+import { MAX_COLLAPSED_FILES, useTabScrollMemory, useTabViewMemory, type TabViewPatch } from "../../tabs/tabView";
+import type { DiffTabView } from "../../tabs/types";
+import { useScrollMemory } from "../viewerMemory";
 import "./review.css";
 
 // The review tab: every change of the workspace in one scrolling diff, with
@@ -74,6 +77,9 @@ interface Props {
   onChanged: () => void;
   /** Starts an agent CLI in a new terminal tab of the workspace. */
   onLaunchAgent?: (command: string, cwd: string) => void;
+  /** The folded files and scroll saved on the tab (DiffTab.view), and where changes go. */
+  view?: DiffTabView;
+  onViewChange?: (scope: string, patch: TabViewPatch<DiffTabView>) => void;
 }
 
 interface Draft extends NoteAnchor {
@@ -153,7 +159,7 @@ function rememberSend(id: string): void {
   }
 }
 
-export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpenFile, onOpenFileDiff, onChanged, onLaunchAgent }: Props): React.ReactElement {
+export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpenFile, onOpenFileDiff, onChanged, onLaunchAgent, view, onViewChange }: Props): React.ReactElement {
   const routing = useOptionalSelectionRouting();
   const workspaceId = routing?.workspaceId ?? null;
   const { notes, error: notesError } = useReviewNotes(workspaceId);
@@ -176,7 +182,16 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
   const [overrides, setOverrides] = useState<ReadonlyMap<string, ReviewDiffFile>>(new Map());
   const [loadingPaths, setLoadingPaths] = useState<ReadonlySet<string>>(new Set());
   const forced = useRef(new Set<string>());
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  // A workspace switch unmounts this tab: the folded files and the scroll come
+  // back from the tab. A fold is written at once, the scroll when the tab is left.
+  const memory = useTabViewMemory({ scope: cwd, view, save: onViewChange, active: visible });
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set(memory.read()?.collapsed));
+  const savedCollapsed = useRef(collapsed);
+  useEffect(() => {
+    if (savedCollapsed.current === collapsed) return;
+    savedCollapsed.current = collapsed;
+    memory.write({ collapsed: collapsed.size ? Array.from(collapsed).slice(0, MAX_COLLAPSED_FILES) : undefined });
+  }, [collapsed, memory]);
 
   const [selection, setSelection] = useState<LineSelection | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -865,6 +880,19 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
   }, [files]);
   const allCollapsed = files.length > 0 && files.every((file) => collapsed.has(file.path));
 
+  const rootRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLElement | null>(null);
+  const setScroller = useCallback((element: HTMLElement | Window | null) => {
+    scrollerRef.current = element instanceof HTMLElement ? element : null;
+  }, []);
+  useScrollMemory({
+    rootRef,
+    scrollerRef,
+    surface: "preview",
+    enabled: !!diff?.isRepo && files.length > 0,
+    memory: useTabScrollMemory(memory),
+  });
+
   const baseRows = useMemo((): MenuRow[] => (diff?.bases ?? []).map((name) => ({ id: name, label: name })), [diff?.bases]);
   const baseLabel = mode === "base" ? diff?.base ?? prefs.base ?? "base" : null;
 
@@ -897,6 +925,7 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
         context={context}
         dragging={dragging}
         listRef={listRef}
+        scrollerRef={setScroller}
         onLineDown={onLineDown}
         onLineEnter={onLineEnter}
         onLineKey={onLineKey}
@@ -905,7 +934,7 @@ export default function ReviewTabHost({ cwd, status, gitVersion, visible, onOpen
   }
 
   return (
-    <div className="rv-root" data-testid="review-tab">
+    <div ref={rootRef} className="rv-root" data-testid="review-tab">
       <div className="rv-toolbar">
         <div className="spark-segmented" role="group" aria-label="Which changes">
           <button

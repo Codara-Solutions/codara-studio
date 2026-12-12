@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import readExcelFile, { type SheetData } from "read-excel-file/browser";
 import {
   TableVirtuoso,
@@ -6,17 +6,17 @@ import {
   type TableComponents,
   type TableVirtuosoHandle,
 } from "react-virtuoso";
-import { DockablePaneBar } from "../../tabs/dockChromeSlot";
 import FindBar from "../find/FindBar";
 import { useGridFind, type GridSource } from "../find/useGridFind";
 import { useViewerZoom } from "../zoom/useViewerZoom";
-import ZoomControl from "../zoom/ZoomControl";
+import { SheetBar, sheetFacts, type SheetTableHandle } from "../viewer-bar/dataMenus";
+import { markdownTable } from "../viewer-bar/markdownCopy";
+import type { ViewerZoomHandle } from "../viewer-bar/viewerControls";
+import { useViewerMemory } from "../viewerMemory";
 
 interface Props {
   path: string;
   mtimeMs: number;
-  toolbarAction?: ReactNode;
-  forceLocalToolbar?: boolean;
 }
 
 interface SheetView {
@@ -37,8 +37,6 @@ const MAX_VISIBLE_COLUMNS = 256;
 export default function SpreadsheetPreview({
   path,
   mtimeMs,
-  toolbarAction,
-  forceLocalToolbar,
 }: Props) {
   const [sheets, setSheets] = useState<SheetView[]>([]);
   const [activeSheet, setActiveSheet] = useState(0);
@@ -120,7 +118,8 @@ export default function SpreadsheetPreview({
     hostRef: rootRef,
     scrollerRef,
     grid: loading || error ? null : findGrid,
-    scrollToRow: (row) => tableRef.current?.scrollToIndex({ index: row, align: "center" }),
+    // A frozen first row is in the header, so the list starts at the second.
+    scrollToRow: (row) => tableRef.current?.scrollToIndex({ index: Math.max(0, row - (frozen ? 1 : 0)), align: "center" }),
     label: "Find in spreadsheet",
   });
 
@@ -128,7 +127,7 @@ export default function SpreadsheetPreview({
   // sizes and text rather than the rendered rows. The list does not take a
   // new fixed row height, so it remounts at each zoom, starting at the row
   // that was under the pointer (or the middle, for a key) and keeping it there.
-  const { zoom, controls } = useViewerZoom({
+  const { zoom, apply, focus } = useViewerZoom({
     rootRef,
     scrollerRef,
     min: 0.5,
@@ -137,28 +136,68 @@ export default function SpreadsheetPreview({
     keepPoint: false,
   });
   const cells = useMemo(() => scaledCells(zoom), [zoom]);
+  const zoomHandle = useMemo<ViewerZoomHandle | null>(
+    () => (!loading && !error && sheet ? { level: zoom, apply, focus } : null),
+    [loading, error, sheet, zoom, apply, focus],
+  );
+  // Freeze top row: the sheet's first row moves from the list into the fixed
+  // header, under the column letters, so it stays while the rest scrolls.
+  // Kept on the tab, as the zoom is.
+  const memory = useViewerMemory();
+  const [freezeTopRow, setFreezeTopRow] = useState(() => memory?.read()?.freezeTopRow ?? false);
+  const frozen = freezeTopRow && !!sheet && sheet.rows.length > 0;
+  const listRows = useMemo(() => (sheet ? (frozen ? sheet.rows.slice(1) : sheet.rows) : []), [sheet, frozen]);
+  const shownRef = useRef({ sheet, visibleColumns });
+  shownRef.current = { sheet, visibleColumns };
+  const tableHandle = useMemo<SheetTableHandle | null>(
+    () =>
+      !loading && !error && sheet && sheet.rows.length > 0 && visibleColumns > 0
+        ? {
+            freezeTopRow,
+            toggleFreezeTopRow: () => {
+              setFreezeTopRow(!freezeTopRow);
+              memory?.save({ freezeTopRow: !freezeTopRow });
+            },
+            // The sheet's own count: past MAX_VISIBLE_ROWS only the first rows are loaded.
+            rows: sheet.sourceRows - 1,
+            markdown: () => {
+              const { sheet: shown, visibleColumns: width } = shownRef.current;
+              if (!shown) return "";
+              const cellsOf = (row: SheetData[number] | undefined) =>
+                Array.from({ length: width }, (_, column) => formatCell(row?.[column]));
+              // The first row is the header; a blank one is named by its column letter.
+              const header = cellsOf(shown.rows[0]).map((name, column) => name.trim() || columnLabel(column));
+              return markdownTable(header, shown.rows.slice(1).map(cellsOf), undefined, shown.sourceRows - 1);
+            },
+          }
+        : null,
+    [loading, error, sheet, visibleColumns, freezeTopRow, memory],
+  );
+
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const placed = useRef<{
     zoom: number;
     sheet: number;
+    frozen: boolean;
     start: IndexLocationWithAlign | number;
     left: number | null;
     focus: boolean;
-  }>({ zoom, sheet: activeSheet, start: 0, left: null, focus: false });
+  }>({ zoom, sheet: activeSheet, frozen, start: 0, left: null, focus: false });
   if (placed.current.sheet !== activeSheet) {
-    placed.current = { zoom, sheet: activeSheet, start: 0, left: null, focus: false };
+    placed.current = { zoom, sheet: activeSheet, frozen, start: 0, left: null, focus: false };
   } else if (placed.current.zoom !== zoom) {
     // Read in render, from the list still on screen at the old zoom.
     const scroller = scrollerRef.current;
     const before = scaledCells(placed.current.zoom);
+    const headerRows = frozen ? 2 : 1;
     let start: IndexLocationWithAlign | number = 0;
     let left: number | null = null;
     if (scroller) {
       const box = scroller.getBoundingClientRect();
       const at = pointer.current;
       const y = at && at.y >= box.top && at.y <= box.bottom ? at.y - box.top : scroller.clientHeight / 2;
-      const row = (scroller.scrollTop + y - before.rowHeight) / before.rowHeight;
-      const top = row * cells.rowHeight - (y - cells.rowHeight);
+      const row = (scroller.scrollTop + y - headerRows * before.rowHeight) / before.rowHeight;
+      const top = row * cells.rowHeight - (y - headerRows * cells.rowHeight);
       if (top > 0) {
         const index = Math.floor(top / cells.rowHeight);
         start = { index, align: "start", offset: top - index * cells.rowHeight };
@@ -168,8 +207,23 @@ export default function SpreadsheetPreview({
     placed.current = {
       zoom,
       sheet: activeSheet,
+      frozen,
       start,
       left,
+      focus: !!rootRef.current?.contains(document.activeElement),
+    };
+  } else if (placed.current.frozen !== frozen) {
+    // The list remounts without (or with) the first row: the row at the top
+    // stays there, one index up (or down).
+    const scroller = scrollerRef.current;
+    const top = scroller ? Math.floor(scroller.scrollTop / cells.rowHeight) : 0;
+    placed.current = {
+      zoom,
+      sheet: activeSheet,
+      frozen,
+      // At the very top, the top is where it stays: the first row is in view either way.
+      start: top > 0 ? Math.max(0, top + (frozen ? -1 : 1)) : 0,
+      left: scroller ? scroller.scrollLeft : null,
       focus: !!rootRef.current?.contains(document.activeElement),
     };
   }
@@ -179,51 +233,18 @@ export default function SpreadsheetPreview({
     // The focused cell went with the old list; the keys stay with the sheet.
     if (focus && !rootRef.current?.contains(document.activeElement)) rootRef.current?.focus({ preventScroll: true });
     if (scroller && left !== null) scroller.scrollLeft = left;
-  }, [zoom]);
+  }, [zoom, frozen]);
 
   return (
     <div ref={rootRef} tabIndex={-1} style={{ ...hostStyle, outline: "none" }} onKeyDown={find.onKeyDown}>
-      <DockablePaneBar forceLocal={forceLocalToolbar}>
-        <span
-          style={{
-            marginRight: "auto",
-            fontFamily: "var(--font-mono)",
-            fontVariantNumeric: "tabular-nums",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {loading
-            ? "Loading workbook…"
-            : sheet
-              ? `${sheet.sourceRows.toLocaleString()} × ${sheet.sourceColumns.toLocaleString()}`
-              : "Workbook"}
-        </span>
-        {sheets.length > 1 ? (
-          <label style={sheetPickerLabel}>
-            <span>Sheet</span>
-            <select
-              value={activeSheet}
-              onChange={(event) => setActiveSheet(Number(event.target.value))}
-              aria-label="Spreadsheet sheet"
-              style={sheetPicker}
-            >
-              {sheets.map((candidate, index) => (
-                <option key={`${candidate.name}-${index}`} value={index}>
-                  {candidate.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : (
-          sheet && (
-            <span style={{ maxWidth: 180, overflow: "hidden", textOverflow: "ellipsis" }}>
-              {sheet.name}
-            </span>
-          )
-        )}
-        <ZoomControl {...controls} fitLabel="100%" fitTitle="Reset zoom" />
-        {toolbarAction}
-      </DockablePaneBar>
+      <SheetBar
+        left={loading ? "Loading workbook…" : sheet ? sheetFacts(sheet.sourceRows, sheet.sourceColumns) : "Workbook"}
+        sheets={sheets.map((candidate) => candidate.name)}
+        active={activeSheet}
+        onPick={setActiveSheet}
+        zoom={zoomHandle}
+        table={tableHandle}
+      />
 
       {loading ? (
         <PreviewMessage label="Spreadsheet" detail="Reading cells…" />
@@ -250,38 +271,33 @@ export default function SpreadsheetPreview({
               scrollerRef={(element) => {
                 scrollerRef.current = element instanceof HTMLElement ? element : null;
               }}
-              key={`${activeSheet}@${cells.rowHeight}`}
+              key={`${activeSheet}@${cells.rowHeight}${frozen ? "@frozen" : ""}`}
               initialTopMostItemIndex={placed.current.start}
-              data={sheet.rows}
+              data={listRows}
               components={tableComponents}
               fixedItemHeight={cells.rowHeight}
               fixedHeaderContent={() => (
-                <tr>
-                  <th
-                    style={{ ...cells.header, ...cells.rowNumber, top: 0, zIndex: 3 }}
-                    aria-label="Row number"
-                  />
-                  {columnIndexes.map((column) => (
-                    <th key={column} style={cells.header}>
-                      {columnLabel(column)}
-                    </th>
-                  ))}
-                </tr>
+                <>
+                  <tr>
+                    <th
+                      style={{ ...cells.header, ...cells.rowNumber, top: 0, zIndex: 3 }}
+                      aria-label="Row number"
+                    />
+                    {columnIndexes.map((column) => (
+                      <th key={column} style={cells.header}>
+                        {columnLabel(column)}
+                      </th>
+                    ))}
+                  </tr>
+                  {frozen && (
+                    <tr data-frozen-row="">
+                      <SheetRow index={0} row={sheet.rows[0]} columns={columnIndexes} cells={cells} frozen />
+                    </tr>
+                  )}
+                </>
               )}
               itemContent={(rowIndex, row) => (
-                <>
-                  <th scope="row" style={cells.rowNumber}>
-                    {rowIndex + 1}
-                  </th>
-                  {columnIndexes.map((column) => {
-                    const display = formatCell(row[column]);
-                    return (
-                      <td key={column} data-cell={`${rowIndex}:${column}`} style={cells.data} title={display}>
-                        {display}
-                      </td>
-                    );
-                  })}
-                </>
+                <SheetRow index={rowIndex + (frozen ? 1 : 0)} row={row} columns={columnIndexes} cells={cells} />
               )}
               style={{ flex: 1, minHeight: 0 }}
             />
@@ -290,6 +306,38 @@ export default function SpreadsheetPreview({
         </>
       )}
     </div>
+  );
+}
+
+/** One sheet row's cells; the frozen first row draws a firmer line under it. */
+function SheetRow({
+  index,
+  row,
+  columns,
+  cells,
+  frozen = false,
+}: {
+  index: number;
+  row: SheetData[number];
+  columns: number[];
+  cells: ReturnType<typeof scaledCells>;
+  frozen?: boolean;
+}) {
+  const edge: React.CSSProperties | undefined = frozen ? { borderBottom: "1px solid var(--rule)" } : undefined;
+  return (
+    <>
+      <th scope="row" style={{ ...cells.rowNumber, ...edge }}>
+        {index + 1}
+      </th>
+      {columns.map((column) => {
+        const display = formatCell(row[column]);
+        return (
+          <td key={column} data-cell={`${index}:${column}`} style={{ ...cells.data, ...edge }} title={display}>
+            {display}
+          </td>
+        );
+      })}
+    </>
   );
 }
 
@@ -371,26 +419,6 @@ const hostStyle: React.CSSProperties = {
   display: "flex",
   flexDirection: "column",
   background: "var(--bg)",
-};
-
-const sheetPickerLabel: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  pointerEvents: "auto",
-};
-
-const sheetPicker: React.CSSProperties = {
-  height: 24,
-  maxWidth: 180,
-  padding: "0 24px 0 8px",
-  color: "var(--ink-dim)",
-  background: "var(--panel-2)",
-  border: "1px solid var(--rule)",
-  borderRadius: 6,
-  font: "inherit",
-  outline: "none",
-  pointerEvents: "auto",
 };
 
 const limitNotice: React.CSSProperties = {

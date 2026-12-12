@@ -56,6 +56,7 @@ const STATUS_LABEL: Record<JumpStatus, string> = {
   ready: "Ready",
   starting: "Starting",
   exited: "Exited",
+  asleep: "Asleep",
 };
 
 const STATUS_COLOR: Record<JumpStatus, string> = {
@@ -66,6 +67,7 @@ const STATUS_COLOR: Record<JumpStatus, string> = {
   ready: "var(--ok)",
   starting: "var(--muted)",
   exited: "var(--danger)",
+  asleep: "var(--muted)",
 };
 
 function rowDomId(index: number): string {

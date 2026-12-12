@@ -15,7 +15,15 @@ export { workspaceRailSequence, worktreeSourceWorkspace } from "./rail-order";
 export type JumpEntryKind = "workspace" | "agent" | "terminal" | "editor" | "diff" | "browser";
 
 /** What an agent row shows about its agent. `needs-you` and `done` rank first. */
-export type JumpStatus = "needs-you" | "done" | "working" | "background" | "ready" | "starting" | "exited";
+export type JumpStatus =
+  | "needs-you"
+  | "done"
+  | "working"
+  | "background"
+  | "ready"
+  | "starting"
+  | "exited"
+  | "asleep";
 
 export interface JumpTarget {
   workspaceId: string;
@@ -169,14 +177,19 @@ export function buildJumpEntries(sources: JumpSources): JumpEntry[] {
         cells.forEach((leaf, index) => {
           const chip = visibleWorkerChip(leaf.worker);
           const alert = alerts[leaf.paneId];
+          // A sleeping agent (agent hibernation) is still that agent, with or
+          // without a chip; asleep wins over its alerts, as on its rail line.
+          const sleeping = leaf.hibernation ?? null;
           const runtime =
-            chip?.runtime ?? (leaf.agentSession?.active ? leaf.agentSession.runtime : undefined);
-          const isAgent = Boolean(chip) || detected[leaf.paneId] === true || alert !== undefined;
+            sleeping?.runtime ??
+            chip?.runtime ??
+            (leaf.agentSession?.active ? leaf.agentSession.runtime : undefined);
+          const isAgent = Boolean(chip) || Boolean(sleeping) || detected[leaf.paneId] === true || alert !== undefined;
           if (!isAgent) {
             if (!plainTarget || leaf.paneId === tab.activePaneId) plainTarget = leaf;
             return;
           }
-          const { status, tier } = statusOf(leaf, alert);
+          const { status, tier } = sleeping ? { status: "asleep" as const, tier: 2 as const } : statusOf(leaf, alert);
           if (tier === 0) agentNeedsYou = true;
           const name = runtimeLabel(runtime) ?? "Agent";
           const place =

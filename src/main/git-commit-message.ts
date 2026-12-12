@@ -1,4 +1,4 @@
-import type { GitCommitMessageResult, GitFileChange, GitStatus } from "@shared/types";
+import { gitChangeCount, type GitCommitMessageResult, type GitFileChange, type GitStatus } from "@shared/types";
 import { computeGitStatus, readUntrackedAsDiff } from "./git-ops";
 import { readGitText } from "./git-exec";
 import { runSessionlessPiCommitMessage } from "./orchestration/pi-commit-one-shot";
@@ -308,7 +308,7 @@ export async function generateCommitMessage(cwd: string): Promise<GitCommitMessa
     if (!status.isRepo) {
       return { ok: false, error: status.error ?? "Not a git repository." };
     }
-    if (status.staged.length + status.unstaged.length === 0) {
+    if (gitChangeCount(status) === 0) {
       return { ok: false, error: "No changes to summarize." };
     }
     const scope: Scope = status.staged.length > 0 ? "staged" : "all";

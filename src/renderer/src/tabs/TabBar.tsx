@@ -10,7 +10,9 @@ import QuickCommandsButton from "../quick-commands/QuickCommandsButton";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { agentBrandTone } from "../lib/agent-brand";
 import { antigravityInstallCommand } from "../workers/launch-commands";
-import { liveTerminalRuntime } from "./terminalAgentState";
+import { terminalTabAgents } from "./terminalAgentState";
+import { MoonIcon } from "../components/Terminal/AgentSleepControls";
+import { runtimeLabel } from "../routing/agent-destinations";
 import { collectLeaves } from "./paneTree";
 import {
   TAB_DOCK_DRAG_MIME,
@@ -1249,6 +1251,7 @@ const TabItem = React.memo(function TabItem({
     .join(" ");
   const tabStyle = tabStyleFor(dragOffset, groupColor);
   const openedBy = openedByName(tab);
+  const agents = tab.kind === "terminal" ? terminalTabAgents(tab) : null;
 
   return (
     <div
@@ -1370,9 +1373,9 @@ const TabItem = React.memo(function TabItem({
         e.stopPropagation();
         onContextMenu(tab.id, e.clientX, e.clientY);
       }}
-      title={titleFor(tab)}
+      title={titleFor(tab, agents)}
     >
-      <KindIcon tab={tab} />
+      <KindIcon tab={tab} agents={agents} />
       <span
         className={
           isPreviewEditor
@@ -1382,6 +1385,17 @@ const TabItem = React.memo(function TabItem({
       >
         {labelFor(tab)}
       </span>
+      {agents?.asleep ? (
+        // The pane's sleeping chip's moon, in the tone the rail gives an
+        // asleep agent's line.
+        <span
+          data-testid="tab-asleep-mark"
+          style={{ flex: "0 0 auto", display: "inline-flex", color: "var(--muted-2)" }}
+        >
+          <MoonIcon size={10} />
+          <span className="spark-sr-only">, {asleepLabel(agents.runtimes)}</span>
+        </span>
+      ) : null}
       {openedBy ? (
         // The workspace's name made the tab twice as wide; it stays in the
         // tooltip (titleFor) and the tab's accessible name.
@@ -1953,7 +1967,9 @@ function PencilGlyph() {
   );
 }
 
-function KindIcon({ tab }: { tab: Tab }) {
+type TabAgents = ReturnType<typeof terminalTabAgents>;
+
+function KindIcon({ tab, agents }: { tab: Tab; agents: TabAgents | null }) {
   if (tab.kind === "chat") {
     return (
       <span style={{ display: "inline-flex", flex: "0 0 14px", color: "var(--accent-text)" }}>
@@ -1986,15 +2002,17 @@ function KindIcon({ tab }: { tab: Tab }) {
         </span>
       );
     }
-    const workerRuntimes = terminalWorkerRuntimes(tab);
+    const workerRuntimes = agents?.runtimes ?? [];
+    const asleep = agents?.asleep ? "true" : undefined;
     if (workerRuntimes.length > 1) {
-      return <SplitAgentsMark runtimes={workerRuntimes} />;
+      return <SplitAgentsMark runtimes={workerRuntimes} asleep={asleep} />;
     }
     const workerRuntime = workerRuntimes[0];
     if (workerRuntime) {
       return (
         <span
           data-agent-runtime={workerRuntime}
+          data-asleep={asleep}
           style={{ display: "inline-flex", flex: "0 0 14px", color: `var(--agent-${workerRuntime})` }}
         >
           <RuntimeMark runtime={workerRuntime} size={13} />
@@ -2106,7 +2124,7 @@ function labelFor(t: Tab): string {
   return t.title;
 }
 
-function titleFor(t: Tab): string {
+function titleFor(t: Tab, agents: TabAgents | null): string {
   if (t.kind === "chat") return t.title;
   if (t.kind === "editor") return t.path;
   if (t.kind === "preview") return t.url;
@@ -2114,9 +2132,10 @@ function titleFor(t: Tab): string {
     const devices = phoneDeviceNames(t);
     if (devices.length === 1) return `${t.title}, opened from phone (${devices[0]})`;
     if (devices.length > 1) return `${t.title}, opened from phones (${devices.join(", ")})`;
+    const asleep = agents?.asleep ? `, ${asleepLabel(agents.runtimes)}` : "";
     const openedBy = openedByName(t);
-    if (openedBy) return `${t.title}, opened by an agent in ${openedBy}`;
-    return t.title;
+    if (openedBy) return `${t.title}${asleep}, opened by an agent in ${openedBy}`;
+    return `${t.title}${asleep}`;
   }
   if (t.kind === "automations") return t.title;
   if (t.kind === "usage") return t.title;
@@ -2418,22 +2437,16 @@ function pickerItemTone(accent: PickerAccent): {
   return agentBrandTone(accent);
 }
 
-function terminalWorkerRuntimes(tab: TerminalTab): BrandRuntime[] {
-  const runtimes: BrandRuntime[] = [];
-  for (const leaf of collectLeaves(tab.root)) {
-    // Only while the agent TUI is actually in the pane. A durable
-    // agentSession pointer is kept for resume after Claude exits, and must
-    // not keep the Claude mark on a shell tab.
-    const runtime = liveTerminalRuntime(leaf.worker);
-    if (runtime && !runtimes.includes(runtime)) runtimes.push(runtime);
-  }
-  return runtimes;
+/** "Codex asleep", for a tab whose agents all sleep. */
+function asleepLabel(runtimes: readonly string[]): string {
+  return `${runtimes.map((runtime) => runtimeLabel(runtime)).join(" and ")} asleep`;
 }
 
-/** A tiny split-grid mark for a tab hosting more than one live agent family. */
-function SplitAgentsMark({ runtimes }: { runtimes: BrandRuntime[] }) {
+/** A tiny split-grid mark for a tab hosting more than one agent family. */
+function SplitAgentsMark({ runtimes, asleep }: { runtimes: BrandRuntime[]; asleep?: "true" }) {
   return (
     <span
+      data-asleep={asleep}
       aria-label={`${runtimes.length} agent types in split terminal`}
       title={runtimes.map((runtime) => runtime[0].toUpperCase() + runtime.slice(1)).join(" + ")}
       style={{

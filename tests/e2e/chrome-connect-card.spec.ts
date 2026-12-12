@@ -29,6 +29,16 @@ function fullChromium(): string | null {
   return found.pop() ?? null;
 }
 
+// The worker ignores a storage change made before it has loaded its own
+// state, and Connect then pairs on the default ports, where the Codara of
+// whoever runs the tests may be listening. So wait for the state, set the
+// test's port, and see the worker took it before anything connects.
+async function useLinkPort(worker: Worker, port: number): Promise<void> {
+  await expect.poll(() => worker.evaluate(() => Boolean((self as unknown as { codara?: any }).codara?.state()))).toBe(true);
+  await worker.evaluate((value) => chrome.storage.local.set({ ports: [value] }), port);
+  await expect.poll(() => worker.evaluate(() => (self as unknown as { codara: any }).codara.state().ports)).toEqual([port]);
+}
+
 function freePort(): Promise<number> {
   return new Promise((done) => {
     const server = createNetServer();
@@ -103,7 +113,7 @@ test("the connect card walks from Add to Pair to Share a tab on what Codara sees
     });
     const worker = browser.serviceWorkers()[0] ?? (await browser.waitForEvent("serviceworker", { timeout: 15_000 }));
     const extensionId = new URL(worker.url()).host;
-    await worker.evaluate((port) => chrome.storage.local.set({ ports: [port] }), linkPort);
+    await useLinkPort(worker, linkPort);
     const web = await browser.newPage();
     await web.goto(`${origin}/pulls`);
     const webTab = await tabIdOf(worker, "/pulls");

@@ -14,14 +14,17 @@ import {
   EDITOR_WORD_WRAP_VALUES,
   LEGACY_DEFAULT_INLINE_AUTOCOMPLETE_MODEL_IDS,
   LINK_OPEN_TARGETS,
+  MARKUP_OPEN_MODES,
   type AppPreferences,
   type EditorThemeId,
   type EditorWordWrap,
   type LinkOpenTarget,
+  type MarkupOpenMode,
   type NotificationChannelsPref,
   type PrefKey,
   type ThemePref,
 } from "@shared/types";
+import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
 import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/quick-commands";
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
@@ -313,10 +316,15 @@ function normalize(
         : DEFAULT_PREFERENCES.agentCliAutoUpdate,
     // Opt-in: only a stored true draws with the graphics card on native Wayland.
     waylandHardwareAcceleration: src.waylandHardwareAcceleration === true,
+    browserCpuHintDismissed: src.browserCpuHintDismissed === true,
     claudeFollowsActiveAccount:
       typeof src.claudeFollowsActiveAccount === "boolean"
         ? src.claudeFollowsActiveAccount
         : DEFAULT_PREFERENCES.claudeFollowsActiveAccount,
+    claudeSkipAccountPrompt:
+      typeof src.claudeSkipAccountPrompt === "boolean"
+        ? src.claudeSkipAccountPrompt
+        : DEFAULT_PREFERENCES.claudeSkipAccountPrompt,
     keepAwakeMode: normalizeKeepAwakeMode(src.keepAwakeMode),
     keepAwakeLidClosed:
       typeof src.keepAwakeLidClosed === "boolean"
@@ -342,6 +350,8 @@ function normalize(
     linkOpenTarget: (LINK_OPEN_TARGETS as readonly unknown[]).includes(src.linkOpenTarget)
       ? (src.linkOpenTarget as LinkOpenTarget)
       : DEFAULT_PREFERENCES.linkOpenTarget,
+    browserDefaultZoom: normalizeBrowserDefaultZoom(src.browserDefaultZoom),
+    browserZoomScope: normalizeBrowserZoomScope(src.browserZoomScope),
     terminalLinkMenu:
       typeof src.terminalLinkMenu === "boolean"
         ? src.terminalLinkMenu
@@ -350,6 +360,13 @@ function normalize(
       typeof src.quickOpenAnywhere === "boolean"
         ? src.quickOpenAnywhere
         : DEFAULT_PREFERENCES.quickOpenAnywhere,
+    rememberFileViews:
+      typeof src.rememberFileViews === "boolean"
+        ? src.rememberFileViews
+        : DEFAULT_PREFERENCES.rememberFileViews,
+    markupOpenMode: (MARKUP_OPEN_MODES as readonly unknown[]).includes(src.markupOpenMode)
+      ? (src.markupOpenMode as MarkupOpenMode)
+      : DEFAULT_PREFERENCES.markupOpenMode,
     copyBranchSetupCommandByRepo: normalizeStringMap(
       src.copyBranchSetupCommandByRepo,
     ),
@@ -507,6 +524,13 @@ export async function loadPreferences(): Promise<AppPreferences> {
       loading = null;
     });
   return loading;
+}
+
+/** Settings, Accounts, "Continue Claude sessions after a switch": on unless
+ * the person turned it off. Every launch path reads it here. */
+export async function claudeSkipAccountPrompt(): Promise<boolean> {
+  const preferences = await loadPreferences().catch(() => null);
+  return preferences?.claudeSkipAccountPrompt !== false;
 }
 
 type PreferenceListener = (key: PrefKey, prefs: AppPreferences) => void;

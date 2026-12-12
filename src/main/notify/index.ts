@@ -47,6 +47,7 @@ export { setAttention } from "./attention";
 export {
   centerSummary,
   clearCenter,
+  endCenterSource,
   flushNotificationCenter,
   listCenterEntries,
   markCenterAllRead,
