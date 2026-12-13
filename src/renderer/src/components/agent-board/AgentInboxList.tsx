@@ -351,8 +351,7 @@ export default function AgentInboxList({ view, activeKey, navigate }: Props) {
       <div className="agent-inbox__scroll">
         {view.total === 0 ? (
           <p className="agent-inbox__empty">
-            No agents right now. Start Claude Code, Codex, Grok or Pi in a terminal, or chat with Cora, and they show up
-            here.
+            No active agents. Start an agent session to see it here.
           </p>
         ) : (
           <>

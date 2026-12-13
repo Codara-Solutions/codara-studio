@@ -489,7 +489,7 @@ export function VerdictPill({ kind, compact }: { kind: StepVerdictKind; compact?
   );
 }
 
-// ── Cora (manager) origin node ───────────────────────────────────────────────
+// ── Run manager ──────────────────────────────────────────────────────────────
 
 export const SparkNode = React.memo(function SparkNode({
   runStatus,
@@ -507,7 +507,7 @@ export const SparkNode = React.memo(function SparkNode({
         : "var(--ink-dim)";
   return (
     <div
-      title="Cora, the orchestration manager"
+      title="The manager plans steps and assigns workers."
       style={{
         width: "100%",
         height: "100%",
@@ -553,16 +553,6 @@ export const SparkNode = React.memo(function SparkNode({
           fontSize: 12,
           fontWeight: 600,
           letterSpacing: "0.01em",
-        }}
-      >
-        Cora
-      </span>
-      <span
-        style={{
-          color: "var(--muted)",
-          fontFamily: "var(--font-sans)",
-          fontSize: 10,
-          fontWeight: 500,
         }}
       >
         Manager
@@ -1221,7 +1211,7 @@ function CheckpointNode({
       }}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
-      title={`${step.goal || step.title}\n\nCheckpoint: Cora replans here.`}
+      title={`${step.goal || step.title}\n\nThe manager revises the plan at this checkpoint.`}
       style={{
         position: "relative",
         width: "100%",
@@ -1309,7 +1299,7 @@ function CheckpointNode({
           WebkitBoxOrient: "vertical",
         }}
       >
-        {step.goal || "Cora pauses here to replan downstream steps."}
+        {step.goal || "The manager reviews the remaining steps here."}
       </p>
       <div style={{ marginTop: "auto", display: "flex", alignItems: "center", gap: 7 }}>
         <StatusDot status={held ? "paused" : status} size={6} />
@@ -1397,7 +1387,7 @@ export const WorkerNode = React.memo(function WorkerNode({
 }: WorkerNodeProps) {
   const [hover, setHover] = useState(false);
   const { agent, task, attempt } = row;
-  const queued = !task; // a planned agent Cora has not spawned yet
+  const queued = !task; // A planned worker has no task until launch.
   const status = deriveAgentStatus(task, attempt, stepStatus);
   // The badge must reflect the runtime that actually ran the worker, not just
   // the manager's original plan. Manager rewrites and rerouteUnavailableAgent-
@@ -1554,7 +1544,7 @@ export const WorkerNode = React.memo(function WorkerNode({
       onMouseLeave={() => setHover(false)}
       title={
         queued
-          ? `${label}\n\nQueued: Cora has not spawned this worker yet.`
+          ? `${label}\n\nThis worker is queued to start.`
           : `${label}${row.retryNote ? `\n${row.retryNote}` : ""}\n\nClick to open this worker's terminal.`
       }
       style={{

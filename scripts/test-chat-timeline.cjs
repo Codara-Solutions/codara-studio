@@ -771,7 +771,7 @@ async function main() {
     const bubble = timeline.find((item) => item.kind === "message" && item.id === "msg-resume");
     assert.ok(bubble, "the resume note must render as a chat message");
     assert.equal(bubble.author, "user");
-    assert.equal(bubble.text, "Resume: hand 2 interrupted attempts back to Cora");
+    assert.equal(bubble.text, "Resume 2 interrupted attempts");
     assert.equal(bubble.at, at(30));
     assert.equal(
       timeline.some((item) => item.id === "resume-note:msg-resume"),
@@ -794,7 +794,7 @@ async function main() {
     ].join("\n");
     const timeline = T.buildChatTimeline(syntheticNoteRun("msg-capped", "resumeNote", capped));
     const bubble = timeline.find((item) => item.kind === "message" && item.id === "msg-capped");
-    assert.equal(bubble.text, "Resume: hand 5 interrupted attempts back to Cora");
+    assert.equal(bubble.text, "Resume 5 interrupted attempts");
   });
 
   test("a plain resume note (no interrupted attempts) renders as a bare Resume bubble", () => {
@@ -865,8 +865,8 @@ async function main() {
     );
     const row = timeline.find((item) => item.id === "board-note:msg-board");
     assert.ok(row, "the board note must render as its own system row");
-    assert.equal(row.title, "Cora Board");
-    assert.equal(row.detail, "3 queued cards handed to Cora");
+    assert.equal(row.title, "Board");
+    assert.equal(row.detail, "Sent 3 queued cards to the manager");
   });
 
   // ── Queued messages stay strictly chronological ───────────────────────────
@@ -1489,7 +1489,7 @@ async function main() {
     const rows = managerRows(T.buildChatTimeline(state));
     const final = rows[rows.length - 1];
     assert.equal(final.awaitingReply, undefined);
-    assert.equal(final.title, "Cora is working");
+    assert.equal(final.title, "Agent working");
     assert.match(final.detail, /Following the thread/);
   });
 

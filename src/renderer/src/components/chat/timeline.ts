@@ -485,11 +485,11 @@ export function buildChatTimeline(run: RunState): ChatTimelineItem[] {
         kind: "tool",
         id: `board-note:${message.id}`,
         activity: "context",
-        title: "Cora Board",
+        title: "Board",
         detail:
           cardCount === 1
-            ? "1 queued card handed to Cora"
-            : `${cardCount} queued cards handed to Cora`,
+            ? "Sent 1 queued card to the manager"
+            : `Sent ${cardCount} queued cards to the manager`,
         status: "completed",
         tone: "done",
         at: message.createdAt,
@@ -517,9 +517,9 @@ export function buildChatTimeline(run: RunState): ChatTimelineItem[] {
         messageKind: message.kind,
         text:
           attemptCount === 1
-            ? "Resume: hand 1 interrupted attempt back to Cora"
+            ? "Resume 1 interrupted attempt"
             : attemptCount > 1
-              ? `Resume: hand ${attemptCount} interrupted attempts back to Cora`
+              ? `Resume ${attemptCount} interrupted attempts`
               : "Resume",
         questionOptions: [],
         answersMessageId: message.answersMessageId,
@@ -885,7 +885,7 @@ function sparkCallTimelineItem(
         ? live
           ? awaiting
             ? "Waiting on your reply"
-            : "Cora is working"
+            : "Agent working"
           : failed
             ? "Turn failed"
             : isLast && duration
@@ -1221,7 +1221,7 @@ function formatAttemptDuration(attempt: WorkerAttempt): string | null {
 function managerModeTitle(mode: SparkCall["mode"]): string {
   switch (mode) {
     case "chat":
-      return "Cora decision";
+      return "Manager decision";
     case "plan_analysis":
       return "Plan analysis";
     case "step_planning":

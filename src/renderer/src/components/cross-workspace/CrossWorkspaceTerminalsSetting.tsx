@@ -40,7 +40,7 @@ export default function CrossWorkspaceTerminalsSetting(): React.ReactElement {
       desc={
         on
           ? "On: agents open terminals (and make worktrees) in any workspace without asking. Turn it off to be asked again; the pairs you saved are kept."
-          : "Off: when an agent opens a terminal in another workspace, Codara asks you first. Pairs you always allow are listed here: every agent in the first workspace, including Cora runs and later sessions, may open terminals in the second without asking. Revoke one to be asked again."
+          : "Codara asks before an agent opens a terminal in another workspace. For each saved pair, all agents in the first workspace can open terminals in the second without asking, including future sessions and automations. Revoke a pair to be asked again."
       }
       checked={on}
       disabled={allowAll === null}

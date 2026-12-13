@@ -431,11 +431,11 @@ function OutcomeNode({ run }: { run: RunState }) {
   const title = spawned ? "Standing terminals" : failed ? "Run failed" : "No steps run";
   const detail = spawned
     ? count > 0
-      ? `Cora opened ${count} ${count === 1 ? "terminal" : "terminals"} in the workbench.`
-      : "Cora opened standing terminals in the workbench."
+      ? `The run opened ${count} ${count === 1 ? "terminal" : "terminals"}.`
+      : "The run opened terminals in the workbench."
     : failed
-      ? "Cora stopped before running any worker steps."
-      : "Cora finished this chat without running any worker steps.";
+      ? "The run stopped before any workers started."
+      : "The run finished without starting any workers.";
 
   return (
     <div

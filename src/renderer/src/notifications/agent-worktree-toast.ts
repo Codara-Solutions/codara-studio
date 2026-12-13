@@ -7,7 +7,7 @@ const CLIENT_LABELS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^claude/i, "Claude Code"],
   [/^codex/i, "Codex"],
   [/^grok/i, "Grok"],
-  [/^cora$/i, "Cora"],
+  [/^cora$/i, "The run manager"],
 ];
 
 export function agentClientLabel(client: string): string {
