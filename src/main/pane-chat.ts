@@ -231,6 +231,7 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
   const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
   return { ...snapshot, revision, lastPromptHasImage: transcript?.lastPromptHasImage,
+    turns: revision === target.revision ? undefined : transcript?.turns,
     messages: revision === target.revision ? [] : messages };
 }
 

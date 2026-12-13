@@ -9,7 +9,7 @@ import { isSafeSessionId } from "@shared/session-search";
 import { latestSessionStart } from "./agent-session-registry";
 import { extractSessionUuid, locateCodexRollout } from "./orchestration/codex-sessions";
 import {
-  boundHistory, projectHistory, transcriptEntry, type FileRuntime, type PaneTranscript, type TranscriptEntry,
+  boundHistory, projectChatHistory, transcriptEntry, type FileRuntime, type PaneTranscript, type TranscriptEntry,
 } from "./pane-transcript";
 import { endsWithNewlineAt, readJsonlLines } from "./session-search/jsonl-reader";
 import { initialTranscriptState, type IndexedMessage } from "./session-search/transcript-parsers";
@@ -123,7 +123,7 @@ async function readHistory(
   }
   fromStart = boundHistory(entries) && fromStart;
   const header = state.sessionId === sessionId || !!(append && previous.header);
-  const snapshot = projectHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)));
+  const snapshot = projectChatHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)));
   const expanded = append ? previous.expanded : budget > READ_LIMIT;
   return { entries, fromStart, expanded, header, offset, boundary: await boundary(path, offset), snapshot };
 }

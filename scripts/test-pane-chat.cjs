@@ -409,6 +409,21 @@ async function check() {
       fs.writeFileSync(file, user + "\n");
       assert.ok(await actOnPaneChat(rewind), "a stale revision can never rewind a newer prompt");
       assert.equal((await paneChatMessages("demo", runtime, id)).length, 1, "truncation drops the older tail");
+      if (runtime === "codex") {
+        fs.appendFileSync(file, jsonl([{ type: "response_item", payload: {
+          type: "function_call", call_id: "one", name: "exec_command", arguments: '{"cmd":"pwd"}',
+        } }]));
+        const started = await readPaneChat(target);
+        assert.equal(started.turns[0].steps[0].status, "running");
+        assert.equal((await readPaneChat({ ...target, revision: started.revision })).turns, undefined);
+        fs.appendFileSync(file, jsonl([{ type: "response_item", payload: {
+          type: "function_call_output", call_id: "one", output: "/work",
+        } }]));
+        const ended = await readPaneChat({ ...target, revision: started.revision });
+        assert.notEqual(ended.revision, started.revision);
+        assert.deepEqual(ended.messages, started.messages);
+        assert.equal(ended.turns[0].steps[0].output, "/work");
+      }
       await checkHistory(runtime, file);
       await checkInfo(target, file);
       if (runtime === "claude") {
