@@ -1,6 +1,6 @@
 import type { PaneChatTarget } from "./pane-chat";
 
-export type PaneChatInfoTarget = PaneChatTarget & { identity: string };
+export type PaneChatInfoTarget = PaneChatTarget & { identity: string; details?: boolean };
 
 /** Latest observations in the live transcript. A missing figure is unknown. */
 export interface PaneChatInfo {

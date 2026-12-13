@@ -84,6 +84,12 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await expect.poll(async () => (await fixture.records()).find((rec) => rec.paneId === paneId)?.sessionId,
       { timeout: 10_000 }).toBe(SECOND);
     await expect(list).toHaveCount(0, { timeout: 10_000 });
+    await appendFile(fixture.secondPath, JSON.stringify({
+      type: "event_msg", payload: { type: "token_count", info: {
+        total_token_usage: { input_tokens: 813, output_tokens: 167, cached_input_tokens: 425 },
+        last_token_usage: { total_tokens: 367 }, model_context_window: 500,
+      } },
+    }) + "\n");
     await app.close();
     app = null;
     expect((await fixture.records()).find((rec) => rec.paneId === paneId)?.active).toBe(true);
@@ -93,6 +99,11 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     const restoredPage = await app.firstWindow();
     await expect(restoredPage.locator('[data-workspace-id="ws-restore"]'))
       .toHaveAttribute("data-agent-count", "1", { timeout: 15_000 });
+    await restoredPage.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat" }).click();
+    await restoredPage.getByRole("button", { name: "Session details" }).click({ timeout: 15_000 });
+    const details = restoredPage.getByRole("dialog", { name: "Session details" });
+    await expect(details.locator("dd")).toHaveText(["367", "500", "813", "425", "167"]);
+    if (process.env.CODARA_PROOF_DIR) await restoredPage.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "restored.png") });
   } finally {
     await app?.close();
   }

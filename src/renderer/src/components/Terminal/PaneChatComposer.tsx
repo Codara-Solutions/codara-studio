@@ -43,6 +43,8 @@ export default function PaneChatComposer({
   const [panel, setPanel] = useState<"model" | "usage" | null>(null);
   const [entries, setEntries] = useState<PaneChatEntry[] | null>(null);
   const [info, setInfo] = useState<PaneChatInfo | null>(null);
+  const [loadingInfo, setLoadingInfo] = useState(false);
+  const details = panel === "usage";
   const [applied, setApplied] = useState<PaneChatInfo | null>(null);
   const [cursor, setIndex] = useState(0);
   const listId = useId();
@@ -66,19 +68,26 @@ export default function PaneChatComposer({
 
   useLayoutEffect(() => {
     setMenu(null);
-    setPanel(null);
+    // A resumed CLI can confirm its identity after the panel opens. Keep
+    // the read-only view, but never carry values or a model selection over.
+    setPanel(previous => previous === "usage" ? previous : null);
     setInfo(null);
+    setLoadingInfo(false);
     setApplied(null);
   }, [target]);
 
+  useLayoutEffect(() => { setPanel(null); }, [visible, paneId, sessionId, runtime]);
+
   useEffect(() => {
-    if (!target || working) return;
+    if (!target || !details && (working || runtime === "antigravity")) return;
     let current = true;
-    void window.spark.paneChat.info(target).then(result => {
+    setLoadingInfo(details);
+    void window.spark.paneChat.info({ ...target, details }).then(result => {
       if (current) setInfo(result);
-    }).catch(() => { if (current) setInfo(null); });
+    }).catch(() => { if (current) setInfo(null); })
+      .finally(() => { if (current) setLoadingInfo(false); });
     return () => { current = false; };
-  }, [target, sessionId, revision, working]);
+  }, [target, details, runtime, working, working ? undefined : revision]);
 
   useEffect(() => { setApplied(null); }, [revision]);
 
@@ -182,7 +191,7 @@ export default function PaneChatComposer({
         {panel === "model" ? <PaneChatSettings key={target.identity} target={target} onBusy={setPickerBusy} onClose={close}
           onTerminal={() => { close(); onTerminal(); }}
           onApply={(model, effort) => { setApplied({ model, effort }); close(); }} /> : <>
-          <PaneChatUsage info={applied ? { ...info, ...applied } : info} />
+          <PaneChatUsage loading={loadingInfo} info={applied ? { ...info, ...applied } : info} />
           <div className="pane-model-actions">
             {["claude", "grok", "antigravity"].includes(runtime) &&
               <button type="button" disabled={!ready} onClick={() => run("/usage", true)}>Limits in Terminal</button>}

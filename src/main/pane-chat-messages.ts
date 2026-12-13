@@ -17,6 +17,25 @@ import { initialTranscriptState, type IndexedMessage } from "./session-search/tr
 const READ_LIMIT = 4 * 1024 * 1024;
 const RECOVERY_LIMIT = 6 * READ_LIMIT;
 const CODEX_DAY_FILE = /[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/][^\\/]+$/;
+export interface CodexHistoryBase {
+  thread_id: string;
+  end_byte_offset: number;
+  end_ordinal_exclusive: number;
+}
+
+export function validCodexBase(base: unknown): base is CodexHistoryBase {
+  if (!base || typeof base !== "object") return false;
+  const { thread_id: id, end_byte_offset: end, end_ordinal_exclusive: ordinal } = base as CodexHistoryBase;
+  return isSafeSessionId(id) && Number.isSafeInteger(end) && end >= 0 && Number.isSafeInteger(ordinal) && ordinal >= 0;
+}
+
+export async function codexHistoryParent(path: string, sessionId: string, base: CodexHistoryBase): Promise<string | null> {
+  if (!base.end_byte_offset || !base.end_ordinal_exclusive || !CODEX_DAY_FILE.test(path)) return null;
+  const codexHome = join(dirname(path), "../../../..");
+  const parent = await locateCodexRollout({ sessionId, codexHome, segmentId: base.thread_id, transcriptPath: path });
+  return parent && parent.path !== path && parent.largestSize >= base.end_byte_offset ? parent.path : null;
+}
+
 interface History {
   offset: number;
   boundary: string;
@@ -79,7 +98,7 @@ async function readHistory(
   const entries = append ? previous.entries.slice() : [];
   const state = initialTranscriptState();
   state.preserveFormatting = true;
-  let base: { thread_id: string; end_byte_offset: number; end_ordinal_exclusive: number } | undefined;
+  let base: CodexHistoryBase | undefined;
   let lastOrdinal: number | undefined;
   const { offset, skippedLines } = await readJsonlLines(path, start, {
     end: size,
@@ -108,15 +127,13 @@ async function readHistory(
   // A native Codex revert opens a new segment starting at the cut. Only
   // follow same-session ancestors, within the original byte and tail caps.
   if (base) {
-    const { thread_id: segmentId, end_byte_offset: end, end_ordinal_exclusive: ordinal } = base;
-    if (!isSafeSessionId(segmentId) || !Number.isSafeInteger(end) || end < 0 ||
-        !Number.isSafeInteger(ordinal) || ordinal < 0 || state.sessionId !== sessionId) return null;
+    if (!validCodexBase(base) || state.sessionId !== sessionId) return null;
     fromStart = false;
-    if (depth < 8 && budget > size && end && ordinal && CODEX_DAY_FILE.test(path)) {
-      const codexHome = join(dirname(path), "../../../..");
-      const parent = await locateCodexRollout({ sessionId, codexHome, segmentId, transcriptPath: path });
-      if (parent && parent.path !== path && parent.largestSize >= end) {
-        const prefix = await readHistory(parent.path, runtime, sessionId, end, undefined, budget - size, depth + 1, ordinal);
+    if (depth < 8 && budget > size) {
+      const parent = await codexHistoryParent(path, sessionId, base);
+      if (parent) {
+        const prefix = await readHistory(parent, runtime, sessionId, base.end_byte_offset, undefined,
+          budget - size, depth + 1, base.end_ordinal_exclusive);
         if (prefix) {
           entries.unshift(...prefix.entries);
           fromStart = prefix.fromStart && prefix.header && !skippedLines;

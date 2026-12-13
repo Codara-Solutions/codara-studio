@@ -65,7 +65,7 @@ function valid(target: PaneChatTarget): boolean {
 // can switch conversations. A chip or a terminal banner alone proves none.
 async function inspect(
   target: PaneChatTarget,
-  commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null, pid: number) => void,
+  commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null, pid: number, conversation: string | null) => void,
   verifySession = false,
 ): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
@@ -169,7 +169,7 @@ async function inspect(
   }
   const turnStartedAt = live.turnActive && live.lastTurnStartedAt > 0 ? live.lastTurnStartedAt : undefined;
   const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, turnStartedAt, state, messages: [] };
-  commit?.(snapshot, evidence, rollout, pid);
+  commit?.(snapshot, evidence, rollout, pid, conversation);
   return snapshot;
 }
 
@@ -223,8 +223,17 @@ let sequence = 0;
 const choices = new Map<string, { lastKey: number; info: PaneChatInfo }>();
 
 export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<PaneChatInfo | null> {
-  if (!valid(target) || !target.identity || target.runtime === "antigravity") return null;
+  if (!valid(target) || !target.identity) return null;
   const { paneId, runtime, sessionId, identity } = target;
+  if (runtime === "antigravity") {
+    if (!target.details) return null;
+    const { antigravityUsage } = await import("./antigravity-usage");
+    let result: PaneChatInfo | null = null;
+    await inspect(target, (current, _evidence, _rollout, _pid, conversation) => {
+      if (current.identity === identity && conversation) result = antigravityUsage(conversation);
+    });
+    return result;
+  }
   const selection = choices.get(identity);
   const choice = () => selection && selection.lastKey === terminalAgentHibernationEvidence(paneId)?.lastUserInputAt
     ? selection.info : null;
@@ -234,7 +243,7 @@ export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<Pane
       record.restoreOnBoot || record.active === false)) return null;
   try {
     if ((await inspect(target, undefined, runtime === "grok")).identity !== identity) return null;
-    const info = await transcriptInfo(paneId, runtime, sessionId);
+    const info = await transcriptInfo(paneId, runtime, sessionId, target.details !== false);
     if (!info && !selection) return null;
     // Both the agent and the file can switch while the tail is being read.
     let result: PaneChatInfo | null = null;
