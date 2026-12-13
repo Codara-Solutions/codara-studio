@@ -272,11 +272,11 @@ have no default chord. Settings lists them in the Agent group.
 | Open thinking effort picker | Mod+Shift+N | `agent.openEffortPicker` |
 | Stop generation in Chat | Mod+. | `chat.stop` |
 
-The commands follow the active agent pane. Model and effort controls
-open the CLI's picker, including from Chat. Codex sets reasoning in
-`/model`. Pi uses `/thinking`. A draft in Chat stays in place while the
-picker is open. If a terminal draft or approval is waiting, Studio keeps
-the controls in Terminal.
+The commands follow the active agent pane. Chat can display the CLI's
+[session picker for models and reasoning](./agent-session-search.md)
+when it recognizes the controls. Codex sets reasoning in `/model`. Pi uses
+`/thinking`. A draft in Chat stays in place while the picker is open.
+If a terminal draft or approval is waiting, use Terminal.
 
 On macOS, Electron's default menu also binds Cmd+M to Minimize; rebind
 `agent.cycleModel` if the window minimizes instead.

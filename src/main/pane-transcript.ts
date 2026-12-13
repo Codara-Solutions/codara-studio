@@ -44,11 +44,10 @@ function validateMessage(value: unknown): void {
 }
 
 export function transcriptEntry(
-  line: string, runtime: FileRuntime, state: TranscriptState,
+  line: string, runtime: FileRuntime, state: TranscriptState, row: unknown = JSON.parse(line),
 ): TranscriptEntry | null {
   // The index parsers deliberately ignore malformed JSON. A gap here could
   // instead be mistaken for an unsend, so validate before using them.
-  const row: unknown = JSON.parse(line);
   if (!record(row) || typeof row.type !== "string") throw new Error("Invalid transcript entry");
   const entry: TranscriptEntry = {};
   if (runtime === "codex" && row.type === "event_msg") {
@@ -124,7 +123,9 @@ function trim(messages: IndexedMessage[]): boolean {
   return full;
 }
 
-export function projectHistory(entries: TranscriptEntry[], complete: boolean): PaneTranscript {
+export function projectHistory<T extends TranscriptEntry>(
+  entries: T[], complete: boolean, visitActive?: (entry: T) => void,
+): PaneTranscript {
   const messages: IndexedMessage[] = [];
   const removed: IndexedMessage[] = [];
   const pending: IndexedMessage[] = [];
@@ -151,6 +152,7 @@ export function projectHistory(entries: TranscriptEntry[], complete: boolean): P
     } else {
       removed.push(...pending);
       pending.length = 0;
+      visitActive?.(entries[index]);
       if (message) messages.push(message);
       parent = next;
     }

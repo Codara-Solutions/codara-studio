@@ -912,29 +912,29 @@ progress, with open, stop, start, restart, logs, edit and copy-id actions.
 
 ## Sessions
 
-An agent can hand work to another agent in a real session of its own: a Claude
-Code or Codex CLI in a visible tab of any workspace, with its brief already
-submitted. It suits work in another repository, and work that should outlive
-the agent that started it. The session is an ordinary tab in that workspace's
-rail, so you can open it, read it and type in it, and it can use its own
-subagents.
+An agent can hand work to Claude Code, Codex, Grok, Pi or Antigravity in a
+visible tab of any local workspace. The session can outlive the agent that
+started it. Open the tab in the workspace's rail to read the conversation,
+answer a permission prompt or type a message.
 
 | Tool | What it does |
 |---|---|
-| `codara_session_start` | Starts one: `brief`, `runtime` (`claude` or `codex`), and optionally `model`, `effort`, `workspace`, `title`, `group`, and `worktree` (`branch`, `base`, `purpose`) to run it in a new worktree. Returns the session's `id` and its tab. |
+| `codara_session_start` | Takes `brief`, `runtime` (`claude`, `codex`, `grok`, `pi` or `antigravity`), and optionally `model`, `effort`, `workspace`, `title`, `group`, and `worktree` (`branch`, `base`, `purpose`) to run it in a new worktree. Returns the session's `id` and its tab. |
 | `codara_session_wait` | Waits until a session in `ids` finishes or needs you (`mode: "any"`, the default) or all of them do (`mode: "all"`). It also returns on `timeoutSeconds` (default 120, at most 540) with `reason: "timeout"`, so a caller waits in short steps. |
 | `codara_session_status` | One session with `id`, with its whole final message, or the list of the workspace's sessions, newest first, with each message cut to 500 characters. `id` also takes a pane id, a `codara://tab` link or a tab id (see [Naming a session by its tab](#naming-a-session-by-its-tab)); a session you did not start reads as `codara_session_list_all` shows it. |
 | `codara_session_message` | Sends a follow-up to a session you started, as a new turn, and clears its previous answer. |
 
 A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
 in its tab, and `detail` says why), `finished`, `failed` or `closed`. When a
-turn ends, `finalMessage` holds what the agent said last, up to 16,000
-characters, so nobody has to read a terminal.
+turn ends, `finalMessage` holds up to 16,000 characters of the answer when
+available. Studio checks the Pi or Grok transcript against the initial brief
+and latest message. For Antigravity, or if Studio cannot confirm a matching
+transcript, read the answer in the tab.
 
-The brief goes to a private file and reaches the agent as one argument, so its
-quotes and newlines never pass through shell parsing. It can be up to 60,000
-characters. The file is deleted when the first turn ends. On Windows the agent
-is told to read the file instead.
+Studio stores the brief (up to 60,000 characters) in a private file until
+the first turn ends. Grok, Pi and Antigravity receive a prompt to read the
+file. Claude Code and Codex receive the brief as one argument on bash or zsh
+and the file prompt on PowerShell.
 
 Rules:
 
@@ -949,8 +949,8 @@ Rules:
   session with `codara_terminal_write`.
 - At most 12 sessions run at once, so a caller in a loop cannot run up your
   subscription.
-- A session needs bash, zsh or PowerShell as the terminal shell: agents report
-  to Codara through what those shells load.
+- Use an installed CLI with bash, zsh or PowerShell. A pinned Studio account
+  for Pi requires bash or zsh and supplies its own model. Omit `model` for it.
 - A session keeps running when its caller ends. One started from a Cora chat
   stays until you close it or delete that chat.
 - A session never wakes its caller: the caller finds out with

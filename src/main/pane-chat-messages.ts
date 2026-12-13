@@ -29,7 +29,7 @@ interface History {
 const tails = new Map<string, { file: Stats; history: History | null }>();
 const sources = new WeakMap<IndexedMessage[], { path: string; file: Stats }>();
 
-function unchanged(a: Stats, b: Stats): boolean {
+export function unchanged(a: Stats, b: Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
 }
 
@@ -148,7 +148,8 @@ export async function readPaneTranscript(path: string, runtime: FileRuntime, ses
   return (await readSnapshot(path, runtime, sessionId))?.messages ?? [];
 }
 
-async function livePath(paneId: string, runtime: FileRuntime, id: string): Promise<string | null> {
+export async function livePath(paneId: string, runtime: FileRuntime, id: string): Promise<string | null> {
+  if (!isSafeSessionId(id)) return null;
   const record = latestSessionStart(paneId);
   let candidate: string | null = null;
   if (runtime === "grok" || runtime === "pi" && record?.runtime !== "pi") {

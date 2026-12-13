@@ -1,4 +1,5 @@
 import type { PublicAgentRuntime } from "./agent-patterns";
+import type { AgentSessionRuntime, AgentSessionStatus } from "./agent-sessions";
 import type { SessionTranscriptMessage } from "./session-search";
 import type { RuntimeState } from "./types";
 
@@ -9,8 +10,21 @@ export interface PaneChatTarget {
   revision?: number;
 }
 
+export interface PaneChatChild {
+  id: string;
+  runtime: AgentSessionRuntime;
+  title: string;
+  status: AgentSessionStatus;
+  summary: string;
+  /** Only open a tab still present in the parent's workspace. */
+  tabId?: string;
+  workspace?: string;
+}
+
 export interface PaneChatSnapshot {
   messages: SessionTranscriptMessage[];
+  /** Direct sessions can change while the parent's transcript stays still. */
+  children?: PaneChatChild[];
   /** Equal to the requested revision when the renderer already has these messages. */
   revision?: number;
   state: RuntimeState;

@@ -84,7 +84,7 @@ async function load() {
 async function loadSessions() {
   const outfile = path.join(TMP, "agent-sessions.cjs");
   await build({
-    entryPoints: [path.join(ROOT, "src", "main", "agent-sessions.ts")],
+    entryPoints: [path.join(ROOT, "src", "main", "agent-session-launch.ts")],
     bundle: true,
     platform: "node",
     format: "cjs",

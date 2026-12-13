@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
+import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
 import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
+import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
 import { rewindFrame, waitForRewindFrame } from "./codex-rewind";
 import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
@@ -14,12 +17,16 @@ import { newestResumedRollout, paneChatMessages, paneChatUnchanged } from "./pan
 import * as pty from "./pty-manager";
 import {
   codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
-  terminalAgentHibernationEvidence, terminalAgentSessionLive,
+  terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalPanePlacement,
 } from "./terminal-agent-notify";
+import { discoverPaneChat, paneChatCommandCollision } from "./pane-chat-discovery";
+import { transcriptInfo } from "./pane-chat-info";
+import { selectPaneChatModel } from "./pane-chat-models";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
 const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
 const PICKER = "Finish or cancel the rewind in Terminal.";
+const MODEL_PICKER = "Finish or cancel the model picker in Terminal.";
 const HANDOFF = "Finish or cancel the rewind in Terminal. Send or clear any restored draft there before returning to Chat.";
 const STOPPED = "Grok may have restored your interrupted message. Check the Terminal prompt before sending.";
 const DRAFT = "There may be a draft in Terminal.";
@@ -54,7 +61,7 @@ function valid(target: PaneChatTarget): boolean {
 async function inspect(
   target: PaneChatTarget,
   commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null) => void,
-  verifyRewind = false,
+  verifySession = false,
 ): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
   const pane = pty.hibernationSessionInfo(paneId);
@@ -64,7 +71,7 @@ async function inspect(
   if (!pid || pid === pane.pid) return unavailable;
   let rollout: string | null = null;
   let resumed = false;
-  if (verifyRewind && runtime === "codex") {
+  if (verifySession && runtime === "codex") {
     const files = await openRollouts([pid]);
     if (!files || !sessionId) return unavailable;
     const paths = files.get(pid) ?? [];
@@ -77,7 +84,7 @@ async function inspect(
       rollout = await newestResumedRollout(paneId, sessionId);
     }
   }
-  if (verifyRewind && runtime === "grok") {
+  if (verifySession && runtime === "grok") {
     // Grok can switch tabs without changing the foreground process. The
     // cwd and the session chosen when Studio launched it are insufficient.
     const { activeGrokSessions, grokHomeDir } = await import("./orchestration/grok-sessions");
@@ -98,7 +105,7 @@ async function inspect(
     if (!ids || ids.length > 1) return unavailable;
     conversation = ids[0] ?? null;
     if (sessionId && sessionId !== "continue" && sessionId !== conversation) return unavailable;
-    if (verifyRewind && (!conversation || !antigravityActivityVerdict(conversation).ok)) return unavailable;
+    if (verifySession && (!conversation || !antigravityActivityVerdict(conversation).ok)) return unavailable;
   }
   let started: string | number;
   let command: string;
@@ -149,27 +156,129 @@ async function inspect(
     : handoff?.identity === identity ? handoff.notice
     : null;
   const input = handoff && pty.inputRevision(paneId);
-  const rewindInput = (refusal === STOPPED || refusal === HANDOFF && input !== handoff?.input) && state === "idle" ? input : undefined;
+  const interacted = (refusal === HANDOFF || refusal === MODEL_PICKER) && input !== handoff?.input;
+  const rewindInput = (refusal === STOPPED || interacted) && state === "idle" ? input : undefined;
   const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, state, messages: [] };
   commit?.(snapshot, evidence, rollout);
   return snapshot;
+}
+
+export function paneChatEntries(target: PaneChatInfoTarget) {
+  return discoverPaneChat(target, paneChatIdentityMatches);
+}
+
+export async function paneChatIdentityMatches(target: PaneChatTarget & { identity: string }): Promise<boolean> {
+  return valid(target) && !!target.identity && (await inspect(target)).identity === target.identity;
 }
 
 // The tail reader reuses the same array until it sees new transcript bytes.
 const revisions = new WeakMap<object, number>();
 let sequence = 0;
 
+// A local model command can append transcript rows without a new assistant
+// reply. Keep the confirmed choice until the next real input in this session.
+const choices = new Map<string, { lastKey: number; info: PaneChatInfo }>();
+
+export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<PaneChatInfo | null> {
+  if (!valid(target) || !target.identity || target.runtime === "antigravity") return null;
+  const { paneId, runtime, sessionId, identity } = target;
+  const selection = choices.get(identity);
+  const choice = () => selection && selection.lastKey === terminalAgentHibernationEvidence(paneId)?.lastUserInputAt
+    ? selection.info : null;
+  if (!sessionId) return selection && await paneChatIdentityMatches(target) ? choice() : null;
+  const record = latestSessionStart(paneId);
+  if (runtime !== "grok" && (record?.runtime !== runtime || record.sessionId !== sessionId ||
+      record.restoreOnBoot || record.active === false)) return null;
+  try {
+    if ((await inspect(target, undefined, runtime === "grok")).identity !== identity) return null;
+    const info = await transcriptInfo(paneId, runtime, sessionId);
+    if (!info && !selection) return null;
+    // Both the agent and the file can switch while the tail is being read.
+    let result: PaneChatInfo | null = null;
+    await inspect(target, (current, _evidence, rollout) => {
+      if (current.identity !== identity || runtime === "codex" && rollout !== record?.transcriptPath ||
+          runtime !== "grok" && latestSessionStart(paneId)?.transcriptPath !== record?.transcriptPath) return;
+      const applied = choice();
+      result = applied ? { ...info, ...applied } : info;
+    }, true);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
 export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnapshot> {
   if (!valid(target)) return unavailable;
   const { paneId, runtime, sessionId } = target;
   const messages = sessionId ? await paneChatMessages(paneId, runtime, sessionId) : [];
   const snapshot = await inspect(target).catch(() => unavailable);
+  if (snapshot.identity && sessionId) {
+    const current = latestSessionStart(paneId);
+    const place = terminalPanePlacement(paneId);
+    if (place?.workspaceId && current?.runtime === runtime && current.sessionId === sessionId &&
+        !current.restoreOnBoot && current.active !== false) {
+      const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement);
+      if (children.length) snapshot.children = children;
+    }
+  }
   const revision = messages.length ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
   return { ...snapshot, revision, messages: revision === target.revision ? [] : messages };
 }
 
 const pending = new Set<string>();
+
+export async function handlePaneChatModels(
+  target: PaneChatModelTarget, change?: PaneChatModelChange,
+): Promise<PaneChatModels> {
+  const unavailable = { models: [], refusal: "Check the model and reasoning in Terminal." };
+  if (!valid(target) || !target.identity || pending.has(target.paneId) ||
+      !["codex", "claude", "pi"].includes(target.runtime)) return unavailable;
+  const { paneId, sessionId, runtime } = target;
+  pending.add(paneId);
+  let input = pty.inputRevision(paneId);
+  let wrote = false;
+  try {
+    // Opening Chat immediately after launching the CLI can land inside the
+    // input guard. Wait for that key only. A newer one invalidates input.
+    const lastInput = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt ?? 0;
+    const remaining = lastInput + 500 - Date.now();
+    if (remaining > 0 && remaining <= 500) await new Promise(resolve => setTimeout(resolve, remaining));
+    if (await paneChatCommandCollision(target, "/model") ||
+        runtime === "pi" && await paneChatCommandCollision(target, "/thinking")) return unavailable;
+    await prepareTerminalAgentComposer(paneId);
+    const result = await selectPaneChatModel(target, change, async (commit) => {
+      let verified = false;
+      await inspect(target, (snapshot, evidence, rollout) => {
+        if (snapshot.identity !== target.identity || snapshot.refusal || snapshot.state !== "idle" ||
+            evidence.state !== "idle" || evidence.turnActive || evidence.pendingDone || evidence.pendingToolCalls > 0 ||
+            evidence.codexAwaitingIdle || Date.now() - evidence.lastUserInputAt < 500 ||
+            pty.inputRevision(paneId) !== input) return;
+        if (sessionId) {
+          const current = latestSessionStart(paneId);
+          if (current?.sessionId !== sessionId || current.runtime !== runtime || current.restoreOnBoot ||
+              current.active === false || runtime === "codex" && (!rollout || rollout !== current.transcriptPath)) return;
+        }
+        commit();
+        if (input !== pty.inputRevision(paneId)) wrote = true;
+        input = pty.inputRevision(paneId);
+        verified = true;
+      }, !!sessionId);
+      if (!verified) throw new Error("Unverified model selection");
+    });
+    const lastKey = terminalAgentHibernationEvidence(paneId)?.lastUserInputAt;
+    if (change && !result.refusal && result.model && lastKey !== undefined && pty.inputRevision(paneId) === input) {
+      if (choices.size >= 64) choices.delete(choices.keys().next().value!);
+      choices.set(target.identity, { lastKey, info: { model: result.model, effort: result.effort } });
+    }
+    return result;
+  } catch {
+    if (wrote && pty.hibernationSessionInfo(paneId)) holdDraft(paneId, target.identity, MODEL_PICKER);
+    return unavailable;
+  } finally {
+    pending.delete(paneId);
+  }
+}
 
 type RewindAction = Extract<PaneChatAction, { kind: "rewind" }>;
 
@@ -292,11 +401,13 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
       return "Use a single line for a slash command.";
     }
     const input = pty.inputRevision(paneId);
+    const prefill = delivery === "prefill" || delivery === "command" &&
+      await paneChatCommandCollision(action, text);
     await prepareTerminalAgentComposer(paneId);
     let result: string | null = CHANGED;
     // A literal slash opens typeahead in CLIs that do not suggest on paste.
     const grokStop = stop && action.runtime === "grok";
-    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : bracketedPaste(text) + (delivery === "prefill" ? "" : "\r");
+    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : bracketedPaste(text) + (prefill ? "" : "\r");
     await inspect(action, (check, evidence) => {
       if (check.identity !== action.identity || check.refusal) return;
       if (stop ? check.state !== "working" : check.state !== "idle") return;

@@ -1714,7 +1714,10 @@ async function main() {
   // "starting" forever, since a prompt on the command line submits nothing.
   const sessionsOut = path.join(os.tmpdir(), "spark-tan-test", "agent-sessions.cjs");
   await esbuild.build({
-    entryPoints: [path.join(ROOT, "src", "main", "agent-sessions.ts")],
+    stdin: {
+      resolveDir: ROOT,
+      contents: 'export * from "./src/main/agent-sessions"; export * from "./src/main/agent-session-launch";',
+    },
     bundle: true,
     platform: "node",
     format: "cjs",
@@ -1723,7 +1726,7 @@ async function main() {
     alias: { "@shared": SHARED_DIR },
     logLevel: "silent",
   });
-  const { AgentSessions, agentSessionMessageRefusal } = require(sessionsOut);
+  const { AgentSessions, agentSessionCommand, agentSessionMessageRefusal } = require(sessionsOut);
   const sessionsDir = fs.mkdtempSync(path.join(os.tmpdir(), "spark-tan-sessions-"));
   const store = new AgentSessions({ dir: sessionsDir, live: (paneId) => mod.terminalAgentSessionLive(paneId), bootAt: Date.now() - 1 });
   await store.load();
@@ -1857,6 +1860,40 @@ async function main() {
     type: "agent-turn-complete", "turn-id": "p-3", "input-messages": ["check the docs"], "last-assistant-message": "The docs are current.",
   });
   check("codex prompt: a completion right after the close is still announced", alertCount() === beforeEnters + 3 && /The docs are current/.test(T.alerts.at(-1).body));
+  for (const [runtime, banner, working] of [
+    ["grok", "Grok Build", "Responding…"],
+    ["pi", "Pi can explain its own features", "── ⠋ Working ───"],
+    ["antigravity", "Antigravity CLI", "esc to interrupt"],
+  ]) {
+    const paneId = "delegate-" + runtime;
+    const id = "as-" + runtime;
+    const command = agentSessionCommand({
+      runtime, model: null, effort: null, codexTrust: null,
+      briefPath: "/tmp/example/agent-session-briefs/as-00000000-0000-4000-8000-000000000001.md",
+    });
+    (T.startupCommands ??= new Map()).set(paneId, command);
+    if (runtime === "antigravity") {
+      // Screen text cannot prove an Antigravity launch. Supply the process
+      // evidence the notifier requires, without starting a real program.
+      T.pids.set(paneId, 1750);
+      T.processes.set(1750, [{ pid: 1751, depth: 1, command: "agy" }]);
+    }
+    mod.syncTerminalNotifyPanes({ workspaceId: paneId, panes: [{ paneId, tabId: id, tabTitle: runtime, excluded: false }] });
+    const rec = { ...sessionRecord, id, paneId, runtime, startedAt: Date.now(), promptAt: Date.now(), turnEndedAt: null, finalMessage: null };
+    await store.add(rec);
+    feed(paneId, banner + "\r\n");
+    if (runtime === "antigravity") await waitForState(paneId, "idle");
+    check(runtime + " delegation: a banner alone is not a turn", store.view(rec).status === "starting");
+    feed(paneId, working + "\r\n");
+    check(runtime + " delegation: a prompt passed in argv arms the first turn", mod.terminalAgentSessionLive(paneId).turnActive);
+    feed(paneId, "All done.\r\n");
+    await sleep(20_000);
+    check(runtime + " delegation: a short first turn settles", store.view(rec).status === "finished" && rec.turnEndedAt !== null);
+    if (runtime === "grok") {
+      feed(paneId, "Allow once\r\n");
+      check("grok delegation: a permission prompt needs a person", store.view(rec).status === "needs_you");
+    }
+  }
   stopStore();
   await store.flush();
   fs.rmSync(sessionsDir, { recursive: true, force: true });

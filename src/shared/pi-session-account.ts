@@ -2,6 +2,11 @@ import type { PiSubscriptionProfileConnection } from "./types";
 
 export const PI_PROVIDERS_ONLY = "personal";
 
+/** A pinned profile already supplies --model and limits provider cycling. */
+export function piSessionModelRefusal(id: string | null | undefined): string | null {
+  return id && id !== PI_PROVIDERS_ONLY ? "Omit model for a Pi session with a pinned Studio account." : null;
+}
+
 export function normalizePiSessionProfileId(value: unknown): string {
   return typeof value === "string" && (value === PI_PROVIDERS_ONLY || /^[a-f0-9-]{36}$/.test(value))
     ? value : "";

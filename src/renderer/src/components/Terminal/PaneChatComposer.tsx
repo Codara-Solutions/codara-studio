@@ -1,6 +1,11 @@
-import React, { useId, useLayoutEffect, useRef, useState } from "react";
-import type { PublicAgentRuntime } from "@shared/agent-patterns";
-import { paneChatCommands, paneChatDelivery, paneChatEffort } from "@shared/pane-chat-commands";
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatEntry } from "@shared/pane-chat-discovery";
+import type { PaneChatInfo } from "@shared/pane-chat-info";
+import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
+import { PaneChatSettings, PaneChatUsage } from "./PaneChatSettings";
+import { chatMenuItems, insertChatCommand, type ChatCommand, type ChatMenu } from "./paneChatMenu";
+import { paneChatDelivery, paneChatEffort } from "@shared/pane-chat-commands";
 import { PANE_CHAT_PICKER_EVENT } from "../../tabs/agentChordTarget";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import "./pane-chat-commands.css";
@@ -8,9 +13,11 @@ import "./pane-chat-commands.css";
 export type ComposerAction = { kind: "send" } | { kind: "stop" }
   | { kind: "command"; text: string; keepDraft: boolean };
 
-interface Props {
+interface Props extends PaneChatTarget {
+  identity?: string | null;
+  visible: boolean;
+  onTerminal(): void;
   composer: React.RefObject<HTMLTextAreaElement>;
-  runtime: PublicAgentRuntime;
   label: string;
   draft: string;
   ready: boolean;
@@ -23,35 +30,132 @@ interface Props {
 }
 
 export default function PaneChatComposer({
-  composer, runtime, label, draft, ready, working, canStop, sending, onChange, onEscape, onSubmit,
+  paneId, sessionId, identity, revision, visible, onTerminal, composer, runtime, label, draft, ready: canSend, working, canStop, sending, onChange, onEscape, onSubmit,
 }: Props) {
-  const [menu, setMenu] = useState<"button" | "typing" | null>(null);
-  const [index, setIndex] = useState(0);
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const ready = canSend && !pickerBusy;
+  const [menu, setMenu] = useState<ChatMenu | null>(null);
+  const [panel, setPanel] = useState<"model" | "usage" | null>(null);
+  const [entries, setEntries] = useState<PaneChatEntry[] | null>(null);
+  const [info, setInfo] = useState<PaneChatInfo | null>(null);
+  const [applied, setApplied] = useState<PaneChatInfo | null>(null);
+  const [cursor, setIndex] = useState(0);
   const listId = useId();
   const list = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const target = useMemo(() => visible && identity ? { paneId, sessionId, runtime, identity } : null,
+    [visible, paneId, sessionId, runtime, identity]);
   const text = draft.trim();
   const delivery = paneChatDelivery(runtime, text);
-  const options = ready && menu ? paneChatCommands(runtime)
-    .filter((option) => menu === "button" || option.text.startsWith(text.toLowerCase())) : [];
+  const delegating = menu === "delegate" || menu === "typing" && text.startsWith("@");
+  const installed = useInstalledAgentTools(delegating);
+  const requireChoice = delegating || menu === "skills" || menu === "typing" && text.startsWith("$");
+  const discovering = !!menu && !delegating && ready;
+  const options = ready && menu ? chatMenuItems(runtime, menu, text, entries ?? [], installed) : [];
+  const index = Math.min(cursor, Math.max(0, options.length - 1));
   const selected = options[index];
-  const action = working ? "Stop generation" : delivery === "message" ? "Send message"
+  const action = working ? "Stop generation" : selected ? "Choose command" : delivery === "message" ? "Send message"
     : delivery === "command" ? "Run in Terminal" : "Continue in Terminal";
+  const model = applied?.model || info?.model;
+  const effort = applied ? applied.effort : info?.effort;
+
+  useLayoutEffect(() => {
+    setMenu(null);
+    setPanel(null);
+    setInfo(null);
+    setApplied(null);
+  }, [target]);
+
+  useEffect(() => {
+    if (!target || working) return;
+    let current = true;
+    void window.spark.paneChat.info(target).then(result => {
+      if (current) setInfo(result);
+    }).catch(() => { if (current) setInfo(null); });
+    return () => { current = false; };
+  }, [target, sessionId, revision, working]);
+
+  useEffect(() => { setApplied(null); }, [revision]);
+
+  useEffect(() => {
+    if (!target || !discovering) return;
+    let current = true;
+    void window.spark.paneChat.discover(target).then(result => {
+      if (current) setEntries(result);
+    }).catch(() => { if (current) setEntries([]); });
+    return () => { current = false; setEntries(null); };
+  }, [target, discovering]);
+
+  useEffect(() => {
+    if (!panel && !menu) return;
+    const dismiss = (event: Event) => {
+      if (!editor.current?.contains(event.target as Node)) {
+        setMenu(null);
+        setPanel(null);
+      }
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("focusin", dismiss, true);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("focusin", dismiss, true);
+    };
+  }, [panel, menu]);
+
+  function close() {
+    setMenu(null);
+    setPanel(null);
+    composer.current?.focus({ preventScroll: true });
+  }
 
   function run(command: string, keepDraft: boolean) {
     if (!ready) return;
-    setMenu(null);
+    close();
     onSubmit({ kind: "command", text: command, keepDraft });
   }
 
+  function choose(item: ChatCommand, keepDraft: boolean) {
+    if (!ready) return;
+    if (item.action === "terminal") return run(item.text, keepDraft);
+    const rest = keepDraft ? draft : "";
+    close();
+    if (item.action === "insert") {
+      const updated = insertChatCommand(item, rest);
+      if (updated.length <= 32000) onChange(updated);
+      return;
+    }
+    if (!keepDraft) onChange("");
+    if (item.action === "mcp") window.dispatchEvent(new CustomEvent("spark:open-capabilities"));
+    else if (item.action === "delegate" || item.action === "skills") {
+      setMenu(item.action);
+      setIndex(0);
+    } else setPanel(item.action);
+  }
+
+  function openPicker(command: string) {
+    const item = chatMenuItems(runtime, "button", "", [], null).find(item => item.text === command);
+    if (item) choose(item, true);
+  }
+
   function submit() {
-    if (!ready || !text) return;
-    if (delivery !== "message") run(text, false);
-    else onSubmit({ kind: "send" });
+    if (!ready || panel) return;
+    if (selected) return choose(selected, menu !== "typing");
+    if (requireChoice || !text) return;
+    if (delivery !== "message") {
+      const exact = chatMenuItems(runtime, "button", "", [], null).find(item => item.text === text);
+      // A completion inserts a trailing space. Keep that explicit native
+      // choice even if a Studio action has the same spelling.
+      if (exact && draft.trimEnd() === draft) choose(exact, false);
+      else run(text, false);
+    } else {
+      close();
+      onSubmit({ kind: "send" });
+    }
   }
 
   useLayoutEffect(() => {
     const node = composer.current;
-    const open = (event: Event) => run((event as CustomEvent).detail === "model" ? "/model" : paneChatEffort(runtime), true);
+    const open = (event: Event) => openPicker((event as CustomEvent).detail === "model" ? "/model" : paneChatEffort(runtime));
     node?.addEventListener(PANE_CHAT_PICKER_EVENT, open);
     return () => node?.removeEventListener(PANE_CHAT_PICKER_EVENT, open);
   });
@@ -61,37 +165,58 @@ export default function PaneChatComposer({
   }, [index, menu, text]);
 
   return (
-    <div className="pane-chat-editor">
-      {selected && <div className="pane-command-menu">
-        <div className="pane-command-heading">Open in Terminal <kbd>Esc</kbd></div>
+    <div className="pane-chat-editor" ref={editor} onKeyDownCapture={event => {
+      if (event.key === "Escape" && (panel || menu) && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    }}>
+      {panel && target && <div className="pane-command-menu pane-session-menu" role="dialog"
+        aria-label={panel === "model" ? "Session model" : "Session details"}>
+        {panel === "model" ? <PaneChatSettings key={target.identity} target={target} onBusy={setPickerBusy} onClose={close}
+          onTerminal={() => { close(); onTerminal(); }}
+          onApply={(model, effort) => { setApplied({ model, effort }); close(); }} /> : <>
+          <PaneChatUsage info={applied ? { ...info, ...applied } : info} />
+          <div className="pane-model-actions">
+            {["claude", "grok", "antigravity"].includes(runtime) &&
+              <button type="button" disabled={!ready} onClick={() => run("/usage", true)}>Limits in Terminal</button>}
+            <button type="button" onClick={close}>Close</button>
+          </div>
+        </>}
+      </div>}
+      {(selected || requireChoice) && <div className="pane-command-menu">
+        <div className="pane-command-heading">{delegating ? "Add a delegation request" :
+          menu === "skills" ? "Skills and commands" : label + " commands"} <kbd>Esc</kbd></div>
+        {!selected && <p role="status">{delegating ? installed ? "No matching installed agents." : "Checking installed agents…"
+          : entries ? "No matching skills or commands." : "Looking for skills…"}</p>}
         <div id={listId} ref={list} role="listbox" aria-label={label + " commands"}>
-          {options.map((option, i) => <button key={option.text} id={listId + i} type="button" role="option"
+          {options.map((option, i) => <button key={option.text + option.action} id={listId + i} type="button" role="option"
             tabIndex={-1} aria-selected={i === index} onMouseMove={() => setIndex(i)}
-            onMouseDown={(event) => event.preventDefault()} onClick={() => run(option.text, menu === "button")}>
+            onMouseDown={(event) => event.preventDefault()} onClick={() => choose(option, menu !== "typing")}>
+            {option.agent && <SessionAgentMark agent={option.agent} size={15} />}
             <code>{option.text}</code><span>{option.description}</span>
+            {option.hint && <small>{option.hint}</small>}
           </button>)}
         </div>
+        {delegating && <p>Review and send the request to {label}. It can start a separate session.</p>}
       </div>}
       <textarea data-pane-chat-composer="" ref={composer} rows={1}
         title="Enter to send, Shift + Enter for a new line, / for commands" maxLength={32000} readOnly={sending}
         value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
         aria-autocomplete="list" aria-controls={selected ? listId : undefined}
         aria-activedescendant={selected ? listId + index : undefined}
-        onBlur={() => setMenu(null)}
         onChange={(event) => {
           const value = event.target.value;
-          setMenu(/^\/[a-z-]*$/i.test(value.trimStart()) ? "typing" : null);
+          setPanel(null);
+          setMenu(/^[/@$][\p{L}\p{N}_.:-]*$/u.test(value.trimStart()) ? "typing" : null);
           setIndex(0);
           onChange(value);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") {
-            if (selected) {
-              event.preventDefault();
-              event.stopPropagation();
-              setMenu(null);
-            } else if (onEscape) {
+            if (onEscape) {
               event.preventDefault();
               onEscape();
             }
@@ -107,40 +232,55 @@ export default function PaneChatComposer({
             setIndex(event.key === "Home" ? 0 : options.length - 1);
           } else if (selected && event.key === "Tab" && menu === "typing") {
             event.preventDefault();
-            setMenu(null);
-            onChange(selected.text === "/" ? "/" : selected.text + " ");
+            if (selected.action === "insert") choose(selected, false);
+            else {
+              setMenu(null);
+              onChange(selected.text === "/" ? "/" : selected.text + " ");
+            }
           } else if (event.key === "Enter") {
             event.preventDefault();
             if (event.repeat) return;
-            if (selected) run(selected.text, menu === "button");
-            else submit();
+            submit();
           }
         }} />
       <div className="pane-chat-controls">
         <SessionAgentMark agent={runtime} size={15} />
         <span className="pane-command-agent">{label}</span>
-        <button type="button" className="pane-command-model" title="Change model in Terminal"
-          aria-label="Change model" disabled={!ready} onClick={() => run("/model", true)}>
-          Model
+        <button type="button" className="pane-command-model" title={[model || "Change model", effort].filter(Boolean).join(" · ")}
+          aria-label="Change model" aria-expanded={panel === "model"} disabled={!ready}
+          onClick={() => panel === "model" ? close() : openPicker("/model")}>
+          <span>{model || "Model"}</span>{effort && <small>{effort}</small>}
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"
             strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 9 9 3M3.5 3H9v5.5" />
+            <path d="m3 5 3 3 3-3" />
           </svg>
         </button>
         <button type="button" className="pane-command-trigger" title="Slash commands"
-          aria-label="Slash commands" aria-haspopup="listbox" aria-expanded={!!selected}
+          aria-label="Slash commands" aria-haspopup="listbox" aria-expanded={!!selected || requireChoice}
           aria-controls={selected ? listId : undefined} disabled={!ready}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             composer.current?.focus({ preventScroll: true });
-            setMenu(selected ? null : "button");
+            setPanel(null);
+            setMenu(menu ? null : "button");
             setIndex(0);
           }}>
           <kbd>/</kbd><span>Commands</span>
         </button>
+        <button type="button" className="pane-usage-trigger" aria-label="Session details"
+          title="Session details and token counts" disabled={!target} aria-expanded={panel === "usage"}
+          onClick={() => { setMenu(null); setPanel(panel === "usage" ? null : "usage"); }}>
+          <svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" strokeWidth="1.5" opacity=".45"/>
+            {info?.contextWindow && info.contextTokens !== undefined ?
+              <circle cx="8" cy="8" r="6" strokeWidth="2" transform="rotate(-90 8 8)" pathLength="100"
+                strokeDasharray={Math.min(100, 100 * info.contextTokens / info.contextWindow) + " 100"} /> :
+              <path d="M8 11V7M8 5h.01" strokeLinecap="round" strokeWidth="1.5" />}
+          </svg>
+        </button>
         {!selected && !working && delivery !== "message" && <span className="pane-command-action">{action}</span>}
         <button type="button" title={action} aria-label={action}
-          disabled={working ? !canStop : !ready || !text}
+          disabled={working ? !canStop : !ready || !text || !!panel || requireChoice && !selected}
           onClick={() => working ? onSubmit({ kind: "stop" }) : submit()}>
           <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
             {working ? <rect x="4" y="4" width="10" height="10" rx="2" fill="currentColor" />

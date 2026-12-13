@@ -515,7 +515,10 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
+import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
+import type { PaneChatModelChange, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -3235,12 +3238,20 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
+  const paneChat = () => import("./pane-chat");
+  handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await paneChat()).readPaneChatInfo(target));
   handle("paneChat:read", async (_e, target: PaneChatTarget) => {
-    const snapshot = await (await import("./pane-chat")).readPaneChat(target);
+    const snapshot = await (await paneChat()).readPaneChat(target);
     if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);
     return snapshot;
   });
-  handle("paneChat:act", async (_e, action: PaneChatAction) => (await import("./pane-chat")).actOnPaneChat(action));
+  handle("paneChat:act", async (_e, action: PaneChatAction) => (await paneChat()).actOnPaneChat(action));
+  handle("paneChat:discover", async (_e, target: PaneChatDiscoveryTarget) =>
+    (await paneChat()).paneChatEntries(target));
+  handle("paneChat:models", async (_e, target: PaneChatModelTarget) =>
+    (await paneChat()).handlePaneChatModels(target));
+  handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
+    (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });

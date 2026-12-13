@@ -21,9 +21,30 @@ Both views share the same process. Hover over the pane and use the button
 next to the drag handle to switch views. Mod+L focuses Chat in an active
 agent pane. The **Open shell** button starts a plain terminal.
 
-Type `/` or choose **Model** to open the agent’s controls. The picker
-uses the same terminal. Returning to Chat restores an unsent draft.
-For an unfamiliar slash command, check it in Terminal before submitting.
+Type `/` in Chat to see the current agent's commands. **Model** reads the
+running CLI's picker on demand. On recognized Claude Code, Codex and Pi
+screens, choose a model and reasoning level and press **Apply** for this
+session. With Pi, reopen the picker after switching models to see its
+thinking levels. Use Terminal for other agents and unfamiliar screens.
+Returning to Chat restores an unsent draft.
+
+- `/usage` shows available token counts for the session, turn or last request.
+  Antigravity opens its own usage screen. A missing count means the agent
+  hasn't reported it.
+- `/skills` lists skills and commands from the agent's standard personal
+  and project folders. Choosing one inserts it into your draft. Check
+  unfamiliar slash commands in Terminal before submitting.
+- `/mcp` opens Studio's MCP settings.
+- `/delegate` or `@` at the start of a message lists installed agents.
+  Choosing one adds a request for your current agent to start a separate
+  [Studio session](./mcp-tools.md#sessions). Describe the task and send
+  when ready. Your agent needs access to Studio's MCP tools and can ask
+  for approval. Selecting an agent alone starts nothing.
+
+In a verified Claude Code, Codex or Pi parent conversation, expand
+**delegated sessions** to see running tasks and up to four results from
+the last day. **Open** goes to a child tab in the current workspace.
+Check Antigravity's tab for the answer.
 
 For Undo, finish the active turn and clear any unsent draft first.
 On supported Linux Codex sessions, Studio waits for a confirmed rewind

@@ -32,11 +32,52 @@ out("Claude Code v2.1.300\r\n> ");
 status("state=idle");
 process.stdin.setRawMode(true);
 process.stdin.resume();
+const coordinator = process.env.FAKE_CHAT_SERVER && brief === "coordinate";
+if (coordinator) {
+  const session_id = require("node:crypto").randomUUID();
+  const transcript_path = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
+  fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
+  fs.writeFileSync(transcript_path, JSON.stringify({
+    type: "user", sessionId: session_id, message: { role: "user", content: "Check the release notes." }
+  }) + "\n");
+  const hooks = process.env.FAKE_CHAT_HOOKS;
+  fs.mkdirSync(hooks, { recursive: true });
+  fs.writeFileSync(path.join(hooks, session_id + ".json"), JSON.stringify({
+    hookName: "SessionStart", timestamp: new Date().toISOString(), paneId: process.env.SPARK_PANE_ID,
+    payload: { session_id, transcript_path, cwd: process.cwd(), source: "startup" },
+  }));
+}
+function delegate() {
+  const server = require("node:child_process").spawn(process.execPath, [process.env.FAKE_CHAT_SERVER], {
+    env: { ...process.env, SPARK_MCP_MODE: "studio" }, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const send = (id, method, params) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+  require("node:readline").createInterface({ input: server.stdout }).on("line", line => {
+    const reply = JSON.parse(line);
+    if (reply.id === 1) send(2, "tools/call", {
+      name: "codara_session_start", arguments: { runtime: "claude", title: "Check release notes", brief: "Check release notes" },
+    });
+    if (reply.id === 2) {
+      fs.writeFileSync(path.join(process.env.FAKE_LOG_DIR, "child.json"), reply.result.content[0].text);
+      server.stdin.end();
+    }
+  });
+  send(1, "initialize", { clientInfo: { name: "claude-code", version: "0" } });
+}
 let count = 0;
 function turn(text) {
+  if (coordinator) return delegate();
   count += 1;
   const n = count;
   status("state=working");
+  if (process.env.FAKE_CHAT_SERVER) {
+    const watcher = fs.watch(process.env.FAKE_LOG_DIR, (_, name) => {
+      if (name !== "release") return;
+      watcher.close();
+      status("state=done:msg=" + b64("All three links work."));
+    });
+    return;
+  }
   if (/permission/.test(text)) {
     setTimeout(() => status("state=blocked:kind=permission:msg=" + b64("Allow npm test?")), 300);
     return;
@@ -44,7 +85,7 @@ function turn(text) {
   const delay = /slow/.test(text) ? 4000 : 800;
   setTimeout(() => status("state=done:msg=" + b64("Answer " + n + " to: " + text.slice(0, 40).replace(/\s+/g, " "))), delay);
 }
-setTimeout(() => turn(brief), 600);
+if (!coordinator) setTimeout(() => turn(brief), 600);
 let line = "";
 process.stdin.on("data", (data) => {
   const text = data.toString();
@@ -229,6 +270,45 @@ async function workspaces(prefix: string) {
   );
   return { root, home, repo, notes, logs, env };
 }
+
+test("Chat follows a delegated MCP session while its own transcript stays still", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  test.setTimeout(90_000);
+  const { root, home, logs, notes, env } = await workspaces("codara-chat-delegation-");
+  env.FAKE_CHAT_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FAKE_CHAT_HOOKS = join(home, "hooks");
+  const { app, page } = await launch(env);
+  try {
+    const response = await rpcRaw({ home }, "terminal.create", { cwd: notes, title: "Coordinator", command: "claude coordinate" });
+    if (response.error) throw new Error(response.error.message);
+    const parent = response.result;
+    const tab = page.locator(`[data-tab-id="${parent.tabId}"]`);
+    await tab.click();
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
+    await expect(page.locator(".pane-chat-prompt")).toContainText("Check the release notes.", { timeout: 15_000 });
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await composer.fill("Delegate");
+    await composer.press("Enter");
+    const childLog = join(logs, "child.json");
+    await expect.poll(() => readFile(childLog, "utf8").catch(() => ""), { timeout: 20_000 }).toContain("paneId");
+    const child = JSON.parse(await readFile(childLog, "utf8"));
+    await tab.click();
+    const group = page.locator(".pane-chat-children:visible");
+    await expect(group.locator("summary")).toContainText("1 delegated session", { timeout: 15_000 });
+    await group.locator("summary").click();
+    await expect(group).toContainText("Check release notes");
+    await expect(group).toContainText("Claude · Working");
+    await writeFile(join(logs, "release"), "ok");
+    await expect(group).toContainText("All three links work.", { timeout: 15_000 });
+    await expect(group).toContainText("Claude · Finished");
+    await shot(page, "chat-delegation.png");
+    await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
+    await expect(page.locator(`[data-terminal-pane-id="${child.paneId}"]:visible`)).toBeVisible();
+  } finally {
+    await app.close().catch(() => undefined);
+    await rm(root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
 
 test("an agent starts a session in another workspace, gets its answer back, and the session outlives it", async () => {
   test.skip(process.platform === "win32", "the stand-in agent is started from a POSIX shell");
