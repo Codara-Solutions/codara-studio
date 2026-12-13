@@ -476,6 +476,78 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
   }
 });
 
+test("Chat groups private commands, shows context compaction and opens distinct output", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  const { root, home, project, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const pane = page.locator("[data-terminal-pane-id]:visible").first();
+    const input = pane.locator(".xterm-helper-textarea");
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat" }).click();
+    const chat = page.locator(".pane-chat:visible");
+    const composer = chat.locator("textarea");
+    await composer.fill("Check the draft fix and run the chat tests.");
+    await expect(chat.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 15_000 });
+    await composer.press("Enter");
+    await expect(chat.getByText("Check the draft fix and run the chat tests.")).toBeVisible();
+    const paneId = (await pane.getAttribute("data-terminal-pane-id"))!;
+    const sessionId = await page.evaluate(async id => (await window.spark.agentSession.latestStart(id))!.sessionId, paneId);
+    const transcript = join(env.CLAUDE_CONFIG_DIR, "projects", "-project", sessionId + ".jsonl");
+    const hook = async (hookName: string) => {
+      const file = join(home, "hooks", randomUUID() + ".json");
+      await writeFile(file + ".tmp", JSON.stringify({ hookName, paneId, timestamp: new Date().toISOString(),
+        payload: { session_id: sessionId, source: "compact", cwd: project, transcript_path: transcript } }));
+      await rename(file + ".tmp", file);
+    };
+    const command = (id: string, command: string, content: string) => [
+      { type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } },
+      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] } },
+    ];
+    const append = (rows: object[]) => appendFile(transcript, rows.map(row =>
+      JSON.stringify({ sessionId, timestamp: new Date().toISOString(), ...row }) + "\n").join(""));
+    await append([
+      { type: "assistant", message: { content: [{ type: "text", text: "I’ll check whether the draft survives switching views." }] } },
+      ...command("a", "env FAKE_KEY=private git diff", "private output"),
+      ...command("b", "env FAKE_KEY=private git diff", "private output"),
+      ...command("c", "env FAKE_KEY=private npm run typecheck", "private output"),
+    ]);
+    const work = chat.locator(".chat-work");
+    await expect(work.getByText("Review changes")).toHaveCount(1);
+    await expect(work.getByText("×2")).toBeVisible();
+    await expect(work.getByRole("button")).toHaveCount(0);
+    await hook("PreCompact");
+    await expect(work.locator(".chat-work-heading")).toContainText("Compacting context");
+    await expect(work).not.toContainText("private");
+    await page.mouse.move(1, 1);
+    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "compacting.png"), scale: "css" });
+    await append([
+      { type: "system", subtype: "compact_boundary", content: "private summary" },
+      ...command("d", "npm test -- chat", "14 tests passed in 1.8s"),
+    ]);
+    await hook("SessionStart");
+    await expect(work.locator(".chat-work-heading")).toContainText("Working");
+    await expect(work.getByText("Context compacted")).toBeVisible();
+    await work.getByRole("button", { name: /npm test/ }).click();
+    await expect(work.locator("pre")).toHaveText(["14 tests passed in 1.8s"]);
+    await expect(work).not.toContainText("private");
+    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "activity.png"), scale: "css" });
+    await chat.evaluate(el => { el.style.width = "280px"; });
+    await expect(work.getByText("Review changes")).toBeVisible();
+    expect(await work.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    if (SHOTS) await chat.screenshot({ path: join(SHOTS, "narrow-activity.png"), scale: "css" });
+    await chat.evaluate(el => { el.style.width = ""; });
+    await writeFile(join(home, "release"), "Drafts stay in place when you switch views.");
+    await expect(work.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Chat attaches, previews and sends pictures without touching the terminal draft", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
   const { root, home, env } = await setup();

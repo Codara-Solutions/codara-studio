@@ -6,6 +6,7 @@ import type { PaneChatAction, PaneChatChild, PaneChatSnapshot, PaneChatTarget } 
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
 import { prepareChatImages } from "./pane-chat-images";
+import { paneToolActivity } from "./pane-chat-activity";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
@@ -168,7 +169,7 @@ async function inspect(
     if (!screen || rewindFrame(screen, "") !== "empty") rewindInput = undefined;
   }
   const turnStartedAt = live.turnActive && live.lastTurnStartedAt > 0 ? live.lastTurnStartedAt : undefined;
-  const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, turnStartedAt, state, messages: [] };
+  const snapshot = { identity, refusal, rewindInput, activity: live.question ?? paneToolActivity(live.tool), turnStartedAt, state, messages: [] };
   commit?.(snapshot, evidence, rollout, pid, conversation);
   return snapshot;
 }

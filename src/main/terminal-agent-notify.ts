@@ -18,6 +18,7 @@ import {
   unescapeOsc633,
   type PublicAgentRuntime,
 } from "@shared/agent-patterns";
+import { COMPACTING_CONTEXT } from "@shared/pane-chat";
 import * as pty from "./pty-manager";
 import { parseDelegatedStartup } from "./manual-agent-startup";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
@@ -1779,10 +1780,16 @@ export function noteTerminalHookEvent(
         syncBackground(w, now);
       }
       return;
+    case "PreCompact":
+      if (!agentId) noteActivity(w, { tool: COMPACTING_CONTEXT });
+      return;
     case "SessionStart": {
       const source = stringField(payload, "source") ?? "";
       // compact fires inside a turn.
-      if (source === "compact") return;
+      if (source === "compact") {
+        if (!agentId && w.activity.tool === COMPACTING_CONTEXT) noteActivity(w, { tool: null });
+        return;
+      }
       // Only /clear replaces a lead that has not ended. The user's last Enter
       // says nothing here: `! ./script` may start a `claude -p` run.
       if (sessionId && source === "clear") w.leadSessionId = sessionId;
@@ -1842,7 +1849,7 @@ export function noteTerminalHookEvent(
       return;
     }
     default:
-      // SubagentStart / PreCompact: never a lead-turn boundary.
+      // SubagentStart is never a lead-turn boundary.
       return;
   }
 }
@@ -2732,6 +2739,10 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
         w.screenDialogAt = now;
       }
     } else if (cls === "working") {
+      if (w.runtime === "pi") {
+        const loader = newMatches(/\bCompacting(?:\s*context)?\.\.\.\s*\(\S+\s*to\s*cancel\)|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*Working\b/gi, plain, fresh).at(-1);
+        if (loader) noteActivity(w, { tool: /^Compacting/i.test(loader[0]) ? COMPACTING_CONTEXT : null });
+      }
       enterWorking(w, now);
       chunkAssertedWorking = true;
     } else if (cls === "idle") {
@@ -3126,7 +3137,8 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState, shellReturned = 
     w,
     chipState === "blocked"
       ? { stateSince: now, workingSince }
-      : { stateSince: now, workingSince, question: null, ...(working ? {} : { step: null }) },
+      : { stateSince: now, workingSince, question: null, ...(working ? {} : { step: null }),
+        ...(!working && w.activity.tool === COMPACTING_CONTEXT ? { tool: null } : {}) },
   );
   tanLog(`pane=${w.paneId} chip-state -> ${chipState} (runtime=${w.runtime})`);
   emitTerminalAgentState({
@@ -3550,7 +3562,7 @@ export function terminalAgentSessionLive(paneId: string): AgentSessionLive | nul
   return {
     runtime: w.runtime,
     state,
-    tool: w.activity.tool,
+    tool: state === "working" && w.codexScreen?.compacting() ? COMPACTING_CONTEXT : w.activity.tool,
     question: state === "blocked" ? w.activity.question : null,
     lastTurnStartedAt: w.lastTurnStartedAt,
     turnActive: turnActive(w),

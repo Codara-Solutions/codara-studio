@@ -789,6 +789,11 @@ export function isCodexRewindFooter(footer?: string): boolean {
 }
 
 export function classifyCodexScreen(tail: string): "working" | "idle" | null {
+  const activity = codexScreenActivity(tail);
+  return activity === "compacting" ? "working" : activity;
+}
+
+export function codexScreenActivity(tail: string): "working" | "compacting" | "idle" | null {
   const lines = stripAnsi(tail).split(/\r?\n/);
   let composer = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -820,7 +825,7 @@ export function classifyCodexScreen(tail: string): "working" | "idle" | null {
     if (
       (i === above.length - 1 || /^\s*•?\s*(?:Waiting for background terminal|Compacting context)\b/i.test(status)) &&
       RUNTIME_PATTERNS.codex.working.some((pattern) => pattern.test(status))
-    ) return "working";
+    ) return /^\s*•?\s*Compacting context\b/i.test(status) ? "compacting" : "working";
     // Background waits, compaction and queued messages include indented detail
     // below the timer. A transcript paragraph ends the live block, so an older
     // timer cannot override a completed response.

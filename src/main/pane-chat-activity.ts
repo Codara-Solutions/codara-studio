@@ -1,5 +1,6 @@
 import { looksLikeSecretsFile, plainLogText } from "@shared/git-fix";
-import type { PaneChatStep } from "@shared/pane-chat";
+import { COMPACTING_CONTEXT, type PaneChatStep } from "@shared/pane-chat";
+import { isSecretFilePath } from "@shared/secret-files";
 import { redactCredentials } from "./diagnostics/redact";
 import type { FileRuntime, TranscriptEntry } from "./pane-transcript";
 import { timestampOf } from "./session-search/transcript-parsers";
@@ -15,7 +16,7 @@ type Result = {
   type: "result"; id: string; at?: number; status: PaneChatStep["status"];
   output?: string; durationMs?: number; session?: number;
 };
-export type PaneActivity = Call | Result | { type: "end" };
+export type PaneActivity = Call | Result | { type: "end" } | { type: "compact"; at?: number; started: boolean };
 
 const OUTPUT_CHARS = 4_000;
 const MAX_EVENTS = 512;
@@ -56,13 +57,62 @@ function commandText(value: unknown): string | undefined {
   }
 }
 
+// A hidden command can contain credentials even in its program name or
+// description. Only fixed phrases selected from the invocation may leave main.
+function commandPurpose(line: string): string {
+  const words = line.slice(0, 2048).trim().replace(/^cd\s+[^;&|]+(?:&&|;)\s*/, "").split(/\s+/);
+  let i = 0;
+  while (i < words.length) {
+    const word = words[i];
+    if (word === "-u" || word === "--unset") i += 2;
+    else if (/^(?:env|capped|sandboxed|xvfb-run|sudo|command|--|-a|[A-Za-z_]\w*=.*)$/.test(word)) i++;
+    else break;
+  }
+  const program = words[i]?.split("/").at(-1)?.toLowerCase() ?? "";
+  const action = words[i + 1];
+  if (program === "git") {
+    if (action === "diff") return "Review changes";
+    if (action === "status") return "Check Git status";
+    if (action === "log" || action === "show") return "Inspect Git history";
+    return "Run Git command";
+  }
+  if (program === "gh") return action === "pr" ? "Check pull requests" : "Run GitHub CLI";
+  if (/^(npm|npx|pnpm|yarn|bun|deno)$/.test(program)) {
+    const task = action === "run" ? words[i + 2] : action;
+    if (/^(test|vitest|jest|playwright)(?:$|:)/.test(task)) return "Run tests";
+    if (/^(typecheck|tsc)(?:$|:)/.test(task)) return "Check types";
+    if (/^build(?:$|:)/.test(task)) return "Build project";
+    if (/^(lint|eslint)(?:$|:)/.test(task)) return "Check code style";
+    return "Run project task";
+  }
+  switch (program) {
+    case "node": return "Run Node.js script";
+    case "python": case "python3": return "Run Python script";
+    case "rg": case "grep": case "find": case "fd": return "Search files";
+    case "cat": case "head": case "tail": case "less": return "Read file";
+    case "ls": case "stat": case "wc": return "Inspect files";
+    case "curl": case "wget": return "Make network request";
+    case "claude": case "codex": case "grok": case "pi": case "agy": return "Run agent CLI";
+    case "printenv": case "export": case "set": return "Check environment";
+    case "bash": case "sh": case "zsh": case "pwsh": return "Run shell script";
+    default: return i && !program ? "Check environment" : "Run terminal command";
+  }
+}
+
+export function paneToolActivity(tool: string | null): string | null {
+  // Claude's hook carries only the start of the command. A truncated
+  // invocation cannot be checked for a sensitive suffix.
+  const shell = /^(?:bash|shell|powershell|exec_command):\s*(.+)$/i.exec(tool ?? "");
+  return shell ? commandPurpose(shell[1]) : tool;
+}
+
 function shell(raw?: string): Pick<Call, "summary" | "hideOutput"> {
   const line = raw?.split(/[\r\n]/, 1)[0].trim();
   // Do not turn a command preview into a script, a prompt or a credential dump.
   const hide = !line || line.length > 2_000 ||
-    /(?:^|[\s/;|&])(?:printenv|env|secret-tool|security|pass|keyring|claude|codex|grok|pi|agy)(?:[\s;|&]|$)|\bgh\s+auth\b|--prompt\b|<<|(?:^|\s)-(?:e|c)\s/.test(line) ||
-    line.split(/[\s"'=;|&]+/).some(looksLikeSecretsFile);
-  const title = hide ? "Shell command" : clean(line) ?? "Shell command";
+    /(?:^|[\s/;|&])(?:printenv|env|secret-tool|security|pass|keyring|claude|codex|grok|pi|agy)(?:[\s;|&]|$)|\bgh\s+auth\b|--prompt\b|<<|(?:^|\s)-(?:e|[li]*c)\s/.test(line) ||
+    line.split(/[\s"'=;|&]+/).some(path => looksLikeSecretsFile(path) || isSecretFilePath(path));
+  const title = hide ? commandPurpose(line ?? "") : clean(line) ?? "Run terminal command";
   return { summary: { kind: "command", title }, hideOutput: hide || line !== raw?.trim() };
 }
 
@@ -147,6 +197,11 @@ export function parsePaneActivity(runtime: FileRuntime, row: Fields): PaneActivi
   const events: PaneActivity[] = [];
   const message = object(row.message);
   const at = timestampOf(row.timestamp ?? row.created_at ?? message?.timestamp) ?? undefined;
+  if (runtime === "pi" && row.type === "compaction" ||
+      runtime === "claude" && !row.isSidechain && row.type === "system" && row.subtype === "compact_boundary" ||
+      runtime === "codex" && row.type === "compacted") {
+    return [{ type: "compact", at, started: false }];
+  }
   const call = (id: unknown, name: unknown, input: unknown, status?: PaneChatStep["status"]) => {
     if (typeof name !== "string" || !/^[\w.:-]{1,256}$/.test(name)) return;
     events.push({ type: "call", id: identifier(id), at, status, ...describe(name, input) });
@@ -159,6 +214,10 @@ export function parsePaneActivity(runtime: FileRuntime, row: Fields): PaneActivi
     const item = object(row.payload);
     if (!item || row.type !== "response_item" && row.type !== "event_msg") return;
     const id = item.call_id ?? item.id;
+    if (item.type === "context_compacted" ||
+        (item.type === "item_started" || item.type === "item_completed") && object(item.item)?.type === "ContextCompaction") {
+      return [{ type: "compact", at, started: item.type === "item_started" }];
+    }
     switch (item.type) {
       case "item_completed": {
         // Code mode records the tools inside an opaque JavaScript call as
@@ -292,6 +351,20 @@ export function paneTurnSteps(entries: TranscriptEntry[], index: number, latest:
     for (const event of entry.activity ?? []) {
       if (event.type === "end") {
         settled = steps.length;
+      } else if (event.type === "compact") {
+        // Codex can record a native item, a replacement history and a
+        // context_compacted event for one compaction. Never copy the summary.
+        const last = steps.at(-1);
+        if (last?.kind === "compact" && last.after === after && (!event.started || last.status === "running")) {
+          if (!event.started && last.status === "running") {
+            last.status = "done";
+            last.title = "Context compacted";
+            if (event.at && last.at && event.at > last.at) last.durationMs = event.at - last.at;
+          }
+        } else {
+          steps.push({ kind: "compact", id: "compact-" + steps.length, after, at: event.at,
+            title: event.started ? COMPACTING_CONTEXT : "Context compacted", status: event.started ? "running" : "done" });
+        }
       } else if (event.type === "call") {
         // Codex can echo the same call in both an event and a response item.
         if (event.id && calls.has(event.id)) continue;
@@ -320,7 +393,10 @@ export function paneTurnSteps(entries: TranscriptEntry[], index: number, latest:
     }
   }
   for (const [i, step] of steps.entries()) {
-    if (step.status === "running" && (!latest || i < settled)) step.status = "unknown";
+    if (step.status === "running" && (!latest || i < settled || step.kind === "compact" && i < steps.length - 1)) {
+      step.status = "unknown";
+      if (step.kind === "compact") step.title = "Context compaction";
+    }
   }
   return replaced.size ? steps.filter(step => !replaced.has(step)) : steps;
 }

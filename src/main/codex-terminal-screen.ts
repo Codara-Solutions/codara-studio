@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/headless";
-import { classifyCodexScreen, classifyCodexTurnScreen, isCodexRewindFooter } from "@shared/agent-patterns";
+import { classifyCodexScreen, classifyCodexTurnScreen, codexScreenActivity, isCodexRewindFooter } from "@shared/agent-patterns";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 
@@ -39,6 +39,10 @@ export class CodexTerminalScreen {
   state(): "working" | "idle" | null {
     if (this.disposed || this.pending > 0) return null;
     return this.readState();
+  }
+
+  compacting(): boolean {
+    return !this.disposed && !this.pending && codexScreenActivity(this.readFrame()) === "compacting";
   }
 
   /** state(), except that a busy line for MCP servers starting reads idle. */
