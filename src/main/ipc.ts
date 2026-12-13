@@ -29,7 +29,6 @@ import {
   deleteKey as deleteSshKey,
 } from "./remote/ssh-keys";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
-import { browseRemoteDir } from "./remote/browse";
 import {
   answerAuthPrompt,
   answerHostKeyPrompt,
@@ -4243,8 +4242,10 @@ export function registerIpc(): void {
   );
   handle(
     "remote:browse",
-    async (_e, args: { hostId: string; path: string | null }): Promise<RemoteBrowseResult> =>
-      browseRemoteDir(args.hostId, args.path),
+    async (_e, args: { hostId: string; path: string | null }): Promise<RemoteBrowseResult> => {
+      const { browseRemoteDir } = await import("./remote/browse");
+      return browseRemoteDir(args.hostId, args.path);
+    },
   );
   ipcMain.on("remote:authPromptAnswer", (e, answer: RemoteAuthPromptAnswer) => {
     // Answers an SSH auth prompt (password/passphrase/host-key acceptance);
