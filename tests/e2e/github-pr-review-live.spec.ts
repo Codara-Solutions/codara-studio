@@ -54,7 +54,8 @@ test("a real PR opens as a review before any local copy or merge action", async 
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
 
-    const issuesTab = page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name: /^Issues/ });
+    await page.locator("#source-control-tab-github").click({ timeout: 30_000 });
+    const issuesTab = page.getByRole("button", { name: /^Issues & PRs/ });
     await expect(issuesTab).toBeVisible({ timeout: 30_000 });
     await issuesTab.click();
 

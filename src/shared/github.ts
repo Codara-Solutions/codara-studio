@@ -20,6 +20,8 @@ export interface GitHubCheckSummary {
   successful: number;
   failed: number;
   pending: number;
+  /** Named checks for the current branch only. Counts cover the full rollup. */
+  rows?: { name: string; state: "passed" | "failed" | "pending" }[];
 }
 
 export interface GitHubPullRequestSummary {

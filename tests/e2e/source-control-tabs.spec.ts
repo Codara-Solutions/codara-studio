@@ -5,10 +5,10 @@ import { join } from "node:path";
 import { git, prepare, roomy, shots, tab } from "./source-control-fixture";
 
 // Source Control's tabs (DESIGN.md, "Source Control"): Changes is the working
-// view, and the GitHub issue list, the pull request journey and the stashes
-// each sit on their own tab, with nothing lost on the way.
+// view, Agents holds the other worktrees and GitHub holds both the repository
+// queue and this branch's pull request.
 
-test("Source Control keeps issues, the pull request steps and stashes on their own tabs", async () => {
+test("Source Control keeps work in place across Changes, Agents and GitHub", async () => {
   test.skip(process.platform === "win32", "the fake gh is a POSIX script");
   test.setTimeout(180_000);
   const fixture = await prepare();
@@ -36,7 +36,8 @@ test("Source Control keeps issues, the pull request steps and stashes on their o
       await expect(page.getByRole("list", { name: "Review journey" })).toBeHidden();
     });
 
-    await test.step("all four tabs stay on screen on the narrowest rails", async () => {
+    await test.step("all three tabs stay on screen on the narrowest rails", async () => {
+      await expect(tabs.getByRole("tab")).toHaveCount(3);
       for (const width of [240, 196]) {
         const fits = await tabs.evaluate((strip, w) => {
           const el = strip as HTMLElement;
@@ -47,7 +48,7 @@ test("Source Control keeps issues, the pull request steps and stashes on their o
           return { overflow: el.scrollWidth - el.clientWidth, past: last - right };
         }, width);
         expect(fits.overflow, `strip at ${width}px`).toBeLessThanOrEqual(0);
-        expect(fits.past, `Stashes at ${width}px`).toBeLessThanOrEqual(0.5);
+        expect(fits.past, `GitHub at ${width}px`).toBeLessThanOrEqual(0.5);
       }
       await tabs.evaluate((strip) => {
         (strip as HTMLElement).style.width = "";
@@ -63,18 +64,19 @@ test("Source Control keeps issues, the pull request steps and stashes on their o
       await scroller.evaluate((el) => {
         el.scrollTop = 100;
       });
-      await tab(page, "Issues").click();
+      await tab(page, "Agents").click();
+      await expect(page.getByTestId("source-lanes")).toBeVisible();
       await expect(scroller).toBeHidden();
       await tab(page, "Changes").click();
       await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBe(100);
     });
 
-    await test.step("Issues lists the repository's open issues, counted on its tab", async () => {
-      await expect(tab(page, "Issues")).toHaveAccessibleName("Issues, 2", { timeout: 30_000 });
-      await tab(page, "Issues").click();
+    await test.step("GitHub lists the repository's open issues", async () => {
+      await tab(page, "GitHub").click();
+      await page.getByRole("button", { name: "Issues & PRs · 2" }).click({ timeout: 30_000 });
       // The Changes list is not on this tab.
       await expect(page.getByTitle(/README\.md/).first()).toBeHidden();
-      await expect(tab(page, "Issues")).toHaveAttribute("aria-selected", "true");
+      await expect(tab(page, "GitHub")).toHaveAttribute("aria-selected", "true");
       await expect(page.getByText("Rows jump when a file is staged")).toBeVisible();
       await expect(page.getByText("Explain what U means in the change list")).toBeVisible();
       await expect(page.getByTestId("commit-box")).toBeHidden();
@@ -82,7 +84,7 @@ test("Source Control keeps issues, the pull request steps and stashes on their o
     });
 
     await test.step("Pull request holds the four steps to main", async () => {
-      await tab(page, "Pull request").click();
+      await page.getByRole("button", { name: "Pull request", exact: true }).click();
       const journey = page.getByRole("list", { name: "Review journey" });
       await expect(journey).toBeVisible({ timeout: 30_000 });
       await expect(journey.getByRole("listitem")).toHaveCount(4);
@@ -96,24 +98,25 @@ test("Source Control keeps issues, the pull request steps and stashes on their o
     });
 
     await test.step("Stashes saves and lists a stash", async () => {
-      await tab(page, "Stashes").click();
+      await page.getByRole("button", { name: "Stashes", exact: true }).click();
       await expect(page.getByText(/^No stashes\./)).toBeVisible();
       await page.getByTitle("Stash all changes (including untracked)").click();
       await page.getByPlaceholder("Stash message (optional), Enter to stash").fill("parked notes");
       await page.getByPlaceholder("Stash message (optional), Enter to stash").press("Enter");
       await expect(page.getByText("parked notes")).toBeVisible({ timeout: 15_000 });
-      await expect(tab(page, "Stashes")).toHaveAccessibleName("Stashes, 1");
+      await page.getByRole("button", { name: "Back to changes" }).click();
+      await expect(page.getByRole("button", { name: "Stashes · 1" })).toBeVisible();
       expect(git(fixture.repo, ["status", "--porcelain"], fixture.env)).toBe("");
     });
 
     await test.step("arrow keys move between tabs and Changes comes back as it was", async () => {
-      await tab(page, "Stashes").focus();
+      await tab(page, "GitHub").focus();
       await page.keyboard.press("Home");
       await expect(tab(page, "Changes")).toHaveAttribute("aria-selected", "true");
       await expect(tab(page, "Changes")).toBeFocused();
       await expect(page.getByText("No changes, working tree clean.")).toBeVisible({ timeout: 15_000 });
       await page.keyboard.press("ArrowLeft");
-      await expect(tab(page, "Stashes")).toHaveAttribute("aria-selected", "true");
+      await expect(tab(page, "GitHub")).toHaveAttribute("aria-selected", "true");
     });
 
     await test.step("a chosen amend survives a trip to another tab", async () => {
@@ -122,20 +125,21 @@ test("Source Control keeps issues, the pull request steps and stashes on their o
       await box.getByRole("button", { name: "More commit options" }).click();
       await page.getByRole("menuitemcheckbox", { name: "Amend last commit" }).click();
       await expect(box.getByRole("button", { name: "Amend Last Commit" })).toBeVisible();
-      await tab(page, "Issues").click();
+      await tab(page, "GitHub").click();
       await tab(page, "Changes").click();
       await expect(box.getByRole("button", { name: "Amend Last Commit" })).toBeVisible();
     });
 
-    await test.step("folding the active lane moves the commit box to the top, amend and all", async () => {
+    await test.step("folding the active lane leaves the Changes commit box intact", async () => {
+      await tab(page, "Agents").click();
       const ownLane = page.locator('[data-testid="source-lane"][data-own="true"]');
+      await ownLane.getByRole("button", { expanded: false }).first().click();
       await ownLane.getByRole("button", { expanded: true }).first().click();
+      await tab(page, "Changes").click();
       const box = page.getByTestId("commit-box");
       await expect(box).toBeVisible();
       await expect(ownLane.getByTestId("commit-box")).toHaveCount(0);
       await expect(box.getByRole("button", { name: "Amend Last Commit" })).toBeVisible();
-      await ownLane.getByRole("button", { expanded: false }).first().click();
-      await expect(ownLane.getByTestId("commit-box")).toBeVisible();
     });
 
     await test.step("from a focused box, the arrow opens its menu and Commit commits", async () => {

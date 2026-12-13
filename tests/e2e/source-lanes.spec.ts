@@ -215,7 +215,7 @@ const lane = (page: Page, branch: string) => page.locator(`[data-testid="source-
 async function inView(page: Page, testId: string) {
   return page.getByTestId("source-lanes").getByTestId(testId).first().evaluate((node) => {
     const box = node.getBoundingClientRect();
-    const scroller = (document.getElementById("source-control-tabpanel-changes") as HTMLElement).getBoundingClientRect();
+    const scroller = (document.getElementById("source-control-tabpanel-agents") as HTMLElement).getBoundingClientRect();
     const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
     return {
       clickable: node === hit || node.contains(hit),
@@ -250,6 +250,9 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    const agents = page.locator("#source-control-tab-agents");
+    const changes = page.locator("#source-control-tab-changes");
+    await agents.click({ timeout: 45_000 });
     await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
 
     await test.step("lanes are ordered by what needs the user, the active checkout last", async () => {
@@ -266,10 +269,13 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
       expect({ x: Math.round(shown!.x), y: Math.round(shown!.y) }).toEqual({ x: Math.round(held!.x), y: Math.round(held!.y) });
     });
 
-    await test.step("today's detail lives in the active lane, merged lanes in their fold", async () => {
-      await expect(lane(page, "main").getByText("notes.md")).toBeVisible({ timeout: 15_000 });
-      await expect(lane(page, "main").getByRole("button", { name: "Pull", exact: true })).toBeVisible();
-      await expect(lane(page, "main").getByText("History", { exact: true })).toBeVisible();
+    await test.step("today's detail lives in Changes, merged lanes in their fold", async () => {
+      await changes.click();
+      const panel = page.locator("#source-control-tabpanel-changes");
+      await expect(panel.getByText("notes.md")).toBeVisible({ timeout: 15_000 });
+      await expect(panel.getByRole("button", { name: "Pull", exact: true })).toBeVisible();
+      await expect(panel.getByText("History", { exact: true })).toBeVisible();
+      await agents.click();
       await expect(page.getByRole("tablist", { name: "GitHub rooms" })).toHaveCount(0);
       await expect(page.getByTestId("source-lanes").getByTestId("workspace-merged-fold")).toContainText("1 merged", { timeout: 30_000 });
       await expect(lane(page, "feat/old")).toHaveCount(0);
@@ -300,11 +306,12 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
     });
 
     await test.step("the commit box sits at the top of the active lane and commits this checkout", async () => {
-      const dock = lane(page, "main").getByTestId("commit-box");
+      await changes.click();
+      const dock = page.getByTestId("commit-box");
       const message = dock.getByRole("textbox", { name: "Commit message" });
       await message.scrollIntoViewIfNeeded();
       await expect(message).toBeVisible();
-      const firstFile = lane(page, "main").getByText("notes.md");
+      const firstFile = page.locator("#source-control-tabpanel-changes").getByText("notes.md");
       expect((await dock.boundingBox())!.y).toBeLessThan((await firstFile.boundingBox())!.y);
       await dock.getByRole("button", { name: "More commit options" }).click();
       await expect(page.getByRole("menuitem", { name: "Split into commits" })).toBeVisible();
@@ -321,6 +328,7 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
     });
 
     await test.step("Review opens that lane's workspace on what it changed since its base", async () => {
+      await agents.click();
       await lane(page, "feat/idle").getByTestId("source-lane-review").click();
       await expect(page.locator('[data-workspace-id="wt-idle"]')).toHaveAttribute("data-active", "true", { timeout: 15_000 });
       // idle.ts is committed, so only the view since the base lists it.
@@ -332,7 +340,11 @@ test("every checkout is a lane with its changes, its PR and its next step", asyn
     await test.step("the journey marks failed checks as failed, with no green tick", async () => {
       await page.locator('[data-workspace-id="wt-failing"]').click();
       await expect(lane(page, "feat/failing")).toHaveAttribute("data-own", "true", { timeout: 15_000 });
-      await page.getByRole("tablist", { name: "Source Control views" }).getByRole("tab", { name: /^Pull request/ }).click();
+      const current = page.getByRole("button", { name: /#42.*into main.*1 failed/ });
+      await expect(current).toBeVisible({ timeout: 30_000 });
+      await shots(page, "branch-checks");
+      await current.click();
+      await expect(page.getByRole("list", { name: "Pull request checks" })).toContainText("build");
       const journey = page.getByRole("list", { name: "Review journey" });
       const failed = journey.locator('[role="listitem"][data-state="failed"]');
       await expect(failed).toContainText("Checks found problems", { timeout: 30_000 });

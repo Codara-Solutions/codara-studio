@@ -63,6 +63,8 @@ function Harness() {
   const [cwd, setCwd] = React.useState("/repo-a");
   const [clean, setClean] = React.useState(false);
   const [head, setHead] = React.useState("aaaaaaaaaa");
+  const [updates, setUpdates] = React.useState({});
+  window.__setUpdates = setUpdates;
   window.__setCwd = setCwd;
   window.__setClean = setClean;
   window.__setHead = setHead;
@@ -71,7 +73,7 @@ function Harness() {
   const { choice, openDraft } = useAgentDraft(workspace, workspace.id, (_, draft) => { window.__draft = draft; });
   window.__choose = choice?.finish;
   const git = React.useMemo(() => ({
-    status: statusFor(clean),
+    status: { ...statusFor(clean), ...updates },
     log: logFor(head),
     loading: false,
     readError: null,
@@ -79,7 +81,7 @@ function Harness() {
     refresh: async () => {},
     bumpVersion: () => {},
     notifyChanged: () => {},
-  }), [clean, head]);
+  }), [clean, head, updates]);
   return (
     <GitPanel
       cwd={cwd}
@@ -88,14 +90,14 @@ function Harness() {
       onToggleCollapse={() => {}}
       onOpenGitHubQueueItem={(item) => openDraft(workspace, item.pullRequest.url + " " + item.pullRequest.headCommitOid)}
       git={git}
-      onOpenDiffTab={() => {}}
+      onOpenDiffTab={(file) => { window.__diff = file; }}
       onOpenCommitDiffTab={() => {}}
       activeDiffTarget={null}
       workspaces={[workspace]}
       branchByWorkspaceId={{}}
       worktreeByWorkspaceId={{}}
       worktreeStatesLoaded={true}
-      externalWorktrees={[]}
+      externalWorktrees={[{ projectId: "w", path: "/other", branch: "fix/shared" }]}
       onActivateWorkspace={() => {}}
     />
   );
@@ -109,7 +111,7 @@ createRoot(document.getElementById("root")).render(<Harness />);
 function sparkStub() {
   window.__calls = [];
   window.__pending = [];
-  const held = new Set(["git.commit", "git.stageAll", "git.generateCommitMessage", "github.status", "github.workQueue", "github.pullRequestDetails"]);
+  const held = new Set(["git.commit", "git.stageAll", "git.generateCommitMessage", "git.laneChanges", "github.status", "github.workQueue", "github.pullRequestDetails"]);
   const make = (name) =>
     new Proxy(function () {}, {
       get(_target, prop) {
@@ -208,7 +210,8 @@ async function main() {
       };
       await waitPending(page, "github.status");
       await settle(page, "github.status", { kind: "ready", repository: { url: "https://github.com/owner/" + repo } });
-      await page.locator("#source-control-tab-issues").click({ timeout: 3000 });
+      await page.locator("#source-control-tab-github").click({ timeout: 3000 });
+      await page.getByRole("button", { name: /^Issues & PRs/ }).click({ timeout: 3000 });
       await waitPending(page, "github.workQueue");
       await settle(page, "github.workQueue", {
         kind: "ready", errors: [], truncated: {}, items: [{
@@ -227,6 +230,38 @@ async function main() {
       await dialog.getByText(/Updated review|queue summary/i).waitFor({ timeout: 3000 });
       return dialog;
     };
+
+    await scenario("GitHub follows the branch, shows named checks and reuses the panel read", async (page) => {
+      await waitPending(page, "github.status");
+      await settle(page, "github.status", {
+        kind: "ready", repository: { url: "https://github.com/owner/repo-a" },
+        pullRequest: { number: 42, headBranch: "main", baseBranch: "stable", state: "OPEN", title: "Check changes",
+          checks: { total: 1, failed: 1, rows: [{ name: "Chat smoke test", state: "failed" }] } },
+      });
+      await page.getByRole("button", { name: /#42.*stable.*1 failed/ }).click({ timeout: 3000 });
+      assert.match(await bodyText(page), /Chat smoke test/);
+      assert.equal(await page.evaluate(() => window.__calls.filter(([name]) => name === "github.status").length), 1);
+      await page.evaluate(() => window.__setUpdates({ branch: "other" }));
+      await waitPending(page, "github.status");
+      assert.doesNotMatch(await bodyText(page), /#42|Chat smoke test/);
+      await page.locator("#source-control-tab-changes").click();
+      assert.doesNotMatch(await bodyText(page), /#42/);
+    });
+
+    await scenario("a shared rename leads to the right staged diff, without switching checkout", async (page) => {
+      await page.evaluate(() => window.__setUpdates({ staged: [{ path: "new.txt", oldPath: "old.txt", staged: true, status: "renamed" }] }));
+      await waitPending(page, "git.laneChanges");
+      await settle(page, "git.laneChanges", { "/other": {
+        fileCount: 2, files: [{ path: "old.txt", status: "modified" }, { path: "sub/a.txt", status: "modified" }],
+      } });
+      await page.locator(".scm-overlap").click({ timeout: 3000 });
+      await page.getByRole("button", { name: "Review my copy of new.txt" }).click({ timeout: 3000 });
+      assert.equal(await page.evaluate(() => window.__diff.path), "new.txt");
+      assert.equal(await page.evaluate(() => window.__diff.staged), true);
+      await page.getByRole("button", { name: /Review staged/ }).click({ timeout: 3000 });
+      assert.equal(await page.getByTestId("change-row").count(), 1);
+      assert.equal(await page.getByTestId("change-row").getAttribute("data-path"), "new.txt");
+    });
 
     await scenario("a same-number PR from another repository cannot replace the queue revision", async (page) => {
       await moveTo(page, "/repo-b");

@@ -1,6 +1,6 @@
 /* Source Control's text tab strip (DESIGN.md, "Source Control"): VS Code's
    panel tabs in Studio's tokens. The selected tab is ink with an accent rule
-   under it; the others rest on --muted. Counts are quiet text on a soft fill. */
+   under it. The GitHub count is reserved for failing checks. */
 .scm-tabs {
   position: relative;
   container-type: inline-size;
@@ -54,10 +54,6 @@
 }
 
 .scm-tab-count {
-  min-width: 16px;
-  padding: 0 5px;
-  border-radius: 8px;
-  background: var(--hover-strong);
   color: var(--muted);
   font-size: 10.5px;
   font-weight: 500;
@@ -66,39 +62,132 @@
   text-align: center;
 }
 
-.scm-tab-short {
-  display: none;
+.scm-tab[data-tab="github"] .scm-tab-count,
+.scm-pr [data-check="failed"], .scm-check [data-check="failed"] {
+  color: var(--danger);
 }
 
-/* A narrow rail: tighter tabs and "PR" for Pull request, so all four fit. */
-@container (max-width: 300px) {
+.scm-pr [data-check="passed"], .scm-check [data-check="passed"] {
+  color: var(--ok);
+}
+
+.scm-pr [data-check="pending"], .scm-check [data-check="pending"] {
+  color: var(--warn);
+}
+
+@container (max-width: 310px) {
   .scm-tab {
     gap: 4px;
     padding: 0 5px;
     font-size: 11.5px;
   }
-
-  .scm-tab-long {
-    display: none;
-  }
-
-  .scm-tab-short {
-    display: inline;
-  }
 }
 
-/* The narrowest rails (down to 196px): the counts step aside (each tab still
-   says its count to a screen reader and in its name), so all four stay on
-   screen. */
-@container (max-width: 260px) {
+@container (max-width: 255px) {
   .scm-tab {
     gap: 3px;
     padding: 0 4px;
   }
+}
 
+/* On the narrowest rails the accessible names keep their counts. */
+@container (max-width: 216px) {
   .scm-tab-count {
     display: none;
   }
+}
+
+.scm-pr, .scm-tools, .scm-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 11.5px/1.45 var(--font-sans);
+  color: var(--muted);
+}
+
+.scm-tools {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: 5px 8px;
+}
+
+.scm-pr, .scm-tools button {
+  appearance: none;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-control);
+  text-align: left;
+  padding: 4px 7px;
+}
+
+.scm-pr {
+  margin: 0 6px;
+  width: calc(100% - 12px);
+}
+
+.scm-tools button {
+  font: inherit;
+  color: inherit;
+}
+
+.scm-tools button[aria-pressed] {
+  flex: 1;
+  text-align: center;
+}
+
+.scm-tools .scm-review-staged {
+  color: var(--ink-dim);
+  border: 1px solid var(--rule-strong);
+}
+
+.scm-tools button[aria-pressed=true] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.scm-pr:hover, .scm-tools button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.scm-pr:focus-visible, .scm-tools button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.scm-overlap {
+  color: var(--warn);
+  overflow-wrap: anywhere;
+}
+
+.scm-truncate {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.scm-checks {
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.scm-check {
+  padding: 5px 2px;
+  color: var(--ink-dim);
+}
+
+.scm-check [data-check] {
+  text-transform: capitalize;
+}
+
+@container (max-width: 82px) {
+  .scm-unpublished { display: none; }
+}
+
+@container (max-width: 54px) {
+  .scm-synced { display: none; }
 }
 
 /* Quiet text that acts, inside a sentence or under a list. */

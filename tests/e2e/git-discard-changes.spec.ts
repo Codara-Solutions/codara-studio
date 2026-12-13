@@ -73,7 +73,7 @@ test("source control discards one file in a single click and all changes from th
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
 
-    const changesHeader = page.getByText("Changes", { exact: true });
+    const changesHeader = page.getByText("Unstaged", { exact: true });
     // First boot in a pristine isolated home does one-time work before the git
     // panel settles — allow for it.
     await expect(changesHeader).toBeVisible({ timeout: 30_000 });
