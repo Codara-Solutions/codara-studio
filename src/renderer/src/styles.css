@@ -1553,6 +1553,11 @@ a { color: inherit; }
 
 /* A second row would cover the first message in a narrow Chat split. Keep
    both the view switch and the close button fixed as the other tools appear. */
+@container pane-controls (width < 275px) {
+  .spark-pane-agent-status { padding-inline: 5px; gap: 4px; }
+  .spark-pane-agent-status .spark-pane-state { display: none; }
+  .spark-pane-controls .pane-delegates summary { padding-inline: 4px; }
+}
 @container pane-controls (width < 400px) {
   .spark-pane-agent-status ~ .spark-pane-toolbar .spark-pane-tools {
     position: absolute;

@@ -370,6 +370,8 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await writeFile(join(project, "after.md"), "Draft retained");
     await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)");
     await expect(steps.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
+    // Opening the task, editing a draft and settling must leave a single conversation.
+    await expect(chat.getByText(/I’ll trace where/)).toHaveCount(1);
     await expect(chat.getByText(/I’ll trace where/)).toBeVisible();
     await expect(chat.getByText(/The draft is local/)).toBeHidden();
     await expect(chat.getByText(/Drafts now follow/)).toBeVisible();

@@ -472,7 +472,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
         }}>
           {snapshot?.earlier && <EarlierMessages key={snapshot.revision} paneId={paneId} runtime={runtime}
             sessionId={sessionId} revision={snapshot.revision} before={snapshot.earlier} label={label} setPinned={setPinned} />}
-          <PaneChatTimeline key={identity} messages={messages} turns={snapshot?.turns} live={showLiveWork}
+          <PaneChatTimeline key={"timeline:" + identity} messages={messages} turns={snapshot?.turns} live={showLiveWork}
             onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
               setDraft(current => current ? current + "\n\n" + text : text);
               setDraftOwner(identity);
@@ -507,7 +507,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
           {visible && identity && (runtime === "claude" || runtime === "codex") &&
-            <PaneChatTasks key={identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} onTerminal={onTerminal} />}
+            <PaneChatTasks key={"tasks:" + identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} onTerminal={onTerminal} />}
         </div>
         </MarkdownWorkspaceContext.Provider>
       </div>
