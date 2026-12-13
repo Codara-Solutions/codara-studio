@@ -209,6 +209,7 @@ import {
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
   PI_LAUNCH_COMMAND,
+  SESSION_LAUNCHERS,
   type AgentSessionResumeRequest,
   workerSessionsRuntime,
   runtimeFromAgentSessionLaunchCommand,
@@ -5149,6 +5150,13 @@ export default function App() {
       offerWorkerSessions: offerSessionsForWorker,
       workspaceCwd: sessionSearchCwd,
       openSession: openSearchedSession,
+      startTransfer: activeWorkspace && sessionSearchCwd && !isRemotePath(sessionSearchCwd) &&
+        activeWorkspace.copyBranch?.origin?.kind !== "github-pull-request" && tabs.tabsWorkspaceId === activeWorkspace.id
+        ? (agent, text) => {
+          if (activeWorkspace.id !== activeIdRef.current || activeWorkspace.id !== tabsRef.current.tabsWorkspaceId) return;
+          const launcher = SESSION_LAUNCHERS.find(([runtime]) => runtime === agent);
+          if (launcher) startSession(launcher[1], text);
+        } : null,
       forkSession: forkSearchedSession,
       continueSession: continueSearchedSession,
       splitSession: splitSearchedSession,
@@ -5157,6 +5165,9 @@ export default function App() {
     });
   }, [
     sessionSearchCwd,
+    activeWorkspace,
+    tabs.tabsWorkspaceId,
+    startSession,
     openSearchedSession,
     forkSearchedSession,
     continueSearchedSession,

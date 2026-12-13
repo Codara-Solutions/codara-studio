@@ -4,9 +4,7 @@ import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import type { PickerHints } from "../../tabs/TabBar";
-import {
-  ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
-} from "../../workers/launch-commands";
+import { SESSION_LAUNCHERS } from "../../workers/launch-commands";
 import { CloseIcon } from "../icons";
 import SessionPicker from "./SessionPicker";
 import { IS_WINDOWS } from "../../shortcuts/platform";
@@ -17,18 +15,11 @@ import SessionAgentMark from "./SessionAgentMark";
 import CapabilitiesButton from "../chat/composer/CapabilitiesButton";
 import "./session-launcher.css";
 
-const AGENTS = [
-  ["claude", CLAUDE_LAUNCH_COMMAND],
-  ["codex", CODEX_LAUNCH_COMMAND],
-  ["grok", GROK_LAUNCH_COMMAND],
-  ["pi", PI_LAUNCH_COMMAND],
-  ["antigravity", ANTIGRAVITY_LAUNCH_COMMAND],
-] as const;
 const LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 
 function navigate(event: ReactKeyboardEvent<HTMLElement>) {
   if (!event.currentTarget.contains(event.target as Node)) return;
-  if (event.defaultPrevented || (event.target as Element).closest(".sp-controls, .sp-detail, .sp-list")) return;
+  if (event.defaultPrevented || (event.target as Element).closest(".sp-controls, .sp-detail, .sp-list, .session-transfer")) return;
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (event.key === "/") {
     const search = event.currentTarget.querySelector<HTMLInputElement>(".sp-search");
@@ -67,7 +58,7 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
   onClose?: () => void;
 }) {
   const installed = useInstalledAgentTools(Boolean(cwd));
-  const agents = AGENTS.filter(([id]) => installed?.includes(id));
+  const agents = SESSION_LAUNCHERS.filter(([id]) => installed?.includes(id));
   const [expanded, setExpanded] = useState(false);
   const heading = draft ? "Choose an agent" : "Start a session";
   const hint = !cwd ? "Remote agents open in Terminal."

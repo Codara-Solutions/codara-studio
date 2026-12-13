@@ -1,0 +1,42 @@
+.session-transfer {
+  grid-column: 1 / -1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: auto;
+  padding: clamp(16px, 3vw, 32px) max(20px, (100% - 650px) / 2);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.session-transfer h2 { font-size: 19px; letter-spacing: -.025em; margin: 8px 0 0; }
+.session-transfer :is(p, small) { color: var(--ink-dim); margin: 0; }
+.session-transfer :is(strong, small) { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.session-transfer p strong { display: inline; color: var(--ink); }
+.session-transfer small { font-size: 12px; }
+.session-transfer small, .session-transfer span { min-width: 0; }
+.session-transfer label small { white-space: normal; }
+.session-transfer label { display: flex; gap: 9px; align-items: flex-start; }
+.session-transfer label input { margin-top: 3px; }
+.session-transfer :is(header .ss-link, footer), .transfer-code, .transfer-source, .transfer-status {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.session-transfer footer { margin-top: auto; justify-content: flex-end; }
+.transfer-status { justify-content: space-between; border-block: 1px solid var(--rule-soft); padding-block: 10px; }
+.session-transfer :is(input:not([type=checkbox]), textarea, select) {
+  min-width: 0;
+  font: inherit;
+  color: var(--ink);
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: 8px 11px;
+}
+.session-transfer textarea { resize: none; flex: 1 0 112px; }
+.session-transfer :is(input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.session-transfer .transfer-code input { flex: 1; font-family: var(--font-mono); }
+.session-transfer .transfer-path { overflow-wrap: anywhere; }
+.session-transfer [role=alert] { color: var(--red, var(--ink)); }

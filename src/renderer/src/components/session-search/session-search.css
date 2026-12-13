@@ -631,7 +631,11 @@
   line-height: 15px;
 }
 
+.sp-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sp-status {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
   flex: 0 0 auto;
   padding: 6px 12px;
   overflow: hidden;

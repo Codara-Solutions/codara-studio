@@ -11,6 +11,7 @@ export interface SessionSearchHost {
   workspaceCwd: string | null;
   /** Goes to the session's tab, or else resumes it in a new tab of its workspace. */
   openSession: ((hit: SessionSearchHit) => void) | null;
+  startTransfer: ((agent: SessionSearchAgent, draft: string) => void) | null;
   /** A new session from this one's history, in a new tab. */
   forkSession: ((hit: SessionSearchHit) => void) | null;
   /** Starts another agent on a handoff note of this session; resolves with why not, or null. */
@@ -43,6 +44,7 @@ const EMPTY_HOST: SessionSearchHost = {
   openSession: null,
   forkSession: null,
   continueSession: null,
+  startTransfer: null,
   splitSession: null,
   canSplitSession: null,
   isSessionOpen: null,

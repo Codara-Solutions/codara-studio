@@ -980,6 +980,7 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     expect(label.x + label.width).toBeLessThanOrEqual(controls.x);
     expect(Math.max(label.y + label.height, controls.y + controls.height)).toBeLessThan(prompt.y);
     expect(await status.locator("strong").evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
+    await expect(pane.locator(".pane-command-model .ss-mark-icon")).toBeVisible();
     if (SHOTS) await pane.screenshot({ path: join(SHOTS, `${SET}-floating-split.png`) });
     await add.hover();
     await expect(tools).toHaveCSS("opacity", "1");

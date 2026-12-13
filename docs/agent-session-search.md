@@ -224,6 +224,35 @@ is on the command line, never its text. Continue in Pi refuses a Command
 Prompt shell (Pi's line is typed in single quotes), and every target refuses
 WSL, which cannot open the note's Windows path.
 
+### Continue on another machine
+
+In a session’s **More actions** menu, select **Continue on another machine**.
+Review the excerpts, add an optional next step and save the encrypted
+`.codara-session` file. Keep the transfer code separately. Studio shows it
+once. A lost code requires saving a new file from the original computer.
+
+On the other computer, open the project. Open session search, choose **Open
+handoff**, enter the code and select the file. Check the destination branch
+and edit the text. **Open as draft** starts a fresh local session with the
+installed agent you choose. Read the draft before sending it.
+
+A handoff carries the first request, recent text excerpts, your next step
+and available project and Git details. Antigravity supplies a summary only.
+Review excerpts for private details, even with automatic credential masking.
+Files, unsent drafts, pictures, logins and running processes stay on the
+original computer. Sync or commit project changes separately.
+
+**Keep this file updated** follows one conversation while Studio stays open.
+Choose a folder you sync yourself. Future excerpts are included automatically
+when session search refreshes. Background scans can pause on battery or under
+load. Refresh search before disconnecting and allow time for your folder to
+sync. The receiving machine can open the last synced copy while the source
+is offline. **Open handoff** shows the last save time and **Stop updates**.
+If the file changes elsewhere, updates stop to protect the other copy.
+
+For a live session on a reachable SSH host, use **Machines** to reconnect to
+the detached terminal instead.
+
 ### Names and pins
 
 A name is yours, not the agent's: it is stored in `session-labels.json` in the

@@ -11,9 +11,11 @@ import type {
   SessionTranscript,
 } from "@shared/session-search";
 import type { SessionHandoffResult, SessionHandoffTarget } from "@shared/session-handoff";
+import type { TransferAction, TransferReply } from "@shared/session-transfer";
 import { subscribe } from "../subscribe";
 
 export const sessionSearchApi = {
+  transfer: (action: TransferAction): Promise<TransferReply> => ipcRenderer.invoke("sessionSearch:transfer", action),
   /** `load` reads the index's numbers when they are not known yet (Settings). */
   status: (load = false): Promise<SessionSearchStatus> => ipcRenderer.invoke("sessionSearch:status", load),
   search: (request: SessionSearchRequest): Promise<SessionSearchResult> =>
