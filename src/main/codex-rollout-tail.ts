@@ -79,6 +79,7 @@ export class CodexRolloutTail {
   private readonly background = new Map<string, BackgroundTaskHint>();
 
   private readonly agents = new Map<string, BackgroundTaskHint>();
+  agentRevision = 0;
 
   constructor(readonly path: string, private readonly openedAt = Date.now() - 2_000) {}
 
@@ -98,6 +99,8 @@ export class CodexRolloutTail {
       if (payload?.type !== "item_completed" || item?.type !== "SubAgentActivity") return;
       const id = item.agent_thread_id;
       if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) return;
+      if (item.kind === "interacted") return;
+      this.agentRevision++;
       if (["completed", "closed", "failed", "cancelled", "interrupted"].includes(item.kind)) {
         this.agents.delete(id);
         return;

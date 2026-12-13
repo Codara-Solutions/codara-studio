@@ -57,6 +57,7 @@ const mocks = {
   "./codex-session-tracker": {
     openRollouts: async () => new Map(daemon ? [] : [[20, ["live"]]]),
     sessionFromOpenRollouts: async () => rollout,
+    openCodexChildren: () => [{ id: "agent-1", name: "review" }],
   },
   "./antigravity-presence": {
     antigravityOpenConversations: async () => agy,
@@ -383,6 +384,12 @@ async function check() {
       assert.deepEqual(shown.map(m => [m.role, m.text]), [["user", prompt], ["assistant", reply]]);
       const { revision } = await readPaneChat(target);
       assert.ok(revision);
+      if (runtime === "codex") {
+        taskHints = [{ kind: "agent", id: "agent-1", label: "review" }];
+        assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["working"], "one row for the active agent");
+        taskHints = [];
+        assert.deepEqual((await readPaneChildren(target)).map(row => row.status), ["available"], "finished but still loaded");
+      }
       if (runtime === "claude") {
         children = [{ id: "as-test", status: "working" }];
         const working = await readPaneChat({ ...target, revision });

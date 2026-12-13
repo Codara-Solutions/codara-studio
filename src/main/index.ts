@@ -88,6 +88,7 @@ import { listProcessesWithCommands } from "./owned-process-tree";
 import { defaultPersonalCodexHomeDir } from "./orchestration/codex-cli-account-profiles";
 import {
   activeTerminalAgentPaneIds,
+  codexAgentRevision,
   manualTerminalPaneIds,
   noteCodexNotifyInstalled,
   noteHostResume,
@@ -2050,6 +2051,7 @@ const codexSessionTracker = createCodexSessionTracker({
       .filter((session) => manual.has(session.id) && !session.remote)
       .map((session) => ({ paneId: session.id, pid: session.pid,
         generationId: session.generationId, inputRevision: pty.inputRevision(session.id),
+        agentRevision: codexAgentRevision(session.id),
         nativeCodexProfileId: pty.nativeCodexProfileId(session.id) }));
   },
 });

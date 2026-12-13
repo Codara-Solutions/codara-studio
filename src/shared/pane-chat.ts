@@ -15,7 +15,7 @@ export interface PaneChatChild {
   id: string;
   runtime: AgentSessionRuntime;
   title: string;
-  status: AgentSessionStatus;
+  status: AgentSessionStatus | "available";
   summary: string;
   /** Only open a tab still present in the parent's workspace. */
   tabId?: string;

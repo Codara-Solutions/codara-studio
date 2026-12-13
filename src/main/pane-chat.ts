@@ -16,7 +16,7 @@ import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
 import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { rewindFrame, waitForRewindFrame, waitForTerminalRevert } from "./codex-rewind";
-import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
+import { openCodexChildren, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
 import { newestResumedRollout, paneChatMessages, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
@@ -268,6 +268,13 @@ export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChat
         title: agentStepLine(redactCredentials(hint.label ?? "")) || "Background agent",
         summary: redactCredentials(hint.model ?? ""),
       });
+    }
+  }
+  if (runtime === "codex") {
+    for (const agent of openCodexChildren(paneId, sessionId, current.transcriptPath)) {
+      const id = "native-" + agent.id;
+      if (children.some(child => child.id === id)) continue;
+      children.push({ id, runtime, status: "available", title: redactCredentials(agent.name), summary: "" });
     }
   }
   if (!children.length) return [];

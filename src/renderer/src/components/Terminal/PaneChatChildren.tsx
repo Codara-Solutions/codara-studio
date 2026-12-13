@@ -1,11 +1,11 @@
-import type { AgentSessionStatus } from "@shared/agent-sessions";
 import { useEffect, useRef, useState } from "react";
 import "./pane-chat-children.css";
 import type { PaneChatChild, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
-const labels: Record<AgentSessionStatus, string> = {
+const labels: Record<PaneChatChild["status"], string> = {
+  available: "Available",
   starting: "Starting", working: "Working", needs_you: "Needs you",
   finished: "Finished", failed: "Failed", closed: "Closed",
 };
