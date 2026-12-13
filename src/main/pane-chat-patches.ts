@@ -1,11 +1,11 @@
-import type { PaneChatFile } from "@shared/pane-chat-files";
+import { PANE_CHAT_FILE_LIMIT, type PaneChatFile } from "@shared/pane-chat-files";
 import { CREDENTIAL_HOME_PATHS, isSecretFilePath } from "@shared/secret-files";
 import { redactCredentials } from "./diagnostics/redact";
 
 export type EditDetails = Omit<PaneChatFile, "path" | "previousPath">;
 export const PATCH_LIMIT = 12_000;
 export const INPUT_LIMIT = 128_000;
-export const FILE_LIMIT = 64;
+export const FILE_LIMIT = PANE_CHAT_FILE_LIMIT;
 
 export function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
