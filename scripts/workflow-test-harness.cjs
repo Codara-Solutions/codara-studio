@@ -70,7 +70,7 @@ async function loadSandboxWorkerCode() {
   if (sandboxCode) return sandboxCode;
   const outfile = path.join(tempDir(), "workflow-sandbox-worker.cjs");
   await esbuild.build({
-    entryPoints: [path.join(ORCH_DIR, "workflow-sandbox-worker.ts")],
+    entryPoints: [path.resolve(ORCH_DIR, "../quickjs-worker.ts")],
     bundle: true,
     platform: "node",
     format: "cjs",
