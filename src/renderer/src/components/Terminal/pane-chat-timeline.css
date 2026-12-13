@@ -48,7 +48,7 @@
 .pane-chat .chat-task button:not([aria-expanded]):hover { color: var(--danger); background: var(--danger-soft); }
 
 .chat-changes {
-  min-width: 0; margin-top: -10px; padding: 6px 8px; border-radius: 13px; font-size: 12px;
+  min-width: 0; margin-top: -18px; padding: 6px 8px; border-radius: 13px; font-size: 12px;
   background: color-mix(in srgb, var(--ink) 4%, var(--bg)); color: var(--ink);
 }
 .chat-changes-bar, .pane-chat .chat-file-toggle, .pane-chat .chat-file-row, .pane-chat .chat-diff-open { display: flex; align-items: center; gap: 8px; }

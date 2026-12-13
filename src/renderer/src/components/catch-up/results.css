@@ -8,11 +8,11 @@
 .result-toolbar, .result-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .result-toolbar { padding: 12px 16px; border-bottom: 1px solid var(--rule-soft); }
 .result-toolbar h2 { margin: 0 auto 0 0; font-size: 15px; font-weight: 600; }
-.session-results button, .result-request select {
+.session-results :is(.result-toolbar, .result-actions) > button, .result-request select {
   border: 1px solid var(--rule); border-radius: 7px; color: var(--ink); background: var(--panel);
   padding: 5px 10px; cursor: pointer; font: 500 12px/1.5 var(--font-sans);
 }
-.session-results button:hover { background: var(--hover); }
+.session-results :is(.result-toolbar, .result-actions) > button:hover { background: var(--hover); }
 .result-request { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 14px 16px 10px; overflow-wrap: anywhere; }
 .result-request select { text-overflow: ellipsis; }
 .session-results small, .result-card strong { color: var(--ink-dim); font-size: 12px; }

@@ -13,7 +13,7 @@ const { outputFiles } = esbuild.buildSync({
   write: false, platform: "node", format: "cjs", bundle: true, alias: { "@shared": path.join(root, "shared") },
 });
 new Function("module", "require", outputFiles[0].text)(compiled, require);
-const { sessionResults, resultPath, sessionResultFile } = compiled.exports;
+const { sessionResults, resultPath, sessionResultFile, isResultLink } = compiled.exports;
 const messages = [
   { role: "user", text: "Start from input.png", at: 1 },
   { role: "assistant", text: "Before ![old](shots/v1.png).", at: 2 },
@@ -39,6 +39,20 @@ assert.deepEqual(groups[1].items.map(item => [item.kind, item.text]), [
   ["file", "src/view.ts"], ["failed", "npm run lint"], ["file", "layout.css"],
 ]);
 assert.deepEqual(sessionResults(messages.slice(0, 2)), groups.slice(0, 1));
+const pr = "https://github.com/Test/demo-ui/pull/572";
+const run = "https://github.com/Test/demo-ui/actions/runs/38/job/93";
+const links = sessionResults([{ role: "assistant", at: 5, text: [
+  "Release [PR #572](" + pr + ") is live at https://app.example.org/latest.",
+  "See " + pr + "/files and " + run + ".",
+  "See https://github.com.example.org/Test/demo-ui/pull/2.",
+  "Do not include https://github.com/Test/demo-ui/pull/7?code=x.",
+].join("\n") }])[0].items;
+assert.deepEqual(links, [
+  { kind: "pull-request", text: pr }, { kind: "deployment", text: "https://app.example.org/latest" },
+  { kind: "pull-request", text: pr + "/files" }, { kind: "workflow-run", text: run },
+]);
+assert.ok(links.every(isResultLink));
+assert.deepEqual(groups[1].items.filter(isResultLink), [links[1]]);
 const refused = ["../no.png", "repo/../no.md", "//share/screen.png", "\\\\share\\no.jpg", "file:///x.png",
   "ssh://host/home/a.png", "reports/credentials.json", "x/.git/config", ".env.local", "a/.ssh/config",
   "a\u202e.md", "data:text/html", "https://host/share.png", "a\0.txt", "foo:bar.png"];
