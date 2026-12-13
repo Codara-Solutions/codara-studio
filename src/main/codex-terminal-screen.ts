@@ -1,5 +1,5 @@
 import { Terminal } from "@xterm/headless";
-import { classifyCodexScreen, classifyCodexTurnScreen } from "@shared/agent-patterns";
+import { classifyCodexScreen, classifyCodexTurnScreen, isCodexRewindFooter } from "@shared/agent-patterns";
 import { applyUnicode11Widths } from "@shared/terminal-unicode";
 import { readComposer, viewportRows, type ComposerReading } from "./agent-composer-screen";
 
@@ -57,8 +57,7 @@ export class CodexTerminalScreen {
   inRewindPicker(): boolean {
     if (this.disposed || this.pending) return false;
     const buffer = this.terminal.buffer.active;
-    const footer = buffer.getLine(buffer.baseY + this.terminal.rows - 1)?.translateToString(true).trim();
-    return buffer.type === "alternate" && !!footer && /^Browsing(?: transcript)? · .*↵ rewind · esc back$/.test(footer);
+    return buffer.type === "alternate" && isCodexRewindFooter(buffer.getLine(buffer.baseY + this.terminal.rows - 1)?.translateToString(true));
   }
 
   matchesSize(cols: number, rows: number): boolean {

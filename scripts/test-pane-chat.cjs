@@ -911,8 +911,37 @@ async function checkRewind() {
     assert.equal(compiled.exports.rewindFrame(screen, prompt), "empty");
   }
   try {
+    const together = await Promise.all([paneTranscript("demo", runtime, id), paneTranscript("demo", runtime, id)]);
+    assert.ok(together[0]);
+    assert.equal(together[0], together[1], "Chat and Catch-up share the same cold history read");
     const start = await action();
     await reset();
+    for (const fault of ["other session", "same path", "different profile", "different screen", "none"]) {
+      paint("selected");
+      await screen.settled();
+      const observed = screen;
+      const before = record;
+      const updated = compiled.exports.followTerminalRewind(record, screen);
+      rollout = { sessionId: fault === "other session" ? "another" : id, transcriptPath: fault === "same path" ? file : segment };
+      if (fault === "different profile") record = { ...before, nativeCodexProfileId: "other" };
+      if (fault === "different screen") screen = null;
+      observed.write("\x1b[?25l");
+      await observed.settled();
+      assert.equal(record.transcriptPath, file, "the native picker has not confirmed the change");
+      screen = observed;
+      paint("reverted", "An earlier selection", true);
+      if (fault === "different screen") screen = null;
+      assert.equal(await updated, fault === "none", fault);
+      screen = observed;
+      assert.equal(record.transcriptPath, fault === "none" ? segment : file, fault);
+      if (fault === "none") {
+        assert.deepEqual((await readPaneChat(target)).messages.map(m => m.text), ["keep 🐈", "first reply"]);
+      }
+      assert.deepEqual(keys(), [], "observing Terminal never types a key");
+      record = before;
+      rollout = { sessionId: id, transcriptPath: file };
+      await reset();
+    }
     for (const field of ["turnActive", "pendingDone", "codexAwaitingIdle", "screenDialog"]) {
       state[field] = true;
       assert.ok(await actOnPaneChat(start));

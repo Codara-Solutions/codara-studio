@@ -27,6 +27,9 @@ interface History {
   snapshot: PaneTranscript;
 }
 const tails = new Map<string, { file: Stats; history: History | null }>();
+// A confirmed rewind can wake both Chat and Catch-up in the same tick.
+// Keep the two readers on one revision, even on a cold multi-segment read.
+const reading = new Map<string, { file: Stats; focused: boolean; pending: Promise<PaneTranscript | null> }>();
 const sources = new WeakMap<IndexedMessage[], { path: string; file: Stats }>();
 
 export function unchanged(a: Stats, b: Stats): boolean {
@@ -132,6 +135,23 @@ async function readSnapshot(path: string, runtime: FileRuntime, sessionId: strin
   const file = await stat(path);
   if (!file.isFile() || !file.size) return null;
   const key = JSON.stringify([path, runtime, sessionId]);
+  const current = reading.get(key);
+  if (current && unchanged(current.file, file)) {
+    const snapshot = await current.pending;
+    if (!focused || current.focused || !snapshot || tails.get(key)?.history?.expanded) return snapshot;
+    // A background read can leave a sparse tail for the focused reader.
+    return readSnapshot(path, runtime, sessionId, true);
+  }
+  const pending = loadSnapshot(key, path, runtime, sessionId, file, focused);
+  reading.set(key, { file, focused, pending });
+  try {
+    return await pending;
+  } finally {
+    if (reading.get(key)?.pending === pending) reading.delete(key);
+  }
+}
+
+async function loadSnapshot(key: string, path: string, runtime: FileRuntime, sessionId: string, file: Stats, focused: boolean): Promise<PaneTranscript | null> {
   const prior = tails.get(key);
   const cached = prior && unchanged(prior.file, file);
   const growing = prior && prior.file.dev === file.dev && prior.file.ino === file.ino && file.size > prior.file.size;

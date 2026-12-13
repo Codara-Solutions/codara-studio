@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -145,7 +145,25 @@ test("Codex stays ready during draft editing and working through partial repaint
     process.stdin.resume();
     idle();
     let started = false;
+    let browsing = false;
+    let escapes = 0;
     process.stdin.on("data", (data) => {
+      if (!started && /^\x1b+$/.test(data.toString())) {
+        escapes += data.length;
+        if (escapes === 2) {
+          browsing = true;
+          out("\x1b[?1049h\x1b[" + process.stdout.rows + ";1HBrowsing transcript · ←→ prompts · ↵ rewind · esc back\x1b[6n");
+        }
+        return;
+      }
+      if (browsing) {
+        if (/\x1b\[\d+;\d+R/.test(data.toString())) require("fs").writeFileSync(__filename + ".ready", "ready");
+        if (data.includes(13)) {
+          out("\x1b[?25l");
+          setTimeout(() => { browsing = false; out("\x1b[?25h\x1b[?1049l"); idle(); }, 1400);
+        }
+        return;
+      }
       if (started || !data.includes(13)) { if (!started) idle(); return; }
       started = true;
       out("\x1b[2J\x1b[HOpenAI Codex (v0.153.4)\x1b[5;1H• Working (9m 21s • esc to interrupt)\x1b[7;1H› Ask Codex to do anything\x1b[8;1Hgpt-6-astra high fast · ~/project");
@@ -184,6 +202,13 @@ test("Codex stays ready during draft editing and working through partial repaint
     const ready = page.getByRole("status", { name: "CODEX ready" });
     const working = page.getByRole("status", { name: "CODEX working" });
     await expect(ready).toBeVisible({ timeout: 15_000 });
+    await input.press("Escape");
+    await input.press("Escape");
+    // A cursor report proves the picker reached xterm, including the WebGL renderer.
+    await expect.poll(() => readFile(launcher + ".ready", "utf8").catch(() => "")).toBe("ready");
+    await input.press("Enter");
+    await expect(page.getByRole("status", { name: "CODEX rewinding" })).toHaveText("Codex Rewinding");
+    await expect(ready).toHaveText("Codex Waiting");
     await input.pressSequentially("Working (9m 21s • esc to interrupt)", { delay: 30 });
     await page.waitForTimeout(3000);
     await expect(ready).toBeVisible();

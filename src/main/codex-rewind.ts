@@ -1,6 +1,7 @@
 import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { codexComposerBox, readComposer } from "./agent-composer-screen";
 
+const REVERTED = "• Conversation reverted to this point. File changes are unchanged.";
 type RewindFrame = "empty" | "selected" | "reverted" | "other";
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -28,11 +29,33 @@ export function rewindFrame(screen: CodexTerminalScreen, prompt: string): Rewind
   const draft = lines.slice(box.first, box.last + 1).map((line) => line.slice(2));
   const history = flat(lines.slice(0, box.first - 1).join(" "));
   if (flat(draft.join(" ")) === flat(prompt) &&
-      history.endsWith("• Conversation reverted to this point. File changes are unchanged.")) return "reverted";
+      history.endsWith(REVERTED)) return "reverted";
   return "other";
 }
 
 export function waitForRewindFrame(screen: CodexTerminalScreen, prompt: string, expected: RewindFrame, timeout: number): Promise<boolean> {
+  return waitForFrame(screen, timeout, () => {
+    const frame = rewindFrame(screen, prompt);
+    if (frame === expected) return true;
+    return frame === "other" && expected !== "empty" ? false : null;
+  });
+}
+
+// Native selection can be any earlier prompt or image. This observation
+// authorizes a history refresh only. It never authorizes a keystroke.
+export function waitForTerminalRevert(screen: CodexTerminalScreen): Promise<boolean> {
+  return waitForFrame(screen, 30_000, () => {
+    if (screen.inRewindPicker()) return null;
+    const view = screen.alternateFrame();
+    if (!view) return null;
+    const box = codexComposerBox(view.rows, view.cols);
+    if (!box || view.rows[box.first][0].dim) return null;
+    const history = view.rows.slice(0, box.first - 1).map(row => row.map(cell => cell.ch).join("")).join(" ");
+    return flat(history).endsWith(REVERTED) || null;
+  });
+}
+
+function waitForFrame(screen: CodexTerminalScreen, timeout: number, match: () => boolean | null): Promise<boolean> {
   return new Promise((resolve) => {
     const finish = (matched: boolean) => {
       unsubscribe();
@@ -41,9 +64,8 @@ export function waitForRewindFrame(screen: CodexTerminalScreen, prompt: string, 
     };
     const check = (closed = false) => {
       if (closed) return finish(false);
-      const frame = rewindFrame(screen, prompt);
-      if (frame === expected) finish(true);
-      else if (frame === "other" && expected !== "empty") finish(false);
+      const matched = match();
+      if (matched !== null) finish(matched);
     };
     const timer = setTimeout(() => finish(false), timeout);
     const unsubscribe = screen.onFrame(check);

@@ -3,7 +3,7 @@ import { boundPaneEditHistory, parsePaneEditEvents, paneTurnFiles, type PaneEdit
 import type { PaneChatTurn } from "@shared/pane-chat";
 import { boundPaneActivity, paneTurnSteps, parsePaneActivity, type PaneActivity } from "./pane-chat-activity";
 import {
-  LINE_PARSERS, MAX_MESSAGE_CHARS, timestampOf, type IndexedMessage, type TranscriptState,
+  LINE_PARSERS, MAX_MESSAGE_CHARS, parseCodexRecord, timestampOf, type IndexedMessage, type TranscriptState,
 } from "./session-search/transcript-parsers";
 
 export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
@@ -114,9 +114,9 @@ export function transcriptEntry(
       }
     }
   }
-  LINE_PARSERS[runtime](/"type"\s+:|"type":\s/.test(line) ? JSON.stringify(row) : line, state, (message) => {
-    entry.message = message;
-  });
+  const emit = (message: IndexedMessage) => { entry.message = message; };
+  if (runtime === "codex") parseCodexRecord(row, state, emit);
+  else LINE_PARSERS[runtime](/"type"\s+:|"type":\s/.test(line) ? JSON.stringify(row) : line, state, emit);
   if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
   }

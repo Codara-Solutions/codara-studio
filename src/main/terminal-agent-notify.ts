@@ -1455,7 +1455,7 @@ function takeAgentInput(w: PaneWatcher, inputs: unknown[]): boolean {
 // turn; other keys only matter as answers to a prompt or as an interrupt.
 // `data` undefined means an injected prompt that was submitted; `agentText`
 // is its text when the user did not write it (noteTerminalAgentPrompt).
-export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string): void {
+export function noteTerminalUserInput(paneId: string, data?: string, agentText?: string): CodexTerminalScreen | undefined {
   // xterm's onData also carries device replies, focus reports and mouse
   // reports. None of them is the user acting on the agent.
   if (data !== undefined && TERMINAL_REPLY_RE.test(data)) return;
@@ -1478,7 +1478,7 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   // revert. Treat it as an edit so Chat cannot append a send to that text.
   if (data === "\r" && w.codexScreen?.inRewindPicker()) {
     w.lastComposerEditAt = now;
-    return;
+    return w.codexScreen;
   }
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) {

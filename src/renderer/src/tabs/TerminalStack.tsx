@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { isRewinding, subscribeRewindStatus } from "../components/Terminal/codexRewindStatus";
 import { isRemotePath } from "@shared/remote";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { IS_WINDOWS } from "../shortcuts/platform";
@@ -2647,7 +2648,7 @@ function PaneToolbar({
 
   return (
     <div className="spark-pane-controls">
-      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} />}
+      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} />}
       <div
         ref={wrapRef}
         onMouseDown={stop}
@@ -3475,14 +3476,15 @@ function WorkerPaneHeader({
   );
 }
 
-function PaneAgentStatus({ worker }: { worker: TerminalLeafWorker }) {
+function PaneAgentStatus({ worker, paneId }: { worker: TerminalLeafWorker; paneId: string }) {
+  const rewinding = useSyncExternalStore(subscribeRewindStatus, () => worker.runtime === "codex" && isRewinding(paneId));
   const tone = deriveChipTone(worker);
   const agent = worker.runtime ? SESSION_SEARCH_AGENT_LABEL[worker.runtime] : "Agent";
-  const status = worker.runtimeState === "idle" ? "Waiting"
+  const status = rewinding ? "Rewinding" : worker.runtimeState === "idle" ? "Waiting"
     : worker.runtimeState === "background" ? "In background"
     : tone.status[0].toUpperCase() + tone.status.slice(1);
   return (
-    <span className="spark-pane-agent-status" role="status" aria-label={`${agent.toUpperCase()} ${tone.status}`}>
+    <span className="spark-pane-agent-status" role="status" aria-label={`${agent.toUpperCase()} ${rewinding ? "rewinding" : tone.status}`}>
       <span aria-hidden style={{ background: tone.dot, boxShadow: tone.dotGlow }} />
       <strong>{agent}</strong> {status}
     </span>
