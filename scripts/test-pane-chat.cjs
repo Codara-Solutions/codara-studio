@@ -29,7 +29,9 @@ let closed = null;
 const writes = [];
 const userInput = [];
 let shadowed;
+let beforeStat;
 const mocks = {
+  "node:fs/promises": { ...fs.promises, stat: async file => { beforeStat?.(file); return fs.promises.stat(file); } },
   "./pane-chat-discovery": { paneChatCommandCollision: async (_, text) => text.split(" ")[0] === shadowed },
   "./pty-manager": {
     readTailChunks: () => [], tap: () => () => {},
@@ -165,6 +167,41 @@ async function checkHistory(runtime, file) {
   append(assistant("tail"));
   assert.equal((await read()).complete, false, "append must remember omitted history");
   const target = { paneId: "demo", sessionId: id, runtime, incremental: true };
+  const allPages = async () => {
+    let page = await readPaneChat(target);
+    const all = texts(page.messages);
+    const visited = new Set();
+    while (page.earlier) {
+      assert.ok(!visited.has(page.earlier), "each page moves back");
+      visited.add(page.earlier);
+      page = await readPaneChat({ ...target, revision: page.revision, before: page.earlier });
+      assert.ok(page.messages.length, runtime + " earlier message");
+      all.unshift(...texts(page.messages));
+    }
+    return all;
+  };
+  {
+    const rows = [];
+    const expected = [];
+    const link = (row, key, parent) => runtime === "pi" ? { ...row, id: key, parentId: parent }
+      : runtime === "claude" ? { ...row, uuid: key, parentUuid: parent } : row;
+    for (let i = 0; i < 80; i++) {
+      let parent = i ? "reply-" + (i - 1) : null;
+      if (i === 55) {
+        if (runtime === "claude") {
+          rows.push(link({ type: "system", subtype: "compact_boundary", logicalParentUuid: parent }, "boundary", null),
+            link({ ...user("hidden summary"), isCompactSummary: true }, "summary", "boundary"));
+        } else if (runtime === "pi") rows.push(link({ type: "compaction", summary: "hidden summary" }, "summary", parent));
+        else if (runtime === "grok") rows.push({ ...user("hidden summary"), synthetic_reason: "compaction" });
+        else rows.push({ type: "compacted", payload: { message: "hidden summary" } });
+        parent = "summary";
+      }
+      expected.push("Request " + i, "Reply " + i);
+      rows.push(link(user("Request " + i), "request-" + i, parent), link(assistant("Reply " + i), "reply-" + i, "request-" + i));
+    }
+    write(...rows);
+    assert.deepEqual(await allPages(), expected, runtime + " restores both sides of compaction");
+  }
   if (runtime === "codex") {
     const rows = longChat();
     write(...rows);
@@ -173,6 +210,8 @@ async function checkHistory(runtime, file) {
     const page = { ...target, revision: live.revision };
     const { mergePaneChat } = compiled.exports;
     assert.equal(mergePaneChat(live, await readPaneChat(page)), live, "a warm switch reuses the visible messages");
+    const second = await readPaneChat({ ...page, before: live.earlier });
+    const third = await readPaneChat({ ...page, before: second.earlier });
     const all = texts(live.messages);
     let before = live.earlier;
     while (before && all.length < rows.length) {
@@ -189,6 +228,27 @@ async function checkHistory(runtime, file) {
     assert.deepEqual(texts(delta.messages), ["Follow up"]);
     assert.deepEqual(texts(mergePaneChat(live, delta).messages), texts((await readPaneChat(target)).messages));
     assert.deepEqual((await readPaneChat({ ...page, before: live.earlier })).messages, [], "old cursors expire");
+    const browse = before => readPaneChat({ ...target, revision: delta.revision, before });
+    assert.deepEqual((await browse(live.earlier)).messages, second.messages, "a sliding tail keeps the same boundary");
+    assert.deepEqual((await browse(second.earlier)).messages, third.messages, "browsing can continue across a verified append");
+    const cursor = (await readPaneChat(target)).earlier;
+    append({ type: "event_msg", payload: { type: "token_count" } });
+    const update = await readPaneChat(target);
+    assert.equal(update.earlier, cursor, "tool traffic cannot evict browsed pages by allocating duplicate cursors");
+    append({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 2 } }, user("Replacement"));
+    const rewound = await readPaneChat({ ...target, revision: delta.revision });
+    assert.deepEqual((await readPaneChat({ ...target, revision: rewound.revision, before: second.earlier })).messages,
+      [], "a rollback cannot reuse an old cursor");
+    append(assistant("New reply"));
+    const canonical = fs.realpathSync(file);
+    let stats = 0;
+    beforeStat = path => {
+      if (path === canonical && ++stats === 2) append(user("Another request"));
+    };
+    const refreshed = await readPaneChat(target);
+    beforeStat = undefined;
+    assert.deepEqual(texts(refreshed.messages.slice(-2)), ["New reply", "Another request"],
+      "an append during a read must not erase the visible transcript");
     write(user("Replacement"), assistant("New branch"));
     const replacement = await readPaneChat({ ...target, revision: delta.revision });
     assert.equal(replacement.reuse, undefined);
@@ -206,6 +266,11 @@ async function checkHistory(runtime, file) {
     }
     assert.deepEqual(texts(earlier.messages), ["original 🐈"]);
     assert.equal(earlier.earlier, undefined);
+    write(link("original", "0", null),
+      ...Array.from({ length: 1100 }, (_, i) => link("discarded", "old-" + i, "0")),
+      ...Array.from({ length: 24 }, (_, i) => link(String(i), String(i + 1), String(i))));
+    assert.deepEqual(await allPages(), ["original", ...Array.from({ length: 24 }, (_, i) => String(i))],
+      "the active parent can precede more abandoned rows than fit in the cache");
   }
   if (runtime === "pi") {
     const reply = (text, stopReason) => {
@@ -268,6 +333,40 @@ async function checkHistory(runtime, file) {
     append(assistant("next progress"));
     await expect(["older", "earlier result", "still working", "progress", "next progress"]);
     const rollback = num_turns => ({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns } });
+    const largeTool = jsonl([{ type: "tool", text: "z".repeat(1024 * 1024) }]);
+    write(user("first"), assistant("answer"), user("discarded"));
+    for (let i = 0; i < 25; i++) fs.appendFileSync(file, largeTool);
+    append(rollback(1));
+    assert.deepEqual(texts((await readPaneChat(target)).messages), ["first", "answer"],
+      "a rollback across a sparse tail must reach the prior conversation");
+    append(...Array.from({ length: 24 }, (_, i) => user("continued " + i)));
+    assert.deepEqual(await allPages(), ["first", "answer", ...Array.from({ length: 24 }, (_, i) => "continued " + i)],
+      "older pages traverse a gap larger than the focused read budget");
+    const day = path.join(path.dirname(file), "pages", "sessions", "2026", "12", "13");
+    fs.mkdirSync(day, { recursive: true });
+    const original = path.join(day, path.basename(file));
+    const meta = { type: "session_meta", payload: { id, source: "cli", history_mode: "paginated" }, ordinal: 0 };
+    let prefix = jsonl([meta, { ...user("Original 🐈"), ordinal: 1 }, { ...assistant("Original reply"), ordinal: 2 }]);
+    fs.writeFileSync(original, prefix + jsonl([{ ...user("Rewound"), ordinal: 3 }]));
+    let thread_id = id;
+    for (let ordinal = 3; ordinal < 14; ordinal++) {
+      const history_base = { thread_id, end_byte_offset: Buffer.byteLength(prefix), end_ordinal_exclusive: ordinal };
+      prefix = jsonl([{ ...meta, payload: { ...meta.payload, history_base }, ordinal }]);
+      thread_id = "00000000-0000-4000-8000-" + String(ordinal).padStart(12, "0");
+      record.transcriptPath = original.replace(".jsonl", "_" + thread_id + ".jsonl");
+      fs.writeFileSync(record.transcriptPath, prefix);
+    }
+    assert.deepEqual(await allPages(), ["Original 🐈", "Original reply"],
+      "a cold open can follow over eight empty continuations without leaking a rewound message");
+    fs.appendFileSync(record.transcriptPath, jsonl(Array.from({ length: 24 }, (_, i) => user("continued " + i))));
+    assert.deepEqual(await allPages(), ["Original 🐈", "Original reply", ...Array.from({ length: 24 }, (_, i) => "continued " + i)]);
+    fs.writeFileSync(original, jsonl([{ ...meta, payload: { ...meta.payload, id: "another" } }]));
+    for (let i = 0; i < 5; i++) fs.appendFileSync(original, largeTool);
+    fs.appendFileSync(original, jsonl([{ ...user("Wrong owner"), ordinal: 6 }]));
+    const history_base = { thread_id: id, end_byte_offset: fs.statSync(original).size, end_ordinal_exclusive: 7 };
+    fs.writeFileSync(record.transcriptPath, jsonl([{ ...meta, payload: { ...meta.payload, history_base }, ordinal: 7 }]));
+    assert.deepEqual(await allPages(), [], "an ancestor header must match even when the tail starts after it");
+    record.transcriptPath = file;
     write(user("keep"), assistant("kept"), user("first"), assistant("progress"), assistant("done"),
       user("second"), { type: "event_msg", payload: { type: "user_message", message: "second" } });
     await expect(["keep", "kept", "first", "progress", "done", "second"]);

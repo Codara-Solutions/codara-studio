@@ -64,6 +64,8 @@ interface Props {
   messages: SessionTranscriptMessage[];
   turns: PaneChatSnapshot["turns"];
   live: boolean;
+  visible?: boolean;
+  offset?: number;
   start?: number;
   activity?: string | null;
   onDraft?: (text: string) => void;
@@ -77,7 +79,7 @@ export function Working({ start, activity }: Pick<Props, "start" | "activity">) 
   </div>;
 }
 
-export default function PaneChatTimeline({ messages, turns, live, activity, start, onDraft, renderMessage }: Props) {
+export default function PaneChatTimeline({ messages, turns, live, visible = true, offset = 0, activity, start, onDraft, renderMessage }: Props) {
   const cwd = React.useContext(MarkdownWorkspaceContext);
   const groups = React.useMemo(() => sessionResults(messages, turns), [messages, turns]);
   const byIndex = new Map(turns?.map(turn => [turn.index, turn]));
@@ -93,13 +95,13 @@ export default function PaneChatTimeline({ messages, turns, live, activity, star
     const active = live && end === messages.length;
     const final = end - 1;
     const first = i + 1;
-    const key = i + ":" + user.at;
+    const key = offset + i + ":" + user.at;
     const work: React.ReactNode[] = [];
     let cursor = 0;
     for (let j = i; j < end; j++) {
       if (j === first && (j < final || active)) rows.push(renderMessage(messages[j], j));
       else if (j > i && (j < final || active)) work.push(
-        <div className="chat-step-message" key={"note:" + j}>
+        <div className="chat-step-message" key={"note:" + (offset + j)}>
           <ActivityIcon kind="message" />{renderMessage(messages[j], j)}
         </div>
       );
@@ -115,7 +117,7 @@ export default function PaneChatTimeline({ messages, turns, live, activity, star
     const failed = steps.filter(s => s.status === "error").length;
     if (active) {
       rows.push(<div className="chat-work" key={"live" + key}>
-        <Working start={start || user.at || undefined} activity={steps.length ? null : activity} />
+        {visible && <Working start={start || user.at || undefined} activity={steps.length ? null : activity} />}
         {count > 5 && <details className="chat-work-fold" key="earlier">
           <summary>{count - 4} earlier steps</summary>{work.slice(0, -4)}
         </details>}

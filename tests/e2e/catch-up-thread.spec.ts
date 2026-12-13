@@ -38,7 +38,8 @@ const WAKE = path.join(path.dirname(HOOKS), "wake");
 const UNSEEN = path.join(path.dirname(HOOKS), "unseen");
 const HEARD = path.join(path.dirname(HOOKS), "heard.log");
 const mcp = process.env.FIXTURE_PIN_SERVER;
-const session_id = mcp ? require("crypto").randomUUID() : "fake-" + process.pid;
+const resumed = process.argv[2] === "--resume" && /^[a-f0-9-]{36}$/.test(process.argv[3] || "");
+const session_id = resumed ? process.argv[3] : mcp ? require("crypto").randomUUID() : "fake-" + process.pid;
 const transcript_path = mcp && path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
 function record(role, text) {
   if (!transcript_path) return;
@@ -89,8 +90,8 @@ const take = (file) => {
 };
 if (mcp) {
   fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
-  fs.writeFileSync(transcript_path, "");
-  hook("SessionStart", { source: "startup" });
+  if (!resumed) fs.writeFileSync(transcript_path, "");
+  hook("SessionStart", { source: resumed ? "resume" : "startup" });
 }
 out("Claude Code v2.1.300\r\n> ");
 status("state=idle");
@@ -289,6 +290,119 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
+
+test("Chat keeps the reading position, draft selection and live work across Terminal switches after resume", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  test.setTimeout(60_000);
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FIXTURE_WORK = "1";
+  const sessionId = randomUUID();
+  const folder = join(env.CLAUDE_CONFIG_DIR, "projects", "-project");
+  const transcript = join(folder, sessionId + ".jsonl");
+  const row = (role: string, text: string, at: number) => JSON.stringify({
+    type: role, sessionId, timestamp: new Date(at).toISOString(),
+    message: { role, content: [{ type: "text", text }] },
+  }) + "\n";
+  const past = Date.now() - 60_000;
+  await mkdir(folder, { recursive: true });
+  await writeFile(transcript, Array.from({ length: 16 }, (_, index) =>
+    row("user", "Review change " + index, past + 2000 * index) +
+    row("assistant", "Checked change " + index, past + 2000 * index + 1000)).join(""));
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const pane = page.locator("[data-terminal-pane-id]:visible").first();
+    const input = pane.locator(".xterm-helper-textarea");
+    await input.pressSequentially(join(root, "bin", "claude") + " --resume " + sessionId);
+    await input.press("Enter");
+    const mode = pane.getByRole("group", { name: "Agent view" });
+    const chat = pane.locator(".pane-chat");
+    const composer = chat.locator("textarea");
+    const log = chat.locator(".pane-chat-log");
+    const show = async (name: "Chat" | "Terminal") => {
+      await mode.getByRole("button", { name, exact: true }).click({ timeout: 15_000 });
+      await expect(name === "Chat" ? composer : input).toBeFocused();
+      await expect(name === "Chat" ? input : chat).toBeHidden();
+      if (name === "Terminal") await expect(pane.locator("[data-pane-chat-composer]")).toHaveCount(0);
+    };
+    await show("Chat");
+    await expect(chat.getByRole("button", { name: "Change model" })).toBeEnabled({ timeout: 15_000 });
+    await expect(chat.getByText("Checked change 15")).toBeVisible();
+    const prompt = "Keep this change.";
+    await composer.fill(prompt);
+    await composer.press("Enter");
+    const step = chat.getByText("npm test -- chat", { exact: true });
+    await step.click();
+    const detail = chat.getByText("14 passed in 1.8s", { exact: true });
+    await expect(detail).toBeVisible();
+    await composer.fill("Next draft\nstill editing");
+    await composer.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(5, 10));
+    const anchor = chat.getByText("Checked change 11", { exact: true });
+    await anchor.evaluate(node => node.scrollIntoView({ block: "center" }));
+    const latest = chat.getByRole("button", { name: /Latest/ });
+    await expect(latest).toBeVisible();
+    const top = () => anchor.evaluate(node => node.getBoundingClientRect().top);
+    const start = await top();
+    await show("Terminal");
+    await show("Chat");
+    await expect(detail).toBeVisible();
+    await expect(composer).toHaveValue("Next draft\nstill editing");
+    expect(await composer.evaluate((field: HTMLTextAreaElement) => [field.selectionStart, field.selectionEnd])).toEqual([5, 10]);
+    expect(Math.abs(await top() - start)).toBeLessThanOrEqual(1);
+
+    // The live page rolls forward while the reader is halfway through it.
+    await show("Terminal");
+    await appendFile(transcript, row("assistant", "Checking the last two files.", Date.now()) +
+      row("assistant", "Both files match.", Date.now() + 1));
+    await show("Chat");
+    await expect(chat.getByText("Both files match.", { exact: true })).toHaveCount(1);
+    await expect(latest).toBeVisible();
+    expect(Math.abs(await top() - start)).toBeLessThanOrEqual(1);
+    await log.evaluate(node => { node.scrollTop = 0; });
+    await log.hover();
+    await page.mouse.wheel(0, -150);
+    const oldest = chat.getByText("Review change 0", { exact: true });
+    await expect(oldest).toBeVisible();
+    await oldest.evaluate(node => node.scrollIntoView({ block: "center" }));
+    const first = await oldest.evaluate(node => node.getBoundingClientRect().top);
+    await show("Terminal");
+    await appendFile(transcript, row("assistant", "One more check.", Date.now()));
+    await show("Chat");
+    await expect(chat.getByText("One more check.", { exact: true })).toHaveCount(1);
+    await expect(oldest).toBeInViewport();
+    expect(Math.abs(await oldest.evaluate(node => node.getBoundingClientRect().top) - first)).toBeLessThanOrEqual(1);
+    await expect(chat.getByText(/^Review change \d+$/)).toHaveCount(16);
+    await latest.click();
+    const bottom = () => log.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+    await expect.poll(bottom).toBeLessThan(2);
+    await show("Terminal");
+    await writeFile(join(home, "release.tmp"), "Final reply from this turn.");
+    await rename(join(home, "release.tmp"), join(home, "release"));
+    await expect(pane.locator(".spark-pane-agent-status")).not.toContainText("Working");
+    await show("Chat");
+    await expect(chat.getByText("Final reply from this turn.")).toHaveCount(1);
+    await expect(chat.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(chat.locator(".chat-working")).toHaveCount(0);
+    await expect.poll(bottom).toBeLessThan(2);
+    await expect(composer).toHaveValue("Next draft\nstill editing");
+    expect(await readFile(join(home, "heard.log"), "utf8")).toBe(prompt + "\n");
+
+    // A native rewind must also discard every browsed page of that branch.
+    await chat.getByRole("button", { name: "Earlier messages" }).click();
+    await expect(oldest).toBeVisible();
+    await show("Terminal");
+    await writeFile(transcript + ".tmp", row("user", "A different branch", Date.now()));
+    await rename(transcript + ".tmp", transcript);
+    await show("Chat");
+    await expect(chat.getByText("A different branch")).toBeVisible();
+    await expect(chat.locator("article")).toHaveCount(1);
+    await expect(latest).toBeHidden();
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("Chat groups work by reply, shows task controls and opens recorded changes", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
