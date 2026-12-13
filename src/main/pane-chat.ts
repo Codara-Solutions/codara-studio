@@ -9,10 +9,11 @@ import { prepareChatImages } from "./pane-chat-images";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
-import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
+import { latestSessionStart, recordSessionStart, type SessionStartRecord } from "./agent-session-registry";
 import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
-import { rewindFrame, waitForRewindFrame } from "./codex-rewind";
+import type { CodexTerminalScreen } from "./codex-terminal-screen";
+import { rewindFrame, waitForRewindFrame, waitForTerminalRevert } from "./codex-rewind";
 import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
 import { newestResumedRollout, paneChatMessages, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
@@ -168,6 +169,28 @@ async function inspect(
   const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, turnStartedAt, state, messages: [] };
   commit?.(snapshot, evidence, rollout, pid);
   return snapshot;
+}
+
+// The normal open-file probe backs off for a minute and a resumed
+// Codex may keep its writer in a daemon. Follow the verified segment
+// transition as soon as the terminal actually confirms a manual rewind.
+export async function followTerminalRewind(previous: SessionStartRecord, screen: CodexTerminalScreen): Promise<boolean> {
+  const { paneId, sessionId, transcriptPath } = previous;
+  if (previous.runtime !== "codex" || previous.restoreOnBoot || previous.active === false || !transcriptPath ||
+      screen !== codexRewindScreen(paneId) || !await waitForTerminalRevert(screen)) return false;
+  let changed = false;
+  await inspect({ paneId, sessionId, runtime: "codex" }, (_snapshot, _evidence, rollout) => {
+    const current = latestSessionStart(paneId);
+    if (!rollout || rollout === transcriptPath || screen !== codexRewindScreen(paneId) ||
+        current?.runtime !== "codex" || current.active === false || current.restoreOnBoot ||
+        current.sessionId !== sessionId || current.nativeCodexProfileId !== previous.nativeCodexProfileId ||
+        current.transcriptPath !== transcriptPath && current.transcriptPath !== rollout) return;
+    if (current.transcriptPath !== rollout) {
+      recordSessionStart({ ...current, transcriptPath: rollout, source: "process", timestamp: new Date().toISOString() });
+    }
+    changed = true;
+  }, true);
+  return changed;
 }
 
 export function paneChatEntries(target: PaneChatInfoTarget) {

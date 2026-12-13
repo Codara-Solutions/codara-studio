@@ -268,7 +268,10 @@ export const parseCodexLine: LineParser = (line, state, emit) => {
   const message = !meta && !context && line.includes('"response_item"') && line.includes('"type":"message"');
   if (!meta && !context && !message) return;
   const record = parseRecord(line);
-  if (!record) return;
+  if (record) parseCodexRecord(record, state, emit);
+};
+
+export function parseCodexRecord(record: JsonRecord, state: TranscriptState, emit: (message: IndexedMessage) => void): void {
   const payload = isRecord(record.payload) ? record.payload : null;
   if (!payload) return;
   if (record.type === "session_meta") {
@@ -306,7 +309,7 @@ export const parseCodexLine: LineParser = (line, state, emit) => {
   } else if (payload.role === "assistant") {
     emitAssistant(state, blockText(payload.content, ["output_text", "text"]), at, emit);
   }
-};
+}
 
 // ── Grok Build: ~/.grok/sessions/<folder>/<session>/chat_history.jsonl ────
 

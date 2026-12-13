@@ -3262,7 +3262,15 @@ export function registerIpc(): void {
     pty.write(args.id, args.data, { typed: args.typed === true });
     // A submit starts the pane's next agent turn; other keys can answer a
     // prompt or interrupt (see noteTerminalUserInput).
-    noteTerminalUserInput(args.id, args.data);
+    const picker = noteTerminalUserInput(args.id, args.data);
+    if (picker) {
+      const session = latestSessionStart(args.id);
+      if (session?.runtime === "codex") {
+        void paneChat().then(chat => chat.followTerminalRewind(session, picker)).then(changed => {
+          if (changed) catchUpRevision(args.id);
+        }).catch(() => { /* regular session discovery can retry */ });
+      }
+    }
     catchUpInput(args.id, args.data);
   });
 

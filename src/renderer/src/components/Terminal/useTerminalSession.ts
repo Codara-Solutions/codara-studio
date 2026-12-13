@@ -1,3 +1,4 @@
+import { watchRewind } from "./codexRewindStatus";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
@@ -3625,6 +3626,8 @@ export function useTerminalSession({
       });
       cleanups.push(offData, offReplay, offExit);
 
+      let finishRewind: (() => void) | undefined;
+      cleanups.push(() => finishRewind?.());
       const inputDisposable = term.onData((data) => {
         // Read-only / mirror panes must not forward keystrokes — the
         // canonical xterm for the same PTY lives elsewhere and accepts user
@@ -3639,6 +3642,10 @@ export function useTerminalSession({
         // The right button is Codara's quick edit (terminalRightClick.ts).
         if (isRightButtonReport(data)) return;
         void window.spark.pty.write(sessionId, data, { typed: true });
+        if (data === "\r") {
+          finishRewind?.();
+          finishRewind = watchRewind(term, sessionId);
+        }
         onActivityRef.current?.();
         onUserInputRef.current?.();
       });

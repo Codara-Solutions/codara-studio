@@ -784,6 +784,10 @@ export function classifyCodexTurnScreen(tail: string): "working" | "idle" | null
   return classifyCodexScreen(stripAnsi(tail).replace(CODEX_STARTUP_STATUS_RE, "•"));
 }
 
+export function isCodexRewindFooter(footer?: string): boolean {
+  return !!footer && /^Browsing(?: transcript)? · .*↵ rewind · esc back$/.test(footer.trim());
+}
+
 export function classifyCodexScreen(tail: string): "working" | "idle" | null {
   const lines = stripAnsi(tail).split(/\r?\n/);
   let composer = -1;
