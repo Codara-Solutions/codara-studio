@@ -10,7 +10,8 @@ import { formatAgentSpan } from "@shared/agent-board";
 import { catchUpRoutes, catchUpScope } from "./catch-up-scope";
 import { catchUpBareText, catchUpThread, type CatchUpMove, type CatchUpThreadItem } from "./catch-up-thread";
 import { SectionHeader, type SectionHeaderDragProps } from "../../panels/SectionHeader";
-import { CatchUpBody, CatchUpInlineText, useCatchUpLinks } from "./CatchUpBody";
+import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
+import { CatchUpBody, CatchUpInlineText } from "./CatchUpBody";
 import { getAgentBoardSources, useActivePaneOf, useAgentBoardSources, useAgentTabs } from "../agent-board/agentBoardSources";
 import ResultsButton from "./ResultsButton";
 import { TERMINAL_REVEAL_EVENT, type TerminalRevealDetail, type TerminalRevealResult } from "../Terminal/terminalReveal";
@@ -45,7 +46,7 @@ export default function CatchUpPanel({
   const [latest, setLatest] = useState<CatchUpPane[]>([]);
   const [pointerIn, setPointerIn] = useState(false);
   const [focusIn, setFocusIn] = useState(false);
-  const links = useCatchUpLinks();
+  const links = useConversationLinks();
   // An open link menu sits outside the panel, and holds it like the pointer.
   const held = pointerIn || focusIn || links.menuOpen;
   const rootRef = useRef<HTMLDivElement>(null);

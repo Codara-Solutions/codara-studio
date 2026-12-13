@@ -107,7 +107,7 @@ export default function RecordedDiff({ files, selected, close, onDraft }: Props)
       </div>}
       <button type="button" aria-label="Close diff" title="Close (Esc)" onClick={close}><Icon name="close" /></button>
     </div>
-    {github ? <ChatPullRequest cwd={cwd} files={files} onDraft={draft} onShowEdit={name => {
+    {github ? <ChatPullRequest cwd={cwd} files={files} onDraft={draft} onOpenInStudio={close} onShowEdit={name => {
       setPath(name);
       setRepository(null);
     }} /> : <div className="rd-body">

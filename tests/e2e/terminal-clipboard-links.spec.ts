@@ -9,14 +9,15 @@ import { join } from "node:path";
 //   to the program (the same answer a TUI lays itself out by)
 // - an OSC 52 copy reaches the clipboard, a clipboard read is never answered,
 //   and the Terminal setting turns copies off
-// - a plain click on a link opens the link menu, Ctrl or Cmd+click opens it
-//   directly, and the General setting turns the menu off
+// - raw URLs and OSC 8 links ask for a browser even with Ctrl/Cmd held
+//   or the old terminal link preference off
 // - "Copy terminal context" copies the recent output and working directory
 //
 // The clipboard and both browser routes are stubbed in main, so nothing here
 // touches the real clipboard or opens a browser.
 
 const LINK = "https://example.test/codara-link";
+const HIDDEN_LINK = "https://example.test/codex-osc8";
 const MARKER = "CONTEXT-MARKER-4821";
 
 const PROGRAM = String.raw`
@@ -42,6 +43,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     process.stdout.write("\u{1F600}X\x1b[6n");
     await wait(400);
     process.stdout.write("\r\n\r\n" + "${LINK}" + "\r\n${MARKER}\r\n");
+    process.stdout.write("\x1b]8;;${HIDDEN_LINK}\x07Open report\x1b]8;;\x07\r\n");
   }
   process.stdout.write("\x1b]52;c;?\x07");
   process.stdout.write("\x1b]52;c;" + b64(payload) + "\x07");
@@ -132,9 +134,12 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     await expect(menu).toHaveCount(0);
     await expect(pane.locator(".xterm-helper-textarea")).toBeFocused();
 
-    // Ctrl or Cmd+click opens the link where links open, with no menu.
+    // A modifier cannot bypass the chooser.
     await clickAt(page, link, process.platform === "darwin" ? "Meta" : "Control");
-    await expect.poll(async () => (await calls(app!)).links).toEqual([LINK]);
+    await expect(menu).toBeVisible();
+    await expect(menu).not.toContainText("+click opens links right away");
+    expect((await calls(app)).links).toEqual([]);
+    await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
 
     // Copy terminal context.
@@ -147,10 +152,14 @@ test("emoji widths, OSC 52 copies, the link menu and terminal context", async ()
     expect(copied).toMatch(/\n```text\n[\s\S]*\n```\n$/);
     await expect(page.getByText("Terminal context copied").first()).toBeVisible();
 
-    // The link menu setting off: a plain click opens the link.
+    // An existing preference cannot bypass the menu for an OSC 8 target.
     await page.evaluate(() => window.spark.preferences.set("terminalLinkMenu", false));
-    await clickAt(page, link);
-    await expect.poll(async () => (await calls(app!)).links).toEqual([LINK, LINK]);
+    await clickAt(page, await cellCenter(pane, stats, 4, 2));
+    await expect(menu).toContainText(HIDDEN_LINK);
+    expect((await calls(app)).links).toEqual([]);
+    expect((await calls(app)).system).toEqual([LINK]);
+    await menu.getByRole("menuitem", { name: "Open in default browser" }).click();
+    await expect.poll(async () => (await calls(app!)).system).toEqual([LINK, HIDDEN_LINK]);
     await expect(menu).toHaveCount(0);
     await page.evaluate(() => window.spark.preferences.set("terminalLinkMenu", true));
 

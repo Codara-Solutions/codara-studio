@@ -297,7 +297,10 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
   env.FIXTURE_WORK = "1";
   const { app, page } = await launch(env);
   try {
-    await app.evaluate(({ ipcMain }) => {
+    await app.evaluate(({ ipcMain, shell }) => {
+      const opened: string[] = [];
+      (globalThis as { __chatLinks?: string[] }).__chatLinks = opened;
+      shell.openExternal = async url => { opened.push(url); };
       const repository = { url: "https://github.com/Test/studio", nameWithOwner: "Test/studio" };
       const pullRequest = {
         number: 42, title: "Keep unsent drafts across session views", url: repository.url + "/pull/42",
@@ -368,7 +371,9 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await chat.screenshot({ path: join(project, "empty.png"), scale: "css" });
     await writeFile(join(project, "before.md"), "Draft lost");
     await writeFile(join(project, "after.md"), "Draft retained");
-    await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)");
+    const preview = "https://preview.example.org/";
+    const opened = () => app.evaluate(() => (globalThis as { __chatLinks?: string[] }).__chatLinks);
+    await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)\n- [Preview](" + preview + ")");
     await expect(steps.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
     // Opening the task, editing a draft and settling must leave a single conversation.
     await expect(chat.getByText(/I’ll trace where/)).toHaveCount(1);
@@ -380,6 +385,16 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(files).toContainText("+9−3");
     await expect(chat.getByText("Waiting for the turn to finish.")).toBeHidden();
     await expect(files).toBeVisible();
+    const linkMenu = page.getByRole("menu", { name: "Link actions" });
+    const chatLink = chat.getByRole("link", { name: "Preview", exact: true });
+    await chatLink.click();
+    await expect(linkMenu).toContainText(preview);
+    expect(await opened()).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(chatLink).toBeFocused();
+    await chatLink.click({ modifiers: ["Control"] });
+    await linkMenu.getByRole("menuitem", { name: "Open in default browser" }).click();
+    await expect.poll(opened).toEqual([preview]);
     await shot("reply");
     await composer.fill("Preserve my note.");
     await expect(page.getByTestId("catch-up-panel").getByRole("button", { name: /Results/ })).toBeVisible();
@@ -389,6 +404,12 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(results).toContainText("Keep my draft");
     await expect(results.locator("img")).toHaveCount(2);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-results.png"), scale: "css" });
+    await results.locator("article", { hasText: preview }).getByRole("button", { name: "Open" }).click();
+    await expect(linkMenu.getByRole("menuitem", { name: "Open in Codara browser" })).toBeFocused();
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-link-menu.png"), scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(linkMenu).toBeHidden();
+    expect(await opened()).toEqual([preview]);
     await results.getByRole("button", { name: "Compare reports" }).click();
     await expect(results.locator("pre")).toHaveText(["Draft lost", "Draft retained"]);
     await results.getByRole("button", { name: "Back to results" }).click();
@@ -424,6 +445,10 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await github.click();
     await expect(diff.getByText("Test/studio #42")).toBeVisible();
     await expect(diff.getByText("5 passed")).toBeVisible();
+    await diff.getByRole("button", { name: "View checks" }).click();
+    await expect(linkMenu).toContainText("/pull/42/checks");
+    await page.keyboard.press("Escape");
+    expect(await opened()).toEqual([preview]);
     const jump = diff.getByRole("button", { name: "In this reply" });
     await expect(jump).toHaveCount(2);
     await capture("github");

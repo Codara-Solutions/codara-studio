@@ -81,6 +81,12 @@ async function main() {
     await shot("pull-request");
     assert.equal(await drawer.locator("article strong").textContent(), "Pull request");
     assert.equal(await drawer.getByText("Files show their current contents").count(), 0);
+    await drawer.getByRole("button", { name: "Open", exact: true }).click();
+    const menu = drawer.getByRole("menu");
+    await menu.getByText("Open in Codara browser").waitFor();
+    await menu.getByText("Open in default browser").waitFor();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
     await drawer.getByRole("button", { name: "Copy link" }).click();
     assert.equal(await page.evaluate(() => window.copied), link);
     await page.keyboard.press("Escape");

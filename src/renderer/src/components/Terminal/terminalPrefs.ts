@@ -1,9 +1,8 @@
 import type { AppSettings } from "@shared/types";
 import { onSettingsChanged } from "../../lib/useOpenAiFastMode";
 
-// The two terminal behaviors a setting can change while panes are open: OSC 52
-// copies (AppSettings, saved from the Terminal page) and the menu a plain
-// click on a terminal link opens (a preference, applied as it is flipped).
+// OSC 52 copies and the notification link menu can change while panes
+// are open. The latter keeps the original terminalLinkMenu preference key.
 // Read on the event itself, never captured when a pane mounts, so a change
 // reaches every open terminal at once without re-running its setup.
 
@@ -47,7 +46,7 @@ export function terminalOsc52Enabled(): boolean | null {
   return osc52Enabled;
 }
 
-/** Whether a plain click on a terminal link opens the link menu (default on). */
+/** Whether a plain click on a notification link opens the menu (default on). */
 export function terminalLinkMenuEnabled(): boolean {
   start();
   return linkMenuEnabled !== false;

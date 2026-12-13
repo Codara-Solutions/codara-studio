@@ -360,6 +360,44 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.close();
 });
 
+test("Results asks for a browser each time and cancelling keeps Results open", async (browser, directory) => {
+  const url = "https://preview.example.org/";
+  const turns = [exchange("latest", "Where is the preview?", "Live " + url, now - 4 * MIN)];
+  const page = await openPage(browser, directory, [{ ...pane("a", turns), runtime: "codex" }]);
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.__opens = [];
+    window.spark.openExternal = async href => { window.__opens.push(["automatic", href]); };
+    window.spark.openInSystemBrowser = async href => { window.__opens.push(["system", href]); };
+    window.addEventListener("spark:open-browser-url", event => { window.__opens.push(["studio", event.detail.url]); });
+  });
+  const results = page.getByRole("button", { name: /Results/ });
+  const drawer = page.getByRole("dialog", { name: "Results" });
+  const open = drawer.getByRole("button", { name: "Open", exact: true });
+  const menu = drawer.getByRole("menu", { name: "Link actions" });
+  await results.click();
+  await open.press("Enter");
+  await menu.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__opens), []);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.ok(await open.evaluate(node => node === document.activeElement));
+  await open.click();
+  await menu.getByRole("menuitem", { name: "Copy link" }).click();
+  assert.equal(await page.evaluate(() => window.__copied), url);
+  assert.deepEqual(await page.evaluate(() => window.__opens), []);
+  await open.click({ modifiers: ["Control"] });
+  await menu.getByRole("menuitem", { name: "Open in Codara browser" }).click();
+  await drawer.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url]]);
+  await results.click();
+  await open.click();
+  await menu.getByRole("menuitem", { name: "Open in default browser" }).click();
+  await drawer.waitFor({ state: "hidden" });
+  assert.deepEqual(await page.evaluate(() => window.__opens), [["studio", url], ["system", url]]);
+  await page.close();
+});
+
 test("Results compares local images, copies the checked path and follows the original request", async (browser, directory) => {
   const turns = [
     exchange("old", "Show the old layout.", "Saved `old.png`.", now - 7 * MIN),
@@ -576,8 +614,9 @@ test("a link in an answer opens and does not scroll the terminal", async (browse
   const page = await openPage(browser, directory, [pane("a", linked)]);
   const link = page.locator('[data-testid="catch-up-answer"] a', { hasText: "in the docs" });
   await link.waitFor({ timeout: 5_000 });
-  await link.click();
-  await page.waitForTimeout(200);
+  await link.click({ modifiers: ["Control"] });
+  await page.getByRole("menuitem", { name: "Open in Codara browser" }).waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
   assert.deepEqual(await page.evaluate(() => window.__reveals), []);
   await page.close();
 });

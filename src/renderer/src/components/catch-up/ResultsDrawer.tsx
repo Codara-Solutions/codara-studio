@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { isResultLink, type ResultFile, type SessionResult, type SessionResultGroup } from "@shared/session-results";
+import { useConversationLinks } from "../Terminal/TerminalLinkMenu";
 import "./results.css";
 
 const LABELS = {
@@ -23,6 +24,7 @@ function ResultCard({ item, context, preview }: { item: SessionResult; context: 
   const { workspaceId, cwd, close } = context;
   const local = isLocal(item);
   const web = isResultLink(item);
+  const links = useConversationLinks(action => { if (action !== "copy") close(); });
   const [file, setFile] = useState<ResultFile | null>();
   const [status, setStatus] = useState("");
   const active = useRef(false);
@@ -34,10 +36,10 @@ function ResultCard({ item, context, preview }: { item: SessionResult; context: 
     } else if (local) setFile(null);
     return () => { active.current = false; };
   }, [workspaceId, cwd, local, item.text, preview]);
-  async function open() {
+  async function open(event: MouseEvent) {
+    if (web) return links.onLink(event, item.text);
     try {
-      if (web) await window.spark.openExternal(item.text);
-      else if (workspaceId) {
+      if (workspaceId) {
         const latest = await window.spark.catchUp.resultFile(workspaceId, cwd, item.text, false);
         if (!active.current) return;
         if (!latest || latest.path !== file?.path) { setFile(null); return; }
@@ -58,7 +60,8 @@ function ResultCard({ item, context, preview }: { item: SessionResult; context: 
     {file?.excerpt && <pre>{file.excerpt}</pre>}
     {local && !file ? <small>{file === null ? "Unavailable in this checkout" : "Checking file…"}</small> :
       <div className="result-actions">
-        {(local || web) && <button type="button" onClick={open}>Open</button>}
+        {(local || web) && <button type="button" onClick={open} aria-haspopup={web ? "menu" : undefined}>Open</button>}
+        {links.menuNode}
         <button type="button" onClick={() => void window.spark.clipboard.writeText(file?.path ?? item.text)
           .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>
           {local ? "Copy path" : web ? "Copy link" : "Copy text"}

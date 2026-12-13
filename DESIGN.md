@@ -1353,12 +1353,11 @@ silent, so the Sound setting is the only switch for sound.
 
 ## Notification links (2026-11)
 
-**Chosen:** a notification about something on the web (a pull request, a
-push, a CI result) opens it the way a terminal link does. A plain press
-shows the terminal link menu itself (`TerminalLinkMenu`: Codara browser,
-default browser, copy); Ctrl or Cmd+press opens it where links open
-(`linkOpenTarget`); with the link menu setting (`terminalLinkMenu`) off a
-plain press opens it at once. Enter on a row is a plain press.
+**Chosen** A notification about a pull request, push or CI result offers
+the same menu as a terminal web link (`TerminalLinkMenu`). Notifications
+also have a shortcut. Ctrl or Cmd+press uses `linkOpenTarget` directly.
+Turning off **Ask where notification links open** (`terminalLinkMenu`)
+applies that shortcut to a plain press or Enter on a notification row.
 
 **Why:** the owner wanted to press a pull request or a push and see it,
 choosing the browser the way he does for a terminal link, "or whatever my
