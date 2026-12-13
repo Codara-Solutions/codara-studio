@@ -61,7 +61,7 @@ assert.match(
 );
 
 // ── App routes by active tab ───────────────────────────────────────────────
-assert.match(app, /import \{ resolveAgentChordTarget \} from "\.\/tabs\/agentChordTarget"/);
+assert.match(app, /import \{ requestChatPicker, resolveAgentChordTarget \} from "\.\/tabs\/agentChordTarget"/);
 for (const id of [
   "agent.cycleModel",
   "agent.cycleEffort",

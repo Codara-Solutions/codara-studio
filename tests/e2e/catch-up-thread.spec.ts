@@ -98,15 +98,31 @@ if (!mcp) setTimeout(() => {
 }, 400);
 let line = "";
 let waiting = 0;
+let picker = false;
 process.stdin.on("data", (data) => {
   const text = data.toString();
   if (text.includes("\x03")) process.exit(0);
+  if (picker) {
+    if (text.includes("\r")) {
+      picker = false;
+      out("\r\nModel selected\r\n> ");
+      fs.appendFileSync(HEARD, "selected\n");
+      status("state=idle");
+    }
+    return;
+  }
   line += text.replace(/\x1b\[20[01]~/g, "");
   if (!line.includes("\r")) return;
   const sent = line.replace(/[\x00-\x1f\x7f]/g, "");
   line = "";
   out(sent + "\r\n");
   fs.appendFileSync(HEARD, sent + "\n");
+  if (process.env.FIXTURE_SLASH_COMMANDS && sent.startsWith("/")) {
+    picker = sent === "/model";
+    out(picker ? "Choose a model\r\n> Fixture model" : "Command complete\r\n> ");
+    status("state=idle");
+    return;
+  }
   record("user", sent);
   hook("UserPromptSubmit", { prompt: sent });
   status("state=working");
@@ -209,6 +225,94 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
+
+test("Chat slash commands open the same Terminal and keep an unrelated draft", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  test.setTimeout(90_000);
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FIXTURE_SLASH_COMMANDS = "1";
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.focus();
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    const chat = page.getByRole("group", { name: "Agent view" }).getByText("Chat", { exact: true });
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    const model = page.getByRole("button", { name: "Change model", exact: true });
+    const list = page.getByRole("listbox", { name: "Claude Code commands" });
+    const heard = () => readFile(join(home, "heard.log"), "utf8").catch(() => "");
+    const open = async () => {
+      await chat.click({ timeout: 15_000 });
+      await expect(model).toBeEnabled({ timeout: 15_000 });
+      await expect(page.locator(".pane-chat-prompt")).toHaveCount(0);
+    };
+    await open();
+    await composer.fill("Preserve this draft");
+    await page.getByRole("button", { name: "Slash commands" }).click();
+    await expect(list.getByRole("option", { selected: true })).toContainText("/model");
+    if (SHOTS) await page.locator(".pane-chat:visible").screenshot({ path: join(SHOTS, "slash-commands.png") });
+    await composer.press("ArrowDown");
+    await expect(list.getByRole("option", { selected: true })).toContainText("/effort");
+    await composer.press("End");
+    await expect(list.getByRole("option", { selected: true })).toContainText("Browse all commands");
+    await composer.press("Home");
+    await expect(list.getByRole("option", { selected: true })).toContainText("/model");
+    await composer.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(composer).toHaveValue("Preserve this draft");
+    expect(await heard()).toBe("");
+    await model.click();
+    await expect.poll(heard).toBe("/model\n");
+    await expect(composer).toHaveCount(0);
+    await expect(input).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect.poll(heard).toBe("/model\nselected\n");
+    await open();
+    await expect(composer).toHaveValue("Preserve this draft");
+    await composer.press("Control+n");
+    await expect.poll(heard).toBe("/model\nselected\n/effort\n");
+    await open();
+    await expect(composer).toHaveValue("Preserve this draft");
+    await composer.fill("/mo");
+    await expect(list.getByRole("option")).toHaveCount(1);
+    await composer.press("Tab");
+    await expect(composer).toHaveValue("/model ");
+    await composer.pressSequentially("fixture");
+    await composer.press("Enter");
+    await expect.poll(heard).toBe("/model\nselected\n/effort\n/model fixture\n");
+    await open();
+    await expect(composer).toHaveValue("");
+    await composer.fill("/");
+    await composer.press("ArrowDown");
+    await composer.press("Enter");
+    await expect.poll(heard).toBe("/model\nselected\n/effort\n/model fixture\n/effort\n");
+    await open();
+    await composer.fill("/stat");
+    await list.getByRole("option", { name: /status/ }).click();
+    await expect.poll(heard).toContain("/status\n");
+    await open();
+    await expect(composer).toHaveValue("");
+    await composer.fill("/custom");
+    await page.getByRole("button", { name: "Continue in Terminal" }).click();
+    await expect(input).toBeFocused();
+    expect(await heard()).not.toContain("/custom");
+    await input.press("Enter");
+    await expect.poll(heard).toContain("/custom\n");
+    await input.pressSequentially("unsent");
+    await chat.click();
+    await expect(page.locator(".pane-chat-notice")).toContainText("draft in Terminal");
+    await expect(model).toBeDisabled();
+    await composer.press("Control+m");
+    await expect(composer).toHaveValue("");
+    expect(await heard()).not.toContain("unsent");
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");

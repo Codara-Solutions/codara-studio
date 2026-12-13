@@ -1,5 +1,20 @@
 import type { PaneNode, Tab, TerminalAgentSession, TerminalLeaf } from "./types";
 
+export const PANE_CHAT_PICKER_EVENT = "spark:pane-chat-picker";
+
+// A new Chat can be visible before the agent reports a session id. Its
+// composer checks the foreground process and protects the Terminal draft.
+export function requestChatPicker(tabs: Tab[], activeTabId: string | null, picker: "model" | "effort"): boolean {
+  const tab = tabs.find((entry) => entry.id === activeTabId);
+  if (tab?.kind !== "terminal") return false;
+  const composer = document.querySelector(
+    `[data-terminal-pane-id="${CSS.escape(tab.activePaneId)}"] [data-pane-chat-composer]`,
+  );
+  if (!composer) return false;
+  composer.dispatchEvent(new CustomEvent(PANE_CHAT_PICKER_EVENT, { detail: picker }));
+  return true;
+}
+
 // What the model / effort chords act on, resolved from the active tab.
 //
 // Chat and Terminal share a pane. Archived runs have no live agent to

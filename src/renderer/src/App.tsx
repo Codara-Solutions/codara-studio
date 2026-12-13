@@ -157,7 +157,7 @@ import {
   AGENT_WORKTREE_TOAST_GAP_MS,
   agentWorktreeToast,
 } from "./notifications/agent-worktree-toast";
-import { resolveAgentChordTarget } from "./tabs/agentChordTarget";
+import { requestChatPicker, resolveAgentChordTarget } from "./tabs/agentChordTarget";
 import { catchUpAttachment } from "./components/catch-up/catch-up-scope";
 import {
   agentTerminalAnchor,
@@ -6347,6 +6347,7 @@ export default function App() {
       "quickCommands.open": () => requestQuickCommands({ action: "palette" }),
       // CLI menus render inside the terminal. Keep the Chat draft mounted.
       "agent.cycleModel": () => {
+        if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "model")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
         if (target.kind === "terminal" && target.runtime !== "antigravity") {
           tabs.setPaneAgentView(target.paneId, "terminal");
@@ -6368,6 +6369,7 @@ export default function App() {
         );
       },
       "agent.cycleEffort": () => {
+        if (requestChatPicker(visibleWorkbenchTabs, activeVisibleTabId, "effort")) return;
         const target = resolveAgentChordTarget(visibleWorkbenchTabs, activeVisibleTabId);
         if (target.kind === "terminal" && target.runtime !== "antigravity") {
           tabs.setPaneAgentView(target.paneId, "terminal");

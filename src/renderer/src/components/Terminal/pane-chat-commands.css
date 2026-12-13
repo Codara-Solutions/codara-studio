@@ -1,0 +1,42 @@
+.pane-chat { container: pane-chat / size; }
+.pane-chat-editor { position: relative; }
+.pane-chat .pane-command-model, .pane-chat .pane-command-trigger {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 5px 6px; white-space: nowrap;
+}
+.pane-chat .pane-command-model:disabled, .pane-chat .pane-command-trigger:disabled { opacity: .55; }
+.pane-chat .pane-command-trigger[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
+.pane-command-action { margin-left: auto; }
+.pane-chat-controls .pane-command-action + button { margin-left: 0; }
+.pane-command-trigger kbd, .pane-command-heading kbd {
+  padding: 0 4px; background: var(--panel-2); border: 1px solid var(--rule);
+  border-radius: 4px; font: 500 11px/15px var(--font-mono);
+}
+.pane-command-menu {
+  position: absolute; z-index: 1; bottom: calc(100% + 7px); left: 0; width: min(390px, 100%);
+  padding: 5px; background: var(--panel); border: 1px solid var(--rule);
+  border-radius: 13px; box-shadow: var(--shadow-2);
+}
+.pane-command-heading {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 5px 9px 7px; color: var(--ink-dim); font-size: 12px;
+}
+.pane-command-menu [role="listbox"] { overflow: auto; overscroll-behavior: contain; max-height: min(300px, 42cqh); }
+.pane-command-menu button[role="option"] {
+  width: 100%; padding: 9px; display: flex; gap: 8px; align-items: baseline;
+  text-align: left; font-weight: 400;
+}
+.pane-command-menu code { flex: 0 0 99px; font: 500 13px/18px var(--font-mono); color: var(--ink); }
+.pane-command-menu button[aria-selected="true"] { background: var(--hover); color: var(--ink); }
+.pane-command-menu button[aria-selected="true"] code { color: var(--accent); }
+@container pane-chat (width < 530px) {
+  .pane-command-action { display: none; }
+  .pane-chat-controls .pane-command-action + button { margin-left: auto; }
+}
+@container pane-chat (width < 400px) {
+  .pane-command-agent { display: none; }
+  .pane-command-menu button[role="option"] { flex-wrap: wrap; row-gap: 0; }
+}
+@container pane-chat (width < 310px) {
+  .pane-command-trigger span { display: none; }
+}

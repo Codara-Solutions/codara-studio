@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
 import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
@@ -197,7 +198,7 @@ async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Prom
 }
 
 export async function actOnPaneChat(action: PaneChatAction): Promise<string | null> {
-  if (!valid(action) || !action.identity || !["send", "stop", "rewind"].includes(action.kind)) return CHANGED;
+  if (!valid(action) || !action.identity || !["send", "command", "stop", "rewind"].includes(action.kind)) return CHANGED;
   const { paneId } = action;
   if (pending.has(paneId)) return "A message is already on its way.";
   pending.add(paneId);
@@ -206,12 +207,20 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     const stop = action.kind === "stop";
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
     if (!stop && (!text || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
+    const delivery = paneChatDelivery(action.runtime, text);
+    if ((action.kind === "command") !== (delivery !== "message")) return "Check the command in Terminal.";
+    if (action.kind === "command" && (text !== action.text || /[\n\t]/.test(text))) {
+      return "Use a single line for a slash command.";
+    }
+    const input = pty.inputRevision(paneId);
     await prepareTerminalAgentComposer(paneId);
     let result: string | null = CHANGED;
-    const data = stop ? "\x1b" : bracketedPaste(text) + "\r";
+    // A literal slash opens typeahead in CLIs that do not suggest on paste.
+    const data = stop ? "\x1b" : text === "/" ? "/" : bracketedPaste(text) + (delivery === "prefill" ? "" : "\r");
     await inspect(action, (check) => {
       if (check.identity !== action.identity || check.refusal) return;
       if (stop ? check.state !== "working" : check.state !== "idle") return;
+      if (action.kind === "command" && input !== pty.inputRevision(paneId)) return;
       // One write in the same tick as the final check. No deferred Enter.
       pty.write(paneId, data);
       // Undefined marks an injected prompt. The user typed this in the Chat composer.

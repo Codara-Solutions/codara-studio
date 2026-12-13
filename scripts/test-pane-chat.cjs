@@ -47,7 +47,7 @@ const mocks = {
 };
 
 const { outputFiles } = esbuild.buildSync({
-  stdin: { contents: 'export * from "./pane-chat"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen"; export * from "./codex-rewind";', resolveDir: path.join(root, "src/main") },
+  stdin: { contents: 'export * from "./pane-chat"; export * from "../shared/pane-chat-commands"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen"; export * from "./codex-rewind";', resolveDir: path.join(root, "src/main") },
   write: false, platform: "node", format: "cjs", bundle: true, external: [...Object.keys(mocks), "@xterm/headless"],
   supported: { "dynamic-import": false },
   alias: { "@shared": path.join(root, "src/shared") },
@@ -184,6 +184,57 @@ async function checkHistory(runtime, file) {
   await expect(["orphan"], [], false);
 }
 
+async function checkCommands(target, identity) {
+  const { runtime } = target;
+  const submit = text => actOnPaneChat({ ...target, identity, kind: "command", text });
+  const send = text => actOnPaneChat({ ...target, identity, kind: "send", text });
+  const effort = { codex: "/model", pi: "/thinking" }[runtime] ?? "/effort";
+  assert.equal(compiled.exports.paneChatEffort(runtime), effort);
+  const menu = compiled.exports.paneChatCommands(runtime).map(item => item.text);
+  assert.equal(menu[0], "/model");
+  assert.ok(menu.includes(effort));
+  assert.equal(menu.includes("/effort"), effort === "/effort");
+  const expectInput = (text, enter) => {
+    assert.deepEqual(userInput.pop(), writes.at(-1), "the notifier sees the actual user input");
+    assert.deepEqual(writes.pop(), ["demo", "\x1b[200~" + text + "\x1b[201~" + (enter ? "\r" : "")], runtime);
+  };
+  assert.equal(menu.at(-1), "/");
+  assert.equal(await submit("/"), null);
+  assert.deepEqual(writes.pop(), ["demo", "/"], "native typeahead gets one key without Enter");
+  for (const text of [...menu.slice(0, -1), "/model fixture-model", "/model provider/model"]) {
+    assert.ok(await send(text), "never deliver a command as a chat message");
+    assert.equal(await submit(text), null);
+    expectInput(text, true);
+  }
+  for (const text of ["/skill:review test", "/unknown", "/undo", "/rewind", "/compact", "/model /rewind"]) {
+    assert.ok(await send(text));
+    assert.equal(await submit(text), null);
+    expectInput(text, false);
+  }
+  for (const text of ["/tmp/example.txt please", "Explain /model"]) {
+    assert.ok(await submit(text));
+    assert.equal(await send(text), null);
+    expectInput(text, true);
+  }
+  for (const text of ["/model\r", "/model\nnext", "/model\x1b[201~", "/model\tother", "/mo\0del"]) {
+    assert.ok(await submit(text));
+  }
+  for (const value of ["working", "blocked", "done"]) {
+    state.state = value;
+    assert.ok(await submit("/model"));
+  }
+  state.state = "idle";
+  state.lastComposerEditAt = 30;
+  state.lastSubmitAt = 12;
+  assert.ok(await submit("/model"), "foreign draft");
+  state.lastComposerEditAt = 0;
+  change = () => { input++; };
+  assert.ok(await submit("/model"), "a key during the foreground check cancels the command");
+  change = () => {};
+  assert.ok(await actOnPaneChat({ ...target, identity: "old", kind: "command", text: "/model" }));
+  assert.deepEqual(writes, [], "refused commands never write");
+}
+
 async function check() {
   for (const runtime of ["claude", "codex", "pi", "grok", "antigravity"]) {
     const target = { paneId: "demo", runtime, sessionId: id };
@@ -230,6 +281,7 @@ async function check() {
     }
     const { identity } = await readPaneChat(target);
     assert.ok(identity, runtime);
+    await checkCommands(target, identity);
     const send = { ...target, identity, kind: "send", text: "hello\r\nworld\x1b[201~\x03" };
     assert.equal(await actOnPaneChat(send), null);
     assert.deepEqual(userInput.pop(), writes.at(-1), "Catch-up must recognize the Chat submission as typed by the user");

@@ -7,6 +7,7 @@ import Markdown from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
+import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
 
@@ -74,7 +75,8 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
   const identity = snapshot?.identity;
   const changed = draft && draftOwner && identity && draftOwner !== identity;
   const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
-  const canSend = !notice && snapshot?.state === "idle" && !!identity && !!draft.trim() && !sending;
+  const ready = !notice && snapshot?.state === "idle" && !!identity && !sending;
+  const canStop = working && !sending && !!identity && !snapshot?.refusal;
   const fallback = !messages.length;
   const lastPrompt = messages.findLast((message) => message.role === "user");
   const canUndo = !IS_WINDOWS && (runtime === "codex" || runtime === "claude") && !!lastPrompt &&
@@ -178,22 +180,26 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
     return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
   }, [visible, paneId]);
 
-  async function submit(stop: boolean) {
-    if (!identity || sending || (stop ? !working : !canSend)) return;
-    const text = plainTerminalText(draft).trim();
-    const before = runtime === "antigravity" ? screen(paneId) : "";
+  async function submit(action: ComposerAction) {
+    if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
+    const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
+    const before = action.kind === "send" && runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
     setOperation("send");
     const target = { paneId, runtime, sessionId, identity };
-    const refusal = await window.spark.paneChat.act(stop ? { ...target, kind: "stop" } : { ...target, kind: "send", text })
+    const refusal = await window.spark.paneChat.act(action.kind === "stop"
+      ? { ...target, kind: "stop" } : { ...target, kind: action.kind, text })
       .catch(() => "Delivery could not be confirmed. Check Terminal.");
     setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
     onUserInput();
-    if (stop) return;
-    setDraft("");
-    setDraftOwner(null);
+    if (action.kind === "stop") return;
+    if (action.kind === "send" || !action.keepDraft) {
+      setDraft("");
+      setDraftOwner(null);
+    }
+    if (action.kind === "command") return onTerminal();
     setPinned(true);
     setSubmissions((previous) => [...previous.slice(-19), { identity, prompt: text, before }]);
   }
@@ -281,36 +287,15 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
         {IS_WINDOWS ? draft && <div className="pane-chat-editor">
           <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />
           <div className="pane-chat-author">Copy draft to Terminal<CopyMessageControl text={draft} /></div>
-        </div> : <div className="pane-chat-editor">
-          <textarea data-pane-chat-composer="" ref={composer} rows={1} title="Enter to send, Shift + Enter for a new line" maxLength={32000} readOnly={sending}
-            value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setDraftOwner(identity ?? null);
-              setError("");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && confirming) {
-                event.preventDefault();
-                setConfirmUndo(null);
-                return;
-              }
-              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              if (!event.repeat) void submit(false);
-            }} />
-          <div className="pane-chat-controls">
-            <SessionAgentMark agent={runtime} size={15} />
-            <span>{label}</span>
-            <button type="button" title={working ? "Stop generation" : "Send message"} aria-label={working ? "Stop generation" : "Send message"}
-              disabled={working ? sending || !identity || !!snapshot?.refusal : !canSend} onClick={() => void submit(working)}>
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                {working ? <rect x="4" y="4" width="10" height="10" rx="2" fill="currentColor" />
-                  : <path d="M9 15V3m-5 5 5-5 5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />}
-              </svg>
-            </button>
-          </div>
-        </div>}
+        </div> : <PaneChatComposer composer={composer} runtime={runtime} label={label} draft={draft}
+          ready={ready} working={working} canStop={canStop} sending={sending}
+          onChange={(text) => {
+            setDraft(text);
+            setDraftOwner(identity ?? null);
+            setError("");
+          }}
+          onEscape={confirming ? () => setConfirmUndo(null) : undefined}
+          onSubmit={submit} />}
       </footer>
     </section>
   );
