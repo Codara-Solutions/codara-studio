@@ -73,6 +73,7 @@ const Step = React.memo(function Step({ step, live, count }: { step: PaneChatSte
 });
 
 interface Props {
+  paneId?: string;
   messages: SessionTranscriptMessage[];
   turns: PaneChatSnapshot["turns"];
   live: boolean;
@@ -95,7 +96,7 @@ export function Working({ start, activity }: Pick<Props, "start" | "activity">) 
   </div>;
 }
 
-export default function PaneChatTimeline({ messages, turns, live, visible = true, offset = 0, activity, start, onDraft, renderMessage }: Props) {
+export default function PaneChatTimeline({ paneId, messages, turns, live, visible = true, offset = 0, activity, start, onDraft, renderMessage }: Props) {
   const cwd = React.useContext(MarkdownWorkspaceContext);
   const groups = React.useMemo(() => sessionResults(messages, turns), [messages, turns]);
   const byIndex = new Map(turns?.map(turn => [turn.index, turn]));
@@ -159,10 +160,11 @@ export default function PaneChatTimeline({ messages, turns, live, visible = true
       </details>);
       if (final > i) rows.push(renderMessage(messages[final], final));
     }
-    const group = groups.find(row => row.index === i);
+    const group = groups.find(row => row.index === i && row.items.some(item =>
+      item.kind !== "file" || !turn?.files?.some(file => file.path === item.text)));
     if (!active && (turn?.files?.length || group)) rows.push(
       <PaneChatFiles key={"files" + key} files={turn?.files ?? []} onDraft={onDraft}>
-        {group && <ResultsButton groups={groups} group={group} cwd={cwd} />}
+        {group && <ResultsButton paneId={paneId} groups={groups} group={group} cwd={cwd} />}
       </PaneChatFiles>
     );
     i = end;

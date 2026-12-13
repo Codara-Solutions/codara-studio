@@ -573,7 +573,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
         }}>
           {display?.earlier && <EarlierMessages key={generation} paneId={paneId} runtime={runtime} log={log} visible={visible}
             sessionId={sessionId} revision={snapshot?.revision} before={display.earlier} label={label} setPinned={setPinned} />}
-          <PaneChatTimeline key={"timeline:" + identity} messages={messages} turns={display?.turns} live={showLiveWork}
+          <PaneChatTimeline paneId={paneId} key={"timeline:" + identity} messages={messages} turns={display?.turns} live={showLiveWork}
             offset={offset} visible={visible}
             onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
               setDraft(current => current ? current + "\n\n" + text : text);

@@ -57,7 +57,15 @@ function resultLink(value: string, line: string): SessionResult | null {
 function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
   const items = new Map<string, SessionResult>();
   const add = (kind: SessionResult["kind"], value: string) => {
-    if (value && items.size < 24) items.set(value, { kind, text: value });
+    if (!value || items.has(value)) return;
+    if (items.size >= 24) {
+      // A long list of changed source files can precede the actual report.
+      if (kind === "file") return;
+      const source = [...items.values()].find(item => item.kind === "file");
+      if (!source) return;
+      items.delete(source.text);
+    }
+    items.set(value, { kind, text: value });
   };
   const file = (raw: string, recorded = false) => {
     const value = raw.replace(/^\.\//, "");
@@ -69,7 +77,6 @@ function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
   };
   const lines = text.replace(/```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)/g, " ").split(/\r?\n/);
   for (const line of lines) {
-    if (items.size >= 24) break;
     const plain = line.replace(/\*\*|__|`/g, "").replace(/^\s*(?:[-+#]+\s+)?/, "");
     const note = /^(decision|blocker|blocked)\s*[:·-]\s*(.+)/i.exec(plain) ??
       /^\s*\*\*(decision|blocker|blocked)\*\*\s+(.+)/i.exec(line);
