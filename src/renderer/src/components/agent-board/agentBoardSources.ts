@@ -37,6 +37,7 @@ export interface AgentBoardSources {
   branches: Readonly<Record<string, string | null>>;
   /** Closes one terminal pane wherever its workspace is, ending its agent. */
   closePane: ((workspaceId: string, tabId: string, paneId: string) => void) | null;
+  openMachineTab?: (cwd: string, command?: string, session?: import("@shared/machines").MachineAttachment) => void;
   /** Each copy-branch workspace's merge state and last commit, as the rail reads them. */
   worktreeStates: Readonly<Record<string, WorktreeRailState>>;
 }

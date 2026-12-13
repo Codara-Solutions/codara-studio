@@ -29,6 +29,7 @@ import { getHookRpcEnvSafe } from "./hook-rpc";
 import { codaraHome } from "./codara-home";
 import { logMain } from "./file-log";
 import { getConnection, shQuote } from "./remote/connections";
+import type { MachineAttachment } from "@shared/machines";
 import {
   buildRemoteAgentAttach,
   buildRemoteAgentLaunch,
@@ -239,6 +240,7 @@ interface Session {
   agentFlagsReachCli: boolean;
   // The command Codara started the pane with, as given (before its flags).
   startupCommand?: string;
+  remoteSessionName?: string;
   // Revokes the pane's own socket token (SPARK_PANE_TOKEN) once its process
   // is gone, so a leaked copy cannot act for a pane that no longer exists.
   revokePaneAccess?: () => void;
@@ -488,6 +490,7 @@ export interface SpawnOptions {
   // Claude/Codex panes so they don't have to wait for the renderer to type a
   // command after the prompt appears.
   startupCommand?: string;
+  machineAttachment?: MachineAttachment;
   /**
    * Main-process-only policy derived from persisted workspace provenance.
    * Renderer IPC deliberately never accepts this field.
@@ -821,6 +824,10 @@ async function spawnWithSessionLock(
   // Remote workspace pane: the cwd is a ssh://<hostId>/<path> virtual path.
   // Everything local below (shell detection, $PROFILE locks, node-pty) is
   // irrelevant — the host's own login shell runs on an ssh2 PTY channel.
+  if (opts.machineAttachment && (!opts.machineAttachment.hostId ||
+      opts.machineAttachment.hostId !== parseRemotePath(opts.cwd)?.hostId)) {
+    throw new Error("Open this session on its original machine.");
+  }
   if (isRemotePath(opts.cwd)) {
     if (
       opts.nativeCodexProfileId !== undefined ||
@@ -1116,12 +1123,18 @@ async function doSpawnRemote(
   let unbindEarly = () => {};
   const parts = parseRemotePath(opts.cwd);
   if (!parts) throw new Error(`Malformed remote path: ${opts.cwd}`);
+  if (/[\x00-\x1f\x7f]/.test(parts.path)) throw new Error("Invalid terminal folder.");
+  const attachment = opts.machineAttachment;
+  if (attachment && opts.startupCommand) throw new Error("A reconnected session cannot start a second command.");
   const cols = Math.max(1, opts.cols | 0);
   const rows = Math.max(1, opts.rows | 0);
   const conn = await getConnection(parts.hostId);
   // A close that is still ending this pane's old agent session must land
   // before the new pane looks for one, or it kills the new agent.
   await remoteAgentKillSettled(opts.id);
+  if (attachment && (await conn.exec(buildRemoteAgentProbe(opts.id, attachment), { timeoutMs: 8_000 })).code !== 0) {
+    throw new Error("This session ended or is already open elsewhere.");
+  }
   const startup = opts.startupCommand?.trim();
   // The setting only decides whether a new agent starts in tmux. Any other
   // remote pane may be a restored pane whose agent still runs in tmux (the
@@ -1150,7 +1163,7 @@ async function doSpawnRemote(
       };
       return ch;
     }),
-    agentRuntime ? Promise.resolve(false) : remoteAgentSessionAlive(conn, opts.id),
+    attachment || agentRuntime ? Promise.resolve(Boolean(attachment)) : remoteAgentSessionAlive(conn, opts.id),
   ]);
   unbindEarly();
   const agentPane = agentRuntime !== null || reattach;
@@ -1165,6 +1178,7 @@ async function doSpawnRemote(
     cols,
     rows,
     agentPane,
+    attachment,
     endAgentOnKill: () => endRemoteAgentOnKill.delete(opts.id),
     reportExitStatus: machines,
     exitedBeforeBind: exitedEarly,
@@ -1182,6 +1196,7 @@ async function doSpawnRemote(
     lastOutputAt: createdAt,
     lastAttachAt: createdAt,
     agentFlagsReachCli: false,
+    remoteSessionName: attachment?.name,
     cwd: opts.cwd,
     pty: handle,
     webContents: opts.webContents ?? stranded?.webContents ?? null,
@@ -1284,10 +1299,10 @@ async function doSpawnRemote(
         runtime: agentRuntime,
       })
     : reattach
-      ? buildRemoteAgentAttach(opts.id)
+      ? buildRemoteAgentAttach(opts.id, attachment)
       : startup;
   const setup =
-    `cd ${shQuote(parts.path)} && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
+    `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
     (first ? ` && ${first}` : "") +
     "\n";
   channel.write(setup);
@@ -2760,8 +2775,8 @@ export function sessionResourceHomes(id: string) {
 }
 
 // Every live session and the directory it was spawned in (the Machines page).
-export function sessionCwds(): Array<{ id: string; cwd: string | null }> {
-  return [...sessions].map(([id, s]) => ({ id, cwd: s.cwd ?? null }));
+export function sessionCwds(): Array<{ id: string; cwd: string | null; remoteSessionName?: string }> {
+  return [...sessions].map(([id, s]) => ({ id, cwd: s.cwd ?? null, remoteSessionName: s.remoteSessionName }));
 }
 
 // Pids of every live local session's shell.
