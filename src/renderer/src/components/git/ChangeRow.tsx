@@ -130,8 +130,8 @@ export const FOLDER_TEXT_STYLE: React.CSSProperties = {
 };
 
 // One file in a change list, VS Code's way: name, its folder dimmed, the
-// line counts and the status letter. On hover the counts make way for Open,
-// Discard and Stage (Unstage on a staged row); the letter stays, and hovering
+// line counts and the status letter. On hover the counts make way for Open
+// and Discard. Stage and Unstage stay visible, and hovering
 // it says what it means. `React.memo`'d: a status poll rebuilds the file
 // objects, so an untouched row keeps its old `file` reference and skips the
 // render.
@@ -198,35 +198,32 @@ const ChangeRow = React.memo(function ChangeRow({
       </span>
       <span style={FOLDER_TEXT_STYLE}>{shownFolder}</span>
 
-      {actions ? (
-        <span
-          onClick={(e) => e.stopPropagation()}
-          onDoubleClick={(e) => e.stopPropagation()}
-          style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 1 }}
-        >
-          {onOpenFile && file.status !== "deleted" ? (
-            <IconButton title="Open file" onClick={() => onOpenFile(file)} size={20}>
-              <OpenFileIcon />
+      {!actions && <DiffNumbers stat={stat} />}
+      <span
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", gap: 1 }}
+      >
+        {actions && onOpenFile && file.status !== "deleted" ? (
+          <IconButton title="Open file" onClick={() => onOpenFile(file)} size={20}>
+            <OpenFileIcon />
+          </IconButton>
+        ) : null}
+        {staged ? (
+          <IconButton title="Unstage changes" disabled={disabled} onClick={() => onUnstage(file)} size={20}>
+            <MinusGlyph />
+          </IconButton>
+        ) : (
+          <>
+            {actions && <IconButton title="Discard changes" danger size={20} onClick={() => onDiscard(file)}>
+              <UndoIcon />
+            </IconButton>}
+            <IconButton title="Stage changes" disabled={disabled} onClick={() => onStage(file)} size={20}>
+              <PlusGlyph />
             </IconButton>
-          ) : null}
-          {staged ? (
-            <IconButton title="Unstage changes" onClick={() => onUnstage(file)} size={20}>
-              <MinusGlyph />
-            </IconButton>
-          ) : (
-            <>
-              <IconButton title="Discard changes" danger size={20} onClick={() => onDiscard(file)}>
-                <UndoIcon />
-              </IconButton>
-              <IconButton title="Stage changes" onClick={() => onStage(file)} size={20}>
-                <PlusGlyph />
-              </IconButton>
-            </>
-          )}
-        </span>
-      ) : (
-        <DiffNumbers stat={stat} />
-      )}
+          </>
+        )}
+      </span>
       <StatusLetter status={file.status} />
     </div>
   );

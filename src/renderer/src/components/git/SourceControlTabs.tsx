@@ -1,16 +1,23 @@
 import React, { useEffect, useRef } from "react";
 import "./source-control.css";
 
-export type SourceControlTab = "changes" | "issues" | "pull-request" | "stashes";
+// Keep the stored destinations: old Issues, Pull request and Stashes picks
+// still open the same page inside their new parent view.
+export type SourceControlTab = "changes" | "agents" | "issues" | "pull-request" | "stashes";
+type View = "changes" | "agents" | "github";
 
-const TABS: { id: SourceControlTab; label: string; short?: string; hint: string }[] = [
-  { id: "changes", label: "Changes", hint: "Your files, the commit box and the history graph" },
-  { id: "issues", label: "Issues", hint: "Open issues and pull requests in this repository" },
-  { id: "pull-request", label: "Pull request", short: "PR", hint: "This branch's way to main: commit, share for review, checks, merge" },
-  { id: "stashes", label: "Stashes", hint: "Changes put aside to come back to later" },
+const TABS: { id: View; label: string; hint: string }[] = [
+  { id: "changes", label: "Changes", hint: "This checkout, staged files, stashes and history" },
+  { id: "agents", label: "Agents", hint: "Other worktrees, shared files and agent reviews" },
+  { id: "github", label: "GitHub", hint: "This branch's checks, review requests and repository issues" },
 ];
 
-export function sourceControlPanelId(tab: SourceControlTab): string {
+function viewFor(tab: SourceControlTab): View {
+  if (tab === "issues" || tab === "pull-request") return "github";
+  return tab === "stashes" ? "changes" : tab;
+}
+
+function sourceControlPanelId(tab: View): string {
   return `source-control-tabpanel-${tab}`;
 }
 
@@ -20,28 +27,27 @@ export function sourceControlPanelId(tab: SourceControlTab): string {
  * read) names whichever of them is showing.
  */
 export function tabPanelProps(serves: SourceControlTab[], current: SourceControlTab) {
-  const shown = serves.includes(current) ? current : serves[0];
+  const shown = viewFor(serves[0]);
   return {
     role: "tabpanel",
-    id: sourceControlPanelId(shown),
+    id: serves.includes(current) ? sourceControlPanelId(shown) : undefined,
     "aria-labelledby": `source-control-tab-${shown}`,
     hidden: !serves.includes(current),
   } as const;
 }
 
-// The text tab strip at the top of Source Control (DESIGN.md, "Source
-// Control"). Changes is the working view; everything else that used to stack
-// under it sits one click away. Counts are quiet text, never a coloured badge.
 export default function SourceControlTabs({
-  tab,
+  tab: current,
   counts,
   onChange,
 }: {
   tab: SourceControlTab;
-  counts: Partial<Record<SourceControlTab, number | null>>;
+  counts: Partial<Record<View, number>>;
   onChange: (next: SourceControlTab) => void;
 }): React.ReactElement {
-  const refs = useRef(new Map<SourceControlTab, HTMLButtonElement>());
+  const refs = useRef(new Map<View, HTMLButtonElement>());
+  const tab = viewFor(current);
+  const open = (id: View) => onChange(id === "github" ? (current === "issues" ? "issues" : "pull-request") : id);
 
   // A narrow rail can still clip the strip; the selected tab is kept in view.
   // The strip is scrolled by hand: scrollIntoView would also move the rail.
@@ -65,7 +71,7 @@ export default function SourceControlTabs({
     if (next < 0) return;
     event.preventDefault();
     const id = TABS[next].id;
-    onChange(id);
+    open(id);
     refs.current.get(id)?.focus();
   };
 
@@ -89,21 +95,12 @@ export default function SourceControlTabs({
             id={`source-control-tab-${entry.id}`}
             aria-controls={selected ? sourceControlPanelId(entry.id) : undefined}
             tabIndex={selected ? 0 : -1}
-            aria-label={count > 0 ? `${entry.label}, ${count}` : entry.label}
+            aria-label={count > 0 ? `${entry.label}, ${count}${entry.id === "github" ? " failed" : ""}` : entry.label}
             title={entry.hint}
-            onClick={() => onChange(entry.id)}
+            onClick={() => open(entry.id)}
             onKeyDown={onKey}
           >
-            {entry.short ? (
-              <>
-                <span className="scm-tab-long">{entry.label}</span>
-                <span className="scm-tab-short" aria-hidden>
-                  {entry.short}
-                </span>
-              </>
-            ) : (
-              entry.label
-            )}
+            {entry.label}
             {count > 0 ? (
               <span className="scm-tab-count" aria-hidden>
                 {count > 99 ? "99+" : count}

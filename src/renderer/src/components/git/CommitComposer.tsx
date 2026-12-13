@@ -547,8 +547,9 @@ export function GitSyncNote({
     display: "inline-flex",
     alignItems: "center",
     gap: 3,
-    // Gives way before the branch name does on a narrow rail.
-    flex: "0 20 auto",
+    // Drop whole words before shortening the branch name on a narrow rail.
+    containerType: "inline-size",
+    flex: upstream ? "0 200 56px" : "0 200 84px",
     minWidth: 0,
     overflow: "hidden",
     fontFamily: "var(--font-sans)",
@@ -560,7 +561,7 @@ export function GitSyncNote({
   if (!upstream) {
     return (
       <span data-testid="git-sync-note" title="This branch is only on this computer. Push publishes it" style={style}>
-        not published
+        <span className="scm-unpublished">not published</span>
       </span>
     );
   }
@@ -574,7 +575,7 @@ export function GitSyncNote({
       <span aria-hidden style={{ color: "color-mix(in oklab, var(--ok) 80%, var(--muted))" }}>
         ✓
       </span>
-      in sync
+      <span className="scm-synced">in sync</span>
     </span>
   );
 }
