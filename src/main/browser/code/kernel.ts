@@ -59,7 +59,7 @@ export function setBrowserKernelWorkerCode(code: string | null): void {
 function kernelWorkerCode(): string {
   if (workerCodeOverride) return workerCodeOverride;
   if (cachedWorkerCode) return cachedWorkerCode;
-  const candidates = [__dirname, dirname(__dirname)].map((dir) => join(dir, "browser-code-worker.js"));
+  const candidates = [__dirname, dirname(__dirname)].map((dir) => join(dir, "quickjs-worker.js"));
   for (const candidate of candidates) {
     try {
       cachedWorkerCode = readFileSync(candidate, "utf8");
@@ -74,6 +74,7 @@ function kernelWorkerCode(): string {
 export function startBrowserKernel(handlers: BrowserKernelHandlers, limits: Partial<BrowserKernelLimits> = {}): BrowserKernel {
   const worker = new Worker(kernelWorkerCode(), {
     eval: true,
+    workerData: "browser",
     resourceLimits: THREAD_RESOURCE_LIMITS,
     env: {},
   });

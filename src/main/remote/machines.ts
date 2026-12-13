@@ -12,7 +12,7 @@ import {
 } from "@shared/machines";
 import { isRemotePath, parseRemotePath, type RemoteConnectionStatus, type RemoteHostConfig } from "@shared/remote";
 import type { CpuTimes } from "../system-metrics-linux";
-import { buildMachineProbe, machineStatsFrom, parseMachineProbe, type CpuSample } from "./machine-probe";
+import type { CpuSample } from "./machine-probe";
 import { SESSION_STOPPED, buildRemoteAgentSessionKill, remoteAgentSessionName } from "./remote-agents";
 
 // The Machines page: this computer and every SSH host, with size, load, the
@@ -57,6 +57,7 @@ export function createMachinesService(deps: MachinesDeps) {
     if (running) return running;
     const run = (async () => {
       try {
+        const { buildMachineProbe, machineStatsFrom, parseMachineProbe } = await import("./machine-probe");
         const { stdout } = await deps.exec(hostId, buildMachineProbe(), PROBE_TIMEOUT_MS);
         const reading = parseMachineProbe(stdout);
         if (!reading.complete) return readings.get(hostId) ?? null;
