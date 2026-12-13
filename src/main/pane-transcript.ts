@@ -9,6 +9,8 @@ export interface PaneTranscript {
   complete: boolean;
   removed: IndexedMessage[];
   piFinal?: boolean;
+  lastPromptHasImage?: boolean;
+  imagePromptText?: string;
 }
 
 // Keep links through tools and other non-prose entries. Pi can even switch
@@ -20,6 +22,7 @@ export interface TranscriptEntry {
   rollback?: number;
   linkOnly?: boolean;
   imagePrompt?: boolean;
+  imagePromptText?: string;
   piFinal?: boolean;
 }
 
@@ -89,8 +92,15 @@ export function transcriptEntry(
     if (payload.type === "message") {
       validateMessage(payload);
       // An image-only prompt still consumes one rollback turn.
-      entry.imagePrompt = payload.role === "user" && Array.isArray(payload.content) &&
-        payload.content.some(part => record(part) && part.type === "input_image");
+      if (payload.role === "user" && Array.isArray(payload.content) &&
+          payload.content.some(part => record(part) && part.type === "input_image")) {
+        entry.imagePrompt = true;
+        // The native picker shows the chips that Chat strips from captions.
+        // Never reconstruct them from attachment paths or the previous prompt.
+        const last = payload.content.at(-1);
+        if (record(last) && last.type === "input_text" && typeof last.text === "string" &&
+            last.text.length <= MAX_MESSAGE_CHARS && /\[Image #\d+\]/.test(last.text)) entry.imagePromptText = last.text;
+      }
     }
   }
   LINE_PARSERS[runtime](/"type"\s+:|"type":\s/.test(line) ? JSON.stringify(row) : line, state, (message) => {
@@ -137,6 +147,8 @@ export function projectHistory<T extends TranscriptEntry>(
   let parent: string | null | undefined;
   let turns = 0;
   let piFinal: boolean | undefined;
+  let lastPromptHasImage: boolean | undefined;
+  let imagePromptText: string | undefined;
   // Follow the latest leaf backwards. Commit a skipped group only after
   // finding its fork point or the user prompt for the rolled-back turn.
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -160,10 +172,15 @@ export function projectHistory<T extends TranscriptEntry>(
       pending.length = 0;
       visitActive?.(entries[index]);
       piFinal ??= entries[index].piFinal;
+      if (lastPromptHasImage === undefined && (message?.role === "user" || imagePrompt)) {
+        lastPromptHasImage = !!imagePrompt;
+        imagePromptText = entries[index].imagePromptText;
+      }
       if (message) messages.push(message);
       parent = next;
     }
   }
   trim(removed);
-  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, piFinal };
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed,
+    piFinal, lastPromptHasImage, imagePromptText };
 }

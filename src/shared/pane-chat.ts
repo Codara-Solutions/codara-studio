@@ -28,6 +28,8 @@ export interface PaneChatSnapshot {
   /** Equal to the requested revision when the renderer already has these messages. */
   revision?: number;
   state: RuntimeState;
+  /** Codex alone can restore the native attachment along with its caption. */
+  lastPromptHasImage?: boolean;
   activity: string | null;
   /** The exact PTY, foreground process and session observed together. */
   identity: string | null;

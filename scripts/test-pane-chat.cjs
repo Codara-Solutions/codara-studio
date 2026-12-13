@@ -201,8 +201,10 @@ async function checkHistory(runtime, file) {
     append(rollback(-1));
     assert.equal(await read(), null, "bad turn count");
     const image = { type: "message", role: "user", content: [{ type: "input_image" }] };
-    write(user("keep"), { type: "response_item", payload: image }, assistant("image answer"), rollback(1));
-    await expect(["keep"], ["image answer"]);
+    write(user("keep"), { type: "response_item", payload: image }, assistant("image answer"));
+    assert.equal((await read()).lastPromptHasImage, true);
+    append(rollback(1));
+    assert.equal((await expect(["keep"], ["image answer"])).lastPromptHasImage, false);
     return;
   }
   const linked = (row, key, parent) => runtime === "pi" ? { ...row, id: key, parentId: parent }
@@ -783,14 +785,17 @@ async function checkRewind() {
   const rule = "─".repeat(100);
   const placeholder = "\x1b[2mAsk Codex to do anything\x1b[0m";
   const picker = "Browsing transcript · ↑↓/jk scroll · ←→/hl prompts · ^t details · ↵ rewind · esc back";
-  function paint(mode, text = "Check it") {
+  function paint(mode, text = "Check it", shaded = false) {
     const selected = mode === "selected";
     const draft = mode === "reverted";
     const history = draft ? "• Conversation reverted to this point. File changes are unchanged."
       : "\x1b[2m› \x1b[0m" + (selected ? "\x1b[7m" : "") + text + "\r\n  and confirm\x1b[0m";
     const body = draft ? "› " + text + "\r\n  and confirm" : (selected ? "\x1b[2m" : "") + "› " + placeholder;
+    const shade = row => "\x1b[48;2;30;30;30m" + row.replace("\x1b[0m", "") +
+      " ".repeat(100 - row.replace(/\x1b\[\d+m/g, "").length) + "\x1b[0m";
+    const box = shaded ? ["", ...body.split("\r\n"), ""].map(shade) : [rule, body, rule];
     screen.write("\x1b[?1049h\x1b[H\x1b[2J" + history + "\x1b[" + (draft ? 15 : 16) + ";1H" +
-      [rule, body, rule, "  GPT-6.2-Sol default · ~", selected ? picker : "  ? for shortcuts"].join("\r\n") +
+      [...box, "  GPT-6.2-Sol default · ~", selected ? picker : "  ? for shortcuts"].join("\r\n") +
       (selected ? "" : draft ? "\x1b[17;14H" : "\x1b[17;3H"));
   }
   async function reset() {
@@ -844,6 +849,65 @@ async function checkRewind() {
     };
     assert.ok(await actOnPaneChat(await action()));
     assert.deepEqual(keys(), [esc, "\r"], "leave unexpected draft alone");
+    // Codex 0.177 uses a solid fill instead of rules when the terminal
+    // reports a background color. Interruption leaves the composer empty.
+    const outputs = Array.from({ length: 5 }, () => ({ type: "response_item",
+      payload: { type: "function_call_output", output: "x".repeat(1024 * 1024) } }));
+    fs.writeFileSync(file, original + jsonl([...outputs, { type: "event_msg", payload: { type: "turn_aborted" } }]));
+    paint("idle", "Check it", true);
+    await screen.settled();
+    assert.equal(compiled.exports.rewindFrame(screen, prompt), "empty", "solid Codex composer after interrupt");
+    for (const edit of ["\x1b[16;100H ", "\x1b[18;1H ", "\x1b[17;3H\x1b[48;2;30;30;30munsent\x1b[0m"]) {
+      paint("idle", "Check it", true);
+      screen.write(edit + "\x1b[17;3H");
+      await screen.settled();
+      assert.ok(await actOnPaneChat(await action()));
+      assert.deepEqual(keys(), [], "no Escape on a partial fill or a visible draft");
+    }
+    paint("idle", "Check it", true);
+    await screen.settled();
+    onKey = () => paint("selected", "Wrong prompt", true);
+    assert.ok(await actOnPaneChat(await action()));
+    assert.deepEqual(keys(), [esc], "the shaded layout still needs a matching highlighted prompt");
+    paint("idle", "Check it", true);
+    await screen.settled();
+    onKey = data => {
+      if (data === esc) paint("selected", "Check it", true);
+      else if (data === "\r") {
+        fs.writeFileSync(segment, branch);
+        paint("reverted", "Check it", true);
+      } else paint("idle", "Check it", true);
+    };
+    assert.equal(await actOnPaneChat(await action()), null, "resume and rewind a large interrupted turn");
+    assert.deepEqual(keys(), [esc, "\r", "\x15\x15\x15"]);
+    assert.equal(record.transcriptPath, segment);
+    record.transcriptPath = file;
+    const image = { type: "message", role: "user", content: [{ type: "input_image" }] };
+    fs.writeFileSync(file, original + jsonl([{ type: "response_item", payload: image }]));
+    assert.equal((await readPaneChat(target)).lastPromptHasImage, true);
+    assert.ok(await actOnPaneChat(await action()));
+    assert.deepEqual(keys(), [], "an unlabelled image must not rewind the previous turn");
+    image.content.push({ type: "input_text", text: "[Image #1] " + prompt });
+    fs.writeFileSync(file, original + jsonl([{ type: "response_item", payload: image }]));
+    assert.equal((await readPaneChat(target)).lastPromptHasImage, true);
+    onKey = () => paint("selected", "[Image #2] Check it", true);
+    assert.ok(await actOnPaneChat(await action()), "a different image chip is not a match");
+    assert.deepEqual(keys(), [esc]);
+    await reset();
+    onKey = () => paint("selected", "[Image #1] Check it", true);
+    assert.equal(await actOnPaneChat(await action()), null);
+    assert.deepEqual(keys(), [esc], "leave image confirmation and the restored native draft in Terminal");
+    input++;
+    paint("reverted", "[Image #1] Check it", true);
+    await screen.settled();
+    assert.match((await readPaneChat(target)).refusal, /restored draft/);
+    assert.equal((await readPaneChat(target)).rewindInput, undefined, "a restored draft cannot release the handoff");
+    await reset();
+    const { identity } = await readPaneChat(target);
+    assert.equal(await actOnPaneChat({ ...target, identity, kind: "finish-rewind", input }), null);
+    fs.appendFileSync(file, jsonl([line(runtime, "user", prompt)]));
+    assert.equal((await readPaneChat(target)).lastPromptHasImage, false);
+    fs.writeFileSync(file, original);
     daemon = false;
     command = "codex";
     await reset();

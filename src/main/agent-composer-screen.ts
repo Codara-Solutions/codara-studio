@@ -29,6 +29,7 @@ export interface ScreenCell {
   ch: string;
   dim: boolean;
   inverse: boolean;
+  background: number;
 }
 export type ScreenRow = ScreenCell[];
 
@@ -124,13 +125,28 @@ function isCodexFooter(row: ScreenRow): boolean {
   return /\?\s*for\s*shortcuts/i.test(text) || CODEX_LIVE_IDENTITY.some((pattern) => pattern.test(text));
 }
 
-// Codex 0.177 encloses the live composer in rules and can show both a
-// model line and a shortcuts line beneath it.
+// When the terminal reports its background, Codex 0.177 shades the entire
+// box instead of drawing rules. Require both full padding rows and a single
+// continuous fill, so a blank line in a draft cannot act as the bottom edge.
+function shadedCodexBox(rows: readonly ScreenRow[], bottom: number, cols: number) {
+  const background = rows[bottom][0]?.background;
+  if (background === undefined || background < 0 || rows[bottom + 1][0]?.background === background) return null;
+  const padding = (row: ScreenRow) => row.length === cols && row.every(cell => blank(cell) || CODEX_SPARKLES_RE.test(cell.ch));
+  if (!padding(rows[bottom])) return null;
+  let first = bottom;
+  while (first >= 0 && rows[first].length && rows[first].every(cell => cell.background === background)) first--;
+  const top = first + 1;
+  if (top + 2 > bottom || !padding(rows[top]) || rows[top + 1][0]?.ch !== "›") return null;
+  return { first: top + 1, last: bottom - 1 };
+}
+
 export function codexComposerBox(rows: readonly ScreenRow[], cols: number): { first: number; last: number } | null {
   for (let bottom = rows.length - 2; bottom >= Math.max(2, rows.length - 4); bottom--) {
-    if (!isRule(rows[bottom], cols)) continue;
+    const shaded = shadedCodexBox(rows, bottom, cols);
+    if (!shaded && !isRule(rows[bottom], cols)) continue;
     const footer = rows.slice(bottom + 1);
     if (!footer.some(isCodexFooter) || footer.some((row) => row[0]?.ch === "›")) return null;
+    if (shaded) return shaded;
     for (let first = bottom - 1; first >= 1; first--) {
       if (rows[first][0]?.ch === "›" && isRule(rows[first - 1], cols)) return { first, last: bottom - 1 };
       if (isRule(rows[first], cols)) break;
@@ -194,7 +210,8 @@ export function viewportRows(terminal: Terminal): ScreenRow[] {
     if (line) {
       for (let x = 0; x < line.length; x += 1) {
         if (!line.getCell(x, cell) || cell.getWidth() === 0) continue;
-        row.push({ ch: cell.getChars() || " ", dim: cell.isDim() !== 0, inverse: cell.isInverse() !== 0 });
+        row.push({ ch: cell.getChars() || " ", dim: cell.isDim() !== 0, inverse: cell.isInverse() !== 0,
+          background: cell.getBgColor() });
       }
     }
     rows.push(row);
