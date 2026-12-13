@@ -313,6 +313,33 @@ async function main() {
     });
 
     // ── Local work ────────────────────────────────────────────────────────
+    await check("a changed branch, existing checkout and pending Git autostash all stay", async () => {
+      const switched = mergedWorktree("switched");
+      git(switched.dir, ["switch", "-q", "-c", "feature/also-merged"]);
+      assert.equal((await stateOf(switched.id)).autoRemoveMerged, undefined);
+      await assertStays(switched, /branch changed/);
+      assert.ok(branchExists(repo, "feature/also-merged"));
+      const checkout = mergedWorktree("existing", { mode: "checkout" });
+      assert.equal((await stateOf(checkout.id)).autoRemoveMerged, undefined);
+      await assertStays(checkout, /manual review/);
+      const pending = mergedWorktree("pending");
+      const marker = path.join(git(pending.dir, ["rev-parse", "--absolute-git-dir"]), "MERGE_AUTOSTASH");
+      const saved = git(pending.dir, ["rev-parse", "HEAD"]);
+      fs.writeFileSync(marker, saved + "\n");
+      await assertStays(pending, /autostash.*Recover/);
+      assert.equal(fs.readFileSync(marker, "utf8").trim(), saved);
+    });
+
+    await check("automatic cleanup leaves a setup waiting for approval in place", async () => {
+      const entry = mergedWorktree("waiting-setup");
+      const worktreeSetup = { get: async () => ({ state: "awaiting-approval" }) };
+      const result = await auto(entry.id, ON, { ...deps, worktreeSetup });
+      assert.equal(result.status, "refused");
+      assert.match(result.message, /setup.*awaiting-approval/);
+      assert.ok(fs.existsSync(entry.dir));
+      assert.ok(branchExists(repo, entry.branch));
+    });
+
     await check("uncommitted, untracked and kept ignored files all hold it, and survive", async () => {
       const tracked = mergedWorktree("dirty-tracked");
       fs.writeFileSync(path.join(tracked.dir, "dirty-tracked.txt"), "edited\n");
@@ -400,6 +427,9 @@ async function main() {
     });
 
     await check("a worktree with no commit of its own is not merged work: never on its own", async () => {
+      const sameSecond = worktree("same-second");
+      assert.equal((await stateOf(sameSecond.id)).autoRemoveMerged, undefined, "a recent base commit is not the worktree's own work");
+      await assertStays(sameSecond, /Nothing was ever committed/);
       const entry = worktree("empty", { createdAt: new Date(Date.now() + 5_000).toISOString() });
       const state = await stateOf(entry.id);
       assert.equal(state.merge, "empty");

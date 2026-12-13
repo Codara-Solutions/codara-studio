@@ -1196,6 +1196,11 @@ export async function commitSubjectsBetween(
 }
 
 const IN_PROGRESS_MARKERS: ReadonlyArray<readonly [string, string]> = [
+  // MERGE_AUTOSTASH can outlive MERGE_HEAD. The saved changes are local
+  // to this checkout, unlike ordinary entries in the shared stash list.
+  ["MERGE_AUTOSTASH", "merge autostash"],
+  ["rebase-merge/autostash", "rebase autostash"],
+  ["rebase-apply/autostash", "rebase autostash"],
   ["MERGE_HEAD", "merge"],
   ["rebase-merge", "rebase"],
   ["rebase-apply", "rebase"],

@@ -1542,7 +1542,15 @@ review all your repositories.
   checkouts of existing branches, unstarted work, changed branches, local
   files that would need archiving, and worktrees from older sessions
   (`WORKTREE_NOT_YOURS`). A missing worktree can return `WORKTREE_NOT_FOUND`.
-  Each path gets a result. Leave skipped paths in place. This action never
+  Studio checks the identity of both the folder and its Git metadata.
+  It skips aliases, replacements at the same path and older checkouts
+  without a recorded identity. If Studio, a dev server, another workspace
+  or a setup task uses the checkout, Studio keeps it (`WORKTREE_IN_USE`).
+  Unfinished Git operations and temporary autostashes also block removal.
+  A squash match based only on file contents needs proof that the last
+  commit was pushed.
+  Each skipped path returns a `code`, `reason` and `next` action, including
+  during a dry run. Leave skipped paths in place. This action never
   opens a picker or switches to general cleanup.
 - `action: "scan"` (the default) only reads. For every worktree of every
   repository behind your workspaces (not the main checkouts) it returns the

@@ -100,6 +100,7 @@ import {
   gateCaller,
   getAgentWorktreeSetup,
   listAgentWorktrees,
+  cleanupOwnWorktree,
   removeAgentWorktree,
   scanProcessesUnderCwd,
   type AgentWorktreeDeps,
@@ -3159,6 +3160,8 @@ function worktreeDeps(): AgentWorktreeDeps {
     sessionKey: liveAgentKey,
     sessionCwd: (paneId) => pty.sessionCwd(paneId),
     sessionsUnderCwd: (dir) => pty.sessionsUnderCwd(dir),
+    appPaths: () => [process.cwd(), app.getAppPath(), codaraHome()],
+    runningServers: (workspaceId) => serversService().keeper().runningCount(workspaceId),
     listRendererTerminals: async () => {
       try {
         return await listStudioTerminals();
@@ -3488,11 +3491,7 @@ async function handleWorktreeCleanup(params: Record<string, unknown>, id: JsonRp
       const results = [];
       for (const path of new Set(items.map((item) => item.path))) {
         if (clientGone(res)) break;
-        const outcome = await removeAgentWorktree(caller, { path, mine: true, dryRun: params.dryRun === true }, deps);
-        results.push(outcome.ok
-          ? { path, ...outcome }
-          : { path, skipped: true, code: outcome.code, blockers: outcome.blockers,
-              reason: outcome.code === "WORKTREE_NOT_YOURS" ? "This session did not create that branch." : outcome.error });
+        results.push(await cleanupOwnWorktree(caller, path, params.dryRun === true, deps));
       }
       return successResponse(id, { results, note: "Branches kept. Leave skipped worktrees in place." });
     }
