@@ -162,9 +162,10 @@ process.stdin.on("data", (data) => {
   hook("UserPromptSubmit", { prompt: sent });
   status("state=working");
   if (process.env.FIXTURE_WORK && !waiting && sent.startsWith("Keep")) {
-    function run(id, name, input, content) {
+    function run(id, name, input, content, patch) {
       const row = (type, block) => fs.appendFileSync(transcript_path, JSON.stringify({
         type, sessionId: session_id, timestamp: new Date().toISOString(), message: { role: type, content: [block] },
+        toolUseResult: type === "user" && patch ? { structuredPatch: patch } : undefined,
       }) + "\n");
       row("assistant", { type: "tool_use", id, name, input });
       row("user", { type: "tool_result", tool_use_id: id, is_error: false, content });
@@ -173,7 +174,18 @@ process.stdin.on("data", (data) => {
     run("read", "Read", { file_path: "src/chat/Composer.tsx" }, "private contents of the read");
     record("assistant", "The draft is local to the composer. I’ll move it to the session and test both directions.");
     run("draft", "Edit", { file_path: "src/chat/Composer.tsx", old_string: "const draft = useDraft();",
-      new_string: "const draft = useDraft(session.id);\nuseSaveDraft(session.id, draft);" }, "Edit applied");
+      new_string: "const draft = useDraft(session.id);\nuseSaveDraft(session.id, draft);" }, "Edit applied", [
+        { oldStart: 12, oldLines: 9, newStart: 12, newLines: 12, lines: [
+          " export function Composer({ session }: Props) {", "   const editor = useRef(null);", " ",
+          "-  const draft = useDraft();", "+  const draft = useDraft(session.id);", "+  const ready = session.isConnected;", " ",
+          "   async function submit() {", "-    if (!draft.text) return;", "+    if (!ready || !draft.text.trim()) return;",
+          "     await session.send(draft.text);", "+    draft.clear();", "   }", "+  useSaveDraft(session.id, draft);",
+        ] },
+        { oldStart: 34, oldLines: 8, newStart: 37, newLines: 9, lines: [
+          "   return (", "     <TextArea", "       ref={editor}", "-      defaultValue={draft.text}",
+          "+      value={draft.text}", "+      onChange={draft.update}", "       onSubmit={submit}", "     />", "   );", " }",
+        ] },
+      ]);
     run("test", "Edit", { file_path: "tests/chat.spec.ts", old_string: "await openChat();",
       new_string: "await openChat();\nawait switchToTerminal();\nawait expectDraft(text);" }, "Edit applied");
     run("check", "Bash", { command: "npm test -- chat" }, "14 passed in 1.8s");
@@ -340,7 +352,7 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(chat.getByText(/Drafts now follow/)).toBeVisible();
     const files = chat.locator(".chat-changes");
     await expect(files).toContainText("2 changed files");
-    await expect(files).toContainText("+4−1");
+    await expect(files).toContainText("+9−3");
     await expect(chat.getByText("Waiting for the turn to finish.")).toBeHidden();
     await expect(files).toBeVisible();
     await shot("reply");
@@ -354,13 +366,41 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await shot("changes");
     await files.getByText("Open diff").click();
     const diff = page.getByRole("dialog", { name: "Recorded changes" });
-    await expect(diff.locator("[data-line=add]")).toHaveCount(4);
-    await expect(diff.locator("[data-line=remove]")).toHaveText("-const draft = useDraft();\n");
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-diff.png"), scale: "css" });
+    await expect(diff.locator("[data-line=add]")).toHaveCount(7);
+    await expect(diff.locator("[data-line=remove] .rd-code").first()).toHaveText("const draft = useDraft();");
+    expect(await diff.locator("[data-line=add]").first().locator("mark").allTextContents().then(parts => parts.join(""))).toBe("session.id");
+    await expect(diff.locator("[data-line=add] .rd-gutter").first()).toContainText("15");
+    const capture = async (label: string) => {
+      if (!SHOTS) return;
+      await page.mouse.move(1, 1);
+      await page.screenshot({ path: join(SHOTS, SET + "-" + label + ".png"), scale: "css" });
+    };
+    await capture("diff");
+    await diff.getByRole("button", { name: "Unified diff" }).click();
+    await expect(diff.locator("[data-split=false]")).toBeVisible();
+    await capture("unified");
+    await diff.getByRole("button", { name: "Mark viewed" }).click();
+    await expect(diff.getByText("1 of 2 viewed")).toBeVisible();
+    await expect(diff.locator("[data-line=add]")).toHaveCount(2);
+    await expect(diff.locator("[data-line=add] .rd-gutter").first()).toHaveText("+");
+    await page.keyboard.press("k");
+    await expect(diff.getByRole("button", { name: "Viewed", exact: true })).toBeVisible();
+    await diff.getByRole("button", { name: "Split diff" }).click();
+    await page.setViewportSize({ width: 660, height: 680 });
+    await expect(diff.getByRole("combobox")).toHaveValue("src/chat/Composer.tsx");
+    await expect(diff.locator("[data-split=false]")).toBeVisible();
+    expect(await diff.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.setViewportSize({ width: 1400, height: 900 });
     await page.keyboard.press("Escape");
     await expect(diff).toBeHidden();
     await chat.evaluate(el => { el.style.width = "280px"; });
     expect(await files.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await composer.fill("Preserve me.");
+    await files.getByText("tests/chat.spec.ts").click();
+    await expect(diff.locator(".rd-full")).toHaveText("tests/chat.spec.ts");
+    await diff.getByRole("button", { name: /Quote in Chat: .*switchToTerminal/ }).click();
+    await expect(diff).toBeHidden();
+    await expect(composer).toHaveValue("Preserve me.\n\ntests/chat.spec.ts (added in this reply)\n> await switchToTerminal();\n");
     await files.getByText("tests/chat.spec.ts").click();
     await expect(diff).toBeVisible();
     await diff.getByRole("button", { name: "Close diff" }).click();

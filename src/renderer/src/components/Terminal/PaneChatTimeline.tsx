@@ -63,6 +63,7 @@ interface Props {
   live: boolean;
   start?: number;
   activity?: string | null;
+  onDraft?: (text: string) => void;
   renderMessage(message: SessionTranscriptMessage, index: number): React.ReactNode;
 }
 
@@ -73,7 +74,7 @@ export function Working({ start, activity }: Pick<Props, "start" | "activity">) 
   </div>;
 }
 
-export default function PaneChatTimeline({ messages, turns, live, activity, start, renderMessage }: Props) {
+export default function PaneChatTimeline({ messages, turns, live, activity, start, onDraft, renderMessage }: Props) {
   const byIndex = new Map(turns?.map(turn => [turn.index, turn]));
   const rows: React.ReactNode[] = [];
   for (let i = 0; i < messages.length;) {
@@ -123,7 +124,7 @@ export default function PaneChatTimeline({ messages, turns, live, activity, star
       </details>);
       if (final > i) rows.push(renderMessage(messages[final], final));
     }
-    if (!active && turn?.files?.length) rows.push(<PaneChatFiles key={"files" + key} files={turn.files} />);
+    if (!active && turn?.files?.length) rows.push(<PaneChatFiles key={"files" + key} files={turn.files} onDraft={onDraft} />);
     i = end;
   }
   return <>{rows}</>;
