@@ -455,41 +455,127 @@
   --warn: #e5c07b;
 }
 
-/* Graphite: neutral black-grey, the rails darkest and the work area one step
-   up, and one teal accent whatever the workspace colour (the workspace keeps
-   its colour on its own tile). --theme-accent is what applyWorkspaceAccent
-   uses in place of the workspace colour; only a theme with one fixed accent
-   sets it. DESIGN.md, "Soft depth, edge to edge". */
+/* Graphite reserves the stepped rail surface for workspace folders.
+   The rest of the navigation sits directly on its panel. */
 :root[data-theme="graphite"] {
   color-scheme: dark;
+  --theme-accent: #818cf0;
 
-  --theme-accent: #2aa298;
+  --bg: #0f1011;
+  --panel: #090a0b;
+  --panel-2: #1b1c1f;
+  --panel-3: #27282c;
+  --ink: #ececef;
+  --ink-dim: #b5b6be;
+  --muted: #9b9ba5;
+  --muted-2: #93949e;
+  --ok: #74be99;
+  --danger: #ed8585;
+  --info: #85b7e5;
+  --warn: #dcaf70;
 
-  --bg: #121214;
-  --panel: #0b0b0c;
-  --panel-2: #1b1b1e;
-  --panel-3: #26262a;
-
-  --ink: #ededef;
-  --ink-dim: #b8b8be;
-  /* Both muted tiers clear 4.5:1 on every Graphite surface, --panel-3
-     included (4.64 for --muted-2). */
-  --muted: #9a9aa3;
-  --muted-2: #8e8e97;
-
-  --rule: #232326;
-  --rule-strong: #3a3a3f;
-  --rule-soft: #19191b;
-
+  --rule: #232427;
+  --rule-strong: #36383d;
+  --rule-soft: #1b1c1f;
   --hover: color-mix(in oklab, var(--ink) 4%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 7%, transparent);
-  --shadow-1: 0 8px 22px rgb(0 0 0 / 0.5);
-  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
 
-  /* The rails are near black, where a drop barely shows: a group's step is a
-     little larger and a faint top highlight carries its edge. */
-  --group-surface: color-mix(in oklab, var(--ink) 4.5%, var(--panel));
-  --group-shadow: inset 0 1px 0 oklch(1 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.5);
+  --radius-control: 6px;
+  --radius-surface: 8px;
+  --tab-radius: var(--radius-control);
+  --terminal-pane-radius: 10px;
+  --group-surface: var(--panel);
+  --segment-track: var(--panel);
+  --segment-face: var(--panel-2);
+  --workspace-name-weight: 500;
+  --workspace-selected: var(--panel-3);
+  --pane-focus-edge: var(--rule-strong);
+  --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
+  --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
+  /* These can be joined in a single comma-separated box-shadow value. */
+  --lift-hi: inset 0 0 transparent;
+  --well: inset 0 0 transparent;
+  --raise-shadow: 0 0 transparent;
+  --group-shadow: 0 0 transparent;
+}
+
+/* Keep tab geometry fixed for the reorder planner. Each group member
+   continues the colour line through the gap to its next neighbour. */
+:root[data-theme="graphite"] .spark-tab:not(.spark-tab--active, :hover, :active) {
+  background: transparent;
+}
+:root[data-theme="graphite"] .spark-tab--active:not([data-preview-editor]) {
+  background: var(--panel-3);
+}
+:root[data-theme="graphite"] .spark-tab-group-chip {
+  border-radius: var(--radius-control);
+}
+:root[data-theme="graphite"] :is(.spark-tab-group-chip, .spark-tab[data-tab-group])::before {
+  top: auto;
+  height: 2px;
+  background: color-mix(in oklab, var(--tab-group-color) 65%, transparent);
+  border: none;
+  border-radius: 0;
+}
+:root[data-theme="graphite"] .spark-tab-group-chip::before {
+  bottom: calc((22px - var(--tab-h)) / 2 - 3px);
+  border-start-start-radius: 2px;
+  border-end-start-radius: 2px;
+}
+:root[data-theme="graphite"] .spark-tab[data-tab-group]::before {
+  bottom: -4px;
+}
+:root[data-theme="graphite"] :is(.spark-tab[data-group-last="true"], .spark-tab-group-chip[data-collapsed="true"])::before {
+  border-start-end-radius: 2px;
+  border-end-end-radius: 2px;
+}
+
+:root[data-theme="graphite"] :is(.spark-section-label, .spark-workspace-folder-label) {
+  font-size: 12px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  text-transform: none;
+}
+:root[data-theme="graphite"] .spark-workspace-folder:not([data-workspace-group-id=""]) {
+  --group-surface: #151619;
+}
+:root[data-theme="graphite"] .spark-workspace-folder-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: color-mix(in oklab, var(--folder-ink, var(--ink-dim)) 68%, var(--ink-dim));
+}
+:root[data-theme="graphite"] .rail-view-switch__track {
+  border-color: transparent;
+}
+:root[data-theme="graphite"] .spark-workspace-tile:not([data-editing]) {
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme="graphite"] .spark-rail-row[data-active] .spark-workspace-tile:not([data-editing]) {
+  color: var(--folder-ink, var(--ink));
+}
+:root[data-theme="graphite"] .spark-workspace-tile > svg { width: 14px; height: 14px; }
+:root[data-theme="graphite"] .system-meters-pill:not(:hover, [data-open]) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-theme="graphite"] .catch-up__pin {
+  border-color: transparent;
+  padding-inline: 0;
+}
+:root[data-theme="graphite"] .catch-up__pin button:not(:hover) {
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme="graphite"] .pane-chat-editor {
+  border-radius: 14px;
+  box-shadow: none;
+}
+:root[data-theme="graphite"] .pane-chat-prompt {
+  border-radius: var(--terminal-pane-radius);
+  background: var(--panel-2);
 }
 :root[data-theme="graphite"] :is(.settings-dialog-surface, .agent-capabilities-surface, .st-acct-picker, .st-acct-menu) {
   --st-faint: var(--muted);
@@ -5551,6 +5637,30 @@ a { color: inherit; }
   .spark-workspace-switch-hud.is-leaving {
     opacity: 0;
   }
+}
+
+.spark-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+.spark-workspace-folder-label {
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--folder-ink, var(--ink-dim));
+}
+.spark-workspace-tile {
+  color: var(--tile-accent);
+  background: color-mix(in oklab, var(--tile-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--tile-accent) 24%, transparent);
+}
+.spark-rail-row[data-active] .spark-workspace-tile {
+  color: var(--tile-ink);
+  background: var(--tile-accent);
+  box-shadow: none;
 }
 
 /* ── Workspace rail icon tile ────────────────────────────────────────────────

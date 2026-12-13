@@ -177,13 +177,9 @@ export function SectionHeader({
           </span>
         )}
         <span
-          className={hideLabel ? "spark-sr-only" : undefined}
+          className={hideLabel ? "spark-sr-only" : "spark-section-label"}
           style={{
             fontFamily: "var(--font-sans)",
-            fontSize: 10,
-            fontWeight: 700,
-            letterSpacing: "0.15em",
-            textTransform: "uppercase",
             color: hover ? "var(--ink-dim)" : "var(--muted)",
             whiteSpace: "nowrap",
             minWidth: 0,

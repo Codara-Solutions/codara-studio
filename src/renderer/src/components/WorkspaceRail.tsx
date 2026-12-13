@@ -8,7 +8,7 @@ import type {
   WorkspaceGroup,
 } from "@shared/types";
 import type { GitHubWorkQueueItem } from "@shared/github";
-import { WORKSPACE_COLORS } from "@shared/workspace-colors";
+import { WORKSPACE_COLORS, workspaceAccentInk } from "@shared/workspace-colors";
 import type { SharedGitStatus } from "../git/useSharedGitStatus";
 import type { SourceRepo } from "../git/useSourceRepo";
 import type { ChatStatusTone } from "./chat/timeline";
@@ -1672,6 +1672,7 @@ function WorkspaceFolder({
         position: "relative",
         marginBottom: 8,
         padding: 4,
+        ["--folder-ink" as string]: group ? readableAccent : undefined,
         borderRadius: "var(--radius-surface, 10px)",
         // A folder is one soft surface a step lighter than the rail, not an
         // outlined box (DESIGN.md, "Soft depth, edge to edge"); the border
@@ -1762,20 +1763,16 @@ function WorkspaceFolder({
           <button
             type="button"
             onClick={onToggle}
+            className="spark-workspace-folder-label"
             style={{
               minWidth: 0,
               flex: 1,
               appearance: "none",
               border: "none",
               background: "transparent",
-              color: readableAccent,
               textAlign: "left",
               padding: 0,
               fontFamily: "inherit",
-              fontSize: 10,
-              fontWeight: 750,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -1788,14 +1785,10 @@ function WorkspaceFolder({
         ) : (
           <span
             title={name}
+            className="spark-workspace-folder-label"
             style={{
               minWidth: 0,
               flex: 1,
-              color: "var(--ink-dim)",
-              fontSize: 10,
-              fontWeight: 750,
-              letterSpacing: "0.08em",
-              textTransform: "uppercase",
               whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
@@ -2555,7 +2548,7 @@ function WorkspaceRow({
   const background = rowPressed
     ? "var(--press, color-mix(in oklab, var(--ink) 12%, transparent))"
     : active
-      ? `color-mix(in oklab, ${accent} 14%, var(--panel))`
+      ? `var(--workspace-selected, color-mix(in oklab, ${accent} 14%, var(--panel)))`
       : editing
         ? `color-mix(in oklab, ${accent} 9%, var(--panel))`
         : rowHover
@@ -2678,6 +2671,7 @@ function WorkspaceRow({
         <button
           type="button"
           data-testid="workspace-icon-tile"
+          data-editing={editing || undefined}
           className={working ? "spark-workspace-tile is-working" : "spark-workspace-tile"}
           onClick={(e) => {
             e.stopPropagation();
@@ -2696,11 +2690,8 @@ function WorkspaceRow({
           style={{
             appearance: "none",
             position: "relative",
-            // A fixed 20px tile in every state. Active flips to a solid fill
-            // with dark ink; resting keeps a faint tinted well. No glow: the
-            // fill is the whole selection cue. While an agent works, a thin
-            // ring in the workspace color breathes just outside the tile
-            // (see .spark-workspace-tile.is-working) — quiet, not a spinner.
+            // The color editor and working ring use the workspace color even
+            // when the theme sets a fixed app accent.
             width: 20,
             height: 20,
             flex: "0 0 20px",
@@ -2709,15 +2700,8 @@ function WorkspaceRow({
             borderRadius: 6,
             display: "grid",
             placeItems: "center",
-            color: active ? "var(--accent-ink, #14110d)" : accent,
-            background: active
-              ? accent
-              : `color-mix(in oklab, ${accent} 14%, transparent)`,
-            boxShadow: editing
-              ? `0 0 0 2px color-mix(in oklab, ${accent} 30%, transparent)`
-              : active
-                ? "none"
-                : `inset 0 0 0 1px color-mix(in oklab, ${accent} 24%, transparent)`,
+            boxShadow: editing ? `0 0 0 2px color-mix(in oklab, ${accent} 30%, transparent)` : undefined,
+            ["--tile-ink" as string]: active && accent.startsWith("#") ? workspaceAccentInk(accent) : "var(--accent-ink)",
             ["--tile-accent" as string]: accent,
             cursor: "default",
             overflow: "visible",
@@ -2882,7 +2866,7 @@ function WorkspaceRow({
               title={missing ? `${ws.name}: folder not found at ${ws.cwd}` : ws.name}
               style={{
                 fontSize: 12,
-                fontWeight: 600,
+                fontWeight: "var(--workspace-name-weight, 600)",
                 color: missing ? "var(--muted)" : active ? "var(--ink)" : "var(--ink-dim)",
                 whiteSpace: "nowrap",
                 overflow: "hidden",

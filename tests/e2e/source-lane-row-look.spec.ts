@@ -194,6 +194,12 @@ test(`${theme}: this checkout's tint, the focus outline and the hover band are o
       const ownRow = own.locator(".lane-row");
       await expect(own.getByTestId("source-lane-size")).toHaveText("+783,968−797*", { timeout: 60_000 });
       await expect(own.locator(".lane-tag")).toHaveText("this checkout");
+      const first = lanes.locator(".lane:has(~ .lane)").first();
+      const divider = await first.evaluate(row => {
+        const surface = row.hasAttribute("data-own") ? row.querySelector(".lane-head")! : row;
+        return getComputedStyle(surface, "::before").boxShadow;
+      });
+      expect(divider).toContain("inset");
       await expect(page.locator('[data-testid="source-lane"][data-lane-branch="chore/raw-dump"]').getByTestId("source-lane-size")).toHaveText("+0+*");
       await page.evaluate(() => {
         for (const token of ["--motion-fast", "--motion"]) document.documentElement.style.setProperty(token, "0s");

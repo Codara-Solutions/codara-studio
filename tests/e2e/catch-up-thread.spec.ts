@@ -1109,6 +1109,14 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     const brief = panel.getByTestId("catch-up-brief");
     await expect(brief).toContainText("Check project order.");
     await expect(brief).toContainText("Both checks passed.");
+    await brief.getByText("Both checks passed.", { exact: true }).click();
+    // A successful scroll can still be invisible if both keyframes are transparent.
+    await expect.poll(() => reply.evaluate((article) => {
+      const ctx = document.createElement("canvas").getContext("2d")!;
+      ctx.fillStyle = getComputedStyle(article).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      return ctx.getImageData(0, 0, 1, 1).data[3];
+    }), { timeout: 1_400 }).toBeGreaterThan(0);
     await expect(panel.getByTestId("catch-up-exchange")).toHaveCount(0);
     await expect(panel.getByTestId("catch-up-pin")).toContainText("Pinned by Claude");
     await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toBeVisible();
