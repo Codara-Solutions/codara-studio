@@ -17,6 +17,15 @@ export const PI_LAUNCH_COMMAND = "pi";
 // own Google sign-in, typed into an ordinary shell, Settings' startup flags
 // added by the pane's `agy` function. Codara never runs it non-interactively.
 export const ANTIGRAVITY_LAUNCH_COMMAND = "agy";
+
+export const SESSION_LAUNCHERS = [
+  ["claude", CLAUDE_LAUNCH_COMMAND],
+  ["codex", CODEX_LAUNCH_COMMAND],
+  ["grok", GROK_LAUNCH_COMMAND],
+  ["pi", PI_LAUNCH_COMMAND],
+  ["antigravity", ANTIGRAVITY_LAUNCH_COMMAND],
+] as const;
+
 // A new Antigravity pane's restore pointer has no conversation id: agy picks
 // it, and `--continue` reopens its latest conversation. The pointer's id is
 // this fixed word. A pane resumed from the session picker keeps the

@@ -117,5 +117,6 @@
 }
 @container pane-chat (width < 310px) {
   .pane-chat-controls { gap: 2px; }
-  .pane-command-model .ss-mark-icon { display: none; }
+  .pane-command-model > span:not(.ss-mark-icon) { display: none; }
+  .pane-command-model .ss-mark-icon { flex: none; }
 }
