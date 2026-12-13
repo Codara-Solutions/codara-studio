@@ -29,7 +29,7 @@ export interface JsonlReadOptions {
    * caller yield (or pause) without the reader holding more than the current
    * chunk; returning false stops the read at the line just handed over.
    */
-  onLine: (line: string, endOffset: number) => void | boolean | Promise<void | boolean>;
+  onLine: (line: string, endOffset: number, startOffset: number) => void | boolean | Promise<void | boolean>;
 }
 
 /**
@@ -90,8 +90,9 @@ export async function readJsonlLines(
           pieces = [];
           pieceBytes = 0;
           lines += 1;
+          const startOffset = committed;
           committed = lineEnd;
-          const verdict = await options.onLine(text.endsWith("\r") ? text.slice(0, -1) : text, lineEnd);
+          const verdict = await options.onLine(text.endsWith("\r") ? text.slice(0, -1) : text, lineEnd, startOffset);
           if (verdict === false) break outer;
         }
         committed = lineEnd;

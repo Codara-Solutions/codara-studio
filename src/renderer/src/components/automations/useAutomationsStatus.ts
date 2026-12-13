@@ -39,7 +39,7 @@ export function useAutomationsStatus(workspaceId: string): AutomationsStatus {
     refresh();
     const unsubscribe = window.spark.orchestration.onEvent((event) => {
       if (event.type === "automation.updated" || event.type === "automation.iteration") refresh();
-    });
+    }, "updates");
     return () => {
       disposed = true;
       unsubscribe();

@@ -1425,7 +1425,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
                   active={isActive}
                   onUserInput={bundle.onUserInput}
-                  onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")}
+                  onPaneAgentView={onPaneAgentView}
                 />
               </React.Suspense>
             ) : null}

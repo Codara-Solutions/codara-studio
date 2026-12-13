@@ -825,6 +825,7 @@ None of these are in the registry.
 | `smoke-claude-live-slot-hotswap.cjs` (`npm run smoke:claude-hotswap`) | `claude` on `PATH`. No subscription or network: it runs a real Claude Code session against a local mock API, switches Codara's live slot from one account to another between two turns, and checks that the next request carries the new account's token. On macOS it creates and then deletes one Keychain item named after its temporary slot. |
 | `live-github-push-watch-probe.cjs` | Network access and a signed-in `gh`. |
 | `remote-access-e2e.mjs` with `remote-test-client.mjs` (`npm run test:remote-access-e2e`) | Nothing extra. It starts the real remote-access service over a temp home and drives it the way the phone does. |
+| `profile-pane-chat.cjs` | Run `CODARA_PROFILE_PANE_CHAT=1 node scripts/test-pane-chat.cjs` with headless Playwright Chromium installed. It opens a synthetic 1,000-turn conversation, measures input and tail readiness on each switch, checks transferred message counts and browses older pages. |
 | `profile-session-index.cjs` | Nothing extra. It builds the agent session index from this computer's real transcripts into a temp folder (reading them only) and prints the time, peak memory, index size and search times. `--pace interactive` measures a pass you start; `--claude DIR` and the like point it at other folders. |
 
 ## Tooling

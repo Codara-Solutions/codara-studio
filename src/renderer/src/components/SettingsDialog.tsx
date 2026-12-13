@@ -3960,7 +3960,7 @@ function RunsSettings({
           void refresh();
         }, 300);
       }
-    });
+    }, "updates");
     return () => {
       off();
       // Drop any pending debounced refresh so it can't fire post-unmount.

@@ -28,12 +28,18 @@ let store: CrossWorkspaceGrantStore | null = null;
 let approver: CrossWorkspaceApprover | null = null;
 
 interface PendingAsk {
+  requester: string;
   request: CrossWorkspaceApprovalRequest;
   pair: string;
   answer(value: CrossWorkspaceAnswer | null): void;
 }
 
 const pending = new Map<string, PendingAsk>();
+
+export function paneAwaitsWorkspaceApproval(paneId: string): boolean {
+  for (const card of pending.values()) if (card.requester === "pane:" + paneId) return true;
+  return false;
+}
 
 function sendToWindow(channel: string, payload: unknown): void {
   const win = getTrustedMainWindow();
@@ -70,7 +76,7 @@ function grantStore(): CrossWorkspaceGrantStore {
   return store;
 }
 
-const askInWindow: CrossWorkspaceAsk = async ({ caller, target, agent, action }) => {
+const askInWindow: CrossWorkspaceAsk = async ({ caller, target, agent, action, requester }) => {
   const win = getTrustedMainWindow();
   if (!win || win.webContents.isDestroyed()) return null;
   const id = randomBytes(12).toString("hex");
@@ -89,6 +95,7 @@ const askInWindow: CrossWorkspaceAsk = async ({ caller, target, agent, action })
       resolve(null);
     }, CROSS_WORKSPACE_APPROVAL_TIMEOUT_MS);
     pending.set(id, {
+      requester,
       request,
       pair: JSON.stringify([caller.id, target.id]),
       answer: (value) => {

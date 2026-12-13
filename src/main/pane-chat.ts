@@ -18,7 +18,7 @@ import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { rewindFrame, waitForRewindFrame, waitForTerminalRevert } from "./codex-rewind";
 import { openCodexChildren, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
-import { newestResumedRollout, paneChatMessages, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
+import { newestResumedRollout, paneChatMessages, paneChatPage, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
   codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
@@ -216,6 +216,7 @@ export async function inspectPaneChatTasks(target: PaneChatInfoTarget, commit: (
 
 // The tail reader reuses the same array until it sees new transcript bytes.
 const revisions = new WeakMap<object, number>();
+const sentTails = new Map<number, PaneChatSnapshot["messages"]>();
 let sequence = 0;
 
 // A local model command can append transcript rows without a new assistant
@@ -268,14 +269,14 @@ export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChat
   const place = terminalPanePlacement(paneId);
   if (!place?.workspaceId || current?.runtime !== runtime || current.sessionId !== sessionId ||
       current.restoreOnBoot || current.active === false) return [];
-  const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement);
+  const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, target.summaries);
   if (runtime === "codex" || runtime === "claude") {
     for (const hint of terminalAgentTaskHints(paneId, runtime, sessionId)) {
       if (hint.kind !== "agent") continue;
       children.push({
         id: "native-" + hint.id, runtime, status: "working",
         title: agentStepLine(redactCredentials(hint.label ?? "")) || "Background agent",
-        summary: redactCredentials(hint.model ?? ""),
+        summary: target.summaries === false ? "" : redactCredentials(hint.model ?? ""),
       });
     }
   }
@@ -303,9 +304,28 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
   const snapshot = await inspect(target).catch(() => unavailable);
   const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
-  return { ...snapshot, revision, lastPromptHasImage: transcript?.lastPromptHasImage,
-    turns: revision === target.revision ? undefined : transcript?.turns,
-    messages: revision === target.revision ? [] : messages };
+  const status = { ...snapshot, revision, lastPromptHasImage: transcript?.lastPromptHasImage };
+  if (!transcript || !sessionId || runtime === "antigravity" || !revision) return status;
+  if (target.before !== undefined) {
+    if (revision !== target.revision) return status;
+    return { ...status, ...await paneChatPage(transcript, runtime, sessionId, target.before) };
+  }
+  if (revision === target.revision) return status;
+  const page = await paneChatPage(transcript, runtime, sessionId);
+  const previous = target.incremental && target.revision && sentTails.get(target.revision);
+  sentTails.set(revision, page.messages);
+  if (sentTails.size > 24) sentTails.delete(sentTails.keys().next().value!);
+  // Only an incremental read can retain the exact message objects. After a
+  // rewrite, matching text (including repeated prompts) proves nothing.
+  if (previous && page.messages.length) {
+    const start = previous.indexOf(page.messages[0]);
+    if (start >= 0) {
+      let count = 0;
+      while (count < page.messages.length && previous[start + count] === page.messages[count]) count++;
+      return { ...status, ...page, reuse: { start, count }, messages: page.messages.slice(count) };
+    }
+  }
+  return { ...status, ...page };
 }
 
 const pending = new Set<string>();

@@ -465,6 +465,19 @@ async function testBuilder() {
 
 async function testRendererHelpers(board) {
   console.log("renderer helpers");
+  const { WorkspaceListeners } = await bundle(
+    path.join(ROOT, "src/renderer/src/components/workspace-status/agentLinesStore.ts"), "agent-lines",
+  );
+  const listeners = new WorkspaceListeners();
+  const stable = [];
+  let group = 0, unrelated = 0;
+  const stop = listeners.watch(["a", "b"], () => group++);
+  listeners.watch(["c"], () => unrelated++);
+  listeners.emit({ a: [], b: [], c: stable }, { a: [], c: stable });
+  check("a group updates once, unrelated workspaces receive nothing", group === 1 && unrelated === 0);
+  stop();
+  listeners.emit({ a: [], c: stable }, {});
+  check("a removed workspace signals its remaining listeners", group === 1 && unrelated === 1);
   const helpers = await bundle(
     path.join(ROOT, "src", "renderer", "src", "components", "agent-board", "useAgentBoard.ts"),
     "use-agent-board",

@@ -436,6 +436,7 @@ export class AgentSessions {
   childrenFor(
     parent: AgentSessionParent, workspaceId: string,
     placement: (paneId: string) => { workspaceId: string; tabId: string } | null,
+    summaries = true,
   ): PaneChatChild[] {
     const now = this.now();
     const matches = [];
@@ -459,7 +460,7 @@ export class AgentSessions {
         ? record.finalMessage : null;
       children.push({
         id: record.id, runtime: record.runtime, status, title: preview(record.title, AGENT_SESSION_TITLE_MAX),
-        summary: preview(status === "working" ? live?.tool : answer ?? detail, 180),
+        summary: summaries ? preview(status === "working" ? live?.tool : answer ?? detail, 180) : "",
         ...(local && place?.workspaceId === workspaceId && place.tabId === record.tabId ? { tabId: record.tabId } : {}),
         ...(!local ? { workspace: preview(record.workspaceName, AGENT_SESSION_TITLE_MAX) || "Another workspace" } : {}),
       });

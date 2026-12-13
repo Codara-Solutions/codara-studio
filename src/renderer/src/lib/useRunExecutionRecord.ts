@@ -99,7 +99,7 @@ export function useRunEvents(run: RunState | null): RunEventsRecord {
       if (!historyLoaded) buffered.push(event);
       pending.push(event);
       if (flushTimer === null) flushTimer = window.setTimeout(flush, STREAM_COALESCE_MS);
-    });
+    }, [run.id]);
 
     void window.spark.orchestration.listEvents(run.id).then(
       (history) => {

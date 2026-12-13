@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
+import { scopedEvents, type EventScope } from "@shared/live-events";
 import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
 import type { PiProviderEdit, PiProviderList, PiProviderTarget } from "@shared/pi-providers";
 import type {
@@ -1081,10 +1082,11 @@ const api = {
     // "orchestration:events-batch" (see event-log.ts broadcast). Fan it back out
     // one event at a time, in journal order, so subscribers keep the same
     // per-event contract regardless of how the events crossed the boundary.
-    onEvent: (handler: OrchestrationEventHandler): (() => void) => {
-      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => handler(event);
+    onEvent: (handler: OrchestrationEventHandler, scope?: EventScope): (() => void) => {
+      const receive = scopedEvents(handler, scope);
+      const listener = (_e: Electron.IpcRendererEvent, event: SparkEvent) => receive(event);
       const batchListener = (_e: Electron.IpcRendererEvent, events: SparkEvent[]) => {
-        for (const event of events) handler(event);
+        for (const event of events) receive(event);
       };
       ipcRenderer.on("orchestration:event", listener);
       ipcRenderer.on("orchestration:events-batch", batchListener);

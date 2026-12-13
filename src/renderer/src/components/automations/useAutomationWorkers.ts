@@ -94,7 +94,7 @@ export function useAutomationWorkers(active: boolean): AutomationWorkerInfo[] {
       ) {
         refreshSoon();
       }
-    });
+    }, "updates");
     const interval = window.setInterval(() => void refresh(), POLL_MS);
     return () => {
       disposed = true;

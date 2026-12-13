@@ -167,12 +167,11 @@ function trim(messages: IndexedMessage[]): boolean {
 }
 
 export function projectHistory<T extends TranscriptEntry>(
-  entries: T[], complete: boolean, visitActive?: (entry: T) => void,
+  entries: T[], complete: boolean, visitActive?: (entry: T) => void, parent?: string | null,
 ): PaneTranscript {
   const messages: IndexedMessage[] = [];
   const removed: IndexedMessage[] = [];
   const pending: IndexedMessage[] = [];
-  let parent: string | null | undefined;
   let turns = 0;
   let piFinal: boolean | undefined;
   let lastPromptHasImage: boolean | undefined;
@@ -230,9 +229,9 @@ export function groupTurnEntries<T extends TranscriptEntry>(messages: IndexedMes
   return groups;
 }
 
-export function projectChatHistory(entries: TranscriptEntry[], complete: boolean): PaneTranscript {
+export function projectChatHistory(entries: TranscriptEntry[], complete: boolean, parent?: string | null): PaneTranscript {
   const active: TranscriptEntry[] = [];
-  const snapshot = projectHistory(entries, complete, (entry) => active.push(entry));
+  const snapshot = projectHistory(entries, complete, (entry) => active.push(entry), parent);
   const groups = groupTurnEntries(snapshot.messages, active);
   snapshot.turns = groups.map(({ index, entries }, i) => ({
     index, steps: paneTurnSteps(entries, index, i === groups.length - 1), files: paneTurnFiles(entries),
