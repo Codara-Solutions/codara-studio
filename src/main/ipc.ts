@@ -516,7 +516,7 @@ import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
 import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatAction, PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
 import type { PaneChatModelChange, PaneChatModelTarget } from "@shared/pane-chat-models";
 import type { PaneChatTaskStop } from "@shared/pane-chat-tasks";
@@ -3247,6 +3247,12 @@ export function registerIpc(): void {
   const paneChat = () => import("./pane-chat");
   handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await paneChat()).readPaneChatInfo(target));
   handle("paneChat:children", async (_e, target: PaneChatTarget) => (await paneChat()).readPaneChildren(target));
+  handle("paneChat:inspectChild", async (_e, target: PaneChatTarget, id: string) =>
+    (await import("./pane-chat-child")).inspectNativeChild(target, id));
+  handle("paneChat:delegateIdentity", async (_e, target: PaneChatTarget) =>
+    (await import("./agent-socket")).paneDelegateIdentity(target));
+  handle("paneChat:delegate", async (_e, input: PaneChatDelegate) =>
+    (await import("./agent-socket")).delegateFromPane(input));
   handle("paneChat:read", async (_e, target: PaneChatTarget) => {
     const snapshot = await (await paneChat()).readPaneChat(target);
     if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);

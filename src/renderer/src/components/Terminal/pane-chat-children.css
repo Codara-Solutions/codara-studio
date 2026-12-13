@@ -1,34 +1,46 @@
-.spark-pane-controls:has(.pane-chat-children) .spark-pane-agent-status { margin-inline-end: 0; }
-.pane-chat-children {
+.spark-pane-controls:has(.pane-delegates) .spark-pane-agent-status { margin-inline-end: 0; }
+.pane-delegates {
   pointer-events: auto; margin-inline-end: auto; flex: none;
   color: var(--ink-dim); font: 400 12px/1.5 var(--font-sans);
 }
-.pane-chat-children summary {
+.pane-delegates summary {
   display: flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 8px;
   font: 500 11px/16px var(--font-sans); cursor: pointer; border: 1px solid var(--rule-soft);
   background: color-mix(in oklab, var(--panel-2) 84%, transparent);
 }
-.pane-chat-children summary svg { color: var(--ink); margin-right: 1px; }
-.pane-chat-children summary:hover, .pane-chat-children[open] summary { color: var(--ink); background: var(--panel-3); }
-.pane-chat-children .needs-you { color: var(--warn); font-weight: 500; }
-.pane-chat-children ul {
+.pane-delegates summary svg { color: var(--ink); margin-right: 1px; }
+.pane-delegates summary:hover, .pane-delegates[open] summary { color: var(--ink); background: var(--panel-3); }
+.pane-delegates .needs-you { color: var(--warn); font-weight: 500; }
+.pane-delegates ul {
   position: absolute; z-index: 1; left: 0; top: calc(100% + 5px);
-  width: min(352px, 100%); max-height: min(310px, 48vh); overflow: auto; overscroll-behavior: contain;
-  list-style: none; margin: 0; padding: 0 12px; border-radius: 12px; border: 1px solid var(--rule);
-  background: var(--panel); box-shadow: var(--shadow-2); user-select: text;
+  width: min(378px, 100%); max-height: min(360px, 65vh); overflow: auto; overscroll-behavior: contain;
+  list-style: none; margin: 0; padding: 0 12px; border-radius: 12px; user-select: text;
 }
-.pane-chat-children li { display: flex; align-items: flex-start; gap: 9px; padding: 10px 2px; }
-.pane-chat-children li + li { border-top: 1px solid var(--rule-soft); }
-.pane-chat-children .roster-head { justify-content: space-between; font-weight: 500; }
-.pane-chat-children .ss-mark-icon { display: flex; margin-top: 3px; }
-.pane-chat-children li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pane-chat-children strong { display: block; color: var(--ink); font-size: 13px; font-weight: 550; }
-.pane-chat-children p { margin: 3px 0 0; }
-.pane-chat-children button {
+.pane-delegates li { display: flex; align-items: flex-start; gap: 9px; padding: 10px 2px; }
+.pane-delegates li + li { border-top: 1px solid var(--rule-soft); }
+.pane-delegates .roster-head { align-items: center; justify-content: space-between; font-weight: 500; }
+.pane-delegates .ss-mark-icon { display: flex; margin-top: 3px; }
+.pane-delegates li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pane-delegates strong { display: block; color: var(--ink); font-size: 13px; font-weight: 550; }
+.pane-delegates p { margin: 3px 0 0; }
+.pane-delegates button {
   flex: none; background: var(--panel-2); color: var(--ink);
   font: inherit; border: 1px solid var(--rule); border-radius: 7px; padding: 3px 8px;
 }
-.pane-chat-children button:hover { background: var(--hover); }
+.pane-delegates button:hover { background: var(--hover); }
+.pane-delegates time { font-variant-numeric: tabular-nums; }
+.pane-delegates .agent-replies { white-space: pre-wrap; color: var(--ink); }
+.pane-delegates .agent-replies p { margin-top: 8px; }
+.pane-delegates [data-agent-state="failed"] strong, .pane-delegates [role="alert"] { color: var(--warn); }
+.pane-delegates .delegate-form label { display: grid; grid-template-columns: 56px 1fr; align-items: center; }
+.pane-delegates :is(input, select, textarea) {
+  font: inherit; margin-bottom: 6px; border-radius: 6px; padding: 5px 8px; color: var(--ink);
+  background: var(--panel-2); border: 1px solid var(--rule); width: 100%; min-width: 0; box-sizing: border-box;
+}
+.pane-delegates textarea { resize: vertical; }
+.pane-delegates footer { display: flex; gap: 6px; margin-top: 8px; justify-content: flex-end; }
+.pane-delegates footer button:last-child { background: var(--accent); color: var(--bg); }
+.pane-delegates button:disabled { opacity: 0.5; cursor: default; }
 @container pane-controls (width < 560px) {
-  .pane-chat-children summary :is(span, b) { display: none; }
+  .pane-delegates summary :is(span, b) { display: none; }
 }

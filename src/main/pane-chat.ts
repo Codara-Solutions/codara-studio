@@ -263,36 +263,83 @@ export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<Pane
 // Reading the live roster must not materialize a transcript just because
 // a terminal is visible. Check the foreground agent only when there are rows.
 export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChatChild[]> {
-  if (!valid(target) || !target.sessionId) return [];
-  const { paneId, runtime, sessionId } = target;
+  if (!valid(target)) return [];
+  const { paneId, runtime } = target;
+  let { sessionId } = target;
   const current = latestSessionStart(paneId);
   const place = terminalPanePlacement(paneId);
-  if (!place?.workspaceId || current?.runtime !== runtime || current.sessionId !== sessionId ||
-      current.restoreOnBoot || current.active === false) return [];
-  const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement, target.summaries);
+  if (!place?.workspaceId) return [];
+  const sessions = agentSessions();
+  const direct = runtime === "grok" || runtime === "antigravity";
+  if (direct) {
+    if (!sessions.hasRelations(paneId)) return [];
+    const { inboxPanes } = await import("./session-inbox-live");
+    const [pane] = await inboxPanes([paneId]);
+    if (!pane?.conversationId || pane.runtime !== runtime || pane.workspaceId !== place.workspaceId ||
+        sessionId && !(runtime === "antigravity" && sessionId === "continue") && sessionId !== pane.conversationId) return [];
+    sessionId = pane.conversationId;
+    if (runtime === "antigravity") sessions.bindAntigravity(pane);
+  } else if (current?.runtime !== runtime || current.sessionId !== sessionId || current.restoreOnBoot ||
+      current.active === false) return [];
+  if (!sessionId) return [];
+  const conversation = { paneId, runtime, sessionId };
+  const children = sessions.childrenFor(conversation, place.workspaceId, terminalPanePlacement, target.summaries);
+  // These two CLIs can switch conversations without a registry event.
+  const probes = children.filter(row => row.paneId && (row.runtime === "grok" || row.runtime === "antigravity"));
+  if (probes.length) {
+    const { inboxPanes } = await import("./session-inbox-live");
+    const panes = await inboxPanes(probes.map(row => row.paneId!));
+    for (const row of probes) {
+      const pane = panes.find(pane => pane.paneId === row.paneId);
+      if (pane) sessions.bindAntigravity(pane);
+      const record = sessions.get(row.id);
+      if (pane?.conversationId && record?.nativeSessionId && pane.conversationId !== record.nativeSessionId) {
+        sessions.notePaneClosed(record.paneId);
+        children.splice(children.indexOf(row), 1);
+      } else if (!pane?.conversationId || record?.nativeSessionId !== pane.conversationId) {
+        delete row.tabId;
+      }
+    }
+  }
+  const delegated = sessions.parentOf(conversation, place.workspaceId);
+  if (delegated?.parent) {
+    const parent = delegated.parent;
+    const { inboxPanes } = await import("./session-inbox-live");
+    const [verified] = await inboxPanes([parent.paneId]);
+    const owner = terminalPanePlacement(parent.paneId);
+    if (verified?.conversationId === parent.sessionId && verified.runtime === parent.runtime &&
+        verified.workspaceId === delegated.callerWorkspaceId && owner?.workspaceId === verified.workspaceId) {
+      children.unshift({
+        id: "parent-" + delegated.id, runtime: parent.runtime, title: owner.tabTitle, parent: true,
+        status: "available", summary: "", tabId: owner.tabId, workspaceId: owner.workspaceId, paneId: parent.paneId,
+      });
+    }
+  }
   if (runtime === "codex" || runtime === "claude") {
     for (const hint of terminalAgentTaskHints(paneId, runtime, sessionId)) {
       if (hint.kind !== "agent") continue;
       children.push({
         id: "native-" + hint.id, runtime, status: "working",
         title: agentStepLine(redactCredentials(hint.label ?? "")) || "Background agent",
-        summary: target.summaries === false ? "" : redactCredentials(hint.model ?? ""),
+        summary: "", model: target.summaries === false ? "" : redactCredentials(hint.model ?? ""), startedAt: hint.since,
+        depth: runtime === "codex" ? (hint.label?.split("/").length ?? 1) - 1 : 0,
       });
     }
   }
   if (runtime === "codex") {
-    for (const agent of openCodexChildren(paneId, sessionId, current.transcriptPath)) {
+    for (const agent of openCodexChildren(paneId, sessionId, current?.transcriptPath)) {
       const id = "native-" + agent.id;
       if (children.some(child => child.id === id)) continue;
-      children.push({ id, runtime, status: "available", title: redactCredentials(agent.name), summary: "" });
+      children.push({ id, runtime, status: "available", title: redactCredentials(agent.name), summary: "",
+        depth: agent.name.split("/").length - 1 });
     }
   }
   if (!children.length) return [];
   const verified = process.platform === "win32" ? terminalAgentSessionLive(paneId)?.runtime === runtime
-    : (await inspect(target).catch(() => unavailable)).identity;
+    : (await inspect({ ...target, sessionId }, undefined, runtime === "grok").catch(() => unavailable)).identity;
   const latest = latestSessionStart(paneId);
-  return verified && latest?.sessionId === sessionId && latest.runtime === runtime && !latest.restoreOnBoot &&
-    latest.active !== false && latest.transcriptPath === current.transcriptPath &&
+  return verified && (direct || latest?.sessionId === sessionId && latest.runtime === runtime && !latest.restoreOnBoot &&
+    latest.active !== false && latest.transcriptPath === current?.transcriptPath) &&
     terminalPanePlacement(paneId)?.workspaceId === place.workspaceId ? children : [];
 }
 

@@ -91,7 +91,7 @@ export async function openRollouts(pids: number[]): Promise<Map<number, string[]
   });
 }
 
-type OpenChild = { id: string; name: string };
+type OpenChild = { id: string; name: string; transcriptPath: string };
 type OpenSession = { sessionId: string; transcriptPath: string; cwd: string };
 
 // Codex keeps finished children open for follow-ups. Its on-disk family tree
@@ -112,7 +112,7 @@ export async function sessionFromOpenRollouts(paths: readonly string[], explicit
 }
 
 async function inspectRollouts(paths: readonly string[], explicitHome?: string) {
-  const agents = new Map<string, { parent: string; name: string }>();
+  const agents = new Map<string, { parent: string; name: string; transcriptPath: string }>();
   const candidates = await Promise.all(paths.map(async (path) => {
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
     try {
@@ -145,7 +145,7 @@ async function inspectRollouts(paths: readonly string[], explicitHome?: string) 
         const spawn = source?.subagent?.thread_spawn;
         const path = spawn?.agent_path;
         if (typeof path === "string" && /^\/root\/[\w./-]{1,128}$/.test(path) && typeof spawn?.parent_thread_id === "string") {
-          agents.set(sessionId, { parent: spawn.parent_thread_id, name: path.slice(6) });
+          agents.set(sessionId, { parent: spawn.parent_thread_id, name: path.slice(6), transcriptPath });
         }
         return null;
       }
@@ -167,7 +167,7 @@ async function inspectRollouts(paths: readonly string[], explicitHome?: string) 
   for (const parent of parents) {
     for (const [id, agent] of agents) {
       if (agent.parent !== parent || parents.has(id)) continue;
-      children.push({ id, name: agent.name });
+      children.push({ id, name: agent.name, transcriptPath: agent.transcriptPath });
       parents.add(id);
     }
   }

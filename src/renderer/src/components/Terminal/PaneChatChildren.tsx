@@ -2,6 +2,8 @@ import { memo, useEffect, useRef, useState } from "react";
 import "./pane-chat-children.css";
 import type { PaneChatChild, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
+import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_RUNTIMES } from "@shared/agent-sessions";
+import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 
 const labels: Record<PaneChatChild["status"], string> = {
@@ -14,14 +16,91 @@ function sameChildren(a?: PaneChatChild[], b?: PaneChatChild[]): boolean {
   return a === b || !!a && !!b && a.length === b.length && a.every((row, i) => {
     const next = b[i];
     return row.id === next.id && row.status === next.status && row.runtime === next.runtime && row.title === next.title &&
-      row.summary === next.summary && row.tabId === next.tabId && row.workspace === next.workspace;
+      row.summary === next.summary && row.tabId === next.tabId && row.workspace === next.workspace &&
+      row.paneId === next.paneId && row.workspaceId === next.workspaceId && row.depth === next.depth && row.model === next.model &&
+      row.startedAt === next.startedAt && row.endedAt === next.endedAt;
   });
+}
+
+function elapsed(start: number, end = Date.now()) {
+  const seconds = Math.max(0, Math.floor((end - start) / 1000));
+  if (seconds < 60) return seconds + "s";
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? minutes + "m " + seconds % 60 + "s" : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
+}
+
+function NativeReply({ target, id }: { target: PaneChatTarget; id: string }) {
+  const [lines, setLines] = useState<string[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    void window.spark.paneChat.inspectChild(target, id).catch(() => []).then(result => {
+      if (active) setLines(result);
+    });
+    return () => { active = false; };
+  }, [target.paneId, target.sessionId, target.runtime, id]);
+  if (!lines) return <p>Reading recent replies…</p>;
+  if (!lines.length) return <p>No recent reply available.</p>;
+  return <div className="agent-replies">{lines.map((text, index) => <p key={index}>{text}</p>)}</div>;
+}
+
+function Delegate({ target, close }: { target: PaneChatTarget; close(): void }) {
+  const [runtime, setRuntime] = useState(target.runtime);
+  const [model, setModel] = useState("");
+  const [brief, setBrief] = useState("");
+  const [identity, setIdentity] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void window.spark.paneChat.delegateIdentity(target).catch(() => null).then(id => {
+      if (!active) return;
+      if (id) setIdentity(id);
+      else setError("Studio couldn’t verify this conversation. Check Terminal and reopen Delegate.");
+    });
+    return () => { active = false; };
+  }, [target.paneId, target.runtime, target.sessionId]);
+  async function launch() {
+    if (!identity || !brief.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    const refusal = await window.spark.paneChat.delegate({ target, identity, runtime, model: model.trim() || undefined, brief })
+      .catch(() => "Check the open tabs before trying again.");
+    setBusy(false);
+    if (refusal) setError(refusal);
+    else close();
+  }
+  return <li className="delegate-form">
+    <div>
+      <label>Agent
+        <select value={runtime} onChange={event => {
+          setRuntime(event.target.value as typeof runtime);
+          setModel("");
+        }} disabled={busy}>
+          {AGENT_SESSION_RUNTIMES.map(id => <option value={id} key={id}>{SESSION_SEARCH_AGENT_LABEL[id]}</option>)}
+        </select>
+      </label>
+      <label>Model<input placeholder="CLI default" value={model} maxLength={128}
+        onChange={event => setModel(event.target.value)} disabled={busy} /></label>
+      <textarea aria-label="Task for the agent" placeholder="What should this agent do?" value={brief} rows={3}
+        maxLength={AGENT_SESSION_BRIEF_MAX_CHARS} onChange={event => setBrief(event.target.value)} disabled={busy} />
+      <p>Opens a tab in this workspace. Results go to the {SESSION_SEARCH_AGENT_LABEL[target.runtime]} parent’s inbox.</p>
+      {error && <p role="alert">{error}</p>}
+      <footer>
+        <button type="button" onClick={close} disabled={busy}>Cancel</button>
+        <button type="button" disabled={!identity || !brief.trim() || busy} onClick={launch}>
+          {busy ? "Starting…" : "Start " + SESSION_SEARCH_AGENT_LABEL[runtime]}
+        </button>
+      </footer>
+    </div>
+  </li>;
 }
 
 function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
   const [sessions, setSessions] = useState<PaneChatChild[]>([]);
   const ref = useRef<HTMLDetailsElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const [delegating, setDelegating] = useState(false);
+  const [inspecting, setInspecting] = useState("");
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -29,7 +108,6 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
       const current = await window.spark.paneChat.children({ paneId, sessionId, runtime, summaries: expanded }).catch(() => []);
       if (cancelled) return;
       setSessions(previous => sameChildren(previous, current) ? previous : current);
-      if (!current.length) setExpanded(false);
       timer = setTimeout(read, current.length ? 1200 : 2400);
     }
     void read();
@@ -43,12 +121,32 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
     document.addEventListener("pointerdown", leave, true);
     return () => document.removeEventListener("pointerdown", leave, true);
   }, [expanded]);
-  if (!sessions.length) return null;
+  useEffect(() => {
+    if (!expanded) return;
+    const timer = setInterval(() => setSessions(rows => rows.some(row => row.startedAt && !row.endedAt) ? [...rows] : rows), 1000);
+    return () => clearInterval(timer);
+  }, [expanded]);
+  const parent = sessions.find(row => row.parent);
+  const count = sessions.length - Number(!!parent);
+  const label = count ? count + (count === 1 ? " subagent" : " subagents") : parent ? "Parent agent" : "Delegate";
+  async function visit(id: string) {
+    const roster = await window.spark.paneChat.children({ paneId, sessionId, runtime }).catch(() => []);
+    const row = roster.find(child => child.id === id);
+    if (row?.workspaceId && row.tabId && row.paneId && ref.current?.open) {
+      getAgentBoardSources().navigate?.({ type: "terminal", workspaceId: row.workspaceId, tabId: row.tabId, paneId: row.paneId });
+    }
+  }
   const active = sessions.filter(row => row.status === "starting" || row.status === "working").length;
   const waiting = sessions.filter(row => row.status === "needs_you").length;
   const failed = sessions.filter(row => row.status === "failed").length;
   return (
-    <details className="pane-chat-children" ref={ref} onToggle={event => setExpanded(event.currentTarget.open)}
+    <details className={"pane-delegates" + (count ? " pane-chat-children" : "")} ref={ref} onToggle={event => {
+      setExpanded(event.currentTarget.open);
+      if (!event.currentTarget.open) setInspecting("");
+      if (event.currentTarget.open && !sessions.length) setDelegating(true);
+    }}
+      onMouseDown={event => event.stopPropagation()}
+      onPointerDown={event => event.stopPropagation()}
       onKeyDown={event => {
         if (event.key === "Escape" && event.currentTarget.open) {
           event.preventDefault();
@@ -57,30 +155,42 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
           event.currentTarget.querySelector("summary")?.focus();
         }
       }}>
-      <summary aria-label={sessions.length + (sessions.length === 1 ? " subagent" : " subagents")}
-        title={sessions.map(child => child.title).join("\n")}>
+      <summary aria-label={label} title={sessions.map(child => child.title).join("\n") || label}>
         <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.25" aria-hidden>
           <circle cx="4" cy="3" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="4" cy="13" r="2" />
           <path d="M4 5v6M4 6q0 2 3 2h3" />
         </svg>
-        {sessions.length}<span>{sessions.length === 1 ? "subagent" : "subagents"}</span>
+        {count || null}<span>{count ? count === 1 ? "subagent" : "subagents" : label}</span>
         {!!waiting && <b className="needs-you">{waiting} waiting</b>}
       </summary>
-      {expanded && <ul>
-        <li className="roster-head">Subagents <span>{active} working{failed ? " · " + failed + " failed" : ""}</span></li>
-        {(active > 0 || waiting > 0) && <li>Active subagents keep this session awake.</li>}
-        {sessions.map(({ id, runtime, title, status, summary, tabId, workspace }) => (
-          <li key={id} data-agent-state={status}>
+      {expanded && <ul className="spark-glass">
+        <li className="roster-head">{delegating ? "Delegate task" : "Agents"}
+          {!delegating && <><span>{active} working{failed ? " · " + failed + " failed" : ""}</span>
+            <button type="button" onClick={() => setDelegating(true)}>Delegate</button></>}
+        </li>
+        {!delegating && (active > 0 || waiting > 0) && <li>Active subagents keep this session awake.</li>}
+        {delegating && <Delegate target={{ paneId, sessionId, runtime }} close={() => {
+          setDelegating(false);
+          if (ref.current) ref.current.open = false;
+        }} />}
+        {!delegating && sessions.map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model,
+          startedAt, endedAt, depth, parent }) => (
+          <li key={id} data-agent-state={status} style={depth ? { marginInlineStart: Math.min(depth, 5) * 14 } : undefined}>
             <SessionAgentMark agent={runtime} size={14} />
             <div>
               <strong>{title}</strong>
               <span className={status === "needs_you" ? "needs-you" : undefined}>
-                {SESSION_SEARCH_AGENT_LABEL[runtime]} · {labels[status]}{workspace && " · " + workspace}
+                {SESSION_SEARCH_AGENT_LABEL[runtime]} · {parent ? "Parent" : labels[status]}{workspace && " · " + workspace}
+                {startedAt && <time title={new Date(startedAt).toLocaleString()}> · {elapsed(startedAt, endedAt)}</time>}
               </span>
+              {model && <p>{model}</p>}
               {summary && <p>{summary}</p>}
+              {inspecting === id && <NativeReply target={{ paneId, runtime, sessionId }} id={id.slice(7)} />}
             </div>
-            {tabId && <button type="button" aria-label={"Open " + title + " in its tab"}
-              onClick={() => window.dispatchEvent(new CustomEvent("spark:focus-tab", { detail: { tabId } }))}>Open</button>}
+            {id.startsWith("native-") && <button type="button" aria-expanded={inspecting === id}
+              onClick={() => setInspecting(inspecting === id ? "" : id)}>{inspecting === id ? "Hide" : "Inspect"}</button>}
+            {tabId && workspaceId && <button type="button" aria-label={parent ? "Return to parent agent" : "Open " + title + " in its tab"}
+              onClick={() => visit(id)}>{parent ? "Return" : "Open"}</button>}
           </li>
         ))}
       </ul>}

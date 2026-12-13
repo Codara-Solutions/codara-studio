@@ -4,6 +4,7 @@
 // reused pane. The address itself grants no access.
 import { randomBytes } from "node:crypto";
 import type { TerminalAgentActivity } from "@shared/agent-board";
+import type { AgentSessionRecord } from "@shared/agent-sessions";
 import { cleanRelayText, hasInvisibleRelayChars, relayAnswerForgery, RELAY_TEXT_MAX_CHARS } from "@shared/session-relay";
 
 export type InboxPane = Pick<TerminalAgentActivity, "workspaceId" | "paneId" | "runtime" | "sessionSince" | "conversationId" | "conversationSince"> & {
@@ -23,6 +24,15 @@ const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_PENDING = 512;
 const MAX_INBOX = 20;
 const MAX_FROM_ONE = 5;
+
+export function inboxText(input: unknown): { text: string } | string {
+  if (typeof input !== "string" || input.length > RELAY_TEXT_MAX_CHARS || hasInvisibleRelayChars(input)) {
+    return `send plain text up to ${RELAY_TEXT_MAX_CHARS} characters`;
+  }
+  const text = cleanRelayText(input);
+  if (!text) return "text is required";
+  return relayAnswerForgery(text) || { text };
+}
 
 export class SessionInbox {
   private queue: Note[] = [];
@@ -67,6 +77,33 @@ export class SessionInbox {
   hasPending(paneId: string): boolean {
     const address = this.live.get(paneId)?.address;
     return !!address && this.queue.some((note) => note.target === address && note.at > this.now() - TTL_MS);
+  }
+
+  // Only the launch holds this return address. A stopped or switched
+  // parent cannot collect the note, even in the same pane. A session id
+  // identifies the result without exposing another workspace's inbox.
+  result(target: string, record: AgentSessionRecord): boolean {
+    const { parent } = record;
+    if (!parent) return false;
+    const origin = this.live.get(parent.paneId);
+    if (!origin || origin.address !== target || origin.pane.workspaceId !== record.callerWorkspaceId ||
+        origin.pane.runtime !== parent.runtime || parent.sessionId && origin.pane.conversationId &&
+        parent.sessionId !== origin.pane.conversationId) return false;
+    const now = this.now();
+    this.queue = this.queue.filter(note => note.at > now - TTL_MS);
+    if (this.full(target, record.id)) return false;
+    const status = record.failure ? "failed" : "finished";
+    const header = `${record.id} ${status}. Read with codara_session_status.`;
+    const reply = inboxText((record.failure || record.finalMessage || "").slice(0, RELAY_TEXT_MAX_CHARS - header.length - 1));
+    const text = typeof reply === "string" ? header : header + "\n" + reply.text;
+    this.queue.push({ target, from: record.id, runtime: record.runtime, at: now, text });
+    return true;
+  }
+
+  private full(target: string, from: string): boolean {
+    const waiting = this.queue.filter(note => note.target === target);
+    return this.queue.length >= MAX_PENDING || waiting.length >= MAX_INBOX ||
+      waiting.filter(note => note.from === from).length >= MAX_FROM_ONE;
   }
 
   // Only the caller's own workspace gets addresses. The wider session list
@@ -120,17 +157,10 @@ export class SessionInbox {
       return "use a live inbox address from codara_session_list_all in your workspace";
     }
     if (target === from) return "choose another agent";
-    if (typeof params.text !== "string" || params.text.length > RELAY_TEXT_MAX_CHARS || hasInvisibleRelayChars(params.text)) {
-      return `send plain text up to ${RELAY_TEXT_MAX_CHARS} characters`;
-    }
-    const text = cleanRelayText(params.text);
-    if (!text) return "text is required";
-    const forged = relayAnswerForgery(text);
-    if (forged) return forged;
-    const waiting = this.queue.filter((note) => note.target === target);
-    if (this.queue.length >= MAX_PENDING || waiting.length >= MAX_INBOX || waiting.filter((note) => note.from === from).length >= MAX_FROM_ONE) {
-      return "inbox full. Wait for the agent to read its messages";
-    }
+    const checked = inboxText(params.text);
+    if (typeof checked === "string") return checked;
+    const { text } = checked;
+    if (this.full(target, from)) return "inbox full. Wait for the agent to read its messages";
     const runtime = panes.find((pane) => pane.paneId === caller.paneId)!.runtime;
     this.queue.push({ target, from, runtime, at: now, text });
     return { queued: true, target, from, note: "The agent must collect this message. It has not been read." };

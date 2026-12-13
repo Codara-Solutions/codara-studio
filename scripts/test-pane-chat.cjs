@@ -24,6 +24,7 @@ let grok;
 let agyIdle = true;
 let onExit;
 let children = [];
+let closed = null;
 const writes = [];
 const userInput = [];
 let shadowed;
@@ -47,8 +48,11 @@ const mocks = {
     codexRewindScreen: () => screen, noteCodexRewindTransferred: () => { state.lastComposerEditAt = 0; },
   },
   "./agent-session-registry": { latestSessionStart: () => record, recordSessionStart: next => { record = next; } },
+  "./session-inbox-live": { inboxPanes: ([paneId]) => [{ paneId, runtime: state.runtime, conversationId: id, workspaceId: "workspace" }] },
   "./agent-session-store": {
-    agentSessions: () => ({ childrenFor: (parent, workspace) => {
+    agentSessions: () => ({ hasRelations: () => true, bindAntigravity: () => {}, parentOf: () => null,
+      get: () => ({ nativeSessionId: "previous", paneId: "delegated" }), notePaneClosed: pane => { closed = pane; },
+      childrenFor: (parent, workspace) => {
       assert.deepEqual(parent, { paneId: "demo", runtime: state.runtime, sessionId: id });
       assert.equal(workspace, "workspace");
       return [...children];
@@ -447,6 +451,17 @@ async function check() {
       fs.writeFileSync(file, jsonl(longChat()));
       return require("./profile-pane-chat.cjs")(target, readPaneChat);
     }
+    children = [{ id: "as-child", runtime: "pi", status: "needs_you" }];
+    assert.equal((await readPaneChildren(target))[0].id, "as-child", runtime + " can be a parent");
+    if (!record) {
+      assert.equal((await readPaneChildren({ ...target, sessionId: null }))[0].id, "as-child");
+      assert.deepEqual(await readPaneChildren({ ...target, sessionId: "other" }), []);
+      children = [{ id: "as-child", runtime, paneId: "delegated", status: "working" }];
+      closed = null;
+      assert.deepEqual(await readPaneChildren(target), [], "a reused tab is no longer the same child");
+      assert.equal(closed, "delegated");
+    }
+    children = [];
     if (runtime !== "antigravity") {
       if (runtime === "grok") fs.mkdirSync(path.dirname(file));
       const user = JSON.stringify(line(runtime, "user", prompt));
