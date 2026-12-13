@@ -363,6 +363,12 @@ async function main() {
   mod.noteTerminalUserInput("h1", "refactor the parser\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "refactor the parser" });
   feed("h1", "✻ Pondering… (2s · ↓ 10 tokens)");
+  mod.noteTerminalHookEvent("h1", "PreCompact", { ...session, agent_id: "child" });
+  assert.equal(mod.terminalAgentSessionLive("h1").tool, null);
+  mod.noteTerminalHookEvent("h1", "PreCompact", session);
+  assert.equal(mod.terminalAgentSessionLive("h1").tool, "Compacting context");
+  mod.noteTerminalHookEvent("h1", "SessionStart", { ...session, source: "compact" });
+  assert.equal(mod.terminalAgentSessionLive("h1").tool, null);
   mod.noteTerminalHookEvent("h1", "PreToolUse", { ...session, tool_name: "Bash", tool_input: { command: "npm test" } });
   // The audit's dominant false "finished": a redrawn older turn's completion
   // footer lands right after a tool result, a moment before the spinner.
@@ -1392,6 +1398,7 @@ async function main() {
     feed("p13", `\x1b[5;1H\x1b[J${status}\r\n\r\n› Ask Codex to do anything\r\ngpt-6-astra high fast · ~/src`);
     await sleep(2500);
     check("Codex stays working through compaction and queued message previews", mod.terminalAgentStateSnapshot().find((chip) => chip.paneId === "p13")?.state === "working");
+    assert.equal(mod.terminalAgentSessionLive("p13").tool, status.includes("Compacting") ? "Compacting context" : null);
     check("compaction and queued messages do not send completion", alertCount() === beforeBackgroundWait);
   }
   feed("p13", "\x1b[6;1H\x1b[2K");
@@ -1928,6 +1935,12 @@ async function main() {
     check(runtime + " delegation: a banner alone is not a turn", store.view(rec).status === "starting");
     feed(paneId, working + "\r\n");
     check(runtime + " delegation: a prompt passed in argv arms the first turn", mod.terminalAgentSessionLive(paneId).turnActive);
+    if (runtime === "pi") {
+      feed(paneId, "⠋ Compacting context... (escape to cancel)\r\n");
+      assert.equal(mod.terminalAgentSessionLive(paneId).tool, "Compacting context");
+      feed(paneId, working + "\r\n");
+      assert.equal(mod.terminalAgentSessionLive(paneId).tool, null);
+    }
     feed(paneId, "All done.\r\n");
     await sleep(20_000);
     check(runtime + " delegation: a short first turn settles", store.view(rec).status === "finished" && rec.turnEndedAt !== null);

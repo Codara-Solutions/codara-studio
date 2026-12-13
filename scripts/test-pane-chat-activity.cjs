@@ -5,7 +5,7 @@ const esbuild = require("esbuild");
 const root = path.join(__dirname, "..");
 const { outputFiles } = esbuild.buildSync({
   stdin: {
-    contents: 'export * from "./pane-transcript"; export * from "./session-search/transcript-parsers";',
+    contents: 'export * from "./pane-transcript"; export * from "./pane-chat-activity"; export * from "./session-search/transcript-parsers";',
     resolveDir: path.join(root, "src/main"),
   },
   write: false, platform: "node", format: "cjs", bundle: true,
@@ -29,6 +29,47 @@ const call = (id, cmd, seconds) => item({ type: "function_call", call_id: id, na
   arguments: JSON.stringify({ cmd }) }, seconds);
 const result = (id, output, seconds) => item({ type: "function_call_output", call_id: id, output }, seconds);
 const rollback = event({ type: "thread_rolled_back", num_turns: 1 });
+{
+  const commands = [
+    ["env API_KEY=FAKE_HIDDEN capped npm run typecheck", "Check types"],
+    ["node -e 'FAKE_HIDDEN'", "Run Node.js script"],
+    ["cat /tmp/fake-home/.env", "Read file"],
+    ["printenv FAKE_HIDDEN", "Check environment"],
+    ["env KEY=FAKE_HIDDEN git diff --stat", "Review changes"],
+    ["env -u WAYLAND_DISPLAY xvfb-run -a npm test", "Run tests"],
+    ["cd /tmp/fake-home && node -e 'FAKE_HIDDEN'", "Run Node.js script"],
+    ["bash -lc 'FAKE_HIDDEN'", "Run shell script"],
+    ["FAKE_HIDDEN --prompt FAKE_HIDDEN", "Run terminal command"],
+  ];
+  const rows = commands.flatMap(([command], i) => [call("s" + i, command), result("s" + i, "FAKE_HIDDEN")]);
+  const { turns } = read("codex", [user("Check"), ...rows]);
+  assert.deepEqual(turns[0].steps.map(step => step.title), commands.map(([, title]) => title));
+  assert.doesNotMatch(JSON.stringify(turns), /FAKE_HIDDEN|\.env|WAYLAND_DISPLAY/);
+  assert.equal(compiled.exports.paneToolActivity("Bash: node -e 'FAKE_HIDDEN'"), "Run Node.js script");
+  assert.equal(compiled.exports.paneToolActivity("bash: env FAKE_HIDDEN"), "Run terminal command");
+}
+{
+  const native = type => event({ type, item: { type: "ContextCompaction", id: "c" } });
+  const start = [user("Check"), call("n", "pwd"), native("item_started")];
+  assert.equal(read("codex", start).turns[0].steps.at(-1).title, "Compacting context");
+  assert.equal(read("codex", [...start, call("resume", "pwd")]).turns[0].steps[1].status, "unknown");
+  const done = [...start, { type: "compacted", payload: { message: "private" } },
+    event({ type: "context_compacted" }), native("item_completed"), reply("Ready")];
+  const { turns } = read("codex", done);
+  assert.deepEqual(turns[0].steps.map(s => s.title), ["pwd", "Context compacted"]);
+  assert.equal(turns[0].steps.at(-1).status, "done");
+  assert.doesNotMatch(JSON.stringify(turns), /private/);
+  assert.deepEqual(read("codex", [...done, rollback, user("New")]).turns, []);
+  const prompt = { type: "user", message: { role: "user", content: "Check" } };
+  for (const [runtime, rows] of [
+    ["pi", [{ ...prompt, type: "message" }, { type: "compaction", summary: "private" }]],
+    ["claude", [prompt, { type: "system", subtype: "compact_boundary", content: "private" }]],
+  ]) {
+    const snapshot = read(runtime, rows);
+    assert.deepEqual(snapshot.turns[0].steps.map(step => step.kind), ["compact"]);
+    assert.doesNotMatch(JSON.stringify(snapshot), /private/);
+  }
+}
 {
   const applied = path => event({ type: "patch_apply_end", call_id: path, success: true,
     changes: { [path]: { type: "add", content: "new line" } } });
