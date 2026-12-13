@@ -43,7 +43,7 @@ function NativeReply({ target, id }: { target: PaneChatTarget; id: string }) {
   return <div className="agent-replies">{lines.map((text, index) => <p key={index}>{text}</p>)}</div>;
 }
 
-function Delegate({ target, close }: { target: PaneChatTarget; close(): void }) {
+function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit(): void; close(): void }) {
   const [runtime, setRuntime] = useState(target.runtime);
   const [model, setModel] = useState("");
   const [brief, setBrief] = useState("");
@@ -69,7 +69,7 @@ function Delegate({ target, close }: { target: PaneChatTarget; close(): void }) 
     if (refusal) setError(refusal);
     else close();
   }
-  return <li className="delegate-form">
+  return <li className="delegate-form" onChange={onEdit}>
     <div>
       <label>Agent
         <select value={runtime} onChange={event => {
@@ -81,7 +81,7 @@ function Delegate({ target, close }: { target: PaneChatTarget; close(): void }) 
       </label>
       <label>Model<input placeholder="CLI default" value={model} maxLength={128}
         onChange={event => setModel(event.target.value)} disabled={busy} /></label>
-      <textarea aria-label="Task for the agent" placeholder="What should this agent do?" value={brief} rows={3}
+      <textarea autoFocus aria-label="Task for the agent" placeholder="What should this agent do?" value={brief} rows={3}
         maxLength={AGENT_SESSION_BRIEF_MAX_CHARS} onChange={event => setBrief(event.target.value)} disabled={busy} />
       <p>Opens a tab in this workspace. Results go to the {SESSION_SEARCH_AGENT_LABEL[target.runtime]} parent’s inbox.</p>
       {error && <p role="alert">{error}</p>}
@@ -98,8 +98,9 @@ function Delegate({ target, close }: { target: PaneChatTarget; close(): void }) 
 function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
   const [sessions, setSessions] = useState<PaneChatChild[]>([]);
   const ref = useRef<HTMLDetailsElement>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [delegating, setDelegating] = useState(false);
+  const [menu, setMenu] = useState<"roster" | "empty" | "delegate" | null>(null);
+  const expanded = menu !== null;
+  const delegating = menu === "delegate" || menu === "empty";
   const [inspecting, setInspecting] = useState("");
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +109,9 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
       const current = await window.spark.paneChat.children({ paneId, sessionId, runtime, summaries: expanded }).catch(() => []);
       if (cancelled) return;
       setSessions(previous => sameChildren(previous, current) ? previous : current);
+      // Only an untouched empty form gives way to new arrivals. Closing
+      // the last agent must not reopen that form or steal keyboard focus.
+      if (expanded && current.length) setMenu(view => view === "empty" ? "roster" : view);
       timer = setTimeout(read, current.length ? 1200 : 2400);
     }
     void read();
@@ -141,9 +145,8 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
   const failed = sessions.filter(row => row.status === "failed").length;
   return (
     <details className={"pane-delegates" + (count ? " pane-chat-children" : "")} ref={ref} onToggle={event => {
-      setExpanded(event.currentTarget.open);
-      if (!event.currentTarget.open) setInspecting("");
-      if (event.currentTarget.open && !sessions.length) setDelegating(true);
+      setMenu(event.currentTarget.open ? (sessions.length ? "roster" : "empty") : null);
+      setInspecting("");
     }}
       onMouseDown={event => event.stopPropagation()}
       onPointerDown={event => event.stopPropagation()}
@@ -155,7 +158,8 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
           event.currentTarget.querySelector("summary")?.focus();
         }
       }}>
-      <summary aria-label={label} title={sessions.map(child => child.title).join("\n") || label}>
+      <summary aria-label={label}
+        title={sessions.map(row => row.title + " · " + (row.parent ? "Parent" : labels[row.status])).join("\n") || label}>
         <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.25" aria-hidden>
           <circle cx="4" cy="3" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="4" cy="13" r="2" />
           <path d="M4 5v6M4 6q0 2 3 2h3" />
@@ -166,14 +170,14 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
       {expanded && <ul className="spark-glass">
         <li className="roster-head">{delegating ? "Delegate task" : "Agents"}
           {!delegating && <><span>{active} working{failed ? " · " + failed + " failed" : ""}</span>
-            <button type="button" onClick={() => setDelegating(true)}>Delegate</button></>}
+            <button type="button" onClick={() => setMenu("delegate")}>Delegate</button></>}
         </li>
+        {!delegating && !sessions.length && <li>No open subagents.</li>}
         {!delegating && (active > 0 || waiting > 0) && <li>Active subagents keep this session awake.</li>}
-        {delegating && <Delegate target={{ paneId, sessionId, runtime }} close={() => {
-          setDelegating(false);
+        {delegating && <Delegate target={{ paneId, sessionId, runtime }} onEdit={() => setMenu("delegate")} close={() => {
           if (ref.current) ref.current.open = false;
         }} />}
-        {!delegating && sessions.map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model,
+        {sessions.map(({ id, runtime, title, status, summary, tabId, workspace, workspaceId, model,
           startedAt, endedAt, depth, parent }) => (
           <li key={id} data-agent-state={status} style={depth ? { marginInlineStart: Math.min(depth, 5) * 14 } : undefined}>
             <SessionAgentMark agent={runtime} size={14} />

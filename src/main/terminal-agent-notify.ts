@@ -3531,6 +3531,11 @@ export function codexAgentRevision(paneId: string): number {
   return watchers.get(paneId)?.codexRollout?.agentRevision ?? 0;
 }
 
+export function codexAgentClosed(paneId: string, transcriptPath: string | undefined, id: string): boolean {
+  const tail = watchers.get(paneId)?.codexRollout;
+  return !!tail && tail.path === transcriptPath && tail.agentClosed(id);
+}
+
 export function terminalAgentTaskHints(paneId: string, runtime: string, sessionId: string): BackgroundTaskHint[] {
   const w = watchers.get(paneId);
   if (!w?.attached || w.disposing || w.excluded || w.runtime !== runtime) return [];

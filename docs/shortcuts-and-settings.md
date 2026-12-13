@@ -333,7 +333,7 @@ The pages:
 | Terminal | The shell for new panes, output history and scrollback lines (3,000 by default, 2,000 on a computer with 8 GB of memory or less), whether programs may copy to the clipboard, clearing the terminal output Codara saved (**Clear saved terminal output**), a resource overview, and the run terminal lifecycle for worker panes. |
 | Quick commands | Saved shell commands and agent prompts: add, edit, reorder, delete, and where each is offered. Also what a right-click in a terminal does. See [Quick commands](#quick-commands). |
 | Git | Remotes (background fetch, [Live GitHub events](./on-your-machine.md#network), and a custom webhook bookmark under Advanced), Alerts (notify on teammate pushes, new pull requests, and CI failing on your pull request, watch pull requests on the rail and tell agents when CI fails), Worktrees (whether agents may create and remove worktrees, and remove ones you created, whether merged worktrees leave on their own, the repository's worktree setup file, and under Advanced your own setup command for new worktrees and extra ignored files an agent may delete with a merged worktree). |
-| Browser | Links (auto-open the browser for local dev servers, open links in the default browser or the Codara browser, ask where terminal links open), Zoom (**Default zoom**, the level a new browser tab opens at and a reset goes back to: 90, 100, 110 or 125%; **A zoom applies to** this tab, or the whole site in every tab and after a restart), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
+| Browser | Links (auto-open the browser for local dev servers, choose a browser for GitHub and Markdown previews, ask where notification links open), Zoom (**Default zoom**, the level a new browser tab opens at and a reset goes back to: 90, 100, 110 or 125%; **A zoom applies to** this tab, or the whole site in every tab and after a restart), and the Chrome extension (**Keep agents in your Chrome**, link status, pairing, paired browsers, agent activity). |
 | Shared pages | The links you shared from the editor: copy one, change when it expires, or delete it (see [share-links.md](./share-links.md)). |
 | API and model | An OpenRouter key, and how Git commit messages are generated. |
 | Agents | Your accounts (see [accounts.md](./accounts.md)), **Install Pi** when Pi is not installed yet, and **Open Capability Center** and **Worker models** buttons, which close Settings and open the Capability Center on MCP servers or on worker models. |
@@ -344,13 +344,14 @@ The pages:
 | Runs | Every Cora run: browse, keep, delete. |
 | About | Version and links (a development build shows the nearest release tag plus the commits since it), and Diagnostics: the freezes and crashes recorded on this computer, and **Export diagnostics**. |
 
-**Open links in** decides where a link you click opens: **Default browser**
-(the default) hands it to your machine's browser, **Codara browser** opens it
-in a browser tab of the current workspace. It covers links in terminals
-(plain URLs and OSC 8 hyperlinks, on Ctrl or Cmd+click or when **Ask where
-terminal links open** is off), Cora chat and markdown previews, the GitHub
-panels, onboarding and Settings, and links the app window itself opens. Some
-links keep a fixed destination whatever the setting says:
+**Open links in** chooses the browser for Markdown previews, GitHub panels,
+onboarding, Settings and links the app window itself opens. **Default browser**
+uses your machine's browser. **Codara browser** opens a tab in the current
+workspace. Notifications also use this choice when you Ctrl+click or Cmd+click
+a web link or turn off **Ask where notification links open**.
+
+Terminals, Chat, Catch-up and Results ask every time you open a web link.
+Some actions have a fixed destination.
 
 - Local `file:` links always open in Codara, because handing a file to the
   system would run it.
@@ -371,19 +372,13 @@ Failed closes retry automatically.
 
 ### Terminal clipboard, links and context
 
-**Links.** A plain click on a link in a terminal (a plain URL or an OSC 8
-hyperlink) opens a small menu: **Open in Codara browser**, **Open in default
-browser** and **Copy link**. A `file:` link offers **Open in Codara** and
-**Copy link**, a `mailto:` link **Open in mail app** and **Copy link**, and
-any other scheme only **Copy link**. An OSC 8 hyperlink shows text of the
-program's choosing over a hidden target, so only `http:`, `https:` and
-`codara://` tab links react to a click there; a `file:` or `mailto:` target
-behind one does nothing. Ctrl+click (Cmd+click on macOS; either
-works everywhere) skips the menu and opens the link where **Open links in**
-says. Dragging across a link selects text and opens nothing. The menu works
-from the keyboard (arrows, Home, End, Enter, Escape) and gives focus back to
-the terminal when it closes. Turn off **Ask where terminal links open** in
-Browser, Links, to open links on a plain click as before.
+**Links.** Click a web link to choose **Open in Codara browser**,
+**Open in default browser** or **Copy link**. Plain URLs and named terminal
+links (OSC 8) show the same menu, even with Ctrl or Cmd held. Dragging across
+a link selects text. Use the arrow keys, Home or End to move between actions,
+Enter to select one or Escape to return to the link. Links to Codara tabs
+go directly to the tab. Ctrl+click or Cmd+click a local file link to open
+it in the editor.
 
 **Copies from programs (OSC 52).** tmux, Neovim and programs on a machine you
 reach over SSH can put text on this computer's clipboard with the OSC 52

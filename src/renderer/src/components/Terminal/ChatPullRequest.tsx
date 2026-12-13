@@ -3,12 +3,14 @@ import type { GitHubPullRequestDetails } from "@shared/github";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 import { BranchIcon, CopyIcon, RefreshIcon } from "../git/git-ui";
 import { ExternalLinkIcon, FileIcon } from "../icons";
+import { useConversationLinks } from "./TerminalLinkMenu";
 import "./chat-pull-request.css";
 
 interface Props {
   cwd: string;
   files: PaneChatFile[];
   onShowEdit?: (path: string) => void;
+  onOpenInStudio: () => void;
   onDraft?: (text: string) => void;
 }
 
@@ -105,6 +107,7 @@ function review(decision?: string) {
 
 export function PullRequestOverview({ snapshot, refresh, ...props }: Props & { snapshot: Snapshot | null; refresh(): void }) {
   const [notice, setNotice] = useState("");
+  const links = useConversationLinks(action => { if (action === "codara") props.onOpenInStudio(); });
   const refreshButton = <button type="button" onClick={refresh}><RefreshIcon /> Refresh</button>;
   if (!snapshot || "message" in snapshot) {
     return <div className="chat-pr-empty">
@@ -118,10 +121,6 @@ export function PullRequestOverview({ snapshot, refresh, ...props }: Props & { s
   const { checks } = pr;
   const state = pr.state === "MERGED" ? "Merged" : pr.state === "CLOSED" ? "Closed" : pr.isDraft ? "Draft" : "Open";
   const url = pr.url.replace(/\/+$/, "");
-  const open = (path = "") => {
-    setNotice("");
-    void window.spark.openExternal(url + path).catch(() => setNotice("Could not open GitHub."));
-  };
   const copy = () => {
     void window.spark.clipboard.writeText(url).then(
       () => setNotice("Link copied"),
@@ -146,7 +145,7 @@ export function PullRequestOverview({ snapshot, refresh, ...props }: Props & { s
       {details.author && <bdi>by @{details.author}</bdi>}
     </div>
     <div className="chat-pr-actions">
-      <button type="button" onClick={() => open()}><ExternalLinkIcon /> Open on GitHub</button>
+      <button type="button" aria-haspopup="menu" onClick={event => links.onLink(event, url)}><ExternalLinkIcon /> Open on GitHub</button>
       <button type="button" onClick={copy} onBlur={() => setNotice("")}>
         <CopyIcon /> {notice === "Link copied" ? notice : "Copy link"}
       </button>
@@ -161,10 +160,11 @@ export function PullRequestOverview({ snapshot, refresh, ...props }: Props & { s
         {checks.failed > 0 && <span data-state="failed">{checks.failed} failed</span>}
         {checks.pending > 0 && <span data-state="pending">{checks.pending} pending</span>}
         {checks.successful > 0 && <span data-state="passed">{checks.successful} passed</span>}
-        <button type="button" onClick={() => open("/checks")}>View checks <ExternalLinkIcon size={12} /></button>
+        <button type="button" aria-haspopup="menu" onClick={event => links.onLink(event, url + "/checks")}>View checks <ExternalLinkIcon size={12} /></button>
       </div>
     </div>
     <ChangedFiles onShowEdit={props.onShowEdit} cwd={props.cwd} files={props.files} details={details} />
+    {links.menuNode}
   </div>;
 }
 

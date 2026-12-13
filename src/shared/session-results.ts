@@ -6,7 +6,7 @@ import { CREDENTIAL_HOME_PATHS, isSecretFilePath } from "./secret-files";
 import type { SessionTranscriptMessage } from "./session-search";
 
 export interface SessionResult {
-  kind: "image" | "report" | "file" | "deployment" | "failed" | "blocker" | "decision";
+  kind: "image" | "report" | "file" | "pull-request" | "workflow-run" | "deployment" | "failed" | "blocker" | "decision";
   text: string;
 }
 
@@ -34,13 +34,21 @@ export function resultPath(value: string): boolean {
     !CREDENTIAL_HOME_PATHS.some(name => lower.includes("/" + name + "/"));
 }
 
-function deployment(value: string, line: string): string | null {
+export function isResultLink(item: SessionResult): boolean {
+  return item.kind === "deployment" || item.kind === "pull-request" || item.kind === "workflow-run";
+}
+
+function resultLink(value: string, line: string): SessionResult | null {
   if (!/^https:\/\//i.test(value) || /[\s\\?#\p{Cc}\p{Cf}]/u.test(value) || value.length > 512) return null;
   try {
     const url = new URL(value);
     if (url.username || url.password) return null;
-    return /\b(?:deploy(?:ed|ment)?|live|preview|staging|production|release)\b/i.test(line.replace(/https?:\/\/\S+/gi, "")) ||
-      /\/actions\/runs\/\d+/.test(url.pathname) ? url.href : null;
+    if (url.host === "github.com" || url.host === "www.github.com") {
+      if (/^\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:\/|$)/i.test(url.pathname)) return { kind: "pull-request", text: url.href };
+      if (/^\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+(?:\/|$)/i.test(url.pathname)) return { kind: "workflow-run", text: url.href };
+    }
+    return /\b(?:deploy(?:ed|ment)?|live|preview|staging|production|release)\b/i.test(line.replace(/https?:\/\/\S+/gi, ""))
+      ? { kind: "deployment", text: url.href } : null;
   } catch {
     return null;
   }
@@ -74,8 +82,8 @@ function replyResults(text: string, turn?: PaneChatTurn): SessionResult[] {
     // An unsafe prefix must never leave a valid-looking relative suffix.
     for (const match of line.matchAll(/!?\[[^\]\n]{0,240}\]\(([^)\n]+)\)|`([^`\n]+)`|(?<!\S)([^\s`]+)/g)) {
       let value = match[1] ?? match[2] ?? match[3].replace(/[.,;!*)]+$/, "");
-      const link = deployment(value, line);
-      if (link) { add("deployment", link); continue; }
+      const link = resultLink(value, line);
+      if (link) { add(link.kind, link.text); continue; }
       if (match[1]) {
         try { value = decodeURIComponent(value); } catch { continue; }
       }

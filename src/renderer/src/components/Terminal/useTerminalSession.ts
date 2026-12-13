@@ -95,7 +95,7 @@ import { fileLinkTarget, followsHiddenTargetLink, resolveTerminalLinkClick } fro
 import { isTabLink, TAB_LINK_TEXT_PATTERN } from "@shared/tab-links";
 import { openTabLink } from "../../tabs/tabLinkBridge";
 import type { TerminalLinkMenuRequest } from "./TerminalLinkMenu";
-import { preloadTerminalPrefs, terminalLinkMenuEnabled } from "./terminalPrefs";
+import { preloadTerminalPrefs } from "./terminalPrefs";
 import {
   captureTerminalScreenModes,
   setTerminalPaneAlternateScreen,
@@ -619,9 +619,7 @@ interface Options {
   // URL (auto-opening a preview tab) must not confuse.
   onDetectedLocalUrl?: (url: string, meta?: { replayed?: boolean }) => void;
   onSparkOpen?: (input: SparkOpenInput) => void;
-  // A plain click on a link asks for the link menu (terminalLinks.ts decides
-  // when). Without it every link click opens the link straight away.
-  onLinkMenu?: (request: TerminalLinkMenuRequest) => void;
+  onLinkMenu: (request: TerminalLinkMenuRequest) => void;
   // Fires on every PTY data chunk (input or output activity). Used by the
   // orchestration claim logic to decide whether a pane is "doing nothing"
   // and therefore safe to take over for a worker. Throttled implicitly by
@@ -1080,30 +1078,17 @@ export function useTerminalSession({
     const start = async () => {
       if (disposed || !container.current) return;
 
-      // Route every terminal link activation through the preload's
-      // openExternal: main is the only hop that survives Chrome's external
-      // navigation block, and it applies the linkOpenTarget preference.
-      // Shared by the WebLinksAddon (plain-text URLs) and the linkHandler
-      // below (OSC 8 hyperlinks).
-      const openTerminalUri = (uri: string) => {
-        void window.spark.openExternal?.(uri);
-      };
-      // A plain click opens the link menu, Ctrl or Cmd+click opens the link
-      // (resolveTerminalLinkClick). Hosts without a menu keep the direct open.
+      // Plain URLs and OSC 8 links share one chooser. Only a tab link
+      // already has a single destination.
       const activateTerminalLink = (event: MouseEvent | undefined, uri: string) => {
-        const showMenu = onLinkMenuRef.current;
         const click = resolveTerminalLinkClick({
           button: event?.button,
-          ctrlKey: event?.ctrlKey,
-          metaKey: event?.metaKey,
-          // A tab link only goes to its tab, so a plain click follows it.
-          menuEnabled: showMenu !== undefined && terminalLinkMenuEnabled() && !isTabLink(uri),
+          isTabLink: isTabLink(uri),
           hasSelection: termRef.current?.hasSelection() ?? false,
         });
-        if (click === "open" && isTabLink(uri)) openTabLink(uri);
-        else if (click === "open") openTerminalUri(uri);
-        else if (click === "menu" && event && showMenu) {
-          showMenu({ url: uri, x: event.clientX, y: event.clientY });
+        if (click === "open") openTabLink(uri);
+        else if (click === "menu" && event) {
+          onLinkMenuRef.current({ url: uri, x: event.clientX, y: event.clientY });
         }
       };
       // A path in the output or a file:// hyperlink: Ctrl+click (Cmd+click on

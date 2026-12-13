@@ -42,7 +42,6 @@ import { useNotificationCenter } from "./useNotificationCenter";
 import { ExternalLinkIcon } from "../components/icons";
 import { TermsText } from "../components/session-search/SessionHighlight";
 import { TerminalLinkMenu, type TerminalLinkMenuRequest } from "../components/Terminal/TerminalLinkMenu";
-import { resolveTerminalLinkClick } from "../components/Terminal/terminalLinks";
 import { terminalLinkMenuEnabled } from "../components/Terminal/terminalPrefs";
 import { useTip } from "../components/tooltip/Tooltip";
 import { relayIdOfSource } from "@shared/session-relay";
@@ -128,8 +127,7 @@ interface RowActions {
   mute: (entryId: string, key: string, label: string, durationMs: number) => void;
   unmute: (entryId: string, key: string) => void;
   answer: (entry: NotificationCenterEntry, runId: string, questionMessageId: string, message: string) => void;
-  // A press on a row that links to a web page: the terminal link menu, or
-  // the page itself where links open (resolveTerminalLinkClick).
+  // Notification links keep their shortcut to the configured browser.
   pressLink: (entry: NotificationCenterEntry, url: string, press: LinkPress) => void;
 }
 
@@ -490,20 +488,11 @@ export default function NotificationCenter({
         centerRef.current.dismiss([entry.id]);
       },
       pressLink: (entry, url, press) => {
-        const click = resolveTerminalLinkClick({
-          button: 0,
-          ctrlKey: press.ctrlKey,
-          metaKey: press.metaKey,
-          menuEnabled: terminalLinkMenuEnabled(),
-          hasSelection: false,
-        });
-        if (click === "menu") {
+        if (!press.ctrlKey && !press.metaKey && terminalLinkMenuEnabled()) {
           setMenuFor(null);
           setLinkMenu({ entryId: entry.id, request: { url, x: press.x, y: press.y } });
           return;
         }
-        if (click !== "open") return;
-        // The same hop a terminal link takes: main applies linkOpenTarget.
         void window.spark.openExternal(url);
         if (!entry.read) centerRef.current.setRead([entry.id], true);
         close(false);
@@ -1004,6 +993,7 @@ export default function NotificationCenter({
       {open && linkMenu && (
         <TerminalLinkMenu
           request={linkMenu.request}
+          showShortcut
           zIndex={1400}
           onClose={(refocus) => {
             setLinkMenu(null);
