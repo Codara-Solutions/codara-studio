@@ -205,7 +205,7 @@ assert.ok(
 // says what the page is, so the detail lives in the switching explainer.
 assert.ok(
   settings.includes(
-    "Antigravity uses the Google login on this computer. Pi can use a supported Studio account or its own providers.",
+    "Antigravity uses the Google login on this computer. Pi can add active ChatGPT and SuperGrok subscriptions to its own providers in /model.",
   ),
 );
 // A plain `claude` in other terminals follows the Active Claude account

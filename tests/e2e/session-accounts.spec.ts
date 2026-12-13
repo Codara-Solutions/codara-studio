@@ -133,7 +133,12 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await expect(card.getByRole("meter")).toHaveCount(4);
     await expect(setup).not.toBeVisible();
     await expect(readFile(join(home, "unexpected"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
-    await dialog.getByRole("button", { name: "Pi session account" }).click();
+    const piAccount = dialog.getByRole("button", { name: "Pi session account" });
+    await expect(piAccount).toContainText("Automatic");
+    await piAccount.click();
+    await page.getByRole("option", { name: "Pi providers only" }).click();
+    await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe("personal");
+    await piAccount.click();
     await page.getByRole("option", { name: email }).click();
     await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe(id);
     await page.screenshot({ path: testInfo.outputPath("accounts.png") });

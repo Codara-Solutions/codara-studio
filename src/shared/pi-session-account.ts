@@ -1,5 +1,12 @@
 import type { PiSubscriptionProfileConnection } from "./types";
 
+export const PI_PROVIDERS_ONLY = "personal";
+
+export function normalizePiSessionProfileId(value: unknown): string {
+  return typeof value === "string" && (value === PI_PROVIDERS_ONLY || /^[a-f0-9-]{36}$/.test(value))
+    ? value : "";
+}
+
 // Only an existing Pi grant may be selected. A terminal-only login, an
 // expired one-time copy or a Google CLI credential is never a Pi grant.
 export function piSessionAccountAvailable(

@@ -280,7 +280,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "agents", title: "xAI", label: "xAI accounts", desc: "SuperGrok accounts for Grok.", keywords: "grok supergrok grok login account email switch system own login" },
   { tab: "agents", title: "Pi providers", desc: "Browse models and manage custom providers in Pi’s models.json.", keywords: "pi models custom provider refresh discover remove disconnect" },
   { tab: "agents", title: "Antigravity", label: "Antigravity (Google)", desc: "Google sign-in and usage limits for Antigravity.", keywords: "agy gemini account login quotas switch" },
-  { tab: "agents", title: "Pi session account", desc: "Select a connected subscription for Pi sessions.", keywords: "pi chatgpt codex grok xai provider account" },
+  { tab: "agents", title: "Pi session account", desc: "Choose which subscriptions appear in Pi’s /model list.", keywords: "pi chatgpt codex grok xai provider account automatic" },
   { tab: "agents", title: "Switching accounts", desc: "What open Claude sessions do after a switch.", keywords: "claude switch account session another account prompt ask dialog" },
   { tab: "agents", title: "Continue Claude sessions after a switch", desc: "Open Claude Code sessions carry on with the new account instead of asking.", section: "Switching accounts", keywords: "claude code session belongs to another account prompt dialog ask switch login continue background agent", toggle: "claudeSkipAccountPrompt" },
   { tab: "agents", title: "Other terminals", desc: "How claude in other terminal apps picks its account.", keywords: "claude terminal outside other apps iterm windows terminal shell" },
