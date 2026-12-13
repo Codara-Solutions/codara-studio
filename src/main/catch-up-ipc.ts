@@ -58,6 +58,7 @@ const deliver = createAgentPaneDelivery({
  * otherwise one paste and Enter, never a key that interrupts.
  */
 async function explainInPane(paneId: string, line: string): Promise<string | null> {
+  if (pty.hibernationSessionInfo(paneId)?.remote) return "Ask the agent in Terminal on its machine.";
   const refusalNow = (): string | null =>
     catchUpExplainRefusal(terminalAgentHibernationEvidence(paneId), pty.hasSession(paneId), Date.now(), AGENT_SESSION_QUIET_INPUT_MS);
   const refusal = refusalNow();

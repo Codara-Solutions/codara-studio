@@ -109,7 +109,13 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
   // child producing at full speed. See pauseFlow below.
   Partial<Pick<nodePty.IPty, "pause" | "resume">> &
   // Remote agent panes only (remote/remote-pty.ts).
-  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser">>;
+  Partial<Pick<RemotePtyHandle, "waitingForKey" | "reconnectByUser" | "chat">>;
+
+export function remoteChatSource(id: string) {
+  const session = sessions.get(id);
+  if (!session || session.disposed || session.exitEmitted || pendingKills.has(id)) return;
+  return session.pty.chat;
+}
 
 interface Session {
   releasePiSession?: () => Promise<void>;
@@ -1303,7 +1309,7 @@ async function doSpawnRemote(
       : startup;
   const setup =
     `cd ${shQuote(parts.path)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear` +
-    (first ? ` && ${first}` : "") +
+    (first ? ` && ${handle.chat ? "env SPARK_CHAT_CHANNEL=" + handle.chat.channelId() + " " : ""}${first}` : "") +
     "\n";
   channel.write(setup);
 

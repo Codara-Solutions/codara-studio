@@ -346,6 +346,11 @@ export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChat
 export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnapshot> {
   if (!valid(target)) return unavailable;
   const { paneId, runtime, sessionId } = target;
+  if (target.remote || pty.hibernationSessionInfo(paneId)?.remote) {
+    if (!target.remote || sessionId !== null) return unavailable;
+    const { remoteChat } = await import("./remote/agent-chat");
+    return remoteChat(pty, target)?.read() ?? unavailable;
+  }
   const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true) : null;
   const messages = transcript?.messages ?? [];
   const snapshot = await inspect(target).catch(() => unavailable);
@@ -543,6 +548,12 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
   pending.add(paneId);
   let pictures: Awaited<ReturnType<typeof prepareChatImages>> = null;
   try {
+    if (action.remote || pty.hibernationSessionInfo(paneId)?.remote) {
+      if (!action.remote || action.sessionId !== null || action.kind !== "send") return CHANGED;
+      const { remoteChat } = await import("./remote/agent-chat");
+      const thread = remoteChat(pty, action);
+      return thread ? await thread.send(action) : CHANGED;
+    }
     if (action.kind === "rewind") return await rewind(action);
     if (action.kind === "finish-rewind") {
       const check = await inspect(action);

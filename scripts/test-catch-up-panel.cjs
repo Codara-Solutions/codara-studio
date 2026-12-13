@@ -553,6 +553,24 @@ test("pressing a prompt, an answer, a + New line or an ask asks that pane's term
   await page.close();
 });
 
+test("the focused SSH pane shows its host, usage and request without approval controls", async (browser, directory) => {
+  const page = await openPage(browser, directory, [pane("a", A)]);
+  await page.evaluate(() => {
+    window.spark.paneChat = { read: async t => t.remote && t.sessionId === null && ({
+      messages: [{ role: "assistant", text: "Ready to review." }], state: "blocked",
+      remote: { host: "devbox", usage: "100 input · 20 output tokens", question: "Allow edits?", updated: Date.now() },
+    }) };
+    window.__focus("away", [{ kind: "terminal", id: "remote", title: "Work", root: {
+      kind: "leaf", paneId: "away", cwd: "ssh://devbox/tmp/fake-home/demo", worker: { source: "manual", runtime: "codex" },
+    } }]);
+  });
+  const brief = page.locator(".remote-chat-brief");
+  await brief.getByText("Allow edits?", { exact: false }).waitFor({ timeout: 5000 });
+  assert.match(await brief.innerText(), /devbox[\s\S]*Ready to review[\s\S]*20 output tokens/);
+  assert.equal(await brief.locator("button, textarea, input").count(), 0);
+  await page.close();
+});
+
 test("a link in an answer opens and does not scroll the terminal", async (browser, directory) => {
   const linked = [exchange("ask@7", "Where is the release log?", "It is [in the docs](https://example.com/release-log). Read it first.", now - 4 * MIN)];
   const page = await openPage(browser, directory, [pane("a", linked)]);

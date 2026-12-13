@@ -4,8 +4,11 @@ import type { AgentSessionRuntime, AgentSessionStatus } from "./agent-sessions";
 import type { SessionTranscriptMessage } from "./session-search";
 import type { RuntimeState } from "./types";
 
+export const REMOTE_DELIVERY_UNKNOWN = "Delivery is unconfirmed. Check Terminal before repeating the message.";
+
 export interface PaneChatTarget {
   paneId: string;
+  remote?: boolean;
   runtime: PublicAgentRuntime;
   sessionId: string | null;
   revision?: number;
@@ -65,6 +68,16 @@ export interface PaneChatTurn {
 }
 
 export interface PaneChatSnapshot {
+  remote?: {
+    host: string;
+    updated: number;
+    stale: boolean;
+    output?: string;
+    usage?: string;
+    question?: string;
+    pending?: boolean;
+    receipt?: string;
+  };
   messages: SessionTranscriptMessage[];
   earlier?: number;
   /** Prepend this slice of the requested revision before the new messages. */
