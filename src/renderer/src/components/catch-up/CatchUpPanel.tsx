@@ -364,8 +364,9 @@ export default function CatchUpPanel({
               </p>)}
             </details>}
             {latestGroup && <div className="catch-up__results">
-              <ResultsButton key={sessionKey} groups={groups} group={latestGroup} cwd={cwd} workspaceId={workspaceId} />
-              <span>{[...new Set(groups.flatMap(group => group.items.map(item => item.kind === "failed" ? "failed check" : item.kind)))].join(" · ")}</span>
+              <ResultsButton key={sessionKey} paneId={scope.session ?? undefined} groups={groups} group={latestGroup} cwd={cwd} workspaceId={workspaceId} />
+              <span>{latestGroup.items.find(item => item.kind === "report" || item.kind === "image")?.text.split(/[\\/]/).pop()
+                ?? (groups.length === 1 ? "Latest reply" : groups.length + " replies")}</span>
             </div>}
             {compact && currentResult && (["blocker", "decision"] as const).map(kind => {
               const note = latestGroup.items.findLast(item => item.kind === kind);

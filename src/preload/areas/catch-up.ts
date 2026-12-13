@@ -8,8 +8,8 @@ import type { ResultFile } from "@shared/session-results";
 import { subscribe } from "../subscribe";
 
 export const catchUpApi = {
-  resultFile: (workspaceId: string, cwd: string | null, name: string, preview: boolean): Promise<ResultFile | null> =>
-    ipcRenderer.invoke("catchUp:resultFile", workspaceId, cwd, name, preview),
+  resultFile: (workspaceId: string, cwd: string | null, name: string, preview: boolean, paneId?: string): Promise<ResultFile | null> =>
+    ipcRenderer.invoke("catchUp:resultFile", workspaceId, cwd, name, preview, paneId),
   /** The agent panes of one workspace and what their reports left open. */
   list: (workspaceId: string, paneId?: string): Promise<CatchUpPane[]> => ipcRenderer.invoke("catchUp:list", workspaceId, paneId),
   /** Marks what the panel showed as read; returns the workspace's panes after. */

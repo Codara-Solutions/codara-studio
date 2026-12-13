@@ -61,6 +61,13 @@ const hostile = refused.concat(["[file](%2e%2e/x.md)", "[url](javascript:bad.png
   "Preview [site](https://example.org/?code=x)", "```\noutput.md\n```"]).join("\n");
 assert.deepEqual(sessionResults([{ role: "assistant", text: hostile, at: 5 }]), []);
 
+const scripts = Array.from({ length: 30 }, (_, i) => "scripts/task-" + i + ".py");
+const crowded = sessionResults([{ role: "assistant", at: 6,
+  text: [...scripts, "final.md", "Preview https://example.org", "final.md"].join("\n") }])[0].items;
+assert.equal(crowded.length, 24);
+assert.equal(crowded.filter(item => item.kind === "report").length, 1);
+assert.ok(crowded.some(item => item.kind === "deployment"));
+
 async function checkFiles() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "studio-result-"));
   const cwd = path.join(tmp, "workspace");

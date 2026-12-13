@@ -422,7 +422,11 @@ test("Results compares local images, copies the checked path and follows the ori
   assert.deepEqual(await page.evaluate(() => window.__requests), []);
   await page.getByRole("button", { name: /Results/ }).click();
   const drawer = page.getByRole("dialog", { name: "Results" });
-  await drawer.getByText("Unavailable in this checkout").waitFor();
+  await drawer.getByText("Unavailable paths · 1").waitFor();
+  assert.equal(await drawer.getByText("missing.md", { exact: true }).first().isVisible(), false);
+  await drawer.locator("summary").click();
+  assert.equal(await drawer.locator("details").getByRole("button", { name: "Open" }).count(), 0);
+  assert.equal(await drawer.locator("details").getByRole("button", { name: "Copy path" }).count(), 1);
   assert.match(await drawer.getAttribute("class"), /spark-glass--strong spark-overlay-surface/);
   assert.equal(await drawer.getByRole("combobox").inputValue(), "2");
   assert.equal(await page.evaluate(() => window.__external), undefined);

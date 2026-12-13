@@ -30,7 +30,15 @@ async function main() {
       import "./styles.css";
       import "./components/Terminal/pane-chat.css";
       import PaneChat from "./components/Terminal/PaneChat";
-      createRoot(document.querySelector("main")).render(<PaneChat paneId="a" runtime="codex" sessionId="a"
+      import ResultsDrawer from "./components/catch-up/ResultsDrawer";
+      import { getAgentBoardSources, publishAgentBoardSources } from "./components/agent-board/agentBoardSources";
+      const root = createRoot(document.querySelector("main"));
+      window.testResults = groups => {
+        publishAgentBoardSources({ ...getAgentBoardSources(), workspaces: [{ id: "ws", cwd: "/tmp/fake-home/start" }] });
+        root.render(<ResultsDrawer groups={groups} initial={2} workspaceId="ws" cwd="/tmp/fake-home/start"
+          paneId="p" close={() => root.unmount()} />);
+      };
+      root.render(<PaneChat paneId="a" runtime="codex" sessionId="a"
         open visible active onUserInput={() => {}} onPaneAgentView={() => {}} />);
     ` },
     define: { "process.env.NODE_ENV": '"production"' },
@@ -66,7 +74,8 @@ async function main() {
       assert.equal(gaps.length, 2);
       assert.ok(gaps.every(gap => gap >= 4 && gap <= 12), "space below time and copy at " + width + "px: " + gaps);
       assert.ok(await page.locator(".pane-chat-body").evaluate(body => body.scrollWidth <= body.clientWidth));
-      assert.equal(await page.locator(".chat-changes button:visible").count(), 4);
+      // A code-only change already has Show files + Open diff.
+      assert.equal(await page.locator(".chat-changes button:visible").count(), 3);
     }
     await page.mouse.move(1, 1);
     await copy.focus();
@@ -91,7 +100,42 @@ async function main() {
     assert.equal(await page.evaluate(() => window.copied), link);
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "hidden" });
-    console.log("Chat reply spacing, narrow layouts, keyboard controls and pull request results passed");
+    await page.setViewportSize({ width: 540, height: 680 });
+    await page.evaluate(() => {
+      const folder = "/tmp/fake-home/Atlas Plan 2";
+      const paths = Array.from({ length: 12 }, (_, i) => ({ kind: "file", text: "/run/user/1000/demo/run-" + i + ".py" }));
+      const reports = ["PROTOCOL.md", "score.md"].map(name => ({ kind: "report", text: folder + "/" + name }));
+      window.grants = [];
+      window.spark.pty = { showFolder: async (id, name) => {
+        if (id !== "p") throw new Error("Wrong pane");
+        if (name) window.grants.push(name);
+        return { status: name === folder ? "shown" : "moved", folder };
+      } };
+      window.spark.catchUp = { resultFile: async (id, cwd, name, preview, pane) => {
+        if (pane !== "p" || id !== "ws" || !window.grants.includes(folder) || !name.startsWith(folder)) return null;
+        return { path: name, excerpt: preview ? (name.endsWith("score.md") ? "14 checks passed" : "Protocol and acceptance criteria") : undefined };
+      } };
+      window.testResults([{ index: 2, request: "ok go ahead!", items: [...paths, ...reports] }]);
+    });
+    const details = drawer.locator("details");
+    await drawer.getByText("Unavailable paths · 14").waitFor();
+    assert.equal(await drawer.getByRole("button", { name: /Compare/ }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.grants), []);
+    await shot("folder");
+    await drawer.getByRole("button", { name: "Allow folder access" }).click();
+    await drawer.getByText("14 checks passed").waitFor();
+    await drawer.getByText("Unavailable paths · 12").waitFor();
+    assert.equal(await drawer.locator("article:visible").count(), 2);
+    assert.deepEqual(await page.evaluate(() => window.grants), ["/tmp/fake-home/Atlas Plan 2"]);
+    await shot("verified");
+    await details.locator("summary").click();
+    await details.getByRole("button", { name: "Copy path" }).first().click();
+    assert.equal(await page.evaluate(() => window.copied), "/run/user/1000/demo/run-0.py");
+    await drawer.getByRole("button", { name: "Compare reports" }).click();
+    await page.setViewportSize({ width: 290, height: 530 });
+    assert.ok(await drawer.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.equal(await drawer.locator("pre").count(), 2);
+    console.log("Chat spacing and keyboard, web choices, pane-specific Results, access, copy and compare passed");
   } finally {
     await browser.close();
   }
