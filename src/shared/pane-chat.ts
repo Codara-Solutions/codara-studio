@@ -18,11 +18,14 @@ export interface PaneChatSnapshot {
   /** The exact PTY, foreground process and session observed together. */
   identity: string | null;
   refusal: string | null;
+  /** After the user interacts with a native picker, Chat must not append to a restored draft. */
+  rewindInput?: number;
 }
 
 export type PaneChatAction = PaneChatTarget & { identity: string } & (
   | { kind: "send"; text: string }
   | { kind: "stop" }
-  /** Confirm the latest Codex prompt in Chat, or open Claude's native picker. */
+  /** Confirm the latest Codex prompt in Chat, or open the CLI's native picker. */
   | { kind: "rewind"; revision: number }
+  | { kind: "finish-rewind"; input: number }
 );
