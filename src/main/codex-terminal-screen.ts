@@ -13,6 +13,7 @@ export class CodexTerminalScreen {
   private completionRevision = 0;
   private completionPending = false;
   private completedFrame: string | null = null;
+  private readonly frameListeners = new Set<(closed: boolean) => void>();
 
   constructor(cols: number, rows: number, private readonly onIdleFrame?: () => void) {
     this.terminal = new Terminal({ cols, rows, scrollback: 0, allowProposedApi: true });
@@ -27,6 +28,7 @@ export class CodexTerminalScreen {
       if (revision !== this.revision) return;
       this.pending -= 1;
       if (this.readState() === "idle") this.onIdleFrame?.();
+      if (!this.pending) for (const listener of this.frameListeners) listener(false);
     });
   }
 
@@ -50,6 +52,28 @@ export class CodexTerminalScreen {
     if (this.disposed || this.pending > 0) return null;
     if (cols !== this.terminal.cols || rows !== this.terminal.rows) return null;
     return readComposer(viewportRows(this.terminal), "codex", cols);
+  }
+
+  inRewindPicker(): boolean {
+    if (this.disposed || this.pending) return false;
+    const buffer = this.terminal.buffer.active;
+    const footer = buffer.getLine(buffer.baseY + this.terminal.rows - 1)?.translateToString(true).trim();
+    return buffer.type === "alternate" && !!footer && /^Browsing(?: transcript)? · .*↵ rewind · esc back$/.test(footer);
+  }
+
+  matchesSize(cols: number, rows: number): boolean {
+    return !this.disposed && this.terminal.cols === cols && this.terminal.rows === rows;
+  }
+
+  idleAlternateFrame() {
+    if (this.state() !== "idle" || this.terminal.buffer.active.type !== "alternate") return null;
+    const { cursorX, cursorY } = this.terminal.buffer.active;
+    return { cursorX, cursorY, cols: this.terminal.cols, rows: viewportRows(this.terminal) };
+  }
+
+  onFrame(listener: (closed: boolean) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => this.frameListeners.delete(listener);
   }
 
   settled(): Promise<void> {
@@ -108,6 +132,7 @@ export class CodexTerminalScreen {
 
   dispose(): void {
     this.disposed = true;
+    for (const listener of this.frameListeners) listener(true);
     this.revision += 1;
     this.terminal.dispose();
   }

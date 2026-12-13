@@ -165,7 +165,7 @@ export default function RunSwitcher({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="Open run history"
+        aria-label="Archived runs"
         className="spark-glass--strong spark-overlay-surface"
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
@@ -195,7 +195,7 @@ export default function RunSwitcher({
               marginBottom: 9,
             }}
           >
-            <strong style={{ color: "var(--ink)", fontSize: 13 }}>Run history</strong>
+            <strong style={{ color: "var(--ink)", fontSize: 13 }}>Archived runs</strong>
             <span style={{ color: "var(--muted)", fontSize: 11 }}>
               ↑↓ select · Enter open · Esc close
             </span>
@@ -232,7 +232,7 @@ export default function RunSwitcher({
         <div
           ref={listRef}
           role="listbox"
-          aria-label="Run history"
+          aria-label="Archived runs"
           style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "6px" }}
         >
           {rows.length === 0 ? (

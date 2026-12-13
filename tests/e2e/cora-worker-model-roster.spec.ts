@@ -51,11 +51,11 @@ test("the shipped worker roster offers GPT-6.2 Sol and Astra, switched off", asy
       });
     });
     await page.getByRole("button", { name: "New session", exact: true }).click();
-    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "Tools, skills and memory" }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("tab", { name: /^Worker models/ })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Legacy runner" }).click();
+    await dialog.getByRole("button", { name: "Legacy jobs" }).click();
     await dialog.getByRole("tab", { name: /^Worker models/ }).click();
     await expect(dialog.getByText("Showing the models Codara ships with.")).toBeVisible({ timeout: 30_000 });
     const codex = dialog.getByRole("group", { name: "Codex worker models" });

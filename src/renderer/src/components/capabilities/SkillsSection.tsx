@@ -27,9 +27,10 @@ import { CheckUpdatesButton, SkillOriginLine } from "./SkillOrigin";
 import { originsForGroup } from "./skill-origins";
 import type { SkillOriginsView } from "./useSkillOrigins";
 
-export const SKILL_GRID = "minmax(0, 1fr) 92px 64px 64px 124px";
+export const SKILL_GRID = "var(--skill-grid)";
 
 export default function SkillsSection({
+  showLegacy,
   loading,
   loadError,
   onRetry,
@@ -50,6 +51,7 @@ export default function SkillsSection({
   origins,
   pluginSkills = null,
 }: {
+  showLegacy: boolean;
   loading: boolean;
   loadError: string | null;
   onRetry: () => void;
@@ -77,7 +79,7 @@ export default function SkillsSection({
         lead={<SearchField value={search} onChange={onSearch} placeholder="Filter skills" />}
         actions={
           <>
-            {loading || totalGroups === 0 ? null : (
+            {!showLegacy || loading || totalGroups === 0 ? null : (
               <span style={countStyle} title="Read from Codara's own skill folder and the Claude, Codex, .agents and .pi skill folders">
                 {activeCount} of {totalGroups} on for legacy jobs
               </span>
@@ -104,9 +106,11 @@ export default function SkillsSection({
         </div>
       ) : null}
 
-      <div className="agent-capability-list" style={listStyle}>
+      <div className="agent-capability-list" style={{ ...listStyle,
+        "--skill-grid": showLegacy ? "minmax(0, 1fr) 92px 64px 64px 124px" : "minmax(0, 1fr) 76px 76px 124px",
+      } as React.CSSProperties}>
         {totalGroups > 0 || loading ? (
-          <TableHeader template={SKILL_GRID} labels={["Skill", "Legacy jobs", "Claude CLI", "Codex CLI", ""]} />
+          <TableHeader template={SKILL_GRID} labels={["Skill", ...(showLegacy ? ["Legacy jobs"] : []), "Claude CLI", "Codex CLI", ""]} />
         ) : null}
         {loadError ? (
           <ErrorRow text={`Could not read your skill folders: ${loadError}`} onRetry={onRetry} />
@@ -116,6 +120,7 @@ export default function SkillsSection({
           <>
             {groups.map((group) => (
               <SkillRow
+                showLegacy={showLegacy}
                 key={group.sessionKey}
                 group={group}
                 busy={busy}
@@ -156,6 +161,7 @@ export default function SkillsSection({
 }
 
 function SkillRow({
+  showLegacy,
   group,
   busy,
   enabled,
@@ -164,6 +170,7 @@ function SkillRow({
   onInstall,
   origins,
 }: {
+  showLegacy: boolean;
   group: NameGroup;
   busy: ReadonlySet<string>;
   enabled: boolean;
@@ -195,16 +202,16 @@ function SkillRow({
         </div>
         {origins ? <SkillOriginLine name={group.name} statuses={originsForGroup(group, origins.index)} view={origins} /> : null}
         {systemSkill ? (
-          <div style={{ ...rowNoteStyle, marginTop: 3 }}>A bundled Codex system skill: Codex uses it, the legacy runner does not load it.</div>
+          <div style={{ ...rowNoteStyle, marginTop: 3 }}>Included with Codex.</div>
         ) : null}
       </div>
-      <Cell label="Legacy jobs" title={enabled ? `The legacy runner and Pi workers can load ${group.name}` : `${group.name} is switched off`}>
+      {showLegacy && <Cell label="Legacy jobs" title={enabled ? `The legacy runner and Pi workers can load ${group.name}` : `${group.name} is switched off`}>
         <Switch
           checked={enabled}
           onChange={(next) => onToggle(group, next)}
           ariaLabel={`Let legacy jobs use ${group.name}`}
         />
-      </Cell>
+      </Cell>}
       <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
       <CliCell group={group} runtime="codex" busy={busy} onInstall={onInstall} />
       <div style={rowActionsStyle}>

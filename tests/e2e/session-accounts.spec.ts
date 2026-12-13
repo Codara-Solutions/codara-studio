@@ -29,11 +29,29 @@ test("Accounts shows local Antigravity quotas and opens a Pi session with the se
     }), { mode: 0o600 });
     const auth = JSON.stringify({ "openai-codex": { type: "oauth", access: "FAKE_local", refresh: "FAKE_refresh", expires: Date.now() + 3600000 } });
     await writeFile(join(config, "auth.json"), auth, { mode: 0o600 });
+    const usage = JSON.stringify({ command: { data: { groups: [
+      { name: "Gemini Models", buckets: [
+        { window: "weekly", remaining_fraction: 0.003, reset_time: new Date(Date.now() + 86400000).toISOString() },
+        { window: "5h", remaining_fraction: 1 },
+      ] },
+      { name: "Claude and GPT models", buckets: [
+        { window: "weekly", remaining_fraction: 0.76 },
+        { window: "5h", remaining_fraction: 0 },
+      ] },
+    ] } } });
+    const state = join(home, "google-state");
     await writeFile(join(bin, "agy"), `#!/bin/sh
 case "$1 $2" in
-  'login --status') echo 'Signed in as google@example.com (Google OAuth).' ;;
-  'usage --json') echo '{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.76}]}]}}}' ;;
-  *) exit 2 ;;
+  'login --status')
+    case "$(cat "$HOME/google-state" 2>/dev/null)" in
+      signed-out) exit 1 ;;
+      unknown) exit 2 ;;
+    esac
+    echo 'Signed in as google@example.com (Google OAuth).' ;;
+  'usage --json')
+    if [ "$(cat "$HOME/google-state" 2>/dev/null)" = "offline" ]; then exit 2; fi
+    echo '${usage}' ;;
+  *) echo "$1" >> "$HOME/unexpected"; exit 2 ;;
 esac
 `, { mode: 0o755 });
     const pi = join(bin, "pi");
@@ -57,8 +75,64 @@ printf '%s\\n' "$PI_CODING_AGENT_DIR" "$@" > "$HOME/launch"
     await page.getByRole("button", { name: "Settings", exact: true }).first().click({ force: true });
     const dialog = page.getByRole("dialog", { name: "Settings" });
     await dialog.locator("nav").getByRole("button", { name: "Accounts", exact: true }).click({ force: true });
-    await expect(dialog.getByText("google@example.com", { exact: true })).toBeVisible({ timeout: 12000 });
-    await expect(dialog.getByText("Weekly remaining 76%")).toBeVisible();
+    const google = dialog.getByRole("region", { name: "Google", exact: true });
+    const card = google.locator(".st-acct.is-active");
+    await expect(card.getByText("google@example.com", { exact: true })).toBeVisible({ timeout: 12000 });
+    await expect(dialog.getByText("google@example.com", { exact: true })).toHaveCount(1);
+    await expect(card.getByRole("meter")).toHaveCount(4);
+    await expect(card.getByRole("meter", { name: "Gemini Models 7-day quota used" })).toHaveAttribute("aria-valuetext", ">99% used");
+    await expect(card.getByRole("meter", { name: "Gemini Models 5-hour quota used" })).toHaveAttribute("aria-valuenow", "0");
+    await expect(card.getByRole("meter", { name: "Claude and GPT models 7-day quota used" })).toHaveAttribute("aria-valuenow", "24");
+    await expect(card.getByText("Limit reached")).toHaveCount(1);
+    await expect(card.getByText("Almost used up")).toHaveCount(1);
+    await dialog.getByRole("button", { name: "Add an account" }).click();
+    const picker = page.getByRole("dialog", { name: "Add an account" });
+    const choice = picker.getByRole("option", { name: /Antigravity.*Google/ });
+    await expect(choice).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath("account-picker.png") });
+    await page.keyboard.press("End");
+    await expect(choice).toBeFocused();
+    await page.keyboard.press("Enter");
+    const setup = google.getByRole("group", { name: "Manage Google login" });
+    await expect(setup).toBeFocused();
+    await expect(setup.getByText("agy logout", { exact: true })).toBeVisible();
+    await expect(setup.getByText("agy login", { exact: true })).toBeVisible();
+    await google.screenshot({ path: testInfo.outputPath("google-manage.png") });
+    await setup.getByRole("button", { name: "Close" }).click();
+    await card.getByRole("button", { name: "More actions for Antigravity" }).click();
+    await expect(page.getByRole("menuitem", { name: "Change Google account" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(setup).toBeVisible();
+    await setup.getByRole("button", { name: "Close" }).click();
+    await google.screenshot({ path: testInfo.outputPath("google.png") });
+    await page.setViewportSize({ width: 660, height: 760 });
+    await expect.poll(() => google.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await google.screenshot({ path: testInfo.outputPath("google-narrow.png") });
+    await page.setViewportSize({ width: 1200, height: 900 });
+    const refresh = google.getByRole("button", { name: "Refresh", exact: true });
+    await writeFile(state, "offline");
+    await refresh.click();
+    await expect(card.getByText(/Unavailable/)).toBeVisible();
+    await app.evaluate(() => { delete process.env.CODARA_E2E_BIN_AGY; });
+    await refresh.click();
+    await google.getByRole("button", { name: "Set up Antigravity" }).click();
+    await expect(setup.getByText(/antigravity.google\/cli\/install.sh/)).toBeVisible();
+    await setup.getByRole("button", { name: "Close" }).click();
+    await app.evaluate((_, path) => { process.env.CODARA_E2E_BIN_AGY = path; }, join(bin, "agy"));
+    await writeFile(state, "unknown");
+    await refresh.click();
+    await google.getByRole("button", { name: "Check login" }).click();
+    await expect(setup.getByText("agy login --status")).toBeVisible();
+    await writeFile(state, "signed-out");
+    await setup.getByRole("button", { name: "Refresh" }).click();
+    await expect(google.getByRole("button", { name: "Sign in with Google" })).toBeVisible();
+    await expect(setup.getByText("agy logout")).toHaveCount(0);
+    await expect(setup.getByText("agy login", { exact: true })).toBeVisible();
+    await writeFile(state, "signed-in");
+    await setup.getByRole("button", { name: "Refresh" }).click();
+    await expect(card.getByRole("meter")).toHaveCount(4);
+    await expect(setup).not.toBeVisible();
+    await expect(readFile(join(home, "unexpected"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     await dialog.getByRole("button", { name: "Pi session account" }).click();
     await page.getByRole("option", { name: email }).click();
     await expect.poll(() => page.evaluate(async () => (await window.spark.preferences.load()).piSessionProfileId)).toBe(id);

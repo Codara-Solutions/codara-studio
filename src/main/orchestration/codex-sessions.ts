@@ -274,6 +274,8 @@ async function statRollout(path: string): Promise<{ size: number; mtimeMs: numbe
  */
 export async function locateCodexRollout(input: {
   sessionId: string;
+  /** A paginated history base names one exact segment, including the original thread. */
+  segmentId?: string;
   transcriptPath?: string | null;
   codexHome?: string | null;
   hintTimesMs?: readonly (number | null | undefined)[];
@@ -281,7 +283,8 @@ export async function locateCodexRollout(input: {
   const { sessionsRoot } = resolveCodexHomePaths(input.codexHome);
   const id = input.sessionId.toLowerCase();
   const stored = input.transcriptPath;
-  if (stored && extractSessionUuid(stored)?.toLowerCase() === id) {
+  const segment = input.segmentId?.toLowerCase();
+  if (!segment && stored && extractSessionUuid(stored)?.toLowerCase() === id) {
     let path: string | null = null;
     try {
       path = resolveCodexTranscriptPath(stored, input.codexHome, { requireExisting: true });
@@ -294,7 +297,7 @@ export async function locateCodexRollout(input: {
   const folders = new Set<string>();
   const storedDay = stored ? DAY_FOLDER_RE.exec(stored) : null;
   if (storedDay) folders.add(join(storedDay[1], storedDay[2], storedDay[3]));
-  for (const ms of [uuidV7TimeMs(id), ...(input.hintTimesMs ?? [])]) {
+  for (const ms of [uuidV7TimeMs(segment ?? id), ...(input.hintTimesMs ?? [])]) {
     if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) continue;
     for (const offset of [-DAY_MS, 0, DAY_MS]) folders.add(dayFolder(new Date(ms + offset)));
   }
@@ -312,6 +315,7 @@ export async function locateCodexRollout(input: {
     for (const entry of entries) {
       if (!entry.isFile() || !entry.name.startsWith("rollout-")) continue;
       if (extractSessionUuid(entry.name)?.toLowerCase() !== id) continue;
+      if (segment && !entry.name.toLowerCase().endsWith(segment === id ? "-" + id + ".jsonl" : "_" + segment + ".jsonl")) continue;
       const candidate = join(dir, entry.name);
       try {
         resolveCodexTranscriptPath(candidate, input.codexHome, { requireExisting: true });
@@ -320,6 +324,7 @@ export async function locateCodexRollout(input: {
       }
       const stat = await statRollout(candidate);
       if (!stat) continue;
+      if (segment) return { path: candidate, largestSize: stat.size };
       largestSize = Math.max(largestSize, stat.size);
       if (!best || stat.mtimeMs > best.mtimeMs) best = { path: candidate, mtimeMs: stat.mtimeMs };
     }

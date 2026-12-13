@@ -371,7 +371,6 @@ export default function AccountCard({
   }
 
   const signedOut = state === "system" ? !terminalUsable(card) : false;
-  const initial = (card.label.trim().charAt(0) || "?").toUpperCase();
   const connectCora =
     systemCora && !systemCora.ok && card.coraProfileId ? (
       <ActionButton
@@ -383,6 +382,91 @@ export default function AccountCard({
       </ActionButton>
     ) : null;
 
+  return (
+    <AccountCardFrame
+      card={card}
+      tone={tone}
+      signedOut={signedOut}
+      badge={card.builtIn ? <span className="st-acct-badge">{systemLoginBadge(descriptor)}</span> : null}
+      action={action ? (
+        <ActionButton
+          disabled={action.disabled}
+          title={action.title}
+          onClick={() => void action.run()}
+        >
+          {action.id === "use" ? <SwitchGlyph /> : null}
+          {action.label}
+        </ActionButton>
+      ) : null}
+      menu={menuActions.length > 0 || destructiveActions.length > 0 ? (
+        <CardOverflowMenu
+          label={`More actions for ${card.label}`}
+          groups={[menuActions, destructiveActions]}
+          onClose={() => undefined}
+        />
+      ) : null}
+      status={
+        <>
+          <ConnectionLine
+            state={action && status.danger ? { ...status, text: firstSentence(status.text) } : status}
+            title={status.text}
+          />
+          {systemCora ? <ConnectionLine state={systemCora} action={connectCora} /> : null}
+        </>
+      }
+      usage={card.usage ?? (
+        <UsagePlaceholder
+          labels={descriptor.usageWindows}
+          note={card.usageNote ?? "Not available"}
+          // A refusal is already the status line, beside its Reconnect.
+          message={state === "needs-reconnect" && card.cora?.rejected ? undefined : card.usageMessage}
+        />
+      )}
+    >
+      {renaming ? (
+        <RenameForm
+          ariaLabel={`Rename ${card.label}`}
+          initial={card.label}
+          busy={card.busy}
+          onSave={async (label) => {
+            const saved = await actions.onRename(card, label);
+            if (saved) setRenaming(false);
+            return saved;
+          }}
+          onCancel={() => setRenaming(false)}
+        />
+      ) : null}
+      {confirmingRemove ? (
+        <RemoveConfirm
+          text={removeConfirmText(card, descriptor)}
+          confirmLabel={card.builtIn ? "Remove from Codara" : "Remove"}
+          disabled={controlsDisabled}
+          onConfirm={() => {
+            setConfirmingRemove(false);
+            actions.onDelete(card);
+          }}
+          onCancel={() => setConfirmingRemove(false)}
+        />
+      ) : null}
+    </AccountCardFrame>
+  );
+}
+
+/** Native logins share the card without pretending to have a Studio profile. */
+export function AccountCardFrame({
+  card, tone, signedOut, badge, action, menu, status, usage, children,
+}: {
+  card: Pick<AccountCardView, "label" | "email" | "plan" | "active" | "busy">;
+  tone: string;
+  signedOut?: boolean;
+  badge?: React.ReactNode;
+  action?: React.ReactNode;
+  menu?: React.ReactNode;
+  status: React.ReactNode;
+  usage: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  const initial = (card.label.trim().charAt(0) || "?").toUpperCase();
   return (
     <div
       aria-busy={card.busy || undefined}
@@ -407,9 +491,7 @@ export default function AccountCard({
               {/* Every badge rides the name line, so the line under it is
                   only the email. */}
               {card.plan ? <span className="st-acct__plan">{card.plan} plan</span> : null}
-              {card.builtIn ? (
-                <span className="st-acct-badge">{systemLoginBadge(descriptor)}</span>
-              ) : null}
+              {badge}
             </div>
             <div className="st-acct__meta">
               {/* A System row is named after its email by default; one line of it is enough. */}
@@ -431,80 +513,19 @@ export default function AccountCard({
                 <span aria-hidden className="st-spinner" />
                 Working…
               </span>
-            ) : action ? (
-              // Every row action is the same quiet button: the only accent in
-              // the list is the Active badge and its rule.
-              <ActionButton
-                disabled={action.disabled}
-                title={action.title}
-                onClick={() => void action.run()}
-              >
-                {action.id === "use" ? <SwitchGlyph /> : null}
-                {action.label}
-              </ActionButton>
-            ) : null}
+            ) : action}
             {card.active ? <ActiveBadge label="Active" /> : null}
             {/* A row with nothing in its menu keeps the menu's slot, so every
                 row's button ends on the same edge down the list. */}
-            {menuActions.length > 0 || destructiveActions.length > 0 ? (
-              <CardOverflowMenu
-                label={`More actions for ${card.label}`}
-                groups={[menuActions, destructiveActions]}
-                onClose={() => undefined}
-              />
-            ) : (
-              <span aria-hidden className="st-acct__menu-slot" />
-            )}
+            {menu ?? <span aria-hidden className="st-acct__menu-slot" />}
           </div>
         </div>
 
         {/* One quiet status line: the sign-in states sit side by side and
             wrap only when the row is narrow. */}
-        <div className="st-acct__status">
-          <ConnectionLine
-            state={action && status.danger ? { ...status, text: firstSentence(status.text) } : status}
-            title={status.text}
-          />
-          {systemCora ? <ConnectionLine state={systemCora} action={connectCora} /> : null}
-        </div>
-
-        <div className="st-acct__usage">
-          {card.usage ?? (
-            <UsagePlaceholder
-              labels={descriptor.usageWindows}
-              note={card.usageNote ?? "Not available"}
-              // A refusal is already the status line, beside its Reconnect.
-              message={state === "needs-reconnect" && card.cora?.rejected ? undefined : card.usageMessage}
-            />
-          )}
-        </div>
-
-        {renaming ? (
-          <RenameForm
-            ariaLabel={`Rename ${card.label}`}
-            initial={card.label}
-            busy={card.busy}
-            onSave={async (label) => {
-              const saved = await actions.onRename(card, label);
-              if (saved) setRenaming(false);
-              return saved;
-            }}
-            onCancel={() => setRenaming(false)}
-          />
-        ) : null}
-
-        {confirmingRemove ? (
-          <RemoveConfirm
-            text={removeConfirmText(card, descriptor)}
-            confirmLabel={card.builtIn ? "Remove from Codara" : "Remove"}
-            disabled={controlsDisabled}
-            onConfirm={() => {
-              setConfirmingRemove(false);
-              actions.onDelete(card);
-            }}
-            onCancel={() => setConfirmingRemove(false)}
-          />
-        ) : null}
+        <div className="st-acct__status">{status}</div>
+        <div className="st-acct__usage">{usage}</div>
+        {children}
       </div>
     </div>
   );

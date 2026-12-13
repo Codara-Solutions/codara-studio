@@ -85,8 +85,8 @@ test("a run keeps its whiteboard across transcript navigation and a reload", asy
     });
     expect(created.runId).toBeTruthy();
 
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
     await page.getByRole("option", { name: /Immediate surfaces/ }).click();
 
     // No plan, step or worker exists. Transcript and Runs must still be in the
@@ -300,8 +300,8 @@ test("a run keeps its whiteboard across transcript navigation and a reload", asy
     // A cold renderer must recover the same board without a Cora turn.
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
     await page.getByRole("option", { name: /Immediate surfaces/ }).click();
     await page.getByRole("tab", { name: "Whiteboard", exact: true }).click();
     await expect(page.getByText("Request to verified change")).toBeVisible();
@@ -358,8 +358,8 @@ test("a new board promotes to an idle run on the first card without starting aut
     await page.setViewportSize({ width: 1400, height: 900 });
     await page.waitForLoadState("domcontentloaded");
 
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Board", { exact: true }).click();
+    await expect(page.getByRole("button", { name: "New session", exact: true })).toBeVisible();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+b" : "Control+Shift+b");
     const boardPill = page.getByRole("tab", { name: "Kanban", exact: true });
     const transcript = page.getByRole("tab", { name: "Transcript", exact: true });
     await expect(boardPill).toHaveAttribute("aria-selected", "true");

@@ -12,7 +12,8 @@ conversation by its words and pick it up where it stopped. The code is in
 Choose **New session** in the tab strip or press Mod+Alt+N. An empty
 workspace already shows this launcher. Pick **Chat** or **Terminal**, then
 an agent or one of the workspace's three most recent sessions. Left and
-Right choose a view, Up and Down move between rows, and Enter opens one.
+Right select the view. Up and Down move through agents and recent sessions.
+Enter opens the selection.
 The session picker offers the same view choice. Studio remembers it for
 the next launch. Remote workspaces open in Terminal.
 
@@ -20,15 +21,29 @@ Both views use the same local CLI process. Switch in the pane to see the
 terminal or write the next message in Chat. Mod+L focuses Chat in an active
 agent pane. The **Open shell** button starts a plain terminal.
 
-Open **Run history** from the + menu to read past runs even if session
-search is off. Transcripts are read-only. Their boards, whiteboards and
-worker history remain accessible.
+With an empty draft, **Undo last turn** on an idle Codex conversation
+returns the last message to Chat after Codex confirms the rewind. Edited
+files stay as they are. **Rewind in Terminal** opens Claude Code’s own
+rewind menu, where you choose what to restore. If Studio cannot verify
+the selection, check the native prompt in Terminal before continuing.
+
+**MCP & skills** in New session shows the tools available to each CLI.
+Open **Legacy jobs** for the Pi manager and worker controls used by older
+automations. A note pinned by an agent in Catch-up belongs to the current
+session. **Copy text** copies the displayed text without executing it.
+
+The **+** menu opens a **Terminal** or **Browser** tab. To read past Cora
+conversations, open the arrow beside **Auto** and choose **Archived runs**.
+The transcripts are read-only and available even if session search is off.
+Their boards, whiteboards and worker history remain accessible.
 
 ## Accounts in local sessions
 
-Open **Settings > Accounts** to check the Antigravity login and remaining
-quota. **Refresh** runs the CLI's login and usage checks. To switch Google
-accounts, run `agy logout` and `agy login` in a terminal, then refresh.
+Choose **Settings > Accounts > Add account > Antigravity** for Google
+sign-in instructions. The Google card shows the login on this computer and
+the percentage used for each model group. **Refresh** checks both with the
+Antigravity CLI. To switch, choose **Change Google account** from the
+card's menu, run `agy logout` and `agy login` in a terminal, then refresh.
 
 **Pi session account** applies the next time Studio starts or resumes Pi in
 a local bash, zsh, sh or fish shell. Open panes keep their current login.
@@ -52,9 +67,9 @@ Codex and Grok while idle. Use `agy update` for Antigravity.
 
 ## Finding a session
 
-Open the session picker: **Resume a session...** in the tab strip's + menu,
-or Mod+Shift+H (described below). With the search box empty it lists the
-most recent sessions; type to search. Each row shows the session's title
+Choose **Resume a session** or **View all** in **New session**, or press
+Mod+Shift+H. The empty search box lists the most recent sessions.
+Type to search. Each row shows the session's title
 (the name you or the agent gave it, else its first prompt), the best
 matching excerpt with your words highlighted, the agent, how many messages
 it has and how long ago it was last used.
@@ -102,11 +117,10 @@ file manager).
 
 ## The session picker
 
-**Resume a session...** in the tab strip's + menu, or Mod+Shift+H, opens the
-picker: the list on the left, and on the right the highlighted session's
-agent, model, folder, branch, length and the end of its conversation.
+Mod+Shift+H opens the session picker. Select a session to see its agent,
+model, folder, branch, length and the end of its conversation.
 
-Clicking any agent in a + menu (Claude, Codex, Grok, Pi or Antigravity)
+Choosing an agent in a terminal pane's **+** menu
 opens the same picker, showing that agent's sessions under a **New session**
 row. **Open Pi agent sessions...** and its Claude, Codex and Grok siblings
 are the same picker as commands you can bind. Enter starts a new session;
@@ -158,9 +172,9 @@ The note is a file of Codara's own, `session-handoffs/<id>.md` in the Codara
 home (folder 0700, file 0600), never anything in the agents' homes or
 transcripts. Notes older than a week are removed when the next one is written.
 
-A new tab opens in the session's folder with the other agent, started fresh
-as the + menu starts it, whose first prompt (the CLI's own prompt argument,
-after `--`) tells it to read the note and wait for you. Only the note's path
+A new tab opens in the session's folder with the other agent. Its first
+prompt (the CLI's own prompt argument after `--`) tells it to read the note
+and wait for you. Only the note's path
 is on the command line, never its text. Continue in Pi refuses a Command
 Prompt shell (Pi's line is typed in single quotes), and every target refuses
 WSL, which cannot open the note's Windows path.

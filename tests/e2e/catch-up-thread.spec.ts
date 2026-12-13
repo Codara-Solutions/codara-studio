@@ -272,7 +272,27 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     const panel = page.getByTestId("catch-up-panel");
     await expect(panel).toContainText("Check the thread", { timeout: 15_000 });
     await expect(panel).toContainText("Check project order.");
+    await expect(panel.getByTestId("catch-up-pin")).toContainText("Pinned by Claude");
+    await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toBeVisible();
+    await chat.getByRole("button", { name: "Rewind in Terminal" }).click();
+    await expect(page.getByRole("group", { name: "Confirm rewind" })).toContainText("Claude Code");
+    await page.getByRole("group", { name: "Confirm rewind" }).getByText("Cancel").click();
+    await expect(page.getByRole("group", { name: "Confirm rewind" })).toHaveCount(0);
+    await expect(page.locator(".pane-chat .composer-tools-trigger")).toHaveCount(0);
+    await shot(page, "chat", true);
     await mode.getByText("Terminal", { exact: true }).click();
+    // A row at the bottom of a full-screen TUI must fit even when the
+    // switch and the terminal insets take almost a whole row together.
+    const bottomClearance = () => input.evaluate((element) => {
+      const session = element.closest(".codara-terminal-session")!;
+      const screen = session.querySelector(".xterm-screen")!.getBoundingClientRect();
+      return session.getBoundingClientRect().bottom - screen.bottom;
+    });
+    for (const height of [882, 875, 868, 720]) {
+      await page.setViewportSize({ width: 1374, height });
+      await expect.poll(bottomClearance).toBeGreaterThanOrEqual(4);
+    }
+    await page.setViewportSize({ width: 1400, height: 850 });
     await panel.getByRole("button", { name: /Copy/ }).click();
     await expect.poll(clipboard).toBe("npm test -- catch-up");
     await panel.getByRole("button", { name: /Dismiss/ }).click();
@@ -303,6 +323,17 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect(reply).toContainText("Both checks passed.");
     await expect(chat).not.toContainText("Check the empty state.");
     expect(await latest()).toBe(parent);
+
+    // A terminal draft blocks sending without echoing the raw TUI in Chat.
+    await mode.getByText("Terminal", { exact: true }).click();
+    await input.pressSequentially("keep this unsent");
+    await mode.getByText("Chat", { exact: true }).click();
+    await expect(page.locator(".pane-chat-notice")).toContainText("draft in Terminal");
+    await expect(chat.locator("pre")).toHaveCount(0);
+    await expect(chat.getByText("Both checks passed.")).toHaveCount(1);
+    await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toHaveCount(0);
+    await expect(composer).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });
@@ -374,7 +405,7 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await wake("Renamed parseRow to readRow in four files; the docs follow the new name.");
       await wake("Nothing new since the last report.");
       await letGo(page);
-      await expect(answers.last().getByTestId("catch-up-new")).toHaveText("+ NewRenamed parseRow to readRow in four files; the docs follow the new name.", { timeout: 20_000 });
+      await expect(answers.last().getByTestId("catch-up-new")).toHaveText("UpdateRenamed parseRow to readRow in four files; the docs follow the new name.", { timeout: 20_000 });
       await expect(answers).toHaveCount(3);
       await expect(answers.last()).toHaveAttribute("data-state", "done");
       await expect(panel.getByTestId("catch-up-quiet")).toHaveText("1 quiet update");

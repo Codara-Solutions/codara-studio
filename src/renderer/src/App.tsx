@@ -710,7 +710,7 @@ export default function App() {
   const [runSwitcherOpen, setRunSwitcherOpen] = useState(false);
   // Jump palette (jump.open): mounted only while open, like the run switcher.
   const [jumpPaletteOpen, setJumpPaletteOpen] = useState(false);
-  // What the open picker was asked for; the chord and the + menu ask for nothing.
+  // The keyboard shortcut and New session both open the general picker.
   const [sessionPicker, setSessionPicker] = useState<
     (Partial<SessionSearchRequest> & { offer?: WorkerSessionsOffer }) | null
   >(null);
@@ -5065,40 +5065,6 @@ export default function App() {
     return activeWorkspace?.cwd ?? null;
   }, [activeWorkspace?.cwd]);
 
-  // A new session of that agent in its own terminal tab, in the folder the
-  // active terminal is in.
-  const launchNewWorkerTab = useCallback(
-    (command: string) => {
-      const cwd = resolveWorkerLaunchCwd();
-      launchWorkerInNewTerminalTab(command, cwd ? { cwd } : undefined);
-    },
-    [launchWorkerInNewTerminalTab, resolveWorkerLaunchCwd],
-  );
-  // The tab-strip "+" worker rows show that agent's past sessions first.
-  const offerWorkerTab = useCallback(
-    (runtime: WorkerSessionsOffer["runtime"], command: string) => {
-      offerWorkerSessions({
-        runtime,
-        cwd: resolveWorkerLaunchCwd(),
-        placement: "tab",
-        startNew: () => launchNewWorkerTab(command),
-      });
-    },
-    [launchNewWorkerTab, resolveWorkerLaunchCwd],
-  );
-  // Bound per runtime so the memoized TabBar gets stable callbacks.
-  const openClaudeWorker = useCallback(
-    () => offerWorkerTab("claude", CLAUDE_LAUNCH_COMMAND),
-    [offerWorkerTab],
-  );
-  const openCodexWorker = useCallback(
-    () => offerWorkerTab("codex", CODEX_LAUNCH_COMMAND),
-    [offerWorkerTab],
-  );
-  const openGrokWorker = useCallback(
-    () => offerWorkerTab("grok", GROK_LAUNCH_COMMAND),
-    [offerWorkerTab],
-  );
   // The "... worker sessions" commands. "New ... worker pane" stays separate
   // so a binding made for an instant session never grows a dialog.
   const offerWorkerPane = useCallback(
@@ -5114,28 +5080,6 @@ export default function App() {
     },
     [handleNewWorkerPane, resolveWorkerLaunchCwd],
   );
-  const openPiWorker = useCallback(
-    () => offerWorkerTab("pi", PI_LAUNCH_COMMAND),
-    [offerWorkerTab],
-  );
-  // The user's own `agy`, typed into a new tab's shell like `pi`; the tab is
-  // named for it so it reads as Antigravity before the TUI has painted.
-  const openAntigravityWorker = useCallback(() => {
-    const cwd = resolveWorkerLaunchCwd();
-    offerWorkerSessions({
-      runtime: "antigravity",
-      cwd,
-      placement: "tab",
-      startNew: () =>
-        tabsRef.current.newTerminalTab(cwd ?? undefined, ANTIGRAVITY_LAUNCH_COMMAND, {
-          title: "Antigravity",
-          manualAgentRuntime: "antigravity",
-          agentView: launchView(cwd),
-          color: agentBrandColor("antigravity"),
-        }),
-    });
-  }, [resolveWorkerLaunchCwd]);
-
   const workspaceJumpRef = useRef(workspaceJump);
   workspaceJumpRef.current = workspaceJump;
   const visitOpenSession = useCallback((runtime: string, id: string) => {
@@ -6632,7 +6576,6 @@ export default function App() {
   // command that performs the SAME action as its onNew* handler.
   const pickerHints = useMemo<PickerHints>(
     () => ({
-      chat: hintForCommand(bindingTable, "chat.new"),
       terminal: hintForCommand(bindingTable, "tab.newTerminal"),
       preview: hintForCommand(bindingTable, "tab.newPreview"),
       sessions: hintForCommand(bindingTable, "sessions.openPicker"),
@@ -7293,11 +7236,6 @@ export default function App() {
               onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
               onNewTerminalTab={handleNewTerminalTab}
               onNewPreviewTab={handleNewPreviewTab}
-              onNewClaudeWorker={openClaudeWorker}
-              onNewCodexWorker={openCodexWorker}
-              onNewGrokWorker={openGrokWorker}
-              onNewPiWorker={openPiWorker}
-              onNewAntigravityWorker={openAntigravityWorker}
               onOpenSessionPicker={openSessionPicker}
               onNewChat={openLauncher}
               onStartSession={startSession}
@@ -7967,12 +7905,6 @@ interface WorkspaceProps {
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
   onNewPreviewTab: () => void;
-  // Tab-strip "+" worker rows: each starts a new session of that agent.
-  onNewClaudeWorker: () => void;
-  onNewCodexWorker: () => void;
-  onNewGrokWorker: () => void;
-  onNewPiWorker: () => void;
-  onNewAntigravityWorker: () => void;
   onOpenSessionPicker: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
@@ -8033,11 +7965,6 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
   onNewPreviewTab,
-  onNewClaudeWorker,
-  onNewCodexWorker,
-  onNewGrokWorker,
-  onNewPiWorker,
-  onNewAntigravityWorker,
   onOpenSessionPicker,
   onNewChat,
   onStartSession,
@@ -8797,15 +8724,8 @@ const Workspace = React.memo(function Workspace({
         onClose={handleTabClose}
         onNewTerminal={onNewTerminalTab}
         onNewPreview={onNewPreviewTab}
-        onNewClaudeWorker={onNewClaudeWorker}
-        onNewCodexWorker={onNewCodexWorker}
-        onNewGrokWorker={onNewGrokWorker}
-        onNewPiWorker={onNewPiWorker}
-        onNewAntigravityWorker={onNewAntigravityWorker}
-        onOpenSessionPicker={onOpenSessionPicker}
         onNewChat={onNewChat}
         onOpenRuns={onOpenRuns}
-        onNewWhiteboard={tabs.newWhiteboardTab}
         onRenameChat={onRenameChat}
         onCloseChat={onCloseChat}
         onTerminalPaneDrop={onTerminalPaneDrop}

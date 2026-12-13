@@ -1035,6 +1035,19 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
   "1.6 GB freed, data archived for 30 days (click to open it)". The existing
   local toast, success tone; a click opens the archive folder. No dialog.
 
+## Starting an agent session (2026-12)
+
+The New session dialog uses the Resume surface and typography. Etienne picked
+layout A for both views on 13 December. Five quiet agent buttons sit over the
+recent sessions, with a second line for the agent and branch. The tab strip's
+plus menu opens a terminal or a browser. The Auto menu holds archived runs.
+
+In Chat, prompts sit on the right, and replies use the open page. Actions
+follow the reply. A draft warning never repeats the terminal screen. Keep the
+agent status in the view bar small, with a single dot and a readable label.
+The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
+workspace accent for selections and reserve status colors for information.
+
 ## Session picker (2026-11)
 
 **Chosen:** B, "Browser". A list beside the end of the highlighted conversation,
@@ -1058,12 +1071,9 @@ conversation (your words in a bubble, the reply without one).
   so typing never needs a click back into the box.
 - The end of the conversation shows first, pinned to the bottom of the pane: it
   is what tells you whether this is the session you meant.
-- Every agent row in a + menu (Claude, Codex, Grok, Pi, Antigravity) opens the
-  picker for that agent first, because seeing past sessions when opening an agent
-  is the point. **New session** is the default: Enter starts one, so it costs one
-  key, and a session is only resumed on purpose. A chord bound to "New ... agent
-  pane" never shows it. A new agent row follows the same rule;
-  `scripts/test-native-cli-account-wiring.cjs` checks the tab strip's rows.
+- New session starts the selected agent directly. Selecting a recent
+  conversation resumes it. View all opens the full picker. The pane's split
+  controls stay local to the tab.
 - Antigravity keeps no transcript Codara reads. Its rows come from agy's own
   summary table, read only: a title, a preview and a folder. The box says it
   searches titles and previews, and a row offers no transcript, fork or delete.
@@ -1920,7 +1930,7 @@ terminal, where the agent is.
   as the verdict. Links in it open through the terminal's link menu and
   routing.
 - A later end-of-turn message no prompt started (a wake-up after background
-  work) adds a "+ New" line to the newest answer (its first sentence), never a
+  work) adds an update to the newest answer (its first sentence), never a
   second bubble; at most five are kept. One that says nothing new (no result,
   or only that work started or goes on) only raises the "N quiet updates"
   count on the bottom line. With no exchange yet, a wake-up starts one with no
@@ -1961,17 +1971,17 @@ terminal, where the agent is.
   minutes out of focus (another pane in front, or the window without focus),
   a box at the top says "While you were away · 14 min" with at most three
   lines: the headlines the thread and the cards already show (an ask's
-  question, an answer's or a "+ New" line's first sentence), each with its
+  question, an answer's or an update's first sentence), each with its
   state dot, an ask first, then a failure, then the newest. Only what came
   while he was away; nothing when nothing came. It stays for that visit.
 - New since you looked: one line, "New since you looked", before the first
-  answer or "+ New" line that came after he last had this tab in front
-  (inside an older answer when only its "+ New" lines are new). His own
+  answer or update that came after he last had this tab in front
+  (inside an older answer when only its updates are new). His own
   prompts are not news. It replaces Got it: nothing is marked by hand. When
   he last looked is saved per session in localStorage when the pane leaves the
   front or the window loses focus; never looked, no line. When what came is
   taller than the thread, it opens at that line instead of the bottom.
-- Pressing (click, Enter or Space) a prompt, an answer, a "+ New" line or an
+- Pressing (click, Enter or Space) a prompt, an answer, an update or an
   ask scrolls that tab's terminal to where it was said and lights the line
   for a moment (`terminalReveal.ts`); a tab not in front is brought to
   the front first. The terminal looks for the words' start in its own
@@ -2003,9 +2013,8 @@ terminal, where the agent is.
   sessions changes the panel immediately, even during a selection. One agent's
   live line changes at most once a minute (`throttleCatchUpLive`); a prompt
   in its pane shows and goes at once.
-- Colour only for state: a warm card for Your move, a red edge for Failed, a
-  green bar for "+ New" (red when that line is what made the answer Failed),
-  muted ink for the rest.
+- A warm card marks Your move. Updates share one label and a neutral edge.
+  A failure turns its own edge red. A copyable pin names the agent.
 - Studio stores up to 20 exchanges per session in `<codara home>/catch-up.json`.
   Closing a pane hides its entries. Resuming the same agent and session ID
   in this workspace restores recent exchanges, open asks and the pin.

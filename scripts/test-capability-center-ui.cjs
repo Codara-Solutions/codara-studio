@@ -104,9 +104,7 @@ check("unsaved drafts are confirmed before Escape, X or the nav drop them", () =
   assert.match(dialog, /if \(anyDirty\) \{\s*\n\s*setStatus\(ok\(`Opened \$\{path\} in the editor/);
 });
 
-check("the MCP table asks what agents may use separately from which CLI config holds it", () => {
-  assert.match(mcpSection, /labels=\{\["Server", "Runner", "Workers", "Claude CLI", "Codex CLI", "Grok Build", ""\]\}/);
-  assert.match(skillsSection, /labels=\{\["Skill", "Legacy jobs", "Claude CLI", "Codex CLI", ""\]\}/);
+check("the MCP and skill tables align their columns", () => {
   // Header and rows share one grid template or the columns stop aligning.
   assert.match(mcpSection, /export const MCP_GRID = /);
   assert.match(skillsSection, /export const SKILL_GRID = /);
@@ -120,8 +118,6 @@ check("the MCP table asks what agents may use separately from which CLI config h
 check("the built-in server keeps its row, its controls and a placeholder while loading", () => {
   assert.match(mcpSection, /Codara Studio tools/);
   assert.match(mcpSection, /Set up by you/);
-  assert.match(mcpSection, /function BuiltinRowPlaceholder\(\)/);
-  assert.match(mcpSection, /\{builtinPending \? <BuiltinRowPlaceholder \/> : null\}/);
   // Names wrap onto a second line rather than clipping, and badges ride the
   // wrapping meta row, never the name line.
   assert.match(
@@ -369,8 +365,7 @@ check("worker model errors point at the place that fixes them", () => {
 
 check("the Capability Center is reachable from the composer, the command list and Settings", () => {
   assert.match(composer, /<CapabilitiesButton onOpen=\{openCapabilities\} \/>/);
-  assert.match(toolsButton, /<span className="composer-tools-label">Tools<\/span>/);
-  assert.match(toolsButton, /aria-label="Tools, skills and memory"/);
+  assert.match(toolsButton, /aria-label="MCP & skills"/);
   assert.match(commands, /\| "capabilities\.open"/);
   assert.match(commands, /id: "capabilities\.open",/);
   assert.match(app, /"capabilities\.open": \(\) => window\.dispatchEvent\(new CustomEvent\("spark:open-capabilities"\)\)/);

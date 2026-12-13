@@ -406,24 +406,24 @@
 :root[data-theme="dracula"] {
   color-scheme: dark;
 
-  --bg: #282a36;
-  --panel: #21222c;
-  --panel-2: #343746;
-  --panel-3: #44475a;
+  --bg: #242635;
+  --panel: #161821;
+  --panel-2: #35394e;
+  --panel-3: #424860;
 
-  --ink: #f8f8f2;
-  --ink-dim: #dfe0dc;
-  --muted: #a5adce;
-  --muted-2: #6272a4;
+  --ink: #f6f7fc;
+  --ink-dim: #c3c8dc;
+  --muted: #a1a8c3;
+  --muted-2: #818caf;
 
-  --rule: #44475a;
-  --rule-strong: #6272a4;
-  --rule-soft: #343746;
+  --rule: #41465d;
+  --rule-strong: #656e91;
+  --rule-soft: #303447;
 
-  --danger: #ff5555;
-  --ok: #50fa7b;
-  --info: #8be9fd;
-  --warn: #f1fa8c;
+  --danger: #ff7988;
+  --ok: #60d8a0;
+  --info: #8ebeff;
+  --warn: #e5ca78;
 }
 
 :root[data-theme="one-dark"] {
@@ -1512,7 +1512,6 @@ a { color: inherit; }
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: 4px 7px;
   overflow: hidden;
   background: var(--bg);
   font-family: var(--font-mono);
@@ -1524,6 +1523,9 @@ a { color: inherit; }
 .xterm .xterm-screen { background: transparent; }
 
 .codara-terminal-session {
+  /* FitAddon uses the host's border box. Keep insets outside that box
+     so the last row and column fit at fractional cell sizes. */
+  padding: 6px 9px;
   container-type: inline-size;
 }
 

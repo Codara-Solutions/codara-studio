@@ -108,7 +108,7 @@ how agents can leave each other short notes in a workspace.
 
 ### Existing runs and automations
 
-Use **+** and **Run history** to read a previous Cora conversation.
+Open the arrow beside **Auto** and choose **Archived runs** to read a previous Cora conversation.
 For existing jobs, **Tools & skills** and **Legacy runner** open their
 profiles, memory and worker settings. Select a harness, model and effort
 in an automation's worker settings to use a CLI instead. A worker that

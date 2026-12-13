@@ -1,3 +1,4 @@
+import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
@@ -326,16 +327,16 @@ export default function CatchUpPanel({
 
 type OnLink = ComponentProps<typeof CatchUpBody>["onLink"];
 
-const PIN_LABELS = { decision: "Decision", blocker: "Blocker", next: "Next step", snippet: "Snippet" };
+const PIN_LABELS = { decision: "Decision", blocker: "Blocker", next: "Next step", snippet: "" };
 
 function Pin({ pane, pin }: { pane: CatchUpPane; pin: CatchUpPin }) {
   const [status, setStatus] = useState("");
   return (
     <article className="catch-up__pin" data-testid="catch-up-pin">
       <header>
-        <strong>{PIN_LABELS[pin.kind]}</strong>
+        <strong>{PIN_LABELS[pin.kind] || "Pinned by " + (pane.runtime ? SESSION_SEARCH_AGENT_LABEL[pane.runtime] : "agent")}</strong>
         <button type="button" onClick={() => void window.spark.clipboard.writeText(pin.copy ?? pin.text)
-          .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>Copy</button>
+          .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>{pin.copy ? "Copy text" : "Copy"}</button>
         <button type="button" onClick={() => void window.spark.catchUp.noteGotIt(pane.workspaceId, [{ paneId: pane.paneId, key: pin.key }])
           .catch(() => setStatus("Dismiss failed"))}>Dismiss</button>
       </header>
@@ -446,10 +447,10 @@ function Exchange({
               <p
                 className={`catch-up__new${answer.failedBy === index ? " is-failed" : ""}`}
                 data-testid="catch-up-new"
-                // The "+ New" line shows its own place, not its answer's.
+                // Each update links to its own place in the conversation.
                 {...pressable(() => onReveal(`${item.key}:u${update.at}`, [update.line]))}
               >
-                <span className="catch-up__new-mark">+ New</span>
+                {!index && <span className="catch-up__new-mark">{answer.updates.length === 1 ? "Update" : "Updates"}</span>}
                 <CatchUpInlineText parts={parseCatchUpInline(update.line)} onLink={onLink} />
               </p>
               {hint?.key === `${item.key}:u${update.at}` && <Hint of={hint} />}

@@ -84,9 +84,12 @@ export type ImportState =
 // column but the first is a fixed width so the two grids resolve identically:
 // an `auto` actions column would size to each row's own buttons and the
 // "table" would stop lining up the moment one row armed its remove confirm.
-export const MCP_GRID = "minmax(0, 1fr) 56px 62px 64px 64px 64px 168px";
+export const MCP_GRID = "var(--mcp-grid)";
+const CLI_COLUMNS = ["Claude CLI", "Codex CLI", "Grok Build"];
+const JOB_COLUMNS = ["Manager", "Pi workers"];
 
 export interface McpSectionProps {
+  showLegacy: boolean;
   hasWorkspace: boolean;
   loading: boolean;
   loadError: string | null;
@@ -193,16 +196,19 @@ export default function McpSection(props: McpSectionProps) {
         onDismiss={props.onImportDismiss}
       />
 
-      <div className="agent-capability-list" style={listStyle}>
+      <div className="agent-capability-list" style={{ ...listStyle,
+        "--mcp-grid": props.showLegacy ? "minmax(0, 1fr) 60px 66px repeat(3, 64px) 168px" : "minmax(0, 1fr) repeat(3, 76px) 168px",
+      } as React.CSSProperties}>
         <TableHeader
           template={MCP_GRID}
           variant="mcp"
-          labels={["Server", "Runner", "Workers", "Claude CLI", "Codex CLI", "Grok Build", ""]}
+          labels={["Server", ...(props.showLegacy ? JOB_COLUMNS : []), ...CLI_COLUMNS, ""]}
         />
-        {builtinPending ? <BuiltinRowPlaceholder /> : null}
+        {builtinPending ? <BuiltinRowPlaceholder showLegacy={props.showLegacy} /> : null}
         {builtinsError ? <ErrorRow text={`Could not read the built-in server: ${builtinsError}`} onRetry={props.onRetryBuiltins} /> : null}
         {visibleBuiltins.map((builtin) => (
           <BuiltinRow
+            showLegacy={props.showLegacy}
             key={builtin.id}
             builtin={builtin}
             busy={props.busy}
@@ -218,6 +224,7 @@ export default function McpSection(props: McpSectionProps) {
           <>
             {groups.map((group) => (
               <McpRow
+                showLegacy={props.showLegacy}
                 key={group.sessionKey}
                 group={group}
                 busy={props.busy}
@@ -264,15 +271,12 @@ export default function McpSection(props: McpSectionProps) {
           </>
         )}
       </div>
-      {/* A legend rather than a second description: the title bar says what
-          the page is, this says what each column decides. */}
       <p style={legendStyle}>
-        <span style={{ color: "var(--st-desc)" }}>Runner and Workers</span> control access for the legacy runner
-        and its Pi workers.{" "}
-        <span style={{ color: "var(--st-desc)" }}>Claude, Codex and Grok</span> show which CLIs load it from
-        their own config. Servers you add here go into Codara's own list, which no CLI reads.
+        {props.showLegacy && "Manager and Pi workers control access for older automations. "}
+        Each column shows which servers that CLI loads. Adding a server to Studio leaves CLI configs unchanged.
+        Manage Pi and Antigravity in their own settings.
       </p>
-      {props.preview && props.preview.errors.length > 0 ? (
+      {props.showLegacy && props.preview && props.preview.errors.length > 0 ? (
         <p style={rowNoteStyle}>Could not check legacy tools. {props.preview.errors.join(" ")}</p>
       ) : null}
     </section>
@@ -351,7 +355,7 @@ function ImportPanel({
       {state.candidates.length > 0 ? (
         <>
           <div style={rowNoteStyle}>
-            The legacy runner and its workers get copies per launch. The CLI configs are only read, never changed.
+            Copies go into Studio’s server list. The original CLI configs stay unchanged.
           </div>
           <div style={importListStyle}>
             {state.candidates.map((candidate) => (
@@ -421,6 +425,7 @@ export function shortPath(path: string): string {
 }
 
 function McpRow({
+  showLegacy,
   group,
   busy,
   coraAssigned,
@@ -434,6 +439,7 @@ function McpRow({
   onTest,
   onDismissProbe,
 }: {
+  showLegacy: boolean;
   group: NameGroup;
   busy: ReadonlySet<string>;
   coraAssigned: boolean;
@@ -478,29 +484,31 @@ function McpRow({
           </span>
           <EntryFlags group={group} />
         </div>
-        <DeliveryLines
+        {showLegacy && <DeliveryLines
           sessionKey={group.sessionKey}
           coraAssigned={coraAssigned}
           workerAssigned={workerAssigned}
           preview={preview}
-        />
+        />}
       </div>
-      <Cell label="Runner">
-        <Switch
-          checked={coraAssigned}
-          onChange={(next) => onTogglePiScope(group, "cora", next)}
-          ariaLabel={`Let the legacy runner use ${group.name}`}
-          title={`Let the legacy runner use ${group.name} in every workspace where it is defined`}
-        />
-      </Cell>
-      <Cell label="Workers">
-        <Switch
-          checked={workerAssigned}
-          onChange={(next) => onTogglePiScope(group, "worker", next)}
-          ariaLabel={`Let Pi workers use ${group.name}`}
-          title={`Let Pi workers use ${group.name}`}
-        />
-      </Cell>
+      {showLegacy && <>
+        <Cell label="Manager">
+          <Switch
+            checked={coraAssigned}
+            onChange={(next) => onTogglePiScope(group, "cora", next)}
+            ariaLabel={`Let the legacy runner use ${group.name}`}
+            title={`Let the legacy runner use ${group.name} in every workspace where it is defined`}
+          />
+        </Cell>
+        <Cell label="Pi workers">
+          <Switch
+            checked={workerAssigned}
+            onChange={(next) => onTogglePiScope(group, "worker", next)}
+            ariaLabel={`Let Pi workers use ${group.name}`}
+            title={`Let Pi workers use ${group.name}`}
+          />
+        </Cell>
+      </>}
       <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
       <CliCell group={group} runtime="codex" busy={busy} onInstall={onInstall} />
       <CliCell group={group} runtime="grok" busy={busy} onInstall={onInstall} />
@@ -561,9 +569,9 @@ function DeliveryLines({
   const lines: { who: string; tone: "ok" | "warn" | "muted"; text: string; reason?: string }[] = [];
   const cora = coraAssigned ? deliveryFor(preview, "cora", sessionKey) : undefined;
   const worker = workerAssigned ? deliveryFor(preview, "worker", sessionKey) : undefined;
-  if (cora) lines.push({ who: "Runner", ...deliveryText(cora, preview.maxServers), reason: cora.reason });
+  if (cora) lines.push({ who: "Manager", ...deliveryText(cora, preview.maxServers), reason: cora.reason });
   if (worker && (!cora || worker.state !== cora.state)) {
-    lines.push({ who: "Workers", ...deliveryText(worker, preview.maxServers), reason: worker.reason });
+    lines.push({ who: "Pi workers", ...deliveryText(worker, preview.maxServers), reason: worker.reason });
   }
   if (lines.length === 0) return null;
   return (
@@ -928,11 +936,13 @@ function ScopedRemoveButton({
 }
 
 function BuiltinRow({
+  showLegacy,
   builtin,
   busy,
   onInstall,
   onUninstall,
 }: {
+  showLegacy: boolean;
   builtin: SparkBuiltinMcpStatus;
   busy: ReadonlySet<string>;
   onInstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
@@ -958,21 +968,23 @@ function BuiltinRow({
           <span className="spark-badge" style={badgeStyle} title={builtin.tools.join(", ")}>
             {builtin.tools.length} tools
           </span>
-          <span className="agent-capability-compact-only" style={rowScopeStyle}>
-            Always on for the legacy runner and its workers
-          </span>
+          {showLegacy && <span className="agent-capability-compact-only" style={rowScopeStyle}>
+            Always on for legacy jobs
+          </span>}
         </div>
       </div>
       {/* No switch: Cora and workers reach these tools without any config, so a
           toggle sitting on would be a control that does nothing. The words
           are the cell's state, drawn like the CLI cells' "Set up by you", so
           a row never mixes ticks with switches. */}
-      <Cell label="Runner" title="Always on: loaded directly from Codara" fixed>
-        <span style={cellNoteStyle}>Always on</span>
-      </Cell>
-      <Cell label="Workers" title="Always on: loaded directly from Codara" fixed>
-        <span style={cellNoteStyle}>Always on</span>
-      </Cell>
+      {showLegacy && <>
+        <Cell label="Manager" title="Always on: loaded directly from Codara" fixed>
+          <span style={cellNoteStyle}>Always on</span>
+        </Cell>
+        <Cell label="Pi workers" title="Always on: loaded directly from Codara" fixed>
+          <span style={cellNoteStyle}>Always on</span>
+        </Cell>
+      </>}
       {runtimes.map((runtime) => (
         <BuiltinCliCell
           key={runtime}
@@ -991,7 +1003,7 @@ function BuiltinRow({
 
 // Holds the built-in row's place while its status is read, so the discovered
 // rows below do not jump down under the pointer when it arrives.
-function BuiltinRowPlaceholder() {
+function BuiltinRowPlaceholder({ showLegacy }: { showLegacy: boolean }) {
   return (
     <div className="agent-capability-row agent-capability-row--mcp" style={mcpRowStyle} aria-busy="true">
       <div style={{ minWidth: 0 }}>
@@ -1005,7 +1017,7 @@ function BuiltinRowPlaceholder() {
           </span>
         </div>
       </div>
-      {["Runner", "Workers", "Claude CLI", "Codex CLI", "Grok Build"].map((label) => (
+      {[...(showLegacy ? JOB_COLUMNS : []), ...CLI_COLUMNS].map((label) => (
         <Cell key={label} label={label}>
           <span style={cellDashStyle} aria-hidden>
             ...

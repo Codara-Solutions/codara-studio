@@ -99,7 +99,8 @@
 
 .catch-up__pin {
   padding: 8px 10px;
-  border: 1px solid color-mix(in oklab, var(--accent) 32%, var(--rule));
+  border: 1px solid var(--rule);
+  background: var(--panel);
   border-radius: 8px;
   color: var(--ink);
   font-size: 12.5px;
@@ -111,7 +112,7 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
-  color: var(--accent);
+  color: var(--ink-dim);
 }
 
 .catch-up__pin strong {
@@ -358,18 +359,18 @@
 .catch-up__new {
   margin: 6px 0 0;
   padding: 3px 8px;
-  border-left: 2px solid var(--ok);
+  border-left: 2px solid var(--rule);
   border-radius: 0 6px 6px 0;
-  background: color-mix(in oklab, var(--ok) 12%, transparent);
+  color: var(--ink-dim);
 }
 
 .catch-up__new-mark {
-  margin-right: 5px;
-  color: var(--ok);
+  display: block;
+  margin-bottom: 3px;
+  font-size: 11px;
   font-weight: 600;
 }
 
-/* The line that turned the answer to Failed is never green. */
 .catch-up__new.is-failed {
   border-left-color: var(--danger);
   background: color-mix(in oklab, var(--danger) 12%, transparent);
@@ -660,7 +661,8 @@
 }
 
 .catch-up__new[role="button"]:hover {
-  background: color-mix(in oklab, var(--ok) 20%, transparent);
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .catch-up [role="button"]:focus-visible {

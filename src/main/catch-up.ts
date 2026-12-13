@@ -658,7 +658,14 @@ export class CatchUpStore {
     const base = before ?? { ...emptyCatchUpPane(paneId, workspaceId, tabId, tabTitle, at), sessionSince: at };
     let next: CatchUpPane = { ...base, paneId, workspaceId, tabId, title: tabTitle || base.title, runtime, sessionId };
     if (event.typed && event.prompt && !event.fromAgent) {
-      next = applyCatchUpAsk(next, { prompt: event.prompt, at, sessionId, typed: true });
+      // A resume can project this turn before Codex echoes it with the answer.
+      // Scope the match to that turn so repeated instructions still count.
+      const last = next.asked?.at(-1);
+      const echoed = runtime === "codex" && kind === "report" && last && event.promptStartedAt !== undefined &&
+        last.lastAt >= event.promptStartedAt && last.lastAt <= at &&
+        next.transcriptMarks?.some((mark) => mark.startsWith(last.lastAt + ":u:")) &&
+        (last.text === event.prompt.trim() || last.text.endsWith("\n\n" + event.prompt.trim()));
+      if (!echoed) next = applyCatchUpAsk(next, { prompt: event.prompt, at, sessionId, typed: true });
     }
     if (kind === "prompt") {
       this.lastReport.delete(paneId);

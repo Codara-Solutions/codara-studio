@@ -23,4 +23,6 @@ export interface PaneChatSnapshot {
 export type PaneChatAction = PaneChatTarget & { identity: string } & (
   | { kind: "send"; text: string }
   | { kind: "stop" }
+  /** Confirm the latest Codex prompt in Chat, or open Claude's native picker. */
+  | { kind: "rewind"; revision: number }
 );

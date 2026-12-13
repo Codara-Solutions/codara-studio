@@ -1,20 +1,26 @@
 import { readFileSync } from "node:fs";
-import { unsentInputBelieved } from "@shared/agent-hibernation";
+import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
-import { latestSessionStart } from "./agent-session-registry";
+import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
 import { antigravityOpenConversations } from "./antigravity-presence";
+import { rewindFrame, waitForRewindFrame } from "./codex-rewind";
+import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
-import { paneChatMessages } from "./pane-chat-messages";
+import { newestResumedRollout, paneChatMessages, paneChatUnchanged } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
-  noteTerminalUserInput, prepareTerminalAgentComposer, terminalAgentHibernationEvidence, terminalAgentSessionLive,
+  codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
+  terminalAgentHibernationEvidence, terminalAgentSessionLive,
 } from "./terminal-agent-notify";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
 const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
+const PICKER = "Finish or cancel the rewind in Terminal.";
+const DRAFT = "There may be a draft in Terminal.";
+const STALE = "Studio couldn’t verify this message. Check Terminal and press Esc twice from an empty prompt to rewind.";
 const unavailable: PaneChatSnapshot = {
   identity: null, refusal: CHANGED, activity: null, state: "done", messages: [],
 };
@@ -26,13 +32,32 @@ function valid(target: PaneChatTarget): boolean {
 
 // A pane ID survives a new shell, a shell survives an agent, and a process
 // can switch conversations. A chip or a terminal banner alone proves none.
-async function inspect(target: PaneChatTarget, commit?: (snapshot: PaneChatSnapshot) => void): Promise<PaneChatSnapshot> {
+async function inspect(
+  target: PaneChatTarget,
+  commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null) => void,
+  verifyRollout = false,
+): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
   const pane = pty.hibernationSessionInfo(paneId);
   if (!pane || pane.remote || pane.pid <= 0) return unavailable;
   if (process.platform === "win32") return { ...unavailable, refusal: "Read-only transcript. Send messages in Terminal." };
   const pid = await foregroundProcessGroup(pane.pid);
   if (!pid || pid === pane.pid) return unavailable;
+  let rollout: string | null = null;
+  let resumed = false;
+  if (verifyRollout && runtime === "codex") {
+    const files = await openRollouts([pid]);
+    if (!files || !sessionId) return unavailable;
+    const paths = files.get(pid) ?? [];
+    if (paths.length) {
+      const active = await sessionFromOpenRollouts(paths);
+      if (!active || active.sessionId !== sessionId) return unavailable;
+      rollout = active.transcriptPath;
+    } else {
+      resumed = true;
+      rollout = await newestResumedRollout(paneId, sessionId);
+    }
+  }
   let conversation: string | null = null;
   if (runtime === "antigravity") {
     const ids = await antigravityOpenConversations(pid);
@@ -60,6 +85,11 @@ async function inspect(target: PaneChatTarget, commit?: (snapshot: PaneChatSnaps
   // Match a binary or its interpreter and script, never an arbitrary
   // program mentioning an agent in later arguments.
   if (runtimeFromProcessCommand(command.split(/\s+/, 2).join(" ")) !== runtime || !started) return unavailable;
+  if (resumed) {
+    const args = command.split(/\s+/);
+    const resume = args.indexOf("resume");
+    if (resume < 1 || args[resume + 1] !== sessionId) return unavailable;
+  }
   const record = latestSessionStart(paneId);
   const known = record?.runtime === runtime && !record.restoreOnBoot && record.active !== false ? record.sessionId : null;
   if (known && known !== sessionId) return unavailable;
@@ -76,12 +106,13 @@ async function inspect(target: PaneChatTarget, commit?: (snapshot: PaneChatSnaps
   const refusal = state === "blocked" ? "Answer the prompt in Terminal."
     : state === "error" || state === "done" ? "Check the agent in Terminal."
     : state === "launching" ? "Waiting for the agent to start."
-    : unsentInputBelieved(evidence) && evidence.composerOnScreen !== "empty" ? "There may be a draft in Terminal."
+    : runtime === "codex" && codexRewindScreen(paneId)?.inRewindPicker() ? PICKER
+    : unsentInputBelieved(evidence) && evidence.composerOnScreen !== "empty" ? DRAFT
     : state === "idle" && (evidence.state !== "idle" || evidence.pendingDone || evidence.pendingToolCalls > 0) ? "Waiting for the turn to finish."
     : null;
   const identity = JSON.stringify([paneId, runtime, current.generationId, pid, started, sessionId, known, conversation]);
   const snapshot = { identity, refusal, activity: live.question ?? live.tool, state, messages: [] };
-  commit?.(snapshot);
+  commit?.(snapshot, evidence, rollout);
   return snapshot;
 }
 
@@ -101,12 +132,77 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
 
 const pending = new Set<string>();
 
+async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Promise<string | null> {
+  const { paneId, runtime, sessionId, revision } = action;
+  if (runtime !== "codex" && runtime !== "claude") return "Use this agent’s history controls in Terminal.";
+  if (!sessionId || !revision) return STALE;
+  let input = pty.inputRevision(paneId);
+  await prepareTerminalAgentComposer(paneId);
+  const messages = await paneChatMessages(paneId, runtime, sessionId);
+  if (revisions.get(messages) !== revision) return STALE;
+  const index = messages.map((message) => message.role).lastIndexOf("user");
+  const prompt = messages[index]?.text;
+  if (!prompt) return STALE;
+  const screen = runtime === "codex" ? codexRewindScreen(paneId) : null;
+  const path = latestSessionStart(paneId)?.transcriptPath;
+
+  // Every key needs its own fresh process and screen check. Even a single
+  // intervening key (including mouse input) invalidates the selection.
+  async function step(frame: "empty" | "selected" | "reverted", data: string): Promise<boolean> {
+    let sent = false;
+    await inspect(action, (check, evidence, rollout) => {
+      const current = latestSessionStart(paneId);
+      if (check.identity !== action.identity || check.state !== "idle" || evidence.state !== "idle" ||
+          evidence.turnActive || evidence.pendingDone || evidence.pendingToolCalls > 0 || evidence.codexAwaitingIdle ||
+          !current || current.runtime !== runtime || current.sessionId !== sessionId || current.restoreOnBoot ||
+          current.active === false || input !== pty.inputRevision(paneId)) return;
+      if (check.refusal && !(frame === "selected" && check.refusal === PICKER) &&
+          !(frame === "reverted" && check.refusal === DRAFT)) return;
+      if (frame !== "reverted" && (current.transcriptPath !== path || !paneChatUnchanged(messages))) return;
+      if (runtime === "codex") {
+        if (!screen || screen !== codexRewindScreen(paneId) || rewindFrame(screen, prompt) !== frame || !rollout) return;
+        // In the supported paginated format a successful revert always
+        // opens a fresh segment. An unchanged path cannot prove the cut.
+        if (frame === "reverted" ? rollout === path : rollout !== path) return;
+        if (frame === "reverted" && current.transcriptPath !== rollout) {
+          recordSessionStart({ ...current, transcriptPath: rollout, source: "process", timestamp: new Date().toISOString() });
+        }
+      }
+      pty.write(paneId, data);
+      noteTerminalUserInput(paneId, data);
+      input = pty.inputRevision(paneId);
+      sent = true;
+    }, true);
+    return sent;
+  }
+
+  if (!await step("empty", "\x1b\x1b")) return STALE;
+  // Claude's next choices can restore files. Only the user in Terminal
+  // chooses what to restore.
+  if (!screen) return null;
+  if (!await waitForRewindFrame(screen, prompt, "selected", 1_500) || !await step("selected", "\r")) return PICKER;
+  if (!await waitForRewindFrame(screen, prompt, "reverted", 12_000)) {
+    return "Codex didn’t confirm the rewind. Check Terminal before trying again.";
+  }
+  // Codex prefilled the selected prompt. Move that exact text into Chat.
+  // Ctrl+U cuts to the start of one logical line, then its preceding break.
+  const lines = prompt.split("\n").length;
+  if (lines > 32 || !await step("reverted", "\x15".repeat(2 * lines - 1)) ||
+      !await waitForRewindFrame(screen, prompt, "empty", 1_500) ||
+      screen !== codexRewindScreen(paneId) || input !== pty.inputRevision(paneId)) {
+    return "Codex rewound the conversation. Review the draft in Terminal.";
+  }
+  noteCodexRewindTransferred(paneId);
+  return null;
+}
+
 export async function actOnPaneChat(action: PaneChatAction): Promise<string | null> {
-  if (!valid(action) || !action.identity || !["send", "stop"].includes(action.kind)) return CHANGED;
+  if (!valid(action) || !action.identity || !["send", "stop", "rewind"].includes(action.kind)) return CHANGED;
   const { paneId } = action;
   if (pending.has(paneId)) return "A message is already on its way.";
   pending.add(paneId);
   try {
+    if (action.kind === "rewind") return await rewind(action);
     const stop = action.kind === "stop";
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
     if (!stop && (!text || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
@@ -124,7 +220,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     });
     return result;
   } catch {
-    return CHANGED;
+    return action.kind === "rewind" ? STALE : CHANGED;
   } finally {
     pending.delete(paneId);
   }

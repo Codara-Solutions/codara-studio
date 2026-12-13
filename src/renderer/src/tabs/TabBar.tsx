@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AgentCliToolId } from "@shared/agent-cli-updates";
-import { agentCliMark, requestAgentCliUpdate, useAgentCliRequest, useAgentCliTool } from "../components/agent-cli-updates/agentCliUpdatesStore";
+import AnchoredMenu from "../components/chat/composer/AnchoredMenu";
+import "./tab-strip-menus.css";
 import type { ChatTab, Tab, TabGroup, TabGroupColor, TabId, TerminalTab } from "./types";
 import { buildDockIndex, canDockTab, isDockLeaf } from "./dock";
-import { CloseIcon, FileIcon, GlobeIcon, HistoryIcon, PhoneIcon, PlusIcon } from "../components/icons";
+import { CloseIcon, FileIcon, GlobeIcon, PhoneIcon, PlusIcon } from "../components/icons";
 import { AutomationsGlyph } from "../components/automations/AutomationsGlyph";
 import AutomationsStripButton from "../components/automations/AutomationsStripButton";
 import QuickCommandsButton from "../quick-commands/QuickCommandsButton";
 import { CodaraMark, RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
-import { agentBrandTone } from "../lib/agent-brand";
-import { antigravityInstallCommand } from "../workers/launch-commands";
 import { terminalTabAgents } from "./terminalAgentState";
 import { MoonIcon } from "../components/Terminal/AgentSleepControls";
 import { runtimeLabel } from "../routing/agent-destinations";
@@ -78,17 +76,8 @@ interface Props {
   onClose: (id: TabId) => void;
   onNewTerminal: () => void;
   onNewPreview: () => void;
-  // Each starts a new session of that agent in its own terminal tab.
-  // Earlier sessions are resumed from the session picker.
-  onNewClaudeWorker: () => void;
-  onNewCodexWorker: () => void;
-  onNewGrokWorker: () => void;
-  onNewPiWorker: () => void;
-  onNewAntigravityWorker: () => void;
-  onOpenSessionPicker: () => void;
   onNewChat: () => void;
   onOpenRuns: () => void;
-  onNewWhiteboard: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
   // tabs continue to use the existing onClose path.
   onRenameChat: (id: TabId, title: string) => void;
@@ -116,13 +105,11 @@ interface Props {
   // When true, a middle-click (mouse wheel button) anywhere on a tab closes
   // it. User-configurable via Settings → General (closeTabsOnMiddleClick pref).
   closeOnMiddleClick: boolean;
-  // Active workspace id for the icon-only Automations door beside the ✦ Cora
-  // button (its live cue is workspace-scoped). Null hides the affordance.
+  // The Automations status is scoped to the current workspace.
   workspaceId: string | null;
 }
 
 export interface PickerHints {
-  chat?: string;
   terminal?: string;
   preview?: string;
   sessions?: string;
@@ -179,15 +166,8 @@ function TabBar({
   onClose,
   onNewTerminal,
   onNewPreview,
-  onNewClaudeWorker,
-  onNewCodexWorker,
-  onNewGrokWorker,
-  onNewPiWorker,
-  onNewAntigravityWorker,
-  onOpenSessionPicker,
   onNewChat,
   onOpenRuns,
-  onNewWhiteboard,
   onRenameChat,
   onCloseChat,
   onTerminalPaneDrop,
@@ -217,7 +197,7 @@ function TabBar({
     );
   }, []);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement | null>(null);
+  const pickerRef = useRef<HTMLButtonElement>(null);
   const launchTip = useTip("Start a session", "chat.new");
   const newTabTip = useTip("New tab");
   const [terminalDropActive, setTerminalDropActive] = useState(false);
@@ -290,28 +270,6 @@ function TabBar({
     if (groupMenu && !tabs.some((tab) => tab.group?.id === groupMenu.groupId)) setGroupMenu(null);
   }, [tabs, groupMenu]);
 
-  // Close the new-tab picker on outside click / Escape.
-  useEffect(() => {
-    if (!pickerOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (
-        pickerRef.current &&
-        e.target instanceof Node &&
-        !pickerRef.current.contains(e.target)
-      ) {
-        setPickerOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPickerOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [pickerOpen]);
   // Close the tab context menu on any outside click, Escape, or a second
   // right-click elsewhere (the new contextmenu event replaces the state).
   useEffect(() => {
@@ -1047,126 +1005,51 @@ function TabBar({
         <CodaraMark size={12} />
         <span>New session</span>
       </button>
-      {workspaceId && <AutomationsStripButton workspaceId={workspaceId} />}
+      {workspaceId && <AutomationsStripButton workspaceId={workspaceId} onOpenRuns={onOpenRuns} />}
       {/* Saved shell commands and agent prompts, one click away. */}
       {workspaceId && <QuickCommandsButton />}
-      <div ref={pickerRef} style={{ position: "relative" }}>
-        <button
-          type="button"
-          className="spark-tabbar-new"
-          onClick={() => setPickerOpen((open) => !open)}
-          {...newTabTip}
-          aria-label="New tab"
-          aria-haspopup="menu"
-          aria-expanded={pickerOpen}
-        >
-          <PlusIcon size={12} />
+      <button
+        ref={pickerRef}
+        type="button"
+        className="spark-tabbar-new"
+        onClick={() => setPickerOpen((open) => !open)}
+        {...newTabTip}
+        aria-label="New tab"
+        aria-haspopup="menu"
+        aria-expanded={pickerOpen}
+      >
+        <PlusIcon size={12} />
+      </button>
+      <AnchoredMenu
+        anchorRef={pickerRef}
+        open={pickerOpen}
+        onClose={(reason) => {
+          setPickerOpen(false);
+          if (reason === "escape") pickerRef.current?.focus();
+        }}
+        className="tab-strip-menu"
+        role="menu"
+        ariaLabel="New tab"
+        menuItems
+        placement="below"
+        align="end"
+      >
+        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Terminal"
+          onClick={() => { setPickerOpen(false); onNewTerminal(); }}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+            strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="m2 3 5 5-5 5m6 0h6" />
+          </svg>
+          <span>Terminal</span>
+          {pickerHints?.terminal && <kbd>{pickerHints.terminal}</kbd>}
         </button>
-        {pickerOpen && (
-          <div className="spark-tabbar-picker spark-glass">
-            <PickerItem
-              label="New session…"
-              hint={pickerHints?.chat}
-              glyph={<CodaraMark size={12} />}
-              onClick={() => { setPickerOpen(false); onNewChat(); }}
-            />
-            <PickerSectionLabel label="Workspace" />
-            <PickerItem
-              label="Terminal"
-              hint={pickerHints?.terminal}
-              glyph={<PlusIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onNewTerminal();
-              }}
-            />
-            <PickerItem
-              label="Browser"
-              hint={pickerHints?.preview}
-              glyph={<GlobeIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onNewPreview();
-              }}
-            />
-            <PickerItem
-              label="Board"
-              glyph={<AutomationsGlyph size={12} />}
-              onClick={() => { setPickerOpen(false); window.dispatchEvent(new CustomEvent("spark:open-cora-board")); }}
-            />
-            <PickerItem
-              label="Whiteboard"
-              glyph={<FileIcon />}
-              onClick={() => { setPickerOpen(false); onNewWhiteboard(); }}
-            />
-            <PickerSectionLabel label="Agents" />
-            <PickerItem
-              label="Claude agent"
-              glyph={<RuntimeGlyph runtime="claude" />}
-              accent="claude"
-              trailing={<AgentCliMark id="claude" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewClaudeWorker();
-              }}
-            />
-            <PickerItem
-              label="Codex agent"
-              glyph={<RuntimeGlyph runtime="codex" />}
-              accent="codex"
-              trailing={<AgentCliMark id="codex" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewCodexWorker();
-              }}
-            />
-            <PickerItem
-              label="Grok agent"
-              glyph={<RuntimeGlyph runtime="grok" />}
-              accent="grok"
-              trailing={<AgentCliMark id="grok" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewGrokWorker();
-              }}
-            />
-            <PickerItem
-              label="Pi agent"
-              glyph={<RuntimeGlyph runtime="pi" />}
-              accent="pi"
-              trailing={<AgentCliMark id="pi" onOpenSettings={() => setPickerOpen(false)} />}
-              onClick={() => {
-                setPickerOpen(false);
-                onNewPiWorker();
-              }}
-            />
-            <AntigravityPickerRow
-              onLaunch={() => {
-                setPickerOpen(false);
-                onNewAntigravityWorker();
-              }}
-            />
-            <PickerSectionLabel label="Sessions" />
-            <PickerItem
-              label="Resume a session…"
-              hint={pickerHints?.sessions}
-              glyph={<HistoryIcon size={11} />}
-              accent="shell"
-              onClick={() => {
-                setPickerOpen(false);
-                onOpenSessionPicker();
-              }}
-            />
-            <PickerItem
-              label="Run history…"
-              glyph={<HistoryIcon size={12} />}
-              onClick={() => { setPickerOpen(false); onOpenRuns(); }}
-            />
-          </div>
-        )}
-      </div>
+        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Browser"
+          onClick={() => { setPickerOpen(false); onNewPreview(); }}>
+          <GlobeIcon size={14} />
+          <span>Browser</span>
+          {pickerHints?.preview && <kbd>{pickerHints.preview}</kbd>}
+        </button>
+      </AnchoredMenu>
     </div>
   );
 }
@@ -2188,56 +2071,21 @@ function cssEscape(value: string): string {
   return value.replace(/[^a-zA-Z0-9_-]/g, "\\$&");
 }
 
-// Small muted uppercase section header inside the "+" picker — groups the
-// Cora-owned surfaces apart from the plain workspace tab kinds.
-function PickerSectionLabel({ label }: { label: string }) {
-  return (
-    <div
-      aria-hidden
-      style={{
-        padding: "6px 12px 2px",
-        color: "var(--muted)",
-        fontFamily: "var(--font-sans)",
-        fontSize: 11,
-        fontWeight: 600,
-        letterSpacing: "0.08em",
-        textTransform: "uppercase",
-        userSelect: "none",
-      }}
-    >
-      {label}
-    </div>
-  );
-}
-
 function PickerItem({
   label,
   hint,
-  glyph,
   swatch,
-  accent = "shell",
-  primary = false,
   danger = false,
-  trailing,
   onClick,
 }: {
   label: string;
   hint?: string;
-  /** A control beside the row (its own button, so never nested in the row's). */
-  trailing?: React.ReactNode;
   // A tab group's color dot, for the rows that name a group.
   swatch?: TabGroupColor;
   danger?: boolean;
-  // Optional leading swatch. Rows that carry one share the pane toolbar's
-  // add-pane menu vocabulary (22px tinted square, provider letter or icon);
-  // rows without one — the file context menu — keep the plain text layout.
-  glyph?: React.ReactNode;
-  accent?: PickerAccent;
-  primary?: boolean;
   onClick: () => void;
 }) {
-  const tone = glyph ? pickerItemTone(accent) : null;
-  const row = (
+  return (
     <button
       type="button"
       onClick={onClick}
@@ -2250,37 +2098,18 @@ function PickerItem({
         background: "transparent",
         border: "none",
         padding: "8px 12px",
-        color: danger ? "var(--danger)" : primary ? "var(--accent-text)" : "var(--ink)",
+        color: danger ? "var(--danger)" : "var(--ink)",
         fontFamily: "var(--font-sans)",
         fontSize: 12,
-        fontWeight: primary ? 600 : 500,
+        fontWeight: 500,
         cursor: "default",
         display: "flex",
         alignItems: "center",
         gap: 10,
       }}
-      onMouseEnter={trailing ? undefined : (e) => (e.currentTarget.style.background = "var(--hover-strong)")}
-      onMouseLeave={trailing ? undefined : (e) => (e.currentTarget.style.background = "transparent")}
+      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--hover-strong)")}
+      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
     >
-      {tone && (
-        <span
-          aria-hidden
-          style={{
-            width: 22,
-            height: 22,
-            flex: "0 0 22px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            borderRadius: "var(--radius-control, 5px)",
-            background: tone.background,
-            color: tone.color,
-            border: `1px solid ${tone.border}`,
-          }}
-        >
-          {glyph}
-        </span>
-      )}
       {swatch && <span aria-hidden className="spark-tab-group-dot" style={groupColorStyle(swatch)} />}
       <span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>
       {hint && (
@@ -2290,166 +2119,6 @@ function PickerItem({
       )}
     </button>
   );
-  if (!trailing) return row;
-  return (
-    <div
-      style={{ display: "flex", alignItems: "center", paddingRight: 10 }}
-      onMouseEnter={(e) => (e.currentTarget.style.background = "var(--hover-strong)")}
-      onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-    >
-      {row}
-      {trailing}
-    </div>
-  );
-}
-
-// The worker row's update mark (agent-cli-updates/): an Update button when a
-// newer version can be installed, the update's progress, or Pi's pinned
-// version. Anything that needs reading opens Settings at Agent tools.
-function AgentCliMark({ id, onOpenSettings }: { id: AgentCliToolId; onOpenSettings: () => void }) {
-  const request = useAgentCliRequest(id);
-  const mark = agentCliMark(useAgentCliTool(id), request.error, request.pending);
-  if (!mark) return null;
-  const openSettings = () => {
-    onOpenSettings();
-    window.dispatchEvent(new CustomEvent("spark:open-settings", { detail: { section: "agents", anchor: "Agent tools" } }));
-  };
-  const className = `spark-badge agent-cli-mark${mark.tone === "muted" ? "" : ` is-${mark.tone}`}`;
-  if (!mark.action) {
-    return (
-      <span className={className} title={mark.title} data-testid={`agent-cli-mark-${id}`}>
-        {mark.label}
-      </span>
-    );
-  }
-  return (
-    <button
-      type="button"
-      className={className}
-      title={mark.title}
-      disabled={request.pending}
-      data-testid={`agent-cli-mark-${id}`}
-      onClick={() => {
-        if (mark.action !== "update") {
-          openSettings();
-          return;
-        }
-        // A refusal opens Settings at Agent tools, where it is explained.
-        void requestAgentCliUpdate(id).then((error) => {
-          if (error) openSettings();
-        });
-      }}
-    >
-      {mark.label}
-    </button>
-  );
-}
-
-type PickerAccent = "shell" | "claude" | "codex" | "grok" | "pi" | "antigravity";
-
-// The user's own Antigravity CLI (`agy`). Asked each time the menu opens, so
-// an install made meanwhile shows up. While `agy` is missing the row shows
-// the install command and a click copies it, instead of starting a shell
-// that cannot find the command.
-function AntigravityPickerRow({ onLaunch }: { onLaunch: () => void }) {
-  const [status, setStatus] = useState<{ installed: boolean; onPath: boolean; dir: string | null } | null>(null);
-  const [copied, setCopied] = useState(false);
-  // The row unmounts when the menu closes; a lookup that ends after that
-  // (Escape while waiting) opens nothing, and a second click waits its turn.
-  const mounted = useRef(true);
-  const checking = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  useEffect(() => {
-    let live = true;
-    window.spark.antigravity
-      ?.status()
-      .then((value) => {
-        if (live) setStatus(value);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  const command = antigravityInstallCommand(/Win/i.test(navigator.platform) ? "win32" : navigator.platform);
-  const missing = status?.installed === false;
-  const offPath = status?.installed === true && !status.onPath;
-  const noteStyle = { padding: "0 12px 8px 44px", fontSize: 11, lineHeight: 1.45, color: "var(--ink-dim)" } as const;
-  return (
-    <div data-testid="antigravity-worker-row" data-installed={status === null ? "unknown" : String(status.installed)}>
-      <PickerItem
-        label="Antigravity agent"
-        glyph={<RuntimeGlyph runtime="antigravity" />}
-        accent="antigravity"
-        trailing={
-          missing ? (
-            <span className="spark-badge is-warn" title={`Install it with: ${command}`}>
-              {copied ? "Copied" : "Not installed"}
-            </span>
-          ) : undefined
-        }
-        onClick={() => {
-          if (!missing) {
-            onLaunch();
-            return;
-          }
-          // Installed since the menu opened? Ask again before copying.
-          if (checking.current) return;
-          checking.current = true;
-          void window.spark.antigravity
-            ?.status(true)
-            .then((fresh) => {
-              if (!mounted.current) return;
-              setStatus(fresh);
-              if (fresh.installed) {
-                onLaunch();
-                return;
-              }
-              return navigator.clipboard?.writeText(command).then(() => {
-                if (mounted.current) setCopied(true);
-              });
-            })
-            .catch(() => undefined)
-            .finally(() => {
-              checking.current = false;
-            });
-        }}
-      />
-      {missing && (
-        <div role="note" style={noteStyle}>
-          Antigravity's <code className="spark-mono">agy</code> is not on this computer. Install it in a terminal
-          with:
-          <code
-            className="spark-mono"
-            style={{ display: "block", marginTop: 4, userSelect: "text", overflowWrap: "anywhere", color: "var(--ink)" }}
-          >
-            {command}
-          </code>
-        </div>
-      )}
-      {offPath && (
-        <div role="note" style={noteStyle}>
-          <code className="spark-mono">agy</code> is in {status.dir}, which your shell's PATH does not include. If
-          the tab says command not found, add that folder to PATH.
-        </div>
-      )}
-    </div>
-  );
-}
-
-// Same three tints the pane toolbar's add-pane menu uses, so a Claude row
-// reads identically whether it is spawned from the strip or from a pane.
-function pickerItemTone(accent: PickerAccent): {
-  color: string;
-  background: string;
-  border: string;
-} {
-  return agentBrandTone(accent);
 }
 
 /** "Codex asleep", for a tab whose agents all sleep. */
@@ -2486,14 +2155,6 @@ function SplitAgentsMark({ runtimes, asleep }: { runtimes: BrandRuntime[]; aslee
           }}
         />
       ))}
-    </span>
-  );
-}
-
-function RuntimeGlyph({ runtime }: { runtime: BrandRuntime }) {
-  return (
-    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-      <RuntimeMark runtime={runtime} size={13} />
     </span>
   );
 }

@@ -96,6 +96,20 @@ export function projectTranscript(
     if (before.pin && before.pin.at < cut) next.pin = before.pin;
   }
   if (!next) return null;
+  // Old snapshots sometimes recorded the prompt again at the exact instant
+  // Codex finished. Repair only a pair confirmed by the original turn.
+  if (next.runtime === "codex" && next.asked?.some((q) => q.prompts === 2 && q.lastAt === q.doneAt)) {
+    const asked = next.asked.map((q) => {
+      if (q.prompts !== 2 || q.lastAt !== q.doneAt || q.lastAt <= q.at) return q;
+      const i = recent.findIndex((m) => m.at === q.at && m.role === "user");
+      if (i < 0) return q;
+      const text = recent[i].text.trim();
+      const replies = recent.slice(i + 1).filter((m) => m.at && m.at <= q.lastAt);
+      if (q.text !== text + "\n\n" + text || !replies.length || replies.some((m) => m.role !== "assistant")) return q;
+      return { ...q, text, lastAt: q.at, prompts: 1 };
+    });
+    if (asked.some((entry, index) => entry !== next?.asked?.[index])) next = { ...next, asked };
+  }
   const visible = next !== before;
   if (!visible && JSON.stringify(before?.transcriptMarks ?? []) === JSON.stringify(marks)) return null;
   return { pane: { ...next, transcriptMarks: marks, ...(visible ? { running: [] } : {}) }, rewind, visible };

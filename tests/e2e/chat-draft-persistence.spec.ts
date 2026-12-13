@@ -195,8 +195,8 @@ test("a long chat shown early stays hidden behind other views", async () => {
 });
 
 async function openHistory(page: Page, title: string): Promise<void> {
-  await page.getByRole("button", { name: "New tab", exact: true }).click();
-  await page.getByText("Run history…", { exact: true }).click();
+  await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
   await page.getByRole("option", { name: new RegExp(title) }).click();
 }
 

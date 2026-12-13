@@ -208,7 +208,7 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   assert.deepEqual(await page.locator('[data-testid="catch-up-prompt"]').allTextContents(), ["Did the release work?", "Is the cache per user?"]);
   assert.deepEqual(await page.locator('[data-testid="catch-up-answer"]').evaluateAll((nodes) => nodes.map((node) => node.dataset.state)), ["done", "answered"]);
   assert.deepEqual(await page.locator(".catch-up__verdict strong").allTextContents(), ["Releasing now.", "No, it is shared."]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["+ NewIt's live and healthy: three checks pass."]);
+  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["UpdateIt's live and healthy: three checks pass."]);
   assert.equal(await page.locator('[data-testid="catch-up-quiet"]').textContent(), "2 quiet updates");
   assert.equal(await page.locator('[data-testid="catch-up-running"] .catch-up__strip-text').textContent(), "Nothing running");
   assert.equal(await page.locator('[data-testid="catch-up-count"]').textContent(), "1");
@@ -266,21 +266,21 @@ test("one scroll: an ask swapped for a longer one, the count unchanged, still br
   await page.close();
 });
 
-test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
+test("a Failed answer: only the failing update has a danger marker", async (browser, directory) => {
   const updates = [
     { at: now - 6 * MIN, line: "The search index is built too." },
     { at: now - 4 * MIN, line: "The link check failed on two pages." },
   ];
   const page = await openPage(browser, directory, [pane("a", [exchange("ask@9", "Deploy the docs site.", "Deployed the docs site; the pages load.", now - 9 * MIN, { updates })])]);
-  await page.addStyleTag({ content: ":root { --ok: rgb(0, 160, 0); --danger: rgb(220, 0, 0); }" });
+  await page.addStyleTag({ content: ":root { --rule: rgb(90, 90, 90); --danger: rgb(220, 0, 0); }" });
   await page.locator('[data-testid="catch-up-new"]').first().waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-answer"]').getAttribute("data-state"), "failed");
   const colours = await page.locator('[data-testid="catch-up-new"]').evaluateAll((nodes) =>
-    nodes.map((node) => [getComputedStyle(node).borderLeftColor, getComputedStyle(node.querySelector(".catch-up__new-mark")).color]),
+    nodes.map((node) => getComputedStyle(node).borderLeftColor),
   );
   assert.deepEqual(colours, [
-    ["rgb(0, 160, 0)", "rgb(0, 160, 0)"],
-    ["rgb(220, 0, 0)", "rgb(220, 0, 0)"],
+    "rgb(90, 90, 90)",
+    "rgb(220, 0, 0)",
   ]);
   await page.close();
 });

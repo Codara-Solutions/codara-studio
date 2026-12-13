@@ -77,9 +77,9 @@ test("a live worker pane returns after the renderer misses its launch event", as
     );
     expect(storedPrompt).toContain("A deterministic shell-only worker");
 
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
     await expect(page.getByRole("tab", { name: "Runs" })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("tab", { name: "Workers" })).toHaveCount(0);
     await expect
@@ -103,9 +103,9 @@ test("a live worker pane returns after the renderer misses its launch event", as
       page.locator(".spark-tabbar").getByRole("tab", { name: /preview-target\.html/ }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "New tab" })).toBeVisible();
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
 
     // Runs is the second inner destination; worker terminals are entered from
     // its graph rather than through a separate Workers destination.
@@ -214,9 +214,9 @@ test("a live worker pane returns after the renderer misses its launch event", as
     // second worker.
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
     await expect(page.getByRole("tab", { name: "Runs" })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("tab", { name: "Workers" })).toHaveCount(0);
     await expect

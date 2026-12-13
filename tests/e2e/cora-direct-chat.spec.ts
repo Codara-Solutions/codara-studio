@@ -77,9 +77,9 @@ test("a direct run transcript shows queued and stopped turns and opens file chan
     );
     expect(run.executionMode).toBe("direct");
 
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
     const tab = page.locator(`[role="tab"][data-tab-id="${run.id}"]`);
     const panel = page.getByTestId("run-transcript");
     await expect(panel).toContainText("Read only");

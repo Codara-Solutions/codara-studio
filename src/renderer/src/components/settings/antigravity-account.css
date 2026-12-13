@@ -1,0 +1,54 @@
+.st-agy {
+  container-type: inline-size;
+}
+.st-agy-usage {
+  display: grid;
+  gap: 5px;
+}
+.st-agy-usage + .st-agy-usage {
+  margin-top: 5px;
+}
+.st-agy-usage__title {
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.st-agy .st-meters {
+  grid-template-columns: 6.5em minmax(56px, 1fr) 3em 18em;
+}
+.st-agy .st-meter__reset {
+  white-space: normal;
+}
+.st-agy-setup {
+  color: var(--st-desc);
+  font-size: 12.5px;
+  line-height: 1.5;
+  scroll-margin: 12px;
+}
+.st-agy-command {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.st-agy-command code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+@container (max-width: 530px) {
+  .st-agy .st-acct__head,
+  .st-agy .st-acct__name-line,
+  .st-agy .st-acct-empty {
+    flex-wrap: wrap;
+  }
+  .st-agy .st-meters {
+    grid-template-columns: 4em minmax(24px, 1fr) 3em;
+    row-gap: 3px;
+  }
+  .st-agy .st-meter__reset {
+    grid-column: 1 / -1;
+  }
+  .st-agy .st-meter__reset:empty {
+    display: none;
+  }
+}
