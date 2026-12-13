@@ -64,13 +64,10 @@ async function openSession(
     return;
   }
   if (launchKind === "fresh") {
-    // The tab strip's worker row shows past sessions; New session starts one
-    // in a new tab.
-    await page.getByRole("button", { name: "New tab", exact: true }).dispatchEvent("click");
-    const picker = page.locator(".spark-tabbar-picker");
-    const workerLabel = runtime === "claude" ? "Claude agent" : "Codex agent";
-    await picker.getByRole("button", { name: workerLabel }).dispatchEvent("click");
-    await page.getByTestId("session-picker-new").click();
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    const launcher = page.getByRole("dialog", { name: "New session" });
+    if (process.platform !== "win32") await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+    await launcher.getByText(runtime === "claude" ? "Claude Code" : "Codex", { exact: true }).click();
     return;
   }
   // An earlier session is resumed from the session picker.

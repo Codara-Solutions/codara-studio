@@ -1,0 +1,65 @@
+.tab-strip-menu {
+  min-width: 190px;
+  max-width: calc(100vw - 16px);
+  max-height: var(--anchored-menu-room);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--panel-2);
+  box-shadow: var(--shadow-2);
+}
+.tab-strip-menu .spark-menu-item {
+  padding: 8px 10px;
+  gap: 10px;
+}
+.tab-strip-menu .spark-menu-item:focus-visible {
+  box-shadow: none;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+.tab-strip-menu kbd {
+  margin-left: auto;
+  color: var(--ink-dim);
+  font: 10.5px var(--font-mono);
+}
+.tab-strip-menu small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-dim);
+  font-size: 11px;
+}
+.tab-strip-automations {
+  display: flex;
+  flex: none;
+  align-items: center;
+  background: color-mix(in oklab, var(--ink) 4%, transparent);
+  border-radius: 7px;
+}
+.tab-strip-automations .spark-tabbar-new {
+  margin: 0;
+  padding: 0 7px;
+  border-radius: 7px 0 0 7px;
+  background: transparent;
+}
+.tab-strip-automations .tab-strip-automations__open {
+  width: auto;
+  flex-basis: auto;
+  gap: 5px;
+  font: 600 11px var(--font-sans);
+}
+.tab-strip-automations .spark-tabbar-new:last-child {
+  padding: 0;
+  border-left: 1px solid var(--rule);
+  border-radius: 0 7px 7px 0;
+}
+.tab-strip-automations .spark-tabbar-new:is(:hover, [aria-expanded="true"]) {
+  background: var(--hover-strong);
+  color: var(--ink);
+}
+.tab-strip-automations__blocked {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+}

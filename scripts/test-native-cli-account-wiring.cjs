@@ -166,31 +166,16 @@ for (const [id, runtime, command] of [
 assert.match(
   app,
   /const launchWorkerInNewTerminalTab = useCallback\([\s\S]*?tabs\.newTerminalTab\(cwd, launchCommand/,
-  "the tab-strip worker launcher must always create a terminal tab",
+  "a worker in a new tab always creates a terminal tab",
 );
 assert.match(
   app,
-  /const launchNewWorkerTab = useCallback\([\s\S]*?launchWorkerInNewTerminalTab\(command, cwd \? \{ cwd \} : undefined\)/,
-  "the tab-strip worker rows start a new session in a new tab",
+  /const startSession = useCallback\([\s\S]*?tabsRef\.current\.newTerminalTab\(activeWorkspace\.cwd, command,/,
+  "New session starts a new terminal tab in the selected workspace",
 );
-for (const [runtime, command] of [
-  ["Claude", "CLAUDE_LAUNCH_COMMAND"],
-  ["Codex", "CODEX_LAUNCH_COMMAND"],
-  ["Grok", "GROK_LAUNCH_COMMAND"],
-  ["Pi", "PI_LAUNCH_COMMAND"],
-]) {
-  assert.ok(
-    app.includes(`() => offerWorkerTab("${runtime.toLowerCase()}", ${command})`) &&
-      app.includes(`onNew${runtime}Worker={open${runtime}Worker}`),
-    `the tab-strip ${runtime} row must offer past sessions before a new tab`,
-  );
-}
-// Every + worker row opens the picker first, Antigravity's too (DESIGN.md, "Session picker").
-assert.match(
-  app,
-  /const openAntigravityWorker = useCallback\(\(\) => \{[\s\S]*?offerWorkerSessions\(\{\s*runtime: "antigravity"/,
-  "the tab-strip Antigravity row must offer past sessions before a new tab",
-);
+assert.match(app, /onStart=\{draftChoice \? draftChoice\.finish : startSession\}/);
+assert.match(app, /onBrowse=\{openSessionPicker\}/, "the launcher keeps access to earlier sessions");
+assert.doesNotMatch(tabBar, /onNew\w+Worker|onOpenSessionPicker/);
 assert.match(
   terminalStack,
   // The Where row may pass another machine's folder; the pane still lands in this tab.

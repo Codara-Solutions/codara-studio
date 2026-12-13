@@ -30,9 +30,9 @@ test("run graph can be dragged and zoomed from the node surface", async () => {
     await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeVisible({ timeout: 20_000 });
 
     await seedWorkbenchRun(page, workspaceDir);
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
     await page.getByRole("tab", { name: /Runs/ }).click();
     // The inspector overlay covers the right half of the canvas and would eat
     // pointer events aimed at nodes underneath it; fold it away, then fit the

@@ -51,9 +51,9 @@ test("autopilot runs from a selected markdown plan", async () => {
     await expect(page.getByText("workspace").first()).toBeVisible();
 
     const runId = await startPlanRun(page, workspaceDir);
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
     const transcript = page.getByTestId("run-transcript");
     await expect(transcript).toContainText("Read only");
     // The launcher clears final-report.json between prompt_ready and launching.

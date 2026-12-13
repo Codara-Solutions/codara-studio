@@ -548,19 +548,19 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
   },
   {
     id: "chat-history",
-    name: "Run history",
-    used: "Run history was opened.",
+    name: "Archived runs",
+    used: "The archived runs list was opened.",
     signals: {
-      visible: ['[role="dialog"][aria-label="Open run history"]'],
+      visible: ['[role="dialog"][aria-label="Archived runs"]'],
     },
     tip: {
       title: "Read a past run",
-      body: "Open New tab, then Run history to read past conversations and inspect their boards.",
+      body: "Open the arrow beside Auto and choose Archived runs to read past Cora chats and view their boards.",
       tour: [
         {
-          target: 'button[aria-label="New tab"]',
-          title: "Run history",
-          body: "Choose Run history here to open an archived transcript.",
+          target: 'button[aria-label="Automations menu"]',
+          title: "Archived runs",
+          body: "Choose Archived runs here to open a past Cora conversation.",
           placement: "bottom",
         },
       ],

@@ -188,8 +188,8 @@ test("plain conversational Cora turns omit empty technical disclosures", async (
 });
 
 async function selectChatFromHistory(page: Page, title: string) {
-  await page.getByRole("button", { name: "New tab", exact: true }).click();
-  await page.getByText("Run history…", { exact: true }).click();
+  await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
   await page.getByRole("option", { name: new RegExp(title) }).click();
   const panel = page.getByTestId("run-transcript");
   await expect(panel).toContainText("Read only");

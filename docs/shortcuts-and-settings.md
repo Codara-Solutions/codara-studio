@@ -244,9 +244,9 @@ one, Shift+Enter edits it.
 ### Agent panes
 
 "New ... agent pane" starts a fresh session right away. "Open ... agent
-sessions" shows that agent's past sessions first, as its row in a + menu does,
+sessions" shows that agent's past sessions first, as its row in a pane's + menu does,
 and Enter there starts a fresh one. To resume any earlier session, open the
-session picker (**Resume a session...** in the tab strip's + menu, Mod+Shift+H,
+session picker (**Resume a session** or **View all** under **New session**, Mod+Shift+H,
 or the history button beside the rail's switch, which opens it on the current
 workspace), or type in the jump palette and pick "Search agent sessions" (see
 [Agent session search](agent-session-search.md)). The agent pane actions below
