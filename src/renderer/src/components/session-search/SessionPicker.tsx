@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, UIEvent } from "react";
 import { createPortal } from "react-dom";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
 import {
   SESSION_NAME_MAX,
   SESSION_SEARCH_AGENT_LABEL,
@@ -20,7 +21,7 @@ import type { WorkerSessionSummary } from "@shared/types";
 import { usePreferences } from "../../preferences/usePreferences";
 import { keyBelongsToOtherModal } from "../../shortcuts/modal-keys";
 import AnchoredMenu from "../chat/composer/AnchoredMenu";
-import { PencilIcon, PinIcon, ReloadIcon } from "../icons";
+import { BackIcon, CloseIcon, PencilIcon, PinIcon, ReloadIcon } from "../icons";
 import { unwrapIpcError } from "../../lib/ipc-error";
 import SessionAgentMark from "./SessionAgentMark";
 import LaunchViewSwitch from "./LaunchViewSwitch";
@@ -49,12 +50,10 @@ import { publishSessionSearchStatus, useSessionSearchStatus } from "./useSession
 import "./session-search.css";
 
 // The session picker: past agent sessions in a list, beside the end of the
-// highlighted conversation. One box searches names and what either side said,
-// and each result says which of those matched. Opened from the + menu and its
-// chord, the rail's button (on this workspace), the jump palette (on what was
-// typed there), and in front of every worker a + menu opens.
-// There, nothing is selected at first and Enter starts the worker, so history
-// never costs more than one key and a session is only resumed on purpose.
+// highlighted conversation. Home and New session keep the same input mounted
+// as three workspace recents expand into history. The rail and jump palette
+// enter history directly. A worker offer starts with no row selected, so
+// Enter starts the worker and a session is only resumed on purpose.
 
 const PAGE = 50;
 const DEBOUNCE_MS = 120;
@@ -63,6 +62,7 @@ const LIVE_REFRESH_MS = 3_000;
 const PAGE_KEY_ROWS = 8;
 const MATCH_LEAD_CHARS = 90;
 const MENU_Z_INDEX = 130;
+const RECENT_LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 
 // A kept copy is text the index held on to after the agent removed the
 // transcript: there is no file to resume, fork, reveal or delete.
@@ -137,12 +137,19 @@ export default function SessionPicker({
   initialQuery = "",
   initialScope,
   offer = null,
+  launcher,
 }: {
   onClose: () => void;
   initialQuery?: string;
   /** Where this opening looks. Only a click on a scope is remembered for next time. */
   initialScope?: SessionSearchScope;
   offer?: WorkerSessionsOffer | null;
+  launcher?: {
+    cwd: string;
+    expanded: boolean;
+    expand: () => void;
+    collapse: () => void;
+  };
 }) {
   const host = useSessionSearchHost();
   const labelsRevision = useSessionLabelsRevision();
@@ -151,9 +158,13 @@ export default function SessionPicker({
   const prefs = normalizeSessionSearchPreferences(preferences.sessionSearch);
 
   const [query, setQuery] = useState(initialQuery);
-  const [scope, setScopeState] = useState<SessionSearchScope>(() => initialScope ?? readSessionScope());
+  const compact = launcher?.expanded === false;
+  const listId = useId();
+  const [scope, setScopeState] = useState<SessionSearchScope>(() =>
+    launcher ? "workspace" : initialScope ?? readSessionScope(),
+  );
   const [agentFilter, setAgentFilterState] = useState<SessionSearchAgent[]>(() =>
-    offer ? [offer.runtime] : readSessionAgents(),
+    offer ? [offer.runtime] : launcher ? [] : readSessionAgents(),
   );
   const [hits, setHits] = useState<SessionSearchHit[]>([]);
   const [hasMore, setHasMore] = useState(false);
@@ -190,7 +201,7 @@ export default function SessionPicker({
   const deletedRef = useRef(new Set<string>());
 
   // A worker opens in its pane's folder, which need not be the workspace's.
-  const scopeCwd = offer?.cwd ?? host.workspaceCwd;
+  const scopeCwd = launcher?.cwd ?? offer?.cwd ?? host.workspaceCwd;
   const hasWorkspace = scopeCwd !== null;
   const effectiveScope: SessionSearchScope = hasWorkspace ? scope : "all";
   const enabledAgents = prefs.agents;
@@ -198,18 +209,19 @@ export default function SessionPicker({
     () => agentFilter.filter((item) => enabledAgents.includes(item)),
     [agentFilter, enabledAgents],
   );
-  const agentsKey = activeAgents.join(",");
+  const agentsKey = (activeAgents.length ? activeAgents : enabledAgents).join(",");
   // Hits for corrected words highlight those words, not the typo.
   const correctedQuery = correction?.typed === query ? correction.query : null;
   const terms = useMemo(() => sessionQueryTerms(correctedQuery ?? query), [correctedQuery, query]);
   const searching = terms.length > 0;
-  const answerKey = `${query}\n${effectiveScope}\n${agentsKey}\n${scopeCwd ?? ""}`;
-  const selected = hits.find((hit) => hit.key === selectedKey) ?? null;
+  const answerKey = `${compact}\n${query}\n${effectiveScope}\n${agentsKey}\n${scopeCwd ?? ""}`;
+  const currentAnswer = hitsAnswerRef.current === answerKey;
+  const selected = currentAnswer ? hits.find((hit) => hit.key === selectedKey) ?? null : null;
   const selectedOpen = selected ? (host.isSessionOpen?.(selected) ?? false) : false;
   // Antigravity conversations a running agy works in now (agy marks them not
   // fully idle). A pane here that names one is "open"; any other agy has it,
   // so resuming would start a second agy on the same conversation.
-  const antigravityOn = enabledAgents.includes("antigravity");
+  const antigravityOn = !compact && prefs.enabled && enabledAgents.includes("antigravity");
   const [liveAntigravity, setLiveAntigravity] = useState<ReadonlySet<string>>(() => new Set());
   const [liveNoticeKey, setLiveNoticeKey] = useState<string | null>(null);
   useEffect(() => {
@@ -232,13 +244,20 @@ export default function SessionPicker({
   selectedKeyRef.current = selectedKey;
 
   const setScope = (next: SessionSearchScope) => {
+    launcher?.expand();
     setScopeState(next);
-    rememberSessionChoice(SESSION_SCOPE_KEY, next);
+    if (!launcher) rememberSessionChoice(SESSION_SCOPE_KEY, next);
   };
   const toggleAgent = (item: SessionSearchAgent) => {
     const next = activeAgents.includes(item) ? activeAgents.filter((entry) => entry !== item) : [...activeAgents, item];
     setAgentFilterState(next);
-    rememberSessionChoice(SESSION_AGENTS_KEY, JSON.stringify(next));
+    if (!launcher) rememberSessionChoice(SESSION_AGENTS_KEY, JSON.stringify(next));
+  };
+  const collapse = () => {
+    setQuery("");
+    setScopeState("workspace");
+    setAgentFilterState([]);
+    launcher?.collapse();
   };
 
   const firstToShow = useCallback(
@@ -253,8 +272,10 @@ export default function SessionPicker({
     [host, offer],
   );
 
+  const enabled = prefs.enabled && (!loaded || status.enabled);
   const run = useCallback(
     async (offset: number) => {
+      if (!enabled) return;
       const id = ++sequence.current;
       setLoading(true);
       try {
@@ -263,22 +284,23 @@ export default function SessionPicker({
           scope: effectiveScope,
           cwd: scopeCwd,
           agents: agentsKey ? (agentsKey.split(",") as SessionSearchAgent[]) : null,
-          limit: PAGE,
+          limit: compact ? 8 : PAGE,
           offset,
-          pinnedFirst: true,
+          pinnedFirst: !compact,
           wideSnippets: true,
         });
         if (id !== sequence.current) return;
-        const found = result.hits.filter((hit) => !deletedRef.current.has(hit.key));
+        const available = result.hits.filter((hit) => !deletedRef.current.has(hit.key));
+        const found = compact ? available.filter((hit) => !hit.kept && hit.cwd && hit.cwdExists).slice(0, 3) : available;
         setHits((current) => (offset === 0 ? found : [...current, ...found]));
         if (offset === 0) {
           setCorrection(result.correction ? { typed: query, query: result.correction.query } : null);
           const sameAnswer = hitsAnswerRef.current === answerKey;
-          setSelectedKey((current) =>
-            sameAnswer && (found.some((hit) => hit.key === current) || (offer !== null && current === null))
-              ? current
-              : firstToShow(found, sessionQueryTerms(query).length > 0),
-          );
+          setSelectedKey((current) => {
+            if (compact) return null;
+            if (sameAnswer && (found.some((hit) => hit.key === current) || (offer && current === null))) return current;
+            return firstToShow(found, sessionQueryTerms(query).length > 0);
+          });
           hitsAnswerRef.current = answerKey;
           // An earlier search can answer while this one waits out its debounce.
           if (enterPendingRef.current === answerKey) {
@@ -286,40 +308,46 @@ export default function SessionPicker({
             if (found[0]) primaryRef.current(found[0]);
           }
         }
-        setHasMore(result.hasMore);
+        setHasMore(!compact && result.hasMore);
         setSearched(true);
         setNow(Date.now());
-        publishSessionSearchStatus(result.status);
+        if (!compact) publishSessionSearchStatus(result.status);
       } catch {
-        if (id === sequence.current) setSearched(true);
+        if (id !== sequence.current) return;
+        enterPendingRef.current = null;
+        setNote("Could not search sessions. Try refreshing the list.");
+        setSearched(true);
       } finally {
         if (id === sequence.current) setLoading(false);
       }
     },
-    [query, effectiveScope, scopeCwd, agentsKey, answerKey, firstToShow, offer],
+    [query, effectiveScope, scopeCwd, agentsKey, answerKey, firstToShow, offer, enabled, compact],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (enterPendingRef.current !== answerKey) enterPendingRef.current = null;
-  }, [answerKey]);
+    // Invalidate a request as soon as the query changes, including during
+    // debounce or a collapse. A late reply must never accept a queued Enter.
+    return () => { sequence.current++; };
+  }, [answerKey, enabled]);
 
   useEffect(() => {
-    if (!status.enabled && loaded) return;
     const timer = window.setTimeout(() => void run(0), query ? DEBOUNCE_MS : 0);
     return () => window.clearTimeout(timer);
-  }, [run, query, status.enabled, loaded]);
+  }, [run, query]);
 
   useEffect(() => {
+    if (compact || !enabled) return;
     void window.spark.sessionSearch.refresh(false).then(publishSessionSearchStatus, () => undefined);
-  }, []);
+  }, [compact, enabled]);
 
   const indexing = status.phase === "indexing";
   const pastFirstPage = hits.length > PAGE;
   useEffect(() => {
-    if (!indexing || pastFirstPage) return;
+    if (compact || !indexing || pastFirstPage) return;
     const timer = window.setInterval(() => void run(0), LIVE_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [indexing, pastFirstPage, run]);
+  }, [indexing, pastFirstPage, run, compact]);
   const lastSyncAt = status.lastSyncAt;
   useEffect(() => {
     if (lastSyncAt !== null && !pastFirstPage) void run(0);
@@ -335,13 +363,14 @@ export default function SessionPicker({
   }, [labelsRevision, pastFirstPage, run]);
 
   useEffect(() => {
+    if (launcher) return;
     const id = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(id);
   }, []);
 
   useEffect(
     () => () => {
-      if (chosenRef.current) return;
+      if (launcher || chosenRef.current) return;
       const previous = restoreFocusRef.current;
       if (!(previous instanceof HTMLElement) || previous === document.body) return;
       window.requestAnimationFrame(() => {
@@ -390,7 +419,7 @@ export default function SessionPicker({
   // The end of the conversation is the part worth seeing first.
   useLayoutEffect(() => {
     if (tailRef.current) tailRef.current.scrollTop = tailRef.current.scrollHeight;
-  }, [preview]);
+  }, [preview, selected?.key]);
 
   useEffect(() => {
     if (!note) return;
@@ -406,7 +435,9 @@ export default function SessionPicker({
     if (deleting || forgetting) cancelDeleteRef.current?.focus();
   }, [deleting, forgetting]);
 
-  const focusSearch = () => window.requestAnimationFrame(() => inputRef.current?.focus());
+  const focusSearch = () => window.requestAnimationFrame(() => {
+    if (inputRef.current?.ariaExpanded === "true") inputRef.current.focus();
+  });
 
   const finish = (action: () => void) => {
     chosenRef.current = true;
@@ -450,7 +481,7 @@ export default function SessionPicker({
   primaryRef.current = primary;
 
   const moveSelection = (delta: number) => {
-    if (hits.length === 0) return;
+    if (!currentAnswer || hits.length === 0) return;
     const index = hits.findIndex((hit) => hit.key === selectedKey);
     const wanted = (index < 0 ? -1 : index) + delta;
     // Above the first row is back to starting new.
@@ -464,6 +495,7 @@ export default function SessionPicker({
   };
 
   const onInputKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       moveSelection(event.key === "ArrowDown" ? 1 : -1);
@@ -500,16 +532,23 @@ export default function SessionPicker({
     } else if (query) {
       enterPendingRef.current = null;
       setQuery("");
-      focusSearch();
+      inputRef.current?.focus();
+    } else if (launcher) {
+      collapse();
     } else {
       onClose();
     }
   };
   const hasSelectionRef = useRef(false);
   hasSelectionRef.current = selected !== null;
+  const inline = !!launcher;
   useEffect(() => {
+    if (compact) return;
     const onKey = (event: KeyboardEvent) => {
-      if ((event.key !== "Escape" && event.key !== "F2") || keyBelongsToOtherModal(event, dialogRef.current)) return;
+      if ((event.key !== "Escape" && event.key !== "F2") || event.isComposing) return;
+      const owner = inline ? dialogRef.current?.closest(".session-dialog, .session-home") : dialogRef.current;
+      if (!owner || keyBelongsToOtherModal(event, owner)) return;
+      if (owner.matches(".session-home") && event.target instanceof Node && !owner.contains(event.target)) return;
       // The field and the menu see this key after this capture handler, and it is theirs.
       if (renamingRef.current || menuOpenRef.current) return;
       event.preventDefault();
@@ -519,7 +558,7 @@ export default function SessionPicker({
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, []);
+  }, [compact, inline]);
 
   const refreshIndex = () => {
     void window.spark.sessionSearch.refresh(true).then(publishSessionSearchStatus, () => undefined);
@@ -528,7 +567,7 @@ export default function SessionPicker({
 
   const onListScroll = (event: UIEvent<HTMLDivElement>) => {
     const node = event.currentTarget;
-    if (!hasMore || loading) return;
+    if (!currentAnswer || !hasMore || loading) return;
     if (node.scrollTop + node.clientHeight >= node.scrollHeight - 120) void run(hits.length);
   };
 
@@ -636,8 +675,13 @@ export default function SessionPicker({
     }
   };
 
-  const layer = (body: React.ReactNode) =>
-    createPortal(
+  const layer = (body: React.ReactNode) => {
+    if (launcher) return (
+      <section ref={dialogRef} aria-label="Session history" className={`sp-inline ${compact ? "sp-compact" : "sp-dialog"}`}>
+        {body}
+      </section>
+    );
+    return createPortal(
       <div className="ss-dialog-layer" role="presentation" onMouseDown={onClose}>
         <div className="spark-scrim spark-scrim--clear spark-scrim--palette" style={{ zIndex: 0 }} />
         <section
@@ -654,8 +698,16 @@ export default function SessionPicker({
       </div>,
       document.body,
     );
+  };
 
-  if (loaded && !status.enabled) {
+  if (!enabled) {
+    if (launcher) return (
+      <div className="session-off">
+        Session search is off.
+        <button type="button" className="ss-link"
+          onClick={() => void setPreference("sessionSearch", { ...prefs, enabled: true })}>Turn on</button>
+      </div>
+    );
     return layer(
       <div className="ss-empty sp-off">
         <p>Agent session search is off.</p>
@@ -681,6 +733,7 @@ export default function SessionPicker({
   const searchHint = summariesOnly ? "Search titles and previews" : "Search names and what was said";
   let lastHeading: string | null = null;
   const firstBuildRunning = status.firstBuild && (indexing || status.phase === "paused");
+  const rows = currentAnswer ? hits : [];
 
   return (
     <>
@@ -688,23 +741,54 @@ export default function SessionPicker({
         <>
           <div className="sp-left">
             <div className="sp-controls">
-              <input
-                ref={inputRef}
-                type="text"
-                role="combobox"
-                className="sp-search"
-                aria-label={summariesOnly ? "Search session titles and previews" : "Search session names and what was said"}
-                aria-expanded
-                aria-controls="sp-listbox"
-                aria-activedescendant={selected ? `sp-row-${selected.key}` : undefined}
-                placeholder={searchHint}
-                spellCheck={false}
-                value={query}
-                onChange={(event) => setQuery(event.currentTarget.value)}
-                onKeyDown={onInputKey}
-              />
+              <div className="sp-input">
+                {launcher && !compact ? (
+                  <button type="button" className="spark-icon-btn" title="Back to recent sessions (Esc)"
+                    aria-label="Back to recent sessions" onClick={collapse}>
+                    <BackIcon />
+                  </button>
+                ) : null}
+                <div className="sp-field">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                    strokeWidth="1.5" strokeLinecap="round" aria-hidden>
+                    <circle cx="6.8" cy="6.8" r="4.8" /><path d="m10.5 10.5 3.5 3.5" />
+                  </svg>
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    role="combobox"
+                    className="sp-search"
+                    aria-label={summariesOnly ? "Search session titles and previews" : "Search session names and what was said"}
+                    aria-expanded={!compact}
+                    aria-controls={compact ? undefined : listId}
+                    aria-activedescendant={selected ? `${listId}-${selected.key}` : undefined}
+                    title={launcher ? "Search sessions (/)" : undefined}
+                    aria-keyshortcuts={launcher ? "/" : undefined}
+                    placeholder={searchHint}
+                    spellCheck={false}
+                    value={query}
+                    onFocus={launcher?.expand}
+                    onChange={(event) => setQuery(event.currentTarget.value)}
+                    onKeyDown={onInputKey}
+                  />
+                  {compact && <kbd className="spark-kbd" aria-hidden>/</kbd>}
+                  {query && (
+                    <button type="button" className="spark-icon-btn" title="Clear search (Esc)" aria-label="Clear search"
+                      onClick={() => { setQuery(""); focusSearch(); }}>
+                      <CloseIcon size={12} />
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="sp-options">
-                <div className="spark-segmented is-wrap sp-scopes" role="tablist" aria-label="Sessions from">
+                <div className="spark-segmented is-wrap sp-scopes" role="tablist" aria-label="Sessions from"
+                  onKeyDown={(event) => {
+                    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                    const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
+                    const index = tabs.findIndex((tab) => tab === event.target);
+                    event.preventDefault();
+                    tabs[(index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length]?.focus();
+                  }}>
                   {SESSION_SCOPES.map((entry) => {
                     const disabled = entry.id !== "all" && !hasWorkspace;
                     const isSelected = entry.id === effectiveScope;
@@ -727,9 +811,10 @@ export default function SessionPicker({
                     );
                   })}
                 </div>
-                <LaunchViewSwitch />
+                {!launcher && <LaunchViewSwitch />}
               </div>
-              <div className="sp-agents" role="group" aria-label="Agent">
+              {!compact && <div className="sp-agents" role="group" aria-label="Agent">
+                {launcher && <span className="sp-filter-label">Filter by agent</span>}
                 {enabledAgents.map((item) => {
                   const on = activeAgents.includes(item);
                   const label = SESSION_SEARCH_AGENT_LABEL[item];
@@ -739,14 +824,15 @@ export default function SessionPicker({
                       type="button"
                       className={`sp-agent${on ? " is-on" : ""}`}
                       aria-pressed={on}
-                      title={label}
+                      aria-label={launcher ? `Filter by ${label}` : undefined}
+                      title={`Filter by ${label}`}
                       onClick={() => {
                         toggleAgent(item);
                         focusSearch();
                       }}
                     >
-                      <SessionAgentMark agent={item} size={12} />
-                      {label}
+                      <SessionAgentMark agent={item} size={launcher ? 14 : 12} />
+                      {!launcher && label}
                     </button>
                   );
                 })}
@@ -763,9 +849,36 @@ export default function SessionPicker({
                     <ReloadIcon size={12} />
                   </span>
                 </button>
-              </div>
+              </div>}
             </div>
 
+            {compact ? <>
+              <header className="session-recents"><h2>Recent sessions</h2></header>
+              <div className="session-history">
+                {rows.map((hit) => {
+                  const open = host.isSessionOpen?.(hit);
+                  const details = [RECENT_LABELS[hit.agent], hit.branch].filter(Boolean).join(" · ");
+                  return (
+                    <button type="button" key={hit.key} className="session-choice session-recent"
+                      title={`${hit.title}\n${details}`} onClick={() => finish(() => host.openSession?.(hit))}>
+                      <SessionAgentMark agent={hit.agent} size={14} />
+                      <span>
+                        <span>{hit.title}</span>
+                        <small>{details}</small>
+                      </span>
+                      <small className={open ? "session-open" : undefined}>
+                        {open ? "Open" : relativeAge(hit.lastAt, now)}
+                      </small>
+                    </button>
+                  );
+                })}
+                {!rows.length && searched && (
+                  <div className="ss-empty" role="status">
+                    {firstBuildRunning ? "Indexing your agent sessions…" : "No recent sessions in this workspace."}
+                  </div>
+                )}
+              </div>
+            </> : <>
             {offer ? (
               <button
                 type="button"
@@ -780,7 +893,7 @@ export default function SessionPicker({
               </button>
             ) : null}
 
-            {correctedQuery && hits.length > 0 ? (
+            {correctedQuery && rows.length > 0 ? (
               <p className="sp-correction" data-testid="session-picker-correction">
                 Showing results for <strong>{correctedQuery}</strong>
               </p>
@@ -788,14 +901,14 @@ export default function SessionPicker({
 
             <div
               ref={listRef}
-              id="sp-listbox"
+              id={listId}
               className="sp-list"
               role="listbox"
               aria-label="Agent sessions"
               aria-busy={loading}
               onScroll={onListScroll}
             >
-              {hits.length === 0 && searched ? (
+              {rows.length === 0 && currentAnswer && searched ? (
                 <div className="ss-empty">
                   {firstBuildRunning ? (
                     <p>Indexing your agent sessions…</p>
@@ -822,7 +935,7 @@ export default function SessionPicker({
                   )}
                 </div>
               ) : null}
-              {hits.map((hit) => {
+              {rows.map((hit) => {
                 const heading = searching ? null : hit.pinned ? "Pinned" : sessionDayGroup(hit.lastAt, now);
                 const showHeading = heading !== null && heading !== lastHeading;
                 lastHeading = heading;
@@ -835,7 +948,7 @@ export default function SessionPicker({
                       </div>
                     ) : null}
                     <div
-                      id={`sp-row-${hit.key}`}
+                      id={`${listId}-${hit.key}`}
                       role="option"
                       aria-selected={hit.key === selectedKey}
                       className={`sp-row${hit.key === selectedKey ? " is-selected" : ""}${isGone(hit) ? " is-gone" : ""}${hit.kept ? " is-kept" : ""}`}
@@ -889,9 +1002,10 @@ export default function SessionPicker({
             <div className="sp-status" role="status" aria-live="polite" data-session-search-phase={status.phase}>
               {note ?? sessionStatusLine(status)}
             </div>
+            </>}
           </div>
 
-          {selected ? (
+          {compact ? null : selected ? (
             <div className="sp-detail" data-testid="session-picker-detail">
               <header className="sp-detail__head">
                 <div className="sp-detail__title">
@@ -1148,7 +1262,10 @@ export default function SessionPicker({
       <AnchoredMenu
         anchorRef={moreRef}
         open={menuOpen && selected !== null}
-        onClose={() => setMenuOpen(false)}
+        onClose={(reason) => {
+          setMenuOpen(false);
+          if (reason === "escape") moreRef.current?.focus();
+        }}
         className="spark-menu"
         role="menu"
         ariaLabel="Session actions"

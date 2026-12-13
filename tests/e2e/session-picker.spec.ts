@@ -406,7 +406,7 @@ test("Windows starts in Terminal even after a saved Chat choice", async () => {
   }
 });
 
-test("New session starts a fresh terminal or opens filtered history through View all", async () => {
+test("New session starts a fresh terminal or searches and resumes in the same dialog", async () => {
   test.setTimeout(150_000);
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
@@ -436,21 +436,104 @@ test("New session starts a fresh terminal or opens filtered history through View
     expect(fresh[0]).not.toContain("--resume");
 
     await openTerminalLauncher(page);
-    await launcher.getByRole("button", { name: "View all" }).click();
-    await expect(launcher).toHaveCount(0);
-    const picker = page.getByRole("dialog", { name: "Resume a session" });
-    await picker.getByRole("button", { name: "Claude", exact: true }).click();
-    await expect(picker.getByRole("combobox")).toBeFocused();
-    await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
-    await expect(row(picker, IDS.login)).toBeVisible();
-    await expect(row(picker, IDS.invoices, "codex")).toHaveCount(0);
-    await expect(row(picker, IDS.rollout)).toHaveAttribute("aria-selected", "true");
+    const search = launcher.getByRole("combobox");
+    await expect(launcher.locator(".session-recent")).toHaveCount(3);
+    await expect(launcher.getByRole("button", { name: "View all" })).toHaveCount(0);
+    await expect(launcher.getByRole("tab", { name: "Workspace" })).toHaveAttribute("aria-selected", "true");
+    if (SHOTS) await launcher.screenshot({ path: join(SHOTS, "new-session.png"), animations: "disabled" });
+    await search.click();
+    await expect(launcher.getByRole("option")).toHaveCount(4);
+    await expect(launcher.getByTestId("session-picker-tail")).toContainText("orders finish two steps sooner");
+    if (SHOTS) await launcher.screenshot({ path: join(SHOTS, "new-session-history.png"), animations: "disabled" });
+    await expect(launcher.getByRole("group", { name: "Open session in" })).toHaveCount(process.platform === "win32" ? 0 : 1);
+    await search.fill("rounding");
+    await expect(row(launcher, IDS.invoices, "codex")).toHaveAttribute("data-match-kinds", "assistant");
+    await launcher.getByRole("button", { name: "More actions" }).click();
+    await expect(page.getByRole("menuitem", { name: "Rename" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveValue("rounding");
+    await launcher.getByRole("button", { name: "Whole transcript" }).click();
+    await expect(page.getByTestId("session-transcript")).toContainText("Rounding happened per line");
+    await page.keyboard.press("Escape");
+    await expect(search).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(search).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(launcher.locator(".session-recent")).toHaveCount(3);
+    await launcher.getByRole("tab", { name: "Project" }).click();
+    await expect(search).toBeFocused();
+    await launcher.getByRole("button", { name: "Filter by Claude" }).click();
+    await expect(search).toBeFocused();
+    await expect(row(launcher, IDS.rollout)).toBeVisible({ timeout: 30_000 });
+    await expect(row(launcher, IDS.login)).toBeVisible();
+    await expect(row(launcher, IDS.invoices, "codex")).toHaveCount(0);
+    await expect(row(launcher, IDS.rollout)).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByTestId("session-picker")).toHaveCount(0);
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(2);
     expect((await launchCommands(app))[1]).toContain(`--resume ${IDS.rollout}`);
   } finally {
     await app?.close();
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+test("Home searches workspace text and older titles, and scopes reach other folders inline", async () => {
+  test.setTimeout(90_000);
+  const fixture = await prepareFixture();
+  const other = join(fixture.root, "warehouse");
+  await mkdir(other);
+  await writeClaudeSession(fixture, other, "12345678-3333-4333-8333-123456789012", "Warehouse purchase notes",
+    [["Which cartons arrived?", "The small ones."]], 3, "main");
+  const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
+  try {
+    await recordLaunchCommands(app);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    const home = page.getByRole("region", { name: "Start a session" });
+    const search = home.getByRole("combobox");
+    await page.evaluate(() => window.spark.sessionSearch.refresh());
+    await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
+    await expect(home.locator(".session-recent").first()).toContainText("Checkout rollout plan");
+    await expect(home.getByText("Warehouse purchase notes")).toHaveCount(0);
+    await expect(home.getByText("Dark theme contrast")).toHaveCount(0);
+    await expect(home.getByRole("tab")).toHaveText(["Workspace", "Project", "All"]);
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Alt+n" : "Control+Alt+n");
+    await page.keyboard.press("/");
+    await expect(search).toBeFocused();
+    await search.fill("contrast");
+    await expect(row(home, IDS.theme)).toHaveAttribute("data-match-kinds", /name/);
+    await search.fill("warehouse");
+    await expect(home.getByText("No sessions match “warehouse”.")).toBeVisible();
+    const project = home.getByRole("tab", { name: "Project" });
+    await project.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(home.getByRole("tab", { name: "All" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(home.getByRole("option")).toContainText("Warehouse purchase notes");
+    await expect(search).toHaveValue("warehouse");
+    await home.getByRole("tab", { name: "Workspace" }).click();
+    await search.fill("pelican");
+    await expect(home.getByRole("option")).toHaveCount(2);
+    await expect(home.getByTestId("session-picker-matches")).toContainText("mascot");
+    await expect(home.getByTestId("session-picker-tail")).toContainText("orders finish two steps sooner");
+    if (SHOTS) for (const mode of ["dark", "light"] as const) {
+      await setTheme(page, mode);
+      await page.screenshot({ path: join(SHOTS, `home-search-${mode}.png`), animations: "disabled" });
+    }
+    await search.press("ArrowDown");
+    await expect(row(home, IDS.invoices, "codex")).toHaveAttribute("aria-selected", "true");
+    await page.setViewportSize({ width: 580, height: 620 });
+    expect(await home.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-search-compact.png"), animations: "disabled" });
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await search.press("Escape");
+    await search.press("Escape");
+    await expect(home.getByRole("tab", { name: "Workspace" })).toHaveAttribute("aria-selected", "true");
+    await expect(home.locator(".session-recent")).toHaveCount(3);
+    expect(await launchCommands(app)).toEqual([]);
+  } finally {
+    await app.close();
+    await rm(fixture.root, { recursive: true, force: true });
   }
 });
 
@@ -533,6 +616,8 @@ test("New session starts at once when session search is off", async () => {
     await recordLaunchCommands(app);
     const launcher = await openTerminalLauncher(page);
     await expect(launcher.locator(".session-recent")).toHaveCount(0);
+    await expect(launcher.getByRole("combobox")).toHaveCount(0);
+    await expect(launcher.getByText("Session search is off.")).toBeVisible();
     await launcher.getByRole("button", { name: "Claude Code", exact: true }).click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(1);
     await expect(page.getByTestId("session-picker")).toHaveCount(0);

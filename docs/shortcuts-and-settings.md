@@ -244,10 +244,10 @@ one, Shift+Enter edits it.
 
 "New ... agent pane" starts a fresh session right away. "Open ... agent
 sessions" shows that agent's past sessions first, as its row in a pane's + menu does,
-and Enter there starts a fresh one. To resume any earlier session, open the
-session picker (**Resume a session** or **View all** under **New session**, Mod+Shift+H,
-or the history button beside the rail's switch, which opens it on the current
-workspace), or type in the jump palette and pick "Search agent sessions" (see
+and Enter there starts a fresh one. To find an earlier session, press `/` in
+**New session** or search from an empty workspace. Mod+Shift+H opens history
+directly. The rail's **Resume a session** button starts in the current
+workspace. The jump palette also offers **Search agent sessions** (see
 [Agent session search](agent-session-search.md)). The agent pane actions below
 have no default chord. Settings lists them in the Agent group.
 
