@@ -38,10 +38,21 @@ function write(file, value) {
 async function main() {
   const outfile = path.join(home, "grant.cjs");
   await esbuild.build({
-    entryPoints: [path.join(root, "src/main/pi-terminal-grant.ts")], outfile, bundle: true,
+    stdin: { resolveDir: root, contents: [
+      'export * from "./src/main/pi-terminal-grant"',
+      'export * from "./src/main/pi-session-launch"',
+      'export * from "./src/shared/pi-session-account"',
+    ].join("\n") }, outfile, bundle: true,
+    plugins: [{
+      name: "no-application", setup(build) {
+        build.onResolve({ filter: /\/pi-subscription-auth$/ }, () => ({ path: "pi", namespace: "fixture" }));
+        build.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({ contents:
+          'exports.refreshPiSubscriptionProfileCredential = async () => { throw new Error("unexpected refresh"); };' }));
+      },
+    }],
     platform: "node", format: "cjs", alias: { "@shared": path.join(root, "src/shared") }, external: ["electron"],
   });
-  const { terminalPiGrant } = require(outfile);
+  const { terminalPiGrant, piLoginArgs, piSessionAccountAvailable } = require(outfile);
   const codexRow = row("openai-codex");
   const grokRow = row("xai");
   const codexFile = path.join(studio, "codex-cli", "accounts", id, "home", "auth.json");
@@ -79,6 +90,30 @@ async function main() {
       { cli: { kind: "none" } }, { cli: { kind: "managed", profileId: randomUUID() } }, { provider: "anthropic" }]) {
       assert.equal(await terminalPiGrant({ ...profile, ...change }), null);
     }
+  }
+  const connection = { provider: "openai-codex", cliProfileId: id, coraHalf: "none",
+    terminal: { connected: true, expired: false } };
+  assert.equal(piSessionAccountAvailable(connection), true);
+  assert.equal(piSessionAccountAvailable({ ...connection, builtIn: true }), false);
+  assert.equal(piSessionAccountAvailable({ ...connection, provider: "anthropic" }), false);
+  assert.equal(piSessionAccountAvailable({ ...connection, terminal: { connected: true, expired: true } }), false);
+  const inspect = async () => ({
+    snapshot: { profiles: [codexRow, grokRow], defaults: { "openai-codex": codexRow.id, xai: grokRow.id } },
+    statuses: [],
+  });
+  const automatic = await piLoginArgs("", home, inspect);
+  const pinned = await piLoginArgs(grokRow.id, home, inspect);
+  try {
+    assert.deepEqual(automatic.added, ["openai-codex"]); // Existing xAI API key takes precedence.
+    assert.deepEqual(pinned.added, ["xai"]);
+    for (const login of [automatic, pinned]) {
+      const file = fs.readFileSync(path.join(login.dir, "auth.json"), "utf8");
+      assert.doesNotMatch(file, /FAKE_refresh|FAKE_metered/);
+      assert.equal(JSON.parse(file)[login.added[0]].refresh, "");
+    }
+  } finally {
+    await automatic.release();
+    await pinned.release();
   }
   assert.equal(fs.readFileSync(codexFile, "utf8"), JSON.stringify(chat));
   assert.equal(fs.readFileSync(grokFile, "utf8"), JSON.stringify({ [key]: slot }));

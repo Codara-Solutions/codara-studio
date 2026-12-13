@@ -222,13 +222,23 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
   const stale = id && !options.some((option) => option.value === id);
   if (stale) options.push({ value: id, label: "Account unavailable" });
   return (
-    <SelectRow title="Pi session account" setting="piSessionProfileId" width={245}
-      disabled={!hydrated || (!id && (!profiles || windows))} options={options} value={id}
-      onChange={(value) => void setPreference("piSessionProfileId", value)}
-      desc={windows ? "Studio subscriptions for Pi require a local macOS or Linux shell. Use Pi’s own logins on Windows."
-        : stale ? "Reconnect this account or choose another before starting Pi."
-        : id === PI_PROVIDERS_ONLY ? "Use Pi’s own logins, settings and custom models. Sign in with /login in Pi."
-        : id ? "Start new Pi sessions with only this Studio account. Reopen the session when the temporary login expires."
-        : "Use /model for active ChatGPT and SuperGrok or X Premium plans. Pi’s own providers take priority. With shared plans, sign-in changes last only for this session."} />
+    <>
+      <SelectRow title="Pi session account" setting="piSessionProfileId" width={245}
+        disabled={!hydrated || (!id && (!profiles || windows))} options={options} value={id}
+        onChange={(value) => void setPreference("piSessionProfileId", value)}
+        desc={windows ? "Studio subscriptions for Pi require a local macOS or Linux shell. Use Pi’s own logins on Windows."
+          : stale ? "Reconnect this account or choose another before starting Pi."
+          : id === PI_PROVIDERS_ONLY ? "Use Pi’s own logins, settings and custom models. Sign in with /login in Pi."
+          : id ? "Start new Pi sessions with only this Studio account. Reopen the session when the temporary login expires."
+          : "Start Pi from Studio, then use /model for active ChatGPT and Grok subscriptions. Pi’s own providers take priority. Changes to shared sign-ins last for this session."} />
+      {!windows && !id && <details className="st-acct-confirm st-agy-setup">
+        <summary>Using Claude Code and Google with Pi</summary>
+        <p>In Pi’s terminal, open the installed Claude Code with its own sign-in. Exit it to return to Pi. Each conversation keeps its own history.</p>
+        <Command command="/claude" />
+        <Command command="/claude resume" />
+        <p>Google AI Ultra requires its own Pi sign-in, even if you use Antigravity. Run this in a shell, then start a new Pi session and choose a model with /model.</p>
+        <Command command="pi auth login google-ai-ultra" />
+      </details>}
+    </>
   );
 }

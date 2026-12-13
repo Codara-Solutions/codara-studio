@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { registerStudioClaude } from "./studio-claude";
 import { activeMcpBridgeConfig, registerMcpBridge } from "./mcp-bridge";
 
-// An ordinary Pi session uses only the MCP bridge. The manager, worker,
-// policy and project extensions belong to the separate automation runtime.
+// Manager, worker and policy extensions belong to the automation runtime.
 export default function studioTools(pi: ExtensionAPI): void {
   const home = process.env.SPARK_HOME_DIR;
   if (!home || process.env.CODARA_PI_PROJECT_POLICY === "untrusted-pull-request") return;
+  registerStudioClaude(pi, home);
   const configPath = join(home, "integrations", "pi", "studio.json");
   let sdkDir: string;
   try {
