@@ -5,6 +5,7 @@ import { statSync, type Stats } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
+import type { PaneChatSnapshot } from "@shared/pane-chat";
 import { isSafeSessionId } from "@shared/session-search";
 import { latestSessionStart } from "./agent-session-registry";
 import { extractSessionUuid, locateCodexRollout } from "./orchestration/codex-sessions";
@@ -50,6 +51,17 @@ const tails = new Map<string, { file: Stats; history: History | null }>();
 // Keep the two readers on one revision, even on a cold multi-segment read.
 const reading = new Map<string, { file: Stats; focused: boolean; pending: Promise<PaneTranscript | null> }>();
 const sources = new WeakMap<IndexedMessage[], { path: string; file: Stats }>();
+interface Cursor {
+  path: string;
+  offset: number;
+  parent?: string | null;
+  file?: Stats;
+  liveEnd?: number;
+}
+const positions = new WeakMap<IndexedMessage, Cursor>();
+const pages = new WeakMap<IndexedMessage[], Map<number, Cursor>>();
+const PAGE_MESSAGES = 24;
+let cursorSequence = 0;
 
 export function unchanged(a: Stats, b: Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
@@ -90,8 +102,9 @@ function compactImages(prefix: Buffer): Buffer {
 
 async function readHistory(
   path: string, runtime: FileRuntime, sessionId: string, size: number, previous?: History,
-  budget = READ_LIMIT, depth = 0, endOrdinal?: number,
+  budget = READ_LIMIT, depth = 0, endOrdinal?: number, branch?: string,
 ): Promise<History | null> {
+  const ancestor = depth ? await stat(path) : undefined;
   const append = previous && size - previous.offset <= READ_LIMIT &&
     previous.boundary === await boundary(path, previous.offset);
   const start = append ? previous.offset : Math.max(0, size - budget);
@@ -105,9 +118,10 @@ async function readHistory(
     maxLineBytes: READ_LIMIT,
     compactPrefix: runtime === "claude" || runtime === "codex" ? compactImages : undefined,
     skipInitialFragment: !append && start > 0 && !(await endsWithNewlineAt(path, start)),
-    onLine(line, endOffset) {
+    onLine(line, endOffset, startOffset) {
       try {
         const entry = transcriptEntry(line, runtime, state);
+        if (entry?.message) positions.set(entry.message, { path, offset: startOffset, parent: entry.parent, file: ancestor });
         if (entry) entries.push(entry);
         if (runtime === "codex" && (endOffset === size && endOrdinal !== undefined ||
             !append && start === 0 && line.includes('"session_meta"'))) {
@@ -143,9 +157,54 @@ async function readHistory(
   }
   fromStart = boundHistory(entries) && fromStart;
   const header = state.sessionId === sessionId || !!(append && previous.header);
-  const snapshot = projectChatHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)));
+  const snapshot = projectChatHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)), branch);
   const expanded = append ? previous.expanded : budget > READ_LIMIT;
   return { entries, fromStart, expanded, header, offset, boundary: await boundary(path, offset), snapshot };
+}
+
+// Keep file locations in main. Cursors expire with the live projection,
+// including on a rewrite, rollback, or switch to a new Codex segment.
+export async function paneChatPage(
+  live: PaneTranscript, runtime: FileRuntime, sessionId: string, before?: number,
+): Promise<Pick<PaneChatSnapshot, "messages" | "turns" | "earlier">> {
+  const cursors = pages.get(live.messages) ?? new Map<number, Cursor>();
+  const source = sources.get(live.messages);
+  const selected = before === undefined ? undefined : cursors.get(before);
+  if (before !== undefined && !selected) return { messages: [] };
+  let page = live;
+  if (selected && !selected.liveEnd) {
+    if (!source || selected.parent === null) return { messages: [] };
+    const { path, offset, parent } = selected;
+    const file = selected.file ?? source.file;
+    if (!unchanged(file, await stat(path))) return { messages: [] };
+    // At a Pi or Claude fork the physical previous row may be an abandoned
+    // branch. Start the backward walk at the first visible message's parent.
+    const read = (budget: number) => readHistory(path, runtime, sessionId, offset, undefined, budget, 0, undefined, parent);
+    let history = await read(READ_LIMIT);
+    if (history && !history.fromStart && !history.snapshot.messages.length) history = await read(RECOVERY_LIMIT);
+    if (!history || !unchanged(file, await stat(path)) || !paneChatUnchanged(live.messages)) return { messages: [] };
+    page = history.snapshot;
+  }
+  // Keep the first prompt beside its replies, even for an unusually long
+  // turn. The underlying projection is still limited to 120 messages.
+  const end = selected?.liveEnd ?? page.messages.length;
+  let start = Math.max(0, end - PAGE_MESSAGES);
+  while (start && page.messages[start].role !== "user") start--;
+  const messages = page.messages.slice(start, end);
+  const turns = page.turns?.filter(turn => turn.index >= start && turn.index < end).map(turn => ({
+    ...turn, index: turn.index - start,
+    steps: turn.steps.map(step => step.after === undefined ? step : { ...step, after: step.after - start }),
+  }));
+  const cursor = positions.get(messages[0]);
+  if ((!start && page.complete) || !cursor?.offset || cursor.parent === null) return { messages, turns };
+  const earlier = ++cursorSequence;
+  cursors.set(earlier, {
+    ...cursor, file: cursor.file ?? selected?.file,
+    liveEnd: page === live && start ? start : undefined,
+  });
+  if (cursors.size > 256) cursors.delete(cursors.keys().next().value!);
+  pages.set(live.messages, cursors);
+  return { messages, turns, earlier };
 }
 
 async function readSnapshot(path: string, runtime: FileRuntime, sessionId: string, focused = false): Promise<PaneTranscript | null> {

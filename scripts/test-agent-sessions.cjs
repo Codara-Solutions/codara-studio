@@ -459,6 +459,8 @@ function tempDir() {
   assert.equal(answer.status, "finished");
   assert.equal(answer.summary.length, 180);
   assert.match(answer.summary, /^Finished x+…$/);
+  assert.ok(persisted.childrenFor(parent, "ws-caller", () => null, false).every(row => !row.summary),
+    "the closed roster does not load child answers");
   childPanes.set("local", live({ state: "working" }));
   assert.equal(lookup()[0].summary, "", "a new turn cannot show its previous answer as the current one");
   await persisted.flush();

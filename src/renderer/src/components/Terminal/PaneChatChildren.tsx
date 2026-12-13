@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import "./pane-chat-children.css";
 import type { PaneChatChild, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
@@ -18,7 +18,7 @@ function sameChildren(a?: PaneChatChild[], b?: PaneChatChild[]): boolean {
   });
 }
 
-export default function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
+function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
   const [sessions, setSessions] = useState<PaneChatChild[]>([]);
   const ref = useRef<HTMLDetailsElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -26,7 +26,7 @@ export default function PaneChatChildren({ paneId, sessionId, runtime }: PaneCha
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
-      const current = await window.spark.paneChat.children({ paneId, sessionId, runtime }).catch(() => []);
+      const current = await window.spark.paneChat.children({ paneId, sessionId, runtime, summaries: expanded }).catch(() => []);
       if (cancelled) return;
       setSessions(previous => sameChildren(previous, current) ? previous : current);
       if (!current.length) setExpanded(false);
@@ -34,7 +34,7 @@ export default function PaneChatChildren({ paneId, sessionId, runtime }: PaneCha
     }
     void read();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [paneId, runtime, sessionId]);
+  }, [paneId, runtime, sessionId, expanded]);
   useEffect(() => {
     if (!expanded) return;
     function leave(event: PointerEvent) {
@@ -66,8 +66,9 @@ export default function PaneChatChildren({ paneId, sessionId, runtime }: PaneCha
         {sessions.length}<span>{sessions.length === 1 ? "subagent" : "subagents"}</span>
         {!!waiting && <b className="needs-you">{waiting} waiting</b>}
       </summary>
-      <ul>
+      {expanded && <ul>
         <li className="roster-head">Subagents <span>{active} working{failed ? " · " + failed + " failed" : ""}</span></li>
+        {(active > 0 || waiting > 0) && <li>Active subagents keep this session awake.</li>}
         {sessions.map(({ id, runtime, title, status, summary, tabId, workspace }) => (
           <li key={id} data-agent-state={status}>
             <SessionAgentMark agent={runtime} size={14} />
@@ -82,7 +83,9 @@ export default function PaneChatChildren({ paneId, sessionId, runtime }: PaneCha
               onClick={() => window.dispatchEvent(new CustomEvent("spark:focus-tab", { detail: { tabId } }))}>Open</button>}
           </li>
         ))}
-      </ul>
+      </ul>}
     </details>
   );
 }
+
+export default memo(PaneChatChildren);

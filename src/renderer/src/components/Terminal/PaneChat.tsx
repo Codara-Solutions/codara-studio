@@ -1,5 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { mergePaneChat, type PaneChatSnapshot, type PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { plainTerminalText } from "@shared/terminal-text";
 import { IS_WINDOWS } from "../../shortcuts/platform";
@@ -23,7 +23,7 @@ interface Props extends PaneChatTarget {
   visible: boolean;
   active: boolean;
   onUserInput(): void;
-  onTerminal(): void;
+  onPaneAgentView(paneId: string, view: "terminal"): void;
 }
 
 function atBottom(viewport: HTMLElement): boolean {
@@ -81,6 +81,68 @@ function caption(text: string) {
   return labelChatImagePaths(text).replace(/\[Image #\d+\]/g, " ")
     .replace(/\s+/g, " ").trim();
 }
+
+const ChatMessage = React.memo(function ChatMessage({ message, label, photo, latest, undo }: {
+  message: PaneChatSnapshot["messages"][number];
+  label: string;
+  photo?: Submission;
+  latest?: boolean;
+  undo?: React.ReactNode;
+}) {
+  return <article className={latest ? "is-latest" : undefined} aria-label={message.role === "user" ? "You" : label}>
+    {message.role === "user" ? <UserMessage text={photo?.prompt ?? message.text} pictures={photo?.pictures} />
+      : <Markdown text={message.text} />}
+    <div className={"pane-chat-author" + (message.role === "user" ? " is-user" : "")}>
+      {message.at != null && Number.isFinite(new Date(message.at).getTime()) &&
+        <time dateTime={new Date(message.at).toISOString()}>{shortTime.format(message.at)}</time>}
+      <CopyMessageControl text={message.text} />
+      {undo}
+    </div>
+  </article>;
+});
+
+// Keep just one browsed page above the live tail. Only cursor numbers pile
+// up, and the parent drops the page on any change of revision or session.
+const EarlierMessages = React.memo(function EarlierMessages({
+  paneId, runtime, sessionId, revision, before, label, setPinned,
+}: PaneChatTarget & { label: string; setPinned(pinned: boolean): void }) {
+  const [page, setPage] = useState<PaneChatSnapshot | null>(null);
+  const [trail, setTrail] = useState<number[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const end = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (page) end.current?.scrollIntoView({ block: "end" });
+  }, [page]);
+  async function load(next: number[]) {
+    if (loading) return;
+    setError(false);
+    if (!next.length) {
+      setTrail([]);
+      setPage(null);
+      setPinned(true);
+      return;
+    }
+    setLoading(true);
+    const result = await window.spark.paneChat.read({ paneId, runtime, sessionId, revision, before: next.at(-1) }).catch(() => null);
+    setLoading(false);
+    if (!result?.messages.length || result.revision !== revision) return setError(true);
+    setPinned(false);
+    setTrail(next);
+    setPage(result);
+  }
+  const earlier = page ? page.earlier : before;
+  return <>
+    {earlier && <button className="pane-chat-history" type="button" disabled={loading}
+      onClick={() => void load([...trail.slice(-127), earlier])}>{loading ? "Loading…" : "Earlier messages"}</button>}
+    {error && <small role="status">Earlier messages are unavailable for this version of the conversation.</small>}
+    {page && <PaneChatTimeline key={trail.at(-1)} messages={page.messages} turns={page.turns} live={false}
+      renderMessage={(message, index) => <ChatMessage key={index} label={label} message={message} />} />}
+    {page && <button className="pane-chat-history" type="button" ref={end} disabled={loading}
+      onClick={() => void load(trail.slice(0, -1))}>{trail.length > 1 ? "Newer messages" : "Back to latest"}</button>}
+  </>;
+});
+
 function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]) {
   if (message.role !== "user") return false;
   if (!turn.pictures?.length) return message.text.trim() === turn.prompt;
@@ -89,7 +151,14 @@ function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]
   return caption(message.text) === caption(turn.prompt);
 }
 
-export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
+// A pane can remount after a layout change. Keep a small read-only tail,
+// never a draft, send permission or rewind confirmation, across that gap.
+const cached = new Map<string, PaneChatSnapshot>();
+
+function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, onPaneAgentView, onUserInput }: Props) {
+  const onTerminal = useCallback(() => onPaneAgentView(paneId, "terminal"), [paneId, onPaneAgentView]);
+  const cacheKey = JSON.stringify([paneId, runtime, sessionId]);
+  const current = useRef<PaneChatSnapshot | null>(null);
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [output, setOutput] = useState("");
@@ -142,27 +211,41 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   // A new CLI often discloses its session id only after the person starts
   // typing. Keep the draft, clear the old thread and verify its owner again.
   useLayoutEffect(() => {
-    setSnapshot(null);
+    current.current = cached.get(cacheKey) ?? null;
+    setSnapshot(current.current);
     setError("");
     setOutput("");
     setSubmissions([]);
     setSentPictures([]);
     setPinned(true);
-  }, [sessionId]);
+  }, [cacheKey]);
 
   // Hidden panes still receive PTY bytes. Only a visible Chat follows its
   // transcript, with at most one read in flight and no late reply after Send.
   useEffect(() => {
     if (!visible || sending) return;
     let timer: number;
-    let revision: number | undefined;
     const id = ++request.current;
     const refresh = async () => {
-      const next = await window.spark.paneChat.read({ paneId, runtime, sessionId, revision }).catch(() => null);
+      const prior = current.current;
+      const delta = await window.spark.paneChat.read({
+        paneId, runtime, sessionId, revision: prior?.revision, incremental: true,
+      }).catch(() => null);
       if (request.current !== id) return;
+      const next = mergePaneChat(prior, delta);
+      if (next !== prior) {
+        current.current = next;
+        setSnapshot(next);
+        cached.delete(cacheKey);
+        if (sessionId && next?.identity && next.revision && next.messages.length) {
+          cached.set(cacheKey, { messages: next.messages, turns: next.turns, revision: next.revision, earlier: next.earlier,
+            identity: null, activity: null, refusal: null, state: "done" });
+          if (cached.size > 12) cached.delete(cached.keys().next().value!);
+        }
+      }
       // Once the transcript owns a sent message, its optimistic bubble
       // must not return if the user later removes that turn in Terminal.
-      if (next?.messages.length) {
+      if (next?.messages.length && next.messages !== prior?.messages) {
         setSentPictures(previous => {
           const last = previous.at(-1);
           if (!last || last.recordedAt !== undefined || last.identity !== next.identity) return previous;
@@ -175,14 +258,6 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           return previous.filter((turn) => turn.identity !== last.identity);
         });
       }
-      revision = next?.revision;
-      setSnapshot((prior) => {
-        if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
-        if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
-          next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
-          next.turnStartedAt === prior.turnStartedAt && next.activity === prior.activity) return prior;
-        return { ...next, messages: prior.messages, turns: prior.turns };
-      });
       // The PTY includes the agent's prompt, status line and any unsent text.
       // Only a runtime without a transcript needs that fallback.
       const text = runtime === "antigravity" && next?.identity && !next.refusal && !next.revision ? screen(paneId) : "";
@@ -205,7 +280,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     };
     void refresh();
     return () => { request.current++; window.clearTimeout(timer); };
-  }, [paneId, runtime, sessionId, visible, sending]);
+  }, [paneId, runtime, sessionId, visible, sending, cacheKey]);
 
   useLayoutEffect(() => {
     if (active && visible && !document.querySelector('[aria-modal="true"]')) composer.current?.focus({ preventScroll: true });
@@ -395,6 +470,8 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
         <div ref={body} className="pane-chat-body" onClickCapture={event => {
           if ((event.target as Element).closest("summary, .chat-step-title, .chat-file-toggle")) setPinned(false);
         }}>
+          {snapshot?.earlier && <EarlierMessages key={snapshot.revision} paneId={paneId} runtime={runtime}
+            sessionId={sessionId} revision={snapshot.revision} before={snapshot.earlier} label={label} setPinned={setPinned} />}
           <PaneChatTimeline key={identity} messages={messages} turns={snapshot?.turns} live={showLiveWork}
             onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
               setDraft(current => current ? current + "\n\n" + text : text);
@@ -407,17 +484,8 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
               });
             }}
             start={snapshot?.turnStartedAt} activity={snapshot?.activity} renderMessage={(message, index) => (
-            <article key={index + ":" + message.at} className={index === messages.length - 1 && !working ? "is-latest" : undefined}
-              aria-label={message.role === "user" ? "You" : label}>
-              {message.role === "user" ? <UserMessage text={photos.get(index)?.prompt ?? message.text}
-                pictures={photos.get(index)?.pictures} /> : <Markdown text={message.text} />}
-              <div className={"pane-chat-author" + (message.role === "user" ? " is-user" : "")}>
-                {message.at != null && Number.isFinite(new Date(message.at).getTime()) &&
-                  <time dateTime={new Date(message.at).toISOString()}>{shortTime.format(message.at)}</time>}
-                <CopyMessageControl text={message.text} />
-                {index === messages.length - 1 && undoAction}
-              </div>
-            </article>
+            <ChatMessage key={index + ":" + message.at} message={message} label={label} photo={photos.get(index)}
+              latest={index === messages.length - 1 && !working} undo={index === messages.length - 1 && undoAction} />
           )} />
           {!fallback && !recorded && pending && <UserMessage text={pending.prompt} pictures={pending.pictures} />}
           {fallback && runtime === "antigravity" && pending &&
@@ -439,7 +507,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
           {visible && identity && (runtime === "claude" || runtime === "codex") &&
-            <PaneChatTasks key={identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} />}
+            <PaneChatTasks key={identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} onTerminal={onTerminal} />}
         </div>
         </MarkdownWorkspaceContext.Provider>
       </div>
@@ -490,3 +558,5 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     </section>
   );
 }
+
+export default React.memo(PaneChat);

@@ -585,6 +585,7 @@ async function main() {
     verdict = classifyPaneProcessTree([...pane, at(proc(627, 622, 79_000, "node /opt/fake-mcp/worker.js"), 620, 622)], 620, "codex");
     check("codex: a worker a server started with itself, one tick later, sleeps with it", verdict.ok === true && /627 node \+79s/.test(verdict.note ?? ""), verdict);
     const refused = [
+      ["a background terminal started at boot", at(proc(627, 621, 1_000, "sleep 913"), 627, 627), /^background command 627 sleep \+1s$/],
       ["a background terminal (its own session)", at(proc(627, 621, 120_000, "sleep 913"), 627, 627), /^late child 627 sleep \+120s$/],
       ["a tool command (its own session)", at(proc(627, 621, 120_000, "/usr/bin/zsh -c 'npm run dev'"), 627, 627), /^late child 627 zsh \+120s$/],
       ["a late child in Codex's own group", at(proc(627, 621, 120_000, "node /tmp/fake-work.js"), 620, 620), /^late child 627 node/],

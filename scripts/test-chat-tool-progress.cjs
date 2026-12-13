@@ -116,7 +116,18 @@ async function main() {
     const mod = { exports: {} };
     // eslint-disable-next-line no-new-func
     new Function("module", "exports", "require", out.outputFiles[0].text)(mod, mod.exports, require);
-    const { isLiveOnlyEvent, leavesRunListUnchanged } = mod.exports;
+    const { isLiveOnlyEvent, leavesRunListUnchanged, scopedEvents } = mod.exports;
+    test("a streamed turn crosses the bridge only for views following that run", () => {
+      const counts = [0, 0, 0, 0];
+      const listeners = [["run"], ["other"], "updates", undefined].map((scope, i) => scopedEvents(() => counts[i]++, scope));
+      for (let i = 0; i < 1000; i++) {
+        const chunk = i % 2 ? progress("tail") : event("text", "chat.assistant_block", { text: "word" });
+        for (const receive of listeners) receive(chunk);
+      }
+      assert.deepEqual(counts, [1000, 0, 0, 1000]);
+      for (const receive of listeners) receive(use);
+      assert.deepEqual(counts, [1001, 0, 1, 1001]);
+    });
     test("tool progress is live-only; journaled chat events are not", () => {
       assert.equal(isLiveOnlyEvent({ type: "chat.tool_progress" }), true);
       assert.equal(isLiveOnlyEvent({ type: "chat.tool_result" }), false);
@@ -143,7 +154,7 @@ async function main() {
     const app = read("src/renderer/src/App.tsx");
     assert.match(app, /if \(!event\.workspaceId \|\| leavesRunListUnchanged\(event\)\) return;/);
     const automations = read("src/renderer/src/components/automations/AutomationsPage.tsx");
-    assert.match(automations, /event\.runId === liveRun\?\.id && !isLiveOnlyEvent\(event\)/);
+    assert.match(automations, /event\.runId === liveRun\?\.id && !leavesRunListUnchanged\(event\)/);
   });
 
   console.log(`\n${passed} passed`);

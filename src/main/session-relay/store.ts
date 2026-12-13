@@ -300,6 +300,14 @@ export class SessionRelays {
     return [...this.pendingById.values()];
   }
 
+  awaitsApproval(paneId: string): boolean {
+    const now = this.deps.now();
+    for (const relay of this.pendingById.values()) {
+      if (relay.expiresAt > now && (relay.target.id === paneId || relay.caller.key === "pane:" + paneId)) return true;
+    }
+    return false;
+  }
+
   /** Ends every relay past its time; returns how many. */
   sweep(): number {
     const now = this.deps.now();

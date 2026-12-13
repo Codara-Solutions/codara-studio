@@ -237,7 +237,7 @@ import { useQuickCommandsApi } from "./quick-commands/useQuickCommandsApi";
 import { QuickCommandsProvider } from "./quick-commands/QuickCommandsContext";
 import QuickCommandsHost from "./quick-commands/QuickCommandsHost";
 import { requestQuickCommands } from "./quick-commands/events";
-import { isWorkspaceRun, useGlobalRuns } from "./lib/useGlobalRuns";
+import { isWorkspaceRun, sameRunsList, useGlobalRuns } from "./lib/useGlobalRuns";
 import { onSettingsChanged, publishSettings } from "./lib/useOpenAiFastMode";
 import { isRunningStatus } from "./lib/run-status";
 import { isSettingsTab } from "./lib/settings-sections";
@@ -485,29 +485,6 @@ function findWorkerLeafByTaskId(node: PaneNode, workerTaskId: string): TerminalL
 function workerHarnessFromCommand(command: string | undefined): "pi" | "cli" | undefined {
   if (!command) return undefined;
   return command.startsWith("Pi harness") ? "pi" : "cli";
-}
-
-// Value-equality proxy for the lifted runs list. Main bumps run.updatedAt on
-// every committed run change, so id + updatedAt (plus the cheap renderer-
-// visible scalars) identify an unchanged snapshot. Refresh paths use this to
-// keep the previous state reference when a poll found nothing new — otherwise
-// each 1s listRuns round-trip republishes a fresh array and re-renders the
-// whole app.
-function sameRunsList(a: RunState[], b: RunState[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i += 1) {
-    const x = a[i];
-    const y = b[i];
-    if (
-      x.id !== y.id ||
-      x.updatedAt !== y.updatedAt ||
-      x.status !== y.status ||
-      x.seen !== y.seen
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function forEachTerminalLeaf(node: PaneNode, fn: (leaf: TerminalLeaf) => void): void {
@@ -2035,7 +2012,7 @@ export default function App() {
           }
         }
       }
-    });
+    }, "updates");
   }, [booted, refreshRunsFor]);
 
   // The event channel above only refreshes when orchestration APPENDS an
@@ -2601,7 +2578,7 @@ export default function App() {
     return window.spark.orchestration.onEvent((event) => {
       void handleLaunchRequested(event);
       handleAttemptFinished(event);
-    });
+    }, "updates");
   }, [booted]);
 
   // Worker panes used to be edge-triggered: the renderer had exactly one
