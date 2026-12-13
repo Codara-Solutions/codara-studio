@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
 // The session picker in a temp HOME holding made-up sessions: it opens from
-// the + menu and its chord, an agent row shows that agent's history, one box
+// the rail and its chord, an agent filter shows that agent's history, one box
 // finds a session by name or by what either side said and says which, a new
 // name survives a restart and shows in the rail, and resume, fork, split, pin
 // and delete do what they say. SESSION_PICKER_SHOTS names a folder to keep
@@ -288,6 +288,14 @@ function launchCommands(app: ElectronApplication): Promise<string[]> {
 
 const row = (picker: Locator, id: string, agent = "claude") => picker.locator(`[data-session-row="${agent}:${id}"]`);
 
+async function openTerminalLauncher(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const launcher = page.getByRole("dialog", { name: "New session" });
+  await expect(launcher).toBeVisible();
+  if (process.platform !== "win32") await launcher.getByRole("button", { name: "Terminal", exact: true }).click();
+  return launcher;
+}
+
 async function openWithChord(page: Page): Promise<Locator> {
   await page.locator("body").click({ position: { x: 400, y: 2 } }).catch(() => undefined);
   await page.keyboard.press(CHORD);
@@ -331,6 +339,10 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     await page.evaluate(() => window.spark.sessionSearch.refresh());
     const home = page.locator(".session-launcher");
     await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
+    const agents = home.getByRole("group", { name: "Start with an agent" }).getByRole("button");
+    const checkout = home.getByRole("button", { name: /Checkout rollout plan/ });
+    await expect(checkout).toContainText("Claude Code · feat/new-checkout");
+    expect(await agents.evaluateAll((items) => new Set(items.map((item) => item.getBoundingClientRect().top)).size)).toBe(1);
     if (SHOTS) for (const mode of ["light", "dark"] as const) {
       await setTheme(page, mode);
       await page.screenshot({ path: join(SHOTS, `home-${mode}.png`), animations: "disabled" });
@@ -339,9 +351,30 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     const panel = page.locator(".session-home");
     expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "home-narrow.png"), animations: "disabled" });
+    await page.setViewportSize({ width: 380, height: 720 });
+    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await agents.evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
+    if (SHOTS) await panel.screenshot({ path: join(SHOTS, "home-compact.png"), animations: "disabled" });
     await page.setViewportSize({ width: 1400, height: 875 });
     await page.keyboard.press("Control+Alt+n");
     await expect(home.getByText("Claude Code", { exact: true })).toBeVisible();
+    await expect(agents.first()).toBeFocused();
+    const view = home.getByRole("group", { name: "Open session in" });
+    const chat = view.getByRole("button", { name: "Chat" });
+    const terminal = view.getByRole("button", { name: "Terminal" });
+    await chat.focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(terminal).toBeFocused();
+    await expect(terminal).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("ArrowLeft");
+    await expect(chat).toBeFocused();
+    await expect(chat).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("ArrowDown");
+    await expect(agents.first()).toBeFocused();
+    await page.keyboard.press("ArrowUp");
+    await expect(home.locator(".session-recent").last()).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(agents.first()).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(home.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -361,6 +394,8 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     await page.keyboard.press("Control+Alt+n");
     await expect(home).toBeVisible();
     await page.keyboard.press("ArrowRight");
+    await expect(agents.first()).toBeFocused();
+    await expect(terminal).toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Enter");
     await expect.poll(() => launchCommands(app)).toEqual(["claude --dangerously-skip-permissions"]);
     await expect(composer).toHaveCount(0);
@@ -370,6 +405,19 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     await expect.poll(async () => (await launchCommands(app))[1]).toContain(`--resume ${IDS.rollout}`);
     await expect(composer).toHaveCount(0);
     await page.keyboard.press("Control+Alt+n");
+    await expect(checkout).toContainText("Open");
+    if (SHOTS) {
+      const dialog = page.getByRole("dialog", { name: "New session" });
+      await page.mouse.move(0, 0);
+      for (const mode of ["light", "dark"] as const) {
+        await setTheme(page, mode);
+        await dialog.screenshot({ path: join(SHOTS, `launcher-${mode}.png`), animations: "disabled" });
+      }
+      await page.evaluate(() => { document.documentElement.dataset.theme = "dracula"; });
+      await page.keyboard.press("ArrowDown");
+      await dialog.screenshot({ path: join(SHOTS, "launcher-dracula.png"), animations: "disabled" });
+      await setTheme(page, "dark");
+    }
     await home.getByRole("button", { name: "Chat", exact: true }).click();
     await home.getByText("Checkout rollout plan").click();
     await expect(composer).toBeVisible();
@@ -412,8 +460,8 @@ test("run history opens a read-only transcript while preserving board access", a
   const { app, page } = await launch(fixture, { CODARA_E2E_SEED_TERMINAL: "0" });
   try {
     await expect(page.locator(".session-home")).toBeVisible();
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
     await expect(page.getByRole("option", { name: /Stock check/ })).toHaveCount(0);
     await page.getByRole("button", { name: /Show more runs/ }).click();
     await page.getByRole("option", { name: /Stock check/ }).click();
@@ -437,7 +485,7 @@ test("run history opens a read-only transcript while preserving board access", a
   }
 });
 
-test("an agent row lists that agent's sessions, Enter starts new, and Down then Enter resumes", async () => {
+test("New session starts a fresh terminal or opens filtered history through View all", async () => {
   test.setTimeout(150_000);
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
@@ -447,48 +495,34 @@ test("an agent row lists that agent's sessions, Enter starts new, and Down then 
     const { page } = launched;
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
-    const addTab = page.getByRole("button", { name: "New tab" }).first();
-
-    // Only Claude's sessions, nothing selected, and the default says what Enter does.
-    await addTab.click();
-    await page.getByText("Claude agent", { exact: true }).click();
-    const picker = page.getByRole("dialog", { name: "Claude sessions" });
-    await expect(picker).toBeVisible();
-    await expect(picker.getByRole("combobox")).toBeFocused();
-    await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
-    await expect(row(picker, IDS.login)).toBeVisible();
-    await expect(row(picker, IDS.invoices, "codex")).toHaveCount(0);
-    await expect(picker.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
-    await expect(picker.getByTestId("session-picker-new")).toHaveClass(/is-selected/);
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "worker-offer.png") });
-
-    // Escape opens nothing.
+    const launcher = await openTerminalLauncher(page);
+    await page.evaluate(() => window.spark.sessionSearch.refresh());
+    await expect(launcher.getByText("Checkout rollout plan")).toBeVisible({ timeout: 30_000 });
     await page.keyboard.press("Escape");
-    await expect(picker).toHaveCount(0);
-    await page.waitForTimeout(500);
+    await expect(launcher).toHaveCount(0);
     expect(await launchCommands(app)).toEqual([]);
 
-    // Down then Up comes back to New session, and Enter starts one.
-    await addTab.click();
-    await page.getByText("Claude agent", { exact: true }).click();
-    await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "New session", exact: true }).click();
+    await expect(launcher.getByRole("button", { name: "Claude Code", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(row(picker, IDS.rollout)).toHaveAttribute("aria-selected", "true");
-    if (SHOTS) await page.screenshot({ path: join(SHOTS, "worker-offer-selected.png") });
+    await expect(launcher.getByRole("button", { name: "Codex", exact: true })).toBeFocused();
     await page.keyboard.press("ArrowUp");
-    await expect(picker.getByTestId("session-picker-new")).toHaveClass(/is-selected/);
     await page.keyboard.press("Enter");
-    await expect(picker).toHaveCount(0);
+    await expect(launcher).toHaveCount(0);
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(1);
     const fresh = await launchCommands(app);
     expect(fresh[0]).toContain("claude ");
     expect(fresh[0]).not.toContain("--resume");
 
-    // Down then Enter resumes the session it landed on.
-    await addTab.click();
-    await page.getByText("Claude agent", { exact: true }).click();
+    await openTerminalLauncher(page);
+    await launcher.getByRole("button", { name: "View all" }).click();
+    await expect(launcher).toHaveCount(0);
+    const picker = page.getByRole("dialog", { name: "Resume a session" });
+    await picker.getByRole("button", { name: "Claude", exact: true }).click();
+    await expect(picker.getByRole("combobox")).toBeFocused();
     await expect(row(picker, IDS.rollout)).toBeVisible({ timeout: 30_000 });
-    await page.keyboard.press("ArrowDown");
+    await expect(row(picker, IDS.login)).toBeVisible();
+    await expect(row(picker, IDS.invoices, "codex")).toHaveCount(0);
     await expect(row(picker, IDS.rollout)).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(2);
@@ -527,6 +561,13 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
     };
 
     await openFromPane();
+    await expect(picker.getByTestId("session-picker-new")).toHaveClass(/is-selected/);
+    await expect(picker.locator('[role="option"][aria-selected="true"]')).toHaveCount(0);
+    await expect(row(picker, IDS.invoices, "codex")).toHaveCount(0);
+    await page.keyboard.press("ArrowDown");
+    await expect(row(picker, IDS.rollout)).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("ArrowUp");
+    await expect(picker.getByTestId("session-picker-new")).toHaveClass(/is-selected/);
     await page.keyboard.press("Enter");
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(1);
     expect((await launchCommands(app))[0]).not.toContain("--resume");
@@ -558,7 +599,7 @@ test("the pane's + menu offers history and stays in its tab; chords keep their s
   }
 });
 
-test("an agent row starts at once when session search is off", async () => {
+test("New session starts at once when session search is off", async () => {
   test.setTimeout(90_000);
   const fixture = await prepareFixture();
   await writeFile(join(fixture.userDataDir, "spark-preferences.json"), JSON.stringify({ sessionSearch: { enabled: false } }), "utf8");
@@ -569,8 +610,9 @@ test("an agent row starts at once when session search is off", async () => {
     const { page } = launched;
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
-    await page.getByRole("button", { name: "New tab" }).first().click();
-    await page.getByText("Claude agent", { exact: true }).click();
+    const launcher = await openTerminalLauncher(page);
+    await expect(launcher.locator(".session-recent")).toHaveCount(0);
+    await launcher.getByRole("button", { name: "Claude Code", exact: true }).click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(1);
     await expect(page.getByTestId("session-picker")).toHaveCount(0);
   } finally {
@@ -579,7 +621,7 @@ test("an agent row starts at once when session search is off", async () => {
   }
 });
 
-test("the picker opens from the + menu and its chord", async () => {
+test("the picker opens from the rail and its chord", async () => {
   test.setTimeout(150_000);
   const fixture = await prepareFixture();
   let app: ElectronApplication | null = null;
@@ -590,18 +632,15 @@ test("the picker opens from the + menu and its chord", async () => {
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
 
-    const addTab = page.getByRole("button", { name: "New tab" }).first();
-    await addTab.click();
-    await page.getByText("Claude agent", { exact: true }).click();
-    await page.getByTestId("session-picker-new").click();
+    const launcher = await openTerminalLauncher(page);
+    await launcher.getByRole("button", { name: "Claude Code", exact: true }).click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBeGreaterThan(0);
     const started = await launchCommands(app);
     expect(started[0]).toContain("claude ");
     expect(started[0]).not.toContain("--resume");
     await expect(page.getByTestId("session-picker")).toHaveCount(0);
 
-    await addTab.click();
-    await page.getByText("Resume a session…", { exact: true }).click();
+    await page.getByRole("button", { name: "Resume a session", exact: true }).click();
     const picker = page.getByTestId("session-picker");
     await expect(picker).toBeVisible();
     await expect(picker.getByRole("combobox")).toBeFocused();
@@ -1074,7 +1113,7 @@ test("screenshots in light and dark", async () => {
   }
 });
 
-test("the Pi and Antigravity rows show their own sessions first, as the others do", async () => {
+test("Pi and Antigravity start new or resume from their filtered sessions", async () => {
   test.setTimeout(150_000);
   const fixture = await prepareFixture();
   const PI = "ffffffff-6666-4666-8666-666666666666";
@@ -1099,7 +1138,15 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
     const { page } = launched;
     await page.waitForTimeout(500);
     await recordLaunchCommands(app);
-    const addTab = page.getByRole("button", { name: "New tab" }).first();
+    const filterHistory = async (name: "Pi" | "Antigravity") => {
+      const picker = await openWithChord(page);
+      const filters = picker.getByRole("group", { name: "Agent", exact: true });
+      const previous = filters.getByRole("button", { pressed: true });
+      if (await previous.count()) await previous.click();
+      await filters.getByRole("button", { name, exact: true }).click();
+      await expect(filters.getByRole("button", { pressed: true })).toHaveText(name);
+      return picker;
+    };
     // At the window's minimum size and its default one, light and dark.
     const shoot = async (name: string, picker: Locator) => {
       if (SHOTS) {
@@ -1115,42 +1162,31 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
       // Enter belongs to the box, which takes the keyboard a frame after opening.
       await expect(picker.getByRole("combobox")).toBeFocused();
     };
-    const openAntigravity = async () => {
-      await addTab.click();
-      const menuRow = page.getByTestId("antigravity-worker-row");
-      await expect(menuRow).toHaveAttribute("data-installed", "true", { timeout: 20_000 });
-      await menuRow.getByRole("button", { name: /Antigravity agent/ }).click();
-    };
 
-    // Pi: its own sessions under New session, and Enter starts a new one.
-    await addTab.click();
-    await page.getByText("Pi agent", { exact: true }).click();
-    const pi = page.getByRole("dialog", { name: "Pi sessions" });
-    await expect(row(pi, PI, "pi")).toBeVisible({ timeout: 30_000 });
-    await expect(row(pi, IDS.rollout)).toHaveCount(0);
-    await expect(pi.getByTestId("session-picker-new")).toHaveClass(/is-selected/);
-    await shoot("pi-offer", pi);
-    await page.keyboard.press("Enter");
-    await expect(pi).toHaveCount(0);
+    const launcher = await openTerminalLauncher(page);
+    await launcher.getByRole("button", { name: "Pi", exact: true }).click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(1);
     expect((await launchCommands(app))[0]).toMatch(/^pi\b/);
     expect((await launchCommands(app))[0]).not.toContain("--session");
+    const pi = await filterHistory("Pi");
+    await expect(row(pi, PI, "pi")).toBeVisible({ timeout: 30_000 });
+    await expect(row(pi, IDS.rollout)).toHaveCount(0);
+    await shoot("pi-offer", pi);
+    await page.keyboard.press("Escape");
+    await expect(pi).toHaveCount(0);
 
-    // Antigravity: agy's own list, searched by title and preview, newest first.
-    await openAntigravity();
-    const agy = page.getByRole("dialog", { name: "Antigravity sessions" });
-    await expect(row(agy, AGY.labels, "antigravity")).toBeVisible({ timeout: 30_000 });
-    await expect(row(agy, AGY.refunds, "antigravity")).toBeVisible();
-    await expect(agy.getByRole("combobox")).toHaveAttribute("placeholder", "Search titles and previews");
-    await shoot("antigravity-offer", agy);
-    await page.keyboard.press("Enter");
+    await openTerminalLauncher(page);
+    await launcher.getByRole("button", { name: "Antigravity", exact: true }).click();
     await expect.poll(async () => (await launchCommands(app!)).length, { timeout: 30_000 }).toBe(2);
     expect((await launchCommands(app))[1]).toMatch(/^agy\b/);
     expect((await launchCommands(app))[1]).not.toContain("--conversation");
 
-    // A word of the preview finds the conversation, and Enter resumes it by its id.
-    await openAntigravity();
+    // Antigravity has titles and previews. Enter resumes a match by its id.
+    const agy = await filterHistory("Antigravity");
     await expect(row(agy, AGY.labels, "antigravity")).toBeVisible({ timeout: 30_000 });
+    await expect(row(agy, AGY.refunds, "antigravity")).toBeVisible();
+    await expect(agy.getByRole("combobox")).toHaveAttribute("placeholder", "Search titles and previews");
+    await shoot("antigravity-offer", agy);
     await agy.getByRole("combobox").fill("barcode");
     await expect(row(agy, AGY.labels, "antigravity")).toHaveAttribute("aria-selected", "true");
     await expect(row(agy, AGY.refunds, "antigravity")).toHaveCount(0);
@@ -1162,7 +1198,7 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
     expect((await launchCommands(app))[2]).toContain(`agy --conversation ${AGY.labels}`);
 
     // A conversation agy is working in now is not resumed a second time.
-    await openAntigravity();
+    await openWithChord(page);
     await expect(row(agy, AGY.live, "antigravity")).toBeVisible({ timeout: 30_000 });
     await agy.getByRole("combobox").fill("harbour");
     await expect(row(agy, AGY.live, "antigravity")).toHaveAttribute("aria-selected", "true");
@@ -1186,8 +1222,7 @@ test("the Pi and Antigravity rows show their own sessions first, as the others d
     await expect(agy).toHaveCount(0);
 
     // With only Pi's chip on, it does not.
-    await addTab.click();
-    await page.getByText("Pi agent", { exact: true }).click();
+    await filterHistory("Pi");
     await expect(row(pi, PI, "pi")).toBeVisible({ timeout: 30_000 });
     await pi.getByRole("combobox").fill("zeppelin");
     await expect(pi.getByText(/No sessions match/)).toBeVisible({ timeout: 30_000 });

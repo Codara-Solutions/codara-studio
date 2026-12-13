@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
-import { normalizeSessionSearchPreferences, relativeAge, type SessionSearchHit } from "@shared/session-search";
+import { normalizeSessionSearchPreferences, relativeAge, SESSION_SEARCH_AGENT_LABEL, type SessionSearchHit } from "@shared/session-search";
 import { usePreferences } from "../../preferences/usePreferences";
 import type { PickerHints } from "../../tabs/TabBar";
 import {
@@ -23,7 +23,7 @@ const AGENTS = [
   ["pi", PI_LAUNCH_COMMAND],
   ["antigravity", ANTIGRAVITY_LAUNCH_COMMAND],
 ] as const;
-const LABELS = { ...AGENT_CLI_LABELS, antigravity: "Antigravity" };
+const LABELS = { ...SESSION_SEARCH_AGENT_LABEL, ...AGENT_CLI_LABELS };
 
 function useRecents(cwd: string | null) {
   const { preferences } = usePreferences();
@@ -49,16 +49,24 @@ function useRecents(cwd: string | null) {
 
 function navigate(event: KeyboardEvent<HTMLElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-  if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && event.currentTarget.querySelector(".spark-segmented")) {
-    event.preventDefault();
-    setLaunchView(event.key === "ArrowLeft" ? "chat" : "terminal");
+  const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+  if (horizontal) {
+    const modes = event.currentTarget.querySelector(".spark-segmented");
+    if (modes) {
+      event.preventDefault();
+      const chat = event.key === "ArrowLeft";
+      setLaunchView(chat ? "chat" : "terminal");
+      if (modes.contains(document.activeElement)) modes.querySelectorAll("button")[chat ? 0 : 1]?.focus();
+      return;
+    }
   }
-  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  if (!horizontal && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   event.preventDefault();
   const rows = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".session-choice")];
   const at = rows.findIndex((row) => row === document.activeElement);
-  const current = at < 0 && event.key === "ArrowUp" ? 0 : at;
-  rows[(current + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
+  const forward = event.key === "ArrowDown" || event.key === "ArrowRight";
+  const current = at < 0 && !forward ? 0 : at;
+  rows[(current + (forward ? 1 : -1) + rows.length) % rows.length]?.focus();
 }
 
 export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, onBrowse, onClose }: {
@@ -75,7 +83,7 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
   const heading = draft ? "Choose an agent" : "Start a session";
   const hint = !cwd ? "Remote agents open in Terminal."
     : IS_WINDOWS ? (draft ? "Copy your draft from Transcript and paste it into Terminal." : "Send messages in Terminal. Read replies in Transcript.")
-    : draft ? "Review the draft in Chat before sending it." : "Switch between Chat and Terminal anytime.";
+    : draft ? "Review the draft in Chat before sending it." : null;
   const dialog = useRef<HTMLDialogElement>(null);
   const first = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -95,32 +103,45 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
   );
   const content = (
     <section className="session-launcher" aria-label={heading} onKeyDown={navigate}>
-      <header><h1>{heading}</h1>{!draft && cwd && <LaunchViewSwitch />}</header>
-      <p>{hint}</p>
-      <div className="session-choices">
+      <header className="session-heading">
+        <h1>{heading}</h1>
+        {!draft && cwd && <LaunchViewSwitch launcher />}
+        {onClose && (
+          <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}>
+            <CloseIcon />
+          </button>
+        )}
+      </header>
+      {hint && <p>{hint}</p>}
+      <div className="session-agents" role="group" aria-label="Start with an agent">
         {AGENTS.map(([agent, command], index) => (
           <button type="button" key={agent} ref={index === 0 ? first : null} className="session-choice"
             onClick={() => choose(() => onStart(command))}>
-            <SessionAgentMark agent={agent} size={19} />
+            <SessionAgentMark agent={agent} size={22} />
             <span>{LABELS[agent]}</span>
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-              strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M4 12 12 4M4.5 4H12v7.5" />
-            </svg>
           </button>
         ))}
       </div>
       {rows.length > 0 && <>
         <header className="session-recents"><h2>Recent sessions</h2>{browse}</header>
-        <div className="session-choices">
-          {rows.map((hit) => (
-            <button type="button" key={hit.key} className="session-choice session-recent"
-              title={hit.title} onClick={() => choose(() => host.openSession?.(hit))}>
-              <SessionAgentMark agent={hit.agent} size={15} />
-              <span>{hit.title}</span>
-              <small>{host.isSessionOpen?.(hit) ? "Open" : relativeAge(hit.lastAt, Date.now())}</small>
-            </button>
-          ))}
+        <div className="session-history">
+          {rows.map((hit) => {
+            const open = host.isSessionOpen?.(hit);
+            const details = [LABELS[hit.agent], hit.branch].filter(Boolean).join(" · ");
+            return (
+              <button type="button" key={hit.key} className="session-choice session-recent"
+                title={`${hit.title}\n${details}`} onClick={() => choose(() => host.openSession?.(hit))}>
+                <SessionAgentMark agent={hit.agent} size={14} />
+                <span>
+                  <span>{hit.title}</span>
+                  <small>{details}</small>
+                </span>
+                <small className={open ? "session-open" : undefined}>
+                  {open ? "Open" : relativeAge(hit.lastAt, Date.now())}
+                </small>
+              </button>
+            );
+          })}
         </div>
       </>}
       {!draft && <footer>
@@ -135,12 +156,9 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
     </section>
   );
   return onClose ? (
-    <dialog ref={dialog} className="session-dialog" aria-label="New session" aria-modal="true"
+    <dialog ref={dialog} className="session-dialog spark-glass--strong spark-overlay-surface" aria-label="New session" aria-modal="true"
       onCancel={onClose} onClick={(event) => { if (event.target === dialog.current) onClose(); }}>
-      <div>
-        <button type="button" className="session-link session-close" aria-label="Close" onClick={onClose}><CloseIcon /></button>
-        {content}
-      </div>
+      {content}
     </dialog>
   ) : <div className="session-home">{content}</div>;
 }
