@@ -143,7 +143,7 @@ async function main() {
     controller.preferences = { machinesEnabled: true };
     await pty.spawn(options("agent-1", CLAUDE));
     const launch = state.channels[0].writes[0];
-    assert.match(launch, /^cd "\/home\/dev\/project" \|\| exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && sh -c '/);
+    assert.match(launch, /^cd "\/home\/dev\/project" \|\| exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && env SPARK_CHAT_CHANNEL=[a-f0-9-]+ sh -c '/);
     assert.ok(launch.includes("new-session -A -s"));
     assert.ok(launch.includes("codara-agent-1"));
     assert.ok(launch.includes(CLAUDE));
@@ -154,7 +154,7 @@ async function main() {
     assert.equal(state.execs.filter((c) => c.includes("has-session") && c.includes("codara-shell-dead")).length, 1);
     state.alive = true;
     await pty.spawn(options("shell-alive"));
-    assert.match(state.channels[2].writes[0], /&& clear && tmux -L codara -f \/dev\/null .*attach-session -t '=codara-shell-alive'\n$/);
+    assert.match(state.channels[2].writes[0], /&& clear && env SPARK_CHAT_CHANNEL=[a-f0-9-]+ tmux -L codara -f \/dev\/null .*attach-session -t '=codara-shell-alive'\n$/);
     ok("preference on: agents start in tmux, a restored plain pane attaches only to a live session");
 
     reset();
