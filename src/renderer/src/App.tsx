@@ -657,11 +657,10 @@ export default function App() {
   useEffect(() => setLauncherWorkspace(null), [activeId]);
   // Jump palette (jump.open): mounted only while open, like the run switcher.
   const [jumpPaletteOpen, setJumpPaletteOpen] = useState(false);
-  // The keyboard shortcut and New session both open the general picker.
+  // The rail and keyboard shortcuts open directly in history.
   const [sessionPicker, setSessionPicker] = useState<
     (Partial<SessionSearchRequest> & { offer?: WorkerSessionsOffer }) | null
   >(null);
-  const openSessionPicker = useCallback(() => setSessionPicker({}), []);
   useEffect(() => onSessionSearchRequest(setSessionPicker), []);
   // Single "While you were away" digest surfaced on window focus-after-away.
   // Holds the snapshot computed at focus time; null when nothing landed or the
@@ -6413,7 +6412,6 @@ export default function App() {
     () => ({
       terminal: hintForCommand(bindingTable, "tab.newTerminal"),
       preview: hintForCommand(bindingTable, "tab.newPreview"),
-      sessions: hintForCommand(bindingTable, "sessions.openPicker"),
     }),
     [bindingTable],
   );
@@ -7070,7 +7068,6 @@ export default function App() {
               onTerminalPaneRuntimeState={onTerminalPaneRuntimeState}
               onNewTerminalTab={handleNewTerminalTab}
               onNewPreviewTab={handleNewPreviewTab}
-              onOpenSessionPicker={openSessionPicker}
               onNewChat={openLauncher}
               onStartSession={startSession}
               onRenameChat={handleRenameChatTab}
@@ -7298,7 +7295,6 @@ export default function App() {
               draft={!!draftChoice}
               onStart={draftChoice ? draftChoice.finish : startSession}
               onShell={handleNewTerminalTab}
-              onBrowse={openSessionPicker}
               onClose={() => draftChoice ? draftChoice.finish(null) : setLauncherWorkspace(null)}
             />
           </Suspense>
@@ -7714,7 +7710,6 @@ interface WorkspaceProps {
   onTerminalPaneRuntimeState: (tabId: string, paneId: string, state: RuntimeState) => void;
   onNewTerminalTab: () => void;
   onNewPreviewTab: () => void;
-  onOpenSessionPicker: () => void;
   onNewChat: () => void;
   onStartSession: (command: string) => void;
   onRenameChat: (id: TabId, title: string) => void;
@@ -7769,7 +7764,6 @@ const Workspace = React.memo(function Workspace({
   onTerminalPaneRuntimeState,
   onNewTerminalTab,
   onNewPreviewTab,
-  onOpenSessionPicker,
   onNewChat,
   onStartSession,
   onRenameChat,
@@ -8264,7 +8258,6 @@ const Workspace = React.memo(function Workspace({
               cwd={workspace && !workspace.remote ? workspace.cwd : null}
               onStart={onStartSession}
               onShell={onNewTerminalTab}
-              onBrowse={onOpenSessionPicker}
               hints={pickerHints}
             />
           </Suspense>

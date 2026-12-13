@@ -111,7 +111,6 @@ interface Props {
 export interface PickerHints {
   terminal?: string;
   preview?: string;
-  sessions?: string;
 }
 
 export interface TabGroupActions {

@@ -328,6 +328,7 @@
 .sp-dialog {
   display: grid;
   grid-template-columns: 356px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   width: min(900px, calc(100vw - 44px));
   height: min(572px, calc(100vh - 44px));
 }
@@ -336,6 +337,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   /* The list is a step of surface beside the conversation, not a line. */
   border-right: 1px solid transparent;
   background: var(--group-veil);
@@ -350,14 +352,35 @@
   border-bottom: 1px solid var(--rule-soft);
 }
 
-.sp-search {
-  height: 30px;
-  appearance: none;
-  padding: 0 9px;
+.sp-input, .sp-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.sp-field {
+  flex: 1;
+  height: 32px;
+  padding: 0 6px 0 9px;
   border: 1px solid var(--rule-soft);
   border-radius: var(--radius-control, 7px);
   background: var(--bg);
   box-shadow: var(--well);
+  color: var(--muted);
+}
+
+.sp-field .spark-icon-btn { --spark-icon-btn-size: 20px; }
+.sp-field:focus-within { box-shadow: var(--focus-ring); }
+
+.sp-search {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  appearance: none;
+  padding: 0;
+  border: none;
+  background: transparent;
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 13px;
@@ -368,9 +391,7 @@
   color: var(--muted);
 }
 
-.sp-search:focus-visible {
-  box-shadow: var(--focus-ring);
-}
+.sp-field .sp-search:focus-visible { box-shadow: none; outline: none; }
 
 .sp-options { display: flex; flex-wrap: wrap; gap: 5px; justify-content: space-between; }
 .sp-options .sp-scopes { width: auto; }
@@ -622,6 +643,7 @@
 }
 
 .sp-detail {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -793,6 +815,7 @@
 .sp-actions {
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 9px 12px;
@@ -819,4 +842,19 @@
   align-self: center;
   justify-self: center;
   max-width: 420px;
+}
+
+@container (max-width: 486px) {
+  .sp-actions { gap: 4px; padding: 8px; }
+  .sp-actions .spark-btn { padding-inline: 8px; }
+  .sp-actions .sp-actions__kbd { display: none; }
+}
+
+@media (max-width: 680px) {
+  .ss-dialog.sp-dialog {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(300px, 1fr) minmax(320px, 1fr);
+    height: calc(100vh - 48px);
+    overflow-y: auto;
+  }
 }

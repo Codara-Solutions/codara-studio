@@ -90,7 +90,7 @@ supplies a session extension for the MCP servers you choose in **MCP & skills**.
 3. Use Terminal to sign in or answer a CLI prompt. Studio also directs
    input there for remote workspaces, Windows and any pane where it
    cannot confirm which program would receive your text.
-4. Open **Resume a session** or **View all** to find earlier work.
+4. Search in **New session** or open **Resume a session** to find earlier work.
    [Session search](./agent-session-search.md) explains what each CLI saves.
    The active chat follows recent transcript messages where available.
    Antigravity shows terminal output in place of a role-by-role transcript.

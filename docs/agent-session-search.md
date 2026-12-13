@@ -14,6 +14,10 @@ workspace already shows this launcher. Pick **Chat** or **Terminal**, then
 an agent or one of the workspace's three most recent sessions. Left and
 Right select the view. Up and Down move through agents and recent sessions.
 Enter opens the selection.
+Focus the search field or press `/` here to browse older sessions. **Workspace**
+starts with this folder. Switch to **Project** or **All** to widen the search
+without losing what you typed. Escape clears the text, then returns to the
+three recent sessions.
 The session picker offers the same view choice. Studio remembers it for
 the next launch. Remote workspaces open in Terminal.
 
@@ -108,8 +112,9 @@ stay uninstalled. Package-manager installations may require a manual upgrade.
 
 ## Finding a session
 
-Choose **Resume a session** or **View all** in **New session**, or press
-Mod+Shift+H. The empty search box lists the most recent sessions.
+Use the search field in **New session** or on the empty workspace. To go
+straight to search, choose **Resume a session** or press Mod+Shift+H.
+The empty search box lists the most recent sessions.
 Type to search. Each row shows the session's title
 (the name you or the agent gave it, else its first prompt), the best
 matching excerpt with your words highlighted, the agent, how many messages
@@ -118,7 +123,7 @@ it has and how long ago it was last used.
 - **Workspace**, **Project** and **All** choose where to look: the current
   workspace's folder, every worktree of its repository (worktrees Codara
   removed included), or every session on this computer.
-- **All agents** narrows the list to some agents.
+- Select one or more agent icons to narrow the results.
 - The refresh button reads new sessions now. Opening the view does the same
   when the index is more than a minute old.
 - Up and Down move between the box and the rows; Enter in the box opens the
