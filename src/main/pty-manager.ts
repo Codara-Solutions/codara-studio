@@ -39,6 +39,7 @@ import { createRemotePtyHandle, remoteAgentKillSettled, remoteExitStatus, type R
 import { claudeSkipAccountPrompt, loadPreferences } from "./preferences-store";
 import {
   formatManualAgentStartup,
+  parseDelegatedStartup,
   parseManualAgentStartupCommand,
   parsePiStartup,
   startupCommandRunsClaude,
@@ -111,6 +112,7 @@ type PtyHandle = Pick<nodePty.IPty, "pid" | "write" | "resize" | "kill" | "onDat
 
 interface Session {
   releasePiSession?: () => Promise<void>;
+  resourceHomes?: { home: string; claude?: string; codex?: string; grok?: string; pi?: string };
   id: string;
   // Process-generation fence. A same-id respawn receives a new value so a
   // diagnostic sweep can never act on a replacement process using stale data.
@@ -465,6 +467,7 @@ let profileCacheRepairPromise: Promise<void> | null = null;
 
 export interface SpawnOptions {
   releasePiSession?: () => Promise<void>;
+  piAgentDir?: string;
   id: string;
   shell: ShellInfo;
   cwd: string;
@@ -834,18 +837,33 @@ async function spawnWithSessionLock(
   await integrationFilesReady();
   let preparedOpts = opts;
   let resolvedStartup = opts.startupCommand;
+  const delegated = parseDelegatedStartup(opts.startupCommand);
+  if (delegated) {
+    // A profile must not rewrite a delegated command. PowerShell must run
+    // the resolved line itself, not have the renderer type the original.
+    preparedOpts = { ...opts, env: { ...opts.env, SPARK_NO_SHELL_INTEGRATION: "1" } };
+  }
+  if (delegated?.runtime === "antigravity") {
+    const binary = await resolveBinary("agy");
+    if (!binary) throw new Error("Cannot find the agy CLI.");
+    const userArgs = delegated.childArgv.slice(1);
+    const extra = plainAgentLaunchArgs("antigravity", { userArgs });
+    resolvedStartup = formatManualAgentStartup(
+      { runtime: "antigravity", childArgv: ["agy", ...extra, ...userArgs] }, binary, opts.shell.family,
+    );
+  }
   const piArgs = parsePiStartup(opts.startupCommand);
   if (piArgs) {
     const id = (await loadPreferences()).piSessionProfileId ?? "";
     const binary = await resolveBinary("pi");
     if (!binary) throw new Error("Pi is not installed. Install the Pi CLI before starting a session.");
-    if (id || ["bash", "zsh", "sh", "fish"].includes(opts.shell.family)) {
+    if (id || delegated || ["bash", "zsh", "sh", "fish"].includes(opts.shell.family)) {
       const { piSessionLaunch } = await import("./pi-session-launch");
       const extra = plainAgentLaunchArgs("pi", { userArgs: piArgs });
       if (extra.includes("--extension")) await writePiIntegration();
       const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs, extra, binary);
       resolvedStartup = launch.command;
-      preparedOpts = { ...preparedOpts, releasePiSession: launch.release };
+      preparedOpts = { ...preparedOpts, releasePiSession: launch.release, piAgentDir: launch.agentDir };
     }
   }
   if (parsedStartup) {
@@ -869,7 +887,7 @@ async function spawnWithSessionLock(
       opts.shell.family,
     );
     const pathKey = process.platform === "win32" ? "Path" : "PATH";
-    const launchEnv = { ...opts.shell.env, ...opts.env };
+    const launchEnv = { ...opts.shell.env, ...preparedOpts.env };
     const inheritedPath = Object.entries(launchEnv).find(([key]) => key.toLowerCase() === "path")?.[1];
     // npm shims may need a sibling node binary even when argv[0] is absolute.
     const baseEnv: Record<string, string> = {};
@@ -1675,6 +1693,12 @@ function doSpawn(
     nativeGrokProfileId: opts.nativeGrokProfileId,
     releaseNativeGrokProfileLease: opts.releaseNativeGrokProfileLease,
     releasePiSession: opts.releasePiSession,
+    // Keep only the resource paths, never the child environment. A pinned
+    // Pi session may have a private agent directory with no personal skills.
+    resourceHomes: {
+      home: env.HOME || homedir(), claude: env.CLAUDE_CONFIG_DIR, codex: env.CODEX_HOME,
+      grok: env.GROK_HOME, pi: opts.piAgentDir ?? env.PI_CODING_AGENT_DIR,
+    },
     revokePaneAccess: paneAccess?.revoke,
   };
 
@@ -2720,6 +2744,10 @@ export function sessionsUnderCwd(dir: string): string[] {
 // The directory a session was spawned in. The shell may have moved since.
 export function sessionCwd(id: string): string | null {
   return sessions.get(id)?.cwd ?? null;
+}
+
+export function sessionResourceHomes(id: string) {
+  return sessions.get(id)?.resourceHomes;
 }
 
 // Every live session and the directory it was spawned in (the Machines page).

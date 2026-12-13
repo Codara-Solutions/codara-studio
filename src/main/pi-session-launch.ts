@@ -2,7 +2,7 @@ import { access, constants, mkdtemp, open, readFile, rm, stat, symlink, writeFil
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { ShellInfo } from "@shared/types";
-import { PI_PROVIDERS_ONLY, piSessionAccountAvailable } from "@shared/pi-session-account";
+import { PI_PROVIDERS_ONLY, piSessionAccountAvailable, piSessionModelRefusal } from "@shared/pi-session-account";
 import { formatManualAgentStartup } from "./manual-agent-startup";
 import { piAgentDir, piSessionBucket } from "./pi-session-tracker";
 import {
@@ -181,10 +181,17 @@ export async function piSessionLaunch(
   const posix = ["bash", "zsh", "sh", "fish"].includes(family);
   const pinned = !!id && id !== PI_PROVIDERS_ONLY;
   if (pinned && !posix) throw new Error("Use a local bash, zsh, sh or fish shell for a Studio Pi account.");
+  const modelRefusal = userArgs[0] === "--model" && piSessionModelRefusal(id);
+  if (modelRefusal) throw new Error(modelRefusal);
   if (pinned && extra.some((arg) => arg === "--" || /^--(?:agent-dir|session-dir|models?|provider|api-key)(?:=|$)/.test(arg))) {
     throw new Error("Remove account or model overrides and -- from Pi startup flags before using a Studio Pi account.");
   }
   const program = await piProgram(binary);
+  if (!posix) {
+    return {
+      command: formatManualAgentStartup({ runtime: "pi", childArgv: [...program, ...extra, ...userArgs] }, program[0], family),
+    };
+  }
   const custom = extra.some((arg) => /^--(?:agent-dir|session-dir|api-key)(?:=|$)/.test(arg));
   const login = posix && !custom ? await piLoginArgs(id, cwd) : null;
   const argv = ["env"];
@@ -208,6 +215,7 @@ export async function piSessionLaunch(
   argv.push(...program, ...(login?.args ?? []), ...extra, ...userArgs);
   return {
     command: formatManualAgentStartup({ runtime: "pi", childArgv: argv }, "/usr/bin/env", family),
+    agentDir: login?.dir,
     release: login?.release,
   };
 }

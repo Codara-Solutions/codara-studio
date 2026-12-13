@@ -418,9 +418,8 @@ async function main() {
     assert.throws(() => summaries.readAntigravityConversationActivity(path.join(dir, "missing.db"), "idle"));
     console.log("PASS antigravity-presence: open conversation from the lock's name, agy's busy flag down the subagent tree");
 
-    // ── Antigravity stays the user's own CLI: never a managed agent family,
-    // a worker runtime or a session Codara tracks. It sleeps like the other
-    // terminal agents (agent hibernation). ──
+    // Antigravity can run in a visible session with the user's own CLI.
+    // Managed accounts and background worker runtimes remain separate.
     const listsOut = path.join(dir, "lists.cjs");
     await esbuild.build({
       stdin: {
@@ -441,9 +440,9 @@ async function main() {
     assert.ok(!Object.keys(lists.AGENT_FAMILIES).includes("antigravity"), "antigravity became a managed agent family");
     assert.equal(lists.isAgentRuntimeKind("antigravity"), false);
     assert.equal(lists.isAgentHibernationRuntime("antigravity"), true);
-    assert.ok(!lists.AGENT_SESSION_RUNTIMES.includes("antigravity"));
+    assert.ok(lists.AGENT_SESSION_RUNTIMES.includes("antigravity"));
     assert.equal(lists.isAgentRuntimeKind("claude"), true, "the check reads the real lists");
-    console.log("PASS antigravity is in none of the managed agent lists");
+    console.log("PASS antigravity supports visible sessions and stays outside managed agent lists");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

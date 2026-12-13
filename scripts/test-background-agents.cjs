@@ -179,10 +179,16 @@ test("an unknown or missing client is not called Claude; a Pi coordinator reads 
   assert.equal(label({}), "Background agent");
   assert.equal(label({ client: "gemini-cli" }), "Background agent");
   assert.equal(label({ client: "cursor" }), "Background agent");
+  assert.equal(label({ client: "pilot" }), "Background agent");
+  assert.equal(label({ client: "antigravity-cli" }), "Antigravity subagent");
+  assert.equal(label({ client: "agy" }), "Antigravity subagent");
+  assert.equal(label({ client: "grok" }), "Grok subagent");
+  assert.equal(label({ client: "codex" }), "Codex subagent");
+  assert.equal(label({ client: "pi-coding-agent" }), "Pi subagent");
   assert.equal(label({ client: "claude-code" }), "Claude subagent");
   const pi = { ...creatorCard(), runtime: "pi", agentLabel: "Pi" };
-  assert.equal(cards(mod, { worktrees: [worktree()], cards: [pi] })[0].agentLabel, "Cora subagent");
-  assert.equal(label({ paneId: "p-gone", client: "pi" }), "Cora subagent");
+  assert.equal(cards(mod, { worktrees: [worktree()], cards: [pi] })[0].agentLabel, "Pi subagent");
+  assert.equal(label({ paneId: "p-gone", client: "pi" }), "Pi subagent");
 });
 
 test("a background card wears its project's own colour, or none when the project has none", ({ mod }) => {

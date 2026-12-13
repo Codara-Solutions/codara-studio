@@ -154,13 +154,13 @@ function perAgentState(mod) {
     "a working agent's line carries its step, for the Catch-up panel",
   );
 
-  // A Cora chat is an agent too.
+  // Automation runs share the workspace status list.
   const withRun = lines(mod, {
     activity: [],
     runs: [{ id: "r1", workspaceId: "ws-a", title: "Fix login", status: "running", workerTasks: [], updatedAt: new Date(NOW).toISOString() }],
   });
   assert.equal(withRun["ws-a"][0].key, "run:r1");
-  assert.equal(withRun["ws-a"][0].name, "Cora · Fix login");
+  assert.equal(withRun["ws-a"][0].name, "Automation · Fix login");
   assert.equal(withRun["ws-a"][0].state, "working");
 }
 

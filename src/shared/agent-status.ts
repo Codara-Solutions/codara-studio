@@ -13,8 +13,8 @@ import type { NavigationTarget } from "./types";
 import type { WorkspaceStatusEntry } from "./workspace-status";
 
 /**
- * "pane:<paneId>" for an agent in a terminal pane, "run:<runId>" for a Cora
- * chat, "worktree:<workspaceId>" for the work done in a worktree the rail
+ * "pane:<paneId>" for an agent in a terminal pane, "run:<runId>" for an
+ * automation, "worktree:<workspaceId>" for the work done in a worktree the rail
  * shows, and "worktree:path:<hash>" for a worktree it does not (made outside
  * Codara), whoever does it (codara_workspace_status with `worktree`).
  */
@@ -74,7 +74,7 @@ export const AGENT_LINE_STATE_TONES: Record<AgentLineState, string> = {
 export interface AgentLine {
   key: AgentNoteKey;
   workspaceId: string;
-  /** "Claude Code · api", "Cora · Fix the login". */
+  /** "Claude Code · api", "Automation · Fix the login". */
   name: string;
   state: AgentLineState;
   /** The agent's own note, else what Codara saw it say or ask last. */
@@ -83,7 +83,7 @@ export interface AgentLine {
   fromNote: boolean;
   /** Which session it is: its card's title (for a terminal agent, its name in the Agents list). */
   task?: string;
-  /** The terminal tab the agent runs in; absent for a Cora chat. */
+  /** The terminal tab the agent runs in; absent for an automation. */
   tabTitle?: string;
   /** What its newest tool call of the turn does, in words; set while it works and its hooks say. */
   step?: string;

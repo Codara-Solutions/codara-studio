@@ -102,7 +102,9 @@ function runtimeOf(client: string | undefined): AgentBoardRuntime | null {
   if (name.includes("claude")) return "claude";
   if (name.includes("codex")) return "codex";
   if (name.includes("grok")) return "grok";
-  if (name === "cora" || name.startsWith("pi")) return "cora";
+  if (name === "agy" || name.includes("antigravity")) return "antigravity";
+  if (name === "pi" || name.startsWith("pi-")) return "pi";
+  if (name === "cora") return "cora";
   return null;
 }
 
@@ -136,9 +138,7 @@ export function backgroundAgentCards(input: BackgroundAgentInput): AgentBoardCar
       !isDefaultTabTitle(creatorCard.tabTitle) && creatorCard.tabTitle !== fromName
         ? creatorCard.tabTitle
         : null;
-    // A live Pi pane reads "pi"; the same coordinator later (pane gone) reads
-    // "cora" from its client name. Name both the same way.
-    const found = creatorCard?.source === "terminal" ? (creatorCard.runtime === "pi" ? "cora" : creatorCard.runtime) : runtimeOf(creator?.client);
+    const found = creatorCard?.source === "terminal" ? creatorCard.runtime : runtimeOf(creator?.client);
     const runtime = found ?? "claude";
     const noteAt = note?.entry.updatedAt ?? 0;
     const lastActivity = Math.max(worktree.createdAt, noteAt, worktree.headAt ?? 0);

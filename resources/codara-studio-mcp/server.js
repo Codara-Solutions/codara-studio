@@ -396,7 +396,7 @@ const SESSION_TOOLS = [
       required: ["brief", "runtime"],
       properties: {
         brief: { type: "string", maxLength: 60000 },
-        runtime: { type: "string", enum: ["claude", "codex"] },
+        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
         model: { type: "string", description: "Default the CLI's own." },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string" },
@@ -467,7 +467,7 @@ const SESSION_TOOLS = [
   {
     name: "codara_session_message",
     description:
-      "Send a follow-up to a finished or failed session you started; codara_session_wait then waits for the new turn.",
+      "Send a follow-up to a finished or failed session you started when its conversation is still verified. For Antigravity use its tab. Then codara_session_wait waits for the new turn.",
     inputSchema: {
       type: "object",
       required: ["id", "text"],

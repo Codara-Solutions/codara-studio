@@ -49,7 +49,10 @@ import type { MoneyRate } from "@shared/money";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
+import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
+import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { agentBoardApi } from "./areas/agent-board";
 import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
@@ -1184,8 +1187,12 @@ const api = {
       ipcRenderer.invoke("agent:deliver", request),
   },
   paneChat: {
+    info: (target: PaneChatInfoTarget): Promise<PaneChatInfo | null> => ipcRenderer.invoke("paneChat:info", target),
     read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
     act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
+    discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatEntry[]> => ipcRenderer.invoke("paneChat:discover", target),
+    models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
+    applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
   },
   pty: {
     spawn: (args: {

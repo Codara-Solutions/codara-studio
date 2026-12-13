@@ -43,6 +43,11 @@ const transcript_path = mcp && path.join(process.env.CLAUDE_CONFIG_DIR, "project
 function record(role, text) {
   if (!transcript_path) return;
   const row = { type: role, sessionId: session_id, cwd: process.cwd(), timestamp: new Date().toISOString(), message: { role, content: [{ type: "text", text }] } };
+  if (role === "assistant") {
+    row.effort = "high";
+    row.message.model = "claude-sonnet-5-5";
+    row.message.usage = { input_tokens: 18, output_tokens: 20, cache_read_input_tokens: 10, cache_creation_input_tokens: 2 };
+  }
   fs.appendFileSync(transcript_path, JSON.stringify(row) + "\n");
 }
 const hook = (hookName, payload) => {
@@ -99,9 +104,39 @@ if (!mcp) setTimeout(() => {
 let line = "";
 let waiting = 0;
 let picker = false;
+let sonnet = false;
+let high = false;
+function frame(lines, y) {
+  const pos = n => "\x1b[" + n + ";1H";
+  out("\x1b[2J" + Object.entries(lines).map(([row, line]) => pos(row) + line).join("") + "\x1b[" + y + ";3H");
+}
+function idle(reply = "") {
+  const rule = "─".repeat(process.stdout.columns);
+  const y = process.stdout.rows - 2;
+  frame({ 2: "❯ /model", 3: reply, [y-1]: rule, [y]: "❯ ", [y+1]: rule, [y+2]: "manual mode on · ? for shortcuts" }, y);
+}
+if (process.env.FIXTURE_MODELS) {
+  out("\x1b[?1049h");
+  idle();
+  process.stdout.on("resize", () => idle());
+}
 process.stdin.on("data", (data) => {
   const text = data.toString();
   if (text.includes("\x03")) process.exit(0);
+  if (process.env.FIXTURE_MODELS) {
+    fs.appendFileSync(HEARD, JSON.stringify(text) + "\n");
+    if (text === "\x1b") return idle();
+    if (text === "\x1b[B") sonnet = true;
+    if (text === "\x1b[C") high = true;
+    if (text === "s" && sonnet && high) return idle("⎿  Set model to Sonnet 5.5 for this session only with high effort");
+    return frame({
+      4: "▔".repeat(process.stdout.columns), 5: "Select model",
+      7: (sonnet ? "  " : "❯ ") + "1. Opus ✔   Opus 5.5 · Larger",
+      8: (sonnet ? "❯ " : "  ") + "2. Sonnet   Sonnet 5.5 · Smaller",
+      12: high ? "● High effort ←/→ to adjust" : "◐ Medium effort (default) ←/→ to adjust",
+      [process.stdout.rows]: "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+    }, sonnet ? 8 : 7);
+  }
   if (picker) {
     if (text.includes("\r")) {
       picker = false;
@@ -226,12 +261,56 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await cdp.detach();
 }
 
+test("Chat chooses a model and effort for this session only", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FIXTURE_MODELS = "1";
+  const { app, page } = await launch(env);
+  try {
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.keyboard.press("Control+t");
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat" }).click();
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    const model = page.getByRole("button", { name: "Change model", exact: true });
+    await expect(model).toBeEnabled({ timeout: 15_000 });
+    await composer.fill("Keep the pending message");
+    await model.click();
+    const dialog = page.getByRole("dialog", { name: "Session model" });
+    await expect(dialog.getByRole("button", { name: "Sonnet 5.5" })).toBeVisible();
+    await dialog.getByRole("button", { name: "Sonnet 5.5" }).click();
+    await dialog.getByRole("button", { name: "high", exact: true }).click();
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "model.png") });
+    await dialog.getByRole("button", { name: "Apply" }).click();
+    await expect(model).toContainText("Sonnet 5.5");
+    await expect(model).toContainText("high");
+    await expect(composer).toHaveValue("Keep the pending message");
+    const views = page.getByRole("group", { name: "Agent view" });
+    await views.getByRole("button", { name: "Terminal" }).click();
+    await views.getByRole("button", { name: "Chat" }).click();
+    await expect(model).toContainText("Sonnet 5.5");
+    await expect(model).toContainText("high");
+    const keys = (await readFile(join(home, "heard.log"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    const command = "\x1b[200~/model\x1b[201~\r";
+    expect(keys).toEqual([command, "\x1b", command, "\x1b[B", "\x1b[C", "s"]);
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Chat slash commands open the same Terminal and keep an unrelated draft", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
   test.setTimeout(90_000);
   const { root, home, env } = await setup();
   env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
   env.FIXTURE_SLASH_COMMANDS = "1";
+  const skills = join(root, "project", ".claude", "skills", "release-plan");
+  await mkdir(skills, { recursive: true });
+  await writeFile(join(skills, "SKILL.md"), "---\ndescription: Check release notes\n---\nPrivate body");
   const { app, page } = await launch(env);
   try {
     await page.keyboard.press("Control+t");
@@ -264,15 +343,45 @@ test("Chat slash commands open the same Terminal and keep an unrelated draft", a
     await expect(list).toHaveCount(0);
     await expect(composer).toHaveValue("Preserve this draft");
     expect(await heard()).toBe("");
+    await composer.fill("/rel");
+    const release = list.getByRole("option", { name: /release-plan/ });
+    await expect(release).toContainText("Check release notes");
+    await release.click();
+    await expect(composer).toHaveValue("/release-plan ");
+    for (const literal of ["@unknown-agent", "$unknown-skill"]) {
+      await composer.fill(literal);
+      await composer.press("Enter");
+      await expect(composer).toHaveValue(literal);
+      await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+      await composer.press("Escape");
+      await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
+      expect(await heard()).toBe("");
+    }
+    await composer.fill("@cl");
+    await list.getByRole("option", { name: /@claude/ }).click();
+    await expect(composer).toHaveValue(/codara_session_start.*"claude".*codara_session_wait/);
+    await composer.fill("Preserve this draft");
+    const native = page.getByRole("dialog", { name: "Session model" }).getByRole("button", { name: "Open Terminal" });
     await model.click();
-    await expect.poll(heard).toBe("/model\n");
+    await expect(native).toBeVisible();
+    expect(await heard()).toBe("");
+    await native.click();
     await expect(composer).toHaveCount(0);
     await expect(input).toBeFocused();
+    expect(await heard()).toBe("");
+    await input.pressSequentially("/model");
+    await input.press("Enter");
+    await expect.poll(heard).toBe("/model\n");
     await page.keyboard.press("Enter");
     await expect.poll(heard).toBe("/model\nselected\n");
     await open();
     await expect(composer).toHaveValue("Preserve this draft");
     await composer.press("Control+n");
+    await native.click();
+    await expect(input).toBeFocused();
+    expect(await heard()).toBe("/model\nselected\n");
+    await input.pressSequentially("/effort");
+    await input.press("Enter");
     await expect.poll(heard).toBe("/model\nselected\n/effort\n");
     await open();
     await expect(composer).toHaveValue("Preserve this draft");
@@ -288,8 +397,10 @@ test("Chat slash commands open the same Terminal and keep an unrelated draft", a
     await composer.fill("/");
     await composer.press("ArrowDown");
     await composer.press("Enter");
-    await expect.poll(heard).toBe("/model\nselected\n/effort\n/model fixture\n/effort\n");
-    await open();
+    await expect(native).toBeVisible();
+    await composer.press("Escape");
+    await expect(native).toHaveCount(0);
+    expect(await heard()).toBe("/model\nselected\n/effort\n/model fixture\n");
     await composer.fill("/stat");
     await list.getByRole("option", { name: /status/ }).click();
     await expect.poll(heard).toContain("/status\n");
@@ -373,6 +484,17 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     const reply = page.getByRole("article", { name: "Claude Code" });
     await expect(reply).toContainText("Both checks passed.", { timeout: 15_000 });
     const chat = page.locator(".pane-chat-body:visible");
+    await expect(page.locator(".pane-command-model")).toContainText("claude-sonnet-5-5", { timeout: 10_000 });
+    await composer.fill("/usage");
+    await expect(page.getByRole("option", { name: /\/usage/, selected: true })).toBeVisible();
+    await composer.press("Enter");
+    const details = page.getByRole("dialog", { name: "Session details" });
+    await expect(details).toContainText("last request");
+    await expect(details.locator("dd")).toHaveText(["claude-sonnet-5-5", "high", "50", "30", "10", "20"]);
+    expect(await readFile(join(home, "heard.log"), "utf8")).toBe("Check project order.\n");
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "details.png") });
+    await composer.press("Escape");
+    await expect(details).toHaveCount(0);
     for (const width of [1500, 960]) {
       await page.setViewportSize({ width, height: 850 });
       await expect(reply).toBeVisible();

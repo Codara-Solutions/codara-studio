@@ -27,7 +27,7 @@ export class CodexTerminalScreen {
     this.terminal.write(data, () => {
       if (revision !== this.revision) return;
       this.pending -= 1;
-      if (this.readState() === "idle") this.onIdleFrame?.();
+      if (this.onIdleFrame && this.readState() === "idle") this.onIdleFrame();
       if (!this.pending) for (const listener of this.frameListeners) listener(false);
     });
   }
@@ -66,7 +66,11 @@ export class CodexTerminalScreen {
   }
 
   idleAlternateFrame() {
-    if (this.state() !== "idle" || this.terminal.buffer.active.type !== "alternate") return null;
+    return this.state() === "idle" ? this.alternateFrame() : null;
+  }
+
+  alternateFrame() {
+    if (this.pending || this.disposed || this.terminal.buffer.active.type !== "alternate") return null;
     const { cursorX, cursorY } = this.terminal.buffer.active;
     return { cursorX, cursorY, cols: this.terminal.cols, rows: viewportRows(this.terminal) };
   }

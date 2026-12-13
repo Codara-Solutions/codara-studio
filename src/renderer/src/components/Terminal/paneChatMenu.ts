@@ -1,0 +1,55 @@
+import { AGENT_CLI_LABELS, type AgentCliToolId } from "@shared/agent-cli-updates";
+import { paneChatCommands } from "@shared/pane-chat-commands";
+import type { PaneChatEntry } from "@shared/pane-chat-discovery";
+
+export type ChatMenu = "button" | "typing" | "skills" | "delegate";
+export type ChatCommand = {
+  text: string;
+  description: string;
+  action: "model" | "usage" | "mcp" | "delegate" | "skills" | "insert" | "terminal";
+  agent?: AgentCliToolId;
+  hint?: string;
+};
+
+export function chatMenuItems(runtime: AgentCliToolId, menu: ChatMenu, text: string, entries: PaneChatEntry[],
+  installed: readonly AgentCliToolId[] | null): ChatCommand[] {
+  const filter = menu === "typing" ? text.toLowerCase() : "";
+  if (menu === "delegate" || filter.startsWith("@")) {
+    return (installed ?? []).filter(id => ("@" + id).startsWith(filter)).map(agent => ({
+      text: "@" + agent, description: AGENT_CLI_LABELS[agent], action: "insert", agent,
+    }));
+  }
+  const commands = paneChatCommands(runtime);
+  const local: ChatCommand[] = [
+    { text: "/skills", description: "Insert a skill or command", action: "skills" },
+    { text: "/delegate", description: "Ask another agent to help", action: "delegate" },
+    { text: "/mcp", description: "Manage MCP servers", action: "mcp" },
+  ];
+  const options: ChatCommand[] = commands.slice(0, -1).map(item => {
+    const picker = ["/model", "/effort", "/thinking"].includes(item.text);
+    const details = ["/usage", "/context"].includes(item.text);
+    const action = picker && ["codex", "claude", "pi"].includes(runtime) ? "model" :
+      details && runtime !== "antigravity" ? "usage" : "terminal";
+    return { ...item, action, hint: action === "terminal" ? "Terminal" : undefined };
+  });
+  if (!options.some(option => option.text === "/usage")) {
+    local.push({ text: "/usage", description: "Show session details", action: "usage" });
+  }
+  const custom: ChatCommand[] = entries.map(entry => ({
+    text: entry.insertText, description: entry.description || entry.name,
+    action: "insert", hint: entry.scope === "project" ? "Project" : "Personal",
+  }));
+  if (menu === "skills") return custom;
+  const all: ChatCommand[] = [...options, ...local, ...custom, { ...commands[commands.length - 1], action: "terminal" }];
+  return all.filter(item => item.text.toLowerCase().startsWith(filter) ||
+    filter.startsWith("/") && item.text.startsWith("$") && item.text.slice(1).toLowerCase().startsWith(filter.slice(1)));
+}
+
+// A delegation is an editable request to the current agent. The parent
+// retains its instructions, permission checks and ownership of the child.
+export function insertChatCommand(item: ChatCommand, draft: string): string {
+  const prefix = item.agent
+    ? `Use codara_session_start with runtime "${item.agent}" and wait for the result with codara_session_wait. Task: `
+    : item.text + " ";
+  return prefix + draft;
+}

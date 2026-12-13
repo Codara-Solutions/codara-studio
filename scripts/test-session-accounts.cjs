@@ -284,6 +284,7 @@ async function testAutomatic({ fixture, home, guard, id, cwd, entry, env, piLogi
   try {
     assert.doesNotMatch(launch.command, /FAKE_|--models?'/);
     assert.match(launch.command, /PI_CODING_AGENT_DIR=/);
+    assert.ok(launch.agentDir && launch.command.includes("PI_CODING_AGENT_DIR=" + launch.agentDir));
     assert.ok(launch.command.includes("'" + node + "' '" + pi + "' '--session-dir'"));
     assert.ok(launch.command.endsWith("'--no-prompt-templates' '--session' 'abc'"));
   } finally {

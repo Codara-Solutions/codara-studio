@@ -8,6 +8,7 @@ export interface PaneTranscript {
   messages: IndexedMessage[];
   complete: boolean;
   removed: IndexedMessage[];
+  piFinal?: boolean;
 }
 
 // Keep links through tools and other non-prose entries. Pi can even switch
@@ -19,6 +20,7 @@ export interface TranscriptEntry {
   rollback?: number;
   linkOnly?: boolean;
   imagePrompt?: boolean;
+  piFinal?: boolean;
 }
 
 type RecordValue = Record<string, unknown>;
@@ -44,11 +46,10 @@ function validateMessage(value: unknown): void {
 }
 
 export function transcriptEntry(
-  line: string, runtime: FileRuntime, state: TranscriptState,
+  line: string, runtime: FileRuntime, state: TranscriptState, row: unknown = JSON.parse(line),
 ): TranscriptEntry | null {
   // The index parsers deliberately ignore malformed JSON. A gap here could
   // instead be mistaken for an unsend, so validate before using them.
-  const row: unknown = JSON.parse(line);
   if (!record(row) || typeof row.type !== "string") throw new Error("Invalid transcript entry");
   const entry: TranscriptEntry = {};
   if (runtime === "codex" && row.type === "event_msg") {
@@ -76,6 +77,7 @@ export function transcriptEntry(
     if (row.type === "message") {
       if (!record(row.message) || typeof row.message.role !== "string") throw new Error("Invalid Pi message");
       if (row.message.role === "user" || row.message.role === "assistant") validateMessage(row.message);
+      entry.piFinal = row.message.role === "assistant" && row.message.stopReason === "stop";
     }
     if ("id" in row || "parentId" in row) entry.id = link(row.id);
     if ("parentId" in row) entry.parent = row.parentId === null ? null : link(row.parentId);
@@ -97,7 +99,9 @@ export function transcriptEntry(
   if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
   }
-  return entry.message || entry.id || entry.imagePrompt ? entry : null;
+  // A tool result or an empty error can follow the last visible text.
+  if (entry.piFinal && !entry.message) entry.piFinal = false;
+  return entry.message || entry.id || entry.imagePrompt || entry.piFinal !== undefined ? entry : null;
 }
 
 const MAX_MESSAGES = 120;
@@ -124,12 +128,15 @@ function trim(messages: IndexedMessage[]): boolean {
   return full;
 }
 
-export function projectHistory(entries: TranscriptEntry[], complete: boolean): PaneTranscript {
+export function projectHistory<T extends TranscriptEntry>(
+  entries: T[], complete: boolean, visitActive?: (entry: T) => void,
+): PaneTranscript {
   const messages: IndexedMessage[] = [];
   const removed: IndexedMessage[] = [];
   const pending: IndexedMessage[] = [];
   let parent: string | null | undefined;
   let turns = 0;
+  let piFinal: boolean | undefined;
   // Follow the latest leaf backwards. Commit a skipped group only after
   // finding its fork point or the user prompt for the rolled-back turn.
   for (let index = entries.length - 1; index >= 0; index--) {
@@ -151,10 +158,12 @@ export function projectHistory(entries: TranscriptEntry[], complete: boolean): P
     } else {
       removed.push(...pending);
       pending.length = 0;
+      visitActive?.(entries[index]);
+      piFinal ??= entries[index].piFinal;
       if (message) messages.push(message);
       parent = next;
     }
   }
   trim(removed);
-  return { messages, complete: trim(messages) && complete && !parent && !turns, removed };
+  return { messages, complete: trim(messages) && complete && !parent && !turns, removed, piFinal };
 }
