@@ -175,7 +175,7 @@ test("a settled question or one whose target is gone is not pinned", () => {
   const isGone = (e) => e.id === gone.id;
   const sections = build([settled, gone], { isGone });
   assert.deepEqual(sections.map((s) => s.key), ["history"]);
-  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 0 });
+  assert.deepEqual(V.filterCounts([settled, gone], { now: NOW, mutes: [], isGone }), { "needs-you": 0, unread: 0, failed: 0 });
 });
 
 test("the badge, the Needs you tab and the pinned header always agree", () => {
@@ -329,8 +329,36 @@ test("rows that left the main list are in History, folded at the bottom with a c
     assert.ok(!build(entries, { isGone, filter }).some((s) => s.key === "history"), filter);
   }
   // Only the main list counts.
-  assert.deepEqual(V.filterCounts(entries, { now: NOW, mutes: [], isGone }), { "needs-you": 1, unread: 2 });
+  assert.deepEqual(V.filterCounts(entries, { now: NOW, mutes: [], isGone }), { "needs-you": 1, unread: 2, failed: 1 });
   assert.deepEqual(S.countCenter(entries, [], NOW, isGone), { unread: 2, needsYou: 1, notable: 1 });
+});
+
+test("search reaches stack children, past messages, renamed workspaces and History", () => {
+  const first = row({ body: "Cleanup" });
+  const child = row({ title: "Claude Code finished · client", earlier: ["Fixed [cache]"] });
+  const history = row({ read: true, body: "Fixed parser", workspaceName: "old name" });
+  const entries = [first, child, history];
+  const search = (value) => V.searchEntries(entries, WORKSPACES, value);
+  assert.equal(search("  "), entries);
+  assert.deepEqual(search(" client   API  [cache] "), [child]);
+  assert.deepEqual(search("api parser"), [history]);
+  assert.deepEqual(search("old name"), []);
+  assert.deepEqual(search("cleanup parser"), []);
+  assert.deepEqual(sectionIds(build(search("fixed"))), [["d0", [child.id]], ["history", [history.id]]]);
+});
+
+test("Failed counts current failures and keeps prior ones in History for both groupings", () => {
+  const failures = ["git.ci-failed", "run.failed", "terminal.agent.failed", "automation.failed"].map((kind) => row({ kind }));
+  const seen = row({ kind: "automation.failed", read: true });
+  const entries = [...failures, seen, question({}), row({})];
+  assert.equal(V.filterCounts(entries, { now: NOW, mutes: [] }).failed, 4);
+  for (const grouping of ["workspace", "time"]) {
+    const sections = build(entries, { filter: "failed", grouping });
+    assert.deepEqual(sectionIds(sections), [
+      [grouping === "workspace" ? "ws:w1" : "d0", failures.map((entry) => entry.id)],
+      ["history", [seen.id]],
+    ]);
+  }
 });
 
 test("the read toggle is offered only where it changes what the list shows", () => {

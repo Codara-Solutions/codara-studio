@@ -1544,12 +1544,12 @@ export interface AppPreferences {
   // Background auto-fetch (src/main/git-auto-fetch.ts): one `git fetch` per
   // unique repository across every local workspace, on a timer. Default on.
   gitAutoFetchEnabled?: boolean;
+  // Website event stream. Direct GitHub polling and Git fetch work without it.
+  githubLiveEvents?: boolean;
   // Minutes between auto-fetch passes per repository (see
   // GIT_AUTO_FETCH_INTERVAL_PRESETS). Stretched ×5 while the machine is idle.
   gitAutoFetchIntervalMinutes?: number;
-  // When on, a fetch that brings in commits authored by someone other than
-  // the local git user (user.email) raises one grouped "teammate pushed"
-  // notification per repository. Default on; requires auto-fetch.
+  // GitHub identifies the pusher. Group teammate alerts per repository.
   notifyTeammatePushes?: boolean;
   // When on, a pull request opened by someone else on a watched repository
   // raises one notification per PR. Default on; requires auto-fetch and a
@@ -1751,6 +1751,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   remoteAccessEnabled: false,
   machinesEnabled: true,
   gitAutoFetchEnabled: true,
+  githubLiveEvents: true,
   gitAutoFetchIntervalMinutes: DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   notifyTeammatePushes: true,
   notifyPullRequests: true,

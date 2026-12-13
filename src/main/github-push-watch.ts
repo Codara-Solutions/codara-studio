@@ -12,7 +12,7 @@ import { checkoutRemote, checkoutRemoteUrl } from "./git-checkout-remote";
 import { runGit } from "./git-exec";
 import { createLimiter, workQueueRelevantFingerprint } from "./github-work-queue";
 import { endCenterSource, publish, rearm, type PublishInput } from "./notify";
-import { getPreferenceCached } from "./preferences-store";
+import { getPreferenceCached, onPreferenceChange } from "./preferences-store";
 import { loadState, onStateSaved } from "./storage";
 import { subscribeToEvents } from "./sse-client";
 
@@ -75,6 +75,7 @@ export interface GitHubPushWatchDependencies {
   ): Promise<{ stdout: string; stderr: string }>;
   /** The GitHub token to authenticate with, or null when `gh` is signed out. */
   getToken(): Promise<string | null>;
+  onPreferenceChange: typeof onPreferenceChange;
   subscribe: typeof subscribeToEvents;
   nudgeRepos(cwds: string[]): void;
   httpGet(url: string, headers: Record<string, string>): Promise<HttpResponse>;
@@ -98,6 +99,7 @@ function productionDependencies(): GitHubPushWatchDependencies {
   return {
     loadState,
     onStateSaved,
+    onPreferenceChange,
     subscribe: subscribeToEvents,
     nudgeRepos: (cwds) => { void import("./git-auto-fetch").then((m) => m.nudgeGitAutoFetchNow(cwds)); },
     runGit,
@@ -440,7 +442,8 @@ async function rebuildRepoTable(state: AppState): Promise<void> {
 }
 
 function syncEventSubscription(): void {
-  const keys = deps.getPreference("gitAutoFetchEnabled") === false ? [] : [...repos.keys()].sort();
+  const live = deps.getPreference("gitAutoFetchEnabled") !== false && deps.getPreference("githubLiveEvents") !== false;
+  const keys = live ? [...repos.keys()].sort() : [];
   const fingerprint = keys.join("\n");
   if (fingerprint === eventFingerprint) return;
   stopEvents?.();
@@ -888,6 +891,9 @@ export async function startGitHubPushWatch(
   deps = { ...productionDependencies(), ...overrides };
   limiter = createLimiter(GITHUB_PUSH_WATCH_CONCURRENCY);
   unsubscribes.push(
+    deps.onPreferenceChange((key) => {
+      if (key === "gitAutoFetchEnabled" || key === "githubLiveEvents") syncEventSubscription();
+    }),
     deps.onStateSaved((state) => {
       const fingerprint = workQueueRelevantFingerprint(state);
       if (fingerprint === lastFingerprint) return;

@@ -207,11 +207,23 @@ you start yourself is held off too. See
 
 ## Network
 
-The app talks to `https://studio.codarasolutions.com` for update checks and a
-stream that announces new releases, to the sign-in providers you use, if you
-turn on remote access, to the Codara relay, and, when you share a page as a
-link, to the Codara share service: only the page you chose, after you click
-Share, and the list, expiry and delete calls of Settings, Workspace, Shared pages. While
+Packaged builds check `https://studio.codarasolutions.com` for updates and
+listen for new releases. Development builds skip the updater.
+
+**Settings → Git → Remotes → Live GitHub events** is on by default. When
+background fetch is on, Studio sends your GitHub CLI token and up to 32
+watched repository names to `studio.codarasolutions.com/api/github/events`
+over HTTPS. The website checks access with GitHub. For repositories with the
+GitHub App installed, it can send Studio push and pull request details such
+as the author, branch, commit IDs and PR title. This can trigger a fetch
+even if you mute alerts. Turn off Live GitHub events to keep scheduled
+fetches and direct GitHub checks without this connection. The GitHub App
+stays installed until you change its settings on GitHub.
+
+Studio also connects to the sign-in providers you use and, if you turn on
+remote access, to the Codara relay. The Codara share service receives only
+the page you chose after you click Share, and the list, expiry and delete
+calls of Settings, Workspace, Shared pages. While
 the Share prompt prepares a page, it downloads the libraries, stylesheets and
 fonts that page itself loads from cdnjs, jsDelivr, unpkg or Google Fonts, to
 embed them; nothing of yours is sent with those requests. **Send feedback**

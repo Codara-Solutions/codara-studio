@@ -452,9 +452,9 @@ function TriggerForm({
             />
           </Field>
           <Hint>
-            Watches this workspace's repository. Local moves are noticed within ~20 seconds;
-            pushes are noticed by the background fetch within a few minutes, or in seconds
-            with the{" "}
+            Studio checks local branches about every 20 seconds. Background fetch picks up
+            pushes at your chosen interval. For faster updates, turn on Live GitHub events
+            in Git settings and install the{" "}
             <a
               href="https://github.com/apps/codara-studio/installations/new"
               onClick={(e) => {
@@ -466,7 +466,7 @@ function TriggerForm({
             >
               Codara Studio GitHub App
             </a>{" "}
-            installed on your account.
+            on this repository.
           </Hint>
         </Group>
       )}

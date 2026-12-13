@@ -438,6 +438,7 @@ function normalize(
       typeof src.gitAutoFetchEnabled === "boolean"
         ? src.gitAutoFetchEnabled
         : DEFAULT_PREFERENCES.gitAutoFetchEnabled,
+    githubLiveEvents: typeof src.githubLiveEvents === "boolean" ? src.githubLiveEvents : DEFAULT_PREFERENCES.githubLiveEvents,
     gitAutoFetchIntervalMinutes: normalizeAutoFetchInterval(src.gitAutoFetchIntervalMinutes),
     notifyTeammatePushes:
       typeof src.notifyTeammatePushes === "boolean"
