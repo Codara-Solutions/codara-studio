@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import type { PaneChatSnapshot, PaneChatStep } from "@shared/pane-chat";
+import { COMPACTING_CONTEXT, type PaneChatSnapshot, type PaneChatStep } from "@shared/pane-chat";
 import type { SessionTranscriptMessage } from "@shared/session-search";
 import { sessionResults } from "@shared/session-results";
 import CopyMessageControl from "../chat/CopyMessageControl";
@@ -9,6 +9,7 @@ import PaneChatFiles from "./PaneChatFiles";
 import "./pane-chat-timeline.css";
 
 const paths = {
+  compact: "M3 3h14M3 17h14M10 4v4m-3-3 3 3 3-3M10 16v-4m-3 3 3-3 3 3",
   command: "m3 5 5 5-5 5m7 0h7",
   read: "M4 2h8l4 4v12H4z M11 2v5h5M7 10h6m-6 4h4",
   search: "M15 8.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Zm-2 5 5 5",
@@ -35,27 +36,38 @@ export function Elapsed({ start, precise }: { start: number; precise?: boolean }
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  return <span className="chat-elapsed" aria-live="off">{duration(now - start, precise)}</span>;
+  return <span className="chat-elapsed" aria-live="off">{!precise && now - start < 1000 ? "<1s" : duration(now - start, precise)}</span>;
 }
 
-const Step = React.memo(function Step({ step, live }: { step: PaneChatStep; live: boolean }) {
+function repeats(step: PaneChatStep, next: PaneChatStep) {
+  return !step.output && !next.output && step.status === next.status && (step.status === "done" || step.status === "unknown") &&
+    step.kind === next.kind && step.title === next.title && step.detail === next.detail && step.after === next.after;
+}
+
+const Step = React.memo(function Step({ step, live, count }: { step: PaneChatStep; live: boolean; count: number }) {
   const [open, setOpen] = useState(false);
   const title = [step.title, step.detail].filter(Boolean).join(" ");
   const running = live && step.status === "running";
   const error = step.status === "error";
+  const output = step.output?.trim() !== title ? step.output : undefined;
+  const summary = <>
+    <ActivityIcon kind={step.kind} />
+    <span className="chat-step-text">{step.title}{step.detail && <span> {step.detail}</span>}</span>
+    {count > 1 && <span className="chat-step-count">×{count}</span>}
+    {error && <span className="chat-step-error">Failed</span>}
+    {running && <span className="chat-step-running">Running</span>}
+    {count === 1 && step.durationMs != null && step.durationMs >= 100 &&
+      <span className="chat-elapsed">{duration(step.durationMs, true)}</span>}
+  </>;
+  if (!output) return <div className="chat-step-label" title={title}>{summary}</div>;
   return <div className="chat-step">
     <button type="button" className="chat-step-title" onClick={() => setOpen(!open)} aria-expanded={open} title={title}>
-      <ActivityIcon kind={step.kind} />
-      <span className="chat-step-text">{step.title}{step.detail && <span> {step.detail}</span>}</span>
-      {error && <span className="chat-step-error">Failed</span>}
-      {running && <span>Running</span>}
-      {step.durationMs != null && step.durationMs >= 100 && <span className="chat-elapsed">{duration(step.durationMs, true)}</span>}
-      <span className="chat-step-more">{open ? "Hide" : "Details"}</span>
+      {summary}
+      <span className="chat-step-more" aria-hidden="true" />
     </button>
     {open && <div className="chat-step-detail">
-      <CopyMessageControl text={step.output || title} />
-      <pre>{title}</pre>
-      {step.output && <pre>{step.output}</pre>}
+      <CopyMessageControl text={output} />
+      <pre>{output}</pre>
     </div>}
   </div>;
 });
@@ -73,9 +85,13 @@ interface Props {
 }
 
 export function Working({ start, activity }: Pick<Props, "start" | "activity">) {
+  const compacting = activity === COMPACTING_CONTEXT;
   return <div className="chat-working">
-    <div className="chat-work-heading" role="status">Working{start ? <> for <Elapsed start={start} /></> : "…"}</div>
-    {activity && <div className="chat-step-current"><ActivityIcon kind="tool" />{activity}</div>}
+    <div className="chat-work-heading" role="status">
+      {compacting ? COMPACTING_CONTEXT
+        : <>Working{start ? <> for <Elapsed start={start} /></> : "…"}</>}
+    </div>
+    {activity && !compacting && <div className="chat-step-current"><ActivityIcon kind="tool" />{activity}</div>}
   </div>;
 }
 
@@ -98,6 +114,9 @@ export default function PaneChatTimeline({ messages, turns, live, visible = true
     const key = offset + i + ":" + user.at;
     const work: React.ReactNode[] = [];
     let cursor = 0;
+    let grouped = 0;
+    const last = steps.at(-1);
+    const compacting = active && (activity === COMPACTING_CONTEXT || last?.kind === "compact" && last.status === "running");
     for (let j = i; j < end; j++) {
       if (j === first && (j < final || active)) rows.push(renderMessage(messages[j], j));
       else if (j > i && (j < final || active)) work.push(
@@ -106,22 +125,31 @@ export default function PaneChatTimeline({ messages, turns, live, visible = true
         </div>
       );
       while (cursor < steps.length && (steps[cursor].after ?? i) <= j) {
+        const from = cursor;
         const step = steps[cursor++];
-        work.push(<Step key={"step:" + step.id} step={step} live={active} />);
+        if (compacting && step === last && step.kind === "compact" && step.status === "running") continue;
+        while (cursor < steps.length && repeats(step, steps[cursor])) cursor++;
+        grouped += cursor - from - 1;
+        work.push(<Step key={"step:" + step.id} step={step} live={active} count={cursor - from} />);
       }
     }
     const ended = messages[final].at;
     const elapsed = ended && user.at && ended - user.at >= 1000 ? duration(ended - user.at) : null;
     const count = work.length;
-    const label = count + (count === 1 ? " step" : " steps");
+    const total = count + grouped;
+    const label = total + (total === 1 ? " step" : " steps");
     const failed = steps.filter(s => s.status === "error").length;
     if (active) {
       rows.push(<div className="chat-work" key={"live" + key}>
-        {visible && <Working start={start || user.at || undefined} activity={steps.length ? null : activity} />}
+        {visible && <Working start={start || user.at || undefined}
+          activity={compacting ? COMPACTING_CONTEXT : steps.length ? null : activity} />}
         {count > 5 && <details className="chat-work-fold" key="earlier">
           <summary>{count - 4} earlier steps</summary>{work.slice(0, -4)}
         </details>}
         {count > 5 ? work.slice(-4) : work}
+        {compacting && <div className="chat-step-current">
+          <ActivityIcon kind="compact" />Summarizing earlier messages to make room.
+        </div>}
       </div>);
     } else {
       if (count) rows.push(<details className="chat-work chat-work-fold" key={"past" + key}>

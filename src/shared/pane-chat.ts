@@ -46,9 +46,11 @@ export interface PaneChatDelegate {
   brief: string;
 }
 
+export const COMPACTING_CONTEXT = "Compacting context";
+
 export interface PaneChatStep {
   id: string;
-  kind: "command" | "read" | "edit" | "search" | "tool";
+  kind: "command" | "read" | "edit" | "search" | "tool" | "compact";
   title: string;
   detail?: string;
   output?: string;
