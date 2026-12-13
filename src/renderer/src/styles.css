@@ -14,11 +14,12 @@
   --panel-2: #201e1b;
   --panel-3: #292724;
 
-  /* Ink */
+  /* Even the quietest text needs 4.5:1 on the raised face (--panel-3).
+     Keep these and the panel colors in hex for workspace accent resolution. */
   --ink: #f4f3f1;
   --ink-dim: #bdbcb8;
-  --muted: #7c7a75;
-  --muted-2: #5a5853;
+  --muted: #9e9c95;
+  --muted-2: #908e88;
 
   /* Rules */
   --rule: #34332f;
@@ -136,8 +137,8 @@
      workspace/status accents retain their intended chroma. */
   --hover: color-mix(in oklab, var(--ink) 5%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
-  --focus-ring: 0 0 0 1px color-mix(in oklch, var(--accent) 70%, transparent),
-                0 0 0 3px color-mix(in oklch, var(--accent) 22%, transparent);
+  --focus-ring: 0 0 0 1px var(--accent-text),
+                0 0 0 3px color-mix(in oklab, var(--accent-text) 14%, transparent);
   --shadow-1: 0 1px 0 oklch(1 0 0 / 0.02), 0 8px 22px rgba(0, 0, 0, 0.28);
   --shadow-2: 0 1px 0 oklch(1 0 0 / 0.03), 0 18px 44px rgba(0, 0, 0, 0.36);
   --shadow-glow: 0 0 0 1px var(--accent-edge),
@@ -189,11 +190,13 @@
                          bottom, so it never bends around a rounded corner.
                          The current row of a list is a tint, not a bar. */
   --group-surface: color-mix(in oklab, var(--ink) 4%, var(--panel));
-  --group-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
+  --group-shadow: inset 0 1px 0 rgb(255 255 255 / 0.035), 0 1px 4px rgb(0 0 0 / 0.18);
   --group-hair: color-mix(in oklab, var(--ink) 9%, transparent);
   --group-veil: color-mix(in oklab, var(--ink) 4%, transparent);
   --raise-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
-  --pane-focus-edge: color-mix(in oklch, var(--accent) 45%, transparent);
+  --pane-focus-edge: color-mix(in oklab, var(--accent-text) 45%, transparent);
+  --segment-track: color-mix(in oklab, var(--bg) 88%, #000);
+  --segment-face: var(--panel-3);
   --mark-width: 3px;
   --mark-inset: 7px;
 
@@ -249,19 +252,19 @@
   --glass-blur: calc(3px * var(--glass-blur-scale, 1));
   --glass-blur-strong: calc(10px * var(--glass-blur-scale, 1));
   --glass-blur-faint: calc(3px * var(--glass-blur-scale, 1));
-  --glass-saturate: 1.7;
+  --glass-saturate: 1.4;
   /* Rim lit from the top left: a bright 1px line on the top and left edges,
      a fainter violet one on the bottom and right, and a cool hairline all
      around, painted as inset box-shadows (not a pseudo-element) so it stays
      pinned on scrollable surfaces like tall menus. */
-  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.45), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.28);
-  --glass-edge-lo: inset 0 0 0 1px oklch(0.9 0.05 220 / 0.12);
-  --glass-bloom: inset 0 0 28px oklch(0.9 0.06 250 / 0.09);
+  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.31), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.18);
+  --glass-edge-lo: inset 0 0 0 1px color-mix(in oklab, var(--ink) 8%, transparent);
+  --glass-bloom: inset 0 0 28px color-mix(in oklab, var(--ink) 6%, transparent);
   /* A diagonal glare from the lit corner, and a faint violet glint in the
      opposite one. */
   --glass-sheen: linear-gradient(135deg, oklch(1 0 0 / 0.13), transparent 32%, transparent 68%, oklch(0.8 0.1 300 / 0.07));
-  --glass-border: oklch(1 0 0 / 0.20);
-  --glass-shadow: 0 18px 48px oklch(0 0 0 / 0.42), 0 0 0 0.5px oklch(1 0 0 / 0.06);
+  --glass-border: color-mix(in oklab, var(--ink) 15%, transparent);
+  --glass-shadow: 0 18px 48px rgb(0 0 0 / 0.36), 0 3px 10px rgb(0 0 0 / 0.18);
   /* Refraction lens (SVG feDisplacementMap chain in index.html): bends the
      backdrop at the rim only, with a chromatic fringe. Kept as a token so
      surfaces can opt out. */
@@ -285,14 +288,14 @@
        --modal-scrim: the one dim behind every modal dialog, per theme, with
          glass on or off. --palette-scrim is the lighter dim behind palettes
          (Quick Open, the run switcher, search), which stay in context. */
-  --glass-bg-read: color-mix(in oklab, var(--bg) min(calc(46% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-read: color-mix(in oklab, var(--bg) min(calc(60% * var(--glass-veil-scale, 1)), 98%), transparent);
   --glass-blur-read: calc(14px * var(--glass-blur-scale, 1));
-  --glass-saturate-read: 1.7;
-  --glass-bg-menu: color-mix(in oklab, var(--bg) min(calc(20% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-blur-menu: calc(6px * var(--glass-blur-scale, 1));
+  --glass-saturate-read: 1.25;
+  --glass-bg-menu: color-mix(in oklab, var(--bg) min(calc(36% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-blur-menu: calc(8px * var(--glass-blur-scale, 1));
   --modal-scrim: rgb(0 0 0 / 0.45);
   --palette-scrim: rgb(0 0 0 / 0.24);
-  --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.10), transparent 35%, transparent 70%, oklch(0.8 0.1 300 / 0.06));
+  --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.08), transparent 35%, transparent 70%, oklch(0.8 0.1 300 / 0.04));
   --glass-muted: color-mix(in oklab, var(--muted) 62%, var(--ink-dim));
   /* --glass-tone-*: a brightness step at the end of each tier's backdrop
        filter, 1 being neutral. A thin fill needs the backdrop dimmed (lifted
@@ -302,7 +305,7 @@
   --glass-tone-menu: 0.7;
   --glass-tone-read: 0.62;
   --glass-tone-panel: 0.6;
-  --glass-bg-panel: color-mix(in oklab, var(--panel-2) min(calc(42% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-panel: color-mix(in oklab, var(--panel-2) min(calc(52% * var(--glass-veil-scale, 1)), 98%), transparent);
 }
 
 /* Light glass: higher fill opacity (thin white glass goes milky, not smoky),
@@ -312,21 +315,22 @@
 :root[data-theme-mode="light"] {
   --glass-bg-strong: color-mix(in oklab, var(--panel) min(calc(42% * var(--glass-veil-scale, 1)), 98%), transparent);
   --glass-bg-faint: color-mix(in oklab, var(--panel) min(calc(28% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.95), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.35);
-  --glass-edge-lo: inset 0 0 0 1px oklch(1 0 0 / 0.4);
-  --glass-bloom: inset 0 0 28px oklch(0.95 0.04 250 / 0.3);
+  --glass-edge-hi: inset 1px 1px 0 oklch(1 0 0 / 0.92), inset -1px -1px 0 oklch(0.85 0.08 280 / 0.16);
+  --glass-edge-lo: inset 0 0 0 1px oklch(1 0 0 / 0.35);
+  --glass-bloom: inset 0 0 28px rgb(255 255 255 / 0.28);
   --glass-sheen: linear-gradient(135deg, oklch(1 0 0 / 0.6), transparent 35%, transparent 70%, oklch(0.9 0.06 300 / 0.25));
   --glass-border: color-mix(in oklab, var(--ink) 12%, transparent);
-  --glass-shadow: 0 18px 48px oklch(0 0 0 / 0.14);
-  --glass-bg-read: color-mix(in oklab, var(--panel) min(calc(66% * var(--glass-veil-scale, 1)), 98%), transparent);
-  --glass-bg-menu: color-mix(in oklab, var(--panel) min(calc(36% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-shadow: 0 18px 48px color-mix(in oklab, var(--ink) 13%, transparent),
+                  0 3px 10px color-mix(in oklab, var(--ink) 7%, transparent);
+  --glass-bg-read: color-mix(in oklab, var(--panel) min(calc(74% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-menu: color-mix(in oklab, var(--panel) min(calc(52% * var(--glass-veil-scale, 1)), 98%), transparent);
   --modal-scrim: rgb(30 28 24 / 0.18);
   --palette-scrim: rgb(30 28 24 / 0.07);
   --glass-specular: linear-gradient(135deg, oklch(1 0 0 / 0.5), transparent 40%, transparent 72%, oklch(0.9 0.06 300 / 0.2));
   --glass-tone-menu: 1.12;
   --glass-tone-read: 1.12;
   --glass-tone-panel: 1.15;
-  --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(50% * var(--glass-veil-scale, 1)), 98%), transparent);
+  --glass-bg-panel: color-mix(in oklab, var(--panel) min(calc(64% * var(--glass-veil-scale, 1)), 98%), transparent);
 }
 
 /* Soft depth on paper: a group is a lighter paper card with an ink-tinted
@@ -334,8 +338,10 @@
 :root[data-theme-mode="light"] {
   --group-surface: color-mix(in oklab, var(--panel) 55%, #fff);
   --group-veil: oklch(1 0 0 / 0.5);
-  --group-shadow: 0 1px 2px color-mix(in oklab, var(--ink) 8%, transparent);
+  --group-shadow: var(--lift-hi), 0 1px 3px color-mix(in oklab, var(--ink) 10%, transparent);
   --raise-shadow: 0 1px 4px color-mix(in oklab, var(--ink) 14%, transparent);
+  --segment-track: var(--panel-2);
+  --segment-face: var(--group-surface);
 }
 
 /* On a dark palette a group is a step lighter than the panel, so the
@@ -386,12 +392,12 @@
   --bg: #1e1e2e;
   --panel: #242437;
   --panel-2: #313244;
-  --panel-3: #45475a;
+  --panel-3: #3d3f53;
 
-  --ink: #cdd6f4;
-  --ink-dim: #bac2de;
-  --muted: #9399b2;
-  --muted-2: #6c7086;
+  --ink: #dbe2fb;
+  --ink-dim: #c1c9e6;
+  --muted: #b1b8d2;
+  --muted-2: #a7aec8;
 
   --rule: #45475a;
   --rule-strong: #585b70;
@@ -412,9 +418,9 @@
   --panel-3: #424860;
 
   --ink: #f6f7fc;
-  --ink-dim: #c3c8dc;
-  --muted: #a1a8c3;
-  --muted-2: #818caf;
+  --ink-dim: #cdd3e7;
+  --muted: #b9c0da;
+  --muted-2: #b0b8d3;
 
   --rule: #41465d;
   --rule-strong: #656e91;
@@ -434,16 +440,16 @@
   --panel-2: #2c313a;
   --panel-3: #353b45;
 
-  --ink: #abb2bf;
-  --ink-dim: #9da5b4;
-  --muted: #7f848e;
-  --muted-2: #5c6370;
+  --ink: #d6dae2;
+  --ink-dim: #bcc3ce;
+  --muted: #abb3c0;
+  --muted-2: #9ea6b4;
 
   --rule: #3e4451;
   --rule-strong: #5c6370;
   --rule-soft: #2c313a;
 
-  --danger: #e06c75;
+  --danger: #eb7f88;
   --ok: #98c379;
   --info: #61afef;
   --warn: #e5c07b;
@@ -507,17 +513,17 @@
 
   --ink: #211f1a;
   --ink-dim: #4a473f;
-  --muted: #7a766b;
-  --muted-2: #9c978a;
+  --muted: #58554a;
+  --muted-2: #635f54;
 
   --rule: #dcd7c9;
   --rule-strong: #c2bcab;
   --rule-soft: #ece9e0;
 
   --danger: #c0392b;
-  --ok: #4e8a3c;
+  --ok: #3e7330;
   --info: #2e6f9e;
-  --warn: #b8790a;
+  --warn: #925c07;
 
   --hover: color-mix(in oklab, var(--ink) 5%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 9%, transparent);
@@ -538,12 +544,12 @@
   --bg: #ffffff;
   --panel: #f6f8fa;
   --panel-2: #eaeef2;
-  --panel-3: #d0d7de;
+  --panel-3: #dae0e6;
 
   --ink: #1f2328;
   --ink-dim: #424a53;
-  --muted: #656d76;
-  --muted-2: #818b98;
+  --muted: #505863;
+  --muted-2: #59626c;
 
   --rule: #d1d9e0;
   --rule-strong: #afb8c1;
@@ -573,19 +579,19 @@
   --panel-2: #f2e9e1;
   --panel-3: #e4ddd5;
 
-  --ink: #575279;
-  --ink-dim: #6e6a86;
-  --muted: #797593;
-  --muted-2: #9893a5;
+  --ink: #403b5f;
+  --ink-dim: #514d69;
+  --muted: #5b5771;
+  --muted-2: #605c74;
 
   --rule: #dfdad9;
   --rule-strong: #cecacd;
   --rule-soft: #f4ede8;
 
-  --danger: #b4637a;
-  --ok: #56949f;
+  --danger: #9c4864;
+  --ok: #336c77;
   --info: #286983;
-  --warn: #ea9d34;
+  --warn: #945812;
 
   --hover: color-mix(in oklab, var(--ink) 6%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
@@ -605,21 +611,21 @@
   --bg: #f3f5f8;
   --panel: #e9ecf1;
   --panel-2: #dce0e8;
-  --panel-3: #ccd0da;
+  --panel-3: #d2d7e1;
 
-  --ink: #4c4f69;
-  --ink-dim: #5c5f77;
-  --muted: #6c6f85;
-  --muted-2: #8c8fa1;
+  --ink: #353951;
+  --ink-dim: #454964;
+  --muted: #50546e;
+  --muted-2: #585c72;
 
   --rule: #bcc0cc;
   --rule-strong: #acb0be;
   --rule-soft: #e6e9ef;
 
   --danger: #d20f39;
-  --ok: #40a02b;
+  --ok: #307321;
   --info: #1e66f5;
-  --warn: #df8e1d;
+  --warn: #915608;
 
   --hover: color-mix(in oklab, var(--ink) 6%, transparent);
   --hover-strong: color-mix(in oklab, var(--ink) 10%, transparent);
@@ -3436,8 +3442,8 @@ a { color: inherit; }
 }
 
 /* ── Segmented control ───────────────────────────────────────────────────────
-   A track of mutually-exclusive options. The track is a recessed well; the
-   selected item lifts onto a raised face with the accent text. Mark the chosen
+   A track of mutually-exclusive options. The track is a recessed well and the
+   selected item lifts onto a lighter face in both modes. Mark the chosen
    item with .is-selected and aria-pressed / role="tab" + aria-selected. */
 .spark-segmented {
   display: inline-flex;
@@ -3446,7 +3452,7 @@ a { color: inherit; }
   padding: 2px;
   border: 1px solid var(--rule-soft);
   border-radius: var(--radius-surface, 10px);
-  background: var(--bg);
+  background: var(--segment-track);
   box-shadow: var(--well);
 }
 /* Wrapping variant for narrow surfaces (e.g. the 360px node panel): the control
@@ -3488,8 +3494,12 @@ a { color: inherit; }
 }
 .spark-segmented-item.is-selected {
   color: var(--ink);
-  background: var(--panel-2);
-  box-shadow: var(--lift-hi);
+  background: var(--segment-face);
+  box-shadow: var(--lift-hi), var(--raise-shadow);
+}
+.spark-segmented-item.is-selected:focus-visible {
+  outline: 1px solid var(--accent-text);
+  outline-offset: -1px;
 }
 .spark-segmented-item:disabled {
   opacity: 0.4;
@@ -3755,8 +3765,8 @@ a { color: inherit; }
   html:not([data-glass="off"]) .spark-glass--strong.spark-overlay-surface {
     background-color: var(--glass-bg-read);
     background-image: var(--glass-specular);
-    -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
-    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate)) brightness(var(--glass-tone-read));
+    -webkit-backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read)) brightness(var(--glass-tone-read));
+    backdrop-filter: blur(var(--glass-blur-read)) saturate(var(--glass-saturate-read)) brightness(var(--glass-tone-read));
     border-color: var(--glass-border);
     box-shadow: var(--glass-edge-hi), var(--glass-edge-lo), var(--glass-bloom), var(--glass-shadow);
     contain: paint;
