@@ -2517,7 +2517,7 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
 }
 
 let inbox: SessionInbox | undefined;
-async function getInbox(): Promise<SessionInbox> {
+export async function getInbox(): Promise<SessionInbox> {
   const { SessionInbox } = await import("./session-inbox");
   return inbox ??= new SessionInbox();
 }

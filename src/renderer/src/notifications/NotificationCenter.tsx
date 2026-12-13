@@ -71,6 +71,7 @@ type AppRegionStyle = React.CSSProperties & {
 };
 
 const HOUR_MS = 60 * 60_000;
+const ActionsWatches = React.lazy(() => import("./ActionsWatches"));
 // A renderer that has just booted, or just closed a tab, can briefly hold a
 // layout that does not yet list every pane. A question has to stay gone this
 // long before main is told to settle it.
@@ -419,7 +420,7 @@ export default function NotificationCenter({
     const at = Date.now();
     if (!center.loaded) return { ...center.summary, "needs-you": center.summary.needsYou, failed: 0 };
     const total = countCenter(center.entries, center.mutes, at, isGone);
-    return { ...total, ...filterCounts(center.entries, { now: at, mutes: center.mutes, isGone }) };
+    return { ...total, ...filterCounts(center.entries, { now: at, mutes: center.mutes, isGone }, total) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [center.loaded, center.summary, center.entries, center.mutes, center.muteClock, isGone, now]);
 
@@ -967,6 +968,7 @@ export default function NotificationCenter({
           )}
 
           <div className="nc-foot">
+            <React.Suspense fallback={null}><ActionsWatches /></React.Suspense>
             {center.mutes.map((m) => (
               <div key={m.key} className="nc-mute">
                 <BellOffIcon />
@@ -1090,9 +1092,11 @@ const CenterRow = memo(function CenterRow({
   // opens with a click on the row itself.
   let primary: { label: string; run: React.MouseEventHandler<HTMLButtonElement> } | null = null;
   const relay = view.relay.pending;
-  if (view.waiting && entry.kind !== "session.relay") {
+  if (entry.kind === "git.actions-approval" && link) {
+    primary = { label: "Review on GitHub", run: activate };
+  } else if (view.waiting && entry.kind !== "session.relay") {
     if (entry.target.type === "terminal") {
-      primary = { label: "Reply in terminal", run: () => actions.open(entry) };
+      primary = { label: entry.signInAccount ? "Open sign-in" : "Reply in terminal", run: () => actions.open(entry) };
     } else if (answerable && !showForm) {
       primary = { label: "Answer", run: () => setAnswerOpen(true) };
     } else {
@@ -1160,7 +1164,7 @@ const CenterRow = memo(function CenterRow({
     Boolean(view.muted) ||
     Boolean(view.waiting) ||
     Boolean(view.relay.outcome) ||
-    Boolean(primary);
+    Boolean(primary) || Boolean(entry.origin);
   const state = answered ? ", answered" : view.waiting ? ", waiting on you" : "";
 
   return (
@@ -1271,6 +1275,12 @@ const CenterRow = memo(function CenterRow({
               <span className="nc-tag" title={`Muted: ${view.muted.label}`}>
                 <BellOffIcon size={10} /> Muted
               </span>
+            )}
+            {entry.origin && (
+              <button type="button" className="nc-primary" data-quiet="true"
+                onClick={() => actions.open({ ...entry, target: entry.origin! })}>
+                Open session
+              </button>
             )}
             {primary && (
               <button

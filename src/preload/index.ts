@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import type { DiscardCheckpoint } from "@shared/git-discard-checkpoints";
+import type { ActionsCommand, ActionsWatch } from "@shared/actions-watch";
 import type { PiProviderEdit, PiProviderList, PiProviderTarget } from "@shared/pi-providers";
 import type {
   CodaraBoxConnectInfoResult,
@@ -618,6 +619,8 @@ const api = {
   // the click-routing target push ("notify:focus", fired by native
   // notification clicks for every kind), and the notification-center store.
   notifications: {
+    actions: (cmd: ActionsCommand): Promise<ActionsWatch[]> => ipcRenderer.invoke("notify:actions", cmd),
+    onActionsChanged: (handler: () => void): (() => void) => onPayload("notify:actionsChanged", handler),
     onInAppNotification: (handler: InAppNotificationHandler): (() => void) => onPayload("notification:in-app", handler),
     onNotificationSound: (handler: NotificationSoundHandler): (() => void) => onPayload("notification:sound", handler),
     // Where a clicked notification should navigate. Main sends this after

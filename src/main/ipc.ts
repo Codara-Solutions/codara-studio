@@ -3878,6 +3878,8 @@ export function registerIpc(): void {
   );
 
   // Notification center (src/main/notify/center-store).
+  handle("notify:actions", async (_e, cmd) =>
+    (await import("./notify/actions-watch-live")).actionsWatchCommand(cmd));
   handle(
     "notify:list",
     async (): Promise<NotificationCenterEntry[]> => listCenterEntries(),

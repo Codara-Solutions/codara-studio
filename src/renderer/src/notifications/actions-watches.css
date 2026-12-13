@@ -1,0 +1,12 @@
+.nc-watches {
+  border-bottom: 1px solid var(--rule-soft);
+  padding-bottom: 6px;
+}
+.nc-watches > .nc-btn, .nc-watches .nc-foot-row .nc-btn:first-child {
+  margin-left: -8px;
+  max-width: 100%;
+}
+.nc-watches .nc-search { margin: 4px 0 6px; }
+.nc-watches .nc-foot-sub { line-height: 1.4; overflow-wrap: anywhere; }
+.nc-watches .nc-foot-row { margin-top: 5px; }
+.nc-watches [role="alert"] { color: var(--warn); font-size: 11px; margin-top: 5px; }
