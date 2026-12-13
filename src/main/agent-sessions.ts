@@ -36,6 +36,7 @@ import { plainTerminalText } from "@shared/terminal-text";
 import { tabLink } from "@shared/tab-links";
 import { writeFileAtomic } from "./fs-atomic";
 import type { SessionStartRecord } from "./agent-session-registry";
+import type { InboxPane } from "./session-inbox";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 
 export const AGENT_SESSIONS_FILE = "agent-sessions.json";
@@ -132,6 +133,9 @@ function preview(value: string | null | undefined, limit: number): string {
 export class AgentSessions {
   private readonly records = new Map<string, AgentSessionRecord>();
   private readonly replies = new WeakMap<AgentSessionRecord, TranscriptReply>();
+  private readonly recipients = new WeakMap<AgentSessionRecord, (record: AgentSessionRecord) => void>();
+  private readonly delayed = new WeakMap<AgentSessionRecord, () => Promise<boolean>>();
+  private readonly reports = new WeakMap<AgentSessionRecord, string>();
   private loaded: Promise<void> | null = null;
   private writes: Promise<unknown> = Promise.resolve();
   private reserved = 0;
@@ -282,9 +286,29 @@ export class AgentSessions {
     return this.forPane(paneId).some((record) => record.closedAt === null);
   }
 
+  /** Pi can call MCP before creating its first session file. Only attach
+   * that first binding if the same process still owns the same inbox. */
+  deferParent(record: AgentSessionRecord, verify: () => Promise<boolean>): void {
+    if (!record.parent || record.parent.sessionId) return;
+    this.delayed.set(record, verify);
+    this.noteBinding(this.deps.binding?.(record.parent.paneId));
+  }
+
   noteBinding(binding?: SessionStartRecord | null): void {
     if (!binding || binding.restoreOnBoot || binding.active === false) return;
     const { paneId, runtime, sessionId, source } = binding;
+    for (const record of this.records.values()) {
+      const { parent } = record;
+      if (parent?.paneId !== paneId || parent.runtime !== runtime || parent.sessionId || record.closedAt !== null) continue;
+      const verify = this.delayed.get(record);
+      if (!verify) continue;
+      this.delayed.delete(record);
+      void verify().then(same => {
+        if (!same || record.closedAt !== null || this.deps.binding?.(paneId)?.sessionId !== sessionId) return;
+        parent.sessionId = sessionId;
+        void this.persist();
+      }).catch(() => undefined);
+    }
     for (const record of this.forPane(paneId)) {
       if (record.closedAt !== null || runtime !== record.runtime || record.nativeSessionId === sessionId) continue;
       const switched = source === "resume" || source === "clear";
@@ -315,17 +339,49 @@ export class AgentSessions {
     if (event.at < record.promptAt || record.closedAt !== null || record.turnEndedAt !== null) return;
     const runtime = this.deps.live(record.paneId)?.runtime;
     if (runtime && runtime !== record.runtime) return this.notePaneClosed(record.paneId);
-    const message = record.runtime === "claude" || record.runtime === "codex" ? event.message : null;
+    const message = record.runtime === "claude" || record.runtime === "codex" ? event.message
+      : event.failed ? null : this.reports.get(record);
+    this.reports.delete(record);
     record.turnEndedAt = event.at;
     record.finalMessage = message ? message.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS) : null;
     record.failure = event.failed ? (message ?? "The turn ended with an error.") : null;
     void this.removeBrief(record.id);
-    void this.captureReply(record);
+    const recipient = this.recipients.get(record);
+    void this.captureReply(record).then(() => {
+      if (record.turnEndedAt === event.at && record.closedAt === null) recipient?.(record);
+    });
+  }
+
+  bindAntigravity(pane: InboxPane): void {
+    if (pane.runtime !== "antigravity" || !pane.conversationId) return;
+    for (const record of this.forPane(pane.paneId)) {
+      if (record.workspaceId !== pane.workspaceId || record.runtime !== pane.runtime || record.closedAt !== null ||
+          record.startedAt < this.bootAt || pane.sessionSince < record.startedAt) continue;
+      if (record.nativeSessionId && record.nativeSessionId !== pane.conversationId) this.notePaneClosed(record.paneId);
+      else if (!record.nativeSessionId && pane.lastInput <= pane.sessionSince && record.turnEndedAt === null) {
+        record.nativeSessionId = pane.conversationId;
+        void this.persist();
+      }
+    }
+  }
+
+  /** Antigravity has no readable transcript. Only its own verified MCP
+   * caller can supply a report, and the turn still has to actually end. */
+  report(id: string, pane: InboxPane, text: string): boolean {
+    const record = this.get(id);
+    if (!record || record.paneId !== pane.paneId || record.workspaceId !== pane.workspaceId ||
+        pane.runtime !== "antigravity" || record.runtime !== pane.runtime || !pane.conversationId ||
+        record.closedAt !== null || record.turnEndedAt !== null || this.reports.has(record)) return false;
+    this.bindAntigravity(pane);
+    if (record.nativeSessionId !== pane.conversationId) return false;
+    this.reports.set(record, text);
+    return true;
   }
 
   /** Pi and Grok report activity without the text of the answer. Keep the
    * prompt in memory only, and bind the transcript to this launch and turn. */
-  trackReply(record: AgentSessionRecord, read: TranscriptReply["read"]): void {
+  trackReply(record: AgentSessionRecord, read: TranscriptReply["read"], recipient?: (record: AgentSessionRecord) => void): void {
+    if (recipient) this.recipients.set(record, recipient);
     if (record.runtime !== "pi" && record.runtime !== "grok") return;
     const first = agentSessionBriefPrompt(this.briefPath(record.id));
     this.replies.set(record, { first, expected: first, turn: 1, read });
@@ -356,6 +412,8 @@ export class AgentSessions {
     for (const record of records) {
       record.closedAt = this.now();
       this.replies.delete(record);
+      this.recipients.delete(record);
+      this.reports.delete(record);
       void this.removeBrief(record.id);
     }
     void this.persist();
@@ -365,6 +423,7 @@ export class AgentSessions {
   notePrompt(id: string, text?: string): void {
     const record = this.records.get(id);
     if (!record) return;
+    this.reports.delete(record);
     const reply = this.replies.get(record);
     if (reply && text) {
       this.replies.set(record, {
@@ -432,22 +491,35 @@ export class AgentSessions {
       .sort((a, b) => b.startedAt - a.startedAt);
   }
 
+  hasRelations(paneId: string): boolean {
+    for (const record of this.records.values()) {
+      if (record.closedAt === null && record.parent && (record.parent.paneId === paneId || record.paneId === paneId)) return true;
+    }
+    return false;
+  }
+
+  parentOf(child: AgentSessionParent, workspaceId: string): AgentSessionRecord | undefined {
+    return this.forPane(child.paneId).find(record => record.parent && record.closedAt === null &&
+      record.runtime === child.runtime && record.nativeSessionId === child.sessionId && record.workspaceId === workspaceId);
+  }
+
   /** Workspace visibility alone cannot place a launch in a conversation. */
   childrenFor(
     parent: AgentSessionParent, workspaceId: string,
     placement: (paneId: string) => { workspaceId: string; tabId: string } | null,
+    ancestors = new Set([parent.paneId]),
   ): PaneChatChild[] {
     const now = this.now();
     const matches = [];
     for (const record of this.records.values()) {
       if (!record.parent || record.callerWorkspaceId !== workspaceId || record.parent.paneId !== parent.paneId ||
           record.parent.sessionId !== parent.sessionId || record.parent.runtime !== parent.runtime) continue;
-      if (record.closedAt !== null) continue;
+      if (record.closedAt !== null || ancestors.has(record.paneId)) continue;
       const live = this.deps.live(record.paneId);
       if (live?.runtime && live.runtime !== record.runtime) continue;
       const { status, detail } = agentSessionState(record, live, now, this.bootAt);
       const active = agentSessionLive(status);
-      if (!live && status !== "starting") continue;
+      if (!live?.runtime && status !== "starting") continue;
       matches.push({ record, live, status, detail, active, at: record.promptAt });
     }
     matches.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at);
@@ -455,14 +527,26 @@ export class AgentSessions {
     for (const { record, live, status, detail } of matches) {
       const place = live ? placement(record.paneId) : null;
       const local = record.workspaceId === workspaceId;
+      const placed = place?.workspaceId === record.workspaceId && place.tabId === record.tabId;
       const answer = status === "finished" && record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt
         ? record.finalMessage : null;
       children.push({
         id: record.id, runtime: record.runtime, status, title: preview(record.title, AGENT_SESSION_TITLE_MAX),
         summary: preview(status === "working" ? live?.tool : answer ?? detail, 180),
-        ...(local && place?.workspaceId === workspaceId && place.tabId === record.tabId ? { tabId: record.tabId } : {}),
+        startedAt: record.promptAt,
+        ...((status === "finished" || status === "failed") && record.turnEndedAt ? { endedAt: record.turnEndedAt } : {}),
+        model: preview([record.model || "CLI default", record.effort].filter(Boolean).join(" "), 140),
+        ...(ancestors.size > 1 ? { depth: ancestors.size - 1 } : {}),
+        ...(placed ? { tabId: record.tabId, workspaceId: record.workspaceId, paneId: record.paneId } : {}),
         ...(!local ? { workspace: preview(record.workspaceName, AGENT_SESSION_TITLE_MAX) || "Another workspace" } : {}),
       });
+      // Only descend into verified conversations within this workspace.
+      // Another workspace's delegates are visible from their parent there.
+      const binding = this.deps.binding?.(record.paneId);
+      if (local && placed && ancestors.size < 8 && binding && binding.runtime === record.runtime &&
+          binding.sessionId === record.nativeSessionId && binding.active !== false && !binding.restoreOnBoot) {
+        children.push(...this.childrenFor(binding, workspaceId, placement, new Set([...ancestors, record.paneId])));
+      }
     }
     return children;
   }

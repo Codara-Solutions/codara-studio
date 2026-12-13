@@ -17,9 +17,25 @@ export interface PaneChatChild {
   title: string;
   status: AgentSessionStatus | "available";
   summary: string;
-  /** Only open a tab still present in the parent's workspace. */
+  /** Navigation requires a matching live tab and workspace. */
   tabId?: string;
+  paneId?: string;
+  workspaceId?: string;
   workspace?: string;
+  model?: string;
+  startedAt?: number;
+  endedAt?: number;
+  depth?: number;
+  parent?: boolean;
+}
+
+export interface PaneChatDelegate {
+  target: PaneChatTarget;
+  /** A conversation-scoped inbox address obtained when opening the form. */
+  identity: string;
+  runtime: AgentSessionRuntime;
+  model?: string;
+  brief: string;
 }
 
 export interface PaneChatStep {

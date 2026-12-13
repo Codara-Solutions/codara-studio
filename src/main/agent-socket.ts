@@ -57,7 +57,8 @@ import { agentSessions } from "./agent-session-store";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
-import type { SessionInbox } from "./session-inbox";
+import type { InboxPane, SessionInbox } from "./session-inbox";
+import type { PaneChatDelegate, PaneChatTarget } from "@shared/pane-chat";
 import { inboxPanes } from "./session-inbox-live";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
@@ -806,7 +807,7 @@ async function dispatch(
       case "session.wait":
         return await handleSessionWait(params, id, res);
       case "session.message":
-        return await handleSessionMessage(params, id);
+        return await handleSessionMessage(params, id, res);
       case "session.inbox":
         return await handleSessionInbox(params, id, res);
       case "session.list_all":
@@ -2178,6 +2179,34 @@ export async function agentSessionViewForUser(sessionId: string): Promise<AgentS
   return sessions.view(record);
 }
 
+async function delegationParent(target: PaneChatTarget) {
+  const [pane] = await inboxPanes([target.paneId]);
+  if (!pane?.conversationId || pane.runtime !== target.runtime ||
+      target.sessionId && !(target.runtime === "antigravity" && target.sessionId === "continue") &&
+      target.sessionId !== pane.conversationId) return null;
+  const identity = (await getInbox()).key(pane);
+  return identity ? { pane, identity } : null;
+}
+
+export async function paneDelegateIdentity(target: PaneChatTarget): Promise<string | null> {
+  return (await delegationParent(target))?.identity ?? null;
+}
+
+/** A click can only start a child of the same live conversation that
+ * opened the form, in its own workspace. No renderer-supplied caller. */
+export async function delegateFromPane(input: PaneChatDelegate): Promise<string | null> {
+  const origin = await delegationParent(input.target);
+  if (!origin || origin.identity !== input.identity) return "The conversation changed. Reopen Delegate.";
+  const { pane } = origin;
+  const params = {
+    runtime: input.runtime, brief: input.brief, model: input.model,
+    callerRole: "studio", callerPid: Number(pane.process.split("@")[0]),
+  };
+  scopedCallers.set(params, { paneId: pane.paneId, sessionId: pane.conversationId, process: null });
+  const response = await handleSessionStart(params, 0, "root", new ServerResponse(new IncomingMessage(new Socket())), origin);
+  return response.error?.message ?? null;
+}
+
 async function sessionTranscript(record: AgentSessionRecord) {
   const { runtime, paneId, nativeSessionId: nativeId } = record;
   if (!nativeId) return [];
@@ -2206,6 +2235,7 @@ async function handleSessionStart(
   id: JsonRpcId,
   authKind: AgentSocketAuth["kind"],
   res: ServerResponse,
+  click?: { pane: InboxPane; identity: string },
 ): Promise<JsonRpcResponse> {
   const { agentSessionCommand, agentSessionShellRefusal, parseAgentSessionStart } = await import("./agent-session-launch");
   const request = parseAgentSessionStart(params);
@@ -2220,6 +2250,14 @@ async function handleSessionStart(
   const state = await loadState();
   const refusal = await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
   if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal);
+  const pane = click?.pane ?? (caller.paneId && caller.workspaceId && await verifiedToolProcess(params, res)
+    ? (await inboxPanes([caller.paneId], { paneId: caller.paneId, pid: params.callerPid }))[0] : undefined);
+  const address = pane && pane.workspaceId === caller.workspaceId ? (await getInbox()).key(pane, "create") : undefined;
+  if (click && address !== click.identity) return errorResponse(id, ERR_FORBIDDEN, "Reopen Delegate in the current conversation.");
+  if (pane && address) {
+    const sessionId = pane.conversationId ?? (caller.parent?.runtime === pane.runtime ? caller.parent.sessionId : "");
+    caller.parent = { paneId: pane.paneId, runtime: pane.runtime, sessionId };
+  }
   if (role === "manager" && caller.run) {
     const modelRefusal = managerSessionModelRefusal(request.model, {
       messages: caller.run.humanMessages,
@@ -2251,7 +2289,12 @@ async function handleSessionStart(
   }
   const sessionId = `as-${randomUUID()}`;
   try {
-    const briefPath = await sessions.writeBrief(sessionId, request.brief);
+    const brief = request.runtime === "antigravity"
+      ? request.brief + "\n\nBefore finishing, report your answer through codara_session_inbox with target \"" +
+        sessionId + "\" and text of up to 4000 characters. If MCP is unavailable, use codara-tool session_inbox " +
+        "with the same --target and --text. This returns it to the session that delegated the work."
+      : request.brief;
+    const briefPath = await sessions.writeBrief(sessionId, brief);
     const settings = await loadSettings().catch(() => null);
     // The hooks or notify program and the codara-studio server every Studio
     // Claude or Codex gets: a session reports its turns and has the current
@@ -2273,6 +2316,9 @@ async function handleSessionStart(
       if (!cwd || isRemotePath(cwd)) throw new Error("sessions can only start in a local workspace");
       if ((await workspaceProjectPolicyModeForTerminalCwd(cwd, state.workspaces)) === "untrusted-pull-request") {
         throw new Error("a session cannot start in an imported pull request");
+      }
+      if (click && await liveAgentKey(click.pane.paneId) !== click.identity) {
+        throw new Error("The conversation changed. Reopen Delegate.");
       }
       return agentSessionCommand({
         runtime: request.runtime,
@@ -2304,7 +2350,8 @@ async function handleSessionStart(
     // A worktree or approval can outlive a session switch in the caller's pane.
     const opener = agentTerminals.openerOf(opened.paneId);
     const parent = caller.workspaceId && caller.parent && opener?.paneId === caller.parent.paneId &&
-      opener.sessionId === caller.parent.sessionId ? caller.parent : undefined;
+      (opener.sessionId === caller.parent.sessionId || address && caller.process && opener.process === caller.process)
+      ? caller.parent : undefined;
     const record: AgentSessionRecord = {
       id: sessionId,
       nativeSessionId: request.runtime === "grok" ? sessionId.slice(3) : undefined,
@@ -2328,8 +2375,11 @@ async function handleSessionStart(
       finalMessage: null,
       closedAt: null,
     };
-    sessions.trackReply(record, sessionTranscript);
+    sessions.trackReply(record, sessionTranscript, address && parent ? result => inbox?.result(address, result) : undefined);
     await sessions.add(record);
+    if (address && parent && !parent.sessionId) {
+      sessions.deferParent(record, async () => await liveAgentKey(parent.paneId) === address);
+    }
     return successResponse(id, {
       ...sessions.view(record),
       ...(opened.group ? { group: opened.group } : {}),
@@ -2455,7 +2505,7 @@ async function handleSessionWait(
   return successResponse(id, result);
 }
 
-async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
+async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpcId, res: ServerResponse): Promise<JsonRpcResponse> {
   const sessionId = stringParam(params, "id");
   if (!sessionId) return errorResponse(id, ERR_INVALID_PARAMS, "id is required");
   const text = params.text;
@@ -2481,7 +2531,18 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   const { paneId } = record;
   if (record.closedAt !== null) return errorResponse(id, ERR_INVALID_PARAMS, "The original session left its tab.");
   await adoptRestoredAgentTerminal(paneId, params);
-  if (!agentTerminals.isActiveOwnedBy(paneId, stringParam(params, "runId"), await callerForOwnedTerminal(paneId, params))) {
+  const owner = await callerForOwnedTerminal(paneId, params);
+  if (record.parent) {
+    const { parent } = record;
+    const [active] = caller.paneId === parent.paneId && await verifiedToolProcess(params, res)
+      ? await inboxPanes([parent.paneId], { paneId: parent.paneId, pid: params.callerPid }) : [];
+    if (!active?.conversationId || active.runtime !== parent.runtime || active.conversationId !== parent.sessionId ||
+        active.workspaceId !== record.callerWorkspaceId) {
+      return errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it");
+    }
+    if (owner) owner.sessionId = active.conversationId;
+  }
+  if (!agentTerminals.isActiveOwnedBy(paneId, stringParam(params, "runId"), owner)) {
     return errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it");
   }
   // Probe the process now. The background tracker can lag behind /resume.
@@ -2557,6 +2618,16 @@ async function handleSessionInbox(params: Record<string, unknown>, id: JsonRpcId
   const sessionInbox = await getInbox();
   const target = sessionInbox.recipient(params.target);
   const panes = await inboxPanes(target ? [paneId, target] : [paneId], { paneId, pid: params.callerPid });
+  if (typeof params.target === "string" && params.target.startsWith("as-")) {
+    const { inboxText } = await import("./session-inbox");
+    const checked = inboxText(params.text);
+    if (typeof checked === "string") return errorResponse(id, ERR_INVALID_PARAMS, checked);
+    const pane = panes.find(entry => entry.paneId === paneId && entry.workspaceId === workspaceId);
+    if (!pane || !agentSessions().report(params.target, pane, checked.text)) {
+      return errorResponse(id, ERR_FORBIDDEN, "Only the delegated Antigravity conversation can report its own result.");
+    }
+    return successResponse(id, { recorded: true });
+  }
   const result = sessionInbox.call({ paneId, workspaceId }, params, panes);
   return typeof result === "string" ? errorResponse(id, ERR_INVALID_PARAMS, result) : successResponse(id, result);
 }

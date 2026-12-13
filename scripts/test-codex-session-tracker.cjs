@@ -100,7 +100,7 @@ const esbuild = require("esbuild");
   panes[0] = { ...panes[0], agentRevision: 1 };
   await tracker.refresh();
   assert.deepEqual(probed, [101]);
-  assert.deepEqual(openCodexChildren("a", ids[0], paths[0]), [{ id: ids[2], name: "review" }]);
+  assert.deepEqual(openCodexChildren("a", ids[0], paths[0]), [{ id: ids[2], name: "review", transcriptPath: paths[2] }]);
   assert.deepEqual(openCodexChildren("b", ids[0], paths[0]), [], "same session in another pane cannot inherit children");
   assert.deepEqual(openCodexChildren("a", ids[1], paths[1]), [], "another session in the same pane cannot inherit children");
   clock += 7000;

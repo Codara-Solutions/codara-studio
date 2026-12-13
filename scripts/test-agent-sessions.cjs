@@ -52,6 +52,7 @@ async function load() {
       contents: [
         'export * from "./src/main/agent-sessions";',
         'export * from "./src/main/agent-session-launch";',
+        'export * from "./src/main/session-inbox";',
         'export * from "./src/main/manual-agent-startup";',
         'export * from "./src/shared/pi-session-account";',
       ].join("\n"),
@@ -350,6 +351,47 @@ function tempDir() {
     await replies.flush();
     assert.doesNotMatch(fs.readFileSync(path.join(dir, sessions.AGENT_SESSIONS_FILE), "utf8"), /private follow-up|private brief/);
   }
+  // The return channel is passive even if the parent is answering a
+  // question. The launch captures it once, before a very fast turn ends.
+  for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+    const dir = tempDir();
+    const parent = { paneId: "parent", runtime: "codex", sessionId: "original" };
+    const owner = { ...parent, conversationId: parent.sessionId, workspaceId: "ws-caller", process: "10@1000" };
+    const inbox = new sessions.SessionInbox();
+    const address = inbox.key(owner);
+    const rec = record({ runtime, parent });
+    const store = new sessions.AgentSessions({ dir, bootAt: T0 - 1, live: () => live({ runtime }) });
+    const file = await store.writeBrief(rec.id, "private brief");
+    const text = runtime + " answer";
+    store.trackReply(rec, async () => [
+      { role: "user", text: sessions.agentSessionBriefPrompt(file) }, { role: "assistant", text },
+    ], result => inbox.result(address, result));
+    await store.add(rec);
+    if (runtime === "antigravity") {
+      const pane = { runtime, paneId: rec.paneId, workspaceId: rec.workspaceId, sessionSince: T0 + 1, conversationId: "first", lastInput: 0 };
+      for (const mismatch of [{ paneId: "other" }, { workspaceId: "other" }, { conversationId: null }, { runtime: "pi" }]) {
+        assert.equal(store.report(rec.id, { ...pane, ...mismatch }, "wrong reply"), false);
+      }
+      assert.equal(store.report(rec.id, { ...pane, lastInput: T0 + 10 }, "stale"), false);
+      assert.equal(store.report(rec.id, pane, text), true);
+      assert.equal(store.report(rec.id, pane, "duplicate"), false);
+      assert.equal(inbox.hasPending(owner.paneId), false);
+    }
+    const event = { paneId: rec.paneId, at: T0 + 10, failed: false, message: text };
+    store.noteTurnEnd(event);
+    store.noteTurnEnd(event);
+    await store.captureReply(rec);
+    await store.flush();
+    const notes = inbox.call(owner, {}, [owner]).messages;
+    assert.equal(notes.length, 1, runtime + " returns once");
+    assert.equal(notes[0].from, rec.id);
+    assert.ok(notes[0].text.endsWith(text));
+    store.notePrompt(rec.id, "next");
+    store.noteTurnEnd({ ...event, at: Date.now() + 1, failed: true });
+    await store.flush();
+    assert.equal(inbox.hasPending(owner.paneId), true);
+    assert.deepEqual(inbox.call(owner, {}, [{ ...owner, conversationId: "new" }]).messages, []);
+  }
   for (const runtime of ["claude", "codex", "pi"]) {
     const dir = tempDir();
     const rec = record({ runtime });
@@ -420,16 +462,30 @@ function tempDir() {
   assert.deepEqual(again.visibleTo({ workspaceId: null, process: null }), [], "nobody identified sees nothing");
   assert.equal(again.holdsPane("pane-1"), true, "a session keeps its pane");
   assert.equal(again.holdsPane("pane-other"), false);
-  // Chat shows direct children only, even when sibling agents have the
+  // Chat shows verified descendants only, even when sibling agents have the
   // same workspace and an earlier conversation used the same pane.
   const parent = { paneId: "parent", runtime: "pi", sessionId: "current" };
   const childDir = tempDir();
   const childPanes = new Map();
+  const bindings = new Map();
   const childStore = () => new sessions.AgentSessions({
     dir: childDir, live: paneId => childPanes.get(paneId) ?? null, now: () => T0 + 60_000, bootAt: T0 - 1,
+    binding: paneId => bindings.get(paneId),
   });
   const children = childStore();
   await children.load();
+  for (const verified of [false, true]) {
+    const late = record({ id: "as-delay-" + verified, paneId: "delay-" + verified,
+      parent: { ...parent, sessionId: "" } });
+    await children.add(late);
+    children.deferParent(late, async () => verified);
+    bindings.set("parent", parent);
+    children.noteBinding(parent);
+    await children.flush();
+    assert.equal(late.parent.sessionId, verified ? parent.sessionId : "", "only the same first-turn inbox can bind");
+    children.notePaneClosed(late.paneId);
+    bindings.clear();
+  }
   const delegate = (id, over = {}) => children.add(record({
     id: "as-" + id, paneId: id, tabId: "tab-" + id, parent, workspaceId: "ws-caller", ...over,
   }));
@@ -439,7 +495,7 @@ function tempDir() {
   await delegate("different", { parent: { ...parent, runtime: "codex" } });
   await delegate("elsewhere", { callerWorkspaceId: "another" });
   await delegate("closed", { closedAt: T0, turnEndedAt: T0, finalMessage: "Closed answer." });
-  await delegate("local", { startedAt: T0 + 2, promptAt: T0 + 2 });
+  await delegate("local", { startedAt: T0 + 2, promptAt: T0 + 2, model: "sample", effort: "high", nativeSessionId: "native" });
   await delegate("remote", { workspaceId: "ws-target", startedAt: T0 + 1, promptAt: T0 + 1 });
   childPanes.set("local", live({ state: "working", tool: "Running tests" }));
   childPanes.set("remote", live({ state: "blocked", question: "Approve?" }));
@@ -449,14 +505,29 @@ function tempDir() {
     workspaceId, tabId: "tab-" + paneId,
   }));
   assert.deepEqual(lookup(), [
-    { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local" },
-    { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target" },
+    { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local",
+      workspaceId: "ws-caller", paneId: "local", startedAt: T0 + 2, model: "sample high" },
+    { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target",
+      startedAt: T0 + 1, model: "CLI default" },
   ]);
+  assert.equal(lookup("ws-target")[1].tabId, "tab-remote", "a verified child also opens across workspaces");
+  const nested = { paneId: "local", runtime: "claude", sessionId: "native" };
+  assert.equal(persisted.parentOf(nested, "ws-caller").parent.sessionId, "current");
+  assert.equal(persisted.parentOf({ ...nested, sessionId: "switched" }, "ws-caller"), undefined);
+  assert.equal(persisted.parentOf(nested, "ws-other"), undefined);
+  await persisted.add(record({ id: "as-nested", paneId: "nested", tabId: "tab-nested", workspaceId: "ws-caller", parent: nested }));
+  childPanes.set("nested", live({ state: "working" }));
+  bindings.set("local", nested);
+  assert.deepEqual(lookup().map(row => [row.id, row.depth ?? 0]), [["as-local", 0], ["as-nested", 1], ["as-remote", 0]]);
+  bindings.set("local", { ...nested, sessionId: "switched" });
+  assert.equal(lookup().length, 2, "stale binding cannot attach a grandchild");
+  bindings.clear();
   assert.equal(lookup("moved")[0].tabId, undefined, "a tab moved to another workspace cannot be focused");
   persisted.noteTurnEnd({ paneId: "local", at: T0 + 20_000, failed: false, message: "Finished\n" + "x".repeat(900) });
   childPanes.set("local", live());
   const answer = lookup().find(row => row.id === "as-local");
   assert.equal(answer.status, "finished");
+  assert.equal(answer.endedAt, T0 + 20_000);
   assert.equal(answer.summary.length, 180);
   assert.match(answer.summary, /^Finished x+…$/);
   childPanes.set("local", live({ state: "working" }));
