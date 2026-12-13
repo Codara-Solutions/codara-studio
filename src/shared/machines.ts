@@ -6,8 +6,22 @@ import type { HostKeyChange, RemoteConnectionState } from "./remote";
 import type { TerminalAgentActivity } from "./agent-board";
 
 /** CLIs the probe looks for on a machine's login PATH. */
-export const MACHINE_CLIS = ["claude", "codex", "grok", "pi", "tmux", "git", "node", "docker"] as const;
+export const MACHINE_AGENTS = ["claude", "codex", "grok", "pi", "agy"] as const;
+export const MACHINE_CLIS = [...MACHINE_AGENTS, "tmux", "git", "node", "docker"] as const;
 export type MachineCli = (typeof MACHINE_CLIS)[number];
+
+export interface MachineFolder {
+  branch: string | null;
+  changed: boolean | null;
+  /** Digest of the Git origin, never a URL containing login information. */
+  repository: string | null;
+}
+
+export interface MachineAttachment {
+  hostId: string;
+  name: string;
+  createdAt: number;
+}
 
 export interface MachineStats {
   /** `uname -s` lowercased: linux, darwin, freebsd... */
@@ -27,6 +41,8 @@ export interface MachineStats {
   diskFreeBytes: number | null;
   load1: number | null;
   clis: MachineCli[];
+  /** A non-empty login file or configured API key. No validity claim. */
+  loginHints?: MachineCli[];
   readAt: number;
 }
 
@@ -39,6 +55,7 @@ export interface MachineAgentSession {
   createdAt: number | null;
   /** What runs in it now (`claude`, `node`...). */
   command: string | null;
+  cwd?: string;
   /** True when a pane in Studio shows it. */
   attached: boolean;
   /**
@@ -57,6 +74,7 @@ export interface MachineRow {
   label: string;
   /** `user@host:port` for SSH machines. */
   address: string | null;
+  tailscaleSsh?: boolean;
   /** Where the entry came from, for SSH machines. */
   source: "ssh-config" | "manual" | "codara-cloud" | null;
   state: RemoteConnectionState;
@@ -64,6 +82,7 @@ export interface MachineRow {
   /** Set when the host key changed: Studio refuses until the user trusts the new one. */
   hostKeyChange: HostKeyChange | null;
   stats: MachineStats | null;
+  lastSeen?: number;
   /** Agents in Studio panes on this machine, with their live state. */
   agents: TerminalAgentActivity[];
   /** Agent sessions on the machine with no pane showing them. */

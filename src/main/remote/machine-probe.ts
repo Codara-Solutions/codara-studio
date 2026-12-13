@@ -25,7 +25,12 @@ const SCRIPT = [
   `if [ "$(uname -s)" = Darwin ]; then echo "${MARK}memsize $(sysctl -n hw.memsize 2>/dev/null)"; echo "${MARK}vmstat"; vm_stat 2>/dev/null; echo "${MARK}pscpu $(ps -A -o %cpu= 2>/dev/null | awk '{s+=$1} END {print s+0}')"; fi`,
   `echo "${MARK}df"; df -Pk "$HOME" 2>/dev/null | tail -n 1`,
   `echo "${MARK}clis$(for c in ${MACHINE_CLIS.join(" ")}; do command -v "$c" >/dev/null 2>&1 && printf " %s" "$c"; done)"`,
-  `echo "${MARK}tmux"; tmux -L ${REMOTE_TMUX_SOCKET} list-sessions -F "#{session_name} #{session_created} #{session_attached} #{pane_current_command}" 2>/dev/null`,
+  // Only test presence. Never invoke a provider, read its login file or print its keys.
+  `printf '${MARK}login'; [ -s "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ] || [ -n "\${ANTHROPIC_API_KEY:+set}\${CLAUDE_CODE_OAUTH_TOKEN:+set}" ] && printf ' claude'`,
+  `[ -s "\${CODEX_HOME:-$HOME/.codex}/auth.json" ] || [ -n "\${OPENAI_API_KEY:+set}" ] && printf ' codex'`,
+  `[ -s "\${GROK_HOME:-$HOME/.grok}/auth.json" ] || [ -n "\${XAI_API_KEY:+set}" ] && printf ' grok'`,
+  `[ -s "\${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/auth.json" ] && printf ' pi'; echo`,
+  `echo "${MARK}tmux"; tmux -L ${REMOTE_TMUX_SOCKET} list-sessions -F "#{session_name} #{session_created} #{session_attached} #{pane_current_command}\t#{pane_current_path}" 2>/dev/null`,
   `echo "${MARK}end"`,
 ].join("; ");
 
@@ -52,6 +57,7 @@ export interface MachineProbeReading {
   diskFreeBytes: number | null;
   load1: number | null;
   clis: MachineCli[];
+  loginHints: MachineCli[];
   sessions: Omit<MachineAgentSession, "attached" | "paneId">[];
   /** False when the probe's last line never arrived (cut short). */
   complete: boolean;
@@ -131,19 +137,21 @@ export function parseMachineProbe(output: string): MachineProbeReading {
 
   const load1 = num(arg("loadavg").split(/\s+/)[0]);
 
-  const clis = arg("clis")
+  const cliList = (section: string) => arg(section)
     .split(/\s+/)
     .filter((name): name is MachineCli => (MACHINE_CLIS as readonly string[]).includes(name));
 
   const sessions: Omit<MachineAgentSession, "attached" | "paneId">[] = [];
   for (const line of sections.get("tmux")?.body ?? []) {
-    const [name, created, clients, ...command] = line.trim().split(/\s+/);
+    const [info, cwd, trailing] = line.split("\t");
+    const [name, created, clients, ...command] = info.trim().split(/\s+/);
     if (!name?.startsWith("codara-")) continue;
     const createdSec = num(created);
     sessions.push({
       name,
       createdAt: createdSec === null ? null : createdSec * 1000,
       command: command.join(" ") || null,
+      ...(cwd?.startsWith("/") && trailing === undefined && !/[\x00-\x1f\x7f]/.test(cwd) ? { cwd } : {}),
       openElsewhere: (num(clients) ?? 0) > 0,
     });
   }
@@ -161,7 +169,8 @@ export function parseMachineProbe(output: string): MachineProbeReading {
     diskTotalBytes,
     diskFreeBytes,
     load1,
-    clis,
+    clis: cliList("clis"),
+    loginHints: cliList("login"),
     sessions,
     complete: sections.has("end"),
   };
@@ -209,6 +218,7 @@ export function machineStatsFrom(
     diskFreeBytes: reading.diskFreeBytes,
     load1: reading.load1,
     clis: reading.clis,
+    loginHints: reading.loginHints,
     readAt: now,
   };
 }

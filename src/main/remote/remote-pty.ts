@@ -1,5 +1,6 @@
 import { buildRemoteAgentAttach, buildRemoteAgentKill, buildRemoteAgentProbe } from "./remote-agents";
 import { shQuote } from "./connections";
+import type { MachineAttachment } from "@shared/machines";
 
 // The terminal of a remote pane: a shell channel on the host's SSH
 // connection. A plain shell ends with its channel. An agent pane (Machines,
@@ -60,6 +61,7 @@ export interface RemotePtyInput {
   rows: number;
   /** The pane runs (or attached to) an agent session that outlives the channel. */
   agentPane: boolean;
+  attachment?: MachineAttachment;
   /** Read once, at kill: whether the user closed the pane, so its agent ends too. */
   endAgentOnKill: () => boolean;
   log?: (message: string) => void;
@@ -192,10 +194,10 @@ export function createRemotePtyHandle(input: RemotePtyInput): RemotePtyHandle {
       // Only the first attempt of a round the user started may ask.
       const quiet = !(byUser && attempt === 0);
       try {
-        const probe = await conn.exec(buildRemoteAgentProbe(paneId), { timeoutMs: 15_000, quiet });
+        const probe = await conn.exec(buildRemoteAgentProbe(paneId, input.attachment), { timeoutMs: 15_000, quiet });
         if (ended || killed) return;
         if (probe.code !== 0) {
-          emit(dim(`the agent on ${hostLabel} has ended`));
+          emit(dim(input.attachment ? `session on ${hostLabel} ended or is open elsewhere` : `the agent on ${hostLabel} has ended`));
           finish(0);
           return;
         }
@@ -206,7 +208,7 @@ export function createRemotePtyHandle(input: RemotePtyInput): RemotePtyHandle {
         }
         channel = next;
         bind(next);
-        next.write(`cd ${shQuote(input.cwd)} && export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && ${buildRemoteAgentAttach(paneId)}\n`);
+        next.write(`cd ${shQuote(input.cwd)} || exit 1; export SPARK_TERMINAL=1 SPARK_REMOTE=1 && clear && ${buildRemoteAgentAttach(paneId, input.attachment)}\n`);
         input.log?.(`reattached pane ${paneId} on ${hostLabel} after ${attempt + 1} attempt(s)`);
         return;
       } catch (err) {
@@ -248,7 +250,7 @@ export function createRemotePtyHandle(input: RemotePtyInput): RemotePtyHandle {
     },
     kill() {
       killed = true;
-      if (input.endAgentOnKill() && input.agentPane && !conn.isDisposed) {
+      if (input.endAgentOnKill() && input.agentPane && !input.attachment && !conn.isDisposed) {
         // Quiet: a close never asks for a password or wakes a box to end the agent.
         const kill = conn
           .exec(buildRemoteAgentKill(paneId), { timeoutMs: 10_000, quiet: true })

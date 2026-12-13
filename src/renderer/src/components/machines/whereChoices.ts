@@ -1,32 +1,23 @@
-import { useEffect, useState } from "react";
-import { makeRemotePath, parseRemotePath } from "@shared/remote";
-import { getAgentBoardSources } from "../agent-board/agentBoardSources";
+import type { MachineCli, MachineFolder, MachineRow } from "@shared/machines";
+import type { AgentCliToolId } from "@shared/agent-cli-updates";
+import { isRemotePath, makeRemotePath, parseRemotePath } from "@shared/remote";
 
-// The Where row of the Add pane menu: the machine a pane is on, this computer
-// when that is another machine, then every other SSH machine that is
-// connected now. Only with the Machines preference on; a menu that would offer
-// one place shows no row at all. Reading statuses never connects a host.
-
-export interface WhereChoice {
-  /**
-   * "here" keeps the pane's own folder; "local" is this computer, from a
-   * remote pane; `host:<id>` is another machine, so no host name collides.
-   */
+interface WhereChoice {
   id: string;
   label: string;
   hostId: string | null;
 }
 
-/**
- * The Where row's choices from the saved hosts and their statuses: empty
- * (no row) unless some other machine is connected now.
- */
+export const machineId = (cwd: string) => parseRemotePath(cwd)?.hostId ?? null;
+export const machinePath = (cwd: string) => parseRemotePath(cwd)?.path ?? cwd;
+export const binary = (tool: AgentCliToolId): MachineCli => tool === "antigravity" ? "agy" : tool;
+
 export function whereChoicesFrom(
   hosts: readonly { id: string }[],
   statuses: readonly ({ state: string } | undefined)[],
   paneCwd: string | undefined,
 ): WhereChoice[] {
-  const current = paneCwd ? (parseRemotePath(paneCwd)?.hostId ?? null) : null;
+  const current = machineId(paneCwd ?? "");
   const next: WhereChoice[] = [{ id: "here", label: current ?? "This computer", hostId: current }];
   if (current) next.push({ id: "local", label: "This computer", hostId: null });
   hosts.forEach((host, index) => {
@@ -37,39 +28,67 @@ export function whereChoicesFrom(
   return next.length > 1 ? next : [];
 }
 
-export function useWhereChoices(paneCwd: string | undefined): WhereChoice[] {
-  const [choices, setChoices] = useState<WhereChoice[]>([]);
-  useEffect(() => {
-    let alive = true;
-    void (async () => {
-      const preferences = await window.spark.preferences.load();
-      if (!preferences.machinesEnabled) return;
-      // Two local files (~/.ssh/config and Codara's own list): no network.
-      const hosts = await window.spark.remote.listHosts();
-      const statuses = await Promise.all(hosts.map((host) => window.spark.remote.status(host.id)));
-      if (alive) setChoices(whereChoicesFrom(hosts, statuses, paneCwd));
-    })().catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [paneCwd]);
-  return choices;
+export function whereCwd(host: string | null, path: string): string | null {
+  if (!path || /[\x00-\x1f\x7f]/.test(path)) return null;
+  if (host) return path.startsWith("/") ? makeRemotePath(host, path) : null;
+  return !isRemotePath(path) && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(path) ? path : null;
 }
 
-/**
- * The folder a new pane opens in on the chosen machine: the folder of a
- * workspace already on it, else the (SSH) user's home. Undefined keeps the
- * pane's own folder.
- */
-export async function whereCwd(choice: WhereChoice): Promise<string | undefined> {
-  if (choice.id === "here") return undefined;
-  if (!choice.hostId) {
-    const local = getAgentBoardSources().workspaces.find((w) => w.cwd && !parseRemotePath(w.cwd));
-    return local?.cwd ?? (await window.spark.app.home());
+export interface Destination {
+  cwd: string;
+  repository: string | null;
+}
+
+export interface Routes {
+  pin?: Destination;
+  recent: Destination[];
+}
+
+export function readRoutes(source: string): Routes {
+  const valid = (item: Destination) => typeof item?.cwd === "string" &&
+    whereCwd(machineId(item.cwd), machinePath(item.cwd)) === item.cwd &&
+    (item.repository === null || typeof item.repository === "string");
+  try {
+    const saved: Routes = JSON.parse(localStorage.getItem("spark:where:" + source) ?? "{}");
+    return { pin: saved.pin && valid(saved.pin) ? saved.pin : undefined,
+      recent: Array.isArray(saved.recent) ? saved.recent.filter(valid).slice(0, 8) : [] };
+  } catch {
+    return { recent: [] };
   }
-  const hostId = choice.hostId;
-  const workspace = getAgentBoardSources().workspaces.find((w) => parseRemotePath(w.cwd)?.hostId === hostId);
-  if (workspace) return workspace.cwd;
-  const home = await window.spark.remote.browse(hostId, null);
-  return makeRemotePath(hostId, home.error ? "/" : home.path);
+}
+
+export function remember(source: string, destination: Destination, pin?: boolean): Routes {
+  const routes = readRoutes(source);
+  if (pin !== undefined) routes.pin = pin ? destination : undefined;
+  if (pin !== false) {
+    routes.recent = [destination, ...routes.recent.filter((r) => machineId(r.cwd) !== machineId(destination.cwd))].slice(0, 8);
+  }
+  localStorage.setItem("spark:where:" + source, JSON.stringify(routes));
+  return routes;
+}
+
+export function machineFor(machines: MachineRow[], host: string | null) {
+  return machines.find((m) => host === null ? m.kind === "local" : m.kind !== "local" && m.id === host);
+}
+
+/** Advice only. A matching name is insufficient to identify a checkout. */
+export function rankDestinations(
+  source: string,
+  folders: Map<string, MachineFolder>,
+  machines: MachineRow[],
+  tool: AgentCliToolId,
+  pin?: Destination,
+) {
+  const origin = folders.get(source)?.repository;
+  const cli = binary(tool);
+  return [...folders].flatMap(([cwd, folder]) => {
+    const machine = machineFor(machines, machineId(cwd));
+    const stats = machine?.stats;
+    if (!origin || folder.repository !== origin || machine?.state !== "connected" || !stats?.clis.includes(cli)) return [];
+    const pressure = stats.cpuPercent ?? (stats.load1 != null && stats.cpus ? stats.load1 * 100 / stats.cpus : 50);
+    const busy = machine.agents.filter((a) => ["launching", "working", "background"].includes(a.state)).length + machine.orphanSessions.length;
+    return [{ cwd, label: machine.label, pinned: pin?.cwd === cwd && pin.repository === origin,
+      configured: stats.loginHints?.includes(cli) ?? false, score: pressure + busy * 10 }];
+  }).sort((a, b) => Number(b.pinned) - Number(a.pinned) ||
+    Number(b.configured) - Number(a.configured) || a.score - b.score);
 }

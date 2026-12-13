@@ -57,6 +57,8 @@ export interface RemoteHostConfig {
   username: string;
   /** Local path to a private key, when key auth is configured. */
   identityFile?: string;
+  /** Let the private network authenticate this connection without a local SSH key. */
+  tailscaleSsh?: boolean;
   /**
    * Where the entry came from. ssh-config and codara-cloud entries are
    * read-only in the UI.

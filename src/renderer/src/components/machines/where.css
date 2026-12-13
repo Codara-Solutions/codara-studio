@@ -1,0 +1,55 @@
+.where-launch {
+  display: grid;
+  gap: 7px;
+  padding: 8px;
+  width: min(335px, 100vw - 42px);
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--rule);
+}
+
+.where-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.where-row strong,
+.where-launch [role="status"] {
+  color: var(--ink);
+}
+
+.where-row .spark-input,
+.where-row .spark-btn {
+  font-size: 11px;
+  padding: 4px 7px;
+  min-width: 0;
+}
+
+.where-row .spark-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.where-row input {
+  flex: 1;
+  font-family: var(--font-mono);
+}
+
+.where-row .spark-btn:last-child {
+  margin-left: auto;
+}
+
+.where-row[role="radiogroup"] .spark-btn {
+  margin-left: 0;
+}
+
+.machine-card .where-launch {
+  width: auto;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}

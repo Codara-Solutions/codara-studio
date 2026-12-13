@@ -3321,6 +3321,13 @@ export default function App() {
       navigate: navigateToNotifyTarget,
       branches: branchByWorkspaceId,
       closePane: closeAgentBoardPane,
+      openMachineTab: (cwd, command, machineAttachment) => {
+        tabsRef.current.newTerminalTab(cwd, command, {
+          machineAttachment,
+          title: machineAttachment?.hostId,
+          manualAgentRuntime: workerSessionsRuntime(command) ?? undefined,
+        });
+      },
       worktreeStates: worktreeByWorkspaceId,
     });
   }, [

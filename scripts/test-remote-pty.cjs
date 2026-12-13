@@ -205,7 +205,7 @@ function harness(lib, overrides = {}) {
     assert.ok(h.conn.execs[0].includes("has-session"), "it checks the session before attaching");
     const next = h.conn.shells[0];
     await until("the attach line", () => next.written.length === 1);
-    assert.match(next.written[0], /^cd '\/home\/dev\/project' && .*attach-session -t '=codara-pane-1'\n$/);
+    assert.match(next.written[0], /^cd '\/home\/dev\/project' \|\| exit 1; .*attach-session -t '=codara-pane-1'\n$/);
     next.emit("data", Buffer.from("agent screen"));
     assert.ok(h.data.includes("agent screen"));
     h.handle.write("hello\r");

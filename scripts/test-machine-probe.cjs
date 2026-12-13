@@ -22,6 +22,7 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const esbuild = require("esbuild");
 
@@ -70,6 +71,46 @@ const GiB = 1024 ** 3;
 (async () => {
   const probe = await load("src/main/remote/machine-probe.ts");
   const machinesLib = await load("src/main/remote/machines.ts");
+  const { inspectMachineFolder } = await load("src/main/remote/machine-folder.ts");
+
+  if (process.platform !== "win32") {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "codara-machine-folder-"));
+    try {
+      const cwd = path.join(root, "agent's $HOME (exact)");
+      fs.mkdirSync(cwd);
+      const git = (...args) => execFileSync("git", args, { cwd, env: { ...process.env, HOME: root } });
+      git("init", "--initial-branch=machine-test");
+      git("config", "remote.origin.url", "git@example.test:org/repo.git");
+      const first = await inspectMachineFolder(cwd);
+      assert.deepEqual([first.branch, first.changed], ["machine-test", false]);
+      assert.match(first.repository, /^[\da-f]{64}$/);
+      fs.writeFileSync(path.join(cwd, "new.txt"), "untracked");
+      git("config", "remote.origin.url", "https://example.test/org/repo");
+      const exec = async (id, command) => {
+        assert.equal(id, "dev");
+        const stdout = execFileSync("/bin/sh", ["-c", command], { encoding: "utf8", env: { HOME: root, PATH: process.env.PATH } });
+        assert.ok(!stdout.includes("new.txt"));
+        return { stdout, code: 0 };
+      };
+      const remote = await inspectMachineFolder(`ssh://dev${cwd}`, exec);
+      assert.deepEqual(remote, { ...first, changed: true });
+      await assert.rejects(inspectMachineFolder(cwd + "-gone"), /Folder unavailable/);
+      await assert.rejects(inspectMachineFolder("ssh://dev/missing", async () => ({ code: 44, stdout: "" })), /Folder unavailable/);
+      await assert.rejects(inspectMachineFolder("ssh://dev/one\ntwo", exec), /Folder unavailable/);
+      const fakeHome = path.join(root, ".codex");
+      fs.mkdirSync(fakeHome);
+      fs.writeFileSync(path.join(fakeHome, "auth.json"), "FAKE_never_display_this");
+      const output = execFileSync("/bin/sh", ["-c", probe.buildMachineProbe().replace("sh -lc", "sh -c")], {
+        env: { HOME: root, PATH: process.env.PATH, ANTHROPIC_API_KEY: "FAKE_never_read_this", TMUX_TMPDIR: root },
+        encoding: "utf8",
+      });
+      assert.ok(!output.includes("FAKE_"));
+      assert.deepEqual(probe.parseMachineProbe(output).loginHints, ["claude", "codex"]);
+      ok("a real Git folder, quotes, untracked work, moved folders and login hints without credential contents");
+    } finally {
+      fs.rmSync(root, { force: true, recursive: true });
+    }
+  }
 
   {
     const r = probe.parseMachineProbe(fixture("linux-host.txt"));
@@ -106,6 +147,8 @@ const GiB = 1024 ** 3;
     assert.equal(a.cpuSample.usageUsec, 103568);
     assert.deepEqual(a.clis, ["claude", "tmux", "git"]);
     assert.deepEqual(a.sessions, [{ name: "codara-pane-orphan1", createdAt: 1792883114000, command: "sleep", openElsewhere: false }]);
+    const withPath = fixture("container-1cpu-512m-a.txt").replace("0 sleep", "0 sleep\t/home/dev/my project");
+    assert.equal(probe.parseMachineProbe(withPath).sessions[0].cwd, "/home/dev/my project");
     const first = probe.machineStatsFrom(a, null, 10_000);
     assert.equal(first.cpus, 1);
     assert.equal(first.cpuLimited, true);
