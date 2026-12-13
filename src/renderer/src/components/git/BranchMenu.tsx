@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { GitBranch, GitBranchList, GitOpResult } from "@shared/types";
 import { InlineInput } from "../file-icons/InlineInput";
 import { BranchIcon, Caret, Count, Empty, GroupLabel, IconButton, Spinner } from "./git-ui";
+import "./source-control.css";
 
 interface Props {
   /** Sits on the trigger's row, right of it. */
@@ -231,10 +232,12 @@ export default function BranchMenu({
         position: "relative",
       }}
     >
-      <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
+      <div className="scm-branch-row">
       {/* Current-branch trigger */}
       <button
         type="button"
+        className="scm-branch-trigger"
+        aria-expanded={open}
         title={
           list.detached
             ? "HEAD is detached. Pick a branch to move it again"
@@ -256,24 +259,6 @@ export default function BranchMenu({
             // gitVersion bump, this menu's branch rows as well.
             onChanged();
           }
-        }}
-        style={{
-          appearance: "none",
-          display: "flex",
-          alignItems: "center",
-          gap: 6,
-          flex: 1,
-          minWidth: 0,
-          height: 32,
-          padding: "0 8px 0 12px",
-          border: "none",
-          borderBottom: "none",
-          background: open ? "color-mix(in oklab, var(--ink) 4%, transparent)" : "transparent",
-          color: "var(--ink-dim)",
-          cursor: "default",
-          textAlign: "left",
-          opacity: disabled ? 0.6 : 1,
-          transition: "background var(--motion-fast) var(--ease-out)",
         }}
       >
         <span style={{ color: list.detached ? "var(--warn)" : "var(--muted)", display: "inline-flex" }}>

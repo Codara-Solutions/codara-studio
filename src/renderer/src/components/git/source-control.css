@@ -342,7 +342,7 @@
 .scm-row:hover {
   background: var(--hover);
 }
-.scm-row:focus-visible {
+.scm-row:focus-visible, .scm-branch-trigger:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 1px var(--accent);
 }
@@ -475,4 +475,41 @@
   background: var(--group-surface);
   box-shadow: var(--group-shadow);
   pointer-events: none;
+}
+
+/* Keep the 32px line, with the controls 2px inside the raised surface.
+   The branch icon keeps its 12px offset from the panel's left edge. */
+.scm-branch-row {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 7px 0 1px 6px;
+}
+
+.scm-branch-trigger {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 6px;
+  border: none;
+  border-radius: var(--radius-control);
+  border-top-left-radius: calc(var(--radius-surface) - 2px);
+  background: transparent;
+  color: var(--ink-dim);
+  cursor: default;
+  text-align: left;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.scm-branch-trigger:disabled {
+  opacity: 0.6;
+}
+
+.scm-branch-trigger:enabled:hover,
+.scm-branch-trigger[aria-expanded="true"] {
+  background: var(--hover);
 }

@@ -36,6 +36,33 @@ test("Source Control keeps work in place across Changes, Agents and GitHub", asy
       await expect(page.getByRole("list", { name: "Review journey" })).toBeHidden();
     });
 
+    await test.step("the branch highlight and focus ring fit the rounded commit surface", async () => {
+      const branch = page.getByTitle(/^On branch main\./);
+      await page.getByRole("button", { name: "Pull", exact: true }).focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(branch).toBeFocused();
+      await expect(branch).toHaveCSS("box-shadow", /inset/);
+      await branch.hover();
+      await expect(branch).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await branch.click();
+      await expect(branch).toHaveAttribute("aria-expanded", "true");
+      await expect(page.getByPlaceholder("Filter branches…")).toBeVisible();
+      const inset = await branch.evaluate((button) => {
+        const group = button.closest(".scm-own-commit")!;
+        const surface = getComputedStyle(group, "::before");
+        const outer = group.getBoundingClientRect();
+        const inner = button.getBoundingClientRect();
+        return {
+          left: inner.left - outer.left - parseFloat(surface.left),
+          top: inner.top - outer.top - parseFloat(surface.top),
+          corner: parseFloat(surface.borderTopLeftRadius) - parseFloat(getComputedStyle(button).borderTopLeftRadius),
+        };
+      });
+      expect(inset).toEqual({ left: 2, top: 2, corner: 2 });
+      await page.keyboard.press("Escape");
+      await expect(branch).toHaveAttribute("aria-expanded", "false");
+    });
+
     await test.step("all three tabs stay on screen on the narrowest rails", async () => {
       await expect(tabs.getByRole("tab")).toHaveCount(3);
       for (const width of [240, 196]) {
