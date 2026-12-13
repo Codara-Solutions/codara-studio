@@ -13,6 +13,10 @@
 .rd-bar button, .rd-path button, .rd-bottom button { min-height: 28px; min-width: 28px; padding: 6px; justify-content: center; gap: 6px; }
 .rd-bar button[aria-pressed=true], .rd-viewed[aria-pressed=true] { color: var(--ink); }
 .rd-tabs { margin-right: auto; gap: 8px; height: 100%; font-weight: 500; }
+.rd-tabs button { height: 100%; position: relative; font-size: 13px; padding-inline: 7px; border-radius: 0; }
+.rd-tabs button[aria-pressed=true]::after {
+  content: ""; height: 2px; position: absolute; bottom: 0; inset-inline: 5px; background: var(--accent-text); border-radius: 2px;
+}
 .rd-tools { gap: 12px; border-right: 1px solid var(--rule); padding-right: 12px; }
 .rd-modes { padding: 2px; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 1px var(--rule-soft); }
 .rd-modes button { min-height: 26px; padding: 4px 10px; }

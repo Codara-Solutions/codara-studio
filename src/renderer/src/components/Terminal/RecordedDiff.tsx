@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import type { PaneChatFile } from "@shared/pane-chat-files";
 import FileNodeIcon from "../file-icons/LazyFileNodeIcon";
 import ChangeCounts from "./ChangeCounts";
+import { MarkdownWorkspaceContext } from "../chat/Markdown";
+import ChatPullRequest from "./ChatPullRequest";
 import RecordedPatch from "./RecordedPatch";
 import "./recorded-diff.css";
 
@@ -14,6 +16,7 @@ const paths = {
   back: "m12 5-5 5 5 5",
   next: "m8 5 5 5-5 5",
   diff: "M3 2h10l4 4v12H3zM12 2v5h5m-11 2h5M8.5 6.5v5M6 14h5",
+  pr: "M5 7v6M3 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M3 15a2 2 0 1 0 4 0 2 2 0 1 0-4 0m10 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0m2-2V8q0-3-3-3H9m2-2L9 5l2 2",
   checked: "M3 10l5 5 9-10",
 };
 
@@ -31,6 +34,9 @@ interface Props {
 
 export default function RecordedDiff({ files, selected, close, onDraft }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
+  const cwd = useContext(MarkdownWorkspaceContext);
+  const [repository, setRepository] = useState<string | null>(null);
+  const github = !!cwd && repository === cwd;
   const [path, setPath] = useState(files[selected]?.path);
   const [checked, setChecked] = useState(new Set<string>());
   const [showFiles, setShowFiles] = useState(true);
@@ -54,7 +60,7 @@ export default function RecordedDiff({ files, selected, close, onDraft }: Props)
   }, []);
   useEffect(() => {
     ref.current?.querySelector(".rd-files [aria-current]")?.scrollIntoView({ block: "nearest" });
-  }, [path, showFiles, narrow]);
+  }, [path, showFiles, narrow, github]);
 
   function move(delta: number) {
     if (files[index + delta]) setPath(files[index + delta].path);
@@ -74,7 +80,7 @@ export default function RecordedDiff({ files, selected, close, onDraft }: Props)
   return <dialog ref={ref} className="chat-diff" aria-label="Recorded changes" onCancel={close}
     onClick={event => { if (event.target === event.currentTarget) close(); }}
     onKeyDown={event => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLSelectElement) return;
+      if (github || event.metaKey || event.ctrlKey || event.altKey || event.target instanceof HTMLSelectElement) return;
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
         move(event.key === "j" ? 1 : -1);
@@ -82,9 +88,14 @@ export default function RecordedDiff({ files, selected, close, onDraft }: Props)
     }}>
     <div className="rd-bar">
       <div className="rd-tabs">
-        <Icon name="diff" />Changes in this reply
+        <button type="button" aria-pressed={!github} onClick={() => setRepository(null)}>
+          <Icon name="diff" />This reply
+        </button>
+        {cwd && <button type="button" aria-pressed={github} onClick={() => setRepository(cwd)}>
+          <Icon name="pr" /><span>GitHub PR</span>
+        </button>}
       </div>
-      <div className="rd-tools">
+      {!github && <div className="rd-tools">
         {!narrow && <div className="rd-modes">
           <button type="button" aria-label="Unified diff" title="Unified diff" aria-pressed={!both}
             onClick={() => setSplit(false)}><Icon name="unified" />Unified</button>
@@ -93,10 +104,13 @@ export default function RecordedDiff({ files, selected, close, onDraft }: Props)
         </div>}
         <button type="button" aria-label="Wrap lines" title="Wrap lines" aria-pressed={wrap}
           onClick={() => setWrap(!wrap)}><Icon name="wrap" /></button>
-      </div>
+      </div>}
       <button type="button" aria-label="Close diff" title="Close (Esc)" onClick={close}><Icon name="close" /></button>
     </div>
-    <div className="rd-body">
+    {github ? <ChatPullRequest cwd={cwd} files={files} onDraft={draft} onShowEdit={name => {
+      setPath(name);
+      setRepository(null);
+    }} /> : <div className="rd-body">
       {showFiles && !narrow && <nav className="rd-sidebar" aria-label="Changed files">
         <div className="rd-count">{files.length} changed {files.length === 1 ? "file" : "files"}<ChangeCounts files={files} /></div>
         <div className="rd-files">
@@ -142,6 +156,6 @@ export default function RecordedDiff({ files, selected, close, onDraft }: Props)
             onClick={() => move(1)}><Icon name="next" /></button>
         </div>
       </div>
-    </div>
+    </div>}
   </dialog>;
 }

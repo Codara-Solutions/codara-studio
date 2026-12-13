@@ -298,6 +298,25 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
   const { app, page } = await launch(env);
   try {
     await app.evaluate(({ ipcMain }) => {
+      const repository = { url: "https://github.com/Test/studio", nameWithOwner: "Test/studio" };
+      const pullRequest = {
+        number: 42, title: "Keep unsent drafts across session views", url: repository.url + "/pull/42",
+        headBranch: "fix/restore-drafts", baseBranch: "main", state: "OPEN", headCommitOid: "da31f76".padEnd(40, "a"),
+        isCrossRepository: false, reviewDecision: "REVIEW_REQUIRED", checks: { total: 6, successful: 5, pending: 1, failed: 0 },
+      };
+      for (const name of ["git:currentBranch", "github:status", "github:pullRequestDetails"]) ipcMain.removeHandler(name);
+      ipcMain.handle("git:currentBranch", () => pullRequest.headBranch);
+      ipcMain.handle("github:status", () => ({ kind: "ready", repository, pullRequest }));
+      ipcMain.handle("github:pullRequestDetails", (_event, target) => {
+        if (target.pullRequestNumber !== 42) throw new Error("Wrong PR");
+        return { pullRequest, additions: 58, deletions: 12, changedFiles: 5, files: [
+          { path: "src/chat/Composer.tsx", additions: 7, deletions: 3 },
+          { path: "src/chat/useDraft.ts", additions: 21, deletions: 5 },
+          { path: "src/sessions/SessionStore.ts", additions: 12, deletions: 4 },
+          { path: "tests/chat.spec.ts", additions: 15, deletions: 0 },
+          { path: "docs/chat.md", additions: 3, deletions: 0 },
+        ] };
+      });
       let firstStop = true;
       let stopped = false;
       const startedAt = Date.now();
@@ -376,6 +395,16 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
       await page.screenshot({ path: join(SHOTS, SET + "-" + label + ".png"), scale: "css" });
     };
     await capture("diff");
+    const github = diff.getByRole("button", { name: "GitHub PR" });
+    await github.click();
+    await expect(diff.getByText("Test/studio #42")).toBeVisible();
+    await expect(diff.getByText("5 passed")).toBeVisible();
+    const jump = diff.getByRole("button", { name: "In this reply" });
+    await expect(jump).toHaveCount(2);
+    await capture("github");
+    await jump.last().click();
+    await expect(diff.locator(".rd-full")).toHaveText("tests/chat.spec.ts");
+    await diff.getByRole("button", { name: "Previous file" }).click();
     await diff.getByRole("button", { name: "Unified diff" }).click();
     await expect(diff.locator("[data-split=false]")).toBeVisible();
     await capture("unified");
@@ -403,6 +432,11 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(composer).toHaveValue("Preserve me.\n\ntests/chat.spec.ts (added in this reply)\n> await switchToTerminal();\n");
     await files.getByText("tests/chat.spec.ts").click();
     await expect(diff).toBeVisible();
+    await github.click();
+    await diff.getByRole("button", { name: "Draft review request" }).click();
+    await expect(diff).toBeHidden();
+    await expect(composer).toHaveValue(/^Preserve me\.[\s\S]+Review https:\/\/github\.com\/Test\/studio\/pull\/42 at commit da31f76/);
+    await files.getByText("tests/chat.spec.ts").click();
     await diff.getByRole("button", { name: "Close diff" }).click();
     await chat.evaluate(el => { el.style.width = ""; });
     await composer.fill("What should I check next?");
