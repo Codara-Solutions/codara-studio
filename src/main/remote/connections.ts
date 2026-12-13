@@ -119,6 +119,8 @@ class ConnectionAttemptCancelledError extends Error {
 const swallowUnownedClientError = () => undefined;
 
 export interface ExecOptions {
+  /** Bound to the current shell. Never dial, or release stdin after a channel change. */
+  stillAttached?: () => boolean;
   stdin?: string | Buffer;
   timeoutMs?: number;
   maxBuffer?: number;
@@ -1070,13 +1072,19 @@ class RemoteConnection {
   // enforced — mirrors runGit's execFile semantics closely enough that git
   // parsers behave identically.
   async exec(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-    const client = await this.ensure({ quiet: opts.quiet });
+    const client = opts.stillAttached ? this.client : await this.ensure({ quiet: opts.quiet });
+    if (!client || opts.stillAttached && !opts.stillAttached()) throw new Error("The SSH pane disconnected.");
     const timeoutMs = opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
     const maxBuffer = opts.maxBuffer ?? DEFAULT_EXEC_MAX_BUFFER;
     return new Promise((resolve, reject) => {
       client.exec(command, (err, stream) => {
         if (err) {
           reject(err);
+          return;
+        }
+        if (opts.stillAttached && (client !== this.client || !opts.stillAttached())) {
+          stream.close();
+          reject(new Error("The SSH pane disconnected."));
           return;
         }
         const stdout: Buffer[] = [];

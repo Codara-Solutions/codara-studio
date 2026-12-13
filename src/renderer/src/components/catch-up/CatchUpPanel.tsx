@@ -1,7 +1,7 @@
 import { catchUpClock, catchUpResultText, catchUpSubjectState } from "@shared/catch-up-summary";
 import type { CatchUpHighlight } from "@shared/catch-up";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { catchUpLiveLines, throttleCatchUpLive, type CatchUpLive, type CatchUpLiveMemo, type CatchUpPane, type CatchUpPin } from "@shared/catch-up";
 import { parseCatchUpInline } from "@shared/catch-up-body";
 import { formatAgentSpan } from "@shared/agent-board";
@@ -16,6 +16,8 @@ import { useCatchUpVisit, type CatchUpVisit } from "./useCatchUpVisit";
 import { pressable } from "./catch-up-press";
 import { useWorkspaceAgentLinesWithSteps } from "../workspace-status/agentLinesStore";
 import "./catch-up.css";
+
+const RemoteChat = lazy(() => import("../Terminal/RemoteChat"));
 
 // The Catch-up panel under the Explorer's file tree (DESIGN.md, "Catch-up
 // panel"). Questions and pinned actions precede the focused session's brief.
@@ -185,10 +187,11 @@ export default function CatchUpPanel({
   const empty = scope.session === null && scope.overview.length === 0;
   useEffect(() => onEmptyChange(empty), [empty, onEmptyChange]);
   const folded = collapsed || empty;
+  const remote = scope.session && routes?.get(scope.session)?.remote;
 
   // Chat already reports revisions. Only the visible, working terminal needs
   // a check between native hooks. Never fan it out to the other open tabs.
-  const terminal = !folded && current.session && !routes?.get(current.session)?.chat &&
+  const terminal = !remote && !folded && current.session && !routes?.get(current.session)?.chat &&
     current.pane?.runtime !== "antigravity" ? current.session : null;
   const working = wanted.some((entry) => entry.key === "pane:" + terminal && entry.kind === "running");
   useEffect(() => {
@@ -291,7 +294,10 @@ export default function CatchUpPanel({
           ))}
         </div>
       )}
-      {!folded && scope.session && (
+      {!folded && scope.session && remote && <Suspense fallback={null}>
+        <RemoteChat key={scope.session + remote} runtime={remote} paneId={scope.session} compact visible open />
+      </Suspense>}
+      {!folded && scope.session && !remote && (
         <div className="catch-up__body">
           {away && !compact && (
             <section className="catch-up__away" data-testid="catch-up-away" aria-label="While you were away">

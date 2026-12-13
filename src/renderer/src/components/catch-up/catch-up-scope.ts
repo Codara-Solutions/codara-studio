@@ -2,6 +2,8 @@
 // open session, without taking any of those sessions as read.
 import { catchUpAskLead, catchUpListedQuestions, catchUpSessionKey, type CatchUpLive, type CatchUpPane } from "@shared/catch-up";
 import { collectLeaves } from "../../tabs/paneTree";
+import { isRemotePath } from "@shared/remote";
+import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import type { Tab, TerminalLeaf } from "../../tabs/types";
 
 /** Null is a known exit. Undefined can still be waiting for session discovery. */
@@ -18,7 +20,7 @@ export function catchUpAttachment(leaf: TerminalLeaf) {
 
 export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: string) {
   if (!tabs) return null;
-  const routes = new Map<string, { key: string | null; title: string; tabId: string; chat: boolean }>();
+  const routes = new Map<string, { key: string | null; title: string; tabId: string; chat: boolean; remote?: PublicAgentRuntime }>();
   for (const tab of tabs) {
     if (tab.kind !== "terminal" || tab.scope?.kind === "workers") continue;
     for (const leaf of collectLeaves(tab.root)) {
@@ -26,7 +28,9 @@ export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: str
       const session = catchUpAttachment(leaf);
       if (session === null) continue;
       const key = session ? catchUpSessionKey({ workspaceId, ...session }) : null;
-      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id, chat: leaf.agentView === "chat" });
+      const remote = isRemotePath(leaf.cwd) && leaf.worker?.agentRunning !== false && leaf.worker?.runtime;
+      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id, chat: leaf.agentView === "chat",
+        ...(remote && remote !== "antigravity" ? { remote } : {}) });
     }
   }
   return routes;
@@ -43,7 +47,7 @@ export function catchUpScope(
     const route = routes?.get(pane.paneId);
     return !routes || (route && (!route.key || route.key === catchUpSessionKey(pane)));
   });
-  const session = focused && (!routes || routes.has(focused)) && (routes?.get(focused)?.key || names.has(focused) ||
+  const session = focused && (!routes || routes.has(focused)) && (routes?.get(focused)?.key || routes?.get(focused)?.remote || names.has(focused) ||
     active.some((pane) => pane.paneId === focused) || live.some((entry) => entry.key === `pane:${focused}`)) ? focused : null;
   const pane = active.find((entry) => entry.paneId === session) ?? null;
   const key = session && (routes?.get(session)?.key ?? (pane && catchUpSessionKey(pane)) ?? session);

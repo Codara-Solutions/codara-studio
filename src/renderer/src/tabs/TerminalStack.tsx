@@ -126,6 +126,7 @@ const PI_WORKER_DISPLAY_SHELL: ShellInfo = {
 
 const PaneChatChildren = React.lazy(() => import("../components/Terminal/PaneChatChildren"));
 const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
+const RemoteChat = React.lazy(() => import("../components/Terminal/RemoteChat"));
 
 interface Props {
   tabs: Tab[];
@@ -1130,7 +1131,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // Keep the draft recoverable if the CLI is missing or exits at sign-in.
         const pending = leaf.chatDraft?.current ? leaf.chatDraft : undefined;
         const runtime = !workerTerminal && workerChip?.source === "manual" ? workerChip.runtime : pending?.runtime;
-        const switchable = runtime && !overlay && !leaf.hibernation && !isRemotePath(leaf.cwd);
+        const remote = isRemotePath(leaf.cwd);
+        const switchable = runtime && !overlay && !leaf.hibernation && (!remote || runtime !== "antigravity");
         const chat = !!switchable && leaf.agentView === "chat";
         const sessionId = leaf.agentSession?.runtime === runtime ? leaf.agentSession?.sessionId || null : null;
         const isZoomed = zoomedPaneId === leaf.paneId;
@@ -1414,7 +1416,10 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             ) : null}
             {runtime && leaf.agentView ? (
               <React.Suspense fallback={null}>
-                <PaneChat
+                {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
+                  visible={chat && visible && !placeOffScreen && !isHiddenByZoom} open={chat}
+                  onUserInput={bundle.onUserInput} onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")} />
+                : <PaneChat
                   key={runtime}
                   cwd={leaf.cwd}
                   paneId={leaf.paneId}
@@ -1426,7 +1431,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   active={isActive}
                   onUserInput={bundle.onUserInput}
                   onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")}
-                />
+                />}
               </React.Suspense>
             ) : null}
             {!placeOffScreen && !workerTerminal && leaf.hibernation ? (
@@ -1439,7 +1444,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
                 viewSwitch={switchable ? {
                   chat,
-                  agents: visible && !isHiddenByZoom && sessionId ? { paneId: leaf.paneId, sessionId, runtime } : null,
+                  agents: !remote && visible && !isHiddenByZoom && sessionId ? { paneId: leaf.paneId, sessionId, runtime } : null,
                   worker: workerChip ?? null,
                   toggle: () => {
                     bundle.onActivate();
