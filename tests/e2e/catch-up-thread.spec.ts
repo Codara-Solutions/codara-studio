@@ -532,6 +532,18 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     const pane = page.locator(".spark-terminal-pane:visible").first();
     const toolbar = pane.locator(".spark-pane-toolbar");
     const status = pane.locator(".spark-pane-agent-status");
+    const expectOppositeCorners = async () => {
+      const bounds = await pane.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const label = el.querySelector(".spark-pane-agent-status")!.getBoundingClientRect();
+        const buttons = el.querySelector(".spark-pane-toolbar")!.getBoundingClientRect();
+        return [label.left - box.left, box.right - buttons.right, label.top - box.top, buttons.top - box.top];
+      });
+      for (const inset of bounds) {
+        expect(inset).toBeGreaterThanOrEqual(0);
+        expect(inset).toBeLessThanOrEqual(12);
+      }
+    };
     const add = toolbar.getByRole("button", { name: "Add pane…" });
     const faded = () => expect(toolbar).toHaveCSS("opacity", /^0\.[1-6]/);
     await expect(mode.getByRole("button")).toHaveCount(1, { timeout: 15_000 });
@@ -546,6 +558,12 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect(input).toBeFocused();
     await faded();
     await expect(status).toHaveCSS("opacity", "1");
+    await expectOppositeCorners();
+    const terminal = (await pane.locator(".xterm-screen").first().boundingBox())!;
+    const badge = (await status.boundingBox())!;
+    const frame = (await pane.boundingBox())!;
+    expect(terminal.y).toBeGreaterThanOrEqual(badge.y + badge.height);
+    expect(terminal.y + terminal.height).toBeLessThanOrEqual(frame.y + frame.height);
     if (SHOTS) {
       await mkdir(SHOTS, { recursive: true });
       await pane.screenshot({ path: join(SHOTS, `${SET}-floating-controls.png`) });
@@ -576,6 +594,7 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await composer.press("Enter");
     await expect.poll(() => readFile(join(home, "heard.log"), "utf8").catch(() => "")).toBe("Check project order.\n");
     await expect(status).toHaveText("Claude Working");
+    await expectOppositeCorners();
     await expect(page.getByTestId("catch-up-running").locator(".is-working")).toBeVisible();
     const paneId = (await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id"))!;
     const latest = () => page.evaluate(async (id) => (await window.spark.agentSession.latestStart(id))?.sessionId, paneId);
@@ -720,6 +739,7 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect(tools).toHaveCSS("opacity", "0");
     const label = (await status.boundingBox())!;
     const controls = (await toolbar.boundingBox())!;
+    await expectOppositeCorners();
     const prompt = (await chat.locator(".pane-chat-prompt").first().boundingBox())!;
     expect(label.x + label.width).toBeLessThanOrEqual(controls.x);
     expect(Math.max(label.y + label.height, controls.y + controls.height)).toBeLessThan(prompt.y);

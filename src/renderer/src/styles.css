@@ -1497,6 +1497,7 @@ a { color: inherit; }
 }
 .spark-pane-agent-status {
   display: flex;
+  margin-inline-end: auto;
   min-width: 0;
   overflow: hidden;
   align-items: center;
@@ -1594,6 +1595,11 @@ a { color: inherit; }
      so the last row and column fit at fractional cell sizes. */
   padding: 6px 9px;
   container-type: inline-size;
+}
+
+/* Fit the first terminal row below the floating status, even on a full repaint. */
+.spark-terminal-pane:has(.spark-pane-agent-status) .codara-terminal-session {
+  padding-top: 28px;
 }
 
 /* Cora worker terminals open as observation surfaces. The veil makes the
