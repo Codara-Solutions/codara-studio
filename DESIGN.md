@@ -1865,26 +1865,27 @@ name).
 
 ## Catch-up panel (2026-12)
 
-**Chosen (9 Dec 2026):** a read-only thread of the tab in focus, under the
-Explorer's file tree in a section of its own. Top to bottom: "While you were
-away" (after more than 10 minutes out of focus), "Your move" (one card per
-open ask), the thread (his prompts on the right, the agent's one answer per
-question on the left, oldest at the top), a "New since you looked" line, and
-one line for what still runs in the tab. Pressing a prompt, answer or ask
-scrolls the focused terminal or chat. A session can also leave one optional
-note with Copy and Dismiss.
-On by default since 30 Nov 2026 (Settings, Sessions, Catch-up): off, no agent
-can use what it records. Only a stored "off" keeps it off.
+**Studio Next, 13 Dec 2026**
 
-**Why:** the owner on 9 Dec 2026, after four drawn options: the panel should
-be "per tab and not shared across tabs per workspace", "a mini chat where I
-can see what I asked in the right side and then just a message of the ai on
-the left", "answered in a simple way", and "the user doesn't really do or
-press anything in the catch-up, just read". He comes back to a tab, reads
-what he asked and what it said, sees what waits on him, and answers in the
-terminal, where the agent is.
+Catch-up opens a brief for the focused session under Explorer. Your move
+and a pinned action come first. The most recent request and progress follow,
+with the newer section first. Expand either heading for earlier entries.
+Checks from a structured report travel with that report. Counts show what
+arrived between visits. Press a line to find its source in Chat or Terminal.
+The status strip stays in view and Turn details opens the earlier thread.
 
-**Rejected:**
+A long turn can include several instructions and progress reports. Waiting for
+the final answer hid that work. The brief reads the same local conversation as
+Chat, follows native undo and keeps up to 40 short extracts. It consumes no
+model tokens and never promotes progress to an open question. Where a harness
+supplies only reports, those reports and the session pin still work.
+
+Chat signals revisions as it reads. A visible working terminal checks every
+six seconds. On focus, a sparse 4 MiB transcript tail can expand once to
+24 MiB. Subsequent reads reuse the cached history as the file grows.
+Turn the panel off under Settings, Sessions to stop recording.
+
+**Earlier design decisions**
 
 - The earlier three-group list (Needs you, You asked, Finished, Running, from
   30 Nov 2026 to 9 Dec 2026): it read as a report about the agents, not as
@@ -1901,8 +1902,7 @@ terminal, where the agent is.
 
 **Rules:**
 
-- No model call and no tokens: everything comes from the agent's own
-  end-of-turn message and his prompts (`src/shared/catch-up.ts`,
+- Turn details uses the agent's final report and the user's prompts (`src/shared/catch-up.ts`,
   `src/shared/catch-up-asked.ts`, `catch-up-thread.ts` in the panel's folder).
   The parser reads bold headings Changed, Verified, Still running and Need
   from you with numbered or bulleted items, other words for the same blocks
@@ -1917,7 +1917,7 @@ terminal, where the agent is.
 - A session can pin one short decision, blocker, next step or snippet.
   Copy puts the displayed literal on the clipboard, or the note itself
   if there is no separate literal. Dismiss removes only that pin.
-- The thread: every prompt he typed from the keyboard in that pane opens an
+- In Turn details, every keyboard prompt in the pane opens an
   exchange (no line Studio typed, no session message, no slash command or
   shell line). Prompts sent before the answer are one question, drawn as one
   bubble with their paragraphs kept: Esc or Ctrl+C in between stops nothing
@@ -1949,13 +1949,9 @@ terminal, where the agent is.
   answer and works again, ends its turn or its pane closes, not a minute
   later, and an alert for it he has not seen keeps the rail's needs you but
   not the card (9 Dec 2026: a trust question answered at once stayed a card,
-  counted in the header, while the agent answered prompts). The panel has one
-  scroll (10 Dec 2026: the cards sat above the thread with a scroll of their
-  own, and the owner wanted "all one single scroll"): the cards end the
-  thread, after its newest exchange, which is where the thread opens, and the
-  header's count says how many there are when they are out of view. With no
-  card, one quiet line there says "Nothing needs you in this tab."; with no
-  card and no thread, a calm card says "You're caught up".
+  counted in the header, while the agent answered prompts). Cards share one
+  scroll with the other entries. They come first in the brief and follow
+  the newest exchange in Turn details. The header counts open questions.
 - An ask stays open until it is settled (9 Dec 2026: agents reprinted every
   open ask in every message, 3.4 times per ask, because a report that left
   one out closed it). A report adds its asks and never closes one by leaving
@@ -1967,7 +1963,7 @@ terminal, where the agent is.
   waiting:") is cut; a "Still waiting" line that repeats open asks adds no
   card; a line under Need from you that says nothing is needed is no ask; a
   message that says nothing came of the turn is no result.
-- While you were away: when he comes back to the tab after more than 10
+- In Turn details, when the user returns to the tab after more than 10
   minutes out of focus (another pane in front, or the window without focus),
   a box at the top says "While you were away · 14 min" with at most three
   lines: the headlines the thread and the cards already show (an ask's
@@ -2015,7 +2011,7 @@ terminal, where the agent is.
   in its pane shows and goes at once.
 - A warm card marks Your move. Updates share one label and a neutral edge.
   A failure turns its own edge red. A copyable pin names the agent.
-- Studio stores up to 20 exchanges per session in `<codara home>/catch-up.json`.
+- Studio stores up to 20 exchanges and 40 brief extracts per session in `<codara home>/catch-up.json`.
   Closing a pane hides its entries. Resuming the same agent and session ID
   in this workspace restores recent exchanges, open asks and the pin.
   The previous process's activity ends with it. An unknown session ID,

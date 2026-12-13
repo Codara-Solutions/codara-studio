@@ -1037,15 +1037,20 @@ Catch-up follows the focused session, whether you use a terminal or a chat.
 It sits under the Explorer by default. Drag its header to move it, drag
 the divider to resize it, or turn it off in **Settings, Sessions**.
 
-- In an agent pane, Catch-up shows your recent prompts and answers. **Your
-  move** lists open questions. Press a line to find it in that session.
-  Reply in the terminal or chat.
+- **Your move** lists questions waiting for you. Reply in Chat or Terminal.
+- The brief shows the latest update, any checks reported with it and your
+  latest request. Expand **Progress** or **Your requests** for earlier
+  entries. Select a line to find it in the session. A line outside the
+  available history may no longer be reachable.
+- Follow-ups can appear before a turn finishes. When the agent records
+  an undo, the brief follows the surviving conversation.
 - In a file, browser or plain shell, **All sessions** shows one short update
   per open session with news in this workspace. Press a row to go to it.
-- When you return to a session, **New since you looked** marks the first
-  new answer. After more than ten minutes away, a summary shows up to
-  three highlights. Looking at the overview leaves these markers intact.
-- A session can pin a decision, blocker, next step or snippet. **Copy**
+- When you return, counts show what arrived while you were away. Open
+  **Turn details** for completed exchanges, links and the **New since
+  you looked** marker. After more than ten minutes away, this view also
+  shows up to three highlights. **Back to brief** returns to the summary.
+- A session can pin a decision, blocker, next step or snippet. **Copy text**
   copies the literal text shown below the note, or the note itself when
   there is no separate text. Nothing runs. **Dismiss** removes the pin.
   The agent can replace or clear its own pin.
@@ -1057,7 +1062,8 @@ the same pane. The panel uses local reports and available conversation
 history. The amount of detail depends on the agent. Antigravity can show
 live activity, pins and explicit updates.
 
-Studio keeps up to 20 exchanges per session in [local storage](./on-your-machine.md).
+Studio keeps up to 20 exchanges and up to 40 short extracts per session
+in [local storage](./on-your-machine.md).
 The panel makes no model calls. Agents can check their own notes with
 `codara_catch_up_read` and pin a short note with `codara_catch_up_pin`.
 
