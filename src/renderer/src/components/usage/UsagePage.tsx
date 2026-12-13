@@ -78,7 +78,7 @@ const RECENT_SESSIONS_SHOWN = 12;
 const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  cora: "Cora",
+  cora: "Studio runs",
 };
 
 /**
@@ -514,7 +514,7 @@ export default function UsagePage({
                     <p style={NOTE}>
                       * Estimated where the transcript reported no cost, from
                       Codara&apos;s local rate table, which can drift from vendor
-                      list prices. Cora reports exact costs and is used as-is.
+                      list prices. Studio uses reported costs when available.
                       Usage on a subscription is shown at what it would cost at
                       API prices, not what the plan charged.
                     </p>
@@ -723,8 +723,8 @@ function EmptyWindow({
       </div>
       <div style={{ ...CARD_HINT, maxWidth: 460, lineHeight: 1.5 }}>
         {anyTranscripts
-          ? "Codara reads the Claude Code, Codex and Cora transcripts on this machine, and none of them has a turn in this window."
-          : "No Claude Code, Codex or Cora transcripts were found on this machine. Usage shows up here once an agent has run."}
+          ? "No local Claude Code, Codex or Studio run transcripts show activity in this period."
+          : "No Claude Code, Codex or Studio run transcripts were found on this computer."}
       </div>
       {anyTranscripts && windowDays < LONGEST_WINDOW_DAYS && (
         <button

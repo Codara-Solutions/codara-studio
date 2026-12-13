@@ -81,14 +81,6 @@ import { worktreeSetupApi } from "./areas/worktree-setup";
 import { workerFeedApi } from "./areas/worker-feed";
 import { portsApi } from "./areas/ports";
 import { shareApi } from "./areas/share";
-import type {
-  CoraMemoryItem,
-  MemoryItemKind,
-  MemoryItemPatch,
-  MemoryItemScope,
-  MemoryItemsView,
-  MemoryLearningSettings,
-} from "@shared/memory-items";
 import type { SshKeyImportResult, SshKeyInfo } from "@shared/ssh-keys";
 import type { MachinesSnapshot } from "@shared/machines";
 import type { UsageSummary, UsageSummaryInput } from "@shared/usage-analytics";
@@ -108,6 +100,7 @@ import type {
   CancelQueuedMessageResult,
   AgentAssetDeleteResult,
   AgentAssetInstallResult,
+  TerminalAgentRuntime,
   AgentAssetInventory,
   AgentMcpSaveResult,
   AgentMcpServerDetail,
@@ -140,12 +133,6 @@ import type {
   RunBoardChangedPayload,
   RunBoardUpdateInput,
   RunBoardUpdateResult,
-  CoraMemoryScope,
-  CoraMemoryStatus,
-  CoraProfile,
-  CoraProfileCreateInput,
-  CoraProfileDeleteResult,
-  CoraProfileDocumentView,
   CreateEntryInput,
   CreateStepInput,
   CreateRunInput,
@@ -523,7 +510,7 @@ const api = {
         }
         throw err;
       }),
-    installAsset: (id: string, target: "claude" | "codex" | "grok"): Promise<AgentAssetInstallResult> =>
+    installAsset: (id: string, target: TerminalAgentRuntime): Promise<AgentAssetInstallResult> =>
       ipcRenderer.invoke("agents:installAsset", { id, target }).catch((err: unknown) => {
         if (isMissingIpcHandlerError(err, "agents:installAsset")) {
           return { ok: false, installed: [], error: "Restart Codara to enable installing to another runtime." };
@@ -613,87 +600,6 @@ const api = {
         }
         throw err;
       }),
-  },
-  // Cora's writable memory files. Reads and mutations both resolve to the
-  // fresh status pair for both tiers, so a toggle or a clear needs no follow-up
-  // read. Content is edited in the editor, not through this bridge.
-  // `profileId` picks whose memory; leaving it out means the default profile
-  // for new chats.
-  memory: {
-    get: (workspaceId: string | null, profileId?: string): Promise<CoraMemoryStatus> =>
-      ipcRenderer.invoke("memory:get", { workspaceId, profileId }),
-    setEnabled: (
-      scope: CoraMemoryScope,
-      workspaceId: string | null,
-      enabled: boolean,
-      profileId?: string,
-    ): Promise<CoraMemoryStatus> =>
-      ipcRenderer.invoke("memory:setEnabled", { scope, workspaceId, enabled, profileId }),
-    clear: (
-      scope: CoraMemoryScope,
-      workspaceId: string | null,
-      includeUserLines: boolean,
-      profileId?: string,
-    ): Promise<CoraMemoryStatus> =>
-      ipcRenderer.invoke("memory:clear", { scope, workspaceId, includeUserLines, profileId }),
-    ensureFile: (
-      scope: CoraMemoryScope,
-      workspaceId: string | null,
-      profileId?: string,
-    ): Promise<string> =>
-      ipcRenderer.invoke("memory:ensureFile", { scope, workspaceId, profileId }),
-    // What Cora learned by itself, under the two files. Each mutation
-    // resolves to the fresh view.
-    items: (workspaceId: string | null, profileId?: string): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items", { workspaceId, profileId }),
-    updateItem: (
-      workspaceId: string | null,
-      id: string,
-      patch: MemoryItemPatch,
-      profileId?: string,
-    ): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items:update", { workspaceId, id, patch, profileId }),
-    deleteItem: (workspaceId: string | null, id: string, profileId?: string): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items:delete", { workspaceId, id, profileId }),
-    addItem: (
-      workspaceId: string | null,
-      input: { scope: MemoryItemScope; kind?: MemoryItemKind; text: string },
-      profileId?: string,
-    ): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:items:add", { workspaceId, profileId, ...input }),
-    setLearning: (
-      workspaceId: string | null,
-      patch: Partial<MemoryLearningSettings>,
-      profileId?: string,
-    ): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:learning:set", { workspaceId, patch, profileId }),
-    clearRunHistory: (workspaceId: string, profileId?: string): Promise<MemoryItemsView> =>
-      ipcRenderer.invoke("memory:runHistory:clear", { workspaceId, profileId }),
-    runItems: (runId: string): Promise<{ profileId: string; items: CoraMemoryItem[] }> =>
-      ipcRenderer.invoke("memory:runItems", { runId }),
-    onItemsChanged: (handler: (event: { profileId: string }) => void): (() => void) => onPayload("memory:items-changed", handler),
-  },
-  coraProfiles: {
-    onChanged: (handler: () => void): (() => void) => {
-      const listener = () => handler();
-      ipcRenderer.on("cora-profiles:changed", listener);
-      return () => ipcRenderer.off("cora-profiles:changed", listener);
-    },
-    list: (): Promise<CoraProfile[]> => ipcRenderer.invoke("cora-profiles:list"),
-    create: (input: CoraProfileCreateInput): Promise<CoraProfile[]> =>
-      ipcRenderer.invoke("cora-profiles:create", input),
-    use: (reference: string): Promise<CoraProfile[]> =>
-      ipcRenderer.invoke("cora-profiles:use", reference),
-    delete: (reference: string): Promise<CoraProfileDeleteResult> =>
-      ipcRenderer.invoke("cora-profiles:delete", reference),
-    readDocument: (reference: string): Promise<CoraProfileDocumentView> =>
-      ipcRenderer.invoke("cora-profiles:readDocument", reference),
-    saveDocument: (
-      reference: string,
-      revision: string,
-      content: string,
-    ): Promise<CoraProfileDocumentView> =>
-      ipcRenderer.invoke("cora-profiles:saveDocument", { reference, revision, content }),
   },
   preferences: {
     load: (): Promise<AppPreferences> => ipcRenderer.invoke("preferences:load"),
@@ -1164,7 +1070,7 @@ const api = {
       ipcRenderer.invoke("orchestration:launchWorkerAttempt", input),
     readWorkerReport: (path: string): Promise<WorkerReport | null> =>
       ipcRenderer.invoke("orchestration:readWorkerReport", path),
-    // refuseLive: refuse a run that is working or that a Loom still holds (the session picker's cleanup).
+    // refuseLive: refuse a run that is working or that a Loom still holds.
     deleteRun: (runId: string, options?: { refuseLive?: boolean }): Promise<void> =>
       ipcRenderer.invoke("orchestration:deleteRun", runId, options),
     // Main coalesces token-cadence stream events into one IPC message on

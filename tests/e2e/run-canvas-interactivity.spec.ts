@@ -29,10 +29,10 @@ test("run graph can be dragged and zoomed from the node surface", async () => {
     await page.waitForLoadState("domcontentloaded");
     await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeVisible({ timeout: 20_000 });
 
-    await seedWorkbenchRun(page, workspaceDir);
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
+    const runId = await seedWorkbenchRun(page, workspaceDir);
+    await page.evaluate((id) => {
+      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
+    }, runId);
     await page.getByRole("tab", { name: /Runs/ }).click();
     // The inspector overlay covers the right half of the canvas and would eat
     // pointer events aimed at nodes underneath it; fold it away, then fit the
@@ -95,8 +95,8 @@ async function prepareElectronWorkspace(prefix: string): Promise<{ root: string;
   return { root, userDataDir, workspaceDir };
 }
 
-async function seedWorkbenchRun(page: Page, cwd: string): Promise<void> {
-  await page.evaluate(async (workspaceCwd) => {
+async function seedWorkbenchRun(page: Page, cwd: string): Promise<string> {
+  return page.evaluate(async (workspaceCwd) => {
     const spark = (window as unknown as { spark: any }).spark;
     const run = await spark.orchestration.createRun({
       workspaceId: "ws-e2e",
@@ -127,6 +127,7 @@ async function seedWorkbenchRun(page: Page, cwd: string): Promise<void> {
       runtimePreference: "claude",
       canRunParallel: true,
     });
+    return run.id;
   }, cwd);
 }
 

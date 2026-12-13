@@ -147,9 +147,7 @@ export default function RunPeek({
                   color: m.author === "user" ? "var(--muted)" : "var(--accent-text)",
                 }}
               >
-                {/* "spark" is the internal author id (legacy codename) — the
-                    user-facing brand for the orchestrator voice is Cora. */}
-                {m.author === "user" ? "you" : "cora"}
+                {m.author === "user" ? "you" : "agent"}
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div

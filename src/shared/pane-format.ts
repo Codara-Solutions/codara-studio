@@ -91,7 +91,7 @@ export interface PaneExitInfo {
  * only says who ended the session.
  */
 export function formatPaneExitLine(info: PaneExitInfo): string {
-  if (info.sanctioned) return `\r\n${paneDim("session ended by Cora")}\r\n`;
+  if (info.sanctioned) return `\r\n${paneDim("session ended by Studio")}\r\n`;
   const code = typeof info.exitCode === "number" && Number.isFinite(info.exitCode) ? info.exitCode : 0;
   return `\r\n${paneDim(`[process exited (${code})]`)}\r\n`;
 }

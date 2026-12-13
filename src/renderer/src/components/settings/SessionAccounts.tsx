@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AntigravityAccount, AntigravityQuota } from "@shared/antigravity-account";
 import type { PiSubscriptionProfileConnection, PiUsageWindow } from "@shared/types";
-import { piSessionAccountAvailable } from "@shared/pi-session-account";
+import { PI_PROVIDERS_ONLY, piSessionAccountAvailable } from "@shared/pi-session-account";
 import { agentBrandColor } from "../../lib/agent-brand";
 import { usePreferences } from "../../preferences/usePreferences";
 import { antigravityInstallCommand } from "../../workers/launch-commands";
@@ -143,7 +143,7 @@ export function AntigravityAccountGroup({ view }: { view: AntigravityAccountView
   }, [setup, ready]);
 
   return (
-    <section className="st-provider st-agy" data-setting-anchor="Antigravity" aria-labelledby="accounts-google-title" ref={section} tabIndex={-1}>
+    <section className="st-provider st-agy" data-setting-anchor="Antigravity account" aria-labelledby="accounts-google-title" ref={section} tabIndex={-1}>
       <div className="st-provider__head">
         <span id="accounts-google-title" className="st-provider__title">
           <span aria-hidden className="st-provider__mark" style={{ color: brand }}>
@@ -210,7 +210,10 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
   const { preferences, setPreference, hydrated } = usePreferences();
   const id = preferences.piSessionProfileId ?? "";
   const windows = /Win/i.test(navigator.platform);
-  const options: CustomSelectOption[] = [{ value: "", label: "Pi settings and providers" }];
+  const options: CustomSelectOption[] = [
+    { value: "", label: windows ? "Pi providers" : "Automatic" },
+    { value: PI_PROVIDERS_ONLY, label: "Pi providers only" },
+  ];
   for (const profile of profiles ?? []) {
     if (windows || !piSessionAccountAvailable(profile)) continue;
     options.push({ value: profile.id, label: profile.email || profile.label,
@@ -224,7 +227,8 @@ export function PiSessionAccount({ profiles }: { profiles?: PiSubscriptionProfil
       onChange={(value) => void setPreference("piSessionProfileId", value)}
       desc={windows ? "Studio subscriptions for Pi require a local macOS or Linux shell. Use Pi’s own logins on Windows."
         : stale ? "Reconnect this account or choose another before starting Pi."
-        : id ? "New Pi sessions use a temporary login. Reopen after expiry. Choose Pi settings and providers for custom models."
-        : "Use Pi’s own logins and custom models, or select a connected ChatGPT or SuperGrok subscription."} />
+        : id === PI_PROVIDERS_ONLY ? "Use Pi’s own logins, settings and custom models. Sign in with /login in Pi."
+        : id ? "Start new Pi sessions with only this Studio account. Reopen the session when the temporary login expires."
+        : "Use /model for active ChatGPT and SuperGrok or X Premium plans. Pi’s own providers take priority. With shared plans, sign-in changes last only for this session."} />
   );
 }

@@ -74,17 +74,18 @@ Sign in with Claude or ChatGPT in your browser. The guide uses the same
 sign-in as Settings, Agents, so everything in [accounts.md](./accounts.md)
 applies. Grok accounts can be added later from Settings.
 
-If you use Pi, choose **Install Pi** or install the CLI separately with
-`npm install -g @earendil-works/pi-coding-agent`.
+Studio discovers tools you have installed. Its updater skips missing tools
+and waits for active sessions to finish. Pi uses your installed CLI. Studio
+supplies a session extension for the MCP servers you choose in **MCP & skills**.
 
 ## Your first session
 
 1. Open a workspace and choose **New session**. Pick **Chat** or
    **Terminal**, then choose Claude Code, Codex, Grok, Pi or Antigravity.
    Use **Open shell** if you prefer to type the command yourself.
-2. Start a request in Chat. Use Shift+Enter for another line. Choose
-   **Terminal** to check the running process, then return to **Chat**.
-   An unsent draft stays in the composer while you switch views.
+2. In Chat, use Shift+Enter for another line. Type `/` or choose **Model**
+   for the agent's own commands. Hover over the pane and use the button
+   beside the drag handle to switch views. Your unsent draft stays in Chat.
 3. Use Terminal to sign in or answer a CLI prompt. Studio also directs
    input there for remote workspaces, Windows and any pane where it
    cannot confirm which program would receive your text.
@@ -106,13 +107,15 @@ Each session has room for one pin. The local thread works without an
 extra model call. [Studio tools](./mcp-tools.md) describes the pin and
 how agents can leave each other short notes in a workspace.
 
-### Existing runs and automations
+### Undo and automations
 
-Open the arrow beside **Auto** and choose **Archived runs** to read a previous Cora conversation.
-For existing jobs, **Tools & skills** and **Legacy runner** open their
-profiles, memory and worker settings. Select a harness, model and effort
-in an automation's worker settings to use a CLI instead. A worker that
-requires per-tool restrictions needs the bundled runner to enforce them.
+In an idle session with an empty draft, **Undo** opens the agent's own
+history controls. Codex can restore the most recent prompt directly in
+supported Linux sessions. For the other agents, finish choosing the message
+in Terminal. Choose the conversation-only option to leave files alone.
+
+**Auto** opens Automations. Each automation has its own harness, model
+and effort settings.
 
 Keyboard shortcuts are in
 [shortcuts-and-settings.md](./shortcuts-and-settings.md), and

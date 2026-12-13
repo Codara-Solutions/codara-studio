@@ -1,17 +1,7 @@
 #!/usr/bin/env node
 "use strict";
 
-// Where fast mode lives, and what the chat timeline no longer shows.
-//
-//   node scripts/test-composer-fast-mode.cjs
-//
-// Fast mode is one GLOBAL setting (AppSettings.openAiFastMode) whose control
-// moved onto the composer, next to the model it applies to. Invariants worth
-// pinning: it is drawn only for a Codex model (OpenAI `gpt-*` on the ChatGPT
-// subscription) and not at all for Claude or anything else, it states its
-// cost, and it is not a per-chat flag: the retired chatFastMode write path
-// stays dead. The timeline's "Technical details" disclosure is gone in the same
-// pass: system notes stay in the run record, they simply never render.
+// How the global fast mode setting reaches manager turns and workers.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -21,36 +11,10 @@ const esbuild = require("esbuild");
 const ROOT = path.resolve(__dirname, "..");
 const read = (...segments) => fs.readFileSync(path.join(ROOT, ...segments), "utf8");
 
-const composer = read("src/renderer/src/components/chat/ChatComposer.tsx");
-const fastToggle = read("src/renderer/src/components/chat/composer/FastModeToggle.tsx");
 const settings = read("src/renderer/src/components/SettingsDialog.tsx");
-const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
 const fastModeHook = read("src/renderer/src/lib/useOpenAiFastMode.ts");
 const piBackend = read("src/main/orchestration/pi-backend.ts");
 const piRuntimeElectron = read("src/main/orchestration/pi-runtime-electron.ts");
-
-// ── The composer owns the control ──────────────────────────────────────────
-assert.match(composer, /import FastModeToggle from "\.\/composer\/FastModeToggle"/);
-assert.match(composer, /const fastMode = useOpenAiFastMode\(\)/);
-// Model gating: the button renders only for a Codex model. Any other model
-// gets no button at all, not a disabled one with a reason.
-assert.match(composer, /const showFastMode = fastModeAvailableFor\(activeChatModelId\)/);
-assert.match(
-  composer,
-  /\{showFastMode \? \(\s*<FastModeToggle enabled=\{fastMode\.enabled\} onToggle=\{fastMode\.toggle\} \/>\s*\) : null\}/,
-);
-assert.doesNotMatch(composer, /unavailableReason|fastModeSupportFor/);
-assert.doesNotMatch(composer, /chatModelIsOpenAi/);
-// It writes the global setting; the per-chat flag stays dead.
-assert.doesNotMatch(composer, /chatFastMode/);
-
-// Tooltips carry the cost note in both states.
-assert.match(fastToggle, /`Fast mode on for Cora and her Codex workers\. \$\{FAST_MODE_COST_NOTE\}`/);
-assert.match(fastToggle, /`Fast mode off\. \$\{FAST_MODE_COST_NOTE\}`/);
-assert.doesNotMatch(fastToggle, /unavailable|disabled/i);
-assert.match(fastToggle, /aria-pressed=\{enabled\}/);
-// Filled when on, outline when off.
-assert.match(fastToggle, /fill=\{filled \? "currentColor" : "none"\}/);
 
 // The hook persists AppSettings.openAiFastMode and republishes what was saved,
 // so App's copy of the record cannot go stale and revert the flip.
@@ -64,16 +28,6 @@ assert.match(app, /publishSettings\(saved\)/);
 assert.doesNotMatch(settings, /Fast mode for GPT models/);
 assert.doesNotMatch(settings, /openAiFastMode/);
 assert.doesNotMatch(settings, /Model behavior/);
-
-// ── The timeline's "Technical details" disclosure is gone ──────────────────
-assert.doesNotMatch(conversation, /Technical details/);
-assert.doesNotMatch(conversation, /LiveSessionDetails/);
-assert.doesNotMatch(conversation, /LIVE_DETAILS_/);
-assert.doesNotMatch(conversation, /LIVE_NOTE_/);
-// The data layer keeps producing the notes; only the rendering is gone. The
-// waiting ellipsis still has to know a notes-only slice is not "nothing yet".
-assert.match(conversation, /const noteCount = visibleBlocks\.filter\(\(block\) => block\.kind === "note"\)\.length/);
-assert.match(conversation, /primary\.length === 0 && noteCount === 0 && !window/);
 
 // ── The toggle reaches the next manager turn ───────────────────────────────
 // Launch-time env can only apply at launch, so the value the composer wrote is

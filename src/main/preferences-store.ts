@@ -26,6 +26,7 @@ import {
 } from "@shared/types";
 import { normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { normalizeKeepAwakeMode } from "@shared/keep-awake";
+import { normalizePiSessionProfileId } from "@shared/pi-session-account";
 import { normalizeQuickCommands, normalizeTerminalRightClick } from "@shared/quick-commands";
 import { normalizeAgentHibernationMinutes, normalizeAgentHibernationWorkspaces } from "@shared/agent-hibernation";
 import { RELAY_SENDER_MAX_CHARS } from "@shared/session-relay";
@@ -310,8 +311,7 @@ function normalize(
       typeof src.keepRunningInBackground === "boolean"
         ? src.keepRunningInBackground
         : DEFAULT_PREFERENCES.keepRunningInBackground,
-    piSessionProfileId: typeof src.piSessionProfileId === "string" && /^[a-f0-9-]{36}$/.test(src.piSessionProfileId)
-      ? src.piSessionProfileId : "",
+    piSessionProfileId: normalizePiSessionProfileId(src.piSessionProfileId),
     agentCliAutoUpdate:
       typeof src.agentCliAutoUpdate === "boolean"
         ? src.agentCliAutoUpdate

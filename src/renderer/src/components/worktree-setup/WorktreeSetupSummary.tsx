@@ -132,8 +132,8 @@ export default function WorktreeSetupSummary({
       ) : null}
       {preview.repoCommandFingerprint && !preview.repoCommandApproved && runCommands ? (
         <div className="wts-hint" data-testid="worktree-setup-approves">
-          Creating it approves these commands for the repository, so worktrees made without this dialog, by agents,
-          Cora or the jump palette, run them too.
+          Creating this worktree approves these commands for the repository. Worktrees created by agents,
+          automations or the jump palette will run them too.
         </div>
       ) : null}
       {preview.uncoveredEnvFiles.length ? (

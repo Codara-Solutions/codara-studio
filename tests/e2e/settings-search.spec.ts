@@ -113,15 +113,15 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     // A Capability Center setting opens that dialog on its page.
     const again = await openSettings(page);
     await page.keyboard.press(findChord);
-    await again.getByRole("combobox", { name: "Search settings" }).fill("auto compact");
+    await again.getByRole("combobox", { name: "Search settings" }).fill("skills");
     await expect(
       again.getByRole("listbox", { name: "Matching settings" }).getByRole("option").first(),
-    ).toHaveAttribute("data-search-result", "Auto-compact context at");
+    ).toHaveAttribute("data-search-result", "Skills");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
     const capabilities = page.getByRole("dialog", { name: "Capability Center" });
     await expect(capabilities).toBeVisible();
-    await expect(capabilities.getByText("Auto-compact context at", { exact: true })).toBeVisible();
+    await expect(capabilities.getByRole("tab", { name: /^Skills/ })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await expect(capabilities).toHaveCount(0);
   } finally {

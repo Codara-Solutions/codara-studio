@@ -3,8 +3,8 @@
  *
  * App.tsx's lifted `runs` state is scoped to the active workspace
  * (refreshRunsFor → listRuns(workspaceId)), so it can't back surfaces that
- * must see EVERY run regardless of which project is on screen: the global
- * RunSwitcher (Cmd/Ctrl-K), the WorkspaceRail tone dots, and the
+ * must see active jobs regardless of which project is on screen, such as
+ * the WorkspaceRail tone dots and the
  * "While you were away" digest.
  *
  * listRuns() with NO workspaceId returns every run across all workspaces
@@ -20,6 +20,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { leavesRunListUnchanged } from "@shared/live-events";
 import type { RunState } from "@shared/types";
+
+// A terminal conversation has its own transcript. Keep only jobs and
+// workbench plans in the desktop run feeds, including older saved layouts.
+export function isWorkspaceRun(run: RunState): boolean {
+  return Boolean(run.automationId || run.workflow || run.loomPass || run.plans?.length || run.steps?.length);
+}
 
 export function useGlobalRuns(booted: boolean): {
   runs: RunState[];
@@ -42,7 +48,7 @@ export function useGlobalRuns(booted: boolean): {
   // and surfaced elsewhere if it matters.
   const refresh = async (): Promise<void> => {
     try {
-      const next = await window.spark.orchestration.listRuns();
+      const next = (await window.spark.orchestration.listRuns()).filter(isWorkspaceRun);
       // A caller that awaits refresh() reads the ref next, before any re-render.
       runsRef.current = next;
       setRuns(next);

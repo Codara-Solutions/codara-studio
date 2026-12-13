@@ -298,7 +298,7 @@ const RUNTIME_LABEL: Record<AgentBoardRuntime, string> = {
   grok: "Grok",
   pi: "Pi",
   antigravity: "Antigravity",
-  cora: "Cora",
+  cora: "Automation",
 };
 
 export function agentBoardRuntimeLabel(runtime: AgentBoardRuntime): string {
@@ -562,7 +562,7 @@ function coraCard(
     runtime: "cora",
     agentLabel: agentBoardRuntimeLabel("cora"),
     account: (run.chatAccountProfileId && input.accountLabels?.[run.chatAccountProfileId]) || null,
-    title: agentBoardLine(run.title, 120) ?? "Cora chat",
+    title: agentBoardLine(run.title, 120) ?? "Automation run",
     tabTitle: null,
     message: question
       ? agentBoardLine(question.message)

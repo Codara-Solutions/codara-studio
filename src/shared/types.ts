@@ -1391,11 +1391,9 @@ export interface AppPreferences {
   // and keeps the process alive so main-process timers (automations / loops)
   // keep firing instead of quitting. Quit explicitly from the tray menu.
   keepRunningInBackground?: boolean;
-  // When true (default), Codara updates Claude Code, Codex and Grok by
-  // itself once a newer version is out, only while none of that tool's
-  // sessions run (src/main/agent-cli-updates/). Pi is never updated.
+  // Update supported installed agent CLIs while their sessions are idle.
   agentCliAutoUpdate?: boolean;
-  /** A selected Studio Pi login. Empty keeps the CLI's own config and providers. */
+  /** Empty adds active compatible subscriptions, "personal" uses Pi alone, a profile id pins one account. */
   piSessionProfileId?: string;
   // Opt-in (default off): draw with the graphics card on native Wayland,
   // where Codara otherwise draws on the CPU. Read before app ready, so it
@@ -2338,9 +2336,9 @@ export interface AgentSyncResult {
 export type AgentAssetKind = "mcp" | "skill";
 // "codara" is Codara's own MCP list and skill folder under the Codara home:
 // only Cora and her workers load them, no CLI does.
-export type AgentAssetRuntime = AgentFamilyRuntime | "shared" | "codara";
+export type AgentAssetRuntime = TerminalAgentRuntime | "shared" | "codara";
 export type AgentAssetScope = "user" | "workspace";
-export type AgentAssetCompatibility = "both" | "claude" | "codex" | "grok" | "unknown";
+export type AgentAssetCompatibility = "both" | TerminalAgentRuntime | "unknown";
 
 export interface AgentAssetInventoryItem {
   id: string;
@@ -2369,7 +2367,7 @@ export interface AgentAssetInventoryItem {
   // a caveat when that differs from what the file's location suggests (a
   // .claude/settings.json entry reaches no CLI; a project .mcp.json needs
   // Claude's approval). Cora and Pi workers read every listed file.
-  readBy?: AgentFamilyRuntime[];
+  readBy?: TerminalAgentRuntime[];
   readByNote?: string;
   // MCP only: the entry lives in Claude's private per-project map in
   // ~/.claude.json (Claude's "local" scope) for the active workspace.
@@ -2405,7 +2403,7 @@ export interface AgentMcpTarget {
   format: "json" | "toml";
   // The CLIs that load this file, and a short caveat for the location picker
   // (for example that a project file is usually committed to git).
-  readBy?: AgentFamilyRuntime[];
+  readBy?: TerminalAgentRuntime[];
   hint?: string;
 }
 
@@ -2572,7 +2570,7 @@ export interface AgentAssetInstallResult {
 // third-party MCPs the user wires up — with per-runtime install controls.
 
 export type SparkBuiltinMcpId = "codara-studio";
-export type SparkBuiltinRuntime = SparkBuiltinFamily;
+export type SparkBuiltinRuntime = SparkBuiltinFamily | "pi" | "antigravity";
 
 // Per-runtime install state for a built-in:
 //  - "installed":    a Codara-managed entry is present (we can uninstall it).
@@ -2608,6 +2606,8 @@ export interface SparkBuiltinMcpStatus {
   claude: SparkBuiltinRuntimeStatus;
   codex: SparkBuiltinRuntimeStatus;
   grok: SparkBuiltinRuntimeStatus;
+  pi: SparkBuiltinRuntimeStatus;
+  antigravity: SparkBuiltinRuntimeStatus;
 }
 
 export interface SparkBuiltinActionResult {

@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type {
   AgentAssetCompatibility,
+  TerminalAgentRuntime,
   AgentPiMcpDelivery,
   AgentPiMcpLiveStatus,
   AgentPiMcpPreview,
@@ -62,10 +63,10 @@ type SyncKind = "mcp" | "skill";
 // Grok Build reads the same Codex-shaped TOML (`[mcp_servers.<name>]`), which
 // is why mcp-installer registers the built-in server in ~/.grok/config.toml
 // with renderCodexBlock(). One parser and one writer serve both.
-type SyncSourceRuntime = "claude" | "codex" | "grok" | "shared" | "codara";
+type SyncSourceRuntime = TerminalAgentRuntime | "shared" | "codara";
 type TomlCopyRuntime = "codex" | "grok";
 type SyncScope = "user" | "workspace";
-type CliRuntime = "claude" | "codex" | "grok";
+type CliRuntime = TerminalAgentRuntime;
 
 interface SyncSource {
   kind: SyncKind;
@@ -154,6 +155,11 @@ export function configureAgentSync(options: { trashItem?: TrashFn | null; piAgen
  * reaches a CLI config. It is a Claude-shaped `mcpServers` map, mode 600,
  * because env values and headers may hold credentials.
  */
+export function nativeMcpPath(runtime: "pi" | "antigravity"): string {
+  return runtime === "pi" ? join(codaraHomeDir(), "integrations", "pi", "mcp-servers.json")
+    : join(homedir(), ".gemini", "config", "mcp_config.json");
+}
+
 export function codaraMcpConfigPath(): string {
   return join(codaraHomeDir(), "mcp-servers.json");
 }
@@ -523,7 +529,7 @@ export function listMcpWriteTargets(input: { cwd?: string | null }): AgentMcpTar
   const targets: AgentMcpTarget[] = [];
   targets.push(mcpTarget("codara", "user", codaraMcpConfigPath(), "Codara's own list", {
     readBy: [],
-    hint: "Codara's own list. Cora and its workers get it per launch; your Claude, Codex and Grok configs stay untouched.",
+    hint: "Add this server to a CLI to use it there.",
   }));
   targets.push(mcpTarget("claude", "user", claudeUserConfigFile(), "Every workspace, Claude", {
     readBy: ["claude"],
@@ -533,6 +539,12 @@ export function listMcpWriteTargets(input: { cwd?: string | null }): AgentMcpTar
   }));
   targets.push(mcpTarget("grok", "user", tomlRuntimeConfigPath("grok"), "Every workspace, Grok", {
     readBy: ["grok"],
+  }));
+  targets.push(mcpTarget("pi", "user", nativeMcpPath("pi"), "Every workspace, Pi in Studio", {
+    readBy: ["pi"], hint: "Loaded by Studio's Pi extension on the next launch.",
+  }));
+  targets.push(mcpTarget("antigravity", "user", nativeMcpPath("antigravity"), "Every workspace, Antigravity", {
+    readBy: ["antigravity"], hint: "Updates Antigravity's user configuration, including outside Studio.",
   }));
   if (cwd) {
     targets.push(mcpTarget("claude", "workspace", claudeUserConfigFile(), "This workspace, Claude (private)", {
@@ -780,7 +792,9 @@ async function saveMcpServerUnlocked(input: {
 
   try {
     if (target.format === "json") {
-      await upsertClaudeMcpServer(target.path, server, { replaceName, project, codaraOwned: target.runtime === "codara" });
+      if (target.runtime === "antigravity" && server.type === "sse") return { ok: false, error: "Use a stdio or HTTP server for Antigravity." };
+      await upsertClaudeMcpServer(target.path, server, { replaceName, project,
+        codaraOwned: target.runtime === "codara" || target.runtime === "pi", requireNew: !replacingHere });
     }
     else await upsertCodexMcpServer(target.path, server, replaceName);
     const renamedInPlace = editingHere;
@@ -865,7 +879,7 @@ export function installAgentAssetToRuntime(input: Parameters<typeof installAgent
 
 async function installAgentAssetToRuntimeUnlocked(input: {
   id: string;
-  target: "claude" | "codex" | "grok";
+  target: TerminalAgentRuntime;
 }): Promise<AgentAssetInstallResult> {
   const parsed = parseAssetId(input.id);
   if (!parsed) return { ok: false, installed: [], error: "Invalid agent asset id." };
@@ -878,8 +892,8 @@ async function installAgentAssetToRuntimeUnlocked(input: {
     }
     // Skills are a Claude/Codex directory convention; Grok Build has no
     // equivalent skill root, so the Skills tab never offers a Grok column.
-    if (input.target === "grok") {
-      return { ok: false, installed: [], error: `Grok Build cannot carry skill '${parsed.name}'.` };
+    if (input.target !== "claude" && input.target !== "codex") {
+      return { ok: false, installed: [], error: `This CLI cannot import skill '${parsed.name}'.` };
     }
     return await installSkillAssetToRuntime(parsed, input.target);
   } catch (err) {
@@ -911,7 +925,7 @@ function assetWorkspaceRoot(asset: ParsedAssetId): string | null {
 
 async function installMcpAssetToRuntime(
   asset: ParsedAssetId,
-  target: "claude" | "codex" | "grok",
+  target: TerminalAgentRuntime,
 ): Promise<AgentAssetInstallResult> {
   const source = readMcpServerByName(asset.path, asset.name, asset.project);
   if (!source) {
@@ -935,6 +949,12 @@ async function installMcpAssetToRuntime(
       return { ok: false, installed: [], error: firstMcpMessage(result, `Could not add '${asset.name}' to Claude.`) };
     }
     return { ok: true, installed: added };
+  }
+  if (target === "pi" || target === "antigravity") {
+    if (workspaceRoot) return { ok: false, installed: [], error: "Save a private copy first. A project server cannot be installed for every workspace." };
+    if (target === "antigravity" && source.type === "sse") return { ok: false, installed: [], error: "Use a stdio or HTTP server for Antigravity." };
+    await upsertClaudeMcpServer(nativeMcpPath(target), source, { codaraOwned: target === "pi", requireNew: true });
+    return { ok: true, installed: [source.name] };
   }
   const label = TOML_RUNTIME_LABEL[target];
   if (target === "grok" && source.url && source.headers) {
@@ -1244,10 +1264,12 @@ function mcpSourceReaders(source: Pick<SyncSource, "runtime" | "scope" | "path" 
   note?: string;
 } {
   if (source.runtime === "codara") {
-    return { readBy: [], note: "Codara's own list: only Cora and its workers load it, per launch." };
+    return { readBy: [], note: "Codara's own list. Add this server to a CLI to use it there." };
   }
   if (source.runtime === "codex") return { readBy: ["codex"] };
-  if (source.runtime === "grok") return { readBy: ["grok"] };
+  if (source.runtime === "pi" || source.runtime === "antigravity" || source.runtime === "grok") {
+    return { readBy: [source.runtime] };
+  }
   if (source.runtime === "shared") {
     return source.scope === "workspace"
       ? { readBy: ["claude"], note: "Claude asks before using a project .mcp.json server. Codex and Grok never read .mcp.json." }
@@ -1402,6 +1424,8 @@ function parseAssetId(id: string): ParsedAssetId | null {
       parsed.runtime === "claude" ||
       parsed.runtime === "codex" ||
       parsed.runtime === "grok" ||
+      parsed.runtime === "pi" ||
+      parsed.runtime === "antigravity" ||
       parsed.runtime === "shared" ||
       parsed.runtime === "codara"
         ? parsed.runtime
@@ -1410,6 +1434,8 @@ function parseAssetId(id: string): ParsedAssetId | null {
     const name = typeof parsed.name === "string" ? parsed.name : null;
     const path = typeof parsed.path === "string" ? parsed.path : null;
     if (!kind || !runtime || !scope || !name || !path) return null;
+    if ((runtime === "pi" || runtime === "antigravity") &&
+        (kind !== "mcp" || scope !== "user" || path !== nativeMcpPath(runtime))) return null;
     return {
       kind,
       runtime,
@@ -1428,6 +1454,9 @@ function parseAssetId(id: string): ParsedAssetId | null {
 // empty list, which the move path in saveMcpServerUnlocked tolerates and
 // deleteAgentAssetUnlocked reports.
 async function deleteMcpAsset(asset: ParsedAssetId): Promise<string[]> {
+  if (asset.runtime === "pi" || asset.runtime === "antigravity") {
+    return await deleteClaudeMcpServer(asset.path, asset.name, undefined, asset.runtime === "pi") ? [asset.path] : [];
+  }
   if (asset.runtime === "codara") {
     // Only Codara's own list: an id naming any other file under this runtime
     // is refused rather than deleted from.
@@ -1580,10 +1609,10 @@ function normalizeMcpServer(name: string, value: unknown): McpServerConfig | nul
     command: typeof record.command === "string" ? record.command : undefined,
     args,
     env,
-    url: typeof record.url === "string" ? record.url : undefined,
+    url: typeof record.serverUrl === "string" ? record.serverUrl : typeof record.url === "string" ? record.url : undefined,
     type: typeof record.type === "string" ? record.type : undefined,
     headers,
-    enabled: typeof record.enabled === "boolean" ? record.enabled : undefined,
+    enabled: record.disabled === true ? false : typeof record.enabled === "boolean" ? record.enabled : undefined,
   };
   if (!server.command && !server.url) return null;
   return server;
@@ -1860,7 +1889,7 @@ function ensureTrailingNewline(text: string): string {
 async function upsertClaudeMcpServer(
   path: string,
   server: McpServerConfig,
-  options?: { replaceName?: string | null; project?: string | null; codaraOwned?: boolean },
+  options?: { replaceName?: string | null; project?: string | null; codaraOwned?: boolean; requireNew?: boolean },
 ): Promise<void> {
   await withConfigFileLock(path, async () => {
     let parsed: Record<string, unknown> = {};
@@ -1878,7 +1907,17 @@ async function upsertClaudeMcpServer(
       : ensureTopLevelJsonMcpMap(parsed);
     const replaceName = options?.replaceName ?? null;
     if (replaceName && replaceName !== server.name) delete container[replaceName];
-    container[server.name] = renderUserMcpServer(server);
+    if (options?.requireNew && Object.hasOwn(container, server.name)) throw new Error(`'${server.name}' already exists.`);
+    const value = renderUserMcpServer(server);
+    if (path === nativeMcpPath("antigravity")) {
+      delete value.type;
+      if (server.url) {
+        value.serverUrl = server.url;
+        delete value.url;
+      }
+      if (server.enabled === false) value.disabled = true;
+    }
+    container[server.name] = value;
     await fs.mkdir(dirname(path), { recursive: true });
     // Codara's own list carries no outside-write capability, so the guard
     // refuses the write if that path ever resolves into a CLI's home.
@@ -2082,6 +2121,8 @@ function mcpConfigCandidates(cwd: string): Array<{
     { runtime: "claude", scope: "user", path: join(claudeConfigDir(), "settings.json") },
     { runtime: "codex", scope: "user", path: tomlRuntimeConfigPath("codex") },
     { runtime: "grok", scope: "user", path: tomlRuntimeConfigPath("grok") },
+    { runtime: "pi", scope: "user", path: nativeMcpPath("pi") },
+    { runtime: "antigravity", scope: "user", path: nativeMcpPath("antigravity") },
   ];
 }
 

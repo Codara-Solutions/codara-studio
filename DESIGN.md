@@ -1040,11 +1040,12 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 The New session dialog uses the Resume surface and typography. Etienne picked
 layout A for both views on 13 December. Five quiet agent buttons sit over the
 recent sessions, with a second line for the agent and branch. The tab strip's
-plus menu opens a terminal or a browser. The Auto menu holds archived runs.
+plus menu opens a terminal or a browser. Auto opens the automation list directly.
 
 In Chat, prompts sit on the right, and replies use the open page. Actions
-follow the reply. A draft warning never repeats the terminal screen. Keep the
-agent status in the view bar small, with a single dot and a readable label.
+follow the reply. A draft warning never repeats the terminal screen. Use a
+single view switch in the floating pane toolbar with a small status dot.
+Keep the full height of the pane available to the terminal.
 The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
 workspace accent for selections and reserve status colors for information.
 

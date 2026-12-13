@@ -123,8 +123,7 @@ test("a git skill shows its origin, updates and rolls back; plugin skills are li
     await dialog.getByRole("button", { name: "Git repository" }).click();
     await dialog.getByLabel("Repository address").fill("https://skills.example.test/team/skills/tree/main/skills/release-notes");
     await footer.getByRole("button", { name: "Import skill" }).click();
-    await dialog.getByRole("button", { name: "Legacy jobs" }).click();
-    await expect(dialog.getByRole("switch", { name: "Let legacy jobs use release-notes" })).toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByText("release-notes", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
     const origin = `From skills.example.test/team/skills · skills/release-notes · main at ${firstCommit.slice(0, 7)}`;
     await expect(dialog.getByText(origin, { exact: true })).toBeVisible({ timeout: 20_000 });
     const skillFile = join(home, "skills", "release-notes", "SKILL.md");

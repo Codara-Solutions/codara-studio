@@ -1732,7 +1732,7 @@ async function authorizeWorkspaceTarget(input: {
     decision = await crossWorkspaceApprover().authorize({
       caller,
       target,
-      agent: run ? "Cora" : (runtime && AGENT_NOTIFY_LABELS[runtime]) || null,
+      agent: run ? "Manager" : (runtime && AGENT_NOTIFY_LABELS[runtime]) || null,
       requester: run ? `run:${run.id}` : `pane:${callerPaneId}`,
       ...(input.action !== "terminal" ? { action: input.action } : {}),
     });
@@ -2603,7 +2603,7 @@ async function handleSessionRelayRpc(
       state.workspaces.find((entry) => entry.id === workspaceId)?.name ?? "a workspace";
     const pane = caller.paneId ? terminalPanePlacement(caller.paneId) : null;
     if (caller.run) {
-      request.caller = { key: `run:${caller.run.id}`, label: `a Cora chat in ${workspace(caller.run.workspaceId)}` };
+      request.caller = { key: `run:${caller.run.id}`, label: `a run in ${workspace(caller.run.workspaceId)}` };
     } else if (caller.paneId) {
       const where = pane?.tabTitle ? `${workspace(caller.workspaceId)} \u00b7 ${pane.tabTitle}` : workspace(caller.workspaceId);
       request.caller = { key: `pane:${caller.paneId}`, label: `an agent in ${where}` };
@@ -7004,7 +7004,7 @@ async function handleWorkflowStop(params: Record<string, unknown>, id: JsonRpcId
   const target = await loadWorkflowRunForCaller(caller.run, params, id);
   if ("error" in target) return target.error;
   const driver = await getWorkflowDriver();
-  await driver.stopWorkflowRun(target.run.id, "Stopped by Cora");
+  await driver.stopWorkflowRun(target.run.id, "Stopped by the manager");
   return successResponse(id, workflowStatusPayload(await driver.workflowRunStatus(target.run.id)));
 }
 

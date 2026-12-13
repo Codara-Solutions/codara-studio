@@ -1,8 +1,8 @@
 # Agent session search
 
-Codara keeps a local index of what you and your agents said in past Claude
-Code, Codex, Grok, Pi, Antigravity and Cora sessions, so you can find a
-conversation by its words and pick it up where it stopped. The code is in
+Codara indexes your Claude Code, Codex, Grok and Pi messages on this
+computer so you can find a conversation by its words and pick it up where
+it stopped. For Antigravity it searches the title and preview only. The code is in
 `src/main/session-search/` (the index and its thread), the renderer side in
 `src/renderer/src/components/session-search/`, and the types both share in
 `src/shared/session-search.ts`.
@@ -17,25 +17,30 @@ Enter opens the selection.
 The session picker offers the same view choice. Studio remembers it for
 the next launch. Remote workspaces open in Terminal.
 
-Both views use the same local CLI process. Switch in the pane to see the
-terminal or write the next message in Chat. Mod+L focuses Chat in an active
+Both views share the same process. Hover over the pane and use the button
+next to the drag handle to switch views. Mod+L focuses Chat in an active
 agent pane. The **Open shell** button starts a plain terminal.
 
-With an empty draft, **Undo last turn** on an idle Codex conversation
-returns the last message to Chat after Codex confirms the rewind. Edited
-files stay as they are. **Rewind in Terminal** opens Claude Code’s own
-rewind menu, where you choose what to restore. If Studio cannot verify
-the selection, check the native prompt in Terminal before continuing.
+Type `/` or choose **Model** to open the agent’s controls. The picker
+uses the same terminal. Returning to Chat restores an unsent draft.
+For an unfamiliar slash command, check it in Terminal before submitting.
+
+For Undo, finish the active turn and clear any unsent draft first.
+On supported Linux Codex sessions, Studio waits for a confirmed rewind
+before restoring the last prompt to Chat. With Claude Code, Pi, Grok or
+Antigravity, choose the turn in the agent’s own history controls. To keep
+file edits, choose conversation only. Antigravity's `/undo` can also
+restore files. If you cancel the picker, check for a restored draft in
+Terminal before resuming Chat.
 
 **MCP & skills** in New session shows the tools available to each CLI.
-Open **Legacy jobs** for the Pi manager and worker controls used by older
-automations. A note pinned by an agent in Catch-up belongs to the current
+Add a server to a CLI to make it available in new sessions. Pi loads
+these tools when launched by Studio. Changes to Antigravity's MCP
+settings apply to all its sessions, including those outside Studio.
+A note pinned by an agent in Catch-up belongs to the current
 session. **Copy text** copies the displayed text without executing it.
 
-The **+** menu opens a **Terminal** or **Browser** tab. To read past Cora
-conversations, open the arrow beside **Auto** and choose **Archived runs**.
-The transcripts are read-only and available even if session search is off.
-Their boards, whiteboards and worker history remain accessible.
+The **+** menu opens a **Terminal** or **Browser** tab.
 
 ## Accounts in local sessions
 
@@ -48,22 +53,27 @@ card's menu, run `agy logout` and `agy login` in a terminal, then refresh.
 **Pi session account** applies the next time Studio starts or resumes Pi in
 a local bash, zsh, sh or fish shell. Open panes keep their current login.
 
-- **Pi settings and providers** keeps Pi's own credentials and extensions.
-  Under **Pi providers**, choose **Show models** to ask a configured provider
-  for its catalog. Filter the list or add missing models. Removing a provider
-  changes the local configuration. Studio asks for confirmation and saves a
-  private backup beside `models.json`. Separately stored keys stay in place.
-- Choose a connected ChatGPT or SuperGrok subscription to use it without
-  signing in again. Only accounts with a compatible Pi login appear here.
-  Each pane gets a temporary copy of the access token. The refresh token stays
-  in Studio. The session keeps its normal history directory. Close the pane
-  and reopen the conversation if the temporary login expires. Use Pi's
-  `/model` command to change models.
+- **Automatic** adds active ChatGPT and SuperGrok or X Premium plans
+  when Studio has a valid Pi grant. Use `/model` to see them alongside
+  Pi’s own models. A Pi login or custom endpoint for the same provider
+  takes priority. The provider you were using stays selected.
+- **Pi providers only** uses your own Pi login files. Choose this for
+  persistent `/login` changes. **Show models** can fetch a custom
+  provider's catalog. Removing a local provider requires confirmation
+  and saves a backup beside `models.json`.
+- Picking one compatible Studio account limits that session to its
+  provider. Shared access expires. Reopen the session to renew it.
+  Studio keeps the refresh token. The pane uses a private copy and
+  keeps its usual session history.
 
-Commands you type yourself in a shell use that shell's settings. Windows and
-SSH sessions use their own Pi login. Bundled Pi updates with Studio. The
-**Update automatically** switch manages supported installations of Claude Code,
-Codex and Grok while idle. Use `agy update` for Antigravity.
+Claude Code and Antigravity sign-ins do not grant Pi access. See the
+[Pi subscription list](https://docs.pi.dev/latest/subscriptions) and
+[Claude Code credential rules](https://code.claude.com/docs/en/legal-and-compliance).
+
+Shell commands you enter yourself, Windows and SSH use their own Pi login.
+Studio discovers installed tools and checks for updates. **Update automatically**
+applies to supported installations of all five CLIs while idle. Missing tools
+stay uninstalled. Package-manager installations may require a manual upgrade.
 
 ## Finding a session
 
@@ -107,7 +117,7 @@ own resume command (`claude --resume <id>`, `codex resume <id>`,
 the session ran in. When no workspace has that folder, the deepest workspace
 holding it is used, and when none does, the folder is added as a new
 workspace. A session already running in a pane is gone to instead, because
-two agents on one transcript would corrupt it. Cora rows are described below.
+two agents on one transcript would corrupt it.
 
 When a session's folder is no longer on the computer, it cannot be resumed:
 the row says **folder gone**, and clicking it opens its transcript, read
@@ -148,16 +158,15 @@ copies the id, reveals the transcript and deletes. Delete asks first. For
 Claude, Codex and Grok sessions not running in a pane it removes the same files
 as Settings, Sessions. A session that list does not have (an archived Codex
 session, one in another account's home) says it can't be deleted from here
-before asking anything. Cora runs have their own rule, below.
+before asking anything.
 
 ### Continue in another agent
 
 The **...** menu of a Claude, Codex, Grok or Pi session whose folder is still
 here also offers **Continue in Claude**, **Continue in Codex**, **Continue in
-Grok** and **Continue in Pi** (every agent but its own). Antigravity rows have
-only a title and a preview, and Cora runs are not terminal sessions, so they
-offer none. The conversation goes to the other agent's provider only on that
-click.
+Grok** and **Continue in Pi** (every agent but its own). Antigravity rows
+have only a title and a preview, so they offer no handoff. The conversation
+goes to the other agent's provider only on that click.
 
 Codara writes a handoff note from what the index holds: the session's title,
 folder and branch, what you and the agent said in order, and the path of the
@@ -179,57 +188,6 @@ is on the command line, never its text. Continue in Pi refuses a Command
 Prompt shell (Pi's line is typed in single quotes), and every target refuses
 WSL, which cannot open the note's Windows path.
 
-### Cora rows
-
-A Cora row is a run in Codara's `runs/` folder, and the picker reads the run
-when the row is selected, so its detail says what it is under **Kind**:
-
-| Kind | What it is | Enter |
-|---|---|---|
-| Archived chat | A read-only chat transcript | **Open transcript**, or **Go to its tab** when a tab shows it |
-| Loom pass | One pass of a Loom (`automationId`, run directly by one worker) | **Open pass in Automations**: the Loom, with that pass open in its history and its run peeked |
-| Automation run | A pass of an older managed automation | **Open run in Automations** |
-| Workflow run | A run a workflow script drove | **Open run in Automations**, on its Workflows view |
-
-A pass its Loom no longer lists (the Loom was deleted, or **Remove** took the
-pass out of its history) has nowhere else to be shown: the button reads
-**View**, and Enter opens its transcript in the picker, read only, with a line
-saying why. So does a run whose folder is already gone. **Whole transcript**
-works for every Cora row.
-
-The **...** menu offers **Delete...** for a Cora run that is finished, that
-no Loom still uses, and that no tab shows. These have no Delete, and the
-detail says why:
-
-- a run that is working: planning, running, reviewing, or stopped with a
-  worker still going;
-- a run a Loom holds as its current run. Unless a Loom isolates its passes,
-  every pass of a cycle runs in the same run, which reads as finished between
-  passes, and a paused Loom or one waiting on your answer keeps it too.
-  Deleting it would stop the Loom, so stop the Loom first. When the Looms
-  cannot be listed, Delete is not offered either;
-- a run open in a tab: its chat, its Runs tab or its workers' tab.
-
-The confirm says what goes: "Deletes this run and its saved output from this
-computer, including memories saved from it", then that its Loom and its other
-passes stay. When several passes of a Loom ran in this one run, it says
-"Deletes these N passes". The picker reads the run again just before
-deleting, and main checks the same rule once more in the run's own queue
-(`deleteRun(runId, { refuseLive: true })`), so a pass that starts in the
-meantime is refused, not cut off. A refusal says why in the status line.
-
-Delete is the run store's own delete (`orchestration:deleteRun`, the one the
-chat list and Settings, All runs use without that check; the handler only
-takes ids of the run store's own `run-...` shape). It removes the run's folder
-(`run.json`, its event log, prompts, worker logs and saved output), the run's
-own checkpoint refs in its repository, its outcome record and quotes in
-learned memory, and the throwaway sandbox worktrees its own workers used. It
-refuses, and changes nothing, while one of those worktrees holds changes not
-confirmed merged back. It never touches the Loom or automation (its settings
-and history stay as they are), other runs or passes, your own worktrees, or
-other runs' checkpoints. The row leaves the list at once and the index on the
-pass the delete starts.
-
 ### Names and pins
 
 A name is yours, not the agent's: it is stored in `session-labels.json` in the
@@ -238,7 +196,7 @@ so it survives deleting or rebuilding the index. It shows wherever the session's
 title does: the picker, the rail, the transcript view, Settings, the phone and a
 tab opened by resuming it. Tabs already open keep their current title. Both the
 name and the session's own title find the session. **Use original** clears the
-name. Renaming a Cora chat renames the chat itself, with no separate name.
+name.
 
 ## What is indexed
 
@@ -252,7 +210,6 @@ them:
 | Grok | `~/.grok/sessions/` (or `GROK_HOME`) |
 | Pi | `~/.pi/agent/sessions/` |
 | Antigravity | one table, `conversation_summaries`, of `~/.gemini/antigravity-cli/conversation_summaries.db`, opened read only |
-| Cora | the chats in Codara's own `runs/` folder |
 
 Antigravity is the exception: Codara reads none of its transcripts. From
 agy's own summary of each top-level conversation it keeps the title, the
@@ -279,6 +236,11 @@ home (mode 0600, in a folder only you can open, see
 removed** off, the default, it is a cache: deleting it loses nothing but the
 time to build it again. With that setting on it is not only a cache any
 more, see below.
+
+The first time Studio opens an older index, it removes run transcripts and
+any kept copies of them from the index. Native sessions and their kept copies
+stay available. You can still find automation and workflow history in
+**Automations**.
 
 ## Sessions the agent removed
 
@@ -376,7 +338,7 @@ Settings, Sessions, **Agent session search**:
 
 ## For agents
 
-Agents Codara starts (terminal agents and Cora) get a read-only
+Agents Codara starts get a read-only
 `codara_session_search` tool in the `codara-studio` MCP server (see
 [mcp-tools.md](./mcp-tools.md)). It searches the project of the workspace the
 agent runs in, unless you chose **Every session** under **What agents can

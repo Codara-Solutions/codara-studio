@@ -120,7 +120,7 @@ const PACKAGE_PATHS: Record<Exclude<AgentHibernationRuntime, "antigravity">, Reg
   claude: /[\\/]@anthropic-ai[\\/]claude-code[\\/]/i,
   codex: /[\\/]@openai[\\/]codex[\\/]/i,
   grok: /[\\/]@xai-official[\\/]grok[\\/]/i,
-  pi: /[\\/]@mariozechner[\\/]pi-coding-agent[\\/]/i,
+  pi: /[\\/]@(?:mariozechner|earendil-works)[\\/]pi-coding-agent[\\/]/i,
 };
 
 /**

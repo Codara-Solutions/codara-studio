@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
 import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
-import { antigravityOpenConversations } from "./antigravity-presence";
+import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
 import { rewindFrame, waitForRewindFrame } from "./codex-rewind";
 import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
@@ -19,11 +20,29 @@ import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal
 
 const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
 const PICKER = "Finish or cancel the rewind in Terminal.";
+const HANDOFF = "Finish or cancel the rewind in Terminal. Send or clear any restored draft there before returning to Chat.";
+const STOPPED = "Grok may have restored your interrupted message. Check the Terminal prompt before sending.";
 const DRAFT = "There may be a draft in Terminal.";
 const STALE = "Studio couldn’t verify this message. Check Terminal and press Esc twice from an empty prompt to rewind.";
 const unavailable: PaneChatSnapshot = {
   identity: null, refusal: CHANGED, activity: null, state: "done", messages: [],
 };
+
+// Unlike Codex these pickers have no reliable end signal. Selecting a
+// message with Enter can restore a draft without a single typed character.
+const handoffs = new Map<string, { identity: string; input: number; notice: string; unsubscribe: () => void }>();
+
+function forgetHandoff(paneId: string): void {
+  handoffs.get(paneId)?.unsubscribe();
+  handoffs.delete(paneId);
+}
+
+function holdDraft(paneId: string, identity: string, notice: string): void {
+  forgetHandoff(paneId);
+  handoffs.set(paneId, {
+    identity, input: pty.inputRevision(paneId), notice, unsubscribe: pty.onExit(paneId, () => forgetHandoff(paneId)),
+  });
+}
 
 function valid(target: PaneChatTarget): boolean {
   return typeof target?.paneId === "string" && target.paneId.length > 0 && KNOWN_PUBLIC_RUNTIMES.has(target.runtime) &&
@@ -35,7 +54,7 @@ function valid(target: PaneChatTarget): boolean {
 async function inspect(
   target: PaneChatTarget,
   commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null) => void,
-  verifyRollout = false,
+  verifyRewind = false,
 ): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
   const pane = pty.hibernationSessionInfo(paneId);
@@ -45,7 +64,7 @@ async function inspect(
   if (!pid || pid === pane.pid) return unavailable;
   let rollout: string | null = null;
   let resumed = false;
-  if (verifyRollout && runtime === "codex") {
+  if (verifyRewind && runtime === "codex") {
     const files = await openRollouts([pid]);
     if (!files || !sessionId) return unavailable;
     const paths = files.get(pid) ?? [];
@@ -58,12 +77,28 @@ async function inspect(
       rollout = await newestResumedRollout(paneId, sessionId);
     }
   }
+  if (verifyRewind && runtime === "grok") {
+    // Grok can switch tabs without changing the foreground process. The
+    // cwd and the session chosen when Studio launched it are insufficient.
+    const { activeGrokSessions, grokHomeDir } = await import("./orchestration/grok-sessions");
+    const profile = pty.nativeGrokProfileId(paneId);
+    let home = grokHomeDir();
+    if (profile) {
+      const profiles = await import("./orchestration/grok-cli-account-profiles");
+      if (profiles.isGrokCliManagedProfileId(profile)) {
+        home = profiles.grokCliManagedProfilePaths(profiles.codaraGrokCliAccountRootDir(), profile).homeDir;
+      }
+    }
+    const ids = await activeGrokSessions(home, pid, pane.createdAt);
+    if (ids?.length !== 1 || ids[0] !== sessionId) return unavailable;
+  }
   let conversation: string | null = null;
   if (runtime === "antigravity") {
     const ids = await antigravityOpenConversations(pid);
     if (!ids || ids.length > 1) return unavailable;
     conversation = ids[0] ?? null;
     if (sessionId && sessionId !== "continue" && sessionId !== conversation) return unavailable;
+    if (verifyRewind && (!conversation || !antigravityActivityVerdict(conversation).ok)) return unavailable;
   }
   let started: string | number;
   let command: string;
@@ -103,15 +138,19 @@ async function inspect(
   const ready = live.state === "launching" && evidence.state === "idle" && !evidence.turnActive &&
     evidence.lastOutputAt >= pane.createdAt && Date.now() - pane.createdAt > 2500;
   const state = evidence.screenDialog || evidence.state === "blocked" ? "blocked" : ready ? "idle" : live.state;
+  const identity = JSON.stringify([paneId, runtime, current.generationId, pid, started, sessionId, known, conversation]);
+  const handoff = handoffs.get(paneId);
   const refusal = state === "blocked" ? "Answer the prompt in Terminal."
     : state === "error" || state === "done" ? "Check the agent in Terminal."
     : state === "launching" ? "Waiting for the agent to start."
     : runtime === "codex" && codexRewindScreen(paneId)?.inRewindPicker() ? PICKER
     : unsentInputBelieved(evidence) && evidence.composerOnScreen !== "empty" ? DRAFT
     : state === "idle" && (evidence.state !== "idle" || evidence.pendingDone || evidence.pendingToolCalls > 0) ? "Waiting for the turn to finish."
+    : handoff?.identity === identity ? handoff.notice
     : null;
-  const identity = JSON.stringify([paneId, runtime, current.generationId, pid, started, sessionId, known, conversation]);
-  const snapshot = { identity, refusal, activity: live.question ?? live.tool, state, messages: [] };
+  const input = handoff && pty.inputRevision(paneId);
+  const rewindInput = (refusal === STOPPED || refusal === HANDOFF && input !== handoff?.input) && state === "idle" ? input : undefined;
+  const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, state, messages: [] };
   commit?.(snapshot, evidence, rollout);
   return snapshot;
 }
@@ -132,9 +171,47 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
 
 const pending = new Set<string>();
 
-async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Promise<string | null> {
+type RewindAction = Extract<PaneChatAction, { kind: "rewind" }>;
+
+async function openNativePicker(action: RewindAction): Promise<string | null> {
+  const { paneId, identity, runtime, sessionId, revision } = action;
+  let input = pty.inputRevision(paneId);
+  await prepareTerminalAgentComposer(paneId);
+  const messages = sessionId && runtime !== "antigravity" ? await paneChatMessages(paneId, runtime, sessionId) : null;
+  if (runtime === "antigravity" ? revision !== 0 :
+    !messages || !revision || revisions.get(messages) !== revision || !messages.some(m => m.role === "user")) return STALE;
+
+  async function escape(): Promise<boolean> {
+    let sent = false;
+    await inspect(action, (check, evidence) => {
+      if (check.identity !== identity || check.refusal || check.state !== "idle" || evidence.state !== "idle" ||
+          evidence.turnActive || evidence.pendingDone || evidence.pendingToolCalls > 0 ||
+          input !== pty.inputRevision(paneId) || messages && !paneChatUnchanged(messages)) return;
+      if (runtime === "claude" || runtime === "pi") {
+        const current = latestSessionStart(paneId);
+        if (current?.runtime !== runtime || current.sessionId !== sessionId || current.restoreOnBoot || current.active === false) return;
+      }
+      pty.write(paneId, "\x1b");
+      noteTerminalUserInput(paneId, "\x1b");
+      input = pty.inputRevision(paneId);
+      sent = true;
+    }, true);
+    return sent;
+  }
+
+  // Pi treats two adjacent escapes in one write as a single key. Each
+  // press needs its own process, transcript, input and idle checks. Never
+  // send Enter: a picker can restore files or summarize a branch.
+  if (!await escape()) return STALE;
+  await new Promise(resolve => setTimeout(resolve, 120));
+  if (!await escape()) return STALE;
+  holdDraft(paneId, identity, HANDOFF);
+  return null;
+}
+
+async function rewind(action: RewindAction): Promise<string | null> {
   const { paneId, runtime, sessionId, revision } = action;
-  if (runtime !== "codex" && runtime !== "claude") return "Use this agent’s history controls in Terminal.";
+  if (runtime !== "codex") return openNativePicker(action);
   if (!sessionId || !revision) return STALE;
   let input = pty.inputRevision(paneId);
   await prepareTerminalAgentComposer(paneId);
@@ -143,7 +220,8 @@ async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Prom
   const index = messages.map((message) => message.role).lastIndexOf("user");
   const prompt = messages[index]?.text;
   if (!prompt) return STALE;
-  const screen = runtime === "codex" ? codexRewindScreen(paneId) : null;
+  const screen = codexRewindScreen(paneId);
+  if (!screen) return STALE;
   const path = latestSessionStart(paneId)?.transcriptPath;
 
   // Every key needs its own fresh process and screen check. Even a single
@@ -159,14 +237,12 @@ async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Prom
       if (check.refusal && !(frame === "selected" && check.refusal === PICKER) &&
           !(frame === "reverted" && check.refusal === DRAFT)) return;
       if (frame !== "reverted" && (current.transcriptPath !== path || !paneChatUnchanged(messages))) return;
-      if (runtime === "codex") {
-        if (!screen || screen !== codexRewindScreen(paneId) || rewindFrame(screen, prompt) !== frame || !rollout) return;
-        // In the supported paginated format a successful revert always
-        // opens a fresh segment. An unchanged path cannot prove the cut.
-        if (frame === "reverted" ? rollout === path : rollout !== path) return;
-        if (frame === "reverted" && current.transcriptPath !== rollout) {
-          recordSessionStart({ ...current, transcriptPath: rollout, source: "process", timestamp: new Date().toISOString() });
-        }
+      if (!screen || screen !== codexRewindScreen(paneId) || rewindFrame(screen, prompt) !== frame || !rollout) return;
+      // In the supported paginated format a successful revert always
+      // opens a fresh segment. An unchanged path cannot prove the cut.
+      if (frame === "reverted" ? rollout === path : rollout !== path) return;
+      if (frame === "reverted" && current.transcriptPath !== rollout) {
+        recordSessionStart({ ...current, transcriptPath: rollout, source: "process", timestamp: new Date().toISOString() });
       }
       pty.write(paneId, data);
       noteTerminalUserInput(paneId, data);
@@ -177,9 +253,6 @@ async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Prom
   }
 
   if (!await step("empty", "\x1b\x1b")) return STALE;
-  // Claude's next choices can restore files. Only the user in Terminal
-  // chooses what to restore.
-  if (!screen) return null;
   if (!await waitForRewindFrame(screen, prompt, "selected", 1_500) || !await step("selected", "\r")) return PICKER;
   if (!await waitForRewindFrame(screen, prompt, "reverted", 12_000)) {
     return "Codex didn’t confirm the rewind. Check Terminal before trying again.";
@@ -197,25 +270,45 @@ async function rewind(action: Extract<PaneChatAction, { kind: "rewind" }>): Prom
 }
 
 export async function actOnPaneChat(action: PaneChatAction): Promise<string | null> {
-  if (!valid(action) || !action.identity || !["send", "stop", "rewind"].includes(action.kind)) return CHANGED;
+  if (!valid(action) || !action.identity || !["send", "command", "stop", "rewind", "finish-rewind"].includes(action.kind)) return CHANGED;
   const { paneId } = action;
   if (pending.has(paneId)) return "A message is already on its way.";
   pending.add(paneId);
   try {
     if (action.kind === "rewind") return await rewind(action);
+    if (action.kind === "finish-rewind") {
+      const check = await inspect(action);
+      if (check.identity !== action.identity || check.rewindInput === undefined ||
+          check.rewindInput !== action.input || pty.inputRevision(paneId) !== action.input) return HANDOFF;
+      forgetHandoff(paneId);
+      return null;
+    }
     const stop = action.kind === "stop";
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
     if (!stop && (!text || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
+    const delivery = paneChatDelivery(action.runtime, text);
+    if ((action.kind === "command") !== (delivery !== "message")) return "Check the command in Terminal.";
+    if (action.kind === "command" && (text !== action.text || /[\n\t]/.test(text))) {
+      return "Use a single line for a slash command.";
+    }
+    const input = pty.inputRevision(paneId);
     await prepareTerminalAgentComposer(paneId);
     let result: string | null = CHANGED;
-    const data = stop ? "\x1b" : bracketedPaste(text) + "\r";
-    await inspect(action, (check) => {
+    // A literal slash opens typeahead in CLIs that do not suggest on paste.
+    const grokStop = stop && action.runtime === "grok";
+    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : bracketedPaste(text) + (delivery === "prefill" ? "" : "\r");
+    await inspect(action, (check, evidence) => {
       if (check.identity !== action.identity || check.refusal) return;
       if (stop ? check.state !== "working" : check.state !== "idle") return;
+      if (action.kind === "command" && input !== pty.inputRevision(paneId)) return;
+      if (grokStop && (evidence.state !== "working" || !evidence.turnActive ||
+          evidence.pendingDone || input !== pty.inputRevision(paneId))) return;
       // One write in the same tick as the final check. No deferred Enter.
       pty.write(paneId, data);
       // Undefined marks an injected prompt. The user typed this in the Chat composer.
       noteTerminalUserInput(paneId, data);
+      // Ctrl+C before the first response puts the submitted prompt back.
+      if (grokStop) holdDraft(paneId, action.identity, STOPPED);
       result = null;
     });
     return result;

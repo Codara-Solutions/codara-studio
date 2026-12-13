@@ -11,7 +11,7 @@ import { join } from "node:path";
 // question in the row's tooltip, the row opens its pane where it is
 // answered; then it stops with an error (Failed), finishes with its last
 // message, and opening the row brings its pane back. A seeded blocked Cora
-// chat waits as Input with Cora's mark; the switch works from the keyboard
+// chat waits as Input with the automation mark; the switch works from the keyboard
 // and is remembered on reload. agent-inbox.spec.ts covers the sections,
 // settle, undo and merge.
 
@@ -207,6 +207,7 @@ async function seedBlockedRun(home: string, cwd: string): Promise<void> {
   const at = new Date(Date.now() - 10 * MINUTE).toISOString();
   const run = {
     id: RUN_ID,
+    automationId: "test-job",
     workspaceId: "ws-b",
     title: "Pick a database",
     status: "blocked",
@@ -367,7 +368,7 @@ test("a terminal agent in another workspace is answered from the Agents view", a
   }
 });
 
-test("a waiting Cora chat opens from its row, by keyboard, and the view is remembered", async () => {
+test("a waiting workflow opens from its row, by keyboard, and the view is remembered", async () => {
   test.setTimeout(90_000);
   const fixture = await prepare({ blockedRun: true });
   const { app, page } = await launch(fixture);
@@ -381,14 +382,14 @@ test("a waiting Cora chat opens from its row, by keyboard, and the view is remem
       await expect(viewTab(page, "Agents")).toBeFocused();
     });
 
-    await test.step("the blocked chat waits in the inbox as Input, with Cora's mark", async () => {
+    await test.step("the blocked chat waits in the inbox as Input, with the automation mark", async () => {
       await expect(chat).toHaveAttribute("data-agent-bucket", "needs-you", { timeout: 15_000 });
       await expect(chat.locator(".agent-inbox-row__status")).toHaveCount(0);
       await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("aria-label", /, needs your input,/);
       await expect(chat.locator("[data-agent-card-open]")).toHaveAttribute("title", "Postgres or SQLite for the session store?");
       await expect(chat).toContainText("Pick a database");
-      // Cora is not the default agent, so its row carries its mark.
-      await expect(chat.locator('[data-agent-runtime="cora"]')).toHaveAttribute("aria-label", "Cora");
+      // Workflows keep their own mark regardless of the default agent.
+      await expect(chat.locator('[data-agent-runtime="cora"]')).toHaveAttribute("aria-label", "Automation");
       await expect(chat).toContainText("beta");
     });
 
@@ -465,7 +466,7 @@ test("opening a row from another workspace goes there and says where you are", a
     await expect(page.locator('[data-workspace-id="ws-a"]')).toHaveAttribute("data-active", "true");
     await expect(page.getByTestId("workspace-switch-hud")).toHaveCount(0);
 
-    await test.step("an agent works in alpha while a Cora chat waits in beta", async () => {
+    await test.step("an agent works in alpha while a workflow waits in beta", async () => {
       await page.getByRole("tab", { name: /terminals/i }).evaluate((tab) => (tab as HTMLElement).click());
       const input = page.locator(".xterm-helper-textarea:visible").first();
       await input.focus();

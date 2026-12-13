@@ -24,7 +24,7 @@ import {
 } from "./env-sanitize";
 import { injectEnrichedPath } from "./path-reconstruction";
 import { resolveBinary } from "./binary-resolver";
-import { LAUNCH_SETTLE_MS, beginToolLaunch, vendorUpdaterEnv } from "./agent-cli-updates/launch-guard";
+import { LAUNCH_SETTLE_MS, beginToolLaunch, toolForLaunch, vendorUpdaterEnv } from "./agent-cli-updates/launch-guard";
 import { getHookRpcEnvSafe } from "./hook-rpc";
 import { codaraHome } from "./codara-home";
 import { logMain } from "./file-log";
@@ -79,6 +79,7 @@ import {
   codexLaunchArgs,
   integrationFilesReady,
   plainAgentLaunchArgs,
+  writePiIntegration,
 } from "./agent-launch-integration";
 import { mintPaneSocketCapability } from "./agent-socket-capabilities";
 import { pretrustClaudeFolder } from "./claude-pretrust";
@@ -680,7 +681,7 @@ export async function spawn(
     // A new local agent launch is refused while Codara swaps that tool's
     // build, and counts as a session until its process can be seen.
     const launching = !isRemotePath(opts.cwd) && !sessions.has(opts.id)
-      ? parseManualAgentStartupCommand(opts.startupCommand)?.runtime
+      ? toolForLaunch(opts.startupCommand)
       : undefined;
     const endLaunch = launching ? beginToolLaunch(launching) : null;
     pendingSpawns.add(opts.id);
@@ -837,10 +838,12 @@ async function spawnWithSessionLock(
   if (piArgs) {
     const id = (await loadPreferences()).piSessionProfileId ?? "";
     const binary = await resolveBinary("pi");
-    if (id || (!binary && ["bash", "zsh", "sh", "fish"].includes(opts.shell.family))) {
+    if (!binary) throw new Error("Pi is not installed. Install the Pi CLI before starting a session.");
+    if (id || ["bash", "zsh", "sh", "fish"].includes(opts.shell.family)) {
       const { piSessionLaunch } = await import("./pi-session-launch");
-      const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs,
-        plainAgentLaunchArgs("pi", { userArgs: piArgs }), binary);
+      const extra = plainAgentLaunchArgs("pi", { userArgs: piArgs });
+      if (extra.includes("--extension")) await writePiIntegration();
+      const launch = await piSessionLaunch(id, opts.cwd, opts.shell.family, piArgs, extra, binary);
       resolvedStartup = launch.command;
       preparedOpts = { ...preparedOpts, releasePiSession: launch.release };
     }

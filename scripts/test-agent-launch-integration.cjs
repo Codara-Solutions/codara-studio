@@ -193,6 +193,24 @@ async function main() {
   const settingsPath = path.join(dir, "claude", "settings.json");
   const studioMcp = path.join(dir, "claude", "mcp-studio.json");
 
+  await check("Pi gets only its dedicated MCP extension and its own server choices", async () => {
+    const args = launch.plainAgentLaunchArgs("pi", { userArgs: [] });
+    assert.deepEqual(args, ["--extension", path.join(ROOT, "resources", "pi-cora", "studio.ts")]);
+    for (const flag of ["-ne", "--no-extensions", "--help", "install"]) {
+      assert.deepEqual(launch.plainAgentLaunchArgs("pi", { userArgs: [flag] }), []);
+    }
+    const roster = () => JSON.parse(fs.readFileSync(path.join(dir, "pi", "studio.json"), "utf8"));
+    assert.deepEqual(roster().servers.map(server => server.name), ["codara-studio"]);
+    assert.ok(fs.existsSync(path.join(roster().sdkDir, "index.js")));
+    fs.writeFileSync(path.join(dir, "pi", "mcp-servers.json"), JSON.stringify({ mcpServers: {
+      "codara-studio": { command: "unrelated" }, "docs": { url: "https://example.test/mcp" },
+      "ignored": { command: "unused", enabled: false },
+    } }));
+    await launch.writePiIntegration(dir);
+    assert.deepEqual(roster().servers.map(server => server.name), ["codara-studio", "docs"]);
+    assert.notEqual(roster().servers[0].command, "unrelated");
+  });
+
   await check("Claude: hooks and the server, with the user's own flags respected", async () => {
     assert.deepEqual(launch.claudeLaunchArgs({ userArgs: ["--model", "opus"] }), ["--settings", settingsPath, `--mcp-config=${studioMcp}`]);
     assert.deepEqual(launch.claudeLaunchArgs({ userArgs: [], mode: "execute" }), [

@@ -381,49 +381,7 @@ export const parsePiLine: LineParser = (line, state, emit) => {
   }
 };
 
-// ── Cora: <codara home>/runs/<run>/run.json ────────────────────────────────
-
-export interface CoraRunTranscript {
-  runId: string;
-  workspaceId: string | null;
-  title: string | null;
-  model: string | null;
-  messages: IndexedMessage[];
-}
-
-/** A Cora chat as the run store saved it: its title and the chat's messages. */
-export function parseCoraRun(raw: string): CoraRunTranscript | null {
-  const record = parseRecord(raw);
-  if (!record) return null;
-  const runId = str(record.id);
-  if (!runId) return null;
-  const messages: IndexedMessage[] = [];
-  const human = Array.isArray(record.humanMessages) ? record.humanMessages : [];
-  for (const entry of human) {
-    if (!isRecord(entry) || typeof entry.message !== "string") continue;
-    const role = entry.author === "user" ? "user" : entry.author === "spark" ? "assistant" : null;
-    if (!role) continue;
-    const text = role === "user" ? cleanUserPrompt(entry.message) : cleanIndexText(entry.message);
-    if (!text) continue;
-    messages.push({ role, text, at: timestampOf(entry.createdAt) });
-  }
-  return {
-    runId,
-    workspaceId: str(record.workspaceId),
-    title: str(record.title) ? oneLine(String(record.title), TITLE_CHARS) : null,
-    model: str(record.chatModel),
-    messages,
-  };
-}
-
-/** The folder a Cora run started in, from the first record of its event log. */
-export function coraRunCwd(firstEventLine: string): string | null {
-  const record = parseRecord(firstEventLine);
-  const payload = record && isRecord(record.payload) ? record.payload : null;
-  return payload ? str(payload.cwd) : null;
-}
-
-export const LINE_PARSERS: Readonly<Record<Exclude<SessionSearchAgent, "cora" | "antigravity">, LineParser>> = {
+export const LINE_PARSERS: Readonly<Record<Exclude<SessionSearchAgent, "antigravity">, LineParser>> = {
   claude: parseClaudeLine,
   codex: parseCodexLine,
   grok: parseGrokLine,

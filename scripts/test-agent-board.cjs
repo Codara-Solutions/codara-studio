@@ -428,7 +428,7 @@ async function testBuilder() {
   check("a Cora question shows the question", coraQuestion.message === "Postgres or SQLite?");
   check("a Cora question measures from when it was asked", coraQuestion.since === NOW - 30 * MIN);
   check("a Cora card opens its chat", coraQuestion.target.type === "run" && coraQuestion.target.runId === "r-blocked");
-  check("a Cora card is Cora", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Cora");
+  check("an automation has a readable label", coraQuestion.runtime === "cora" && coraQuestion.agentLabel === "Automation");
 
   const paused = find("run:r-paused");
   check("a paused chat takes a message", paused.reply.kind === "message" && paused.status === "Paused");

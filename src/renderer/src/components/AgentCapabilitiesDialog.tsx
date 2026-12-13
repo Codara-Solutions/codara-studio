@@ -4,17 +4,10 @@ import type {
   AgentMcpProbeResult,
   AgentMcpServerDraft,
   AgentMcpTarget,
-  AgentPiMcpPreview,
-  AppSettings,
-  CoraMemoryScope,
-  CoraMemoryStatus,
-  CoraProfile,
   SparkBuiltinMcpId,
   SparkBuiltinMcpStatus,
   SparkBuiltinRuntime,
-  WorkerModelCatalog,
 } from "@shared/types";
-import { CORA_WORKER_MODEL_CHOICES } from "@shared/worker-model-roster";
 import {
   CAPABILITY_TABS,
   CLI_LABEL,
@@ -33,13 +26,8 @@ import {
   groupByName,
   groupItems,
   isCapabilityTab,
-  mcpSessionKey,
   ok,
-  openRouterKeyVerified,
-  toggleKey,
-  usableWorkerModels,
   validateEditor,
-  withPiAssignment,
   type CapabilityTab,
   type CliRuntime,
   type EditorCopy,
@@ -53,23 +41,11 @@ import McpServerForm from "./capabilities/McpServerForm";
 import SkillsSection from "./capabilities/SkillsSection";
 import SkillForm, { blankSkillEditor, validateSkillEditor, type SkillEditorState } from "./capabilities/SkillForm";
 import { useSkillOrigins } from "./capabilities/useSkillOrigins";
-import ProfilesSection, { type ProfileDocumentDraft, type ProfileDraft } from "./capabilities/ProfilesSection";
-import MemorySection from "./capabilities/MemorySection";
-import WorkerModelsSection from "./capabilities/WorkerModelsSection";
-import BehaviorSection from "./capabilities/BehaviorSection";
 
 interface Props {
-  settings: AppSettings;
   workspaceCwd: string | null;
-  /** Identifies the workspace memory tier. Null when no workspace is active,
-   *  which leaves that tier reported as unavailable rather than guessed. */
-  workspaceId: string | null;
-  initialTab?: CapabilityTab;
-  /** The profile whose memory the Memory section opens on, for example the
-   *  profile of the chat the dialog was opened from. */
-  initialProfileId?: string | null;
+  initialTab?: string;
   onClose: () => void;
-  onSave: (settings: AppSettings) => Promise<void>;
 }
 
 // What leaving would throw away, so the dialog can ask first.
@@ -119,18 +95,12 @@ function requestTargets(cwd: string | null): Promise<AgentMcpTarget[]> {
   return promise;
 }
 
-const EMPTY_PROFILE_DRAFT: ProfileDraft = { name: "", description: "", instructions: "" };
-
 // The one line under each page's title, as Settings pages have. It is the
 // page's only description: sections open straight on their toolbar or first
 // row, and finer detail lives in row descriptions.
 const TAB_DESCRIPTION: Record<CapabilityTab, string> = {
   mcp: "Connect Studio tools to a CLI. Chat and Terminal share the same tools in each session.",
   skills: "Instructions an agent loads when a task needs them, like a release checklist.",
-  profiles: "Instructions and memory for jobs using the legacy runner.",
-  memory: "Notes saved by the legacy runner. CLI sessions use their own memory.",
-  workers: "Select models for legacy workers. Each new automation picks its own CLI and model.",
-  policy: "These settings apply only to jobs using the legacy runner.",
 };
 
 // What the footer says while no action has reported: there is no Save step,
@@ -138,26 +108,15 @@ const TAB_DESCRIPTION: Record<CapabilityTab, string> = {
 const STANDING_NOTE: Record<CapabilityTab, string> = {
   mcp: "Start a new session to use changed tools. Switching views keeps the current session.",
   skills: "Each CLI loads skills from its own folders.",
-  profiles: "Changes apply as you make them. A started chat keeps the profile it began with.",
-  memory: "Memory changes apply immediately.",
-  workers: "New workers use the updated model list. New models start switched off.",
-  policy: "Changes apply as you make them, for every workspace.",
 };
 
 export default function AgentCapabilitiesDialog({
-  settings,
   workspaceCwd,
-  workspaceId,
   initialTab = "mcp",
-  initialProfileId = null,
   onClose,
-  onSave,
 }: Props) {
   const [activeTab, setActiveTab] = useState<CapabilityTab>(isCapabilityTab(initialTab) ? initialTab : "mcp");
-  const [showLegacy, setShowLegacy] = useState(false);
-  const legacyActive = activeTab !== "mcp" && activeTab !== "skills";
-  const expanded = showLegacy || legacyActive;
-  const tabs = expanded ? CAPABILITY_TABS : CAPABILITY_TABS.filter(({ id }) => id === "mcp" || id === "skills");
+  const tabs = CAPABILITY_TABS;
   // Selecting a section should acknowledge the click before the inventory it
   // holds builds its DOM. The nav follows activeTab immediately while React
   // renders the section body at deferred priority. Mirrors SettingsDialog.
@@ -171,7 +130,6 @@ export default function AgentCapabilitiesDialog({
   const [builtins, setBuiltins] = useState<SparkBuiltinMcpStatus[] | null>(null);
   const [builtinsError, setBuiltinsError] = useState<string | null>(null);
   const [targets, setTargets] = useState<AgentMcpTarget[]>([]);
-  const [preview, setPreview] = useState<AgentPiMcpPreview | null>(null);
   // One key per in-flight file action: `${sessionKey}` while a row is being
   // removed, `${sessionKey}:${runtime}` while it is copied to a runtime, and
   // `${builtinId}:${runtime}` for the built-in install controls. A set, so two
@@ -195,49 +153,9 @@ export default function AgentCapabilitiesDialog({
   const [skillBusy, setSkillBusy] = useState(false);
   const skillBaseline = useRef("");
   const [confirmLeave, setConfirmLeave] = useState<LeaveAction | null>(null);
-  // Both memory tiers of the profile being viewed, or null while the first
-  // read is in flight. Every memory IPC resolves to the fresh pair.
-  const [memory, setMemory] = useState<CoraMemoryStatus | null>(null);
-  const [memoryError, setMemoryError] = useState<string | null>(null);
-  const [memoryBusy, setMemoryBusy] = useState<CoraMemoryScope | null>(null);
-  const [memoryReload, setMemoryReload] = useState(0);
-  // Whose memory the Memory section shows. Local to the dialog: looking at a
-  // profile must never change which profile new chats default to.
-  const [viewedProfileId, setViewedProfileId] = useState<string | null>(initialProfileId);
-  const [profiles, setProfiles] = useState<CoraProfile[]>([]);
-  const [profilesLoading, setProfilesLoading] = useState(true);
-  const [profileDraft, setProfileDraft] = useState<ProfileDraft>(EMPTY_PROFILE_DRAFT);
-  const [profileOperation, setProfileOperation] = useState<"switching" | "creating" | "deleting" | null>(null);
-  const [documentDraft, setDocumentDraft] = useState<ProfileDocumentDraft | null>(null);
-  const [documentBusy, setDocumentBusy] = useState(false);
-  const [documentError, setDocumentError] = useState<string | null>(null);
-  const [openRouterVerified, setOpenRouterVerified] = useState<boolean | null>(null);
-  const [workerCatalog, setWorkerCatalog] = useState<WorkerModelCatalog | null>(null);
-  const [workerCatalogLoading, setWorkerCatalogLoading] = useState(true);
-  const [workerCatalogRefreshing, setWorkerCatalogRefreshing] = useState(false);
-  const [workerCatalogError, setWorkerCatalogError] = useState<string | null>(null);
-  const [workerSearch, setWorkerSearch] = useState("");
   const deferredMcpSearch = useDeferredValue(mcpSearch);
   const deferredSkillSearch = useDeferredValue(skillSearch);
   const navRef = useRef<HTMLElement | null>(null);
-
-  // ── Settings apply as they change ──────────────────────────────────────────
-  // Every switch here persists on its own, so there is no draft to lose on
-  // close and no Save to forget. Each change is a function of the settings it
-  // applies to: it runs against the latest saved record (never a stale copy
-  // that would write back an unrelated field a phone or the composer just
-  // changed), the view shows it optimistically, and a failed save drops it
-  // from the view again. Saves run one at a time so quick toggles compose.
-  const latestSettings = useRef(settings);
-  const pendingChanges = useRef<Array<(current: AppSettings) => AppSettings>>([]);
-  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
-  const replayPending = (base: AppSettings) =>
-    pendingChanges.current.reduce((current, change) => change(current), base);
-  const [view, setView] = useState<AppSettings>(settings);
-  useEffect(() => {
-    latestSettings.current = settings;
-    setView(replayPending(settings));
-  }, [settings]);
 
   const markBusy = useCallback((key: string, on: boolean) => {
     setBusy((current) => {
@@ -266,43 +184,9 @@ export default function AgentCapabilitiesDialog({
       .catch((err) => setBuiltinsError(errorText(err)));
   }, []);
 
-  const refreshPreview = useCallback(() => {
-    if (!expanded) return;
-    void window.spark.agents
-      .piMcpPreview({ cwd: workspaceCwd })
-      .then(setPreview)
-      .catch(() => setPreview(null));
-  }, [workspaceCwd, expanded]);
-
-  const applySettings = useCallback(
-    (change: (current: AppSettings) => AppSettings, success: string | null): Promise<boolean> => {
-      pendingChanges.current.push(change);
-      setView((current) => change(current));
-      const run = saveChain.current.then(async () => {
-        try {
-          const next = change(latestSettings.current);
-          await onSave(next);
-          latestSettings.current = next;
-          if (success) setStatus(ok(success));
-          return true;
-        } catch (err) {
-          setStatus(failure(`Could not save that change: ${errorText(err)}`));
-          return false;
-        } finally {
-          pendingChanges.current = pendingChanges.current.filter((entry) => entry !== change);
-          setView(replayPending(latestSettings.current));
-        }
-      });
-      saveChain.current = run;
-      return run;
-    },
-    [onSave],
-  );
-
   useEffect(() => {
     refreshAssets();
-    refreshPreview();
-  }, [refreshAssets, refreshPreview]);
+  }, [refreshAssets]);
 
   useEffect(() => {
     refreshBuiltins();
@@ -317,84 +201,6 @@ export default function AgentCapabilitiesDialog({
   useEffect(() => {
     if (isCapabilityTab(initialTab)) setActiveTab(initialTab);
   }, [initialTab]);
-  useEffect(() => {
-    if (initialProfileId) setViewedProfileId(initialProfileId);
-  }, [initialProfileId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void openRouterKeyVerified(view)
-      .then((verified) => {
-        if (!cancelled) setOpenRouterVerified(verified);
-      })
-      .catch(() => {
-        if (!cancelled) setOpenRouterVerified(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-    // Only the three inputs of the verification hash matter.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view.openRouterApiKey, view.openRouterVerifiedKeyHash, view.openRouterCoraModels]);
-
-  const loadWorkerCatalog = useCallback((force: boolean) => {
-    if (force) setWorkerCatalogRefreshing(true);
-    return window.spark.workerModels
-      .catalog(force)
-      .then((catalog) => {
-        setWorkerCatalog(catalog);
-        setWorkerCatalogError(null);
-      })
-      .catch((err: unknown) => setWorkerCatalogError(errorText(err)))
-      .finally(() => {
-        setWorkerCatalogLoading(false);
-        if (force) setWorkerCatalogRefreshing(false);
-      });
-  }, []);
-  useEffect(() => {
-    void loadWorkerCatalog(false);
-  }, [loadWorkerCatalog]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let generation = 0;
-    const refresh = () => {
-      const request = ++generation;
-      setMemoryError(null);
-      void window.spark.coraProfiles
-        .list()
-        .then(async (nextProfiles) => {
-          if (cancelled || request !== generation) return;
-          setProfiles(nextProfiles);
-          setProfilesLoading(false);
-          // A profile deleted elsewhere (the phone, the CLI) falls back to the
-          // default instead of failing every read.
-          const viewed = viewedProfileId && nextProfiles.some((profile) => profile.id === viewedProfileId)
-            ? viewedProfileId
-            : undefined;
-          if (viewedProfileId && !viewed) {
-            setViewedProfileId(null);
-            return;
-          }
-          const nextMemory = await window.spark.memory.get(workspaceId, viewed);
-          if (!cancelled && request === generation) setMemory(nextMemory);
-        })
-        .catch((err) => {
-          if (cancelled || request !== generation) return;
-          setProfilesLoading(false);
-          setMemoryError(errorText(err));
-        });
-    };
-    refresh();
-    // A hot-reloaded renderer can still be attached to an older preload.
-    const unsubscribe = typeof window.spark.coraProfiles.onChanged === "function"
-      ? window.spark.coraProfiles.onChanged(refresh)
-      : undefined;
-    return () => {
-      cancelled = true;
-      unsubscribe?.();
-    };
-  }, [workspaceId, viewedProfileId, memoryReload]);
 
   // ── Leaving with unsaved drafts ────────────────────────────────────────────
   const serverDirty = editor !== null && JSON.stringify(editor) !== editorBaseline.current;
@@ -403,10 +209,6 @@ export default function AgentCapabilitiesDialog({
   // Either form view: the server form or the skill form.
   const editorDirty = serverDirty || skillDirty;
   const formBusy = editorBusy || skillBusy;
-  const profileDraftDirty =
-    profileDraft.name.trim() !== "" || profileDraft.description.trim() !== "" || profileDraft.instructions.trim() !== "";
-  const documentDirty = documentDraft !== null && documentDraft.content !== documentDraft.original;
-  const anyDirty = editorDirty || profileDraftDirty || documentDirty;
 
   const openSkillEditor = (state: SkillEditorState) => {
     skillBaseline.current = JSON.stringify({ ...state, candidates: null });
@@ -439,14 +241,9 @@ export default function AgentCapabilitiesDialog({
     }
   };
 
-  // The form is a view inside the dialog, so Escape and the nav back out
-  // of it first. Anything typed and not saved is confirmed before it
-  // is thrown away, and closing asks the same about the profile drafts.
   const requestLeave = (action: LeaveAction) => {
     if (formBusy && action.kind !== "close") return;
-    const discards =
-      action.kind === "close" ? anyDirty : editorDirty;
-    if (discards) setConfirmLeave(action);
+    if (editorDirty) setConfirmLeave(action);
     else performLeave(action);
   };
 
@@ -490,27 +287,6 @@ export default function AgentCapabilitiesDialog({
     [assets?.mcp],
   );
   const skills = assets?.skills ?? [];
-  const disabledSkills = useMemo(() => new Set(view.agentDisabledSkillIds), [view.agentDisabledSkillIds]);
-  const coraAssigned = useMemo(() => new Set(view.agentMcpCoraManagerIds), [view.agentMcpCoraManagerIds]);
-  const workerAssigned = useMemo(() => new Set(view.agentMcpPiWorkerIds), [view.agentMcpPiWorkerIds]);
-  // The discovered catalog, in its own order, once it lands; the shipped
-  // roster until then. Switched-on ids and OpenRouter favorites always stay
-  // listed so they can be switched off.
-  const workerChoices = useMemo(
-    () => [
-      ...new Set([
-        ...(workerCatalog ? workerCatalog.models.map((model) => model.id) : CORA_WORKER_MODEL_CHOICES),
-        ...view.openRouterCoraModels.map((id) => id.trim()).filter(Boolean),
-        ...view.coraWorkerModels.map((id) => id.trim()).filter(Boolean),
-      ]),
-    ],
-    [workerCatalog, view.coraWorkerModels, view.openRouterCoraModels],
-  );
-  const usableWorkers = useMemo(
-    () => usableWorkerModels(view, openRouterVerified ?? true),
-    [view, openRouterVerified],
-  );
-
   const mcpGroups = useMemo(() => groupByName(mcp, "mcp"), [mcp]);
   const skillGroups = useMemo(() => groupByName(skills, "skill"), [skills]);
   const filteredMcp = useMemo(() => filterGroups(mcpGroups, deferredMcpSearch), [mcpGroups, deferredMcpSearch]);
@@ -518,7 +294,6 @@ export default function AgentCapabilitiesDialog({
     () => filterGroups(skillGroups, deferredSkillSearch),
     [skillGroups, deferredSkillSearch],
   );
-  const activeSkillCount = skillGroups.filter((group) => !disabledSkills.has(group.sessionKey)).length;
 
   useEffect(() => {
     setMcpLimit(PAGE_SIZE);
@@ -526,65 +301,6 @@ export default function AgentCapabilitiesDialog({
   useEffect(() => {
     setSkillLimit(PAGE_SIZE);
   }, [deferredSkillSearch, skillGroups]);
-
-  // ── Settings-backed switches ───────────────────────────────────────────────
-  const togglePiScope = (group: NameGroup, scope: "cora" | "worker", assigned: boolean) => {
-    const who = scope === "cora" ? "The legacy runner" : "Pi workers";
-    const message = assigned
-      ? scope === "cora"
-        ? `The legacy runner can use ${group.name} on its next turn.`
-        : `Pi workers can use ${group.name} from their next launch.`
-      : `${who} no longer use ${group.name}.`;
-    void applySettings(
-      (current) => withPiAssignment(current, group.sessionKey, scope === "cora" ? { cora: assigned } : { workers: assigned }),
-      message,
-    ).then(refreshPreview);
-  };
-
-  const toggleSkill = (group: NameGroup, enabled: boolean) => {
-    void applySettings(
-      (current) => ({
-        ...current,
-        agentDisabledSkillIds: toggleKey(current.agentDisabledSkillIds, group.sessionKey, enabled),
-      }),
-      enabled
-        ? `${group.name} is on. New legacy jobs can load it.`
-        : `${group.name} is off. New legacy jobs will not load it.`,
-    );
-  };
-
-  const toggleWorkerModel = (modelId: string) => {
-    const on = view.coraWorkerModels.includes(modelId);
-    if (on) {
-      const remaining = usableWorkerModels(
-        { ...view, coraWorkerModels: view.coraWorkerModels.filter((id) => id !== modelId) },
-        openRouterVerified ?? true,
-      );
-      if (remaining.length === 0 && usableWorkers.length > 0) {
-        setStatus(failure("Keep at least one usable worker model on. Without one, Cora cannot start workers."));
-        return;
-      }
-    }
-    void applySettings(
-      (current) => ({
-        ...current,
-        coraWorkerModels: on
-          ? current.coraWorkerModels.filter((id) => id !== modelId)
-          : [...new Set([...current.coraWorkerModels, modelId])],
-      }),
-      on ? `${modelId} is off for new workers.` : `Cora may now hand work to ${modelId}.`,
-    );
-  };
-
-  const changeBehavior = (patch: Partial<AppSettings>, message: string) => {
-    void applySettings((current) => ({ ...current, ...patch }), message);
-  };
-
-  // ── Config file actions ────────────────────────────────────────────────────
-  const afterAssetChange = () => {
-    refreshAssets();
-    refreshPreview();
-  };
 
   // `scope` is one runtime column or every column at once. A server registered
   // in several runtimes can be dropped from one and kept in the others.
@@ -612,13 +328,12 @@ export default function AgentCapabilitiesDialog({
           ? failure(`${done}${done ? " " : ""}Could not remove ${group.name} from ${failures.join("; ")}`)
           : ok(done),
       );
-      afterAssetChange();
+      refreshAssets();
       markBusy(group.sessionKey, false);
     })();
   };
 
   const installToRuntime = (group: NameGroup, target: CliRuntime) => {
-    // Prefer the copy Cora uses, then any other CLI's copy.
     const source =
       (group.any.runtime !== target ? group.any : undefined) ??
       groupItems(group).find((item) => item.runtime !== target) ??
@@ -633,7 +348,7 @@ export default function AgentCapabilitiesDialog({
             ? ok(`Added ${group.name} to the ${CLI_LABEL[target]} config.`)
             : failure(result.error ?? `Could not add ${group.name} to the ${CLI_LABEL[target]} config.`),
         );
-        afterAssetChange();
+        refreshAssets();
       })
       .catch((err) => setStatus(failure(errorText(err))))
       .finally(() => markBusy(key, false));
@@ -649,7 +364,11 @@ export default function AgentCapabilitiesDialog({
       : window.spark.agents.uninstallBuiltin(id, runtime);
     void action
       .then((result) => {
-        if (installed) {
+        if (runtime === "antigravity") {
+          setStatus(result.ok
+            ? ok(`Studio tools are ${installed ? "on" : "off"} for all Antigravity sessions, including outside Studio.`)
+            : failure(result.error ?? "Could not update Antigravity's MCP settings."));
+        } else if (installed) {
           setStatus(
             result.ok
               ? ok(`Codara Studio tools are on for the ${CLI_LABEL[runtime]} sessions Codara starts.`)
@@ -715,26 +434,16 @@ export default function AgentCapabilitiesDialog({
     void (async () => {
       try {
         const result = await window.spark.agents.importMcp({ cwd: workspaceCwd, ids });
-        const access = expanded && result.imported.length > 0
-          ? await applySettings(
-            (settingsNow) =>
-              result.imported.reduce(
-                (next, name) => withPiAssignment(next, mcpSessionKey(name), { cora: true, workers: true }),
-                settingsNow,
-              ),
-            null,
-          )
-          : true;
         const parts = [
           result.imported.length > 0
-            ? `Imported ${result.imported.join(", ")} into Codara's own list.${!expanded ? "" : access ? " Legacy jobs can use them." : " Could not enable them for legacy jobs. Use the switches in their rows."}`
+            ? `Imported ${result.imported.join(", ")} into Codara's own list.`
             : "",
           result.skipped.length > 0 ? `Skipped: ${result.skipped.join(" ")}` : "",
           result.error ? `Problem: ${result.error}` : "",
         ].filter(Boolean);
-        setStatus(result.ok && access && !result.error ? ok(parts.join(" ")) : failure(parts.join(" ") || "Nothing was imported."));
+        setStatus(result.ok && !result.error ? ok(parts.join(" ")) : failure(parts.join(" ") || "Nothing was imported."));
         setImportState({ phase: "idle" });
-        afterAssetChange();
+        refreshAssets();
       } catch (err) {
         setImportState({ phase: "idle" });
         setStatus(failure(`Import failed: ${errorText(err)}`));
@@ -776,7 +485,7 @@ export default function AgentCapabilitiesDialog({
         setSkillEditor(null);
         setStatus(
           ok(
-            `${current.mode === "create" ? "Added" : "Imported"} ${result.name}. Legacy jobs load it at launch.`,
+            `${current.mode === "create" ? "Added" : "Imported"} ${result.name}. Add it to a CLI to use it there.`,
           ),
         );
         refreshAssets();
@@ -831,7 +540,7 @@ export default function AgentCapabilitiesDialog({
       .sync({ cwd: workspaceCwd })
       .then((result) => {
         setSync({ phase: "done", result });
-        afterAssetChange();
+        refreshAssets();
         refreshBuiltins();
       })
       .catch((err) => {
@@ -843,7 +552,7 @@ export default function AgentCapabilitiesDialog({
   // ── Add and edit ───────────────────────────────────────────────────────────
   const openAdd = () => {
     setActiveTab("mcp");
-    openEditor({ ...blankEditor(targets), cora: expanded, workers: expanded });
+    openEditor(blankEditor(targets));
   };
 
   const openEdit = (group: NameGroup) => {
@@ -875,13 +584,7 @@ export default function AgentCapabilitiesDialog({
             matched,
           });
         });
-        openEditor(
-          editorFromDetail(
-            detail,
-            { cora: coraAssigned.has(group.sessionKey), workers: workerAssigned.has(group.sessionKey) },
-            copies,
-          ),
-        );
+        openEditor(editorFromDetail(detail, copies));
       })
       .catch((err) => setStatus(failure(errorText(err))))
       .finally(() => setEditorBusy(false));
@@ -942,37 +645,13 @@ export default function AgentCapabilitiesDialog({
           setEditorBusy(false);
           return;
         }
-        const key = mcpSessionKey(server.name);
-        // The access switches are a settings write of their own. When it
-        // fails the server is still saved, so the message must not claim
-        // Cora can use it.
-        const accessSaved =
-          current.cora || current.workers
-            ? await applySettings(
-                (settingsNow) =>
-                  withPiAssignment(settingsNow, key, {
-                    ...(current.cora ? { cora: true } : {}),
-                    ...(current.workers ? { workers: true } : {}),
-                  }),
-                null,
-              )
-            : true;
-        const who = [current.cora ? "Legacy runner" : null, current.workers ? "Pi workers" : null]
-          .filter(Boolean)
-          .join(" and ");
-        const access = !accessSaved
-          ? " Could not enable it for legacy jobs. Use the switches in its row."
-          : who
-            ? ` ${who} can use it.`
-            : "";
         const text =
           `Added ${server.name} to ${saved.join(" and ")}.` +
-          access +
           (failed.length > 0 ? ` Could not save to ${failed.join("; ")}` : "");
-        setStatus(failed.length > 0 || !accessSaved ? failure(text) : ok(text));
+        setStatus(failed.length > 0 ? failure(text) : ok(text));
         setEditor(null);
         setEditorBusy(false);
-        afterAssetChange();
+        refreshAssets();
       })();
       return;
     }
@@ -997,37 +676,14 @@ export default function AgentCapabilitiesDialog({
         if (error) failed.push(`${RUNTIME_LABEL[copy.runtime]}: ${error}`);
         else updated.push(RUNTIME_LABEL[copy.runtime]);
       }
-      // Access is keyed by lowercase name in every workspace, so a rename moves
-      // it to the new name. The old name keeps its access while another copy
-      // still carries it.
-      const newKey = mcpSessionKey(server.name);
-      const oldKey = mcpSessionKey(current.originalName);
-      const leftBehind = current.copies.some((copy) => !copy.selected);
-      const reassign = (settingsNow: AppSettings) => {
-        let next = withPiAssignment(settingsNow, newKey, { cora: current.cora, workers: current.workers });
-        if (newKey !== oldKey && !leftBehind) next = withPiAssignment(next, oldKey, { cora: false, workers: false });
-        return next;
-      };
-      const before = latestSettings.current;
-      const after = reassign(before);
-      const accessChanged =
-        after.agentMcpCoraManagerIds.join("\n") !== before.agentMcpCoraManagerIds.join("\n") ||
-        after.agentMcpPiWorkerIds.join("\n") !== before.agentMcpPiWorkerIds.join("\n") ||
-        after.agentDisabledMcpIds.join("\n") !== before.agentDisabledMcpIds.join("\n");
-      const accessSaved = accessChanged ? await applySettings(reassign, null) : true;
       const text =
         `Saved ${server.name}.` +
         (updated.length > 0 ? ` Also updated the copy in ${updated.join(" and ")}.` : "") +
-        (!accessSaved
-          ? " Could not update access. Check the Runner and Workers switches in its row."
-          : current.cora
-            ? " The legacy runner picks up the change on its next turn."
-            : "") +
         (failed.length > 0 ? ` Not updated: ${failed.join("; ")}.` : "");
-      setStatus(failed.length > 0 || !accessSaved ? failure(text) : ok(text));
+      setStatus(failed.length > 0 ? failure(text) : ok(text));
       setEditor(null);
       setEditorBusy(false);
-      afterAssetChange();
+      refreshAssets();
     })();
   };
 
@@ -1060,158 +716,6 @@ export default function AgentCapabilitiesDialog({
     return [...targets, describeUnlistedTarget(editor.targetId)];
   }, [editor?.targetId, targets]);
 
-  // ── Profiles and memory ────────────────────────────────────────────────────
-  const viewedProfile = viewedProfileId ?? memory?.profile.id;
-
-  const announceProfilesChanged = () => {
-    window.dispatchEvent(new CustomEvent("spark:cora-profiles-changed"));
-  };
-
-  const makeDefaultProfile = (profile: CoraProfile) => {
-    setProfileOperation("switching");
-    setStatus(null);
-    void window.spark.coraProfiles
-      .use(profile.id)
-      .then((nextProfiles) => {
-        setProfiles(nextProfiles);
-        announceProfilesChanged();
-        setStatus(ok(`${profile.name} is now the default for new chats and automations.`));
-      })
-      .catch((err) => setStatus(failure(errorText(err))))
-      .finally(() => setProfileOperation(null));
-  };
-
-  const createProfile = () => {
-    const name = profileDraft.name.trim();
-    if (!name) return;
-    setProfileOperation("creating");
-    setStatus(null);
-    void window.spark.coraProfiles
-      .create({
-        name,
-        description: profileDraft.description.trim() || undefined,
-        instructions: profileDraft.instructions.trim() || undefined,
-      })
-      .then((nextProfiles) => {
-        setProfiles(nextProfiles);
-        announceProfilesChanged();
-        setProfileDraft(EMPTY_PROFILE_DRAFT);
-        setStatus(ok(`Created ${name}. Pick it from the profile menu when you start a chat, or make it the default.`));
-      })
-      .catch((err) => setStatus(failure(errorText(err))))
-      .finally(() => setProfileOperation(null));
-  };
-
-  const deleteProfile = (profile: Pick<CoraProfile, "id" | "name">) => {
-    if (profile.id === "default") return;
-    setProfileOperation("deleting");
-    setStatus(null);
-    void window.spark.coraProfiles
-      .delete(profile.id)
-      .then((result) => {
-        setProfiles(result.profiles);
-        announceProfilesChanged();
-        if (viewedProfileId === profile.id) setViewedProfileId(null);
-        if (documentDraft?.profileId === profile.id) setDocumentDraft(null);
-        const movedChats = result.reassignedRunCount > 0
-          ? ` ${result.reassignedRunCount} existing chat${result.reassignedRunCount === 1 ? " was" : "s were"} moved to built-in Cora.`
-          : "";
-        setStatus(ok(`${result.deletedProfile.name} was deleted.${movedChats}`));
-      })
-      .catch((err) => setStatus(failure(errorText(err))))
-      .finally(() => setProfileOperation(null));
-  };
-
-  const editProfileDocument = (profile: CoraProfile) => {
-    setDocumentBusy(true);
-    setDocumentError(null);
-    void window.spark.coraProfiles
-      .readDocument(profile.id)
-      .then((document) =>
-        setDocumentDraft({
-          profileId: profile.id,
-          content: document.content,
-          original: document.content,
-          revision: document.revision,
-        }),
-      )
-      .catch((err) => setStatus(failure(`Could not read ${profile.name}'s instructions: ${errorText(err)}`)))
-      .finally(() => setDocumentBusy(false));
-  };
-
-  const saveProfileDocument = () => {
-    if (!documentDraft) return;
-    const draft = documentDraft;
-    const name = profiles.find((profile) => profile.id === draft.profileId)?.name ?? "this profile";
-    setDocumentBusy(true);
-    setDocumentError(null);
-    void window.spark.coraProfiles
-      .saveDocument(draft.profileId, draft.revision, draft.content)
-      .then(() => {
-        setDocumentDraft(null);
-        setStatus(ok(`Saved the instructions for ${name}. Its next turn uses them.`));
-      })
-      .catch((err) => setDocumentError(errorText(err)))
-      .finally(() => setDocumentBusy(false));
-  };
-
-  const showProfileMemory = (profile: CoraProfile) => {
-    setViewedProfileId(profile.id);
-    setMemory(null);
-    selectTab("memory");
-  };
-
-  const viewMemoryOf = (profileId: string) => {
-    if (profileId === viewedProfile) return;
-    setMemory(null);
-    setViewedProfileId(profileId);
-  };
-
-  // Memory mutations land on disk immediately, so each one adopts the status
-  // pair the main process returns, unless the user switched to another
-  // profile meanwhile: that pair would show one profile's tiers under the
-  // other's name, and the next toggle would act on what is not shown.
-  const viewedProfileRef = useRef(viewedProfileId);
-  viewedProfileRef.current = viewedProfileId;
-  const runMemoryAction = (scope: CoraMemoryScope, action: () => Promise<CoraMemoryStatus>) => {
-    const target = viewedProfileId;
-    setMemoryBusy(scope);
-    setStatus(null);
-    void action()
-      .then((next) => {
-        if (viewedProfileRef.current === target) setMemory(next);
-      })
-      .catch((err) => setStatus(failure(errorText(err))))
-      .finally(() => setMemoryBusy(null));
-  };
-
-  const toggleMemory = (scope: CoraMemoryScope, enabled: boolean) => {
-    runMemoryAction(scope, () => window.spark.memory.setEnabled(scope, workspaceId, enabled, viewedProfile));
-  };
-
-  const clearMemory = (scope: CoraMemoryScope, includeUserLines: boolean) => {
-    runMemoryAction(scope, () => window.spark.memory.clear(scope, workspaceId, includeUserLines, viewedProfile));
-  };
-
-  // The file may not exist yet (nothing remembered), and the editor cannot
-  // open a missing file, so it is created from its template first. The
-  // listener lives in App.tsx and owns the editor tabs. The dialog closes so
-  // the tab is visible, unless that would throw away an unsaved draft here.
-  const openMemoryFile = (scope: CoraMemoryScope) => {
-    setStatus(null);
-    void window.spark.memory
-      .ensureFile(scope, workspaceId, viewedProfile)
-      .then((path) => {
-        window.dispatchEvent(new CustomEvent("spark:open-file", { detail: { path } }));
-        if (anyDirty) {
-          setStatus(ok(`Opened ${path} in the editor. Close this dialog to see it.`));
-        } else {
-          onClose();
-        }
-      })
-      .catch((err) => setStatus(failure(`Could not open the memory file: ${errorText(err)}`)));
-  };
-
   // ── Nav ────────────────────────────────────────────────────────────────────
   const visibleMcp = filteredMcp.slice(0, mcpLimit);
   const visibleSkills = filteredSkills.slice(0, skillLimit);
@@ -1220,14 +724,10 @@ export default function AgentCapabilitiesDialog({
   // count includes the pinned built-ins, since they are rows in the same list,
   // but a page that holds only what ships with the app shows no count: a "1"
   // there says nothing the user set up, and it costs the long label its room.
-  const enabledWorkerCount = workerChoices.filter((model) => view.coraWorkerModels.includes(model)).length;
   const tabCount = (tab: CapabilityTab): string | null => {
-    if (tab === "workers") return `${enabledWorkerCount}/${workerChoices.length}`;
-    if (tab === "profiles") return profiles.length > 1 ? String(profiles.length) : null;
     if (assets === null) return null;
     if (tab === "mcp") return mcpGroups.length > 0 ? String(mcpGroups.length + (builtins?.length ?? 0)) : null;
-    if (tab === "skills") return skillGroups.length > 0 ? `${activeSkillCount}/${skillGroups.length}` : null;
-    return null;
+    return skillGroups.length > 0 ? String(skillGroups.length) : null;
   };
 
   // Arrow keys move through the sections like any vertical tab list.
@@ -1292,15 +792,6 @@ export default function AgentCapabilitiesDialog({
               />
             ))}
           </nav>
-          <button type="button" className="spark-btn" aria-expanded={expanded}
-            title="Settings for existing automations that use the Pi manager and workers"
-            style={{ margin: "8px 12px" }}
-            onClick={() => {
-              if (legacyActive) selectTab("mcp");
-              setShowLegacy(!expanded);
-            }}>
-            <span aria-hidden>{expanded ? "▾" : "▸"}</span> Legacy jobs
-          </button>
         </div>
 
         <header className="st-topbar agent-capabilities-header">
@@ -1346,7 +837,6 @@ export default function AgentCapabilitiesDialog({
             <McpServerForm
               editor={editor}
               targets={editorTargets}
-              hasWorkspace={Boolean(workspaceCwd)}
               busy={editorBusy}
               error={editorError}
               probe={editorProbe}
@@ -1368,8 +858,6 @@ export default function AgentCapabilitiesDialog({
             <>
               {renderedTab === "mcp" ? (
                 <McpSection
-                  showLegacy={expanded}
-                  hasWorkspace={Boolean(workspaceCwd)}
                   loading={assets === null && assetsError === null}
                   loadError={assets === null ? assetsError : null}
                   onRetry={refreshAssets}
@@ -1382,12 +870,9 @@ export default function AgentCapabilitiesDialog({
                   builtins={builtins}
                   builtinsError={builtinsError}
                   onRetryBuiltins={refreshBuiltins}
-                  coraAssigned={coraAssigned}
-                  workerAssigned={workerAssigned}
-                  preview={preview}
                   busy={busy}
                   probes={probes}
-                  canAdd={targets.length > 0}
+                  targets={targets}
                   sync={sync}
                   importState={importState}
                   onImportOpen={openImport}
@@ -1395,7 +880,6 @@ export default function AgentCapabilitiesDialog({
                   onImportRun={runImport}
                   onImportDismiss={() => setImportState({ phase: "idle" })}
                   onAdd={openAdd}
-                  onTogglePiScope={togglePiScope}
                   onEdit={openEdit}
                   onRemove={removeGroup}
                   onInstall={installToRuntime}
@@ -1411,92 +895,23 @@ export default function AgentCapabilitiesDialog({
 
               {renderedTab === "skills" ? (
                 <SkillsSection
-                  showLegacy={expanded}
                   loading={assets === null && assetsError === null}
                   loadError={assets === null ? assetsError : null}
                   onRetry={refreshAssets}
                   groups={visibleSkills}
                   totalGroups={skillGroups.length}
                   filteredTotal={filteredSkills.length}
-                  activeCount={activeSkillCount}
                   truncated={Boolean(assets?.skillsTruncated)}
                   search={skillSearch}
                   onSearch={setSkillSearch}
                   onMore={() => setSkillLimit((current) => current + PAGE_SIZE)}
-                  disabled={disabledSkills}
                   busy={busy}
-                  onToggle={toggleSkill}
                   onRemove={removeGroup}
                   onInstall={installToRuntime}
                   onAdd={openAddSkill}
                   origins={skillOrigins.view}
                   pluginSkills={skillOrigins.plugins}
                 />
-              ) : null}
-
-              {renderedTab === "profiles" ? (
-                <ProfilesSection
-                  profiles={profiles}
-                  loading={profilesLoading}
-                  operation={profileOperation}
-                  draft={profileDraft}
-                  onDraftChange={setProfileDraft}
-                  onCreate={createProfile}
-                  onMakeDefault={makeDefaultProfile}
-                  onDelete={deleteProfile}
-                  onShowMemory={showProfileMemory}
-                  documentDraft={documentDraft}
-                  documentBusy={documentBusy}
-                  documentError={documentError}
-                  onEditDocument={editProfileDocument}
-                  onDocumentChange={(content) =>
-                    setDocumentDraft((current) => (current ? { ...current, content } : current))
-                  }
-                  onSaveDocument={saveProfileDocument}
-                  onCancelDocument={() => {
-                    setDocumentDraft(null);
-                    setDocumentError(null);
-                  }}
-                  focusProfileId={initialProfileId}
-                />
-              ) : null}
-
-              {renderedTab === "memory" ? (
-                <MemorySection
-                  profiles={profiles}
-                  viewedProfileId={viewedProfile ?? null}
-                  onViewProfile={viewMemoryOf}
-                  memory={memory}
-                  memoryError={memoryError}
-                  onRetry={() => setMemoryReload((current) => current + 1)}
-                  busy={memoryBusy}
-                  workspaceAvailable={workspaceId !== null}
-                  workspaceId={workspaceId}
-                  onToggle={toggleMemory}
-                  onOpen={openMemoryFile}
-                  onClear={clearMemory}
-                />
-              ) : null}
-
-              {renderedTab === "workers" ? (
-                <WorkerModelsSection
-                  catalog={workerCatalog}
-                  loading={workerCatalogLoading}
-                  refreshing={workerCatalogRefreshing}
-                  loadError={workerCatalogError}
-                  onRefresh={() => void loadWorkerCatalog(true)}
-                  choices={workerChoices}
-                  enabled={view.coraWorkerModels}
-                  usable={usableWorkers}
-                  openRouterVerified={openRouterVerified}
-                  search={workerSearch}
-                  onSearch={setWorkerSearch}
-                  onToggle={toggleWorkerModel}
-                />
-              ) : null}
-
-              {renderedTab === "policy" ? (
-                <BehaviorSection view={view} onChange={changeBehavior} />
               ) : null}
             </>
           )}
@@ -1506,11 +921,7 @@ export default function AgentCapabilitiesDialog({
           {confirmLeave ? (
             <>
               <div role="alert" style={{ ...statusStyle, color: "var(--ink)" }}>
-                {confirmLeave.kind === "close" && !editorDirty
-                  ? "You have an unsaved profile draft. Discard it?"
-                  : skillDirty
-                    ? "This skill is not saved yet. Discard it?"
-                    : "This server has unsaved changes. Discard them?"}
+                {skillDirty ? "This skill is not saved yet. Discard it?" : "This server has unsaved changes. Discard them?"}
               </div>
               <button type="button" className="spark-btn" onClick={() => setConfirmLeave(null)} autoFocus>
                 Keep editing
@@ -1632,39 +1043,6 @@ function NavIcon({ tab }: { tab: CapabilityTab }) {
         <svg {...common}>
           <rect x="3" y="3" width="12" height="12" rx="2.5" />
           <path d="M9 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2" />
-        </svg>
-      );
-    case "profiles": // person
-      return (
-        <svg {...common}>
-          <circle cx="12" cy="8" r="3.5" />
-          <path d="M5 20a7 7 0 0 1 14 0" />
-        </svg>
-      );
-    case "memory": // book
-      return (
-        <svg {...common}>
-          <path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v18H6.5A1.5 1.5 0 0 1 5 19.5z" />
-          <path d="M5 17.5h14" />
-          <path d="M9 7h6" />
-        </svg>
-      );
-    case "workers": // agent face
-      return (
-        <svg {...common}>
-          <path d="M9 7V4h6v3" />
-          <rect x="5" y="7" width="14" height="12" rx="3" />
-          <path d="M9 12h.01M15 12h.01M9 16h6" />
-        </svg>
-      );
-    case "policy": // sliders
-    default:
-      return (
-        <svg {...common}>
-          <line x1="4" y1="7" x2="20" y2="7" />
-          <line x1="4" y1="17" x2="20" y2="17" />
-          <circle cx="9" cy="7" r="2" />
-          <circle cx="15" cy="17" r="2" />
         </svg>
       );
   }

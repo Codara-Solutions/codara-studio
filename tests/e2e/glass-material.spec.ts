@@ -7,15 +7,15 @@ import { join } from "node:path";
 // Where liquid glass may go, and the rules it keeps there:
 //   - only the layers that open above the window frost: menus, popovers,
 //     the notification center, toasts, palettes and dialogs
-//   - the window itself (frame, rails, headers, tabs, status bar, chat,
-//     composer, terminals) looks exactly the same with glass on or off
+//   - the window itself (frame, rails, headers, tabs, status bar,
+//     terminals) looks exactly the same with glass on or off
 //   - one level of glass: nothing that frosts its backdrop sits inside
 //     another element that does
 //   - terminals stay opaque, and nothing frosts over them
 //   - the Liquid glass setting and the OS reduced-transparency setting each
 //     remove every backdrop filter, pseudo-elements included
 // It drives the real renderer in a temp Codara home, with a terminal, a
-// scrolled Cora chat, a workspace folder in the rail, a workspace menu, the
+// workspace folder in the rail, a workspace menu, the
 // notification center and Settings.
 
 test("glass is only on the layers that open above the window, one level deep, and fully off when asked", async () => {
@@ -40,12 +40,6 @@ test("glass is only on the layers that open above the window, one level deep, an
     await page.locator(".spark-terminal-pane:visible").first().hover();
     expect(await backdropFilters(page), "backdrop filters on the terminal's toolbar").toEqual([]);
 
-    await openSeededChat(page, fixture.workspaceDir);
-    await page.evaluate(() => {
-      const scroller = document.querySelector<HTMLElement>('[data-virtuoso-scroller="true"]');
-      if (scroller) scroller.scrollTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight - 300);
-    });
-    await expect(page.locator(".cora-jump-latest")).toBeVisible();
     await page.mouse.move(1, 450);
     await expect(page.locator(".spark-workspace-folder").first()).toBeVisible();
 
@@ -302,32 +296,6 @@ async function setGlass(page: Page, on: boolean): Promise<void> {
   await page.evaluate((value) => window.spark.preferences.set("glassEffects", value), on);
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.glass)).toBe(on ? "on" : "off");
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-}
-
-async function openSeededChat(page: Page, cwd: string): Promise<void> {
-  await page.evaluate(async (workspaceCwd) => {
-    const spark = (window as unknown as { spark: any }).spark;
-    const run = await spark.orchestration.createRun({
-      workspaceId: "ws-glass",
-      workspaceName: "glass",
-      cwd: workspaceCwd,
-      title: "Glass material",
-    });
-    for (let index = 1; index <= 14; index += 1) {
-      await spark.orchestration.addRunMessage({
-        runId: run.id,
-        author: index % 2 ? "user" : "spark",
-        kind: "note",
-        message: `Turn ${index}. A paragraph long enough to wrap onto a second line in the chat column, so the conversation scrolls well past its header and its composer.`,
-      });
-    }
-  }, cwd);
-  const tab = page.getByRole("tab", { name: /New chat/ }).first();
-  await expect(tab).toBeAttached({ timeout: 15_000 });
-  await tab.dispatchEvent("click");
-  await page.getByRole("button", { name: "Open chat history" }).last().dispatchEvent("click");
-  await page.getByRole("option").filter({ hasText: "Glass material" }).first().dispatchEvent("click");
-  await expect(page.locator("[data-message-author]").last()).toBeVisible({ timeout: 15_000 });
 }
 
 async function prepareFixture(root: string) {

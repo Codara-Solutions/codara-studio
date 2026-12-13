@@ -17,6 +17,8 @@ export interface CliCommand {
   args: string[];
   /** Extra environment for the command, on top of the enriched one. */
   env?: Record<string, string>;
+  /** npm can add a missing package, even with `update`. */
+  requiresPackage?: string;
   /** The command as a person would type it. */
   display: string;
 }
@@ -50,16 +52,19 @@ export interface InstallProbeInput {
   writable: (path: string) => Promise<boolean>;
 }
 
-export const NPM_PACKAGES: Record<UpdatableAgentCliToolId, string> = {
+export const NPM_PACKAGES: Record<Exclude<UpdatableAgentCliToolId, "antigravity">, string> = {
   claude: "@anthropic-ai/claude-code",
   codex: "@openai/codex",
   grok: "@xai-official/grok",
+  pi: "@earendil-works/pi-coding-agent",
 };
 
 const VENDOR_UPDATE: Record<UpdatableAgentCliToolId, string> = {
   claude: "claude update",
   codex: "codex update",
   grok: "grok update",
+  pi: "pi update --self",
+  antigravity: "agy update",
 };
 
 // The vendor installers' layouts, matched on the real path with forward
@@ -68,7 +73,7 @@ const VENDOR_UPDATE: Record<UpdatableAgentCliToolId, string> = {
 // Codex links its launcher into packages/standalone/releases/<version>-<target>.
 // Grok links ~/.grok/bin/grok to downloads/grok-<version>-<platform> (older
 // installers: to grok-<version> beside it).
-const NATIVE_LAYOUTS: Record<UpdatableAgentCliToolId, RegExp> = {
+const NATIVE_LAYOUTS: Partial<Record<UpdatableAgentCliToolId, RegExp>> = {
   claude: /\/\.local\/share\/claude\/versions\/[^/]+$/i,
   codex: /\/packages\/standalone\/releases\/[^/]+\/(?:bin\/)?codex(?:\.exe)?$/i,
   grok: /\/\.grok\/(?:bin|downloads)\/grok(?:-[\w.-]+)?(?:\.exe)?$/i,
@@ -91,9 +96,9 @@ function nativePlan(tool: UpdatableAgentCliToolId, launcher: string): InstallPla
     executable: binary,
     args,
     ...(env ? { env } : {}),
-    display: [tool, ...args].join(" "),
+    display: [tool === "antigravity" ? "agy" : tool, ...args].join(" "),
   });
-  const rollback: Record<UpdatableAgentCliToolId, (version: string, binary: string) => CliCommand> = {
+  const rollback: Partial<Record<UpdatableAgentCliToolId, (version: string, binary: string) => CliCommand>> = {
     // Without --force Claude's installer reports success and keeps the
     // newer build selected.
     claude: (version, binary) => run(binary, ["install", version, "--force"]),
@@ -105,15 +110,14 @@ function nativePlan(tool: UpdatableAgentCliToolId, launcher: string): InstallPla
   return {
     method: "native",
     source: "native installer",
-    update: run(launcher, ["update"]),
+    update: run(launcher, tool === "pi" ? ["update", "--self"] : ["update"]),
     manualCommand: VENDOR_UPDATE[tool],
-    rollback: rollback[tool],
+    rollback: rollback[tool] ?? null,
   };
 }
 
 /** Another package manager's global folder, recognised from the real path. */
 function otherManager(tool: UpdatableAgentCliToolId, real: string): InstallPlan | null {
-  const pkg = NPM_PACKAGES[tool];
   const brew = /\/(Caskroom|Cellar)\/([^/]+)\//i.exec(real);
   if (brew) {
     const cask = brew[1].toLowerCase() === "caskroom";
@@ -124,6 +128,8 @@ function otherManager(tool: UpdatableAgentCliToolId, real: string): InstallPlan 
   }
   const scoop = /\/scoop\/apps\/([^/]+)\//i.exec(real);
   if (scoop) return manual("Scoop", `scoop update ${scoop[1]}`);
+  if (tool === "antigravity") return null;
+  const pkg = NPM_PACKAGES[tool];
   if (/\/\.volta\//i.test(real)) return manual("Volta", `volta install ${pkg}@latest`);
   if (/\/(?:\.?pnpm)\//i.test(real)) return manual("pnpm", `pnpm add -g ${pkg}@latest`);
   if (/\/\.bun\//i.test(real)) return manual("bun", `bun add -g ${pkg}@latest`);
@@ -136,6 +142,7 @@ function otherManager(tool: UpdatableAgentCliToolId, real: string): InstallPlan 
  * Windows writes <prefix>\<tool>.cmd beside <prefix>\node_modules\<pkg>.
  */
 async function npmPrefix(input: InstallProbeInput, real: string): Promise<string | null> {
+  if (input.tool === "antigravity") return null;
   const pkg = NPM_PACKAGES[input.tool];
   const path = input.platform === "win32" ? win32 : posix;
   const escaped = pkg.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
@@ -151,11 +158,12 @@ async function npmPrefix(input: InstallProbeInput, real: string): Promise<string
 }
 
 async function npmPlan(input: InstallProbeInput, prefix: string): Promise<InstallPlan> {
+  if (input.tool === "antigravity") return manual("unknown", VENDOR_UPDATE.antigravity);
   const pkg = NPM_PACKAGES[input.tool];
   const win = input.platform === "win32";
   const path = win ? win32 : posix;
   const modules = win ? path.join(prefix, "node_modules") : path.join(prefix, "lib", "node_modules");
-  const manualCommand = `npm install -g ${pkg}@latest`;
+  const manualCommand = `npm update -g ${pkg}`;
   if (!(await input.writable(modules))) {
     return manual("npm, in a folder that needs administrator rights", manualCommand);
   }
@@ -167,17 +175,25 @@ async function npmPlan(input: InstallProbeInput, prefix: string): Promise<Instal
   if (!npm) return manual("npm", manualCommand);
   // cmd.exe expands % and ends a quoted part at ", whatever the quoting.
   if (win && [npm, prefix].some((part) => /[%"\r\n]/.test(part))) return manual("npm", manualCommand);
-  const install = (spec: string): CliCommand => ({
-    executable: npm,
-    args: ["install", "-g", "--prefix", prefix, spec],
-    display: `npm install -g --prefix ${quoteForDisplay(prefix)} ${spec}`,
-  });
+  const node = path.join(prefix, "bin", "node");
+  const useNode = !win && input.tool === "pi" && npm === besidePrefix && await input.exists(node);
+  const command = (version?: string): CliCommand => {
+    const action = version ? "install" : "update";
+    const spec = version ? `${pkg}@${version}` : pkg;
+    const flags = input.tool === "pi" ? ["--ignore-scripts"] : [];
+    return {
+      executable: useNode ? node : npm,
+      args: [...(useNode ? [npm] : []), action, "-g", "--prefix", prefix, ...flags, spec],
+      requiresPackage: path.join(modules, ...pkg.split("/"), "package.json"),
+      display: ["npm", action, "-g", "--prefix", quoteForDisplay(prefix), ...flags, spec].join(" "),
+    };
+  };
   return {
     method: "npm",
     source: "npm",
-    update: install(`${pkg}@latest`),
+    update: command(),
     manualCommand,
-    rollback: (version) => install(`${pkg}@${version}`),
+    rollback: (version) => command(version),
   };
 }
 
@@ -195,7 +211,21 @@ export async function detectInstallPlan(input: InstallProbeInput): Promise<Insta
   // A plain file at ~/.local/bin/claude is the installer's copy only on
   // Windows; elsewhere it is the user's own wrapper.
   const windowsClaude = input.tool === "claude" && input.platform === "win32" && /\/\.local\/bin\/claude\.exe$/i.test(real);
-  if (windowsClaude || NATIVE_LAYOUTS[input.tool].test(real)) {
+  if (input.tool === "pi" && /\/\.pi\/agent\/bin\/pi(?:\.cmd)?$/i.test(real)) {
+    const path = input.platform === "win32" ? win32 : posix;
+    const dir = path.join(path.dirname(input.realPath), "..", "install");
+    if (await input.exists(path.join(dir, "managed-install.json")) && await input.writable(dir)) {
+      return nativePlan(input.tool, input.binaryPath);
+    }
+  }
+  if (input.tool === "antigravity" && input.binaryPath === input.realPath) {
+    const win = input.platform === "win32";
+    const layout = win ? /\/AppData\/Local\/agy\/bin\/agy\.exe$/i : /\/\.local\/bin\/agy$/;
+    if (layout.test(real) && await input.writable((win ? win32 : posix).dirname(input.realPath))) {
+      return nativePlan(input.tool, input.binaryPath);
+    }
+  }
+  if (windowsClaude || NATIVE_LAYOUTS[input.tool]?.test(real)) {
     return nativePlan(input.tool, input.binaryPath);
   }
   return manual("unknown", VENDOR_UPDATE[input.tool]);

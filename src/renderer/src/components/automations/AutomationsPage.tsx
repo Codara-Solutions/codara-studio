@@ -81,9 +81,6 @@ export interface Props {
   // Whether the Automations tab is the active top-level tab (drives the
   // workers poll + activity-stream visibility).
   active: boolean;
-  // Opens a run's ordinary chat surface, used by "Open chat" on an
-  // automation's creator run.
-  onOpenRunChat?: (runId: string) => void;
   // The selected agent gets an unsent draft.
   onDraftFix?: (prompt: string) => void;
   // The search word and New automation form saved on the tab
@@ -128,7 +125,6 @@ export default function AutomationsPage({
   workspaceName,
   cwd,
   active,
-  onOpenRunChat,
   onDraftFix,
   view,
   onViewChange,
@@ -465,15 +461,6 @@ export default function AutomationsPage({
       void act(() => window.spark.scheduler.stop!(automationId));
     },
     [act],
-  );
-
-  // Jump from an automation's detail to the chat that created it.
-  const openCreatorChat = useCallback(
-    (runId: string) => {
-      setActionError(null);
-      onOpenRunChat?.(runId);
-    },
-    [onOpenRunChat],
   );
 
   // "editing" = the node-flow editor owns the stage (create/edit draft).
@@ -825,11 +812,6 @@ export default function AutomationsPage({
                   names={names}
                   onDraftFix={onDraftFix}
                   onEdit={() => setMode({ kind: "edit", job: selected })}
-                  onOpenCreatorChat={
-                    selected.createdByRunId && onOpenRunChat
-                      ? () => openCreatorChat(selected.createdByRunId as string)
-                      : undefined
-                  }
                   onRunNow={() => void act(() => window.spark.scheduler.runNow(selected.id))}
                   onPause={() => void act(() => window.spark.scheduler.pause!(selected.id))}
                   onResume={() => void act(() => window.spark.scheduler.resume!(selected.id))}
@@ -1007,7 +989,6 @@ function AutomationDetail({
   nowMs,
   names,
   onEdit,
-  onOpenCreatorChat,
   onRunNow,
   onPause,
   onResume,
@@ -1033,7 +1014,6 @@ function AutomationDetail({
   onEdit: () => void;
   // Present only when this automation carries a createdByRunId; the button is
   // further gated below on the run still existing.
-  onOpenCreatorChat?: () => void;
   onRunNow: () => void;
   onPause: () => void;
   onResume: () => void;
@@ -1049,34 +1029,6 @@ function AutomationDetail({
 }): React.ReactElement {
   const status = job.state.status;
   const running = status === "running" || status === "blocked";
-  // Resolve whether the creator chat still exists so a deleted run doesn't
-  // leave a dead "Open chat" button. One cheap getRun per automation that has
-  // a back-pointer; re-checked when the pointer changes.
-  const creatorRunId = job.createdByRunId;
-  const [creatorRunExists, setCreatorRunExists] = useState(false);
-  // Keyed on the run id ONLY: onOpenCreatorChat is a fresh closure each render
-  // (frequent while a run streams), so depending on it would re-fire getRun
-  // every render. The button is separately gated on onOpenCreatorChat below,
-  // and the two always move together (both derive from job.createdByRunId).
-  useEffect(() => {
-    if (!creatorRunId) {
-      setCreatorRunExists(false);
-      return;
-    }
-    let disposed = false;
-    void (async () => {
-      try {
-        const run = await window.spark.orchestration.getRun(creatorRunId);
-        if (!disposed) setCreatorRunExists(run !== null);
-      } catch {
-        if (!disposed) setCreatorRunExists(false);
-      }
-    })();
-    return () => {
-      disposed = true;
-    };
-  }, [creatorRunId]);
-  const canOpenCreatorChat = creatorRunExists && !!onOpenCreatorChat;
   return (
     // flex:"1 0 auto": fill the scroll pane's height so the last section's
     // background runs to the bottom instead of leaving a dead void.
@@ -1147,34 +1099,21 @@ function AutomationDetail({
           leftover height so the page reads as one composed surface. */}
       <Section label="Details" grow>
         <ConfigSummary job={job} names={names} />
-        <DetailFooter onOpenCreatorChat={canOpenCreatorChat ? onOpenCreatorChat : undefined} onDelete={onDelete} />
+        <DetailFooter onDelete={onDelete} />
       </Section>
     </div>
   );
 }
 
 function DetailFooter({
-  onOpenCreatorChat,
   onDelete,
 }: {
-  onOpenCreatorChat?: () => void;
   onDelete: () => void;
 }): React.ReactElement {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const btn: React.CSSProperties = { height: 24, fontSize: 11 };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 14 }}>
-      {onOpenCreatorChat && (
-        <button
-          type="button"
-          className="spark-btn"
-          style={btn}
-          onClick={onOpenCreatorChat}
-          title="Open the saved run that created this automation"
-        >
-          Open transcript
-        </button>
-      )}
       <span style={{ flex: 1 }} />
       <button
         type="button"

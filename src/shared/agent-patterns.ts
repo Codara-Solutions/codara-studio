@@ -626,6 +626,7 @@ export const RUNTIME_PATTERNS: Record<PublicAgentRuntime, RuntimePatterns> = {
   // absence-reset is safe.
   grok: {
     working: [
+      /Ctrl\s*\+\s*c\s*:\s*cancel\s*Ctrl\s*\+\s*x\s*:\s*shortcuts/i,
       /esc\s*to\s*(?:interrupt|cancel)/i,
       /Responding…/i,
       /Writing (?:file|edit)/i,

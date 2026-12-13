@@ -11,10 +11,7 @@
 //     count, and a frame with no rows clears it.
 //   - Rows still loading an image or a Mermaid diagram are not still, nor is
 //     any row while a web font is loading (it can reflow the text), and
-//     nothing is revealed before the execution record has hydrated.
-//   - ChatConversation ties the reveal to the same key that remounts
-//     Virtuoso, and the CSS override reaches only its own item list and
-//     inherits, so a chat hidden by an ancestor stays hidden.
+//     the frame count restarts once the content settles.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -100,19 +97,6 @@ async function main() {
   test("a reveal ends with its list", () => {
     const reveal = read("src/renderer/src/components/chat/list-reveal.ts");
     assert.match(reveal, /setRevealedKey\(\(current\) => \(current === key \? null : current\)\);/);
-  });
-
-  test("ChatConversation reveals by Virtuoso's own key, and the override is scoped", () => {
-    const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
-    assert.match(conversation, /const listKey = `\$\{run\.id\}:\$\{rowCount === 0 \? "empty" : "populated"\}`;/);
-    assert.match(conversation, /useEarlyListReveal\(conversationRef, listKey, rowCount > 0 && execution\.hydrated\)/);
-    assert.match(conversation, /key=\{listKey\}/);
-    assert.match(conversation, /data-list-revealed=\{listRevealed \? "true" : undefined\}/);
-    const styles = read("src/renderer/src/styles.css");
-    assert.match(
-      styles,
-      /\.cora-conversation\[data-list-revealed\] > \[data-virtuoso-scroller\] > \[data-viewport-type\] > \[data-testid="virtuoso-item-list"\] \{\s*visibility: inherit !important;/,
-    );
   });
 
   console.log(`\n${passed} passed`);

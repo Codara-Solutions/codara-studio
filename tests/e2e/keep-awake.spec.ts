@@ -93,7 +93,7 @@ test("keep awake follows agent work, from the title bar and Settings, and ends w
     await expect(cup).toHaveAttribute("aria-label", "Keep awake: on. Keeping this computer awake: 1 terminal agent is working.");
     expect((await probe(app)).blocker).toMatchObject({ active: true, starts: 1 });
     await simulate(app, { chats: 1, workers: 2 });
-    await expect(cup).toHaveAttribute("aria-label", /1 Cora chat and 2 workers are working\.$/);
+    await expect(cup).toHaveAttribute("aria-label", /1 plan and 2 workers are working\.$/);
     expect((await probe(app)).blocker.starts, "the hold is kept, not taken again").toBe(1);
     await simulate(app, {});
     await expect(cup).toHaveAttribute("data-keep-awake-state", "idle");

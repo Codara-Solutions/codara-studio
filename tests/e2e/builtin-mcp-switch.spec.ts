@@ -63,6 +63,8 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     env: {
       ...env,
       HOME: userHome,
+      USERPROFILE: userHome,
+      PI_CODING_AGENT_DIR: join(userHome, ".pi", "agent"),
       CODARA_HOME_DIR: home,
       SPARK_HOME_DIR: home,
       SPARK_USER_DATA_DIR: home,
@@ -107,6 +109,18 @@ test("the built-in server is per launch: old global entries are cleaned up and t
     await expect(dialog).toBeVisible();
     const claude = dialog.getByRole("switch", { name: "Codara Studio tools for the Claude CLI" });
     await expect(claude).toHaveAttribute("aria-checked", "true");
+    const [status] = await page.evaluate(() => window.spark.agents.builtins());
+    for (const [runtime, label] of [["pi", "Pi"], ["antigravity", "Antigravity"]] as const) {
+      const control = dialog.getByRole("switch", { name: `Codara Studio tools for ${label}`, exact: true });
+      await expect(control).toBeVisible();
+      if (status[runtime].state === "unavailable") {
+        await expect(control).toBeDisabled();
+      } else {
+        await expect(control).toBeEnabled();
+        await expect(control).toHaveAttribute("aria-checked", String(status[runtime].state === "installed"));
+        await expect(control).toHaveAttribute("title", runtime === "pi" ? /started from Studio/ : /outside Studio/);
+      }
+    }
     await expect(dialog.getByText("Managed", { exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("builtin-switch-on.png") });
 

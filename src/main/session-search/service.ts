@@ -142,7 +142,6 @@ export async function resolveSessionRoots(): Promise<SessionSourceRoot[]> {
   candidates.push({ agent: "pi", dir: join(piAgentDir(), "sessions") });
   // The folder of agy's summary database; the index reads that one file.
   candidates.push({ agent: "antigravity", dir: antigravityCliDir() });
-  candidates.push({ agent: "cora", dir: join(codaraHome(), "runs") });
 
   const roots: SessionSourceRoot[] = [];
   const seen = new Set<string>();
@@ -993,10 +992,6 @@ async function flushDrops(): Promise<void> {
 }
 
 onSessionDeleted((agent, sessionId) => void dropDeletedSession(agent, sessionId));
-void import("../orchestration/run-store").then(
-  ({ onRunDeleted }) => onRunDeleted(({ runId }) => dropDeletedSession("cora", runId)),
-  () => undefined,
-);
 
 /** Removes every kept copy; works with search off, where they otherwise wait to be told. */
 export async function forgetKeptSessions(): Promise<SessionSearchStatus> {

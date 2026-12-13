@@ -32,7 +32,7 @@ export interface AgentCliFakeControls {
 
 export function createFakeDependencies(): Pick<
   UpdateServiceDependencies,
-  "inspect" | "latest" | "run" | "liveSessions" | "exists" | "pi" | "loadState" | "saveState" | "relink" | "lock"
+  "inspect" | "latest" | "run" | "liveSessions" | "exists" | "loadState" | "saveState" | "relink" | "lock"
 > {
   let saved: PersistedUpdateState = { failed: {}, notOffered: {} };
   let releaseHeld: (() => void) | null = null;
@@ -42,8 +42,10 @@ export function createFakeDependencies(): Pick<
       claude: { version: "2.1.327", realPath: "/home/user/.local/share/claude/versions/2.1.327" },
       codex: { version: "0.170.0", realPath: "/home/user/.codex/packages/standalone/releases/0.170.0-x86_64-unknown-linux-musl/bin/codex" },
       grok: { version: "1.0.89", realPath: "/home/user/.grok/downloads/grok-1.0.89-linux-x86_64" },
+      pi: { version: "1.7.0", realPath: "/home/user/.local/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js" },
+      antigravity: { version: "1.5.0", realPath: "/home/user/.local/bin/agy" },
     },
-    latest: { claude: "2.1.327", codex: "0.170.0", grok: "1.0.89" },
+    latest: { claude: "2.1.327", codex: "0.170.0", grok: "1.0.89", pi: "1.7.0", antigravity: "1.5.0" },
     live: {},
     failNext: [],
     hold: false,
@@ -63,13 +65,13 @@ export function createFakeDependencies(): Pick<
     inspect: async (tool) => {
       const fake = controls.tools[tool];
       if (!fake) return null;
-      const binaryPath = `/home/user/.local/bin/${tool}`;
+      const binaryPath = `/home/user/.local/bin/${tool === "antigravity" ? "agy" : tool}`;
       const plan = await detectInstallPlan({
         tool,
         platform: "linux",
         binaryPath,
         realPath: fake.realPath,
-        npmOnPath: null,
+        npmOnPath: "/usr/bin/npm",
         exists: async () => false,
         writable: async () => true,
       });
@@ -89,12 +91,15 @@ export function createFakeDependencies(): Pick<
     },
     run: async (command) => {
       if (controls.hold) await new Promise<void>((resolve) => (releaseHeld = resolve));
-      const tool = (["claude", "codex", "grok"] as const).find((id) => command.display.startsWith(id) || command.display.includes(` ${id} `));
+      const tool = command.display.startsWith("agy ") ? "antigravity"
+        : command.display.includes("@earendil-works/pi-coding-agent") ? "pi"
+        : (["claude", "codex", "grok"] as const).find((id) => command.display.startsWith(id) || command.display.includes(` ${id} `));
       const fake = tool ? controls.tools[tool] : undefined;
       if (!tool || !fake) return "";
       // A roll back names its version: `install <v>`, `update --version <v>`, CODEX_RELEASE=<v>.
       const pinned =
         command.env?.CODEX_RELEASE ??
+        command.args.at(-1)?.match(/pi-coding-agent@([\d.]+)/)?.[1] ??
         (command.args[0] === "install" ? command.args[1] : undefined) ??
         (command.args.includes("--version") ? command.args[command.args.indexOf("--version") + 1] : undefined);
       // Like the real installers, each version is its own build on disk.
@@ -114,7 +119,6 @@ export function createFakeDependencies(): Pick<
       return controls.live[tool] ?? 0;
     },
     exists: async () => true,
-    pi: async () => ({ version: "1.7.0", pinnedVersion: "1.7.0", source: "bundled" }),
     // Kept in memory, read back under the lock as a file would be.
     loadState: async () => structuredClone(saved),
     saveState: async (state) => {
