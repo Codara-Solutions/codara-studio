@@ -3,27 +3,14 @@ import type {
   AgentAssetInventoryItem,
   AgentMcpServerDetail,
   AgentMcpTarget,
-  AgentPiMcpDelivery,
-  AgentPiMcpPreview,
   AgentSyncResult,
-  AppSettings,
-  MemoryTierStatus,
 } from "@shared/types";
-import type { MemoryItemSource } from "@shared/memory-items";
-import { isOpenRouterModelId, DEFAULT_CORA_WORKER_MODELS } from "@shared/worker-model-roster";
 
-// Pure state and helpers behind the Capability Center. Nothing here touches the
-// DOM or IPC except openRouterKeyVerified, which hashes with WebCrypto.
-
-export type CapabilityTab = "mcp" | "skills" | "profiles" | "memory" | "workers" | "policy";
+export type CapabilityTab = "mcp" | "skills";
 
 export const CAPABILITY_TABS: { id: CapabilityTab; label: string }[] = [
   { id: "mcp", label: "MCP servers" },
   { id: "skills", label: "Skills" },
-  { id: "profiles", label: "Profiles" },
-  { id: "memory", label: "Memory" },
-  { id: "workers", label: "Worker models" },
-  { id: "policy", label: "Behavior" },
 ];
 
 export function isCapabilityTab(value: unknown): value is CapabilityTab {
@@ -31,8 +18,6 @@ export function isCapabilityTab(value: unknown): value is CapabilityTab {
 }
 
 export type CapabilityKind = "mcp" | "skill";
-// "codara" is Codara's own list and skill folder, which only Cora and her
-// workers load.
 export type RuntimeColumn = "codara" | "claude" | "codex" | "grok" | "shared";
 export type CliRuntime = "claude" | "codex" | "grok";
 
@@ -78,8 +63,7 @@ export interface NameGroup {
   name: string;
   sessionKey: string;
   installs: Record<RuntimeColumn, AgentAssetInventoryItem[]>;
-  // The copy the row describes: the definition Cora and Pi workers connect
-  // with when there is one, otherwise the first copy found.
+  // Prefer the primary definition for editing when several files contain the same name.
   any: AgentAssetInventoryItem;
   // MCP only: the copies do not all describe the same server.
   differs: boolean;
@@ -115,9 +99,6 @@ export interface EditorState {
   env: Pair[];
   url: string;
   headers: Pair[];
-  // Who should be able to use it inside Codara.
-  cora: boolean;
-  workers: boolean;
   // Edit: the file this copy lives in (changing it moves the entry), and the
   // other copies of the same name. An add always lands in Codara's own list.
   targetId: string;
@@ -200,47 +181,6 @@ export function filterGroups(groups: NameGroup[], search: string): NameGroup[] {
   });
 }
 
-export function toggleKey(list: string[], key: string, enabled: boolean): string[] {
-  const next = new Set(list);
-  if (enabled) next.delete(key);
-  else next.add(key);
-  return [...next].sort();
-}
-
-// The Pi scope lists are opt-IN (a listed key is assigned), the mirror image of
-// the disabled-awareness lists.
-export function toggleAssignment(list: string[], key: string, assigned: boolean): string[] {
-  const next = new Set(list);
-  if (assigned) next.add(key);
-  else next.delete(key);
-  return [...next].sort();
-}
-
-export function mcpSessionKey(name: string): string {
-  return `mcp:${name.trim().toLowerCase()}`;
-}
-
-// Assignment keys are global by lowercase name, so this is the single place a
-// server's Cora and worker access is written. A server switched on must never
-// stay silently blocked by a leftover entry in the older disable list.
-export function withPiAssignment(
-  settings: AppSettings,
-  key: string,
-  access: { cora?: boolean; workers?: boolean },
-): AppSettings {
-  const next: AppSettings = { ...settings };
-  if (access.cora !== undefined) {
-    next.agentMcpCoraManagerIds = toggleAssignment(settings.agentMcpCoraManagerIds, key, access.cora);
-  }
-  if (access.workers !== undefined) {
-    next.agentMcpPiWorkerIds = toggleAssignment(settings.agentMcpPiWorkerIds, key, access.workers);
-  }
-  if (access.cora || access.workers) {
-    next.agentDisabledMcpIds = settings.agentDisabledMcpIds.filter((id) => id !== key);
-  }
-  return next;
-}
-
 // How one CLI column sees a group: it loads a copy, a copy sits in its config
 // but the CLI does not load that file, a copy can be added, or it cannot.
 export type CliState =
@@ -282,58 +222,6 @@ export function cliState(group: NameGroup, cli: CliRuntime): CliState {
     return { kind: "blocked", reason: group.any.compatibilityReason };
   }
   return { kind: "ready" };
-}
-
-// The file a new server goes to for one CLI at one scope. Grok has no
-// per-workspace target, so "this workspace" offers Claude and Codex only.
-export function targetFor(
-  targets: AgentMcpTarget[],
-  cli: CliRuntime,
-  scope: "user" | "workspace",
-): AgentMcpTarget | undefined {
-  return targets.find((target) => target.runtime === cli && target.scope === scope);
-}
-
-export function deliveryFor(
-  preview: AgentPiMcpPreview | null,
-  scope: "cora" | "worker",
-  key: string,
-): AgentPiMcpDelivery | undefined {
-  return preview?.[scope].find((entry) => entry.sessionKey === key);
-}
-
-export function deliveryText(
-  delivery: AgentPiMcpDelivery,
-  maxServers: number,
-): { tone: "ok" | "warn" | "muted"; text: string } {
-  switch (delivery.state) {
-    case "delivered": {
-      const live = delivery.live;
-      if (!live) return { tone: "ok", text: "ready for the next message" };
-      if (live.status === "connected") {
-        return { tone: "ok", text: `connected, ${live.tools} ${live.tools === 1 ? "tool" : "tools"}` };
-      }
-      if (live.status === "pending") return { tone: "muted", text: "connecting" };
-      if (live.status === "failed") return { tone: "warn", text: `failed to connect${live.error ? `: ${live.error}` : ""}` };
-      return { tone: "muted", text: "disconnected" };
-    }
-    case "needs-oauth":
-      return { tone: "warn", text: "needs an Authorization header (Claude sign-in cannot be reused)" };
-    case "turned-off":
-      return { tone: "warn", text: "turned off in its config" };
-    case "no-definition":
-      return { tone: "warn", text: "not defined for this workspace" };
-    case "reserved":
-      return { tone: "warn", text: "reserved name, not delivered" };
-    case "duplicate":
-      return { tone: "warn", text: "another server already uses this name" };
-    case "unsupported":
-      return { tone: "warn", text: "this kind of server is not supported" };
-    case "over-cap":
-      return { tone: "warn", text: `over the ${maxServers}-server limit, not delivered` };
-    default:
-      return { tone: "muted", text: delivery.state };
-  }
 }
 
 export function pairsFrom(record?: Record<string, string>): Pair[] {
@@ -384,8 +272,6 @@ export function blankEditor(targets: AgentMcpTarget[]): EditorState {
     env: [],
     url: "",
     headers: [],
-    cora: true,
-    workers: true,
     targetId: codaraTarget(targets)?.id ?? "",
     copies: [],
   };
@@ -393,7 +279,6 @@ export function blankEditor(targets: AgentMcpTarget[]): EditorState {
 
 export function editorFromDetail(
   detail: AgentMcpServerDetail,
-  access: { cora: boolean; workers: boolean },
   copies: EditorCopy[],
 ): EditorState {
   return {
@@ -407,8 +292,6 @@ export function editorFromDetail(
     env: pairsFrom(detail.env),
     url: detail.url ?? "",
     headers: pairsFrom(detail.headers),
-    cora: access.cora,
-    workers: access.workers,
     targetId: detail.targetId,
     copies,
   };
@@ -427,8 +310,7 @@ export function editorDraft(editor: EditorState) {
   };
 }
 
-// Where an add writes: Codara's own list, never a CLI's config. The CLIs keep
-// what they have; Cora and her workers get the server per launch.
+// A new server stays in Studio until the user adds it to a CLI.
 export function editorDestinations(
   _editor: EditorState,
   targets: AgentMcpTarget[],
@@ -514,81 +396,5 @@ export function syncCount(result: AgentSyncResult): number {
   return (
     result.mcp.toClaude.length + result.mcp.toCodex.length + result.skills.toClaude.length +
     result.skills.toCodex.length
-  );
-}
-
-// The fraction of the hard cap at which the writer starts asking Cora to
-// consolidate instead of append (MEMORY_FILE_SOFT_BYTES / MEMORY_FILE_MAX_BYTES
-// in src/main/orchestration/cora-memory.ts). Derived from the reported cap
-// rather than hard-coded, so the renderer cannot drift from a cap change.
-const MEMORY_SOFT_RATIO = 0.8;
-
-export function memoryTone(status: MemoryTierStatus): "ok" | "warn" | "over" {
-  if (status.overCap || status.bytesUsed > status.bytesCap) return "over";
-  return status.bytesUsed >= Math.ceil(status.bytesCap * MEMORY_SOFT_RATIO) ? "warn" : "ok";
-}
-
-// Bytes at the scale these files live at: a few KB, where "3.2 KB" is the
-// readable unit and a decimal past 10 KB is noise.
-export function formatMemoryBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  return `${kb >= 10 ? Math.round(kb) : Math.round(kb * 10) / 10} KB`;
-}
-
-const MEMORY_SOURCE_LABEL: Record<MemoryItemSource, string> = {
-  user: "you said it",
-  correction: "your correction",
-  reflection: "from a chat review",
-  worker: "from a worker report",
-  ledger: "from verified runs",
-  manual: "added by you",
-};
-
-export function memorySourceLabel(source: MemoryItemSource): string {
-  return MEMORY_SOURCE_LABEL[source] ?? source;
-}
-
-// "today", "3 days ago": a memory's age matters at the scale of days.
-export function formatRelativeAge(iso: string, now = Date.now()): string {
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) return "";
-  const days = Math.floor((now - at) / (24 * 60 * 60 * 1000));
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 30) return `${days} days ago`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return months === 1 ? "a month ago" : `${months} months ago`;
-  return "over a year ago";
-}
-
-// Mirrors openRouterConfigurationHash in src/main/openrouter-config.ts, which
-// the renderer cannot import (node:crypto). The main process stays the
-// authority; this only decides whether a row is labelled usable.
-export async function openRouterKeyVerified(settings: AppSettings): Promise<boolean> {
-  const apiKey = typeof settings.openRouterApiKey === "string" ? settings.openRouterApiKey.trim() : "";
-  if (!apiKey || !settings.openRouterVerifiedKeyHash) return false;
-  const ids = [...new Set((settings.openRouterCoraModels ?? []).map((id) => id.trim()).filter(Boolean))].sort();
-  const encoder = new TextEncoder();
-  const bytes = new Uint8Array([
-    ...encoder.encode(apiKey),
-    ...encoder.encode("\0"),
-    ...encoder.encode(JSON.stringify(ids)),
-  ]);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  return hex === settings.openRouterVerifiedKeyHash;
-}
-
-// Mirrors availableCoraWorkerModels in src/main/openrouter-config.ts: the
-// worker models a launch can actually use. An OpenRouter id counts only with a
-// verified key and while it is still one of the user's Cora favorites.
-export function usableWorkerModels(settings: AppSettings, openRouterVerified: boolean): string[] {
-  const favorites = new Set(
-    openRouterVerified ? (settings.openRouterCoraModels ?? []).map((id) => id.trim()).filter(Boolean) : [],
-  );
-  const configured = Array.isArray(settings.coraWorkerModels) ? settings.coraWorkerModels : DEFAULT_CORA_WORKER_MODELS;
-  return [...new Set(configured.map((id) => id.trim()).filter(Boolean))].filter(
-    (id) => !isOpenRouterModelId(id) || favorites.has(id),
   );
 }

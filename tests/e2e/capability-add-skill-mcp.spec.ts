@@ -72,6 +72,13 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     const footer = dialog.locator("footer");
+    await expect(dialog.getByRole("tab")).toHaveCount(2);
+    await expect(dialog.getByText("Legacy jobs", { exact: true })).toHaveCount(0);
+    const assignments = () => page.evaluate(async () => {
+      const settings = await window.spark.settings.load();
+      return [settings.agentMcpCoraManagerIds, settings.agentMcpPiWorkerIds, settings.agentDisabledSkillIds];
+    });
+    const before = await assignments();
 
     // ── A skill, written in the form ──────────────────────────────────────
     await dialog.getByRole("tab", { name: /^Skills/ }).click();
@@ -81,13 +88,8 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await dialog.getByLabel("Skill instructions").fill("# Ticket triage\n\n1. Read the ticket.\n2. Label it.");
     await page.screenshot({ path: testInfo.outputPath("add-skill-form.png") });
     await footer.getByRole("button", { name: "Add skill" }).click();
-    const legacy = dialog.getByRole("button", { name: "Legacy jobs" });
     await expect(dialog.getByText("ticket-triage", { exact: true }).first()).toBeVisible();
     await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toHaveCount(0);
-    await legacy.click();
-    await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toBeVisible({ timeout: 20_000 });
-    await expect(dialog.getByRole("switch", { name: "Let legacy jobs use ticket-triage" })).toHaveAttribute("aria-checked", "true");
-    await legacy.click();
     const skillFile = await readFile(join(home, "skills", "ticket-triage", "SKILL.md"), "utf8");
     expect(skillFile).toContain("name: ticket-triage");
     expect(skillFile).toContain("1. Read the ticket.");
@@ -95,6 +97,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     // ── An MCP server, tested before it is added ──────────────────────────
     await dialog.getByRole("tab", { name: /^MCP servers/ }).click();
     await dialog.getByRole("button", { name: "Add server" }).first().click();
+    await expect(dialog.getByText("Legacy job access", { exact: true })).toHaveCount(0);
     await dialog.getByPlaceholder("my-server").fill("tickets");
     await dialog.getByPlaceholder("npx").fill(process.execPath);
     await dialog.getByPlaceholder("-y\n@scope/package").fill(fixture);
@@ -131,17 +134,7 @@ test("a skill and a stdio MCP server added in the Capability Center land in Coda
     await walk(userHome);
     expect(mentions).toEqual([]);
     await expect(stat(join(userHome, ".claude.json"))).rejects.toThrow();
-
-    // ── The worker models page renders the discovered list ────────────────
-    await expect(dialog.getByRole("tab", { name: /^Worker models/ })).toHaveCount(0);
-    await legacy.click();
-    await expect(dialog.getByRole("switch", { name: "Let the legacy runner use tickets" })).toHaveAttribute("aria-checked", "false");
-    await expect(dialog.getByRole("switch", { name: "Let Pi workers use tickets" })).toHaveAttribute("aria-checked", "false");
-    await dialog.getByRole("tab", { name: /^Worker models/ }).click();
-    await expect(dialog.getByRole("group", { name: "Cora worker models" })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Refresh" })).toBeVisible();
-    await expect(dialog.getByRole("group", { name: "Claude worker models" })).toBeVisible({ timeout: 30_000 });
-    await page.screenshot({ path: testInfo.outputPath("worker-models.png") });
+    expect(await assignments()).toEqual(before);
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

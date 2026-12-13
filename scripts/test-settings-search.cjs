@@ -201,10 +201,6 @@ async function main() {
     for (const row of renderedRows(read(path.join(COMPONENTS, "share", "SharedPagesSettings.tsx")))) {
       if (!findable("shared-pages", row.name)) missing.push(`shared-pages › ${row.name}`);
     }
-    const behavior = read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"));
-    for (const row of renderedRows(behavior)) {
-      if (!findable("capabilities", row.name)) missing.push(`capabilities › ${row.name}`);
-    }
     for (const file of CHROME_SECTION_FILES) {
       for (const row of renderedRows(read(path.join(COMPONENTS, "chrome", file)))) {
         if (!findable("browser", row.name)) missing.push(`browser › ${row.name} (${file})`);
@@ -237,17 +233,13 @@ async function main() {
     assert.deepEqual(missing, [], `rows without a search entry:\n  ${missing.join("\n  ")}`);
   });
 
-  check("the auto-compact row, drawn by hand, is in the index", () => {
-    const behavior = read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"));
-    assert.match(behavior, />Auto-compact context at</);
-    assert.ok(findable("capabilities", "Auto-compact context at"));
-  });
-
-  check("the route order row, drawn by hand, is in the index", () => {
-    const behavior = read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"));
-    assert.match(behavior, />How Cora reaches models</);
-    assert.ok(findable("capabilities", "How Cora reaches models"));
-    assert.equal(top("openrouter order"), "How Cora reaches models");
+  check("Tools search reaches both supported pages and no retired pages", () => {
+    assert.deepEqual(CAPABILITY_PAGE_LABEL, { mcp: "MCP servers", skills: "Skills" });
+    for (const [tab, title] of Object.entries(CAPABILITY_PAGE_LABEL)) {
+      assert.ok(SETTINGS_SEARCH_INDEX.some((entry) => entry.capabilityTab === tab && entry.title === title));
+      assert.equal(top(title), title);
+    }
+    assert.ok(SETTINGS_SEARCH_INDEX.every((entry) => !entry.capabilityTab || entry.capabilityTab in CAPABILITY_PAGE_LABEL));
   });
 
   check("every index entry names something its page renders", () => {
@@ -293,12 +285,7 @@ async function main() {
     assert.ok(toolLabels.includes("Claude Code") && toolLabels.includes("Pi"), "AGENT_CLI_LABELS read");
     for (const label of toolLabels) rendered.agents.add(label);
     rendered["quick-commands"] = new Set(renderedRows(read(QUICK_COMMANDS_PAGE)).map((row) => row.name));
-    rendered.capabilities = new Set([
-      ...renderedRows(read(path.join(COMPONENTS, "capabilities", "BehaviorSection.tsx"))).map((row) => row.name),
-      "Auto-compact context at",
-      "How Cora reaches models",
-      ...Object.values(CAPABILITY_PAGE_LABEL),
-    ]);
+    rendered.capabilities = new Set(Object.values(CAPABILITY_PAGE_LABEL));
     const cards = read(path.join(COMPONENTS, "AccountCards.tsx"));
     const families = read(path.join(ROOT, "src", "shared", "agent-families.ts"));
     const stale = [];
@@ -404,8 +391,6 @@ async function main() {
   check("each result names its page and section", () => {
     const glass = entries.find((entry) => entry.title === "Liquid glass");
     assert.deepEqual(entryLocation(glass), ["Appearance", "Glass"]);
-    const compact = entries.find((entry) => entry.title === "Auto-compact context at");
-    assert.deepEqual(entryLocation(compact), ["Capability Center", "Behavior"]);
     const mcp = entries.find((entry) => entry.title === "MCP servers");
     assert.deepEqual(entryLocation(mcp), ["Capability Center"]);
   });
@@ -414,7 +399,6 @@ async function main() {
     assert.equal(top("liquid glass"), "Liquid glass");
     assert.equal(top("glass blur"), "Blur");
     assert.equal(top("fringe"), "Fringe");
-    assert.equal(top("auto compact"), "Auto-compact context at");
     assert.equal(top("fast mode"), "Fast mode");
     assert.equal(top("connect to chrome"), "Connect to Chrome");
     assert.equal(top("codex flags"), "Codex flags");
@@ -453,15 +437,15 @@ async function main() {
   check("partial words match from the start and inside a word", () => {
     assert.equal(top("liq"), "Liquid glass");
     assert.equal(top("vim"), "Vim mode");
-    assert.ok(rankOf("compact", "Auto-compact context at") >= 0);
+    assert.ok(rankOf("servers", "MCP servers") >= 0);
     assert.ok(rankOf("fetch", "Fetch remotes in the background") <= 1);
   });
 
   check("small typos still match", () => {
     assert.equal(top("liqiud glass"), "Liquid glass");
     assert.equal(top("notifcation sound"), "Sound");
-    assert.equal(top("auto compcat"), "Auto-compact context at");
-    assert.equal(top("autocompact"), "Auto-compact context at");
+    assert.equal(top("mcp servres"), "MCP servers");
+    assert.equal(top("mcpservers"), "MCP servers");
     assert.equal(top("vim mdoe"), "Vim mode");
   });
 

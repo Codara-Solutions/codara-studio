@@ -3055,9 +3055,9 @@ function UsageForecastSettings() {
 function AgentsSettings({ onClose }: { onClose: () => void }) {
   // Settings closes first so two modals never stack and fight over focus and
   // Escape. Nothing on this tab is a draft, so closing loses nothing.
-  const openCapabilities = (tab: "mcp" | "workers") => {
+  const openCapabilities = () => {
     onClose();
-    window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab } }));
+    window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
   };
   return (
     <>
@@ -3086,16 +3086,11 @@ function AgentsSettings({ onClose }: { onClose: () => void }) {
       <SettingsSection title="Tools">
         <SettingRow
           title="Capability Center"
-          desc="Configure MCP servers and skills for agents, plus worker models for automations."
+          desc="Configure MCP servers and skills for your CLIs."
           control={
-            <span className="st-button-pair">
-              <button type="button" className="spark-btn" onClick={() => openCapabilities("workers")}>
-                Worker models
-              </button>
-              <button type="button" className="spark-btn" onClick={() => openCapabilities("mcp")}>
-                Open Capability Center
-              </button>
-            </span>
+            <button type="button" className="spark-btn" onClick={openCapabilities}>
+              Open Capability Center
+            </button>
           }
         />
       </SettingsSection>

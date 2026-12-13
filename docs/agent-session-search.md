@@ -28,8 +28,8 @@ rewind menu, where you choose what to restore. If Studio cannot verify
 the selection, check the native prompt in Terminal before continuing.
 
 **MCP & skills** in New session shows the tools available to each CLI.
-Open **Legacy jobs** for the Pi manager and worker controls used by older
-automations. A note pinned by an agent in Catch-up belongs to the current
+Add a server to a CLI to make it available in new sessions.
+A note pinned by an agent in Catch-up belongs to the current
 session. **Copy text** copies the displayed text without executing it.
 
 The **+** menu opens a **Terminal** or **Browser** tab.

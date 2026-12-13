@@ -3,7 +3,6 @@ import type {
   AgentAssetInventoryItem,
   AgentMcpImportCandidate,
   AgentMcpProbeResult,
-  AgentPiMcpPreview,
   SparkBuiltinInstallState,
   SparkBuiltinMcpId,
   SparkBuiltinMcpStatus,
@@ -14,8 +13,6 @@ import {
   RUNTIME_COLUMNS,
   RUNTIME_LABEL,
   cliState,
-  deliveryFor,
-  deliveryText,
   groupItems,
   summarizeSync,
   syncCount,
@@ -86,11 +83,8 @@ export type ImportState =
 // "table" would stop lining up the moment one row armed its remove confirm.
 export const MCP_GRID = "var(--mcp-grid)";
 const CLI_COLUMNS = ["Claude CLI", "Codex CLI", "Grok Build"];
-const JOB_COLUMNS = ["Manager", "Pi workers"];
 
 export interface McpSectionProps {
-  showLegacy: boolean;
-  hasWorkspace: boolean;
   loading: boolean;
   loadError: string | null;
   onRetry: () => void;
@@ -103,9 +97,6 @@ export interface McpSectionProps {
   builtins: SparkBuiltinMcpStatus[] | null;
   builtinsError: string | null;
   onRetryBuiltins: () => void;
-  coraAssigned: Set<string>;
-  workerAssigned: Set<string>;
-  preview: AgentPiMcpPreview | null;
   busy: ReadonlySet<string>;
   probes: Record<string, ProbeState>;
   canAdd: boolean;
@@ -116,7 +107,6 @@ export interface McpSectionProps {
   onImportRun: () => void;
   onImportDismiss: () => void;
   onAdd: () => void;
-  onTogglePiScope: (group: NameGroup, scope: "cora" | "worker", assigned: boolean) => void;
   onEdit: (group: NameGroup) => void;
   onRemove: (group: NameGroup, scope: RemoveScope) => void;
   onInstall: (group: NameGroup, target: CliRuntime) => void;
@@ -197,18 +187,17 @@ export default function McpSection(props: McpSectionProps) {
       />
 
       <div className="agent-capability-list" style={{ ...listStyle,
-        "--mcp-grid": props.showLegacy ? "minmax(0, 1fr) 60px 66px repeat(3, 64px) 168px" : "minmax(0, 1fr) repeat(3, 76px) 168px",
+        "--mcp-grid": "minmax(0, 1fr) repeat(3, 76px) 168px",
       } as React.CSSProperties}>
         <TableHeader
           template={MCP_GRID}
           variant="mcp"
-          labels={["Server", ...(props.showLegacy ? JOB_COLUMNS : []), ...CLI_COLUMNS, ""]}
+          labels={["Server", ...CLI_COLUMNS, ""]}
         />
-        {builtinPending ? <BuiltinRowPlaceholder showLegacy={props.showLegacy} /> : null}
+        {builtinPending ? <BuiltinRowPlaceholder /> : null}
         {builtinsError ? <ErrorRow text={`Could not read the built-in server: ${builtinsError}`} onRetry={props.onRetryBuiltins} /> : null}
         {visibleBuiltins.map((builtin) => (
           <BuiltinRow
-            showLegacy={props.showLegacy}
             key={builtin.id}
             builtin={builtin}
             busy={props.busy}
@@ -224,15 +213,10 @@ export default function McpSection(props: McpSectionProps) {
           <>
             {groups.map((group) => (
               <McpRow
-                showLegacy={props.showLegacy}
                 key={group.sessionKey}
                 group={group}
                 busy={props.busy}
-                coraAssigned={props.coraAssigned.has(group.sessionKey)}
-                workerAssigned={props.workerAssigned.has(group.sessionKey)}
-                preview={props.preview}
                 probe={props.probes[group.sessionKey] ?? null}
-                onTogglePiScope={props.onTogglePiScope}
                 onEdit={props.onEdit}
                 onRemove={props.onRemove}
                 onInstall={props.onInstall}
@@ -272,13 +256,9 @@ export default function McpSection(props: McpSectionProps) {
         )}
       </div>
       <p style={legendStyle}>
-        {props.showLegacy && "Manager and Pi workers control access for older automations. "}
         Each column shows which servers that CLI loads. Adding a server to Studio leaves CLI configs unchanged.
         Manage Pi and Antigravity in their own settings.
       </p>
-      {props.showLegacy && props.preview && props.preview.errors.length > 0 ? (
-        <p style={rowNoteStyle}>Could not check legacy tools. {props.preview.errors.join(" ")}</p>
-      ) : null}
     </section>
   );
 }
@@ -395,8 +375,6 @@ function ImportPanel({
   );
 }
 
-// The column labels. One flat row: a second tier of grouped captions over
-// Cora/Workers and the CLIs was more chrome than six short words need.
 export function TableHeader({ template, labels, variant }: { template: string; labels: string[]; variant?: "mcp" }) {
   return (
     <div
@@ -425,28 +403,18 @@ export function shortPath(path: string): string {
 }
 
 function McpRow({
-  showLegacy,
   group,
   busy,
-  coraAssigned,
-  workerAssigned,
-  preview,
   probe,
-  onTogglePiScope,
   onEdit,
   onRemove,
   onInstall,
   onTest,
   onDismissProbe,
 }: {
-  showLegacy: boolean;
   group: NameGroup;
   busy: ReadonlySet<string>;
-  coraAssigned: boolean;
-  workerAssigned: boolean;
-  preview: AgentPiMcpPreview | null;
   probe: ProbeState | null;
-  onTogglePiScope: (group: NameGroup, scope: "cora" | "worker", assigned: boolean) => void;
   onEdit: (group: NameGroup) => void;
   onRemove: (group: NameGroup, scope: RemoveScope) => void;
   onInstall: (group: NameGroup, target: CliRuntime) => void;
@@ -484,31 +452,7 @@ function McpRow({
           </span>
           <EntryFlags group={group} />
         </div>
-        {showLegacy && <DeliveryLines
-          sessionKey={group.sessionKey}
-          coraAssigned={coraAssigned}
-          workerAssigned={workerAssigned}
-          preview={preview}
-        />}
       </div>
-      {showLegacy && <>
-        <Cell label="Manager">
-          <Switch
-            checked={coraAssigned}
-            onChange={(next) => onTogglePiScope(group, "cora", next)}
-            ariaLabel={`Let the legacy runner use ${group.name}`}
-            title={`Let the legacy runner use ${group.name} in every workspace where it is defined`}
-          />
-        </Cell>
-        <Cell label="Pi workers">
-          <Switch
-            checked={workerAssigned}
-            onChange={(next) => onTogglePiScope(group, "worker", next)}
-            ariaLabel={`Let Pi workers use ${group.name}`}
-            title={`Let Pi workers use ${group.name}`}
-          />
-        </Cell>
-      </>}
       <CliCell group={group} runtime="claude" busy={busy} onInstall={onInstall} />
       <CliCell group={group} runtime="codex" busy={busy} onInstall={onInstall} />
       <CliCell group={group} runtime="grok" busy={busy} onInstall={onInstall} />
@@ -548,50 +492,6 @@ function McpRow({
           onDismiss={() => onDismissProbe(group.sessionKey)}
         />
       ) : null}
-    </div>
-  );
-}
-
-// What Cora and Pi workers actually get, from the main process's delivery
-// preview: a switch can be on while the server still cannot reach them.
-function DeliveryLines({
-  sessionKey,
-  coraAssigned,
-  workerAssigned,
-  preview,
-}: {
-  sessionKey: string;
-  coraAssigned: boolean;
-  workerAssigned: boolean;
-  preview: AgentPiMcpPreview | null;
-}) {
-  if (!preview || (!coraAssigned && !workerAssigned)) return null;
-  const lines: { who: string; tone: "ok" | "warn" | "muted"; text: string; reason?: string }[] = [];
-  const cora = coraAssigned ? deliveryFor(preview, "cora", sessionKey) : undefined;
-  const worker = workerAssigned ? deliveryFor(preview, "worker", sessionKey) : undefined;
-  if (cora) lines.push({ who: "Manager", ...deliveryText(cora, preview.maxServers), reason: cora.reason });
-  if (worker && (!cora || worker.state !== cora.state)) {
-    lines.push({ who: "Pi workers", ...deliveryText(worker, preview.maxServers), reason: worker.reason });
-  }
-  if (lines.length === 0) return null;
-  return (
-    <div style={{ ...rowMetaStyle, flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
-      {lines.map((line) => (
-        <span
-          key={line.who}
-          style={{ ...deliveryStyle, color: line.tone === "warn" ? "var(--warn)" : "var(--muted)" }}
-          title={line.reason}
-        >
-          <span
-            aria-hidden
-            style={{
-              ...deliveryDotStyle,
-              background: line.tone === "ok" ? "var(--ok)" : line.tone === "warn" ? "var(--warn)" : "var(--muted-2)",
-            }}
-          />
-          {line.who}: {line.text}
-        </span>
-      ))}
     </div>
   );
 }
@@ -688,24 +588,20 @@ function formatDuration(ms: number): string {
 // One table cell. The caption repeats the column header, hidden while the grid
 // is wide enough to carry its own header row and revealed by the narrow-width
 // rule in styles.css, where rows wrap and the header is gone.
-export function Cell({
+function Cell({
   label,
   title,
-  fixed,
   children,
 }: {
   label: string;
   title?: string;
-  /** A state no one can change. The compact layout folds these into one
-   *  line under the name, so its row of cells holds only real controls. */
-  fixed?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <div
       style={cellStyle}
       title={title}
-      className={fixed ? "agent-capability-cell agent-capability-cell--fixed" : "agent-capability-cell"}
+      className="agent-capability-cell"
     >
       <span className="agent-capability-cell-label" style={cellLabelStyle} aria-hidden>
         {label}
@@ -806,7 +702,7 @@ export function EntryFlags({ group }: { group: NameGroup }) {
         <span
           className="spark-badge is-warn"
           style={badgeStyle}
-          title={`The copies of ${group.name} do not match. The legacy runner and its workers use the one in ${group.any.path}. Edit offers to update the others.`}
+          title={`The copies of ${group.name} do not match. Edit starts with ${group.any.path} and offers to update the others.`}
         >
           copies differ
         </span>
@@ -936,13 +832,11 @@ function ScopedRemoveButton({
 }
 
 function BuiltinRow({
-  showLegacy,
   builtin,
   busy,
   onInstall,
   onUninstall,
 }: {
-  showLegacy: boolean;
   builtin: SparkBuiltinMcpStatus;
   busy: ReadonlySet<string>;
   onInstall: (id: SparkBuiltinMcpId, runtime: SparkBuiltinRuntime) => void;
@@ -968,23 +862,8 @@ function BuiltinRow({
           <span className="spark-badge" style={badgeStyle} title={builtin.tools.join(", ")}>
             {builtin.tools.length} tools
           </span>
-          {showLegacy && <span className="agent-capability-compact-only" style={rowScopeStyle}>
-            Always on for legacy jobs
-          </span>}
         </div>
       </div>
-      {/* No switch: Cora and workers reach these tools without any config, so a
-          toggle sitting on would be a control that does nothing. The words
-          are the cell's state, drawn like the CLI cells' "Set up by you", so
-          a row never mixes ticks with switches. */}
-      {showLegacy && <>
-        <Cell label="Manager" title="Always on: loaded directly from Codara" fixed>
-          <span style={cellNoteStyle}>Always on</span>
-        </Cell>
-        <Cell label="Pi workers" title="Always on: loaded directly from Codara" fixed>
-          <span style={cellNoteStyle}>Always on</span>
-        </Cell>
-      </>}
       {runtimes.map((runtime) => (
         <BuiltinCliCell
           key={runtime}
@@ -1003,7 +882,7 @@ function BuiltinRow({
 
 // Holds the built-in row's place while its status is read, so the discovered
 // rows below do not jump down under the pointer when it arrives.
-function BuiltinRowPlaceholder({ showLegacy }: { showLegacy: boolean }) {
+function BuiltinRowPlaceholder() {
   return (
     <div className="agent-capability-row agent-capability-row--mcp" style={mcpRowStyle} aria-busy="true">
       <div style={{ minWidth: 0 }}>
@@ -1017,7 +896,7 @@ function BuiltinRowPlaceholder({ showLegacy }: { showLegacy: boolean }) {
           </span>
         </div>
       </div>
-      {[...(showLegacy ? JOB_COLUMNS : []), ...CLI_COLUMNS].map((label) => (
+      {CLI_COLUMNS.map((label) => (
         <Cell key={label} label={label}>
           <span style={cellDashStyle} aria-hidden>
             ...
@@ -1117,21 +996,6 @@ const removeChoiceRowStyle: React.CSSProperties = {
   justifyContent: "flex-end",
   flexWrap: "wrap",
   gap: 4,
-};
-
-const deliveryStyle: React.CSSProperties = {
-  display: "inline-flex",
-  alignItems: "center",
-  gap: 6,
-  fontSize: 11,
-  lineHeight: 1.4,
-};
-
-const deliveryDotStyle: React.CSSProperties = {
-  flex: "0 0 6px",
-  width: 6,
-  height: 6,
-  borderRadius: "50%",
 };
 
 const probePanelStyle: React.CSSProperties = {

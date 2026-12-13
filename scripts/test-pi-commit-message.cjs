@@ -660,10 +660,6 @@ async function main() {
       path.join(ROOT, "src", "renderer", "src", "components", "SettingsDialog.tsx"),
       "utf8",
     );
-    const capabilitySource = fs.readFileSync(
-      path.join(ROOT, "src", "renderer", "src", "components", "capabilities", "WorkerModelsSection.tsx"),
-      "utf8",
-    );
     assert.match(
       settingsSource,
       /<SelectRow\s+title="Commit message model"/,
@@ -685,7 +681,6 @@ async function main() {
     assert.match(settingsSource, /Models for workers/);
     assert.match(settingsSource, /Check key and models/);
     assert.doesNotMatch(settingsSource, /Cora worker models/);
-    assert.match(capabilitySource, /Cora worker models/);
     assert.match(settingsSource, /OpenRouter, \$\{draft\.openRouterModel/);
     assert.doesNotMatch(
       settingsSource,

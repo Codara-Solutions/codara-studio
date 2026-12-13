@@ -143,7 +143,6 @@ assert.match(runStore, /routeCoraModel\(plannedPiWorkerModel, routeSettings\)/);
 assert.match(runStore, /const workerSettings = isAutomationRun \? null : routeSettings;/, "automation workers are routed too");
 assert.match(runStore, /coraWorkerModelAvailability\(workerSettings\)/, "worker eligibility counts every route");
 assert.match(read("src/renderer/src/components/SessionInspector.tsx"), /<RoutesTable rows=\{routes\} \/>/);
-assert.match(read("src/renderer/src/components/capabilities/BehaviorSection.tsx"), /CLAUDE_PI_LOGIN_BILLING_NOTE/);
 assert.match(read("src/main/storage.ts"), /coraRouteOrder: settings\.coraRouteOrder === undefined \? undefined : normalizeCoraRouteOrder/, "unset stays unset after an upgrade");
 assert.doesNotMatch(read("src/main/storage.ts"), /coraRouteOrder: \[\.\.\.DEFAULT_CORA_ROUTE_ORDER\]/);
 // A chat on a pinned account is never routed off it.
@@ -168,11 +167,3 @@ assert.match(runStore, /draft\.chatAccountProfileId = resolved\.account\.profile
 assert.match(runStore, /forcePauseStartCount\(run\.id\) !== entryStops/);
 
 console.log("cora routes: ok");
-
-// "As picked" stays selectable after an order was chosen, and picking it
-// clears the setting.
-{
-  const behavior = read("src/renderer/src/components/capabilities/BehaviorSection.tsx");
-  assert.match(behavior, /\n\s+<option value="">As picked \(no reordering\)<\/option>/);
-  assert.match(behavior, /event\.target\.value \? normalizeCoraRouteOrder\(event\.target\.value\.split\(","\)\) : undefined/);
-}

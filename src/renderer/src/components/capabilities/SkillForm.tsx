@@ -10,9 +10,7 @@ import {
   textareaStyle,
 } from "./controls";
 
-// The "Add skill" view. Writing a skill and importing one both land in
-// Codara's own skill folder, which Cora and its workers load per launch; no
-// CLI's skill folder is touched.
+// Both writing and importing a skill leave CLI skill folders alone.
 export type SkillSource = "folder" | "zip" | "git";
 
 export interface SkillEditorState {
@@ -233,8 +231,7 @@ export default function SkillForm({
         )}
 
         <span style={rowNoteStyle}>
-          Saved in Codara's own skill folder. Legacy jobs load it when they start. Switch it off in
-          the list any time.
+          Saved in Codara's own skill folder. Add it to a CLI from the list to use it there.
         </span>
 
         {error ? (

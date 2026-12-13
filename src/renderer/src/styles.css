@@ -5332,16 +5332,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
 .agent-capability-cell-label {
   display: none;
 }
-.agent-capability-compact-only {
-  display: none;
-}
-
-/* The tables stack well before the window's 720px floor (src/main/index.ts):
-   at 721px the content pane is only ~435px while the MCP grid needs ~442px of
-   fixed columns, gaps and padding, so the Server column would resolve to zero
-   and `contain: paint` on the row would clip the trailing columns away. 860px
-   is the first width where the grid genuinely fits — pane ~575px, leaving the
-   Server column ~133px — so that is where the wide layout starts. */
 @container capabilities (max-width: 520px) {
   /* Row internals are inline-styled, so the stacked layout has to outrank them. */
   .agent-capability-row {
@@ -5400,14 +5390,6 @@ html:not([data-glass="off"]) .composer-shell.spark-glass--strong:focus-within {
     display: none !important;
   }
   .agent-capability-row--mcp .agent-capability-cell-label {
-    display: inline;
-  }
-  /* Fixed states leave the line of switches and say themselves once under
-     the name instead. */
-  .agent-capability-row--mcp > .agent-capability-cell--fixed {
-    display: none !important;
-  }
-  .agent-capability-row--mcp .agent-capability-compact-only {
     display: inline;
   }
 }

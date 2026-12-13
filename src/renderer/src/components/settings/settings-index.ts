@@ -162,10 +162,6 @@ export function tabMeta(tab: SettingsTab): SettingsTabMeta {
 export const CAPABILITY_PAGE_LABEL: Record<CapabilityTab, string> = {
   mcp: "MCP servers",
   skills: "Skills",
-  profiles: "Profiles",
-  memory: "Memory",
-  workers: "Worker models",
-  policy: "Behavior",
 };
 
 /** An on/off setting a search result can flip in place. */
@@ -304,18 +300,9 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "agents", title: "Antigravity flags", desc: "Extra flags each time Antigravity (agy) starts in a terminal.", section: "Startup flags", keywords: "antigravity agy google gemini launch arguments args options mode effort model" },
   { tab: "agents", title: "Let agents open terminals in any workspace", desc: "One switch that lets agents open terminals in any workspace without asking; the saved workspace pairs fold away.", section: "Workspaces", keywords: "all any everywhere toggle cross workspace terminal agent allow always revoke permission grant coordinator worker pane" },
   { tab: "agents", title: "Tabs agents did not open", desc: "Workspaces whose agents may close, or move (split and unsplit), your tabs without asking.", section: "Workspaces", keywords: "tab close split unsplit agent allow always revoke permission grant codara_tab link" },
-  { tab: "agents", title: "Capability Center", desc: "MCP servers, skills, profiles, memory and worker models.", section: "Tools", keywords: "mcp servers skills memory profiles worker models tools" },
-  { tab: "capabilities", title: "Always verify edits with a worker", desc: "Every change goes through a worker and a verifier.", section: "Behavior", capabilityTab: "policy", keywords: "cora verify verifier review edits" },
-  { tab: "capabilities", title: "Auto-compact context at", desc: "Context limits for the legacy runner and its workers.", section: "Behavior", capabilityTab: "policy", keywords: "compaction compact context window limit tokens percent summarize" },
-  { tab: "capabilities", title: "How Cora reaches models", desc: "Sign-ins, OpenRouter or Subcloud first, or every model as picked.", section: "Behavior", capabilityTab: "policy", keywords: "route order routing openrouter subcloud sign-in subscription account fallback key" },
-  { tab: "capabilities", title: "Mention available MCP servers in worker prompts", desc: "Workers learn the MCP servers configured for their CLI.", section: "Behavior", capabilityTab: "policy", keywords: "mcp worker prompt tools" },
-  { tab: "capabilities", title: "Mention available skills in worker prompts", desc: "Workers learn which skills exist.", section: "Behavior", capabilityTab: "policy", keywords: "skills worker prompt" },
-  { tab: "capabilities", title: "Codara tools in other apps", desc: "Add the codara-studio MCP server to your global Claude Code and Codex config.", section: "Behavior", capabilityTab: "policy", keywords: "mcp global claude code codex config outside" },
-  { tab: "capabilities", title: "MCP servers", desc: "Connect your CLI and review tools available to legacy jobs.", capabilityTab: "mcp", keywords: "mcp tools server database browser" },
+  { tab: "agents", title: "Capability Center", desc: "MCP servers and skills for your CLIs.", section: "Tools", keywords: "mcp servers skills tools" },
+  { tab: "capabilities", title: "MCP servers", desc: "Connect tools to your CLIs.", capabilityTab: "mcp", keywords: "mcp tools server database browser claude codex grok" },
   { tab: "capabilities", title: "Skills", desc: "Instructions an agent loads when a task needs them.", capabilityTab: "skills", keywords: "skill instructions checklist" },
-  { tab: "capabilities", title: "Profiles", desc: "Instructions and memory for legacy jobs.", capabilityTab: "profiles", keywords: "cora profile persona instructions" },
-  { tab: "capabilities", title: "Memory", desc: "Notes the legacy runner keeps between jobs.", capabilityTab: "memory", keywords: "remember memories notes" },
-  { tab: "capabilities", title: "Worker models", desc: "Worker models available to the legacy runner.", capabilityTab: "workers", keywords: "models worker roster switch on" },
   { tab: "sessions", title: "Resume running agent sessions when Codara reopens", desc: "Bring back agent sessions after a restart.", section: "Restore", keywords: "restore relaunch restart resume reopen", toggle: "restoreAgentSessions" },
   { tab: "sessions", title: "Keep terminal output across restarts", desc: "Show each pane's earlier output after Codara reopens.", section: "Restore", keywords: "scrollback history output restore restart relaunch update crash terminal", toggle: "restoreTerminalOutput" },
   { tab: "sessions", title: "Let idle agents sleep", desc: "Stop finished terminal agents (Claude Code, Codex, Grok, Pi, Antigravity) you are not typing in to save memory. Press Resume in a pane to bring its agent back.", section: "Idle agents", keywords: "claude codex grok pi antigravity agy hibernate hibernation sleep sleeping memory ram idle background suspend keep running pin keep awake wake resume minutes timeout" },

@@ -29,7 +29,6 @@ import { ProbeResultView, shortPath, type ProbeState } from "./McpSection";
 export default function McpServerForm({
   editor,
   targets,
-  hasWorkspace,
   busy,
   error,
   probe,
@@ -39,7 +38,6 @@ export default function McpServerForm({
 }: {
   editor: EditorState;
   targets: AgentMcpTarget[];
-  hasWorkspace: boolean;
   busy: boolean;
   error: string | null;
   probe: ProbeState | null;
@@ -139,7 +137,7 @@ export default function McpServerForm({
           </>
         )}
 
-        <Availability editor={editor} targets={targets} hasWorkspace={hasWorkspace} onChange={onChange} />
+        <Availability editor={editor} targets={targets} onChange={onChange} />
 
         <div style={{ ...panelStyle, gap: 8 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -169,9 +167,7 @@ const TRANSPORTS: { id: AgentMcpTransport; label: string }[] = [
   { id: "sse", label: "SSE" },
 ];
 
-// Who gets the server. A new one goes into Codara's own list, which only Cora
-// and its workers load, per launch, so adding a server never edits a CLI's
-// config. An edit keeps the file the entry already lives in.
+// An edit starts with the existing file. Adding a server leaves CLI configs alone.
 function Availability({
   editor,
   targets,
@@ -179,7 +175,6 @@ function Availability({
 }: {
   editor: EditorState;
   targets: AgentMcpTarget[];
-  hasWorkspace: boolean;
   onChange: (next: EditorState) => void;
 }) {
   const set = <K extends keyof EditorState>(key: K, value: EditorState[K]) =>
@@ -189,34 +184,13 @@ function Availability({
   return (
     <div style={{ ...panelStyle, gap: 12 }}>
       <div style={fieldLabelStyle}>Where it is available</div>
-      <details open={editor.cora || editor.workers}>
-        <summary style={{ ...choiceCaptionStyle, cursor: "pointer" }}>Legacy job access</summary>
-        <div style={choiceGroupStyle} role="group" aria-label="Legacy runner">
-          <Check
-            checked={editor.cora}
-            onChange={(cora) => set("cora", cora)}
-            label="Manager"
-            hint="Available to the manager on its next turn."
-          />
-          <Check
-            checked={editor.workers}
-            onChange={(workers) => set("workers", workers)}
-            label="Pi workers"
-            hint="Available to Pi workers from their next launch."
-          />
-          <span style={fieldHintStyle}>
-            These two apply in every workspace where a server named {editor.name.trim() || "like this"} is defined.
-          </span>
-        </div>
-      </details>
-
       {editor.mode === "add" ? (
         <div style={choiceGroupStyle}>
           <span style={choiceCaptionStyle}>Saved in</span>
           <span style={{ color: "var(--ink)", fontSize: 12, fontWeight: 600 }}>Codara's own server list</span>
           <span style={fieldHintStyle} title={codara?.path}>
-            {codara ? `${shortPath(codara.path)}. ` : ""}Your Claude, Codex and Grok configs stay as they are. Values
-            are kept in this private file; ${"{"}VAR{"}"} placeholders read your environment instead.
+            {codara ? `${shortPath(codara.path)}. ` : ""}Add the server to a CLI from the list to use it there.
+            Values stay in this private file. ${"{"}VAR{"}"} placeholders read your environment instead.
           </span>
         </div>
       ) : (
@@ -265,7 +239,7 @@ function ReadByLine({ target }: { target: AgentMcpTarget }) {
   const readers = target.readBy.map((cli) => CLI_LABEL[cli as keyof typeof CLI_LABEL] ?? cli);
   return (
     <span style={fieldHintStyle}>
-      {readers.length > 0 ? `Loaded by the ${readers.join(" and ")}, plus the legacy runner and Pi workers.` : "Only the legacy runner and Pi workers load this file."}
+      {readers.length > 0 ? `Loaded by ${readers.join(" and ")}.` : "No CLI loads this file directly."}
     </span>
   );
 }

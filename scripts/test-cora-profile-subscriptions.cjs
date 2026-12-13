@@ -5,7 +5,7 @@ const vm = require("node:vm");
 const ts = require("typescript");
 
 async function main() {
-  for (const relative of ["components/chat/ChatComposer.tsx", "components/AgentCapabilitiesDialog.tsx"]) {
+  for (const relative of ["components/chat/ChatComposer.tsx"]) {
     const filename = path.join(__dirname, "..", "src/renderer/src", relative);
     const parsed = ts.createSourceFile(filename, fs.readFileSync(filename, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     let effect;
@@ -31,18 +31,11 @@ async function main() {
       const sandbox = {
         module: { exports: {} },
         window: {
-          spark: { coraProfiles: profiles, memory: { get: async () => ({}) } },
+          spark: { coraProfiles: profiles },
           addEventListener: (_type, listener) => windowListeners.add(listener),
           removeEventListener: (_type, listener) => windowListeners.delete(listener),
         },
         refreshProfiles: async () => { refreshed++; },
-        workspaceId: "new-workspace", setMemory: () => {}, setProfiles: () => {},
-        setStatus: (message) => { throw new Error(message); },
-        // The Capability Center also tracks which profile's memory it shows
-        // and reports a failed read next to the memory rows.
-        viewedProfileId: null, setViewedProfileId: () => {}, setProfilesLoading: () => {},
-        errorText: (error) => String(error),
-        setMemoryError: (message) => { if (message) throw new Error(message); },
       };
       vm.runInNewContext(code, sandbox, { filename });
       const mount = sandbox.module.exports;
