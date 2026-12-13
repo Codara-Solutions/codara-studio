@@ -97,9 +97,9 @@ test("finished steps fold, crashed workers explain, dead terminals say so", asyn
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1500, height: 950 });
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
-    await page.getByRole("listbox", { name: "Run history" }).getByRole("option").click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
+    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
     await page.getByRole("tab", { name: /Runs/ }).click();
     // Fold the inspector so the graph gets the full viewport (selecting a
     // worker card later re-reveals it), then frame the whole graph.

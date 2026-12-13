@@ -1385,6 +1385,19 @@ export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
   return w.composerScreen.settled();
 }
 
+export function codexRewindScreen(paneId: string): CodexTerminalScreen | null {
+  const w = watchers.get(paneId);
+  if (!w || w.runtime !== "codex" || w.excluded || w.composerGap || !w.codexScreen) return null;
+  const dimensions = pty.sessionDimensions(paneId);
+  return dimensions && w.codexScreen.matchesSize(dimensions.cols, dimensions.rows) ? w.codexScreen : null;
+}
+
+/** Chat has verified that Codex emptied the prompt it restored. */
+export function noteCodexRewindTransferred(paneId: string): void {
+  const w = watchers.get(paneId);
+  if (w?.runtime === "codex") w.lastComposerClearAt = w.lastComposerEditAt;
+}
+
 const AGENT_PROMPTS_KEPT = 8;
 const flatText = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -1454,6 +1467,12 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
   if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
+  // Enter in Codex's rewind picker restores a draft even on a failed
+  // revert. Treat it as an edit so Chat cannot append a send to that text.
+  if (data === "\r" && w.codexScreen?.inRewindPicker()) {
+    w.lastComposerEditAt = now;
+    return;
+  }
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) {
     w.lastComposerClearAt = now;
@@ -1956,7 +1975,7 @@ function codexCompleted(
   }
   if (!repeat && typeof message === "string") {
     const prompt = w.turn?.promptReported && w.lastSubmitSource === "typed" && !fromAgent ? w.turn.typedPrompt ?? input : undefined;
-    emitAgentReport(w, { kind: "report", sessionId, message, ...(prompt ? { typed: true, prompt } : {}) });
+    emitAgentReport(w, { kind: "report", sessionId, message, ...(prompt ? { typed: true, prompt, promptStartedAt: w.turn?.startedAt } : {}) });
   }
   w.state = "idle";
   w.codexIdleSince = null;
@@ -3137,6 +3156,8 @@ export interface TerminalAgentReport {
   prompt?: string | null;
   /** The prompt was sent with Enter from the keyboard in the pane, not injected or given on the command line. */
   typed?: boolean;
+  /** Codex echoes the input at completion, sometimes long after the transcript was read. */
+  promptStartedAt?: number;
   /** The prompt is only text the user did not write: another session's message, or a line Studio typed. */
   fromAgent?: boolean;
   /** The pane's last Esc or Ctrl+C before the prompt (ms), when there was one. */
@@ -3153,7 +3174,7 @@ export function onTerminalAgentReport(listener: (event: TerminalAgentReport) => 
 
 function emitAgentReport(
   w: PaneWatcher,
-  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "fromAgent" | "interruptAt">,
+  report: Pick<TerminalAgentReport, "kind" | "sessionId" | "message" | "prompt" | "typed" | "fromAgent" | "interruptAt" | "promptStartedAt">,
 ): void {
   if (reportListeners.size === 0 || w.excluded || w.disposing || w.replayingTail) return;
   // A one-shot run beside the pane's own session says nothing for it.

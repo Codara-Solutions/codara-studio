@@ -99,7 +99,8 @@
 
 .catch-up__pin {
   padding: 8px 10px;
-  border: 1px solid color-mix(in oklab, var(--accent) 32%, var(--rule));
+  border: 1px solid var(--rule);
+  background: var(--panel);
   border-radius: 8px;
   color: var(--ink);
   font-size: 12.5px;
@@ -111,7 +112,7 @@
   align-items: center;
   gap: 5px;
   flex-wrap: wrap;
-  color: var(--accent);
+  color: var(--ink-dim);
 }
 
 .catch-up__pin strong {
@@ -146,9 +147,8 @@
   font-size: 11.5px;
 }
 
-.catch-up__pin [role="status"] {
-  color: var(--muted);
-  font-size: 11px;
+.catch-up__pin button:first-of-type {
+  min-width: 70px;
 }
 
 /* Your move: one card per open ask, the question first. Nothing to press:
@@ -358,18 +358,18 @@
 .catch-up__new {
   margin: 6px 0 0;
   padding: 3px 8px;
-  border-left: 2px solid var(--ok);
+  border-left: 2px solid var(--rule);
   border-radius: 0 6px 6px 0;
-  background: color-mix(in oklab, var(--ok) 12%, transparent);
+  color: var(--ink-dim);
 }
 
 .catch-up__new-mark {
-  margin-right: 5px;
-  color: var(--ok);
+  display: block;
+  margin-bottom: 3px;
+  font-size: 11px;
   font-weight: 600;
 }
 
-/* The line that turned the answer to Failed is never green. */
 .catch-up__new.is-failed {
   border-left-color: var(--danger);
   background: color-mix(in oklab, var(--danger) 12%, transparent);
@@ -383,7 +383,110 @@
   background: color-mix(in oklab, var(--danger) 20%, transparent);
 }
 
-/* What still runs in this tab, and the wake-ups that said nothing new. */
+.catch-up__group {
+  padding: 4px 5px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.catch-up__group + .catch-up__group {
+  margin-top: 9px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.catch-up__group header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 3px;
+}
+
+.catch-up__group h3 {
+  margin: 0;
+  color: var(--ink-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.catch-up__group time {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.catch-up__unread {
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.catch-up__group .catch-up__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -4px -5px;
+  color: inherit;
+  font: inherit;
+}
+
+.catch-up__group .catch-up__switch span {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.catch-up__switch[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.catch-up__extract {
+  padding: 3px 5px;
+  margin: 0 -5px;
+  border-radius: 5px;
+  user-select: text;
+}
+
+.catch-up__extract + .catch-up__extract {
+  margin-top: 3px;
+  color: var(--ink-dim);
+}
+
+.catch-up__extract .is-failed {
+  color: var(--danger);
+}
+
+.catch-up__extract time {
+  float: right;
+  margin-left: 8px;
+}
+
+.catch-up__switch {
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent-text);
+  margin: 3px -5px 0;
+  padding: 4px 5px;
+  cursor: pointer;
+}
+
+.catch-up__strip .catch-up__switch {
+  margin: 0 -5px 0 auto;
+  flex: none;
+  color: var(--ink-dim);
+}
+
+.catch-up__switch:hover,
+.catch-up__extract:hover {
+  background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
 .catch-up__strip {
   flex: none;
   display: flex;
@@ -660,7 +763,8 @@
 }
 
 .catch-up__new[role="button"]:hover {
-  background: color-mix(in oklab, var(--ok) 20%, transparent);
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .catch-up [role="button"]:focus-visible {

@@ -102,7 +102,6 @@ import {
 import { isLoopbackPreviewServerUp } from "./preview-navigation";
 import * as fsWatcher from "./fs-watcher";
 import type { StreamGrepHandle } from "./search/grep";
-import { remoteStreamGrep } from "./remote/remote-search";
 import { listEvents, subscribeToEvents } from "./orchestration/event-log";
 import type {
   SavedWorkflow,
@@ -4233,7 +4232,9 @@ export function registerIpc(): void {
       const searchId = `search-${Date.now().toString(36)}-${(searchCounter++).toString(36)}`;
       const hitChannel = `search:hit:${searchId}`;
       const doneChannel = `search:done:${searchId}`;
-      const start = remote ? remoteStreamGrep : (await import("./search/grep")).streamGrep;
+      const start = remote
+        ? (await import("./remote/remote-search")).remoteStreamGrep
+        : (await import("./search/grep")).streamGrep;
       const handle = start(
         opts,
         // streamGrep batches hits, so each message carries an array — keeps

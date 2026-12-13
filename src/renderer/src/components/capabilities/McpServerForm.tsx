@@ -189,24 +189,26 @@ function Availability({
   return (
     <div style={{ ...panelStyle, gap: 12 }}>
       <div style={fieldLabelStyle}>Where it is available</div>
-      <div style={choiceGroupStyle} role="group" aria-label="Legacy runner">
-        <span style={choiceCaptionStyle}>Legacy runner</span>
-        <Check
-          checked={editor.cora}
-          onChange={(cora) => set("cora", cora)}
-          label="Manager"
-          hint="Available to the manager on its next turn."
-        />
-        <Check
-          checked={editor.workers}
-          onChange={(workers) => set("workers", workers)}
-          label="Pi workers"
-          hint="Available to Pi workers from their next launch."
-        />
-        <span style={fieldHintStyle}>
-          These two apply in every workspace where a server named {editor.name.trim() || "like this"} is defined.
-        </span>
-      </div>
+      <details open={editor.cora || editor.workers}>
+        <summary style={{ ...choiceCaptionStyle, cursor: "pointer" }}>Legacy job access</summary>
+        <div style={choiceGroupStyle} role="group" aria-label="Legacy runner">
+          <Check
+            checked={editor.cora}
+            onChange={(cora) => set("cora", cora)}
+            label="Manager"
+            hint="Available to the manager on its next turn."
+          />
+          <Check
+            checked={editor.workers}
+            onChange={(workers) => set("workers", workers)}
+            label="Pi workers"
+            hint="Available to Pi workers from their next launch."
+          />
+          <span style={fieldHintStyle}>
+            These two apply in every workspace where a server named {editor.name.trim() || "like this"} is defined.
+          </span>
+        </div>
+      </details>
 
       {editor.mode === "add" ? (
         <div style={choiceGroupStyle}>

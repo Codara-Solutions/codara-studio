@@ -208,7 +208,7 @@ test("the focused tab's thread: Your move, his words right, one answer left with
   assert.deepEqual(await page.locator('[data-testid="catch-up-prompt"]').allTextContents(), ["Did the release work?", "Is the cache per user?"]);
   assert.deepEqual(await page.locator('[data-testid="catch-up-answer"]').evaluateAll((nodes) => nodes.map((node) => node.dataset.state)), ["done", "answered"]);
   assert.deepEqual(await page.locator(".catch-up__verdict strong").allTextContents(), ["Releasing now.", "No, it is shared."]);
-  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["+ NewIt's live and healthy: three checks pass."]);
+  assert.deepEqual(await page.locator('[data-testid="catch-up-new"]').allTextContents(), ["UpdateIt's live and healthy: three checks pass."]);
   assert.equal(await page.locator('[data-testid="catch-up-quiet"]').textContent(), "2 quiet updates");
   assert.equal(await page.locator('[data-testid="catch-up-running"] .catch-up__strip-text').textContent(), "Nothing running");
   assert.equal(await page.locator('[data-testid="catch-up-count"]').textContent(), "1");
@@ -266,21 +266,21 @@ test("one scroll: an ask swapped for a longer one, the count unchanged, still br
   await page.close();
 });
 
-test("a Failed answer: the + New line that failed is in the danger colour, the one before it stays green", async (browser, directory) => {
+test("a Failed answer: only the failing update has a danger marker", async (browser, directory) => {
   const updates = [
     { at: now - 6 * MIN, line: "The search index is built too." },
     { at: now - 4 * MIN, line: "The link check failed on two pages." },
   ];
   const page = await openPage(browser, directory, [pane("a", [exchange("ask@9", "Deploy the docs site.", "Deployed the docs site; the pages load.", now - 9 * MIN, { updates })])]);
-  await page.addStyleTag({ content: ":root { --ok: rgb(0, 160, 0); --danger: rgb(220, 0, 0); }" });
+  await page.addStyleTag({ content: ":root { --rule: rgb(90, 90, 90); --danger: rgb(220, 0, 0); }" });
   await page.locator('[data-testid="catch-up-new"]').first().waitFor({ timeout: 5_000 });
   assert.equal(await page.locator('[data-testid="catch-up-answer"]').getAttribute("data-state"), "failed");
   const colours = await page.locator('[data-testid="catch-up-new"]').evaluateAll((nodes) =>
-    nodes.map((node) => [getComputedStyle(node).borderLeftColor, getComputedStyle(node.querySelector(".catch-up__new-mark")).color]),
+    nodes.map((node) => getComputedStyle(node).borderLeftColor),
   );
   assert.deepEqual(colours, [
-    ["rgb(0, 160, 0)", "rgb(0, 160, 0)"],
-    ["rgb(220, 0, 0)", "rgb(220, 0, 0)"],
+    "rgb(90, 90, 90)",
+    "rgb(220, 0, 0)",
   ]);
   await page.close();
 });
@@ -303,6 +303,39 @@ test("switching tabs follows focus, an editor gets the workspace overview, press
   await page.close();
 });
 
+test("a brief puts the decision first, opens earlier updates on demand and jumps to their source", async (browser, directory) => {
+  const highlights = [
+    { kind: "request", text: "Check the layout.", at: now - 7 * MIN },
+    { kind: "update", text: "Found a clipped row.", at: now - 6 * MIN },
+    { kind: "request", text: "Please include the split pane.", at: now - 5 * MIN },
+    { kind: "update", text: "The last row now fits.", checks: "Six sizes passed.", at: now - 4 * MIN },
+  ];
+  const page = await openPage(browser, directory, [
+    { ...pane("a", A, [ASK]), runtime: "codex", highlights },
+    { ...pane("b", B), runtime: "antigravity" },
+  ]);
+  const brief = page.getByTestId("catch-up-brief");
+  await brief.waitFor({ timeout: 5000 });
+  assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
+  assert.match(await brief.innerText(), /Six sizes passed\./);
+  assert.match(await brief.innerText(), /Please include the split pane\./);
+  assert.doesNotMatch(await brief.innerText(), /Found a clipped row/);
+  assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
+    node.getBoundingClientRect().top < document.querySelector(".catch-up__brief").getBoundingClientRect().top));
+  await brief.getByRole("button", { name: "Show 1 earlier update" }).click();
+  await brief.getByText("Found a clipped row.").click();
+  assert.deepEqual(await page.evaluate(() => window.__reveals), [["pane-a", ["Found a clipped row."]]]);
+  await page.getByText("Turn details").click();
+  await page.getByText("Did the release work?").waitFor({ timeout: 5000 });
+  await page.evaluate(() => window.__focus("pane-b"));
+  await brief.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
+  await page.evaluate(() => window.__focus("pane-a"));
+  await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
+  await brief.getByText("Check the layout.").waitFor({ timeout: 5000 });
+  await page.close();
+});
+
 test("a split and chat follow focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
   const leaf = (id, session, view) => ({ kind: "leaf", paneId: id, agentView: view, agentSession: { runtime: "pi", sessionId: session, active: true } });
   const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
@@ -314,7 +347,7 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.locator('[data-testid="catch-up-thread"]').hover();
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, second));
   await page.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5_000 });
-  await page.locator('[data-testid="catch-up-away"]').waitFor({ timeout: 5_000 });
+  await page.getByTestId("catch-up-brief").getByText("1 new").first().waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("Did the release work?").count(), 0);
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
   await page.locator('[data-testid="catch-up-calm"]').waitFor({ timeout: 5_000 });
@@ -339,9 +372,11 @@ test("a pin copies only the displayed literal on click and dismisses without sen
     await page.addStyleTag({ content: "#root { background:var(--panel); }" });
     await page.locator("#root").screenshot({ path: path.join(process.env.CATCH_UP_SHOTS, "session.png") });
   }
-  await card.getByRole("button", { name: "Copy" }).click();
+  const height = await card.evaluate((node) => node.offsetHeight);
+  await card.getByRole("button", { name: "Copy text", exact: true }).click();
   assert.equal(await page.evaluate(() => window.__copied), pin.copy);
-  await card.getByText("Copied").waitFor({ timeout: 5_000 });
+  await card.getByRole("button", { name: "Copied", exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await card.evaluate((node) => node.offsetHeight), height, "copying must not push the pin under the status strip");
   await card.getByRole("button", { name: "Dismiss" }).click();
   await card.waitFor({ state: "detached", timeout: 5_000 });
   assert.deepEqual(await page.evaluate(() => window.__dismissed), ["ws-1", { paneId: "pane-a", key: pin.key }]);

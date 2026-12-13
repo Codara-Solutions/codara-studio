@@ -13,7 +13,8 @@ import AccountCard, {
   type AccountCardActions,
   type AccountCardView,
 } from "./AccountCard";
-import { RuntimeMark } from "./BrandMarks";
+import { RuntimeMark, type BrandRuntime } from "./BrandMarks";
+import { AntigravityAccountGroup, type AntigravityAccountView } from "./settings/SessionAccounts";
 
 /**
  * One provider group: the descriptor that names it, its cards, and the
@@ -47,6 +48,7 @@ export interface AccountProviderView {
 }
 
 export interface AccountActions extends AccountCardActions {
+  antigravity: AntigravityAccountView;
   onBeginAdd: (provider: PiSubscriptionProvider) => void;
   onAddLabel: (label: string) => void;
   /** Start the one sign-in that writes both halves of a new account. */
@@ -57,6 +59,41 @@ export interface AccountActions extends AccountCardActions {
   onDismissSystemOffer: (provider: PiSubscriptionProvider) => void;
   /** New sessions use the CLI's own login; nothing of it is written. */
   onUseSystemLogin: (provider: PiSubscriptionProvider) => void;
+}
+
+function AccountOption({ runtime, name, subtitle, disabled, onClick }: {
+  runtime: BrandRuntime;
+  name: string;
+  subtitle: React.ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const brand = agentBrandColor(runtime);
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected="false"
+      className="spark-menu-item st-acct-picker__option"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span
+        aria-hidden
+        className="st-acct-picker__mark"
+        style={{ color: brand, background: `color-mix(in oklch, ${brand} 14%, transparent)` }}
+      >
+        <RuntimeMark runtime={runtime} size={18} />
+      </span>
+      <span className="st-acct-picker__option-text">
+        <span className="st-acct-picker__option-name">{name}</span>
+        <span className="st-acct-picker__option-sub">{subtitle}</span>
+      </span>
+      <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="st-chevron">
+        <path d="M9 6l6 6-6 6" />
+      </svg>
+    </button>
+  );
 }
 
 export function AccountAddPicker({
@@ -76,10 +113,9 @@ export function AccountAddPicker({
   const selectedFamily = selectedView
     ? familyForRuntime(selectedView.descriptor.runtime)
     : null;
-  // Every account is one browser sign-in that writes both halves, so the
-  // picker has no destination step: choose the provider, then sign in.
+  // The local Google login remains available without the Pi runtime.
   const providerDisabled = (view: AccountProviderView) => view.disabled || view.busy;
-  const disabled = providers.every(providerDisabled);
+  const disabled = providers.some((view) => view.busy);
 
   const close = () => {
     if (selectedProvider) actions.onCancelAdd();
@@ -192,43 +228,27 @@ export function AccountAddPicker({
               className="st-acct-picker__list"
             >
               {providers.map((view) => {
-                const { runtime, provider, label, cliLabel, brand: brandRuntime } =
-                  view.descriptor;
-                const family = familyForRuntime(runtime);
-                const brand = agentBrandColor(brandRuntime);
-                const unavailable = providerDisabled(view);
+                const { runtime, provider, label, cliLabel } = view.descriptor;
                 return (
-                  <button
+                  <AccountOption
                     key={provider}
-                    type="button"
-                    role="option"
-                    aria-selected="false"
-                    className="spark-menu-item st-acct-picker__option"
-                    disabled={unavailable}
+                    runtime={runtime}
+                    name={familyForRuntime(runtime).displayName}
+                    subtitle={<>{label} · Studio and {cliLabel}</>}
+                    disabled={providerDisabled(view)}
                     onClick={() => choose(view)}
-                  >
-                    <span
-                      aria-hidden
-                      className="st-acct-picker__mark"
-                      style={{
-                        color: brand,
-                        background: `color-mix(in oklch, ${brand} 14%, transparent)`,
-                      }}
-                    >
-                      <RuntimeMark runtime={runtime} size={18} />
-                    </span>
-                    <span className="st-acct-picker__option-text">
-                      <span className="st-acct-picker__option-name">{family.displayName}</span>
-                      <span className="st-acct-picker__option-sub">
-                        {label} · Studio and {cliLabel}
-                      </span>
-                    </span>
-                    <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="st-chevron">
-                      <path d="M9 6l6 6-6 6" />
-                    </svg>
-                  </button>
+                  />
                 );
               })}
+              <AccountOption
+                runtime="antigravity"
+                name="Antigravity"
+                subtitle="Google · Login on this computer"
+                onClick={() => {
+                  finish();
+                  actions.antigravity.manage();
+                }}
+              />
             </div>
           ) : (
             <form
@@ -425,6 +445,7 @@ export default function AccountCards({
           actions={actions}
         />
       ))}
+      <AntigravityAccountGroup view={actions.antigravity} />
       <p className="st-acct-footnote">
         MCP servers that need a sign-in must be connected once in each Codara account.
       </p>

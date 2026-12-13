@@ -6,7 +6,6 @@ import { IS_WINDOWS } from "../../shortcuts/platform";
 import Markdown from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
-import CapabilitiesButton from "../chat/composer/CapabilitiesButton";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
@@ -54,7 +53,9 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
   const [output, setOutput] = useState("");
   const [draft, setDraft] = useState(() => initialDraft?.current ?? "");
   const [error, setError] = useState("");
-  const [sending, setSending] = useState(false);
+  const [operation, setOperation] = useState<"send" | "rewind" | null>(null);
+  const sending = operation !== null;
+  const [confirmUndo, setConfirmUndo] = useState<{ identity: string; revision: number } | null>(null);
   const [pinned, setPinned] = useState(true);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
@@ -74,7 +75,14 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
   const changed = draft && draftOwner && identity && draftOwner !== identity;
   const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
   const canSend = !notice && snapshot?.state === "idle" && !!identity && !!draft.trim() && !sending;
-  const fallback = runtime === "antigravity" || !messages.length;
+  const fallback = !messages.length;
+  const lastPrompt = messages.findLast((message) => message.role === "user");
+  const canUndo = !IS_WINDOWS && (runtime === "codex" || runtime === "claude") && !!lastPrompt &&
+    !!identity && !!snapshot?.revision && !snapshot.refusal && snapshot.state === "idle" && !sending && !draft;
+  const confirming = canUndo && !!confirmUndo && confirmUndo.identity === identity && confirmUndo.revision === snapshot.revision;
+  useEffect(() => {
+    if (!confirming) setConfirmUndo(null);
+  }, [confirming]);
 
   // A new CLI often discloses its session id only after the person starts
   // typing. Keep the draft, clear the old thread and verify its owner again.
@@ -112,7 +120,9 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
           next.refusal === prior.refusal && next.activity === prior.activity) return prior;
         return { ...next, messages: prior.messages };
       });
-      const text = !next?.identity || next.refusal || !next.revision ? screen(paneId) : "";
+      // The PTY includes the agent's prompt, status line and any unsent text.
+      // Only a runtime without a transcript needs that fallback.
+      const text = runtime === "antigravity" && next?.identity && !next.refusal && !next.revision ? screen(paneId) : "";
       setOutput(text);
       if (next?.identity && next.state === "idle") {
         setSubmissions((previous) => {
@@ -159,7 +169,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
       const row = findRevealRow(nodes.map((node) => ({ text: node.textContent ?? "", wrapped: false })), detail.needles);
       const match = row && nodes[row.row];
       if (!match) return detail.reply("off-screen");
-      match.querySelector<HTMLButtonElement>('[aria-expanded="false"]')?.click();
+      match.querySelector<HTMLButtonElement>('.cora-user-more[aria-expanded="false"]')?.click();
       match.scrollIntoView({ block: "center" });
       match.animate([{ background: "var(--accent-glow)" }, { background: "transparent" }], 1400);
       detail.reply("shown");
@@ -171,13 +181,13 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
   async function submit(stop: boolean) {
     if (!identity || sending || (stop ? !working : !canSend)) return;
     const text = plainTerminalText(draft).trim();
-    const before = screen(paneId);
+    const before = runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
-    setSending(true);
+    setOperation("send");
     const target = { paneId, runtime, sessionId, identity };
     const refusal = await window.spark.paneChat.act(stop ? { ...target, kind: "stop" } : { ...target, kind: "send", text })
       .catch(() => "Delivery could not be confirmed. Check Terminal.");
-    setSending(false);
+    setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
     onUserInput();
@@ -188,11 +198,37 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
     setSubmissions((previous) => [...previous.slice(-19), { identity, prompt: text, before }]);
   }
 
+  async function undo() {
+    if (!confirming || !lastPrompt || !confirmUndo) return;
+    request.current++;
+    setOperation("rewind");
+    setConfirmUndo(null);
+    const refusal = await window.spark.paneChat.act({ paneId, runtime, sessionId, ...confirmUndo, kind: "rewind" })
+      .catch(() => "Couldn’t confirm the rewind. Check Terminal.");
+    setOperation(null);
+    setError(refusal ?? "");
+    if (refusal) return;
+    if (runtime === "claude") return onTerminal();
+    setDraft(lastPrompt.text);
+    setDraftOwner(confirmUndo.identity);
+    setSubmissions([]);
+    setPinned(true);
+    composer.current?.focus({ preventScroll: true });
+  }
+
   if (!open) return null;
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
   const recorded = messages.some((message) => message.role === "user" && message.text.trim() === pending?.prompt);
-  const live = !!output && (notice || !snapshot?.identity || fallback && (!pending?.output || working));
+  const live = fallback && !!output && (!pending?.output || working);
+  const undoAction = canUndo && !pending && <button type="button" className="pane-chat-undo"
+    aria-expanded={confirming} onClick={() => setConfirmUndo(confirming ? null : { identity, revision: snapshot.revision! })}>
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+      strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5.5 2.5 2 6l3.5 3.5M2 6h7.5a4 4 0 0 1 4 4v2"/>
+    </svg>
+    {runtime === "claude" ? "Rewind in Terminal" : "Undo last turn"}
+  </button>;
   return (
     <section className="pane-chat cora-conversation" aria-label={label + " chat"}>
       <div className="pane-chat-log" ref={log} onScroll={(event) => {
@@ -202,16 +238,13 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
         <div ref={body} className="pane-chat-body">
           {messages.map((message, index) => (
             <article key={index + ":" + message.at} aria-label={message.role === "user" ? "You" : label}>
-              {message.role === "user" ? <UserMessage text={message.text} /> : <>
-                <div className="pane-chat-author">
-                  <SessionAgentMark agent={runtime} size={15} />
-                  <strong>{label}</strong>
-                  {message.at != null && Number.isFinite(new Date(message.at).getTime()) &&
-                    <time dateTime={new Date(message.at).toISOString()}>{shortTime.format(message.at)}</time>}
-                  <CopyMessageControl text={message.text} />
-                </div>
-                <Markdown text={message.text} />
-              </>}
+              {message.role === "user" ? <UserMessage text={message.text} /> : <Markdown text={message.text} />}
+              <div className={"pane-chat-author" + (message.role === "user" ? " is-user" : "")}>
+                {message.at != null && Number.isFinite(new Date(message.at).getTime()) &&
+                  <time dateTime={new Date(message.at).toISOString()}>{shortTime.format(message.at)}</time>}
+                <CopyMessageControl text={message.text} />
+                {index === messages.length - 1 && undoAction}
+              </div>
             </article>
           ))}
           {!fallback && !recorded && pending && <UserMessage text={pending.prompt} />}
@@ -222,14 +255,26 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
               <pre>{turn.output}</pre>
             </article>}
           </React.Fragment>)}
-          {!messages.length && !pending && !live && <div className="pane-chat-empty">{IS_WINDOWS ? "Waiting for messages from " + label + "…" : "Message " + label + " in this session."}</div>}
-          {live && <article><small>Live terminal</small><pre>{output}</pre></article>}
+          {snapshot && !messages.length && !pending && <div className="pane-chat-empty">
+            <SessionAgentMark agent={runtime} size={30} />
+            <strong>{label}</strong>
+            <span>{IS_WINDOWS ? "Waiting for messages from Terminal." : "Send a message to continue this session."}</span>
+          </div>}
+          {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}
+          {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {working && <div className="pane-chat-progress" role="status">{snapshot.activity || "Working…"}</div>}
         </div>
       </div>
       <footer>
         {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}
-        {notice && <div className="pane-chat-notice" role="status">{notice}
+        {confirming && <div className="pane-chat-notice" role="group" aria-label="Confirm rewind">
+          <span>{runtime === "claude" ? "Choose a message and what to restore in Claude Code’s rewind menu."
+            : "Move your last message back to the composer and remove the reply? Files stay as they are."}</span>
+          <button type="button" onClick={() => setConfirmUndo(null)}>Cancel</button>
+          <button type="button" onClick={() => void undo()}>{runtime === "claude" ? "Open rewind menu" : "Undo"}</button>
+        </div>}
+        {notice && <div className="pane-chat-notice" role="status"><span>{notice}</span>
+          {error && <button type="button" onClick={() => setError("")}>Dismiss</button>}
           {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
           <button type="button" onClick={onTerminal}>Open Terminal</button>
         </div>}
@@ -237,7 +282,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
           <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />
           <div className="pane-chat-author">Copy draft to Terminal<CopyMessageControl text={draft} /></div>
         </div> : <div className="pane-chat-editor">
-          <textarea data-pane-chat-composer="" ref={composer} rows={2} maxLength={32000} readOnly={sending}
+          <textarea data-pane-chat-composer="" ref={composer} rows={1} title="Enter to send, Shift + Enter for a new line" maxLength={32000} readOnly={sending}
             value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
             onChange={(event) => {
               setDraft(event.target.value);
@@ -245,13 +290,18 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
               setError("");
             }}
             onKeyDown={(event) => {
+              if (event.key === "Escape" && confirming) {
+                event.preventDefault();
+                setConfirmUndo(null);
+                return;
+              }
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
               if (!event.repeat) void submit(false);
             }} />
           <div className="pane-chat-controls">
-            <CapabilitiesButton onOpen={() => window.dispatchEvent(new CustomEvent("spark:open-capabilities"))} />
-            <span>Shift + Enter for a new line</span>
+            <SessionAgentMark agent={runtime} size={15} />
+            <span>{label}</span>
             <button type="button" title={working ? "Stop generation" : "Send message"} aria-label={working ? "Stop generation" : "Send message"}
               disabled={working ? sending || !identity || !!snapshot?.refusal : !canSend} onClick={() => void submit(working)}>
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">

@@ -18,7 +18,7 @@ export function catchUpAttachment(leaf: TerminalLeaf) {
 
 export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: string) {
   if (!tabs) return null;
-  const routes = new Map<string, { key: string | null; title: string; tabId: string }>();
+  const routes = new Map<string, { key: string | null; title: string; tabId: string; chat: boolean }>();
   for (const tab of tabs) {
     if (tab.kind !== "terminal" || tab.scope?.kind === "workers") continue;
     for (const leaf of collectLeaves(tab.root)) {
@@ -26,7 +26,7 @@ export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: str
       const session = catchUpAttachment(leaf);
       if (session === null) continue;
       const key = session ? catchUpSessionKey({ workspaceId, ...session }) : null;
-      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id });
+      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id, chat: leaf.agentView === "chat" });
     }
   }
   return routes;
@@ -62,7 +62,7 @@ export function catchUpScope(
       const asks = questions.length + Number(line?.kind === "asking");
       const last = row?.asked?.at(-1);
       const text = (line?.kind === "asking" && line.text) || (questions[0] && catchUpAskLead(questions[0].text)) || line?.text ||
-        row?.pin?.text || last?.updates?.at(-1)?.line || last?.answerLine || last?.headline;
+        row?.pin?.text || row?.highlights?.at(-1)?.text || last?.updates?.at(-1)?.line || last?.answerLine || last?.headline;
       if (!tabId || !text) continue;
       const name = names.get(paneId) || route?.title || row?.title || line?.name || "Agent";
       overview.push({ paneId, tabId, name, text, asks, working: line?.kind === "running" });

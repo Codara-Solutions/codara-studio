@@ -137,7 +137,7 @@ const TAB_DESCRIPTION: Record<CapabilityTab, string> = {
 // and when each kind of change takes effect. One line at the smallest window.
 const STANDING_NOTE: Record<CapabilityTab, string> = {
   mcp: "Start a new session to use changed tools. Switching views keeps the current session.",
-  skills: "Bundled skills apply to the legacy runner. Each CLI loads its own skills.",
+  skills: "Each CLI loads skills from its own folders.",
   profiles: "Changes apply as you make them. A started chat keeps the profile it began with.",
   memory: "Memory changes apply immediately.",
   workers: "New workers use the updated model list. New models start switched off.",
@@ -267,11 +267,12 @@ export default function AgentCapabilitiesDialog({
   }, []);
 
   const refreshPreview = useCallback(() => {
+    if (!expanded) return;
     void window.spark.agents
       .piMcpPreview({ cwd: workspaceCwd })
       .then(setPreview)
       .catch(() => setPreview(null));
-  }, [workspaceCwd]);
+  }, [workspaceCwd, expanded]);
 
   const applySettings = useCallback(
     (change: (current: AppSettings) => AppSettings, success: string | null): Promise<boolean> => {
@@ -714,7 +715,7 @@ export default function AgentCapabilitiesDialog({
     void (async () => {
       try {
         const result = await window.spark.agents.importMcp({ cwd: workspaceCwd, ids });
-        const access = result.imported.length > 0
+        const access = expanded && result.imported.length > 0
           ? await applySettings(
             (settingsNow) =>
               result.imported.reduce(
@@ -726,7 +727,7 @@ export default function AgentCapabilitiesDialog({
           : true;
         const parts = [
           result.imported.length > 0
-            ? `Imported ${result.imported.join(", ")} into Codara's own list.${access ? " Legacy jobs can use them." : " Could not enable them for legacy jobs. Use the switches in their rows."}`
+            ? `Imported ${result.imported.join(", ")} into Codara's own list.${!expanded ? "" : access ? " Legacy jobs can use them." : " Could not enable them for legacy jobs. Use the switches in their rows."}`
             : "",
           result.skipped.length > 0 ? `Skipped: ${result.skipped.join(" ")}` : "",
           result.error ? `Problem: ${result.error}` : "",
@@ -842,7 +843,7 @@ export default function AgentCapabilitiesDialog({
   // ── Add and edit ───────────────────────────────────────────────────────────
   const openAdd = () => {
     setActiveTab("mcp");
-    openEditor(blankEditor(targets));
+    openEditor({ ...blankEditor(targets), cora: expanded, workers: expanded });
   };
 
   const openEdit = (group: NameGroup) => {
@@ -963,7 +964,7 @@ export default function AgentCapabilitiesDialog({
           ? " Could not enable it for legacy jobs. Use the switches in its row."
           : who
             ? ` ${who} can use it.`
-            : " Enable it to let legacy jobs use it.";
+            : "";
         const text =
           `Added ${server.name} to ${saved.join(" and ")}.` +
           access +
@@ -1292,12 +1293,13 @@ export default function AgentCapabilitiesDialog({
             ))}
           </nav>
           <button type="button" className="spark-btn" aria-expanded={expanded}
+            title="Settings for existing automations that use the Pi manager and workers"
             style={{ margin: "8px 12px" }}
             onClick={() => {
               if (legacyActive) selectTab("mcp");
               setShowLegacy(!expanded);
             }}>
-            <span aria-hidden>{expanded ? "▾" : "▸"}</span> Legacy runner
+            <span aria-hidden>{expanded ? "▾" : "▸"}</span> Legacy jobs
           </button>
         </div>
 
@@ -1366,6 +1368,7 @@ export default function AgentCapabilitiesDialog({
             <>
               {renderedTab === "mcp" ? (
                 <McpSection
+                  showLegacy={expanded}
                   hasWorkspace={Boolean(workspaceCwd)}
                   loading={assets === null && assetsError === null}
                   loadError={assets === null ? assetsError : null}
@@ -1408,6 +1411,7 @@ export default function AgentCapabilitiesDialog({
 
               {renderedTab === "skills" ? (
                 <SkillsSection
+                  showLegacy={expanded}
                   loading={assets === null && assetsError === null}
                   loadError={assets === null ? assetsError : null}
                   onRetry={refreshAssets}

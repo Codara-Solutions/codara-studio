@@ -1979,6 +1979,25 @@ async function main() {
       s = await seen("x1");
       check("Codex: after the next submit the box is read again", s.ev.composerOnScreen === "empty", s.ev);
     }
+    {
+      const framed = (text, footer) => "\x1b[?1049h\x1b[H\x1b[2J\x1b[10;1H" +
+        [RULE, "› " + text, RULE, "  GPT-6.2-Sol default · ~", footer].join("\r\n");
+      const placeholder = "\x1b[2mAsk Codex to do anything\x1b[22m";
+      out("x1", framed(placeholder, "  Browsing · ↑↓ ←→ · ↵ rewind · esc back"));
+      await notify.codexRewindScreen("x1").settled();
+      const before = notify.terminalAgentHibernationEvidence("x1").lastSubmitAt;
+      keys("x1", "\r");
+      out("x1", framed("restored prompt", ""));
+      s = await seen("x1");
+      check("Codex rewind Enter restores a draft without starting a turn",
+        s.ev.lastSubmitAt === before && shared.unsentInputBelieved(s.ev) && s.ev.composerOnScreen === "text", s.ev);
+      keys("x1", "\x15");
+      out("x1", framed(placeholder, "  ? for shortcuts"));
+      s = await seen("x1");
+      check("Codex ruled box is empty after the move to Chat", s.ev.composerOnScreen === "empty", s.ev);
+      notify.noteCodexRewindTransferred("x1");
+      check("Chat can immediately edit the transferred draft", !shared.unsentInputBelieved(notify.terminalAgentHibernationEvidence("x1")));
+    }
 
     // A runtime whose box is not read: today's rule.
     out("g1", claudeFrame([`❯ ${CARET}`]));

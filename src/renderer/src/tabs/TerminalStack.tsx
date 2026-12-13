@@ -1132,7 +1132,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         const isHiddenByZoom = zoomedPaneId !== null && !isZoomed;
         // Labelled once this tab is a real split: see the paddingTop note on
         // the pane below. Worker panes carry WorkerPaneHeader instead.
-        const labelled = renderLeaves.length > 1 && !workerTerminal && !leaf.worker;
+        const labelled = renderLeaves.length > 1 && !switchable && !workerTerminal && !leaf.worker;
         // Dock cell: the content itself is mounted by its own Stack and merely
         // positioned at this rect (dockGeometry), so all the grid renders here
         // is the card well behind it. Deliberately carries neither
@@ -1306,7 +1306,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   : undefined,
             }}
           >
-            {!placeOffScreen && isActive ? <PaneFocusRing /> : null}
+            {!placeOffScreen && isActive && renderLeaves.length > 1 ? <PaneFocusRing /> : null}
             {!placeOffScreen && isZoomed ? <PaneZoomedRing /> : null}
             {labelled ? <PaneKindLabel label="Terminal" /> : null}
             {workerTerminal && leaf.worker ? (
@@ -1415,7 +1415,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                     {IS_WINDOWS ? "Transcript" : "Chat"}
                   </button>
                 </div>
-                {workerChip && <WorkerChip worker={workerChip} />}
+                {workerChip && <WorkerStatus worker={workerChip} />}
               </div>
             ) : null}
             {runtime && leaf.agentView ? (
@@ -3463,6 +3463,19 @@ function WorkerPaneHeader({
         {tone.status}
       </span>
     </div>
+  );
+}
+
+function WorkerStatus({ worker }: { worker: TerminalLeafWorker }) {
+  const tone = deriveChipTone(worker);
+  const agent = worker.runtime === "claude" ? "Claude Code" : worker.runtime;
+  return (
+    <span role="status" className="pane-view-state" aria-live="polite">
+      <i aria-hidden style={{ background: tone.dot === "transparent" ? undefined : tone.dot,
+        border: tone.dot === "transparent" ? "1.5px solid " + workerBrandColor(worker) : undefined }} />
+      <span>{agent}</span>
+      <span>{tone.status}</span>
+    </span>
   );
 }
 

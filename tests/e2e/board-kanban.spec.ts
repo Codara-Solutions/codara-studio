@@ -80,8 +80,8 @@ test("the kanban renders cards with images, opens the card panel, and the lightb
       return run.id as string;
     }, workspaceDir);
 
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
     await page.getByRole("option", { name: /Kanban fixture/ }).click();
     await page.getByRole("tab", { name: "Kanban", exact: true }).click();
     await expect(page.locator(".spark-board")).toBeVisible();

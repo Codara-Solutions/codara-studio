@@ -124,7 +124,28 @@ function isCodexFooter(row: ScreenRow): boolean {
   return /\?\s*for\s*shortcuts/i.test(text) || CODEX_LIVE_IDENTITY.some((pattern) => pattern.test(text));
 }
 
-function readCodex(rows: readonly ScreenRow[]): ComposerReading | null {
+// Codex 0.177 encloses the live composer in rules and can show both a
+// model line and a shortcuts line beneath it.
+export function codexComposerBox(rows: readonly ScreenRow[], cols: number): { first: number; last: number } | null {
+  for (let bottom = rows.length - 2; bottom >= Math.max(2, rows.length - 4); bottom--) {
+    if (!isRule(rows[bottom], cols)) continue;
+    const footer = rows.slice(bottom + 1);
+    if (!footer.some(isCodexFooter) || footer.some((row) => row[0]?.ch === "›")) return null;
+    for (let first = bottom - 1; first >= 1; first--) {
+      if (rows[first][0]?.ch === "›" && isRule(rows[first - 1], cols)) return { first, last: bottom - 1 };
+      if (isRule(rows[first], cols)) break;
+    }
+    return null;
+  }
+  return null;
+}
+
+function readCodex(rows: readonly ScreenRow[], cols: number): ComposerReading | null {
+  const box = codexComposerBox(rows, cols);
+  if (box) {
+    if (box.last !== box.first) return "text";
+    return contentReading(rows[box.first].slice(1));
+  }
   let footer = -1;
   for (let i = rows.length - 1; i >= 0; i -= 1) {
     if (isCodexFooter(rows[i])) {
@@ -159,7 +180,7 @@ function readCodex(rows: readonly ScreenRow[]): ComposerReading | null {
 /** What the input box on these screen rows holds; null when the layout is not recognized. */
 export function readComposer(rows: readonly ScreenRow[], runtime: ComposerRuntime, cols: number): ComposerReading | null {
   if (rows.length === 0) return null;
-  return runtime === "claude" ? readClaude(rows, cols) : readCodex(rows);
+  return runtime === "claude" ? readClaude(rows, cols) : readCodex(rows, cols);
 }
 
 /** The rows on screen now, one entry per visible character (wide ones once). */

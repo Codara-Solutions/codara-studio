@@ -53,11 +53,11 @@ test("the route order is saved and cleared, and a run shows its routes", async (
     await page.waitForLoadState("domcontentloaded");
 
     await page.getByRole("button", { name: "New session", exact: true }).click();
-    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "Tools, skills and memory" }).click();
+    await page.getByRole("dialog", { name: "New session" }).getByRole("button", { name: "MCP & skills" }).click();
     const dialog = page.getByRole("dialog", { name: "Capability Center" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("tab", { name: /^Worker models/ })).toHaveCount(0);
-    await dialog.getByRole("button", { name: "Legacy runner" }).click();
+    await dialog.getByRole("button", { name: "Legacy jobs" }).click();
     await dialog.getByRole("tab", { name: /^Behavior/ }).click();
     const order = dialog.getByRole("combobox", { name: "How Cora reaches models" });
     await expect(order).toHaveValue("");
@@ -88,8 +88,8 @@ test("the route order is saved and cleared, and a run shows its routes", async (
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
 
-    await page.getByRole("button", { name: "New tab", exact: true }).click();
-    await page.getByText("Run history…", { exact: true }).click();
+    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
     await page.getByRole("option", { name: /Routed run/ }).click();
     await expect(page.getByTestId("run-transcript")).toContainText("Route it");
     await page.keyboard.press("Control+Shift+I");

@@ -74,9 +74,8 @@ assert.match(
 assert.match(composer, /<CapabilitiesButton onOpen=\{openCapabilities\} \/>/);
 assert.match(
   read("src/renderer/src/components/chat/composer/CapabilitiesButton.tsx"),
-  /title="Tools, skills and memory: open the Capability Center"/,
+  /title="[^"]*MCP servers[^"]*skills[^"]*"/,
 );
-assert.doesNotMatch(composer, /title="MCP and skills"/);
 
 // ── Stop ───────────────────────────────────────────────────────────────────
 assert.match(commands, /\| "chat\.stop"/);

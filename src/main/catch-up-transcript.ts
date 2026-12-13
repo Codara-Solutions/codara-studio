@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
-import { applyCatchUpPrompt, FINISHED_MAX, type CatchUpPane } from "@shared/catch-up";
-import { applyCatchUpAsk, catchUpAskedAt } from "@shared/catch-up-asked";
+import { applyCatchUpPrompt, catchUpLeadSentence, catchUpNoResult, catchUpRoutine, FINISHED_MAX,
+  parseCatchUpReport, type CatchUpHighlight, type CatchUpPane } from "@shared/catch-up";
+import { catchUpResultText } from "@shared/catch-up-summary";
+import { applyCatchUpAsk, catchUpAskedAt, catchUpAskedHeadline, catchUpIsOwnPrompt } from "@shared/catch-up-asked";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 import type { PaneTranscript } from "./pane-transcript";
 
@@ -35,6 +37,36 @@ function rewindAt(pane: CatchUpPane, transcript: PaneTranscript, ids: string[], 
     }
   }
   return cut;
+}
+
+function excerpt(text: string): string {
+  const words = catchUpResultText(text);
+  const chars = Array.from(words);
+  return chars.length <= 160 ? words : chars.slice(0, 159).join("").replace(/\s+\S{0,30}$/, "") + "…";
+}
+
+// Native reports close turns and own the questions. This index can advance
+// several times inside one turn without answering a question or ending work.
+function highlightsFor(tail: IndexedMessage[]): CatchUpHighlight[] {
+  const lines: CatchUpHighlight[] = [];
+  for (const { role, text, at } of tail) {
+    if (!at) continue;
+    if (role === "user") {
+      if (!catchUpIsOwnPrompt(text)) continue;
+      const title = catchUpAskedHeadline(text.replace(/\.{2,}(?=\s)/g, "…"));
+      if (title) lines.push({ kind: "request", text: title, at });
+      continue;
+    }
+    const prose = text.slice(0, 6000).replace(/```[\s\S]*?(?:```|$)/g, " ").trim();
+    if (!prose || catchUpNoResult(prose)) continue;
+    const report = parseCatchUpReport(prose);
+    const checks = excerpt(report.md.verified[0] ?? "");
+    const lead = report.structured ? report.finished[0] : catchUpLeadSentence(prose);
+    const title = excerpt(lead || checks);
+    if (!title || catchUpRoutine(title)) continue;
+    lines.push({ kind: "update", text: title, at, ...(checks && checks !== title ? { checks } : {}) });
+  }
+  return lines;
 }
 
 export function projectTranscript(
@@ -96,7 +128,27 @@ export function projectTranscript(
     if (before.pin && before.pin.at < cut) next.pin = before.pin;
   }
   if (!next) return null;
+  // Old snapshots sometimes recorded the prompt again at the exact instant
+  // Codex finished. Repair only a pair confirmed by the original turn.
+  if (next.runtime === "codex" && next.asked?.some((q) => q.prompts === 2 && q.lastAt === q.doneAt)) {
+    const asked = next.asked.map((q) => {
+      if (q.prompts !== 2 || q.lastAt !== q.doneAt || q.lastAt <= q.at) return q;
+      const i = recent.findIndex((m) => m.at === q.at && m.role === "user");
+      if (i < 0) return q;
+      const text = recent[i].text.trim();
+      const replies = recent.slice(i + 1).filter((m) => m.at && m.at <= q.lastAt);
+      if (q.text !== text + "\n\n" + text || !replies.length || replies.some((m) => m.role !== "assistant")) return q;
+      return { ...q, text, lastAt: q.at, prompts: 1 };
+    });
+    if (asked.some((entry, index) => entry !== next?.asked?.[index])) next = { ...next, asked };
+  }
   const visible = next !== before;
-  if (!visible && JSON.stringify(before?.transcriptMarks ?? []) === JSON.stringify(marks)) return null;
-  return { pane: { ...next, transcriptMarks: marks, ...(visible ? { running: [] } : {}) }, rewind, visible };
+  const unchanged = JSON.stringify(before?.transcriptMarks ?? []) === JSON.stringify(marks);
+  if (!visible && unchanged && before?.highlights && !rewind) return null;
+  // A clipped read can lose the start of a turn while tools fill the log.
+  const prefix = !transcript.complete && !rewind
+    ? before?.highlights?.filter((line) => line.at < (tail[0]?.at ?? Infinity)) ?? [] : [];
+  const highlights = [...prefix, ...highlightsFor(tail)].slice(-40);
+  const changed = JSON.stringify(before?.highlights ?? []) !== JSON.stringify(highlights);
+  return { pane: { ...next, transcriptMarks: marks, highlights, ...(visible ? { running: [] } : {}) }, rewind, visible: visible || changed };
 }

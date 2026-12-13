@@ -116,6 +116,7 @@ interface Session {
   generationId: string;
   createdAt: number;
   lastInputAt: number;
+  inputRevision?: number;
   lastOutputAt: number;
   lastAttachAt: number;
   // Working directory the pty was spawned in. Lets disposeUnderCwd find and
@@ -2350,7 +2351,13 @@ export function write(id: string, data: string, opts?: { typed?: boolean }): voi
     return;
   }
   s.lastInputAt = Date.now();
+  s.inputRevision = (s.inputRevision ?? 0) + 1;
   s.pty.write(data);
+}
+
+/** Separate writes can land in the same millisecond. */
+export function inputRevision(id: string): number {
+  return sessions.get(id)?.inputRevision ?? 0;
 }
 
 /**

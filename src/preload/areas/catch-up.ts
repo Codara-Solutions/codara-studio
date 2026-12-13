@@ -8,7 +8,7 @@ import { subscribe } from "../subscribe";
 
 export const catchUpApi = {
   /** The agent panes of one workspace and what their reports left open. */
-  list: (workspaceId: string): Promise<CatchUpPane[]> => ipcRenderer.invoke("catchUp:list", workspaceId),
+  list: (workspaceId: string, paneId?: string): Promise<CatchUpPane[]> => ipcRenderer.invoke("catchUp:list", workspaceId, paneId),
   /** Marks what the panel showed as read; returns the workspace's panes after. */
   gotIt: (workspaceId: string, seen: CatchUpSeen[]): Promise<CatchUpPane[]> =>
     ipcRenderer.invoke("catchUp:gotIt", { workspaceId, seen }),

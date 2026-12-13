@@ -112,11 +112,13 @@ const USAGE_DANGER_AT = 95;
  * The in-card meters: every window of one account on a shared grid, so the
  * labels, bars, percentages and reset times line up down the list.
  */
-function UsageMeterGrid({
+export function UsageMeterGrid({
   windows,
+  group,
   stale = false,
 }: {
   windows: ReadonlyArray<PiUsageWindow>;
+  group?: string;
   /** The last reading of an account that cannot be read right now. */
   stale?: boolean;
 }) {
@@ -124,6 +126,12 @@ function UsageMeterGrid({
     <div className={`st-meters${stale ? " is-stale" : ""}`}>
       {windows.map((usageWindow) => {
         const rounded = Math.round(usageWindow.usedPercent);
+        // A provider can report a fraction of a percent left. Only an
+        // exhausted window should read as 100% and "Limit reached".
+        const percent = usageWindow.usedPercent > 99 && usageWindow.usedPercent < 100 ? ">99"
+          : usageWindow.usedPercent > 0 && usageWindow.usedPercent < 1 ? "<1" : rounded;
+        const label = group ? `${group} ${usageWindow.label}` : usageWindow.label;
+        const reset = usageWindow.resetsAt ? `Resets ${new Date(usageWindow.resetsAt).toLocaleString()}` : undefined;
         const level =
           rounded >= USAGE_DANGER_AT ? "danger" : rounded >= USAGE_WARN_AT ? "warn" : "normal";
         return (
@@ -131,10 +139,12 @@ function UsageMeterGrid({
             <span className="st-meter__label">{usageWindow.label}</span>
             <span
               role="meter"
-              aria-valuenow={rounded}
+              aria-valuenow={usageWindow.usedPercent}
+              aria-valuetext={`${percent}% used`}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label={`${usageWindow.label} quota used`}
+              aria-label={`${label} quota used`}
+              title={reset}
               className="st-meter__track"
             >
               <span
@@ -149,11 +159,11 @@ function UsageMeterGrid({
                 }}
               />
             </span>
-            <span className="st-meter__pct">{rounded}%</span>
-            <span className="st-meter__reset">
+            <span className="st-meter__pct">{percent}%</span>
+            <span className="st-meter__reset" title={reset}>
               {level !== "normal" ? (
                 <span className="st-meter__alert">
-                  {rounded >= 100 ? "Limit reached" : "Almost used up"}
+                  {usageWindow.usedPercent >= 100 ? "Limit reached" : "Almost used up"}
                 </span>
               ) : null}
               {level !== "normal" && usageWindow.resetsIn ? ", " : null}

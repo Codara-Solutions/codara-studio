@@ -1,6 +1,6 @@
 // The Catch-up panel's wiring: the store (catch-up.ts) on the terminal
 // notifier's report feed while the setting is on, its calls, and the
-// "changed" ping, which goes out only when a turn ended or Got it was pressed.
+// "changed" ping when new highlights or reports arrive or the user acts.
 // Got it also writes the session's record under workspace-data/<ws>/catch-up.
 // Explain more sends one line to the agent (createAgentPaneDelivery), never a
 // key that interrupts; codara_catch_up_read reads the caller's own notes.
@@ -121,9 +121,11 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
   onPreferenceChange((key, prefs) => {
     if (key === "catchUpPanel") live.setEnabled(prefs.catchUpPanel !== false);
   });
-  handle("catchUp:list", async (_event, workspaceId: unknown): Promise<CatchUpPane[]> =>
-    typeof workspaceId === "string" ? live.list(workspaceId) : [],
-  );
+  handle("catchUp:list", async (_event, workspaceId: unknown, paneId?: unknown): Promise<CatchUpPane[]> => {
+    if (typeof workspaceId !== "string") return [];
+    if (typeof paneId === "string") await live.refreshVisible(workspaceId, paneId);
+    return live.list(workspaceId);
+  });
   // Every pane whose last report left a question open, for the Agents tab
   // and the rail; empty while the setting is off.
   handle("catchUp:openQuestions", async (): Promise<Record<string, string>> => catchUpOpenQuestions(live.list()));

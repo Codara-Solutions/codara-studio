@@ -1,13 +1,13 @@
 // Chat follows a single live transcript. A whole-index refresh would reread
 // every agent's history, and may be minutes behind the turn on screen.
 import { createHash } from "node:crypto";
-import type { Stats } from "node:fs";
+import { statSync, type Stats } from "node:fs";
 import { open, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, sep } from "node:path";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import { isSafeSessionId } from "@shared/session-search";
 import { latestSessionStart } from "./agent-session-registry";
-import { extractSessionUuid } from "./orchestration/codex-sessions";
+import { extractSessionUuid, locateCodexRollout } from "./orchestration/codex-sessions";
 import {
   boundHistory, projectHistory, transcriptEntry, type FileRuntime, type PaneTranscript, type TranscriptEntry,
 } from "./pane-transcript";
@@ -15,18 +15,28 @@ import { endsWithNewlineAt, readJsonlLines } from "./session-search/jsonl-reader
 import { initialTranscriptState, type IndexedMessage } from "./session-search/transcript-parsers";
 
 const READ_LIMIT = 4 * 1024 * 1024;
+const RECOVERY_LIMIT = 6 * READ_LIMIT;
+const CODEX_DAY_FILE = /[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/][^\\/]+$/;
 interface History {
   offset: number;
   boundary: string;
   entries: TranscriptEntry[];
   fromStart: boolean;
+  expanded: boolean;
   header: boolean;
   snapshot: PaneTranscript;
 }
 const tails = new Map<string, { file: Stats; history: History | null }>();
+const sources = new WeakMap<IndexedMessage[], { path: string; file: Stats }>();
 
 function unchanged(a: Stats, b: Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+
+/** A native picker may have been open while the agent appended another turn. */
+export function paneChatUnchanged(messages: IndexedMessage[]): boolean {
+  const source = sources.get(messages);
+  return !!source && unchanged(source.file, statSync(source.path));
 }
 
 // An agent can truncate and write a longer replacement between polls. Check
@@ -50,21 +60,30 @@ async function boundary(path: string, offset: number): Promise<string> {
 
 async function readHistory(
   path: string, runtime: FileRuntime, sessionId: string, size: number, previous?: History,
+  budget = READ_LIMIT, depth = 0, endOrdinal?: number,
 ): Promise<History | null> {
   const append = previous && size - previous.offset <= READ_LIMIT &&
     previous.boundary === await boundary(path, previous.offset);
-  const start = append ? previous.offset : Math.max(0, size - READ_LIMIT);
+  const start = append ? previous.offset : Math.max(0, size - budget);
   const entries = append ? previous.entries.slice() : [];
   const state = initialTranscriptState();
   state.preserveFormatting = true;
+  let base: { thread_id: string; end_byte_offset: number; end_ordinal_exclusive: number } | undefined;
+  let lastOrdinal: number | undefined;
   const { offset, skippedLines } = await readJsonlLines(path, start, {
     end: size,
     maxLineBytes: READ_LIMIT,
     skipInitialFragment: !append && start > 0 && !(await endsWithNewlineAt(path, start)),
-    onLine(line) {
+    onLine(line, endOffset) {
       try {
         const entry = transcriptEntry(line, runtime, state);
         if (entry) entries.push(entry);
+        if (runtime === "codex" && (endOffset === size && endOrdinal !== undefined ||
+            !append && start === 0 && line.includes('"session_meta"'))) {
+          const row = JSON.parse(line);
+          if (row.type === "session_meta") base = row.payload.history_base;
+          if (endOffset === size) lastOrdinal = row.ordinal;
+        }
       } catch {
         state.rejected = true;
       }
@@ -72,21 +91,53 @@ async function readHistory(
     },
   });
   if (state.rejected || state.sessionId && state.sessionId !== sessionId) return null;
-  const fromStart = boundHistory(entries) && !skippedLines && (append ? previous.fromStart : start === 0);
+  if (endOrdinal !== undefined && (offset !== size || lastOrdinal !== endOrdinal - 1)) return null;
+  let fromStart = !skippedLines && (append ? previous.fromStart : start === 0);
+  // A native Codex revert opens a new segment starting at the cut. Only
+  // follow same-session ancestors, within the original byte and tail caps.
+  if (base) {
+    const { thread_id: segmentId, end_byte_offset: end, end_ordinal_exclusive: ordinal } = base;
+    if (!isSafeSessionId(segmentId) || !Number.isSafeInteger(end) || end < 0 ||
+        !Number.isSafeInteger(ordinal) || ordinal < 0 || state.sessionId !== sessionId) return null;
+    fromStart = false;
+    if (depth < 8 && budget > size && end && ordinal && CODEX_DAY_FILE.test(path)) {
+      const codexHome = join(dirname(path), "../../../..");
+      const parent = await locateCodexRollout({ sessionId, codexHome, segmentId, transcriptPath: path });
+      if (parent && parent.path !== path && parent.largestSize >= end) {
+        const prefix = await readHistory(parent.path, runtime, sessionId, end, undefined, budget - size, depth + 1, ordinal);
+        if (prefix) {
+          entries.unshift(...prefix.entries);
+          fromStart = prefix.fromStart && prefix.header && !skippedLines;
+        }
+      }
+    }
+  }
+  fromStart = boundHistory(entries) && fromStart;
   const header = state.sessionId === sessionId || !!(append && previous.header);
   const snapshot = projectHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)));
-  return { entries, fromStart, header, offset, boundary: await boundary(path, offset), snapshot };
+  const expanded = append ? previous.expanded : budget > READ_LIMIT;
+  return { entries, fromStart, expanded, header, offset, boundary: await boundary(path, offset), snapshot };
 }
 
-async function readSnapshot(path: string, runtime: FileRuntime, sessionId: string): Promise<PaneTranscript | null> {
+async function readSnapshot(path: string, runtime: FileRuntime, sessionId: string, focused = false): Promise<PaneTranscript | null> {
   const file = await stat(path);
   if (!file.isFile() || !file.size) return null;
   const key = JSON.stringify([path, runtime, sessionId]);
   const prior = tails.get(key);
-  if (prior && unchanged(prior.file, file)) return prior.history?.snapshot ?? null;
+  const cached = prior && unchanged(prior.file, file);
   const growing = prior && prior.file.dev === file.dev && prior.file.ino === file.ino && file.size > prior.file.size;
-  const history = await readHistory(path, runtime, sessionId, file.size, growing ? prior.history ?? undefined : undefined);
+  let history = cached ? prior.history : await readHistory(path, runtime, sessionId, file.size, growing ? prior.history ?? undefined : undefined);
+  // A single tool call can crowd every request out of the normal tail. Only
+  // recover sparse histories on focus, once per file even as it grows.
+  if (focused && history && !history.expanded && !history.fromStart &&
+      (file.size > READ_LIMIT || runtime === "codex" && history.header) &&
+      history.snapshot.messages.filter((m) => m.role === "user").length < 4) {
+    history = await readHistory(path, runtime, sessionId, file.size, undefined, RECOVERY_LIMIT);
+  } else if (cached) return history?.snapshot ?? null;
   if (!unchanged(file, await stat(path))) return null;
+  const newer = tails.get(key);
+  if (newer?.history?.expanded && unchanged(newer.file, file)) return newer.history.snapshot;
+  if (history) sources.set(history.snapshot.messages, { path, file });
   tails.delete(key);
   if (tails.size >= 24) tails.delete(tails.keys().next().value!);
   tails.set(key, { file, history });
@@ -129,15 +180,23 @@ async function livePath(paneId: string, runtime: FileRuntime, id: string): Promi
 }
 
 export async function paneTranscript(
-  paneId: string, runtime: PublicAgentRuntime, sessionId: string,
+  paneId: string, runtime: PublicAgentRuntime, sessionId: string, focused = false,
 ): Promise<PaneTranscript | null> {
   if (runtime === "antigravity" || !isSafeSessionId(sessionId)) return null;
   const path = await livePath(paneId, runtime, sessionId).catch(() => null);
-  return path ? readSnapshot(path, runtime, sessionId).catch(() => null) : null;
+  return path ? readSnapshot(path, runtime, sessionId, focused).catch(() => null) : null;
+}
+
+/** A shared daemon owns the descriptors for a Codex TUI launched with resume. */
+export async function newestResumedRollout(paneId: string, sessionId: string): Promise<string | null> {
+  const path = await livePath(paneId, "codex", sessionId);
+  if (!path || !CODEX_DAY_FILE.test(path)) return null;
+  const codexHome = join(dirname(path), "../../../..");
+  return (await locateCodexRollout({ sessionId, codexHome }))?.path ?? null;
 }
 
 export async function paneChatMessages(
   paneId: string, runtime: PublicAgentRuntime, sessionId: string,
 ): Promise<IndexedMessage[]> {
-  return (await paneTranscript(paneId, runtime, sessionId))?.messages ?? [];
+  return (await paneTranscript(paneId, runtime, sessionId, true))?.messages ?? [];
 }
