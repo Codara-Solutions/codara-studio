@@ -12,9 +12,7 @@
 //      it is the selection, and fences the output so backticks inside cannot
 //      end it.
 //   3. A pane's reader is replaced and removed only by its own registration.
-//   4. A plain click opens the link menu, Ctrl or Cmd+click opens the link,
-//      a drag or another button does nothing, and the setting turns the menu
-//      off.
+//   4. Only tab links skip the chooser. A drag or another button does nothing.
 //   5. The menu offers only what main can open for the scheme.
 //
 //   node scripts/test-terminal-context.cjs
@@ -152,14 +150,13 @@ async function main() {
   // 4. Click rules.
   {
     const click = (input) =>
-      links.resolveTerminalLinkClick({ menuEnabled: true, hasSelection: false, button: 0, ...input });
+      links.resolveTerminalLinkClick({ isTabLink: false, hasSelection: false, button: 0, ...input });
     assert.equal(click({}), "menu");
-    assert.equal(click({ ctrlKey: true }), "open");
-    assert.equal(click({ metaKey: true }), "open");
-    assert.equal(click({ ctrlKey: true, hasSelection: true }), "open", "a modifier click always opens");
+    assert.equal(click({ ctrlKey: true }), "menu");
+    assert.equal(click({ metaKey: true }), "menu");
     assert.equal(click({ hasSelection: true }), "ignore", "a drag over a link selects, it does not open");
-    assert.equal(click({ menuEnabled: false }), "open", "the setting restores a plain click opening");
-    assert.equal(click({ menuEnabled: false, hasSelection: true }), "ignore");
+    assert.equal(click({ isTabLink: true }), "open", "a tab has only one destination");
+    assert.equal(click({ isTabLink: true, hasSelection: true }), "ignore");
     assert.equal(click({ button: 1 }), "ignore");
     assert.equal(click({ button: 2, ctrlKey: true }), "ignore");
     assert.equal(click({ button: undefined }), "menu");
@@ -177,7 +174,7 @@ async function main() {
     assert.equal(follows("javascript:alert(1)"), false);
     assert.equal(follows("not a url"), false);
   }
-  console.log("ok 4 a plain click asks, a modifier click opens, a drag does nothing");
+  console.log("ok 4 web links always ask, tab links open, a drag does nothing");
 
   // 5. Menu rows.
   {

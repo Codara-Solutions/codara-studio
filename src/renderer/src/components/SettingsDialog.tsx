@@ -1573,7 +1573,7 @@ function BrowserSettings() {
         <SettingsSection title="Links">
           <SelectRow
             title="Open links in"
-            desc="Where links in terminals, Chat, markdown and GitHub open. Local files and Open in Codara browser actions stay in Codara."
+            desc="Used for links in GitHub panels and Markdown previews. Terminals, Chat, Catch-up and Results always ask which browser to use."
             setting="link-open-target"
             width={190}
             value={preferences.linkOpenTarget ?? "system"}
@@ -1584,8 +1584,8 @@ function BrowserSettings() {
             onChange={(v) => void setPreference("linkOpenTarget", v as LinkOpenTarget)}
           />
           <ToggleRow
-            title="Ask where terminal links open"
-            desc={`A click on a terminal link offers Codara browser, default browser or copy. ${IS_MAC ? "Cmd" : "Ctrl"}+click skips the menu. Off opens links on a plain click.`}
+            title="Ask where notification links open"
+            desc={`A web link in a notification offers both browsers and Copy link. ${IS_MAC ? "Cmd" : "Ctrl"}+click or turning this off uses the browser above.`}
             {...bindToggle("terminalLinkMenu", preferences, setPreference)}
           />
           <ToggleRow

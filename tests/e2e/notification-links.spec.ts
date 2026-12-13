@@ -9,7 +9,7 @@ import { join } from "node:path";
 const { rpcRaw } = require("../../cli/lib/rpc.cjs");
 
 // A notification about something on the web (a pull request, a push, a CI
-// run) opens it the way a terminal link does: a plain press shows the link
+// run) keeps a shortcut to the saved browser. A plain press shows the link
 // menu (Codara browser, default browser, copy), Ctrl or Cmd+press opens it
 // where Settings says links open, and with the link menu off a plain press
 // opens it at once. A row without a link still goes to its pane or
@@ -248,7 +248,7 @@ async function pressRow(target: Locator, modifier?: "Control" | "Meta"): Promise
 
 test.describe.configure({ mode: "serial" });
 
-test("a notification with a link opens it like a terminal link", async () => {
+test("notification links offer both browsers and respect notification shortcuts", async () => {
   test.setTimeout(180_000);
   const server: Server = createServer((req, res) => {
     const body = PAGES[req.url ?? "/"];

@@ -8,6 +8,7 @@ const { renderToStaticMarkup } = require("react-dom/server");
 
 const { outputFiles } = esbuild.buildSync({
   entryPoints: [path.join(__dirname, "../src/renderer/src/components/Terminal/ChatPullRequest.tsx")],
+  tsconfig: path.join(__dirname, "../tsconfig.web.json"),
   write: false, platform: "node", format: "cjs", bundle: true, jsx: "automatic",
   external: ["react"], loader: { ".css": "empty" },
 });

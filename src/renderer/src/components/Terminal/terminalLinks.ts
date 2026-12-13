@@ -5,24 +5,17 @@ export type TerminalLinkClick = "menu" | "open" | "ignore";
 
 export interface TerminalLinkClickInput {
   button?: number;
-  ctrlKey?: boolean;
-  metaKey?: boolean;
-  /** The link menu setting (on by default). */
-  menuEnabled: boolean;
+  isTabLink: boolean;
   /** Text was selected when the click ended: the user dragged, not clicked. */
   hasSelection: boolean;
 }
 
 export function resolveTerminalLinkClick(input: TerminalLinkClickInput): TerminalLinkClick {
   if (input.button !== undefined && input.button !== 0) return "ignore";
-  // Ctrl+click on Windows and Linux, Cmd+click on a Mac, as in VS Code and
-  // iTerm2. Either modifier is accepted everywhere, like file links, so a Mac
-  // user on a Windows keyboard gets the same result.
-  if (input.ctrlKey || input.metaKey) return "open";
   // xterm activates a link when the mouse goes down and up inside it, which a
   // drag selecting part of the URL also does.
   if (input.hasSelection) return "ignore";
-  return input.menuEnabled ? "menu" : "open";
+  return input.isTabLink ? "open" : "menu";
 }
 
 /**

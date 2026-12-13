@@ -1456,9 +1456,8 @@ export interface AppPreferences {
   // Whether a browser zoom stays with its tab ("tab", the default) or with
   // the page's site, for every tab and after a restart ("site").
   browserZoomScope?: BrowserZoomScope;
-  // A plain click on a terminal link opens a small menu (Codara browser,
-  // default browser, copy); Ctrl or Cmd+click opens it per linkOpenTarget.
-  // Off: a plain click opens it straight away. Default on.
+  // Notification links keep the old preference key. Off or Ctrl/Cmd+click
+  // uses linkOpenTarget. Terminal and conversation links always ask.
   terminalLinkMenu?: boolean;
   // Quick Open (Mod+P) also lists matching files anywhere in the home folder,
   // below the workspace's own. Default on.

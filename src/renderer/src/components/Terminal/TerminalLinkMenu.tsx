@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLinkIcon, GlobeIcon } from "../icons";
 import { IS_MAC } from "../../shortcuts/platform";
@@ -10,15 +10,38 @@ import {
   type TerminalLinkActionId,
 } from "./terminalLinks";
 
-// The small menu a plain click on a terminal link opens: Codara's browser,
-// the default browser, or the clipboard. Ctrl+click (Cmd+click on a Mac)
-// skips it and opens the link where Settings says links open.
-
 export interface TerminalLinkMenuRequest {
   url: string;
   /** Where the click landed, in viewport pixels. */
   x: number;
   y: number;
+}
+
+/** A web link in an answer or its results always offers both browsers. */
+export function useConversationLinks(onAction?: (id: TerminalLinkActionId) => void) {
+  const [menu, setMenu] = useState<(TerminalLinkMenuRequest & { trigger: Element }) | null>(null);
+  const onLink = useCallback((event: MouseEvent, url: string) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const trigger = event.currentTarget;
+    // A keyboard click has no pointer position. Anchor it to the control instead.
+    const rect = trigger.getBoundingClientRect();
+    const at = event.detail === 0 ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY };
+    setMenu({ url, trigger, ...at });
+  }, []);
+  const close = () => setMenu(null);
+  const menuNode = menu && (
+    <TerminalLinkMenu
+      request={menu}
+      dialog={menu.trigger.closest<HTMLDialogElement>("dialog[open]")}
+      onAction={onAction}
+      onClose={(refocus) => {
+        close();
+        if (refocus && menu.trigger instanceof HTMLElement) menu.trigger.focus({ preventScroll: true });
+      }}
+    />
+  );
+  return { onLink, menuNode, menuOpen: menu !== null, close };
 }
 
 const EDGE_MARGIN = 8;
@@ -28,13 +51,17 @@ export function TerminalLinkMenu({
   request,
   onClose,
   onAction,
+  dialog,
+  showShortcut = false,
   zIndex = 50,
 }: {
   request: TerminalLinkMenuRequest;
-  /** `refocusTerminal`: hand the keyboard back to the pane the link was in. */
-  onClose: (refocusTerminal: boolean) => void;
+  /** Restore focus to the control or terminal that opened the menu. */
+  onClose: (refocus: boolean) => void;
   /** Told which row was chosen, after the menu closed and before it runs. */
   onAction?: (id: TerminalLinkActionId) => void;
+  dialog?: HTMLDialogElement | null;
+  showShortcut?: boolean;
   /** Above the surface the link was in (the notification panel floats at 1300). */
   zIndex?: number;
 }) {
@@ -50,6 +77,12 @@ export function TerminalLinkMenu({
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
+    // A modal makes body portals inert. Keep the menu in the dialog's DOM
+    // but above its paint containment, in viewport coordinates.
+    if (dialog && !menu.matches(":popover-open")) {
+      menu.popover = "manual";
+      menu.showPopover();
+    }
     const width = menu.offsetWidth;
     const height = menu.offsetHeight;
     const maxLeft = Math.max(EDGE_MARGIN, window.innerWidth - width - EDGE_MARGIN);
@@ -60,7 +93,7 @@ export function TerminalLinkMenu({
         ? below
         : Math.max(EDGE_MARGIN, request.y - height - POINTER_GAP);
     setPosition({ left, top });
-  }, [request.x, request.y, request.url]);
+  }, [request.x, request.y, request.url, dialog]);
 
   useEffect(() => {
     itemsRef.current[0]?.focus();
@@ -132,7 +165,7 @@ export function TerminalLinkMenu({
       onMouseDown={(event) => event.stopPropagation()}
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
-      style={{ position: "fixed", left: position.left, top: position.top, zIndex }}
+      style={{ position: "fixed", right: "auto", bottom: "auto", margin: 0, left: position.left, top: position.top, zIndex }}
     >
       <div
         title={request.url}
@@ -174,18 +207,20 @@ export function TerminalLinkMenu({
           {action.label}
         </button>
       ))}
-      <div
-        style={{
-          padding: "6px 8px 3px",
-          marginTop: 2,
-          borderTop: "1px solid var(--rule-soft)",
-          color: "var(--muted)",
-          fontSize: 11,
-        }}
-      >
-        {IS_MAC ? "Cmd" : "Ctrl"}+click opens links right away
-      </div>
+      {showShortcut && (
+        <div
+          style={{
+            padding: "6px 8px 3px",
+            marginTop: 2,
+            borderTop: "1px solid var(--rule-soft)",
+            color: "var(--muted)",
+            fontSize: 11,
+          }}
+        >
+          {IS_MAC ? "Cmd" : "Ctrl"}+click opens links right away
+        </div>
+      )}
     </div>,
-    document.body,
+    dialog ?? document.body,
   );
 }
