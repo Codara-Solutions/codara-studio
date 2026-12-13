@@ -207,18 +207,36 @@ you start yourself is held off too. See
 
 ## Network
 
-Packaged builds check `https://studio.codarasolutions.com` for updates and
-listen for new releases. Development builds skip the updater.
+Supported installed builds read the release manifest at
+`https://studio.codarasolutions.com/releases/` on launch, every six hours
+and after a sleep of at least 30 minutes. **Settings → About → Check for
+updates** checks immediately. Updates download automatically and install on
+quit. Development builds skip the updater.
 
-**Settings → Git → Remotes → Live GitHub events** is on by default. When
-background fetch is on, Studio sends your GitHub CLI token and up to 32
-watched repository names to `studio.codarasolutions.com/api/github/events`
-over HTTPS. The website checks access with GitHub. For repositories with the
-GitHub App installed, it can send Studio push and pull request details such
-as the author, branch, commit IDs and PR title. This can trigger a fetch
-even if you mute alerts. Turn off Live GitHub events to keep scheduled
-fetches and direct GitHub checks without this connection. The GitHub App
-stays installed until you change its settings on GitHub.
+With background fetch and push or PR alerts on, Studio uses your GitHub CLI
+login to check up to 32 repositories directly at `api.github.com`. It sends
+neither your CLI token nor the list of repositories to Codara for these
+checks. Alerts can lag behind GitHub. CI and individual PR watches have
+separate settings.
+
+**Settings → Git → Remotes → Live GitHub events** starts off, including on
+upgrade. Teams with their own HTTPS route can add instant delivery.
+
+1. Enable background fetch and live events. Forward only your webhook route
+   to `http://127.0.0.1:43941/github` while Studio is listening. Preserve the
+   original JSON bytes, GitHub event, delivery and signature headers. Your
+   route sees full webhook payloads.
+2. Under **Signed webhooks**, select a repository and create and copy its
+   signing secret. Studio encrypts it with the system keyring. Use a separate
+   secret for each repository.
+3. In that repository’s GitHub webhook settings, enter your public HTTPS
+   route and the copied secret. Choose JSON, push and pull request events.
+   The last delivery time in Studio includes GitHub’s test ping.
+
+Studio accepts signed deliveries up to 2 MiB. A delivery can trigger a targeted
+fetch even with alerts muted. Turning off live events closes the listener
+and leaves direct checks running. Manage existing GitHub App installations,
+webhooks and forwarding routes separately. Studio never changes those for you.
 
 Studio also connects to the sign-in providers you use and, if you turn on
 remote access, to the Codara relay. The Codara share service receives only

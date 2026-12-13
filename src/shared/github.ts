@@ -4,6 +4,12 @@
 
 import type { Workspace } from "./types";
 
+export interface GitHubWebhookStatus {
+  url: string | null;
+  error?: string;
+  repositories: Array<{ key: string; configured: boolean; lastDelivery: number | null }>;
+}
+
 export interface GitHubRepositoryIdentity {
   owner: string;
   name: string;

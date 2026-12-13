@@ -1544,8 +1544,10 @@ export interface AppPreferences {
   // Background auto-fetch (src/main/git-auto-fetch.ts): one `git fetch` per
   // unique repository across every local workspace, on a timer. Default on.
   gitAutoFetchEnabled?: boolean;
-  // Website event stream. Direct GitHub polling and Git fetch work without it.
+  // Optional signed local webhooks. Old installs saved the former website
+  // stream's default of true, so a new choice is required.
   githubLiveEvents?: boolean;
+  githubLiveEventsChosen?: boolean;
   // Minutes between auto-fetch passes per repository (see
   // GIT_AUTO_FETCH_INTERVAL_PRESETS). Stretched ×5 while the machine is idle.
   gitAutoFetchIntervalMinutes?: number;
@@ -1751,7 +1753,7 @@ export const DEFAULT_PREFERENCES: AppPreferences = {
   remoteAccessEnabled: false,
   machinesEnabled: true,
   gitAutoFetchEnabled: true,
-  githubLiveEvents: true,
+  githubLiveEvents: false,
   gitAutoFetchIntervalMinutes: DEFAULT_GIT_AUTO_FETCH_INTERVAL_MINUTES,
   notifyTeammatePushes: true,
   notifyPullRequests: true,

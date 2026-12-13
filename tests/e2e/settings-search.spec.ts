@@ -98,9 +98,14 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(first).toHaveAttribute("data-search-result", "Live GitHub events");
     await search.press("Enter");
     const live = settings.getByRole("switch", { name: "Live GitHub events", exact: true });
+    await expect(live).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByText(/Studio checks GitHub directly/)).toBeVisible();
+    await live.click();
     await expect(live).toHaveAttribute("aria-checked", "true");
+    await expect(settings.getByText("Signed webhooks", { exact: true })).toBeVisible();
     await live.click();
     await expect(live).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByText("Signed webhooks", { exact: true })).toHaveCount(0);
     await expect(settings.getByRole("switch", { name: "Fetch remotes in the background", exact: true }))
       .toHaveAttribute("aria-checked", "true");
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "live-github.png") });
