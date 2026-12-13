@@ -485,19 +485,18 @@
   --tab-radius: var(--radius-control);
   --terminal-pane-radius: 10px;
   --group-surface: var(--panel);
-  --group-shadow: none;
   --segment-track: var(--panel);
   --segment-face: var(--panel-2);
   --workspace-name-weight: 500;
   --workspace-selected: var(--panel-3);
   --pane-focus-edge: var(--rule-strong);
-  --accent-glow: transparent;
   --shadow-1: 0 3px 8px rgb(0 0 0 / 0.13);
   --shadow-2: 0 18px 44px rgb(0 0 0 / 0.6);
   /* These can be joined in a single comma-separated box-shadow value. */
   --lift-hi: inset 0 0 transparent;
   --well: inset 0 0 transparent;
   --raise-shadow: 0 0 transparent;
+  --group-shadow: 0 0 transparent;
 }
 
 /* Keep tab geometry fixed for the reorder planner. Each group member
@@ -574,7 +573,6 @@
   border-radius: 14px;
   box-shadow: none;
 }
-:root[data-theme="graphite"] .pane-chat-editor:focus-within { border-color: var(--rule-strong); }
 :root[data-theme="graphite"] .pane-chat-prompt {
   border-radius: var(--terminal-pane-radius);
   background: var(--panel-2);

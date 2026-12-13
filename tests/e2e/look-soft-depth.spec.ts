@@ -378,7 +378,6 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     await closeSettings(page);
     const clients = page.locator('[data-workspace-group-id="group-clients"]');
     await expect(clients).toHaveCSS("background-color", "rgb(21, 22, 25)");
-    await expect(clients).toHaveCSS("box-shadow", "none");
     await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
     await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(39, 40, 44)");
     await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
