@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { isRemotePath } from "@shared/remote";
+import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { IS_WINDOWS } from "../shortcuts/platform";
 import { TerminalPane, type TerminalPaneHandle } from "../components/Terminal/TerminalPane";
 import "../components/Terminal/pane-chat.css";
@@ -2620,7 +2621,7 @@ function PaneToolbar({
     };
   }, [menuOpen]);
 
-  // Close on outside click / Escape. The menu is portaled out of the filtered
+  // Close on outside click / Escape. The menu is portaled out of the floating
   // toolbar, so both DOM islands count as inside.
   useEffect(() => {
     if (!menuOpen) return;
@@ -2645,31 +2646,14 @@ function PaneToolbar({
   }, [menuOpen]);
 
   return (
-    <>
+    <div className="spark-pane-controls">
+      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} />}
       <div
         ref={wrapRef}
         onMouseDown={stop}
         onPointerDown={stop}
-        // Solid in every mode (.spark-pane-toolbar): it is part of the pane,
-        // not a layer opened over it, and a backdrop filter here re-sampled the
-        // terminal on every frame. Visibility is CSS-owned too: hidden at rest,
-        // revealed while the pane is hovered / a button holds focus / the
-        // add-pane menu is open, so the pill never crowds a prompt's
-        // right-aligned segment while the user is just reading or typing.
         className="spark-pane-toolbar"
         data-menu-open={menuOpen ? "true" : undefined}
-        style={{
-          position: "absolute",
-          top: 6,
-          right: 8,
-          display: "flex",
-          gap: 2,
-          padding: 2,
-          // 8px pill, concentric with the 10px pane card and the 6px chrome
-          // buttons it groups.
-          borderRadius: 8,
-          zIndex: 5,
-        }}
       >
         <PaneDragHandle payload={dragPayload} />
         <span
@@ -2683,7 +2667,6 @@ function PaneToolbar({
         />
         {viewSwitch && (
           <span role="group" aria-label="Agent view" style={{ display: "flex", alignItems: "center" }}>
-            {viewSwitch.worker && <AgentStatusDot worker={viewSwitch.worker} />}
             <ToolbarButton title={viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"} onClick={viewSwitch.toggle}>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
                 strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
@@ -2715,24 +2698,26 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
-        <ToolbarButton title="Copy terminal context" onClick={onCopyContext}>
-          <TerminalContextGlyph size={12} />
-        </ToolbarButton>
-        <ToolbarButton title="Split right (Ctrl+\\)" onClick={onSplitRight}>
-          <SplitRightIcon size={12} />
-        </ToolbarButton>
-        <ToolbarButton title="Split down (Ctrl+Shift+\\)" onClick={onSplitDown}>
-          <SplitDownIcon size={12} />
-        </ToolbarButton>
-        <ToolbarButton
-          title={isZoomed ? "Restore pane (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)"}
-          onClick={onToggleZoom}
-          active={isZoomed}
-        >
-          <ZoomPaneIcon size={12} zoomed={isZoomed} />
-        </ToolbarButton>
-        {sleepNow ? <SleepNowButton busy={sleeping} refusal={refusal} onSleep={onSleepNow} /> : null}
-        {keepAwake ? <KeepAwakeButton pinned={keepAwake.pinned} onToggle={keepAwake.onToggle} /> : null}
+        <div className="spark-pane-tools">
+          <ToolbarButton title="Copy terminal context" onClick={onCopyContext}>
+            <TerminalContextGlyph size={12} />
+          </ToolbarButton>
+          <ToolbarButton title="Split right (Ctrl+\\)" onClick={onSplitRight}>
+            <SplitRightIcon size={12} />
+          </ToolbarButton>
+          <ToolbarButton title="Split down (Ctrl+Shift+\\)" onClick={onSplitDown}>
+            <SplitDownIcon size={12} />
+          </ToolbarButton>
+          <ToolbarButton
+            title={isZoomed ? "Restore pane (Ctrl+Shift+Z)" : "Zoom pane (Ctrl+Shift+Z)"}
+            onClick={onToggleZoom}
+            active={isZoomed}
+          >
+            <ZoomPaneIcon size={12} zoomed={isZoomed} />
+          </ToolbarButton>
+          {sleepNow ? <SleepNowButton busy={sleeping} refusal={refusal} onSleep={onSleepNow} /> : null}
+          {keepAwake ? <KeepAwakeButton pinned={keepAwake.pinned} onToggle={keepAwake.onToggle} /> : null}
+        </div>
         <ToolbarButton title="Close pane" onClick={onClose} danger>
           <CloseIcon size={12} />
         </ToolbarButton>
@@ -2761,7 +2746,7 @@ function PaneToolbar({
       </div>
       {refusal && !sleeping ? <SleepNowNotice message={refusal} onDismiss={() => setRefusal(null)} /> : null}
       <SleepNowAnnouncer message={sleeping ? null : refusal} />
-    </>
+    </div>
   );
 }
 
@@ -3490,13 +3475,18 @@ function WorkerPaneHeader({
   );
 }
 
-function AgentStatusDot({ worker }: { worker: TerminalLeafWorker }) {
-  const { dot, status } = deriveChipTone(worker);
-  const label = `${worker.runtime?.toUpperCase() ?? "Agent"} ${status}`;
-  return <span role="status" aria-label={label} title={label} style={{
-    width: 5, height: 5, borderRadius: "50%", marginLeft: 5,
-    background: dot === "transparent" ? "var(--ink-dim)" : dot,
-  }} />;
+function PaneAgentStatus({ worker }: { worker: TerminalLeafWorker }) {
+  const tone = deriveChipTone(worker);
+  const agent = worker.runtime ? SESSION_SEARCH_AGENT_LABEL[worker.runtime] : "Agent";
+  const status = worker.runtimeState === "idle" ? "Waiting"
+    : worker.runtimeState === "background" ? "In background"
+    : tone.status[0].toUpperCase() + tone.status.slice(1);
+  return (
+    <span className="spark-pane-agent-status" role="status" aria-label={`${agent.toUpperCase()} ${tone.status}`}>
+      <span aria-hidden style={{ background: tone.dot, boxShadow: tone.dotGlow }} />
+      <strong>{agent}</strong> {status}
+    </span>
+  );
 }
 
 // Small overlay chip rendered on a pane that's hosting a live manual agent or

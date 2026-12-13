@@ -56,8 +56,10 @@ Check Antigravity's tab for the answer.
 
 For Undo, finish the active turn and clear any unsent draft first.
 On supported Linux Codex sessions, Studio waits for a confirmed rewind
-before restoring the last prompt to Chat. With Claude Code, Pi, Grok or
-Antigravity, choose the turn in the agent’s own history controls. To keep
+before restoring the last text prompt to Chat. For a message with pictures,
+confirm the turn in Codex’s rewind picker. The draft stays in Terminal
+so the pictures stay attached. With Claude Code, Pi, Grok or Antigravity,
+choose the turn in the agent’s own history controls. To keep
 file edits, choose conversation only. Antigravity's `/undo` can also
 restore files. If you cancel the picker, check for a restored draft in
 Terminal before resuming Chat.

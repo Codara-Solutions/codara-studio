@@ -328,6 +328,10 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     const pictures = page.getByRole("group", { name: "Attached images" });
     await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(2);
     expect(await received()).toBe("");
+    await composer.hover();
+    await expect(page.locator(".spark-pane-agent-status:visible")).toHaveText("Claude Waiting");
+    await expect(page.getByTestId("catch-up-running")).toContainText("Nothing running");
+    await expect(page.locator(".spark-pane-toolbar:visible")).toHaveCSS("opacity", "0.52");
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "images.png") });
     await composer.press("Enter");
     await expect.poll(received).toContain("Compare these two images.");
@@ -527,28 +531,52 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     const mode = page.getByRole("group", { name: "Agent view" });
     const pane = page.locator(".spark-terminal-pane:visible").first();
     const toolbar = pane.locator(".spark-pane-toolbar");
+    const status = pane.locator(".spark-pane-agent-status");
+    const add = toolbar.getByRole("button", { name: "Add pane…" });
+    const faded = () => expect(toolbar).toHaveCSS("opacity", /^0\.[1-6]/);
     await expect(mode.getByRole("button")).toHaveCount(1, { timeout: 15_000 });
     await page.mouse.move(1, 1);
-    await expect(toolbar).toHaveCSS("opacity", "0");
+    await faded();
+    await expect(status).toHaveText("Claude Waiting", { timeout: 15_000 });
     const topGap = await pane.evaluate((el) =>
       el.querySelector(".codara-terminal-session")!.getBoundingClientRect().top - el.getBoundingClientRect().top,
     );
     expect(Math.abs(topGap)).toBeLessThanOrEqual(2);
     await pane.hover();
-    await expect(toolbar).toHaveCSS("opacity", "1");
+    await expect(input).toBeFocused();
+    await faded();
+    await expect(status).toHaveCSS("opacity", "1");
     if (SHOTS) {
       await mkdir(SHOTS, { recursive: true });
       await pane.screenshot({ path: join(SHOTS, `${SET}-floating-controls.png`) });
     }
+    await add.hover();
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await add.click();
+    await pane.hover();
+    await add.blur();
+    await expect(add).toHaveAttribute("aria-expanded", "true");
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await page.keyboard.press("Escape");
+    await faded();
+    await add.focus();
+    await page.keyboard.press("Tab");
+    await expect(toolbar.getByRole("button", { name: "Copy terminal context" })).toBeFocused();
+    await expect(toolbar).toHaveCSS("opacity", "1");
     await mode.getByRole("button", { name: "Chat", exact: true }).click({ timeout: 15_000 });
     const composer = page.locator("[data-pane-chat-composer]:visible");
     await composer.fill("Check project order.");
+    await pane.hover();
+    await faded();
+    await expect(status).toHaveText("Claude Waiting");
     await mode.getByRole("button", { name: "Terminal", exact: true }).click();
     await mode.getByRole("button", { name: "Chat", exact: true }).click();
     await expect(composer).toHaveValue("Check project order.");
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled({ timeout: 15_000 });
     await composer.press("Enter");
     await expect.poll(() => readFile(join(home, "heard.log"), "utf8").catch(() => "")).toBe("Check project order.\n");
+    await expect(status).toHaveText("Claude Working");
+    await expect(page.getByTestId("catch-up-running").locator(".is-working")).toBeVisible();
     const paneId = (await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id"))!;
     const latest = () => page.evaluate(async (id) => (await window.spark.agentSession.latestStart(id))?.sessionId, paneId);
     const hooks = join(home, "hooks");
@@ -680,6 +708,34 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toHaveCount(0);
     await expect(composer).toHaveValue("");
     await expect(page.getByRole("button", { name: "Send message" })).toBeDisabled();
+
+    // The first message still fits under a single row in a narrow split.
+    await add.hover();
+    await toolbar.getByRole("button", { name: /Split right/ }).click();
+    await page.setViewportSize({ width: 1160, height: 850 });
+    await expect(page.locator(".spark-terminal-pane:visible")).toHaveCount(2);
+    await pane.hover();
+    await faded();
+    const tools = toolbar.locator(".spark-pane-tools");
+    await expect(tools).toHaveCSS("opacity", "0");
+    const label = (await status.boundingBox())!;
+    const controls = (await toolbar.boundingBox())!;
+    const prompt = (await chat.locator(".pane-chat-prompt").first().boundingBox())!;
+    expect(label.x + label.width).toBeLessThanOrEqual(controls.x);
+    expect(Math.max(label.y + label.height, controls.y + controls.height)).toBeLessThan(prompt.y);
+    expect(await status.locator("strong").evaluate((name) => name.scrollWidth <= name.clientWidth)).toBe(true);
+    if (SHOTS) await pane.screenshot({ path: join(SHOTS, `${SET}-floating-split.png`) });
+    await add.hover();
+    await expect(tools).toHaveCSS("opacity", "1");
+    await toolbar.getByRole("button", { name: "Copy terminal context" }).hover();
+    await expect(tools).toHaveCSS("pointer-events", "auto");
+    await expect(toolbar).toHaveCSS("opacity", "1");
+    await pane.hover();
+    await expect(tools).toHaveCSS("pointer-events", "none");
+    await add.focus();
+    await page.keyboard.press("Tab");
+    await expect(toolbar.getByRole("button", { name: "Copy terminal context" })).toBeFocused();
+    await expect(tools).toHaveCSS("opacity", "1");
   } finally {
     await app.close();
     await rm(root, { recursive: true, force: true });

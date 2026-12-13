@@ -29,7 +29,7 @@ const BLOCKING = [
 ].join(", ");
 
 // Boxes a tip or tour card never covers, on top of the blocking surfaces.
-const AVOIDED = [".composer-shell", ".spark-toast"].join(", ");
+const AVOIDED = [".composer-shell", ".pane-chat > footer", ".spark-toast"].join(", ");
 
 function inLayer(element: Element): boolean {
   return element.closest(`[${TIPS_LAYER_ATTRIBUTE}]`) !== null;

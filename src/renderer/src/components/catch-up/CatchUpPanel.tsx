@@ -89,6 +89,12 @@ export default function CatchUpPanel({
       const id = key.slice(5);
       if (previousRoutes.current?.get(id)?.key !== routes?.get(id)?.key) delete memo[key];
     }
+    // Keep changing descriptions calm, but a focused pane must start and
+    // stop showing work at the same time as its floating agent status.
+    if (focusPane) {
+      const key = "pane:" + focusPane;
+      if (memo[key]?.entry?.kind !== wanted.find(line => line.key === key)?.kind) delete memo[key];
+    }
     previousRoutes.current = routes;
     const result = throttleCatchUpLive(memo, wanted, Date.now());
     liveMemo.current = result.memo;
@@ -96,7 +102,7 @@ export default function CatchUpPanel({
     if (result.wakeAt === null) return;
     const timer = window.setTimeout(() => setWake((value) => value + 1), Math.max(0, result.wakeAt - Date.now()) + 50);
     return () => window.clearTimeout(timer);
-  }, [wanted, wake, routes]);
+  }, [wanted, wake, routes, focusPane]);
   // Keyed on its contents: the lines change with every agent's step, the names seldom.
   const namesKey = lines
     .filter((line) => line.key.startsWith("pane:"))

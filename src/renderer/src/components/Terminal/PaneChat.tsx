@@ -109,8 +109,10 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   const canStop = working && !sending && !!identity && !snapshot?.refusal;
   const fallback = !messages.length;
   const lastPrompt = messages.findLast((message) => message.role === "user");
+  const imageRewind = runtime === "codex" && !!snapshot?.lastPromptHasImage;
+  const chatUndo = runtime === "codex" && !imageRewind;
   const canUndo = !IS_WINDOWS && !!identity && snapshot?.state === "idle" && !notice && !sending && !draft && !images.length &&
-    (runtime === "antigravity" || !!lastPrompt && !!snapshot.revision);
+    (runtime === "antigravity" || imageRewind || !!lastPrompt && !!snapshot.revision);
   const confirming = canUndo && !!confirmUndo && confirmUndo.identity === identity && confirmUndo.revision === snapshot.revision;
   useEffect(() => {
     if (!confirming) setConfirmUndo(null);
@@ -156,7 +158,8 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       setSnapshot((prior) => {
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
         if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
-          next.refusal === prior.refusal && next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
+          next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
+          next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
         return { ...next, messages: prior.messages };
       });
       // The PTY includes the agent's prompt, status line and any unsent text.
@@ -277,7 +280,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   }
 
   async function undo() {
-    if (!confirming || !confirmUndo || runtime === "codex" && !lastPrompt) return;
+    if (!confirming || !confirmUndo || chatUndo && !lastPrompt) return;
     request.current++;
     setOperation("rewind");
     setConfirmUndo(null);
@@ -286,7 +289,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
-    if (runtime !== "codex" || !lastPrompt) {
+    if (!chatUndo || !lastPrompt) {
       // Antigravity has no role transcript. A picker repaint isn't a
       // response to any local submission, even if the user cancels.
       if (runtime === "antigravity") setSubmissions(previous => previous.map(turn => ({ ...turn, before: "", output: turn.output ?? "" })));
@@ -323,7 +326,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M5.5 2.5 2 6l3.5 3.5M2 6h7.5a4 4 0 0 1 4 4v2"/>
     </svg>
-    {runtime === "codex" ? "Undo last turn" : "Rewind in Terminal"}
+    {chatUndo ? "Undo last turn" : "Rewind in Terminal"}
   </button>;
   return (
     <section className={"pane-chat cora-conversation" + (dragging ? " is-dropping" : "")} aria-label={label + " chat"}
@@ -394,9 +397,11 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       <footer>
         {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}
         {confirming && <div className="pane-chat-notice" role="group" aria-label="Confirm rewind">
-          <span>{rewindHelp[runtime]}</span>
+          <span>{imageRewind
+            ? "Confirm the image and message in Codex’s rewind menu. The restored draft stays in Terminal."
+            : rewindHelp[runtime]}</span>
           <button type="button" onClick={() => setConfirmUndo(null)}>Cancel</button>
-          <button type="button" onClick={() => void undo()}>{runtime === "codex" ? "Undo" : "Open in Terminal"}</button>
+          <button type="button" onClick={() => void undo()}>{chatUndo ? "Undo" : "Open in Terminal"}</button>
         </div>}
         {notice && <div className="pane-chat-notice" role="status"><span>{notice}</span>
           {error && <button type="button" onClick={() => setError("")}>Dismiss</button>}
