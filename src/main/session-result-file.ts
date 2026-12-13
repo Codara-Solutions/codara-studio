@@ -5,25 +5,34 @@ import { resultPath, type ResultFile } from "@shared/session-results";
 import { checkOpenFile } from "./open-file";
 import { isSecretFileOnDisk } from "./secret-file-check";
 
-function inside(root: string, target: string): boolean {
+export function inside(root: string, target: string): boolean {
   const rel = path.relative(root, target);
   return rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel);
 }
 
-/** The workspace comes from Studio's registry. Never grant a transcript
- * permission to read an additional root or resolve a remote path locally. */
+export function localFolder(folder: unknown): folder is string {
+  return typeof folder === "string" && path.isAbsolute(folder) && !/^[/\\]{2}/.test(folder);
+}
+
+/** Only main supplies roots. A transcript can name a file and the renderer
+ * can narrow its base to a subfolder, but neither can authorize a directory. */
 export async function sessionResultFile(
   root: string, cwd: unknown, name: unknown, preview: boolean, assertReadable: (file: string) => Promise<void>,
+  pane?: { root: string; cwd: string },
 ): Promise<ResultFile | null> {
-  if (typeof name !== "string" || !resultPath(name) || !path.isAbsolute(root) || /^[/\\]{2}/.test(root)) return null;
-  const base = cwd ?? root;
-  if (typeof base !== "string" || !path.isAbsolute(base) || !inside(root, base) ||
+  if (typeof name !== "string" || !resultPath(name) || !localFolder(root)) return null;
+  const requested = cwd ?? root;
+  if (!localFolder(requested) || !inside(root, requested) && !(pane && inside(pane.root, requested)) ||
       path.sep === "/" && (name.includes("\\") || /^[a-z]:/i.test(name))) return null;
+  const base = pane && path.resolve(requested) === path.resolve(root) ? pane.cwd : requested;
   const target = path.resolve(base, name);
-  if (!inside(root, target)) return null;
+  const scope = inside(root, target) ? root : pane?.root;
+  if (!localFolder(scope) || !inside(scope, target)) return null;
   try {
-    const [folder, real] = await Promise.all([fs.realpath(root), fs.realpath(target)]);
+    const [folder, real] = await Promise.all([fs.realpath(scope), fs.realpath(target)]);
     if (!inside(folder, real) || !resultPath(path.relative(folder, real))) return null;
+    // The active folder itself can be inside .git or a credential store.
+    if (scope !== root && (!resultPath(target) || !resultPath(real))) return null;
     await assertReadable(real);
     if (await isSecretFileOnDisk(target)) return null;
     const check = await checkOpenFile(real, undefined);
