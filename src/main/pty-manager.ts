@@ -1021,6 +1021,7 @@ async function spawnWithSessionLock(
     resolvedStartup,
     noShellIntegration,
     preparedOpts.claudeAccountDialogOff === true,
+    !opts.env?.SPARK_RUN_ID && (parsedStartup !== null || startupCommandRunsUserAgent(opts.startupCommand)),
   );
   const spawnOpts: SpawnOptions =
     launch.shell === preparedOpts.shell
@@ -1299,15 +1300,23 @@ function withStartupCommand(
   command: string | undefined,
   noShellIntegration = false,
   dropsClaudeAccountDialog = false,
+  userAgent = false,
 ): { shell: ShellInfo; handled: boolean; skipsProfile: boolean } {
   const agent = command?.trim();
   if (!agent) return { shell, handled: false, skipsProfile: false };
+  // Autorun panes skip prompt integration. Once the CLI has returned, the
+  // parent shell can safely mark the handoff even if it ran too briefly to
+  // appear in a process scan. Keep the marker out of the CLI's arguments.
+  const prompt = !userAgent || shell.family === "cmd" ? ""
+    : shell.family === "pwsh" || shell.family === "powershell"
+      ? '; [Console]::Write("$([char]27)]633;A$([char]7)")'
+      : "; printf '\\033]633;A\\007'";
   // The pane's environment carries Codara's account dialog value for the
   // agent. The shell left once the agent exits must not: a `claude` there on
   // the person's own login, or after the setting was turned off, would
   // inherit it. So the same line removes it between the two.
   const drop = dropsClaudeAccountDialog ? claudeAccountDialogDropScript(shell.family) : null;
-  const startup = drop ? `${agent}; ${drop}` : agent;
+  const startup = `${agent}${prompt}${drop ? `; ${drop}` : ""}`;
 
   if (shell.family === "pwsh" || shell.family === "powershell") {
     if (noShellIntegration) {

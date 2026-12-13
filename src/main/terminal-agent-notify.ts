@@ -26,6 +26,7 @@ import type { CodexRolloutTail, CodexRolloutEvent } from "./codex-rollout-tail";
 import { latestSessionStart, saveSessionCronHolds, savedSessionCronHolds } from "./agent-session-registry";
 import { lastAgentTurnAt, noteAgentTurn } from "./agent-turn-ledger";
 import { descendantProcessesWithCommands, type OwnedProcessIdentity } from "./owned-process-tree";
+import { parseProcStatForegroundGroup } from "./terminal-foreground";
 import { emitTerminalAgentState, paneSourceKey, publish, rearm } from "./notify";
 import { nudgeUsageRefresh } from "./orchestration/usage-activity-refresh";
 import { signalAgentBoardChanged } from "./agent-board-signal";
@@ -475,7 +476,9 @@ export function syncTerminalNotifyPanes(input: {
       }
       existing.excluded = Boolean(entry.excluded);
       existing.runtimeHint = knownRuntimeHint(entry.runtimeHint);
-      if (!existing.runtime && existing.runtimeHint) {
+      // Layout updates can carry the old restore pointer after a confirmed
+      // exit. A later launch in this shell supplies its own evidence.
+      if (!existing.runtime && existing.runtimeHint && !existing.startupCommandSpent) {
         existing.runtime = existing.runtimeHint;
         existing.runtimeFromScreen = false;
       }
@@ -2750,7 +2753,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
     // gives the shell its prompt back, so those two end a Pi session.
     const altScreenExit = leftAltScreen && !w.codexScreen && w.runtime !== "pi";
     if (promptReturned || altScreenExit || piQuit) {
-      markAgentExited(w, now, piQuit ? "pi exit line" : "prompt marker / alt-screen leave");
+      markAgentExited(w, now, piQuit ? "pi exit line" : promptReturned ? "prompt marker" : "alt-screen leave");
     }
     // Codex also leaves the alternate screen when closing transcript views;
     // its process exit or a shell prompt marker confirms when the agent left.
@@ -2826,7 +2829,9 @@ function heuristicIdle(w: PaneWatcher, now: number, why: string, confirmMs: numb
 
 // The foreground agent handed control back to the shell, seen either in the
 // stream (prompt marker, alt-screen leave) or in the process tree.
-function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
+function markAgentExited(
+  w: PaneWatcher, now: number, reason: "process tree" | "pi exit line" | "prompt marker" | "alt-screen leave",
+): void {
   tanLog(`pane=${w.paneId} agent exited (${reason}); state was ${w.state}`);
   w.startupCommandSpent = true;
   // A turn that was still mid-work when the TUI vanished ended somehow;
@@ -2847,7 +2852,7 @@ function markAgentExited(w: PaneWatcher, now: number, reason: string): void {
   w.agentPrompts = [];
   // Emit while w.runtime is still set so the payload names the agent, then
   // reset lastEmittedState so a relaunch re-emits "launching".
-  emitPaneState(w, "done");
+  emitPaneState(w, "done", !w.disposing && !w.replayingTail && reason !== "alt-screen leave");
   w.lastEmittedState = null;
   w.runtime = null;
   w.runtimeFromScreen = false;
@@ -2931,6 +2936,16 @@ function seedCodexScreenFromTail(w: PaneWatcher): boolean {
   return true;
 }
 
+// A script or a short-lived CLI can escape process identification entirely.
+// Only a childless shell that owns its terminal proves it has returned:
+// `exec codex` can replace the shell at the very same pid.
+async function foregroundShell(pid: number): Promise<boolean> {
+  if (process.platform !== "linux") return false;
+  const stat = await fs.promises.readFile(`/proc/${pid}/stat`, "utf8");
+  return parseProcStatForegroundGroup(stat) === pid &&
+    isShellProcessCommand(stat.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")));
+}
+
 // Recover missed launches even when an idle agent emits no more output, and
 // return true once a previously seen agent is gone. A process proves
 // presence, never busy state.
@@ -2946,9 +2961,12 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
   const rootPid = pty.sessionPid(w.paneId);
   if (rootPid === null) return false;
   const runtime = w.runtime;
+  const outputAt = w.lastOutputAt;
   w.agentProcCheckInflight = true;
   void descendantProcessesWithCommands(rootPid, PROCESS_LIST_MAX_AGE_MS)
-    .then((below) => {
+    .then(async (below) => {
+      const shellAlone = runtime && !w.agentProcSeen && w.lastEmittedState !== null &&
+        below?.length === 0 && await foregroundShell(rootPid);
       if (
         below === null ||
         watchers.get(w.paneId) !== w ||
@@ -2988,7 +3006,7 @@ function checkAgentProcess(w: PaneWatcher, now: number): boolean {
         if (w.lastEmittedState === null) {
           emitPaneState(w, w.state === "failed" ? "error" : w.state);
         }
-      } else if (w.agentProcSeen) {
+      } else if (w.agentProcSeen || (shellAlone && outputAt === w.lastOutputAt)) {
         w.agentProcGone = true;
       }
     })
@@ -3076,7 +3094,7 @@ function runtimeLabel(runtime: PublicAgentRuntime | null): string {
 // Push a translated chip RuntimeState to the renderer, focus-independent. The
 // chip must update even while the user is looking elsewhere (the case where
 // the renderer's own poller is frozen). Dedup on lastEmittedState.
-function emitPaneState(w: PaneWatcher, chipState: RuntimeState): void {
+function emitPaneState(w: PaneWatcher, chipState: RuntimeState, shellReturned = false): void {
   if (w.excluded) return;
   // An agent between turns with work of its own still running is not ready.
   if (chipState === "idle" && backgroundActive(w, Date.now())) chipState = "background";
@@ -3104,6 +3122,7 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState): void {
     runtime: w.runtime,
     state: chipState,
     runtimeFromScreen: w.runtimeFromScreen,
+    ...(shellReturned ? { shellReturned } : {}),
   });
 }
 

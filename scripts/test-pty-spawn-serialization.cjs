@@ -487,6 +487,7 @@ async function main() {
       const call = controller.localSpawnCalls.at(-1);
       assert.equal(pty.sessionStartupCommand(id), startupCommand);
       assert.equal(call.options.env.SPARK_NO_SHELL_INTEGRATION, "1");
+      assert.ok(call.args.at(-1).includes("]633;A"), binary + " marks the prompt on return");
       if (binary === "pi") {
         assert.equal(controller.piIntegrated, true);
         assert.equal(controller.piLaunches.at(-1), "test-plan");
@@ -826,6 +827,12 @@ async function main() {
     }
     assert.match(await startupLine("fish", live), /; if test .*set -e CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG; set -e SPARK_CLAUDE_ACCOUNT_DIALOG_SET; end$/);
     const bare = { SPARK_NO_SHELL_INTEGRATION: "1" };
+    for (const family of ["bash", "zsh", "sh", "fish", "powershell", "pwsh"]) {
+      const line = await startupLine(family, "personal", bare);
+      assert.ok(line.includes(family.startsWith("p")
+        ? '; [Console]::Write("$([char]27)]633;A$([char]7)")'
+        : "; printf '\\033]633;A\\007'"), family + " marks the prompt after the agent returns");
+    }
     assert.match(await startupLine("pwsh", live, bare), /; if \(\$env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET -eq '1'\) \{ .*Remove-Item Env:SPARK_CLAUDE_ACCOUNT_DIALOG_SET \}$/);
     assert.ok(!(await startupLine("pwsh", "personal", bare)).includes("ACCOUNT_DIALOG"));
     assert.ok(!(await startupLine("cmd", live)).includes("ACCOUNT_DIALOG"), "cmd keeps its line");
