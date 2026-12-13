@@ -180,13 +180,18 @@ function trim(messages: IndexedMessage[]): boolean {
   return full;
 }
 
+export interface TranscriptBranch {
+  parent?: string | null;
+  turns?: number;
+}
+
 export function projectHistory<T extends TranscriptEntry>(
-  entries: T[], complete: boolean, visitActive?: (entry: T) => void, parent?: string | null,
+  entries: T[], complete: boolean, visitActive?: (entry: T) => void, branch: TranscriptBranch = {},
 ): PaneTranscript {
   const messages: IndexedMessage[] = [];
   const removed: IndexedMessage[] = [];
   const pending: IndexedMessage[] = [];
-  let turns = 0;
+  let { parent, turns = 0 } = branch;
   let piFinal: boolean | undefined;
   let lastPromptHasImage: boolean | undefined;
   let imagePromptText: string | undefined;
@@ -198,7 +203,7 @@ export function projectHistory<T extends TranscriptEntry>(
     if (rollback) {
       turns += rollback;
     } else if (turns) {
-      if (message) pending.push(message);
+      if (message && pending.length < MAX_MESSAGES) pending.push(message);
       if (message?.role === "user" || imagePrompt) {
         turns--;
         removed.push(...pending);
@@ -207,7 +212,7 @@ export function projectHistory<T extends TranscriptEntry>(
     } else if (parent === null) {
       if (message) removed.push(message);
     } else if (parent && parent !== id) {
-      if (message) pending.push(message);
+      if (message && pending.length < MAX_MESSAGES) pending.push(message);
     } else {
       removed.push(...pending);
       pending.length = 0;
@@ -221,6 +226,8 @@ export function projectHistory<T extends TranscriptEntry>(
       parent = next;
     }
   }
+  branch.parent = parent;
+  branch.turns = turns;
   trim(removed);
   return { messages, complete: trim(messages) && complete && !parent && !turns, removed,
     piFinal, lastPromptHasImage, imagePromptText };
@@ -243,9 +250,13 @@ export function groupTurnEntries<T extends TranscriptEntry>(messages: IndexedMes
   return groups;
 }
 
-export function projectChatHistory(entries: TranscriptEntry[], complete: boolean, parent?: string | null): PaneTranscript {
+export function projectChatHistory(entries: TranscriptEntry[], complete: boolean, branch?: TranscriptBranch): PaneTranscript {
   const active: TranscriptEntry[] = [];
-  const snapshot = projectHistory(entries, complete, (entry) => active.push(entry), parent);
+  const snapshot = projectHistory(entries, complete, (entry) => active.push(entry), branch);
+  return withChatTurns(snapshot, active);
+}
+
+export function withChatTurns(snapshot: PaneTranscript, active: TranscriptEntry[]): PaneTranscript {
   const groups = groupTurnEntries(snapshot.messages, active);
   snapshot.turns = groups.map(({ index, entries }, i) => ({
     index, steps: paneTurnSteps(entries, index, i === groups.length - 1), files: paneTurnFiles(entries),
