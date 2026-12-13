@@ -52,7 +52,7 @@ import {
 import { runStatusColor } from "../lib/run-status";
 import { useTheme } from "../theme/theme-context";
 import { usePreferences } from "../preferences/usePreferences";
-import { SessionAccounts } from "./settings/SessionAccounts";
+import { PiSessionAccount, useAntigravityAccount } from "./settings/SessionAccounts";
 import { AgentToolsSection } from "./agent-cli-updates/AgentToolsSection";
 import SessionSearchSettings from "./session-search/SessionSearchSettings";
 import { useFeatureTipsSetting } from "./feature-tips/useFeatureTipsSetting";
@@ -2160,6 +2160,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
     error: usageError,
     load: loadUsage,
   } = useSubscriptionUsage();
+  const antigravity = useAntigravityAccount(!guided);
   // Bumped on connect/disconnect to force the usage panel to re-read; the main
   // process caches usage for a minute, which is right for idle re-renders but
   // wrong immediately after the set of connected subscriptions changes.
@@ -2575,6 +2576,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
   // that has no row. Cora and the terminal tool switch together and nothing
   // closes: new sessions pick the account up.
   const accountActions: AccountActions = {
+    antigravity,
     onBeginAdd: (provider) => {
       setAddingProvider(provider);
       setAddLabel("");
@@ -2752,7 +2754,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         )}
         {!overview && loading ? <RuntimeDiagnosticSkeleton /> : null}
 
-        <SessionAccounts profiles={overview?.profiles} />
+        <PiSessionAccount profiles={overview?.profiles} />
         <TerminalAccountLeftoverNote />
 
         {login ? (
@@ -2796,7 +2798,13 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
               )
             }
             control={
-              <FooterButton onClick={() => loadUsage(true)} disabled={usageLoading}>
+              <FooterButton
+                onClick={() => {
+                  loadUsage(true);
+                  if (!antigravity.checking) antigravity.refresh();
+                }}
+                disabled={usageLoading}
+              >
                 {usageLoading ? "Checking…" : "Refresh limits"}
               </FooterButton>
             }

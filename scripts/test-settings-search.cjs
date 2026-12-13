@@ -418,6 +418,8 @@ async function main() {
     assert.equal(top("fast mode"), "Fast mode");
     assert.equal(top("connect to chrome"), "Connect to Chrome");
     assert.equal(top("codex flags"), "Codex flags");
+    assert.equal(top("google"), "Antigravity");
+    assert.equal(top("antigravity"), "Antigravity");
     assert.equal(top("launch arguments"), "Startup flags");
     assert.equal(top("open links in"), "Open links in");
     assert.equal(top("restore sessions"), "Resume running agent sessions when Codara reopens");

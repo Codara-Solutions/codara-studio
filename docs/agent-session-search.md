@@ -26,9 +26,11 @@ worker history remain accessible.
 
 ## Accounts in local sessions
 
-Open **Settings > Accounts** to check the Antigravity login and remaining
-quota. **Refresh** runs the CLI's login and usage checks. To switch Google
-accounts, run `agy logout` and `agy login` in a terminal, then refresh.
+Choose **Settings > Accounts > Add account > Antigravity** for Google
+sign-in instructions. The Google card shows the login on this computer and
+the percentage used for each model group. **Refresh** checks both with the
+Antigravity CLI. To switch, choose **Change Google account** from the
+card's menu, run `agy logout` and `agy login` in a terminal, then refresh.
 
 **Pi session account** applies the next time Studio starts or resumes Pi in
 a local bash, zsh, sh or fish shell. Open panes keep their current login.
