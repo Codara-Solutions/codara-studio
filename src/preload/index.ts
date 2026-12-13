@@ -53,6 +53,7 @@ import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { agentBoardApi } from "./areas/agent-board";
 import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
@@ -1193,6 +1194,8 @@ const api = {
     discover: (target: PaneChatDiscoveryTarget): Promise<PaneChatEntry[]> => ipcRenderer.invoke("paneChat:discover", target),
     models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
     applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
+    tasks: (target: PaneChatInfoTarget): Promise<PaneChatTask[]> => ipcRenderer.invoke("paneChat:tasks", target),
+    stopTask: (target: PaneChatTaskStop): Promise<string | null> => ipcRenderer.invoke("paneChat:stopTask", target),
   },
   pty: {
     spawn: (args: {

@@ -336,6 +336,13 @@ async function linuxChildPids(pid: number): Promise<number[] | null | Unknown> {
   return [...children];
 }
 
+/** Only this process's direct children, without reading descendants or their arguments. */
+export async function directLinuxChildren(pid: number): Promise<number[] | null> {
+  if (process.platform !== "linux" || !safePid(pid)) return null;
+  const children = await linuxChildPids(pid);
+  return children === UNKNOWN ? null : children;
+}
+
 /** True when this kernel lists children per thread (CONFIG_PROC_CHILDREN). */
 function linuxChildrenFiles(): boolean {
   if (childrenFiles === undefined) {

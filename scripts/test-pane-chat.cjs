@@ -427,6 +427,22 @@ async function check() {
     assert.ok(identity, runtime);
     assert.equal(await compiled.exports.paneChatIdentityMatches({ ...target, identity }), true);
     assert.equal(await compiled.exports.paneChatIdentityMatches({ ...target, identity: "old" }), false);
+    if (runtime === "claude" || runtime === "codex") {
+      const observed = [];
+      const inspect = () => compiled.exports.inspectPaneChatTasks({ ...target, identity }, pid => observed.push(pid));
+      const previous = rollout;
+      rollout = record;
+      await inspect();
+      record.restoreOnBoot = true;
+      await inspect();
+      record.restoreOnBoot = false;
+      if (runtime === "codex") {
+        rollout = { sessionId: "new", transcriptPath: "elsewhere" };
+        await inspect();
+      }
+      rollout = previous;
+      assert.deepEqual(observed, [20], "only the active conversation can own Chat tasks");
+    }
     await checkCommands(target, identity);
     if (process.platform !== "win32") await checkImages(target, identity);
     const send = { ...target, identity, kind: "send", text: "hello\r\nworld\x1b[201~\x03" };

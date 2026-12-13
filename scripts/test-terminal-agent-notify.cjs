@@ -596,6 +596,14 @@ async function main() {
   // A dev server never ends by itself: the turn is announced at its Stop.
   mod.noteTerminalUserInput("h1", "start the dev server\r");
   mod.noteTerminalHookEvent("h1", "UserPromptSubmit", { ...session, prompt: "start the dev server" });
+  mod.noteTerminalHookEvent("h1", "PostToolUse", {
+    ...session, tool_name: "Bash", tool_input: { description: "Start the dev server" },
+    tool_response: { backgroundTaskId: "srv" },
+  });
+  const launched = mod.terminalAgentTaskHints("h1", "claude", session.session_id);
+  check("Chat sees a background launch during the turn", launched.length === 1 && launched[0].id === "srv");
+  check("a different session sees no launch", !mod.terminalAgentTaskHints("h1", "claude", "other").length);
+  await sleep(50);
   mod.noteTerminalHookEvent("h1", "Stop", {
     ...session,
     last_assistant_message: "The dev server is up on port 5173.",
@@ -605,6 +613,8 @@ async function main() {
   check("background: a turn leaving only a dev server is announced at its Stop", alertCount() === beforeBackground + 3);
   check("background: that alert says what still runs", /1 background task still running/.test(T.alerts.at(-1).body));
   check("background: a dev server alone leaves the agent ready", chipOf("h1") === "idle");
+  const running = mod.terminalAgentTaskHints("h1", "claude", session.session_id);
+  check("the service stays visible with its launch time", running.length === 1 && running[0].since === launched[0].since);
 
   // Work that shows no sign of life stops counting, and the held turn is
   // announced then.

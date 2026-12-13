@@ -519,6 +519,7 @@ import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscoveryTarget } from "@shared/pane-chat-discovery";
 import type { PaneChatModelChange, PaneChatModelTarget } from "@shared/pane-chat-models";
+import type { PaneChatTaskStop } from "@shared/pane-chat-tasks";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
 import { registerChromeLinkIpc } from "./browser/chrome";
@@ -3252,6 +3253,10 @@ export function registerIpc(): void {
     (await paneChat()).handlePaneChatModels(target));
   handle("paneChat:applyModel", async (_e, change: PaneChatModelChange) =>
     (await (await paneChat()).handlePaneChatModels(change, change)).refusal);
+  handle("paneChat:tasks", async (_e, target: PaneChatInfoTarget) =>
+    (await import("./pane-chat-tasks")).readPaneChatTasks(target));
+  handle("paneChat:stopTask", async (_e, target: PaneChatTaskStop) =>
+    (await import("./pane-chat-tasks")).stopPaneChatTask(target));
   handle("pty:write", async (_e, args: { id: string; data: string; typed?: boolean }) => {
     await awaitPendingSpawn(args.id);
     pty.write(args.id, args.data, { typed: args.typed === true });

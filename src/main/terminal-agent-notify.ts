@@ -29,7 +29,7 @@ import { descendantProcessesWithCommands, type OwnedProcessIdentity } from "./ow
 import { emitTerminalAgentState, paneSourceKey, publish, rearm } from "./notify";
 import { nudgeUsageRefresh } from "./orchestration/usage-activity-refresh";
 import { signalAgentBoardChanged } from "./agent-board-signal";
-import { BackgroundWork, claudeBackgroundPaths, probeBackgroundFiles } from "./agent-background-work";
+import { BackgroundWork, claudeBackgroundPaths, probeBackgroundFiles, type BackgroundTaskHint } from "./agent-background-work";
 import { ScheduledWork, cronDeletesInTranscript } from "./agent-scheduled-work";
 import { nextWorkingSince, type TerminalAgentActivity } from "@shared/agent-board";
 import { agentStepText } from "@shared/agent-step";
@@ -859,7 +859,7 @@ function ownsBackgroundSession(w: PaneWatcher, sessionId: string | null): boolea
 // was cleared or resumed). Work tracked for another one is not its work.
 function followBackgroundSession(w: PaneWatcher, sessionId: string | null, now: number): void {
   if (!sessionId || w.backgroundSessionId === sessionId) return;
-  if (w.backgroundSessionId && w.background.size > 0) {
+  if (w.backgroundSessionId && (w.background.size > 0 || w.background.chatTasks(now).length > 0)) {
     tanLog(`pane=${w.paneId} session ${sessionId.slice(0, 8)} replaces ${w.backgroundSessionId.slice(0, 8)}; background work cleared`);
     clearBackground(w);
   }
@@ -1710,6 +1710,9 @@ export function noteTerminalHookEvent(
     case "PostToolUse":
     case "PostToolUseFailure":
       w.pendingToolCalls = Math.max(0, w.pendingToolCalls - 1);
+      if (hookName === "PostToolUse" && hookToolName(payload) === "Bash" && sessionId && sessionId === w.backgroundSessionId) {
+        w.background.noteShellLaunch(payload?.tool_input, payload?.tool_response, now);
+      }
       {
         const scheduledNote = w.scheduled.toolFinished(
           hookToolName(payload),
@@ -3469,6 +3472,17 @@ export function terminalAgentLastTurnAt(include: (workspaceId: string, cwd: stri
     if (cwds.size ? [...cwds].some((cwd) => include(w.workspaceId, cwd)) : include(w.workspaceId, null)) return now;
   }
   return lastAgentTurnAt(include);
+}
+
+export function terminalAgentTaskHints(paneId: string, runtime: string, sessionId: string): BackgroundTaskHint[] {
+  const w = watchers.get(paneId);
+  if (!w?.attached || w.disposing || w.excluded || w.runtime !== runtime) return [];
+  if (runtime === "claude" && sessionId === w.backgroundSessionId) return w.background.chatTasks(Date.now());
+  if (runtime === "codex" && w.codexRollout) {
+    const record = latestSessionStart(paneId);
+    if (record?.sessionId === sessionId && record.transcriptPath === w.codexRollout.path) return w.codexRollout.chatTasks();
+  }
+  return [];
 }
 
 // What codara_session_status reads of one pane; null when no watcher holds it.
