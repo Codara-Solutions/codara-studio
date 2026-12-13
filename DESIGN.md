@@ -2121,11 +2121,14 @@ workspace colours stay the default and the neutral palette is a choice.
   picker's list), `--raise-shadow` (the active tab), `--pane-focus-edge`,
   `--radius-dialog` (Settings, the session picker), `--st-card-shadow`
   (settings cards), `--mark-*`. Reuse them; do not add one-off fills.
-- Graphite sets `--theme-accent` (teal), which wins over the workspace colour
-  for the app's accent. A workspace's own tile and its count keep the
-  workspace's colour, so workspaces stay told apart. Its rails are near
-  black, so its groups take a slightly larger step and a faint top
-  highlight.
+- Graphite takes its cues from [Linear's desktop refresh](https://linear.app/now/behind-the-latest-design-refresh).
+  It keeps both sidebars and the tab strip at the same size. A quiet
+  shared surface and a tinted heading distinguish each workspace group.
+  Source Control sits directly on the rail. A brighter neutral fill marks
+  the selected workspace and active tab. A fine line connects grouped tabs.
+  Indigo is the fixed `--theme-accent`. Folder icons, the working ring
+  and the colour editor retain their workspace colours. Menus and
+  dialogs keep their glass treatment.
 - No text loses contrast against what it had. The pictures spec in the same
   file (run with `LOOK_SHOTS`) writes the close-ups, the hover and press
   states and a contrast list per set to compare.

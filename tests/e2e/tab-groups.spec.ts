@@ -295,6 +295,8 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
   try {
     let page: Page;
     ({ app, page } = await fixture.launch());
+    await page.evaluate(() => window.spark.preferences.set("theme", "graphite"));
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "graphite");
     // Room for the whole strip, so every drag target is on screen.
     await page.locator('button[aria-label="Toggle workspaces"]').click();
     await page.locator('button[aria-label="Toggle right sidebar"]').click();
@@ -331,6 +333,28 @@ test("the user groups, recolors, renames, folds, drags, ungroups and closes tab 
     }
     await expect.poll(async () => (await stripGroups(page))[0]?.members).toEqual([p1, p2, term]);
     await expect(page.locator(tab(p2))).toHaveAttribute("aria-describedby", `spark-tab-group-name-${review.id}`);
+
+    // The label is shorter than its tabs. Their group line has to meet
+    // across each gap without stepping up or down.
+    const line = await page.locator(`[data-tab-group-chip="${review.id}"], [data-tab-group="${review.id}"]`).evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const box = node.getBoundingClientRect();
+        const face = getComputedStyle(node);
+        const mark = getComputedStyle(node, "::before");
+        return {
+          left: box.left + parseFloat(face.borderLeftWidth) + parseFloat(mark.left),
+          right: box.right - parseFloat(face.borderRightWidth) - parseFloat(mark.right),
+          bottom: box.bottom - parseFloat(face.borderBottomWidth) - parseFloat(mark.bottom),
+          height: parseFloat(mark.height),
+        };
+      }),
+    );
+    expect(line).toHaveLength(4);
+    for (const [i, segment] of line.entries()) {
+      expect(segment.height).toBe(2);
+      expect(segment.bottom).toBe(line[0].bottom);
+      if (i > 0) expect(segment.left).toBeCloseTo(line[i - 1].right);
+    }
 
     // Recolor and rename from the chip's menu; both apply as they are made.
     await chip.click({ button: "right" });
@@ -507,7 +531,10 @@ test("an agent closes its own browser tab or one of its workspace, never another
     await expect.poll(() => savedGroups(page)).toEqual({ "ws-a": { [own]: "Close me" }, "ws-b": {} });
 
     // Another workspace's tab is out of reach.
-    await expect(fixture.request("preview.close", { ...agent, tabId: userB })).rejects.toThrow(/not in your workspace/);
+    await expect(fixture.request("preview.close", { ...agent, tabId: userB })).rejects.toThrow(
+      `Browser tab ${userB} is in another workspace`,
+    );
+    await expect(page.locator(tab(userB))).toBeVisible();
 
     // No tabId: the agent's own tab, closed like the user's close button, so
     // its group goes with it.
@@ -515,10 +542,9 @@ test("an agent closes its own browser tab or one of its workspace, never another
     await expect.poll(async () => (await fixture.request("preview.list", agent)).tabs.map((item: { id: string }) => item.id)).toEqual([]);
     await expect.poll(() => savedGroups(page)).toEqual({ "ws-a": {}, "ws-b": {} });
 
-    // A retry after a lost answer is not an error, and with nothing of its
-    // own open the agent is told so instead of closing the user's tab.
+    // Retrying either form of close must leave the user's tab open.
     expect(await mcpCall(fixture.home, agentPane, "codara_preview_close", { tabId: own })).toMatchObject({ ok: true, tabId: own, alreadyClosed: true });
-    await expect(fixture.request("preview.close", agent)).rejects.toThrow(/no browser tab of its own/);
+    expect(await fixture.request("preview.close", agent)).toMatchObject({ ok: true, closed: false });
     await expect(page.locator(tab(userB))).toBeVisible();
 
     // The user's own tab, named, closes for an agent in its workspace.

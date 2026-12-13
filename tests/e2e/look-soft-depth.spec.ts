@@ -367,15 +367,25 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     expect(termRows).toBeGreaterThanOrEqual(BEFORE.termRows);
     expect(termCols).toBeGreaterThanOrEqual(BEFORE.termCols);
 
-    // Graphite: the workspace's pink gives way to the one teal accent.
+    // The rail, folder and selected worktree each have their own tone.
     const workspaceAccent = (await rootTokens(page)).accent;
-    expect(workspaceAccent).not.toBe("#2aa298");
+    expect(workspaceAccent).not.toBe("#818cf0");
     let settings = await openAppearance(page);
     await settings.getByRole("button", { name: "Use Graphite theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#2aa298");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
     await expect(settings.getByRole("button", { name: "Use Graphite theme" })).toHaveAttribute("aria-pressed", "true");
     await closeSettings(page);
+    const clients = page.locator('[data-workspace-group-id="group-clients"]');
+    await expect(clients).toHaveCSS("background-color", "rgb(21, 22, 25)");
+    await expect(clients).toHaveCSS("box-shadow", "none");
+    await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "none");
+    await expect(page.locator('[data-workspace-id="wt-billing"][data-active]')).toHaveCSS("background-color", "rgb(39, 40, 44)");
+    await expect(page.locator('[data-workspace-id="ws-orbit"] .spark-workspace-tile'))
+      .toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect.poll(() => railRows(page)).toBe(rail);
+    await input.focus();
+    await expect.poll(sttySize).toBe(last);
     await expect
       .poll(async () => JSON.parse(await readFile(join(fixture.home, "spark-preferences.json"), "utf8")).theme)
       .toBe("graphite");
@@ -384,14 +394,16 @@ test("the look shows as much as before, and Graphite survives a restart", async 
     app = null;
     ({ app, page } = await launch(fixture));
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("graphite");
-    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#2aa298");
-    expect((await rootTokens(page)).bg).toBe("#121214");
+    await expect.poll(async () => (await rootTokens(page)).accent).toBe("#818cf0");
+    expect((await rootTokens(page)).bg).toBe("#0f1011");
 
     settings = await openAppearance(page);
     await settings.getByRole("button", { name: "Use Dracula theme" }).click();
     await expect.poll(async () => (await rootTokens(page)).theme).toBe("dracula");
     await expect.poll(async () => (await rootTokens(page)).accent).toBe(workspaceAccent);
     await closeSettings(page);
+    await expect(page.locator(".spark-workspace-folder").first()).not.toHaveCSS("box-shadow", "none");
+    await expect(page.locator(".spark-workspace-folder-label").first()).toHaveCSS("text-transform", "uppercase");
   } finally {
     await app?.close().catch(() => undefined);
     await rm(fixture.root, { recursive: true, force: true }).catch(() => undefined);
