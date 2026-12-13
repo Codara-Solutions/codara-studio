@@ -29,7 +29,8 @@ async function loadModule() {
       export function rearm() {}
       export async function endCenterSource() {}
     `,
-    "./preferences-store": `export function getPreferenceCached() { return undefined; }`,
+    "./preferences-store": `export function getPreferenceCached() { return undefined; }
+      export function onPreferenceChange() { return () => {}; }`,
     "./github-work-queue": `
       import { createHash } from "node:crypto";
       export function createLimiter(limit) {
@@ -174,7 +175,8 @@ async function makeHarness(mod, { workspaces, http, remotes = {}, prefs = {}, to
       throw new Error("unexpected git " + args.join(" "));
     },
     getToken: async () => token,
-    subscribe: (options) => { h.stream = options; return () => {}; },
+    onPreferenceChange: (listener) => { h.preference = listener; return () => { h.preference = undefined; }; },
+    subscribe: (options) => { h.stream = options; return () => { h.stream = undefined; }; },
     nudgeRepos: (cwds) => { h.nudged = cwds; },
     httpGet: http.get,
     publish: (e) => h.published.push(e),
@@ -593,6 +595,37 @@ test("adding a workspace rebuilds the table and keeps existing repos seeded", as
   assert.equal(snaps.find((r) => r.key === "o/n").seeded, true, "existing repo keeps its seed");
   assert.equal(snaps.find((r) => r.key === "o/second").seeded, false);
   mod.stopGitHubPushWatch();
+});
+
+test("live delivery is independent from direct polling and disconnects on preference changes", async ({ mod }) => {
+  const http = makeHttp();
+  http.setEvents("o/n", []);
+  const h = await makeHarness(mod, { workspaces: [ws("w1", "/r1")], http,
+    remotes: { "/r1": "https://github.com/o/n.git" }, prefs: { githubLiveEvents: false } });
+  assert.equal(h.stream, undefined);
+  h.advance(60_000);
+  await h.pass();
+  assert.equal(h.eventCalls().length, 1, "direct lookup still runs");
+  const change = (key, value) => { h.prefs[key] = value; h.preference(key, h.prefs); };
+  change("githubLiveEvents", true);
+  const original = h.stream;
+  assert.deepEqual(JSON.parse((await original.request()).body), { repos: ["o/n"] });
+  change("githubLiveEvents", false);
+  assert.equal(h.stream, undefined);
+  original.onEvent({ event: "resync", data: "" });
+  assert.equal(h.nudged, undefined, "a late webhook cannot schedule work");
+  http.setEvents("o/n", [pushEvent("mate", "main")]);
+  h.advance(200_000);
+  await h.pass();
+  assert.equal(h.published.length, 1, "polling still alerts with the stream off");
+  change("gitAutoFetchEnabled", false);
+  change("githubLiveEvents", true);
+  assert.equal(h.stream, undefined);
+  change("gitAutoFetchEnabled", true);
+  assert.ok(h.stream);
+  mod.stopGitHubPushWatch();
+  assert.equal(h.preference, undefined);
+  assert.equal(h.stream, undefined);
 });
 
 test("a webhook targets its repository and deduplicates the later Events API copy", async ({ mod }) => {

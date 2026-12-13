@@ -9,6 +9,7 @@ import {
   jobMuteKey,
   mutedBy,
   notificationLink,
+  notifyState,
   sourceMuteKey,
   targetWorkspaceId,
   workspaceMuteKey,
@@ -29,7 +30,7 @@ export interface NotifyWorkspaceMeta {
   color?: string;
 }
 
-export type CenterFilter = "all" | "needs-you" | "unread";
+export type CenterFilter = "all" | "needs-you" | "unread" | "failed";
 export type CenterGrouping = "time" | "workspace";
 
 export type CenterItem =
@@ -172,6 +173,29 @@ export function workspaceOf(
   const id = targetWorkspaceId(entry.target) ?? null;
   const meta = id ? workspaces.get(id) : undefined;
   return { id, name: meta?.name ?? entry.workspaceName ?? null, color: meta?.color };
+}
+
+// Search before grouping: the matching pane in a stack may not be its head.
+// One query can name both a workspace and words from a message.
+export function searchEntries(
+  entries: readonly NotificationCenterEntry[],
+  workspaces: ReadonlyMap<string, NotifyWorkspaceMeta>,
+  query: string,
+): readonly NotificationCenterEntry[] {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  if (!terms[0]) return entries;
+  return entries.filter((entry) => {
+    const text = displayText(entry);
+    const fields = [
+      workspaceOf(entry, workspaces).name,
+      text.title,
+      text.context,
+      kindMeta(entry.kind).label,
+      displayBody(entry),
+      ...(entry.earlier ?? []),
+    ].join(" ").toLowerCase();
+    return terms.every((term) => fields.includes(term));
+  });
 }
 
 // What a mute of this row's source would silence, in words.
@@ -453,6 +477,7 @@ export function buildSections(
   const current: NotificationCenterEntry[] = [];
   const history: NotificationCenterEntry[] = [];
   for (const entry of entries) {
+    if (filter === "failed" && notifyState(entry.kind) !== "failed") continue;
     (isCurrent(entry, now, isGone) || isHeld(entry) ? current : history).push(entry);
   }
 
@@ -496,7 +521,7 @@ export function buildSections(
   const pinnedIds = new Set(pinned.map((e) => e.id));
   const rest = current.filter((e) => !pinnedIds.has(e.id) && (filter === "all" || !e.read));
   sections.push(...(grouping === "workspace" ? workspaceSections(rest, workspaces) : daySections(rest, now, workspaces)));
-  if (filter === "all" && history.length > 0) {
+  if ((filter === "all" || filter === "failed") && history.length > 0) {
     const items = stackItems(history, workspaces);
     sections.push({
       key: "history",
@@ -564,14 +589,18 @@ function daySections(
 export function filterCounts(
   entries: readonly NotificationCenterEntry[],
   ctx: CenterContext,
-): { "needs-you": number; unread: number } {
+): { "needs-you": number; unread: number; failed: number } {
   let needsYou = 0;
   let unread = 0;
+  let failed = 0;
   for (const entry of entries) {
     if (countsAsNeedsYou(entry, ctx.mutes, ctx.now, ctx.isGone)) needsYou += 1;
-    if (!entry.read && isCurrent(entry, ctx.now, ctx.isGone)) unread += 1;
+    if (!entry.read && isCurrent(entry, ctx.now, ctx.isGone)) {
+      unread += 1;
+      if (notifyState(entry.kind) === "failed") failed += 1;
+    }
   }
-  return { "needs-you": needsYou, unread };
+  return { "needs-you": needsYou, unread, failed };
 }
 
 // The rows Clear all removes: everything but the questions still open. A

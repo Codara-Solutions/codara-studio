@@ -1469,7 +1469,7 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
       >
         <ToggleRow
           title="Fetch remotes in the background"
-          desc="Keeps ahead and behind counts and the history graph current. Off leaves the Fetch button as the only network activity."
+          desc="Keeps branch counts and history current. Turning this off pauses live GitHub events and push and PR alerts. CI checks have separate controls."
           {...bindToggle("gitAutoFetchEnabled", preferences, setPreference)}
         />
         {fetching ? (
@@ -1486,6 +1486,11 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
             }
           />
         ) : null}
+        <ToggleRow
+          title="Live GitHub events"
+          desc="For faster push and PR alerts, Studio sends your GitHub CLI token and watched repository names to studio.codarasolutions.com to verify access. Turn off to check GitHub directly on the fetch interval."
+          {...bindToggle("githubLiveEvents", preferences, setPreference)}
+        />
         <GithubWebhookSettings />
       </SettingsSection>
 
@@ -1664,7 +1669,7 @@ function GithubWebhookSettings() {
     <>
       <SettingRow
         title="Instant git triggers"
-        desc="With the Codara Studio GitHub App installed, pushes reach git-triggered automations in seconds. Only a content-free push signal passes through it."
+        desc="Install the GitHub App on selected repositories to send push and PR details to Codara. With live events and background fetch on, Studio can refresh those repositories in seconds."
         control={
           <button
             type="button"
@@ -1686,7 +1691,7 @@ function GithubWebhookSettings() {
       >
         <SettingRow
           title="Custom webhook receiver"
-          desc="Your own receiver for GitHub push webhooks, in place of the GitHub App."
+          desc="Save a URL here to copy into GitHub. This bookmark stays on this device and does not change where Studio connects."
           stacked
         >
           <span className="st-input-group">
@@ -1695,7 +1700,7 @@ function GithubWebhookSettings() {
               aria-label="Custom webhook receiver URL"
               value={url}
               onChange={(e) => save(e.target.value)}
-              placeholder="https://studio.codarasolutions.com/hooks/github/…"
+              placeholder="https://example.com/hooks/github"
             />
             <button type="button" className="spark-btn" onClick={copy} disabled={!url.trim()}>
               {copied ? "Copied" : "Copy URL"}

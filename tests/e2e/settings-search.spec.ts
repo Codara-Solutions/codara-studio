@@ -93,6 +93,18 @@ test("Settings search finds, opens and flips settings from the keyboard", async 
     await expect(settings.locator(".st-topbar__title")).toHaveText("Keybindings");
     await expect(settings.locator('[data-setting-anchor="Quick Open file"]')).toBeInViewport();
 
+    await page.keyboard.press(findChord);
+    await search.fill("live github events");
+    await expect(first).toHaveAttribute("data-search-result", "Live GitHub events");
+    await search.press("Enter");
+    const live = settings.getByRole("switch", { name: "Live GitHub events", exact: true });
+    await expect(live).toHaveAttribute("aria-checked", "true");
+    await live.click();
+    await expect(live).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByRole("switch", { name: "Fetch remotes in the background", exact: true }))
+      .toHaveAttribute("aria-checked", "true");
+    if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "live-github.png") });
+
     // Nothing found: the empty state names the query and offers a way out.
     await page.keyboard.press(findChord);
     await search.fill("zzqxv");
