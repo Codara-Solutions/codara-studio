@@ -603,7 +603,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {snapshot && !messages.length && !pending && <div className="pane-chat-empty">
             <SessionAgentMark agent={runtime} size={30} />
             <strong>{label}</strong>
-            <span>{IS_WINDOWS ? "Waiting for messages from Terminal." : "Send a message to continue this session."}</span>
+            {IS_WINDOWS ? <span>Waiting for messages from Terminal.</span>
+              : ready && <span>Send a message to continue this session.</span>}
           </div>}
           {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}
           {fallback && undoAction && <div className="pane-chat-author">{undoAction}</div>}
@@ -628,7 +629,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {snapshot?.rewindInput !== undefined && <button type="button"
             onClick={() => void finishRewind(snapshot.rewindInput!)}>Terminal prompt is empty</button>}
           {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
-          <button type="button" onClick={onTerminal}>Open Terminal</button>
+          {(!paneControls || !snapshot?.refusal) && <button type="button" onClick={onTerminal}>Open Terminal</button>}
         </div>}
         {IS_WINDOWS ? draft && <div className="pane-chat-editor">
           <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />

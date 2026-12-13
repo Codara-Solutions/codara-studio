@@ -1182,6 +1182,7 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await input.pressSequentially("keep this unsent");
     await mode.getByRole("button", { name: "Chat", exact: true }).click();
     await expect(page.locator(".pane-chat-notice")).toContainText("draft in Terminal");
+    await expect(pane.getByRole("button", { name: /^(Open )?Terminal$/ })).toHaveCount(1);
     await expect(chat.locator("pre")).toHaveCount(0);
     await expect(chat.getByText("Both checks passed.")).toHaveCount(1);
     await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toHaveCount(0);
