@@ -399,6 +399,10 @@ async function checkInfo(target, file) {
     if (runtime === "pi") {
       append(linked({ type: "model_change", modelId: "next" }, "f", "e"));
       assert.deepEqual(await read(), { ...request, model: "next" });
+    } else {
+      append({ ...assistant, sessionId: "different" });
+      assert.equal(await read(), null, "another session cannot supply the live model");
+      write(assistant);
     }
     append(runtime === "pi" ? linked({ type: "compaction" }, "g", "f") : { type: "system", subtype: "compact_boundary" });
     assert.equal(await read(), null, "pre-compaction request cannot establish current context");
@@ -427,7 +431,10 @@ async function checkInfo(target, file) {
     assert.equal(await read(), null);
     write({ ...header, payload: { id: "another", source: "cli" } }, context, report);
     assert.equal(await read(), null, "mismatched header");
-    write({ type: "tool", text: "z".repeat(1100000) }, context, report);
+    const tool = { type: "tool", text: "z".repeat(1100000) };
+    write({ ...header, payload: { id, source: { subagent: "review" } } }, tool, tool, tool, context, tool, report);
+    assert.equal(await read(), null, "tail seeks cannot hide a subagent header");
+    write(header, tool, tool, tool, context, tool, report);
     assert.deepEqual(await read(), expected, "seek past an oversized tool event");
     rollout.sessionId = "other";
     assert.equal(await read(), null, "switched rollout");
@@ -435,7 +442,15 @@ async function checkInfo(target, file) {
   }
   if (runtime === "grok") {
     const updates = path.join(path.dirname(file), "updates.jsonl");
+    const summary = path.join(path.dirname(file), "summary.json");
     const model = { model: "fixture-model", effort: "high" };
+    const settings = { current_model_id: model.model, reasoning_effort: model.effort };
+    fs.writeFileSync(summary, JSON.stringify({ ...settings, info: { id: "other" } }));
+    assert.equal(await read(), null, "an unrelated summary cannot establish the model");
+    fs.writeFileSync(summary, JSON.stringify({ ...settings, info: { id } }));
+    assert.deepEqual(await read(), model, "Grok records its selection before the first answer");
+    fs.writeFileSync(summary, "x".repeat(66000));
+    assert.equal(await read(), null, "ignore oversized summaries");
     write(user, { ...answer, model_id: model.model, reasoning_effort: model.effort });
     assert.deepEqual(await read(), model);
     const update = (sessionId, sessionUpdate) => ({
@@ -449,6 +464,12 @@ async function checkInfo(target, file) {
       "a multi-request turn cannot describe current context");
     fs.appendFileSync(updates, jsonl([update(id, "rewind_marker")]));
     assert.deepEqual(await read(), model);
+    const single = update(id, "turn_completed");
+    single.params.update.usage.modelCalls = 1;
+    fs.appendFileSync(updates, jsonl([single]));
+    assert.equal((await read()).contextTokens, 127, "a single model request can report context");
+    fs.writeFileSync(summary, JSON.stringify({ ...settings, current_model_id: "new", info: { id } }));
+    assert.equal((await read()).model, "new", "current model selection supersedes prior response");
     grok = [id, "other"];
     assert.equal(await read(), null, "ambiguous Grok tab");
     grok = [id];
