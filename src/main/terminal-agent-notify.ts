@@ -1385,6 +1385,19 @@ export function prepareTerminalAgentComposer(paneId: string): Promise<void> {
   return w.composerScreen.settled();
 }
 
+export function codexRewindScreen(paneId: string): CodexTerminalScreen | null {
+  const w = watchers.get(paneId);
+  if (!w || w.runtime !== "codex" || w.excluded || w.composerGap || !w.codexScreen) return null;
+  const dimensions = pty.sessionDimensions(paneId);
+  return dimensions && w.codexScreen.matchesSize(dimensions.cols, dimensions.rows) ? w.codexScreen : null;
+}
+
+/** Chat has verified that Codex emptied the prompt it restored. */
+export function noteCodexRewindTransferred(paneId: string): void {
+  const w = watchers.get(paneId);
+  if (w?.runtime === "codex") w.lastComposerClearAt = w.lastComposerEditAt;
+}
+
 const AGENT_PROMPTS_KEPT = 8;
 const flatText = (text: string): string => text.replace(/\s+/g, " ").trim();
 
@@ -1454,6 +1467,12 @@ export function noteTerminalUserInput(paneId: string, data?: string, agentText?:
   const typed = data === undefined ? "" : data.replace(/\x1b\[[0-9;]*[~A-Za-z]/g, "").replace(/[\r\n]/g, "");
   if (typed && !draftBefore && !answersDialog && canLeaveText(data)) w.draftSlash = typed.startsWith("/");
   w.lastUserInputAt = now;
+  // Enter in Codex's rewind picker restores a draft even on a failed
+  // revert. Treat it as an edit so Chat cannot append a send to that text.
+  if (data === "\r" && w.codexScreen?.inRewindPicker()) {
+    w.lastComposerEditAt = now;
+    return;
+  }
   if (canLeaveText(data) && !answersDialog) w.lastComposerEditAt = now;
   if (clears) {
     w.lastComposerClearAt = now;

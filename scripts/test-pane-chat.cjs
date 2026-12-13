@@ -13,6 +13,11 @@ let record;
 let group = 20;
 let command;
 let change = () => {};
+let screen = null;
+let input = 0;
+let rollout = null;
+let daemon = false;
+let onKey = () => {};
 let agy;
 const writes = [];
 const userInput = [];
@@ -20,13 +25,19 @@ const mocks = {
   "./pty-manager": {
     sessionCwd: () => dir,
     hibernationSessionInfo: () => ({ ...shell }),
-    write: (...args) => writes.push(args),
+    inputRevision: () => input,
+    write: (...args) => { input++; writes.push(args); onKey(args[1]); },
   },
   "./terminal-agent-notify": {
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
     noteTerminalUserInput: (...args) => userInput.push(args), prepareTerminalAgentComposer: async () => {},
+    codexRewindScreen: () => screen, noteCodexRewindTransferred: () => { state.lastComposerEditAt = 0; },
   },
-  "./agent-session-registry": { latestSessionStart: () => record },
+  "./agent-session-registry": { latestSessionStart: () => record, recordSessionStart: next => { record = next; } },
+  "./codex-session-tracker": {
+    openRollouts: async () => new Map(daemon ? [] : [[20, ["live"]]]),
+    sessionFromOpenRollouts: async () => rollout,
+  },
   "./antigravity-presence": { antigravityOpenConversations: async () => agy },
   "./terminal-foreground": { foregroundProcessGroup: async () => { change(); return group; } },
   "./owned-process-tree": { descendantProcessesWithCommands: async () => [{ parentPid: 10, pid: 20, startedAt: "now", command }] },
@@ -36,14 +47,14 @@ const mocks = {
 };
 
 const { outputFiles } = esbuild.buildSync({
-  stdin: { contents: 'export * from "./pane-chat"; export * from "./pane-chat-messages";', resolveDir: path.join(root, "src/main") },
-  write: false, platform: "node", format: "cjs", bundle: true, external: Object.keys(mocks),
+  stdin: { contents: 'export * from "./pane-chat"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen";', resolveDir: path.join(root, "src/main") },
+  write: false, platform: "node", format: "cjs", bundle: true, external: [...Object.keys(mocks), "@xterm/headless"],
   supported: { "dynamic-import": false },
   alias: { "@shared": path.join(root, "src/shared") },
 });
 const compiled = { exports: {} };
 new Function("module", "require", "process", outputFiles[0].text)(
-  compiled, (name) => mocks[name] ?? require(name), { platform: "darwin" },
+  compiled, (name) => mocks[name] ?? require(name), { ...process, platform: "darwin" },
 );
 const { readPaneChat, actOnPaneChat, paneChatMessages, paneTranscript } = compiled.exports;
 const id = "00000000-0000-4000-8000-000000000001";
@@ -183,10 +194,19 @@ async function check() {
       assert.deepEqual(shown.map(m => [m.role, m.text]), [["user", prompt], ["assistant", reply]]);
       const { revision } = await readPaneChat(target);
       assert.ok(revision);
+      const { identity } = await readPaneChat(target);
+      const rewind = { ...target, identity, revision, kind: "rewind" };
+      if (runtime === "claude") {
+        assert.equal(await actOnPaneChat(rewind), null);
+        assert.deepEqual(writes.pop(), ["demo", "\x1b\x1b"], "Claude only opens the native picker");
+      } else {
+        assert.ok(await actOnPaneChat(rewind), "no blind keystrokes to an unsupported or unobserved agent");
+      }
       assert.deepEqual((await readPaneChat({ ...target, revision })).messages, [], "unchanged history stays local");
       assert.deepEqual(await paneChatMessages("demo", runtime, "different"), []);
       assert.deepEqual(await paneChatMessages("demo", runtime, "../elsewhere"), []);
       fs.writeFileSync(file, user + "\n");
+      assert.ok(await actOnPaneChat(rewind), "a stale revision can never rewind a newer prompt");
       assert.equal((await paneChatMessages("demo", runtime, id)).length, 1, "truncation drops the older tail");
       await checkHistory(runtime, file);
       if (runtime === "claude") {
@@ -234,6 +254,131 @@ async function check() {
     agy = [id];
     assert.ok(await actOnPaneChat(send));
     assert.deepEqual(writes, [], "refused delivery must never write bytes");
+  }
+  await checkRewind();
+}
+
+async function checkRewind() {
+  const runtime = "codex";
+  const target = { paneId: "demo", runtime, sessionId: id };
+  command = state.runtime = runtime;
+  const day = path.join(dir, runtime, "sessions", "2026", "12", "13");
+  fs.mkdirSync(day, { recursive: true });
+  const file = path.join(day, "rollout-2026-12-13T10-00-00-" + id + ".jsonl");
+  const segment = file.replace(".jsonl", "_00000000-0000-4000-8000-000000000002.jsonl");
+  const header = { type: "session_meta", payload: { id, source: "cli", history_mode: "paginated" }, ordinal: 0 };
+  const prefix = jsonl([header, { ...line(runtime, "user", "keep 🐈"), ordinal: 1 },
+    { ...line(runtime, "assistant", "first reply"), ordinal: 2 }]);
+  const prompt = "Check it\nand confirm";
+  const original = prefix + jsonl([{ ...line(runtime, "user", prompt), ordinal: 3 },
+    { ...line(runtime, "assistant", "second reply"), ordinal: 4 }]);
+  const history_base = { thread_id: id, end_byte_offset: Buffer.byteLength(prefix), end_ordinal_exclusive: 3 };
+  const branch = jsonl([{ ...header, ordinal: 3, payload: { ...header.payload, history_base } }]);
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(segment, branch);
+  record = { ...target, active: true, transcriptPath: file };
+  rollout = { sessionId: id, transcriptPath: file };
+  const action = async () => {
+    const { identity, revision } = await readPaneChat(target);
+    return { ...target, identity, revision, kind: "rewind" };
+  };
+  const keys = () => writes.splice(0).map(([, data]) => data);
+  const esc = "\x1b\x1b";
+  screen = new compiled.exports.CodexTerminalScreen(100, 20);
+  const rule = "─".repeat(100);
+  const placeholder = "\x1b[2mAsk Codex to do anything\x1b[0m";
+  const picker = "Browsing transcript · ↑↓/jk scroll · ←→/hl prompts · ^t details · ↵ rewind · esc back";
+  function paint(mode, text = "Check it") {
+    const selected = mode === "selected";
+    const draft = mode === "reverted";
+    const history = draft ? "• Conversation reverted to this point. File changes are unchanged."
+      : "\x1b[2m› \x1b[0m" + (selected ? "\x1b[7m" : "") + text + "\r\n  and confirm\x1b[0m";
+    const body = draft ? "› " + text + "\r\n  and confirm" : (selected ? "\x1b[2m" : "") + "› " + placeholder;
+    screen.write("\x1b[?1049h\x1b[H\x1b[2J" + history + "\x1b[" + (draft ? 15 : 16) + ";1H" +
+      [rule, body, rule, "  GPT-6.2-Sol default · ~", selected ? picker : "  ? for shortcuts"].join("\r\n") +
+      (selected ? "" : draft ? "\x1b[17;14H" : "\x1b[17;3H"));
+  }
+  async function reset() {
+    paint("idle");
+    await screen.settled();
+    assert.equal(screen.rewindFrame(prompt), "empty");
+  }
+  try {
+    const start = await action();
+    await reset();
+    for (const field of ["turnActive", "pendingDone", "codexAwaitingIdle", "screenDialog"]) {
+      state[field] = true;
+      assert.ok(await actOnPaneChat(start));
+      state[field] = false;
+    }
+    rollout.sessionId = "other";
+    assert.ok(await actOnPaneChat(start));
+    rollout.sessionId = id;
+    state.lastComposerEditAt = 30;
+    assert.ok(await actOnPaneChat(start));
+    state.lastComposerEditAt = 0;
+    assert.deepEqual(keys(), []);
+    for (const fault of ["selection", "session", "input", "process", "turn", "history"]) {
+      await reset();
+      onKey = () => {
+        paint("selected", fault === "selection" ? "Wrong prompt" : "Check it");
+        if (fault === "session") record.sessionId = "other";
+        if (fault === "process") shell.generationId = "replaced";
+        if (fault === "turn") state.state = "working";
+        if (fault === "input") queueMicrotask(() => { input++; });
+        if (fault === "history") fs.appendFileSync(file, jsonl([line(runtime, "user", "unexpected turn")]));
+      };
+      assert.ok(await actOnPaneChat(await action()), fault);
+      assert.deepEqual(keys(), [esc], "no Enter after changed " + fault);
+      assert.match((await readPaneChat(target)).refusal ?? "", /rewind|verify/, fault);
+      record.sessionId = id;
+      shell.generationId = "first";
+      state.state = "idle";
+    }
+    fs.writeFileSync(file, original);
+    await reset();
+    daemon = true;
+    fs.utimesSync(segment, 10, 10);
+    command = "codex resume different";
+    assert.ok(await actOnPaneChat(await action()));
+    assert.deepEqual(keys(), [], "a daemon-backed TUI must have resumed this exact session");
+    command = "codex resume " + id + " --yolo";
+    onKey = data => {
+      if (data === esc) paint("selected");
+      if (data === "\r") paint("reverted", "A different draft");
+    };
+    assert.ok(await actOnPaneChat(await action()));
+    assert.deepEqual(keys(), [esc, "\r"], "leave unexpected draft alone");
+    daemon = false;
+    command = "codex";
+    await reset();
+    onKey = data => {
+      if (data === esc) paint("selected");
+      else if (data === "\r") {
+        state.lastComposerEditAt = 30;
+        rollout.transcriptPath = segment;
+        paint("reverted");
+      } else paint("idle");
+    };
+    const current = await action();
+    const result = actOnPaneChat(current);
+    assert.ok(await actOnPaneChat(current), "overlapping rewind refused");
+    assert.equal(await result, null);
+    assert.deepEqual(keys(), [esc, "\r", "\x15\x15\x15"]);
+    assert.equal(record.transcriptPath, segment);
+    const snapshot = await paneTranscript("demo", runtime, id);
+    assert.deepEqual(snapshot.messages.map(m => m.text), ["keep 🐈", "first reply"]);
+    assert.ok(snapshot.complete);
+    assert.ok(await actOnPaneChat(current), "no replay on the new branch");
+    assert.deepEqual(keys(), []);
+    assert.equal(fs.readFileSync(file, "utf8"), original);
+    assert.equal(fs.readFileSync(segment, "utf8"), branch);
+    fs.appendFileSync(segment, jsonl([line(runtime, "user", "replacement")]));
+    assert.deepEqual((await paneChatMessages("demo", runtime, id)).map(m => m.text), ["keep 🐈", "first reply", "replacement"]);
+    fs.writeFileSync(segment, branch.replace('"end_ordinal_exclusive":3', '"end_ordinal_exclusive":4'));
+    assert.equal((await paneTranscript("demo", runtime, id)).complete, false, "mismatched parent cannot prove removal");
+  } finally {
+    screen.dispose();
   }
 }
 
