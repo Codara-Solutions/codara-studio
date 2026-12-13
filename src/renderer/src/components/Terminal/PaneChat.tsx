@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { mergePaneChat, type PaneChatSnapshot, type PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { plainTerminalText } from "@shared/terminal-text";
@@ -101,11 +101,54 @@ const ChatMessage = React.memo(function ChatMessage({ message, label, photo, lat
   </article>;
 });
 
-// Keep just one browsed page above the live tail. Only cursor numbers pile
-// up, and the parent drops the page on any change of revision or session.
+type Page = Pick<PaneChatSnapshot, "messages" | "turns" | "earlier">;
+
+function joinPages(older: Page, newer: Page): Page {
+  const offset = older.messages.length;
+  const turns = (newer.turns ?? []).map(turn => ({
+    ...turn, index: turn.index + offset,
+    steps: turn.steps.map(step => step.after === undefined ? step : { ...step, after: step.after + offset }),
+  }));
+  return {
+    earlier: older.earlier,
+    messages: older.messages.concat(newer.messages),
+    turns: (older.turns ?? []).concat(turns),
+  };
+}
+
+interface ReadingPosition {
+  pinned: boolean;
+  offset: number;
+  generation: number;
+  prefix?: Page;
+}
+
+const latestPosition: ReadingPosition = { pinned: true, offset: 0, generation: 0 };
+
+// Main reuses message objects only across verified transcript appends. Keep
+// the rows that roll off the live page while someone is reading, including
+// the old page boundary. A rewind or replacement invalidates the whole trail.
+function advance(position: ReadingPosition, prior: PaneChatSnapshot | null, delta: PaneChatSnapshot | null): ReadingPosition {
+  const reuse = delta?.reuse;
+  if (!prior || prior.identity !== delta?.identity || !reuse || reuse.start + reuse.count !== prior.messages.length) {
+    return { ...latestPosition, generation: position.generation + 1 };
+  }
+  if (!reuse.start) return position;
+  const offset = position.offset + reuse.start;
+  if (position.pinned) return { ...position, offset };
+  const rows = { earlier: prior.earlier, messages: prior.messages.slice(0, reuse.start),
+    turns: prior.turns?.filter(turn => turn.index < reuse.start) };
+  const prefix = position.prefix ? joinPages(position.prefix, rows) : rows;
+  // Match the transcript's 120-message projection cap, even if a pane is
+  // left open on an old reply while another process sends many more turns.
+  if (prefix.messages.length > 120) return { ...latestPosition, offset, generation: position.generation + 1 };
+  return { ...position, offset, prefix };
+}
+
+// Keep one browsed page above the live tail. Only cursor numbers pile up.
 const EarlierMessages = React.memo(function EarlierMessages({
-  paneId, runtime, sessionId, revision, before, label, setPinned,
-}: PaneChatTarget & { label: string; setPinned(pinned: boolean): void }) {
+  paneId, runtime, sessionId, revision, before, label, setPinned, log, visible,
+}: PaneChatTarget & { label: string; setPinned(pinned: boolean): void; log: React.RefObject<HTMLDivElement>; visible: boolean }) {
   const [page, setPage] = useState<PaneChatSnapshot | null>(null);
   const [trail, setTrail] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
@@ -132,9 +175,19 @@ const EarlierMessages = React.memo(function EarlierMessages({
     setPage(result);
   }
   const earlier = page ? page.earlier : before;
+  const older = () => { if (earlier) void load([...trail.slice(-127), earlier]); };
+  useEffect(() => {
+    const viewport = log.current;
+    if (!viewport || !visible || !earlier || loading || error) return;
+    const reveal = (event: WheelEvent) => {
+      if (event.deltaY < 0 && viewport.scrollTop <= 1) older();
+    };
+    viewport.addEventListener("wheel", reveal, { passive: true });
+    return () => viewport.removeEventListener("wheel", reveal);
+  });
   return <>
     {earlier && <button className="pane-chat-history" type="button" disabled={loading}
-      onClick={() => void load([...trail.slice(-127), earlier])}>{loading ? "Loading…" : "Earlier messages"}</button>}
+      onClick={older}>{loading ? "Loading…" : "Earlier messages"}</button>}
     {error && <small role="status">Earlier messages are unavailable for this version of the conversation.</small>}
     {page && <PaneChatTimeline key={trail.at(-1)} messages={page.messages} turns={page.turns} live={false}
       renderMessage={(message, index) => <ChatMessage key={index} label={label} message={message} />} />}
@@ -171,7 +224,13 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
   const [operation, setOperation] = useState<"send" | "rewind" | null>(null);
   const sending = operation !== null;
   const [confirmUndo, setConfirmUndo] = useState<{ identity: string; revision: number } | null>(null);
-  const [pinned, setPinned] = useState(true);
+  const [position, setPosition] = useState(latestPosition);
+  const { pinned, prefix, generation } = position;
+  const offset = position.offset - (prefix?.messages.length ?? 0);
+  const setPinned = useCallback((value: boolean) => {
+    setPosition(previous => value === previous.pinned ? previous
+      : { ...previous, pinned: value, prefix: undefined, generation: previous.generation + (value ? 1 : 0) });
+  }, []);
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -190,13 +249,14 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
   }, [draft, draftOwner, initialDraft]);
   const request = useRef(0);
   const label = runtime === "claude" ? "Claude Code" : SESSION_SEARCH_AGENT_LABEL[runtime];
-  const messages = snapshot?.messages ?? [];
+  const display = useMemo(() => prefix && snapshot ? joinPages(prefix, snapshot) : snapshot, [prefix, snapshot]);
+  const messages = display?.messages ?? [];
   const working = snapshot?.state === "working";
   const identity = snapshot?.identity;
   const changed = (draft || images.length > 0) && draftOwner && identity && draftOwner !== identity;
   const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
   const ready = !notice && snapshot?.state === "idle" && !!identity && !sending;
-  const canStop = working && !sending && !!identity && !snapshot?.refusal;
+  const canStop = visible && working && !sending && !!identity && !snapshot?.refusal;
   const fallback = !messages.length;
   const lastPrompt = messages.findLast((message) => message.role === "user");
   const imageRewind = runtime === "codex" && !!snapshot?.lastPromptHasImage;
@@ -213,11 +273,11 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
   useLayoutEffect(() => {
     current.current = cached.get(cacheKey) ?? null;
     setSnapshot(current.current);
+    setPosition(latestPosition);
     setError("");
     setOutput("");
     setSubmissions([]);
     setSentPictures([]);
-    setPinned(true);
   }, [cacheKey]);
 
   // Hidden panes still receive PTY bytes. Only a visible Chat follows its
@@ -234,6 +294,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
       if (request.current !== id) return;
       const next = mergePaneChat(prior, delta);
       if (next !== prior) {
+        if (next?.messages !== prior?.messages) setPosition(previous => advance(previous, prior, delta));
         current.current = next;
         setSnapshot(next);
         cached.delete(cacheKey);
@@ -285,6 +346,14 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
   useLayoutEffect(() => {
     if (active && visible && !document.querySelector('[aria-modal="true"]')) composer.current?.focus({ preventScroll: true });
   }, [active, visible]);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const field = composer.current;
+    // On a command handoff xterm checks for focused editors before the
+    // browser has blurred the hidden composer.
+    return () => { if (document.activeElement === field) field?.blur(); };
+  }, [visible]);
 
   useLayoutEffect(() => {
     const viewport = log.current;
@@ -418,11 +487,10 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     setError(refusal ?? "");
   }
 
-  if (!open) return null;
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
   const recorded = pending && messages.some(message => matches(pending, message));
-  const showLiveWork = working && visible && (!pending || !!recorded) && messages.some(m => m.role === "user");
+  const showLiveWork = working && (!pending || !!recorded) && messages.some(m => m.role === "user");
   const photos = new Map<number, Submission>();
   for (const turn of sentPictures) {
     if (turn.identity !== identity) continue;
@@ -438,8 +506,10 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     </svg>
     {chatUndo ? "Undo last turn" : "Rewind in Terminal"}
   </button>;
+  // Keep the log, disclosures and draft selection on the same DOM nodes.
   return (
     <section className={"pane-chat cora-conversation" + (dragging ? " is-dropping" : "")} aria-label={label + " chat"}
+      style={open ? undefined : { display: "none" }}
       onPaste={event => {
         if (IS_WINDOWS || !event.clipboardData.files.length) return;
         event.preventDefault();
@@ -464,15 +534,16 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
         attach(Array.from(event.dataTransfer.files));
       }}>
       <div className="pane-chat-log" ref={log} onScroll={(event) => {
-        setPinned(atBottom(event.currentTarget));
+        if (visible) setPinned(atBottom(event.currentTarget));
       }}>
         <MarkdownWorkspaceContext.Provider value={cwd || null}>
         <div ref={body} className="pane-chat-body" onClickCapture={event => {
           if ((event.target as Element).closest("summary, .chat-step-title, .chat-file-toggle")) setPinned(false);
         }}>
-          {snapshot?.earlier && <EarlierMessages key={snapshot.revision} paneId={paneId} runtime={runtime}
-            sessionId={sessionId} revision={snapshot.revision} before={snapshot.earlier} label={label} setPinned={setPinned} />}
-          <PaneChatTimeline key={"timeline:" + identity} messages={messages} turns={snapshot?.turns} live={showLiveWork}
+          {display?.earlier && <EarlierMessages key={generation} paneId={paneId} runtime={runtime} log={log} visible={visible}
+            sessionId={sessionId} revision={snapshot?.revision} before={display.earlier} label={label} setPinned={setPinned} />}
+          <PaneChatTimeline key={"timeline:" + identity} messages={messages} turns={display?.turns} live={showLiveWork}
+            offset={offset} visible={visible}
             onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
               setDraft(current => current ? current + "\n\n" + text : text);
               setDraftOwner(identity);
@@ -484,7 +555,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
               });
             }}
             start={snapshot?.turnStartedAt} activity={snapshot?.activity} renderMessage={(message, index) => (
-            <ChatMessage key={index + ":" + message.at} message={message} label={label} photo={photos.get(index)}
+            <ChatMessage key={offset + index + ":" + message.at} message={message} label={label} photo={photos.get(index)}
               latest={index === messages.length - 1 && !working} undo={index === messages.length - 1 && undoAction} />
           )} />
           {!fallback && !recorded && pending && <UserMessage text={pending.prompt} pictures={pending.pictures} />}
