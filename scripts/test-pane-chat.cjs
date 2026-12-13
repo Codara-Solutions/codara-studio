@@ -6,6 +6,7 @@ const esbuild = require("esbuild");
 
 const root = path.join(__dirname, "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-pane-chat-"));
+let taskHints = [];
 const shell = { generationId: "first", pid: 10, createdAt: 10, remote: false };
 const state = { runtime: "claude", state: "idle", attached: true, lastOutputAt: 25, lastSubmitAt: 12 };
 let chip;
@@ -39,6 +40,7 @@ const mocks = {
     write: (...args) => { input++; writes.push(args); onKey(args[1]); },
   },
   "./terminal-agent-notify": {
+    terminalAgentTaskHints: () => taskHints,
     terminalPanePlacement: () => ({ workspaceId: "workspace", tabId: "tab" }),
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
     noteTerminalUserInput: (...args) => userInput.push(args), prepareTerminalAgentComposer: async () => {},
@@ -49,7 +51,7 @@ const mocks = {
     agentSessions: () => ({ childrenFor: (parent, workspace) => {
       assert.deepEqual(parent, { paneId: "demo", runtime: state.runtime, sessionId: id });
       assert.equal(workspace, "workspace");
-      return children;
+      return [...children];
     } }),
   },
   "./codex-session-tracker": {
@@ -83,7 +85,7 @@ const compiled = { exports: {} };
 new Function("module", "require", "process", outputFiles[0].text)(
   compiled, (name) => mocks[name] ?? require(name), { ...process, platform: "darwin" },
 );
-const { readPaneChat, actOnPaneChat, paneChatMessages, paneTranscript } = compiled.exports;
+const { readPaneChildren, readPaneChat, actOnPaneChat, paneChatMessages, paneTranscript } = compiled.exports;
 const id = "00000000-0000-4000-8000-000000000001";
 const prompt = "Check the change";
 const reply = "    indented\n      code";
@@ -385,18 +387,21 @@ async function check() {
         children = [{ id: "as-test", status: "working" }];
         const working = await readPaneChat({ ...target, revision });
         assert.deepEqual(working.messages, []);
-        assert.equal(working.children[0].status, "working");
+        assert.equal((await readPaneChildren(target))[0].status, "working");
         children = [{ id: "as-test", status: "finished" }];
-        const finished = await readPaneChat({ ...target, revision });
-        assert.equal(finished.revision, revision);
-        assert.equal(finished.children[0].status, "finished", "children update without a message revision");
+        taskHints = [{ kind: "shell", id: "other" }, { id: "agent-1", kind: "agent", label: "Review parser" }];
+        const roster = await readPaneChildren(target);
+        assert.equal(roster.length, 2);
+        assert.equal(roster[0].status, "finished", "an idle tab still exists");
+        assert.equal(roster[1].title, "Review parser");
         record.restoreOnBoot = true;
-        assert.equal((await readPaneChat(target)).children, undefined, "a stale restore pointer is not a parent");
+        assert.deepEqual(await readPaneChildren(target), [], "a stale restore pointer is not a parent");
         record.restoreOnBoot = false;
-        assert.equal((await readPaneChat({ ...target, sessionId: "switched" })).children, undefined);
+        assert.deepEqual(await readPaneChildren({ ...target, sessionId: "switched" }), []);
         group = 10;
-        assert.equal((await readPaneChat(target)).children, undefined, "the agent is no longer in front");
+        assert.deepEqual(await readPaneChildren(target), [], "the agent is no longer in front");
         group = 20;
+        taskHints = [];
         children = [];
       }
       const { identity } = await readPaneChat(target);

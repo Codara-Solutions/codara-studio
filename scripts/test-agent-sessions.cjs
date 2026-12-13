@@ -451,7 +451,6 @@ function tempDir() {
   assert.deepEqual(lookup(), [
     { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local" },
     { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target" },
-    { id: "as-closed", runtime: "claude", title: "Task", status: "finished", summary: "Closed answer." },
   ]);
   assert.equal(lookup("moved")[0].tabId, undefined, "a tab moved to another workspace cannot be focused");
   persisted.noteTurnEnd({ paneId: "local", at: T0 + 20_000, failed: false, message: "Finished\n" + "x".repeat(900) });
@@ -465,7 +464,9 @@ function tempDir() {
   await persisted.flush();
   for (let i = 1; i <= 6; i++) await delegate("recent-" + i, { closedAt: T0 + i });
   assert.deepEqual(children.childrenFor(parent, "ws-caller", () => null).map(row => row.id),
-    ["as-local", "as-remote", "as-recent-6", "as-recent-5", "as-recent-4", "as-recent-3"]);
+    ["as-local", "as-remote"], "closing a tab removes its agent even when it left an answer");
+  childPanes.delete("local");
+  assert.deepEqual(lookup().map(row => row.id), ["as-remote"], "a lost pane is not a live child");
   // History is bounded, but never by dropping a session whose tab is open.
   const pruneDir = tempDir();
   const openPanes = new Set(["pane-open"]);

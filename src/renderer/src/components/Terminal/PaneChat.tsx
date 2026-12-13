@@ -9,7 +9,6 @@ import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import PaneChatTimeline, { Working } from "./PaneChatTimeline";
 import PaneChatTasks from "./PaneChatTasks";
-import PaneChatChildren, { sameChildren } from "./PaneChatChildren";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
 import { ChatPictures } from "./PaneChatImages";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
@@ -165,7 +164,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
         if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
           next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
-          next.turnStartedAt === prior.turnStartedAt && next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
+          next.turnStartedAt === prior.turnStartedAt && next.activity === prior.activity) return prior;
         return { ...next, messages: prior.messages, turns: prior.turns };
       });
       // The PTY includes the agent's prompt, status line and any unsent text.
@@ -414,7 +413,6 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           </div>}
           {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}
           {fallback && undoAction && <div className="pane-chat-author">{undoAction}</div>}
-          {snapshot?.children && <PaneChatChildren key={identity} sessions={snapshot.children} />}
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
           {visible && identity && (runtime === "claude" || runtime === "codex") &&

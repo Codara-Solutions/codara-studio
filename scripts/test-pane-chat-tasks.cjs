@@ -92,6 +92,28 @@ async function test(dir) {
   await tail.poll();
   assert.deepEqual(tail.chatTasks(), [], "rewriting a rollout clears its task hints");
 
+  const activity = (kind, id, timestamp = new Date().toISOString()) => JSON.stringify({
+    type: "event_msg", timestamp, payload: { type: "item_completed", item: {
+      type: "SubAgentActivity", kind, agent_thread_id: id, agent_path: "/root/check_ui",
+      model: "test-model", reasoning_effort: "high", prompt: "private instructions",
+    } },
+  }) + "\n";
+  fs.appendFileSync(rollout, activity("started", "old", "2020-04-04T00:00:00Z") +
+    event({ type: "message", content: activity("started", "quoted") }) +
+    activity("started", "first") + activity("interacted", "second"));
+  await tail.poll();
+  const native = tail.chatTasks();
+  assert.equal(native.length, 1);
+  assert.equal(native[0].label, "check_ui");
+  assert.equal(native[0].model, "test-model high");
+  assert.doesNotMatch(JSON.stringify(native), /private instructions/);
+  fs.appendFileSync(rollout, activity("started", "second") + activity("completed", "first"));
+  await tail.poll();
+  assert.deepEqual(tail.chatTasks().map(row => row.id), ["second"], "thread identity survives display name reuse");
+  fs.appendFileSync(rollout, activity("closed", "second"));
+  await tail.poll();
+  assert.deepEqual(tail.chatTasks(), []);
+
   const reviewer = { id: "agent-a", kind: "agent", label: "Review\u202e parser", since: Date.now() };
   hints = [reviewer];
   const [agentTask] = await read(claude);

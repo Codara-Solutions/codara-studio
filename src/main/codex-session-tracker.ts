@@ -12,6 +12,7 @@ export interface CodexTrackedPane {
   paneId: string;
   pid: number;
   generationId: string;
+  inputRevision?: number;
   nativeCodexProfileId?: string;
 }
 
@@ -136,8 +137,8 @@ export async function sessionFromOpenRollouts(paths: readonly string[], explicit
 }
 
 // A Codex whose session was found keeps it until /resume, which opens
-// another rollout: its open files are read again only this often, instead of
-// every refresh (an lsof each time on macOS).
+// another rollout. Idle panes keep the long interval to avoid an lsof
+// on every refresh. Input can switch only the pane it landed in.
 const FOUND_RECHECK_MS = 60_000;
 
 export function createCodexSessionTracker(deps: {
@@ -178,7 +179,12 @@ export function createCodexSessionTracker(deps: {
       const livePids = new Set(live.flatMap(({ pid }) => pid ? [pid] : []));
       for (const pid of foundAt.keys()) if (!livePids.has(pid)) foundAt.delete(pid);
       const startedAt = clock();
-      const probe = [...livePids].filter((pid) => force || startedAt - (foundAt.get(pid) ?? -Infinity) >= FOUND_RECHECK_MS);
+      const probe = live.flatMap(({ pane, pid }) => {
+        if (!pid) return [];
+        const prior = observed.get(pane.paneId);
+        return force || prior?.generationId !== pane.generationId || prior.inputRevision !== pane.inputRevision ||
+          startedAt - (foundAt.get(pid) ?? -Infinity) >= FOUND_RECHECK_MS ? [pid] : [];
+      });
       const files = await (deps.files ?? openRollouts)(probe);
       if (revision !== startedRevision) return;
       for (const { pane, pid } of live) {

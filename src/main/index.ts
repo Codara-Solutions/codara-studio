@@ -2049,7 +2049,8 @@ const codexSessionTracker = createCodexSessionTracker({
     return pty.resourceSnapshot().sessions
       .filter((session) => manual.has(session.id) && !session.remote)
       .map((session) => ({ paneId: session.id, pid: session.pid,
-        generationId: session.generationId, nativeCodexProfileId: pty.nativeCodexProfileId(session.id) }));
+        generationId: session.generationId, inputRevision: pty.inputRevision(session.id),
+        nativeCodexProfileId: pty.nativeCodexProfileId(session.id) }));
   },
 });
 

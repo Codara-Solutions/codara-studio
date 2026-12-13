@@ -157,8 +157,6 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
 
   const socket = fs.readFileSync(path.join(ROOT, "src", "main", "agent-socket.ts"), "utf8");
   assert.match(socket, /case "session\.list_all":\s*\n\s*return await handleSessionListAll/, "the socket dispatches session.list_all");
-  const blocked = socket.slice(socket.indexOf("UNTRUSTED_PULL_REQUEST_BLOCKED_METHODS = new Set"));
-  assert.match(blocked.slice(0, blocked.indexOf("]);")), /"session\.list_all"/, "an imported pull request cannot list sessions");
 
   const handler = socket.slice(socket.indexOf("async function handleSessionListAll"));
   assert.match(handler.slice(0, 600), /agentSessionCallerRefusal/, "a caller in an imported pull request is refused even without a runId");
@@ -168,8 +166,10 @@ function pane(paneId, workspaceId, state, stateSince, extra = {}) {
   {
     const status = socket.slice(socket.indexOf("async function handleSessionStatus"));
     const body = status.slice(0, status.indexOf("\n}\n"));
-    assert.ok(body.indexOf("agentSessionCallerRefusal") < body.indexOf("sessionForTarget("), "the caller is checked before a link is resolved");
-    assert.match(body, /sessionForTarget\(sessions, caller, sessionId, state !== null && refusal === null\)/);
+    const check = body.indexOf("agentSessionCallerRefusal");
+    assert.ok(check >= 0 && check < body.indexOf("sessionForTarget("), "the caller is checked before a link is resolved");
+    assert.match(body, /sessionForTarget\(sessions, caller, sessionId, !!state && !caller.run && !refusal\)/,
+      "a run cannot resolve arbitrary tabs even if the workspace is trusted");
     const message = socket.slice(socket.indexOf("async function handleSessionMessage"));
     assert.match(message.slice(0, message.indexOf("\n}\n")), /sessionForTarget\(sessions, caller, sessionId, false\)/);
   }

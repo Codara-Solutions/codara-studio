@@ -38,7 +38,8 @@ export default function PaneChatTasks({ paneId, identity, runtime, sessionId }: 
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     async function read() {
-      const current = await window.spark.paneChat.tasks({ paneId, identity, runtime, sessionId }).catch(() => []);
+      const tasks = await window.spark.paneChat.tasks({ paneId, identity, runtime, sessionId }).catch(() => []);
+      const current = tasks.filter(task => task.kind !== "agent");
       if (cancelled) return;
       setTasks(previous => !current.length && !previous.length ? previous : current);
       timer = setTimeout(read, 2000);
