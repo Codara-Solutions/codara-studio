@@ -54,24 +54,13 @@ function validateMessage(value: unknown): void {
   }
 }
 
-export function transcriptEntry(
-  line: string, runtime: FileRuntime, state: TranscriptState, row: unknown = JSON.parse(line),
-): TranscriptEntry | null {
-  // The index parsers deliberately ignore malformed JSON. A gap here could
-  // instead be mistaken for an unsend, so validate before using them.
-  if (!record(row) || typeof row.type !== "string") throw new Error("Invalid transcript entry");
+// Usage needs the same branch links through tool results as Chat, without
+// retaining the message text, activity or edits for an entire recovery read.
+export function transcriptLink(runtime: "claude" | "pi", row: RecordValue): TranscriptEntry {
+  if (typeof row.type !== "string") throw new Error("Invalid transcript entry");
   const entry: TranscriptEntry = {};
-  if (runtime === "codex" && row.type === "event_msg") {
-    if (!record(row.payload)) throw new Error("Invalid Codex event");
-    if (row.payload.type === "thread_rolled_back") {
-      const count = row.payload.num_turns;
-      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid rollback");
-      return count ? { rollback: count } : null;
-    }
-  }
   const prose = row.type === "user" || row.type === "assistant";
   if (runtime === "claude") {
-    if (row.isSidechain === true) return null;
     if (prose) validateMessage(row.message);
     if (row.type === "user" && !row.isMeta && !row.isVisibleInTranscriptOnly && record(row.message) &&
         Array.isArray(row.message.content)) {
@@ -96,7 +85,26 @@ export function transcriptEntry(
     if ("id" in row || "parentId" in row) entry.id = link(row.id);
     if ("parentId" in row) entry.parent = row.parentId === null ? null : link(row.parentId);
   }
-  if (runtime === "grok" && prose) validateMessage(row);
+  return entry;
+}
+
+export function transcriptEntry(
+  line: string, runtime: FileRuntime, state: TranscriptState, row: unknown = JSON.parse(line),
+): TranscriptEntry | null {
+  // The index parsers deliberately ignore malformed JSON. A gap here could
+  // instead be mistaken for an unsend, so validate before using them.
+  if (!record(row) || typeof row.type !== "string") throw new Error("Invalid transcript entry");
+  if (runtime === "codex" && row.type === "event_msg") {
+    if (!record(row.payload)) throw new Error("Invalid Codex event");
+    if (row.payload.type === "thread_rolled_back") {
+      const count = row.payload.num_turns;
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid rollback");
+      return count ? { rollback: count } : null;
+    }
+  }
+  if (runtime === "claude" && row.isSidechain === true) return null;
+  const entry: TranscriptEntry = runtime === "claude" || runtime === "pi" ? transcriptLink(runtime, row) : {};
+  if (runtime === "grok" && (row.type === "user" || row.type === "assistant")) validateMessage(row);
   if (runtime === "codex" && (row.type === "response_item" || row.type === "session_meta")) {
     const payload = row.payload;
     if (!record(payload)) throw new Error("Invalid Codex payload");

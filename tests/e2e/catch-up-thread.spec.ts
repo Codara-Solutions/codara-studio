@@ -813,7 +813,7 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect(page.getByRole("option", { name: /\/usage/, selected: true })).toBeVisible();
     await composer.press("Enter");
     const details = page.getByRole("dialog", { name: "Session details" });
-    await expect(details).toContainText("last request");
+    await expect(details).toContainText("last reported request");
     await expect(details.locator("dd")).toHaveText(["claude-sonnet-5-5", "high", "50", "30", "10", "20"]);
     expect(await readFile(join(home, "heard.log"), "utf8")).toBe("Check project order.\n");
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "details.png") });

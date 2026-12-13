@@ -59,6 +59,12 @@ const mocks = {
     sessionFromOpenRollouts: async () => rollout,
     openCodexChildren: () => [{ id: "agent-1", name: "review" }],
   },
+  "./antigravity-usage": {
+    antigravityUsage: conversation => {
+      assert.equal(conversation, id);
+      return { usageScope: "request", inputTokens: 32, outputTokens: 11 };
+    },
+  },
   "./antigravity-presence": {
     antigravityOpenConversations: async () => agy,
     antigravityActivityVerdict: id => ({ ok: agyIdle && agy.includes(id) }),
@@ -447,7 +453,13 @@ async function check() {
     } else {
       const { identity, revision } = await readPaneChat(target);
       assert.equal(revision, 0, "Antigravity has no transcript");
+      const details = { ...target, identity, details: true };
       assert.equal(await compiled.exports.readPaneChatInfo({ ...target, identity }), null);
+      assert.deepEqual(await compiled.exports.readPaneChatInfo(details),
+        { usageScope: "request", inputTokens: 32, outputTokens: 11 });
+      agy = ["other"];
+      assert.equal(await compiled.exports.readPaneChatInfo(details), null, "never transfer counts after switching");
+      agy = [id];
       await checkNativePicker(target, { ...target, identity, revision, kind: "rewind" });
     }
     const { identity } = await readPaneChat(target);
@@ -546,7 +558,7 @@ async function checkInfo(target, file) {
   const answer = line(runtime, "assistant", reply);
   write(user);
   const { identity } = await readPaneChat(target);
-  const read = () => readPaneChatInfo({ ...target, identity });
+  const read = (details = true) => readPaneChatInfo({ ...target, identity, details });
   if (runtime === "codex") rollout = { sessionId: id, transcriptPath: file };
   assert.equal(await read(), null, "no invented data without observations");
   const request = {
@@ -583,6 +595,15 @@ async function checkInfo(target, file) {
     write({ ...assistant, message: { ...assistant.message, model: "bad\nname", usage: { ...usage, output: -1, output_tokens: -1 } },
       perTurnEffort: "bad\x1b" });
     assert.equal(await read(), null, "malformed counters and control characters stay out of IPC");
+    const header = runtime === "pi" ? { type: "session", id } : { type: "system", sessionId: id };
+    const tool = runtime === "pi" ? { type: "message", message: { role: "toolResult" } }
+      : { type: "user", message: { role: "user", content: [{ type: "tool_result" }] } };
+    write(header, linked(initial, "a", null), linked(assistant, "b", "a"),
+      linked({ ...tool, data: "x".repeat(1100000) }, "c", "b"), linked(user, "d", "c"));
+    assert.equal(await read(false), null, "a background read stays in the normal tail");
+    assert.deepEqual(await read(), request, runtime + " recovers through a large tool result");
+    append(linked(user, "e", "a"));
+    assert.equal((await read())?.usageScope, undefined, "a rewind must not restore the discarded request");
     write(linked(initial, "a", null), linked(assistant, "b", "a"));
   }
   if (runtime === "codex") {
@@ -605,6 +626,8 @@ async function checkInfo(target, file) {
     assert.equal(await read(), null);
     write({ ...header, payload: { id: "another", source: "cli" } }, context, report);
     assert.equal(await read(), null, "mismatched header");
+    write(header, { ...header, payload: { id: "another", source: "cli" } }, report);
+    assert.equal(await read(), null, "a second header makes the report ambiguous");
     const tool = { type: "tool", text: "z".repeat(1100000) };
     write({ ...header, payload: { id, source: { subagent: "review" } } }, tool, tool, tool, context, tool, report);
     assert.equal(await read(), null, "tail seeks cannot hide a subagent header");
@@ -613,6 +636,45 @@ async function checkInfo(target, file) {
     rollout.sessionId = "other";
     assert.equal(await read(), null, "switched rollout");
     rollout.sessionId = id;
+    const day = path.join(path.dirname(file), "info", "sessions", "2026", "12", "13");
+    fs.mkdirSync(day, { recursive: true });
+    const parent = path.join(day, path.basename(file));
+    const middleId = "00000000-0000-4000-8000-000000000002";
+    const middle = parent.replace(".jsonl", "_" + middleId + ".jsonl");
+    const resumed = parent.replace(".jsonl", "_00000000-0000-4000-8000-000000000003.jsonl");
+    const branch = (thread_id, prefix, ordinal) => ({ ...header, ordinal, payload: { ...header.payload,
+      history_base: { thread_id, end_byte_offset: Buffer.byteLength(prefix), end_ordinal_exclusive: ordinal } } });
+    const prefix = jsonl([{ ...header, instructions: tool.text }, context, report, tool, tool, tool, tool,
+      { type: "event_msg", payload: { type: "thread_settings_applied" }, ordinal: 7 }]);
+    fs.writeFileSync(parent, prefix + jsonl([event({ last_token_usage: last })]));
+    const continued = jsonl([branch(id, prefix, 8)]);
+    fs.writeFileSync(middle, continued);
+    const active = branch(middleId, continued, 9);
+    fs.writeFileSync(resumed, jsonl([active, event(null)]));
+    record.transcriptPath = rollout.transcriptPath = resumed;
+    assert.equal(await read(false), null, "background reads do not chase continuations");
+    assert.deepEqual(await read(), expected, "follow only the active prefix through empty Codex segments");
+    fs.appendFileSync(resumed, jsonl([{ type: "compacted" }]));
+    const compacted = { ...expected };
+    delete compacted.contextTokens;
+    assert.deepEqual(await read(), compacted, "a continuation cannot restore pre-compaction context");
+    fs.writeFileSync(parent, prefix.replace('"ordinal":7', '"ordinal":6'));
+    assert.equal(await read(), null, "a changed ancestor invalidates cached usage and must match its ordinal");
+    fs.writeFileSync(parent, prefix.replace(id, middleId));
+    assert.equal(await read(), null, "an ancestor header must match even beyond the normal tail");
+    fs.writeFileSync(parent, prefix);
+    if (process.platform !== "win32") {
+      const linkId = "00000000-0000-4000-8000-000000000004";
+      fs.symlinkSync(parent, parent.replace(".jsonl", "_" + linkId + ".jsonl"));
+      fs.writeFileSync(resumed, jsonl([branch(linkId, prefix, 8)]));
+      assert.equal(await read(), null, "a symlink cannot supply inherited usage");
+      fs.writeFileSync(resumed, jsonl([active]));
+    }
+    fs.appendFileSync(resumed, jsonl([{ type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 1 } }]));
+    assert.equal(await read(), null, "a segment rollback blocks inherited counts");
+    fs.appendFileSync(resumed, jsonl([event({ last_token_usage: last })]));
+    assert.equal((await read()).usageScope, "request", "fresh reports take precedence");
+    record.transcriptPath = rollout.transcriptPath = file;
   }
   if (runtime === "grok") {
     const updates = path.join(path.dirname(file), "updates.jsonl");
@@ -642,6 +704,16 @@ async function checkInfo(target, file) {
     single.params.update.usage.modelCalls = 1;
     fs.appendFileSync(updates, jsonl([single]));
     assert.equal((await read()).contextTokens, 127, "a single model request can report context");
+    const cancelled = update(id, "turn_completed");
+    cancelled.params.update.stop_reason = "cancelled";
+    delete cancelled.params.update.usage;
+    fs.appendFileSync(updates, jsonl([cancelled]));
+    assert.equal((await read()).contextTokens, 127, "cancelling without a model call preserves the last report");
+    fs.appendFileSync(updates, jsonl([{ method: "session/update", data: "x".repeat(1100000) }]));
+    assert.deepEqual(await read(false), model);
+    assert.equal((await read()).contextTokens, 127, "restore a completed turn before a large Grok update");
+    fs.appendFileSync(updates, jsonl([update(id, "rewind_marker")]));
+    assert.deepEqual(await read(), model, "do not recover across a Grok rewind");
     fs.writeFileSync(summary, JSON.stringify({ ...settings, current_model_id: "new", info: { id } }));
     assert.equal((await read()).model, "new", "current model selection supersedes prior response");
     grok = [id, "other"];

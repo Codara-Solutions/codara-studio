@@ -4,7 +4,7 @@ import type { PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-mode
 
 const counts = new Intl.NumberFormat();
 
-export function PaneChatUsage({ info }: { info: PaneChatInfo | null }) {
+export function PaneChatUsage({ info, loading }: { info: PaneChatInfo | null; loading?: boolean }) {
   const scope = info?.usageScope;
   const rows = [
     ["Context used", info?.contextTokens],
@@ -21,9 +21,9 @@ export function PaneChatUsage({ info }: { info: PaneChatInfo | null }) {
       {rows.map(([name, count]) => count === undefined ? null :
         <div key={name}><dt>{name}</dt><dd>{counts.format(count)}</dd></div>)}
     </dl>
-    <p>{scope ? "Token counts for " + (scope === "session" ? "this session" :
-      scope === "turn" ? "the last turn" : "the last request") + ". Cache reads are included in input." :
-      "No token counts reported for this session yet."}</p>
+    <p aria-live="polite">{scope ? "Token counts for " + (scope === "session" ? "this session" :
+      scope === "turn" ? "the last reported turn" : "the last reported request") + ". Cache reads are included in input." :
+      loading ? "Reading saved usage…" : "No verified token counts are available for this conversation."}</p>
   </>;
 }
 
