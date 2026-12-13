@@ -3475,7 +3475,7 @@ function PaneAgentStatus({ worker, paneId }: { worker: TerminalLeafWorker; paneI
   return (
     <span className="spark-pane-agent-status" role="status" aria-label={`${agent.toUpperCase()} ${rewinding ? "rewinding" : tone.status}`}>
       <span aria-hidden style={{ background: tone.dot, boxShadow: tone.dotGlow }} />
-      <strong>{agent}</strong> {status}
+      <strong>{agent}</strong> <span className="spark-pane-state">{status}</span>
     </span>
   );
 }
