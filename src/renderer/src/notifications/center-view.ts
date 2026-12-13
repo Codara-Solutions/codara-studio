@@ -4,12 +4,14 @@ import {
   agentMuteKey,
   agentOf,
   countsAsNeedsYou,
+  countCenter,
   isCurrent,
   isOpenQuestion,
   jobMuteKey,
   mutedBy,
   notificationLink,
   notifyState,
+  signInKey,
   sourceMuteKey,
   targetWorkspaceId,
   workspaceMuteKey,
@@ -192,6 +194,9 @@ export function searchEntries(
       text.context,
       kindMeta(entry.kind).label,
       displayBody(entry),
+      entry.url,
+      entry.target.type === "terminal" ? entry.target.conversationId : entry.origin?.conversationId,
+      signInKey(entry) && "sign in login",
       ...(entry.earlier ?? []),
     ].join(" ").toLowerCase();
     return terms.every((term) => fields.includes(term));
@@ -279,6 +284,7 @@ export function stackTitle(
   workspace: string | null,
 ): string {
   const head = entries[0];
+  if (signInKey(head)) return `Sign in to ${agentOf(head)?.label ?? "your account"}`;
   const where = workspace ? ` in ${workspace}` : "";
   if (head.kind === "git.pull-request") {
     const numbers = [...new Set(entries.map(prNumber).filter((n): n is number => n !== null))].sort((a, b) => a - b);
@@ -361,7 +367,15 @@ function dayBucket(iso: string, now: number): { key: string; label: string } {
 // "alice pushed to api" speaks for the stack, so bob's pushes to web must
 // not hide under it. A question is never folded away.
 function stackKey(entry: NotificationCenterEntry, workspaceKey: string): string | null {
-  if (isWaiting(entry)) return null;
+  const login = signInKey(entry);
+  if (login) return `login:${login}`;
+  // Keep each approval addressable, including in History. Distinct failures
+  // can have the same generic title (e.g. "Codex stopped").
+  const state = notifyState(entry.kind);
+  if (state === "needs-you") return null;
+  if (state === "failed" || entry.kind === "automation.step" || entry.kind === "git.actions-complete") {
+    return JSON.stringify([workspaceKey, entry.kind, displayText(entry).title, entry.body, entry.url]);
+  }
   if (entry.kind === "git.pull-request") return `${workspaceKey}\u0000${entry.kind}`;
   return `${workspaceKey}\u0000${entry.kind}\u0000${displayText(entry).title}`;
 }
@@ -485,9 +499,10 @@ export function buildSections(
   // grouping. A question already read, or muted, is still open but no longer
   // asks for attention: it stays in its day with a Waiting tag.
   const pinned = current.filter((e) => counts(e) || isHeld(e));
-  const counted = pinned.filter(counts).length;
+  const counted = countCenter(pinned, mutes, now, isGone).needsYou;
   const seen = current.filter((e) => open(e) && !counts(e) && !isHeld(e));
   if (pinned.length > 0) {
+    const items = stackItems(pinned, workspaces);
     const muted = seen.filter((e) => mutedBy(e, mutes, now)).length;
     const read = seen.length - muted;
     const note =
@@ -498,11 +513,11 @@ export function buildSections(
       key: "needs-you",
       label: "Needs you",
       tone: "needs-you",
-      items: pinned.map((entry) => ({ type: "row", entry })),
+      items,
       rows: counted,
       note: (filter === "all" || counted === 0) && note ? note : undefined,
       showCount: counted > 0,
-      limit: filter === "needs-you" ? undefined : limitFor(pinned.length, PINNED_LIMIT),
+      limit: filter === "needs-you" ? undefined : limitFor(items.length, PINNED_LIMIT),
     });
   }
   if (filter === "needs-you") {
@@ -510,7 +525,7 @@ export function buildSections(
       sections.push({
         key: "seen",
         label: "Seen, still waiting",
-        items: seen.map((entry) => ({ type: "row", entry })),
+        items: stackItems(seen, workspaces),
         rows: seen.length,
         showCount: true,
       });
@@ -589,16 +604,12 @@ function daySections(
 export function filterCounts(
   entries: readonly NotificationCenterEntry[],
   ctx: CenterContext,
+  total = countCenter(entries, ctx.mutes, ctx.now, ctx.isGone),
 ): { "needs-you": number; unread: number; failed: number } {
-  let needsYou = 0;
-  let unread = 0;
+  const { needsYou, unread } = total;
   let failed = 0;
   for (const entry of entries) {
-    if (countsAsNeedsYou(entry, ctx.mutes, ctx.now, ctx.isGone)) needsYou += 1;
-    if (!entry.read && isCurrent(entry, ctx.now, ctx.isGone)) {
-      unread += 1;
-      if (notifyState(entry.kind) === "failed") failed += 1;
-    }
+    if (notifyState(entry.kind) === "failed" && isCurrent(entry, ctx.now, ctx.isGone)) failed += 1;
   }
   return { "needs-you": needsYou, unread, failed };
 }

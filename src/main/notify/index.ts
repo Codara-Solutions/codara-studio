@@ -29,6 +29,7 @@ import {
 } from "./center-store";
 import {
   clearLastAlerted,
+  createBurstFilter,
   createPolicyState,
   decide,
   rearm as policyRearm,
@@ -65,6 +66,7 @@ export {
 export type { PublishInput } from "./types";
 
 const state = createPolicyState();
+const inBurst = createBurstFilter();
 
 // Canonical sourceKey builders — one per producer family.
 export const runSourceKey = (runId: string): string => `run:${runId}`;
@@ -119,12 +121,12 @@ export function publish(input: PublishInput): void {
   const dnd = getPreferenceCached("notificationsDnd") === true;
   const muted = isEventMuted(event);
   const decided = decide(
-    { kind: event.kind, sourceKey: event.sourceKey },
+    event,
     { watching, dnd, muted },
     state,
   );
-  const decision =
-    event.centerOnly && decided.deliver ? { ...decided, deliver: false, reason: "grouped" } : decided;
+  const decision = decided.deliver && (event.centerOnly || inBurst(event, Date.now()))
+    ? { ...decided, deliver: false, reason: "grouped" } : decided;
   // Persistent audit trail (<codaraHome>/logs/main.log): one line per
   // publish, delivered or not. Center rows fold repeats and get dismissed, so
   // without this line a background chime can leave no evidence of what

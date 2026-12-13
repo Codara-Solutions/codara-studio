@@ -1,4 +1,5 @@
-import type { NotifyKind } from "@shared/types";
+import type { NotifyEvent, NotifyKind } from "@shared/types";
+import { isNeedsYouKind, signInKey, targetWorkspaceId } from "@shared/notify-center";
 
 // Pure notification policy: given an event's kind + sourceKey and the
 // caller-computed context (is the user watching the source? is DND on?),
@@ -50,6 +51,23 @@ export function createPolicyState(): PolicyState {
   return { lastAlertedKind: new Map(), completedSources: new Set() };
 }
 
+// Keep every source in the center. Only the banner and chime are shared,
+// and only after the first alert qualified for delivery.
+export function createBurstFilter() {
+  const until = new Map<string, number>();
+  return (event: NotifyEvent, now: number): boolean => {
+    const login = signInKey(event);
+    const workspace = targetWorkspaceId(event.target);
+    if (!login && (!workspace || isNeedsYouKind(event.kind) || event.kind.startsWith("git.actions-"))) return false;
+    const key = login ?? JSON.stringify([workspace, event.kind, event.title, event.body, event.url]);
+    if ((until.get(key) ?? 0) > now) return true;
+    for (const [k, end] of until) if (end <= now) until.delete(k);
+    if (until.size >= 200) until.delete(until.keys().next().value!);
+    until.set(key, now + (login ? 60_000 : 5_000));
+    return false;
+  };
+}
+
 export interface PolicyContext {
   // The user is focused on the exact surface that raised the event (the
   // run's chat / the exact selected terminal pane). Computed by the caller from the attention
@@ -74,7 +92,7 @@ export interface PolicyDecision {
 }
 
 export function decide(
-  event: { kind: NotifyKind; sourceKey: string },
+  event: Pick<NotifyEvent, "kind" | "sourceKey" | "signInAccount" | "approval">,
   ctx: PolicyContext,
   state: PolicyState,
 ): PolicyDecision {
@@ -87,7 +105,7 @@ export function decide(
   }
 
   // No-change rule: the same kind again for the same source is a re-emit.
-  if (state.lastAlertedKind.get(sourceKey) === kind) {
+  if (state.lastAlertedKind.get(sourceKey) === kind && !signInKey(event)) {
     return { deliver: false, record: false, read: false, reason: "duplicate" };
   }
 

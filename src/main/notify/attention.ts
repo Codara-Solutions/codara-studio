@@ -16,6 +16,10 @@ let current: UiAttentionSnapshot = {
   zoomedPaneId: null,
 };
 
+export function currentAttention(): Readonly<UiAttentionSnapshot> {
+  return current;
+}
+
 export function setAttention(snapshot: Partial<UiAttentionSnapshot> | null | undefined): void {
   const src = snapshot && typeof snapshot === "object" ? snapshot : {};
   current = {

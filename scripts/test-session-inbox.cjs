@@ -30,6 +30,13 @@ const inbox = {
 };
 const address = (caller) => inbox.directory(caller).get(caller.paneId);
 const send = (caller, target, text = "hello") => inbox.call(caller, { target, text, from: "forged", runtime: "user" });
+const watch = address(reader);
+assert.equal(sessions.actionsResult(watch, "Run passed"), true);
+assert.equal(inbox.call(reader, {}).messages[0].from, "github-actions");
+assert.equal(sessions.actionsResult(watch, "Run failed"), true);
+reader.conversationId += "-resumed";
+assert.deepEqual(inbox.call(reader, {}).messages, []);
+assert.equal(sessions.actionsResult(watch, "Other result"), false);
 assert.equal(inbox.directory(sender).has(elsewhere.paneId), false);
 assert.match(send(sender, address(elsewhere)), /your workspace/);
 assert.match(send(sender, address(sender)), /another agent/);

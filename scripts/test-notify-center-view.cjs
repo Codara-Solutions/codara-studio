@@ -243,6 +243,37 @@ test("the Unread filter hides read rows", () => {
   assert.equal(sections[0].rows, 1);
 });
 
+test("one login per account keeps every plugin searchable and leaves approvals separate", () => {
+  const prompt = { kind: "terminal.agent.needs-input", title: "Codex needs you", signInAccount: "codex:one" };
+  const other = { type: "terminal", workspaceId: "w2", tabId: "t", paneId: "plugin" };
+  const entries = [
+    row({ ...prompt, body: "Mail" }),
+    row({ ...prompt, body: "Calendar", target: other }),
+    row({ ...prompt, body: "Mail", signInAccount: "codex:two" }),
+    row({ ...prompt, body: "Allow sign in?", approval: true }),
+    row({ ...prompt, body: "Allow sign in?", approval: true }),
+  ];
+  const [pinned] = build(entries);
+  assert.equal(pinned.items.length, 4);
+  assert.deepEqual(pinned.items[0].entries, entries.slice(0, 2));
+  assert.equal(V.stackTitle(pinned.items[0].entries, "api"), "Sign in to Codex");
+  assert.equal(pinned.rows, 4);
+  assert.equal(S.countCenter(entries, [], NOW).needsYou, 4);
+  assert.equal(V.filterCounts(entries, { now: NOW, mutes: [] })["needs-you"], 4);
+  assert.deepEqual(V.searchEntries(entries, WORKSPACES, "login web calendar"), [entries[1]]);
+  assert.deepEqual(V.clearableIds(entries), []);
+  const [history] = build(entries.slice(3).map(e => ({ ...e, settled: true })));
+  assert.equal(history.items.length, 2);
+});
+
+test("failure stacks keep distinct diagnoses and every source", () => {
+  const fail = body => row({ kind: "terminal.agent.failed", title: "Codex stopped", body });
+  const entries = [fail("Offline"), fail("Offline"), fail("Out of quota")];
+  const [today] = build(entries, { filter: "failed" });
+  assert.deepEqual(today.items[0].entries, entries.slice(0, 2));
+  assert.equal(today.items[1].entry, entries[2]);
+});
+
 test("the same agent finishing in several panes stacks under the newest", () => {
   const entries = [row({ count: 4 }), row({}), row({ count: 2 }), row({ title: "Codex finished" })];
   const [today] = build(entries);
@@ -533,6 +564,38 @@ test("a live target opens exactly", () => {
   assert.deepEqual(calls, [["terminal", "p1"]]);
 });
 
+test("native Actions clicks open only a valid GitHub link", () => {
+  const { navigate, calls } = harness(() => ({ state: "live" }));
+  const url = "https://github.com/acme/api/actions/runs/99";
+  globalThis.window = { spark: { openExternal: uri => calls.push(["link", uri]) } };
+  try {
+    const target = { type: "workspace", workspaceId: "w1", actionsUrl: url };
+    navigate(target);
+    navigate({ ...target, actionsUrl: "https://github.com@other.example/a" });
+    assert.deepEqual(calls, [["link", url], ["workspace", "w1", undefined]]);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
+test("a reused pane never receives another conversation's alert", async () => {
+  const { navigate, calls } = harness(() => ({ state: "live" }));
+  const target = { type: "terminal", workspaceId: "w1", tabId: "t", paneId: "p1", conversationId: "chat" };
+  const panes = [{ ...target, conversationId: "different" }, { ...target, workspaceId: "w2" }];
+  globalThis.window = { spark: { agentBoard: { activity: async () => panes } } };
+  try {
+    navigate(target);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls.map(c => c[0]), ["workspace", "explain"]);
+    panes.push({ ...target, paneId: "p2" });
+    navigate(target);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls.at(-1), ["terminal", "p2"]);
+  } finally {
+    delete globalThis.window;
+  }
+});
+
 test("a target that says resume also asks the sleeping pane for its agent back", () => {
   const { navigate, calls } = harness(() => ({ state: "live" }));
   assert.equal(navigate({ type: "terminal", workspaceId: "w1", tabId: "t", paneId: "p1", resume: true }), "opened");
@@ -629,7 +692,7 @@ test("a native click opens through navigateTo and marks its row read unless noth
   R = await load(path.join(NOTIFY_DIR, "routing.ts"));
   S = await load(path.join(SHARED_DIR, "notify-center.ts"));
   for (const { name, fn } of tests) {
-    fn();
+    await fn();
     console.log(`  PASS ${name}`);
   }
   console.log(`notify-center-view: ${tests.length} checks passed`);
