@@ -11,6 +11,7 @@
 import type { AgentLine } from "./agent-status";
 import { KNOWN_PUBLIC_RUNTIMES, type PublicAgentRuntime } from "./agent-patterns";
 import { isSafeSessionId } from "./session-search";
+import type { SessionResultGroup } from "./session-results";
 import type { NavigationTarget } from "./types";
 
 /** What one end-of-turn message says. */
@@ -169,6 +170,8 @@ export interface CatchUpPane {
   transcriptMarks?: string[];
   /** Compact extracts of the same active branch. Never treated as questions or sent to the agent. */
   highlights?: CatchUpHighlight[];
+  /** References on this transcript branch, rebuilt in memory and never sent to the agent. */
+  results?: SessionResultGroup[];
   /** One replaceable, session-local note, never included in the agent's read tool. */
   pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */

@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { catchUpOpenQuestions, type CatchUpPane } from "@shared/catch-up";
 import { catchUpExplainRefusal, catchUpExplainUndelivered } from "@shared/catch-up-notes";
 import { codaraHome } from "./codara-home";
+import { assertAllowedReadPathResolved } from "./fs-sandbox";
+import { loadState } from "./storage";
 import { CATCH_UP_FILE, CatchUpStore, parseCatchUpNoteRefs, parseCatchUpSeen, type CatchUpExplainResult, type CatchUpStoreDeps } from "./catch-up";
 import { logMain } from "./file-log";
 import type { IpcHandle } from "./ipc";
@@ -113,6 +115,12 @@ export function registerCatchUpIpc(handle: IpcHandle): void {
     log: (line) => logMain("catch-up", line),
   });
   const live = store;
+  handle("catchUp:resultFile", async (_event, workspaceId: unknown, cwd: unknown, name: unknown, preview: unknown) => {
+    const workspace = (await loadState()).workspaces.find(row => row.id === workspaceId);
+    if (!workspace || workspace.remote) return null;
+    const { sessionResultFile } = await import("./session-result-file");
+    return sessionResultFile(workspace.cwd, cwd, name, preview === true, assertAllowedReadPathResolved);
+  });
   provideCatchUpPin((...args) => live.pin(...args));
   provideCatchUpRead((paneId, sessionId) => live.readNotes(paneId, sessionId));
   void loadPreferences()

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { applyCatchUpPrompt, catchUpLeadSentence, catchUpNoResult, catchUpRoutine, FINISHED_MAX,
   parseCatchUpReport, type CatchUpHighlight, type CatchUpPane } from "@shared/catch-up";
 import { catchUpResultText } from "@shared/catch-up-summary";
+import { sessionResults } from "@shared/session-results";
 import { applyCatchUpAsk, catchUpAskedAt, catchUpAskedHeadline, catchUpIsOwnPrompt } from "@shared/catch-up-asked";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 import type { PaneTranscript } from "./pane-transcript";
@@ -144,11 +145,17 @@ export function projectTranscript(
   }
   const visible = next !== before;
   const unchanged = JSON.stringify(before?.transcriptMarks ?? []) === JSON.stringify(marks);
-  if (!visible && unchanged && before?.highlights && !rewind) return null;
+  const earlier = !transcript.complete && !rewind
+    ? before?.results?.filter(group => group.at && group.at > oldest && group.at < (recent[0]?.at ?? Infinity)) ?? [] : [];
+  const active = sessionResults(transcript.messages, transcript.turns).filter(group => group.at && group.at > oldest);
+  const results = [...earlier, ...active].slice(-8).map((group, index) => ({ ...group, index }));
+  const resultsChanged = JSON.stringify(before?.results ?? []) !== JSON.stringify(results);
+  if (!visible && unchanged && before?.highlights && !rewind && !resultsChanged) return null;
   // A clipped read can lose the start of a turn while tools fill the log.
   const prefix = !transcript.complete && !rewind
     ? before?.highlights?.filter((line) => line.at < (tail[0]?.at ?? Infinity)) ?? [] : [];
   const highlights = [...prefix, ...highlightsFor(tail)].slice(-40);
   const changed = JSON.stringify(before?.highlights ?? []) !== JSON.stringify(highlights);
-  return { pane: { ...next, transcriptMarks: marks, highlights, ...(visible ? { running: [] } : {}) }, rewind, visible: visible || changed };
+  return { pane: { ...next, transcriptMarks: marks, highlights, results, ...(visible ? { running: [] } : {}) },
+    rewind, visible: visible || changed || resultsChanged };
 }

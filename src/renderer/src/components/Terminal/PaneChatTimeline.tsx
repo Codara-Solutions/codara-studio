@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from "react";
 import type { PaneChatSnapshot, PaneChatStep } from "@shared/pane-chat";
 import type { SessionTranscriptMessage } from "@shared/session-search";
+import { sessionResults } from "@shared/session-results";
 import CopyMessageControl from "../chat/CopyMessageControl";
+import { MarkdownWorkspaceContext } from "../chat/Markdown";
+import ResultsButton from "../catch-up/ResultsButton";
 import PaneChatFiles from "./PaneChatFiles";
 import "./pane-chat-timeline.css";
 
@@ -75,6 +78,8 @@ export function Working({ start, activity }: Pick<Props, "start" | "activity">) 
 }
 
 export default function PaneChatTimeline({ messages, turns, live, activity, start, onDraft, renderMessage }: Props) {
+  const cwd = React.useContext(MarkdownWorkspaceContext);
+  const groups = React.useMemo(() => sessionResults(messages, turns), [messages, turns]);
   const byIndex = new Map(turns?.map(turn => [turn.index, turn]));
   const rows: React.ReactNode[] = [];
   for (let i = 0; i < messages.length;) {
@@ -124,7 +129,12 @@ export default function PaneChatTimeline({ messages, turns, live, activity, star
       </details>);
       if (final > i) rows.push(renderMessage(messages[final], final));
     }
-    if (!active && turn?.files?.length) rows.push(<PaneChatFiles key={"files" + key} files={turn.files} onDraft={onDraft} />);
+    const group = groups.find(row => row.index === i);
+    if (!active && (turn?.files?.length || group)) rows.push(
+      <PaneChatFiles key={"files" + key} files={turn?.files ?? []} onDraft={onDraft}>
+        {group && <ResultsButton groups={groups} group={group} cwd={cwd} />}
+      </PaneChatFiles>
+    );
     i = end;
   }
   return <>{rows}</>;
