@@ -57,7 +57,8 @@ export async function prepareChatImages(runtime: PublicAgentRuntime, images: Uin
     const last = segments.at(-1);
     if ((offsets || native) && last) blocks.push(last);
     const data = native ? blocks.map(bracketedPaste).join("")
-      : bracketedPaste(blocks.join(offsets ? " " : "\n\n"));
+      : bracketedPaste(offsets ? blocks.reduce((line, block) =>
+        line + (/\S$/.test(line) && /^\S/.test(block) ? " " : "") + block, "") : blocks.join("\n\n"));
     return {
       data, discard,
       sent() {

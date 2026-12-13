@@ -54,6 +54,18 @@ export class CodexTerminalScreen {
     return readComposer(viewportRows(this.terminal), "codex", cols);
   }
 
+  // Codex accepts text before its model is ready. Image paths pasted in
+  // that first shortcut-only prompt are submitted as literal file names.
+  readyForImages(): boolean {
+    if (this.disposed || this.pending) return false;
+    const lines = this.readFrame().split("\n");
+    let prompt = lines.length - 1;
+    while (prompt >= 0 && !/^\s*›/.test(lines[prompt])) prompt--;
+    if (prompt < 0) return false;
+    const footer = lines.slice(prompt + 1).join("\n");
+    return /\bcontext\s+\d+%\s+(?:used|left)|\b(?:xhigh|high|medium|low|minimal|default|fast)\s*[·•]|←\s*for\s*agents/i.test(footer);
+  }
+
   inRewindPicker(): boolean {
     if (this.disposed || this.pending) return false;
     const buffer = this.terminal.buffer.active;

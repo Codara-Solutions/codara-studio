@@ -30,8 +30,13 @@ const rows = [...picker.matchAll(/role="menuitem" aria-label="([^"]+)"/g)].map((
 assert.deepEqual(rows, ["Terminal", "Browser"], "the tab strip's + menu is for workspace tabs");
 assert.match(tabBar, /aria-label="New session"/);
 const launcher = read("src/renderer/src/components/session-search/SessionLauncher.tsx");
-for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
-  assert.ok(launcher.includes(`["${runtime}", ${runtime.toUpperCase()}_LAUNCH_COMMAND]`), runtime);
+assert.match(launcher, /SESSION_LAUNCHERS\.filter/);
+const compiled = { exports: {} };
+new Function("module", require("esbuild").transformSync(launchCommands, { loader: "ts", format: "cjs" }).code)(compiled);
+const { SESSION_LAUNCHERS, workerSessionsRuntime, ANTIGRAVITY_LAUNCH_COMMAND } = compiled.exports;
+assert.deepEqual(SESSION_LAUNCHERS.map(([runtime]) => runtime), ["claude", "codex", "grok", "pi", "antigravity"]);
+for (const [runtime, command] of SESSION_LAUNCHERS) {
+  assert.equal(command === ANTIGRAVITY_LAUNCH_COMMAND ? "antigravity" : workerSessionsRuntime(command), runtime);
 }
 
 // ── A pane's + menu ────────────────────────────────────────────────────────

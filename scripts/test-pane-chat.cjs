@@ -323,6 +323,26 @@ async function checkImages(target, identity) {
   process.env.TMPDIR = dir;
   try {
     if (target.runtime === "codex") {
+      const saved = record;
+      record = null;
+      const fresh = { ...target, sessionId: null };
+      const first = { ...fresh, identity: (await readPaneChat(fresh)).identity, kind: "send", text: "", images: [png] };
+      screen = new compiled.exports.CodexTerminalScreen(100, 20);
+      screen.write("› Ask Codex to do anything\r\n  ? for shortcuts");
+      await screen.settled();
+      assert.match(await actOnPaneChat(first), /Wait for the Codex model/);
+      assert.equal(writes.length, 0, "a shortcut-only composer accepts paths as plain text");
+      screen.write("\r\x1b[Kgpt-5.4 default · ~/project");
+      await screen.settled();
+      assert.equal(await actOnPaneChat(first), null);
+      const pathSent = writes.pop()[1].slice(6, -7);
+      assert.deepEqual(fs.readFileSync(pathSent), png);
+      assert.equal(path.dirname(path.dirname(pathSent)), dir);
+      fs.rmSync(path.dirname(pathSent), { recursive: true, force: true });
+      userInput.pop();
+      screen.dispose();
+      screen = null;
+      record = saved;
       rollout = { sessionId: "switched" };
       assert.ok(await send([png]), "refuse images after a Codex session switch");
       rollout = { sessionId: id, transcriptPath: record.transcriptPath };
@@ -348,8 +368,9 @@ async function checkImages(target, identity) {
     assert.ok(await ordered([0, ...offsets.slice(1)]), "reject tampered attachment positions");
     assert.ok(await ordered(offsets.slice(1)), "reject a missing attachment");
     assert.equal(await ordered(offsets), null);
-    const line = writes.pop()[1].replace(/\x1b\[(?:200|201)~/g, "").replace(/\s+/g, " ");
-    assert.match(line, /^Here .*?\/1\.png then .*?\/2\.png and .*?\/3\.png finally $/, target.runtime);
+    const line = writes.pop()[1].replace(/\x1b\[(?:200|201)~/g, "");
+    assert.ok(!line.includes("  "), "a caption already separated by spaces keeps its spacing");
+    assert.match(line, /^Here .*?\/1\.png then .*?\/2\.png and .*?\/3\.png finally\r$/, target.runtime);
     userInput.pop();
     const staged = fs.readdirSync(dir).filter(name => /^codara-chat-[\w-]+$/.test(name));
     assert.equal(staged.length, 1);
