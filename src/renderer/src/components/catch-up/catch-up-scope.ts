@@ -18,7 +18,7 @@ export function catchUpAttachment(leaf: TerminalLeaf) {
 
 export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: string) {
   if (!tabs) return null;
-  const routes = new Map<string, { key: string | null; title: string; tabId: string; chat: boolean }>();
+  const routes = new Map<string, { key: string | null; title: string; tabId: string; chat: boolean; cwd: string | null }>();
   for (const tab of tabs) {
     if (tab.kind !== "terminal" || tab.scope?.kind === "workers") continue;
     for (const leaf of collectLeaves(tab.root)) {
@@ -26,7 +26,8 @@ export function catchUpRoutes(tabs: readonly Tab[] | undefined, workspaceId: str
       const session = catchUpAttachment(leaf);
       if (session === null) continue;
       const key = session ? catchUpSessionKey({ workspaceId, ...session }) : null;
-      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id, chat: leaf.agentView === "chat" });
+      routes.set(leaf.paneId, { key, title: tab.title, tabId: tab.id, chat: leaf.agentView === "chat",
+        cwd: leaf.agentSession?.cwd ?? leaf.cwd ?? null });
     }
   }
   return routes;

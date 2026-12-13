@@ -78,7 +78,7 @@ async function bundle(directory) {
         import CatchUpPanel from "./src/renderer/src/components/catch-up/CatchUpPanel";
         import { publishAgentBoardSources } from "./src/renderer/src/components/agent-board/agentBoardSources";
         // The pane in front, as App publishes it; null is a file or a page.
-        window.__focus = (paneId, tabs) => publishAgentBoardSources({ workspaces: [], runs: [], layouts: tabs ? [{workspaceId: "ws-1", tabs}] : [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__target = target; window.__focus(target.paneId); }, branches: {}, closePane: null, worktreeStates: {} });
+        window.__focus = (paneId, tabs) => publishAgentBoardSources({ workspaces: [{ id: "ws-1", name: "Release", cwd: "/tmp/fake-home/demo" }], runs: [], layouts: tabs ? [{workspaceId: "ws-1", tabs}] : [], attention: {}, activeWorkspaceId: "ws-1", activePaneId: paneId, navigate: (target) => { window.__target = target; window.__focus(target.paneId); }, branches: { "ws-1": "topic" }, closePane: null, worktreeStates: {} });
         window.__focus("pane-a");
         createRoot(document.getElementById("root")).render(
           <CatchUpPanel workspaceId="ws-1" workspaceName="Release" collapsed={false} onToggleCollapse={() => {}} headerDrag={{}} onEmptyChange={() => {}} />,
@@ -357,6 +357,55 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, shell));
   await page.getByTestId("catch-up-overview").waitFor({ timeout: 5_000 });
   assert.equal(await page.locator(".catch-up__session").count(), 1, "an exited CLI is a shell even with the original autorun");
+  await page.close();
+});
+
+test("Results compares local images, copies the checked path and follows the original request", async (browser, directory) => {
+  const turns = [
+    exchange("old", "Show the old layout.", "Saved `old.png`.", now - 7 * MIN),
+    exchange("new", "Align the logo.", "Updated ![logo](new.png). Live https://preview.example.org/\nSee `missing.md`.", now - 4 * MIN),
+  ];
+  const page = await openPage(browser, directory, [{ ...pane("a", turns), runtime: "codex" }, pane("b", B)],
+    { [JSON.stringify(["ws-1", "codex", "session-a"])]: now - 30 * MIN });
+  page.setDefaultTimeout(5000);
+  await page.evaluate(() => {
+    window.__requests = [];
+    window.spark.catchUp.resultFile = async (id, cwd, target, preview) => {
+      window.__requests.push([id, cwd, target, preview]);
+      if (target === "missing.md") return null;
+      return { path: "/tmp/fake-home/demo/" + target, image: document.createElement("canvas").toDataURL() };
+    };
+    window.spark.openExternal = async href => { window.__external = href; };
+    window.addEventListener("spark:open-file", event => { window.__file = event.detail.path; });
+  });
+  await page.getByText("Codex · Local · Release · topic").waitFor();
+  await page.locator(".catch-up__missed summary").click();
+  await page.locator(".catch-up__missed p").first().waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__requests), []);
+  await page.getByRole("button", { name: /Results/ }).click();
+  const drawer = page.getByRole("dialog", { name: "Results" });
+  await drawer.getByText("Unavailable in this checkout").waitFor();
+  assert.match(await drawer.getAttribute("class"), /spark-glass--strong spark-overlay-surface/);
+  assert.equal(await drawer.getByRole("combobox").inputValue(), "2");
+  assert.equal(await page.evaluate(() => window.__external), undefined);
+  await drawer.getByRole("button", { name: "Copy link" }).click();
+  assert.equal(await page.evaluate(() => window.__copied), "https://preview.example.org/");
+  await drawer.getByRole("button", { name: "Compare" }).click();
+  await drawer.locator("img").nth(1).waitFor();
+  assert.deepEqual(await drawer.locator("img").evaluateAll(nodes => nodes.map(node => node.alt)), ["old.png", "new.png"]);
+  const cards = await drawer.locator("article").evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect()));
+  assert.ok(cards[0].right < cards[1].left);
+  await drawer.getByRole("button", { name: "Copy path" }).last().click();
+  assert.equal(await page.evaluate(() => window.__copied), "/tmp/fake-home/demo/new.png");
+  await drawer.getByRole("button", { name: "Open" }).first().click();
+  await drawer.waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.__file), "/tmp/fake-home/demo/old.png");
+  assert.deepEqual(await page.evaluate(() => window.__requests.at(-1)), ["ws-1", null, "old.png", false]);
+  await page.getByRole("button", { name: /Results/ }).click();
+  await drawer.getByRole("button", { name: "Compare" }).waitFor();
+  await page.evaluate(() => window.__focus("pane-b"));
+  await drawer.waitFor({ state: "detached" });
+  assert.equal(await page.getByRole("button", { name: /Results/ }).count(), 0);
   await page.close();
 });
 

@@ -143,6 +143,7 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
     "sessionSince",
   );
   if (clean.acks === undefined) delete clean.acks;
+  delete clean.results;
   if (clean.asked === undefined) delete clean.asked;
   else if (clean.sessionId) clean.asked = clean.asked.filter((entry) => !entry.sessionId || entry.sessionId === clean.sessionId);
   if (clean.transcriptMarks !== undefined && (!Array.isArray(clean.transcriptMarks) || clean.transcriptMarks.length > 40 ||
@@ -874,7 +875,7 @@ export class CatchUpStore {
    * oldest first, those with open asks last; the panel hears of it.
    */
   private fit(): void {
-    const size = (pane: CatchUpPane) => Buffer.byteLength(JSON.stringify(pane)) + 1;
+    const size = (pane: CatchUpPane) => Buffer.byteLength(JSON.stringify(forDisk(pane))) + 1;
     let total = 64;
     for (const pane of this.panes.values()) total += size(pane);
     for (const pane of this.saved.values()) total += size(pane);
@@ -912,9 +913,13 @@ export class CatchUpStore {
     this.fit();
     try {
       const panes = [...this.panes.values()].filter((pane) => pane.runtime !== "antigravity" || catchUpSessionKey(pane));
-      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes, saved: [...this.saved.values()] }));
+      writeAtomic(this.deps.file, JSON.stringify({ version: FILE_VERSION, panes: panes.map(forDisk), saved: [...this.saved.values()].map(forDisk) }));
     } catch (err) {
       this.deps.log?.(`could not save ${CATCH_UP_FILE}: ${String(err)}`);
     }
   }
+}
+
+function forDisk({ results: _results, ...pane }: CatchUpPane): CatchUpPane {
+  return pane;
 }

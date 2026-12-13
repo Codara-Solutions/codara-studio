@@ -292,7 +292,7 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
 
 test("Chat groups work by reply, shows task controls and opens recorded changes", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
-  const { root, home, env } = await setup();
+  const { root, home, project, env } = await setup();
   env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
   env.FIXTURE_WORK = "1";
   const { app, page } = await launch(env);
@@ -363,8 +363,12 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await task.getByText("Stop", { exact: true }).click();
     await expect(task).toBeHidden();
     await expect(composer).toHaveValue("Save this draft");
+    await chat.screenshot({ path: join(project, "with-draft.png"), scale: "css" });
     await composer.fill("");
-    await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.");
+    await chat.screenshot({ path: join(project, "empty.png"), scale: "css" });
+    await writeFile(join(project, "before.md"), "Draft lost");
+    await writeFile(join(project, "after.md"), "Draft retained");
+    await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.\n- Reports [before](before.md) and [after](after.md)\n- Screens [before](empty.png) and [after](with-draft.png)");
     await expect(steps.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
     await expect(chat.getByText(/I’ll trace where/)).toBeVisible();
     await expect(chat.getByText(/The draft is local/)).toBeHidden();
@@ -375,6 +379,25 @@ test("Chat groups work by reply, shows task controls and opens recorded changes"
     await expect(chat.getByText("Waiting for the turn to finish.")).toBeHidden();
     await expect(files).toBeVisible();
     await shot("reply");
+    await composer.fill("Preserve my note.");
+    await expect(page.getByTestId("catch-up-panel").getByRole("button", { name: /Results/ })).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-session.png"), scale: "css" });
+    await files.getByRole("button", { name: /Results/ }).click();
+    const results = page.getByRole("dialog", { name: "Results" });
+    await expect(results).toContainText("Keep my draft");
+    await expect(results.locator("img")).toHaveCount(2);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-results.png"), scale: "css" });
+    await results.getByRole("button", { name: "Compare reports" }).click();
+    await expect(results.locator("pre")).toHaveText(["Draft lost", "Draft retained"]);
+    await results.getByRole("button", { name: "Back to results" }).click();
+    await results.getByRole("button", { name: "Compare images" }).click();
+    await expect.poll(() => results.locator("img").evaluateAll(nodes =>
+      nodes.filter(node => node instanceof HTMLImageElement && node.naturalWidth > 0).length)).toBe(2);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-compare.png"), scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(results).toBeHidden();
+    await expect(composer).toHaveValue("Preserve my note.");
+    await composer.fill("");
     await files.getByText("Show files").click();
     await expect(files.locator(".chat-file-row")).toHaveCount(2);
     await steps.locator("summary").click();
