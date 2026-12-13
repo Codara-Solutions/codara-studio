@@ -51,11 +51,6 @@ test("autopilot runs from a selected markdown plan", async () => {
     await expect(page.getByText("workspace").first()).toBeVisible();
 
     const runId = await startPlanRun(page, workspaceDir);
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
-    const transcript = page.getByTestId("run-transcript");
-    await expect(transcript).toContainText("Read only");
     // The launcher clears final-report.json between prompt_ready and launching.
     // Wait until it can no longer erase the report we write.
     await expect
@@ -70,8 +65,6 @@ test("autopilot runs from a selected markdown plan", async () => {
       )
       .toBe(true);
 
-    await expect(transcript).toContainText("Build the first autonomous manager loop.");
-    await expect(transcript.locator("textarea")).toHaveCount(0);
 
     // Play the worker: write its final report (partial). The launch driver
     // polls final-report.json every 750ms and settles the attempt once it
@@ -372,14 +365,14 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await expect(page.getByText("No OpenAI account yet.")).toBeVisible();
     await expect(page.getByText("ChatGPT Plus / Pro", { exact: true })).toHaveCount(0);
     await expect(page.getByText("Claude Pro / Max", { exact: true })).toHaveCount(0);
-    await expect(page.getByText(/Pi and Antigravity use their own sign-ins/)).toHaveCount(0);
+    await expect(page.getByText(/Antigravity uses the Google login.*Pi can add active ChatGPT and SuperGrok/)).toHaveCount(0);
     await clickAttached(page.getByRole("button", { name: "How switching works" }));
-    await expect(page.getByText(/Pi and Antigravity use their own sign-ins/)).toBeVisible();
+    await expect(page.getByText(/Antigravity uses the Google login.*Pi can add active ChatGPT and SuperGrok/)).toBeVisible();
     await expect(page.getByText(/Running Claude Code sessions switch on their next request/)).toBeVisible();
     await expect(page.getByText(/New Codex sessions use the new account/)).toBeVisible();
     // The fake OAuth strings deliberately cannot pass the current provider
     // probe. The empty states above prove the legacy login is not adopted, without
-    // pretending these synthetic credentials are a live Cora connection.
+    // pretending these synthetic credentials are a live subscription.
     const serializedSubscriptionStatus = await page.evaluate(async () => {
       const spark = (window as unknown as { spark: any }).spark;
       return JSON.stringify(await spark.piSubscriptions.status());
@@ -416,8 +409,7 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await page.getByLabel("OPENROUTER API KEY").fill("test-openrouter-key");
     await page.getByLabel("Inline edit and commit model").fill("test/settings-model");
     await clickAttached(page.getByLabel("Commit message model"));
-    // A big-tier roster model under its vendor group header: proves the picker
-    // offers the full Cora worker roster with the Cora-style grouped layout.
+    // The commit picker groups the available models by provider.
     await clickAttached(page.getByRole("option", { name: "Claude Fable 5" }));
     await clickButton(page, "Save");
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeHidden();
@@ -508,63 +500,6 @@ test("settings dialog saves default terminal, OpenRouter, commit, and inline set
     await capabilitySearch.fill("playwright");
     await expect(capabilitySearch).toHaveValue("playwright");
     await page.getByRole("button", { name: "Close", exact: true }).click();
-  } finally {
-    await app?.close();
-    await rm(root, { recursive: true });
-  }
-});
-
-test("deleting an archived chat from Sessions requires confirmation and removes its run", async () => {
-  const { root, userDataDir, workspaceDir } = await prepareElectronWorkspace("spark-agent-delete-run-e2e-");
-  await writeFile(join(userDataDir, "spark-preferences.json"), JSON.stringify({
-    sessionSearch: { enabled: true, introSeen: true },
-  }));
-
-  let app: ElectronApplication | null = null;
-  try {
-    app = await electron.launch({
-      args: ["."],
-      env: {
-        ...process.env,
-        // Pin every home override the app honors: a shell inside the dev app
-        // exports SPARK_HOME_DIR, which outranks SPARK_USER_DATA_DIR and would
-        // point this instance at the user's real ~/.codarastudio state.
-        HOME: join(userDataDir, "fixture-home"),
-        USERPROFILE: join(userDataDir, "fixture-home"),
-        XDG_CONFIG_HOME: join(userDataDir, "fixture-home", ".config"),
-        CLAUDE_CONFIG_DIR: join(userDataDir, "fixture-home", ".claude"),
-        CODEX_HOME: join(userDataDir, "fixture-home", ".codex"),
-        PI_CODING_AGENT_DIR: join(userDataDir, "pi-agent"),
-        SPARK_USER_DATA_DIR: userDataDir,
-        CODARA_HOME_DIR: userDataDir,
-        SPARK_HOME_DIR: userDataDir,
-        SPARK_SKIP_LEGACY_MIGRATION: "1",
-        CODARA_E2E_SEED_TERMINAL: "0",
-      },
-    });
-    const page = await app.firstWindow();
-    await page.waitForLoadState("domcontentloaded");
-
-    await expect(page.getByRole("region", { name: "Start a session" })).toBeVisible();
-    const runId = await seedChatRun(page, workspaceDir);
-    await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
-    const picker = page.getByTestId("session-picker");
-    await picker.getByRole("tablist", { name: "Sessions from" }).getByRole("tab", { name: "All" }).click();
-    await picker.getByRole("group", { name: "Agent" }).getByRole("button", { name: "Runs" }).click();
-    await picker.getByTestId("session-picker-refresh").click();
-    const row = picker.locator(`[data-session-row="cora:${runId}"]`);
-    await expect(row).toBeVisible({ timeout: 15_000 });
-    await row.click();
-    await picker.getByRole("button", { name: "More actions" }).click();
-    await page.getByRole("menuitem", { name: "Delete…" }).click();
-    const confirm = picker.getByTestId("session-picker-confirm-delete");
-    await expect(confirm).toContainText("Deletes this chat and its saved output");
-    const runsDir = join(userDataDir, "runs");
-    expect(await readdir(runsDir)).toContain(runId);
-    await confirm.getByRole("button", { name: "Delete" }).click();
-    await expect(picker.getByRole("status")).toContainText("Run deleted");
-    await expect(row).toHaveCount(0);
-    await expect.poll(() => readdir(runsDir), { timeout: 10_000 }).not.toContain(runId);
   } finally {
     await app?.close();
     await rm(root, { recursive: true });
@@ -721,24 +656,6 @@ function fixtureWorkerReport(status: "complete" | "partial"): Record<string, unk
     risks: [],
     followups: status === "partial" ? ["Continue the plan."] : [],
   };
-}
-
-async function seedChatRun(page: Page, cwd: string): Promise<string> {
-  return page.evaluate(async (workspaceCwd) => {
-    const run = await window.spark.orchestration.createRun({
-      workspaceId: "ws-e2e",
-      workspaceName: "workspace",
-      cwd: workspaceCwd,
-      title: "Delete me",
-    });
-    await window.spark.orchestration.addRunMessage({
-      runId: run.id,
-      author: "spark",
-      kind: "note",
-      message: "Archive this result.",
-    });
-    return run.id;
-  }, cwd);
 }
 
 async function readOnlyRun(userDataDir: string): Promise<{

@@ -77,9 +77,9 @@ test("a live worker pane returns after the renderer misses its launch event", as
     );
     expect(storedPrompt).toContain("A deterministic shell-only worker");
 
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
+    await page.evaluate((id) => {
+      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
+    }, seeded.runId);
     await expect(page.getByRole("tab", { name: "Runs" })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("tab", { name: "Workers" })).toHaveCount(0);
     await expect
@@ -103,33 +103,9 @@ test("a live worker pane returns after the renderer misses its launch event", as
       page.locator(".spark-tabbar").getByRole("tab", { name: /preview-target\.html/ }),
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "New tab" })).toBeVisible();
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
-
-    // Runs is the second inner destination; worker terminals are entered from
-    // its graph rather than through a separate Workers destination.
-    const innerTabOrder = await Promise.all(
-      [/^Transcript$/, /^Runs$/].map(async (name) => {
-        const box = await page.getByRole("tab", { name }).boundingBox();
-        return box?.x ?? Number.POSITIVE_INFINITY;
-      }),
-    );
-    expect(innerTabOrder[0]).toBeLessThan(innerTabOrder[1]);
-
-    // This run never created a whiteboard, and the pill is still here: since
-    // the strip went icon-only, the Whiteboard pill IS the create affordance —
-    // it replaced the separate "New whiteboard" button that used to appear in
-    // its place. So the rule "unused surfaces don't clutter the strip" is now
-    // kept by COLLAPSING it, not by hiding it.
-    const whiteboard = page.getByRole("tab", { name: "Whiteboard", exact: true });
-    await expect(whiteboard).toHaveCount(1);
-    await expect(page.getByRole("button", { name: "New whiteboard" })).toHaveCount(0);
-    // An inactive icon tab is a bare 24px square — no label, no horizontal
-    // padding. That is the whole reason it can afford to stay visible unused,
-    // so it is worth pinning: a regression that let it render expanded would
-    // cost a labelled slot in every run that never opens a board.
-    expect((await whiteboard.boundingBox())?.width ?? 0).toBeLessThanOrEqual(28);
+    await page.evaluate((id) => {
+      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
+    }, seeded.runId);
 
     // A single click on a worker card only selects it — the inspector opens
     // with the worker's detail and the terminal is reached deliberately via
@@ -152,7 +128,7 @@ test("a live worker pane returns after the renderer misses its launch event", as
     // toolbar must not leak into this run-owned surface.
     const guard = page.getByTestId("cora-worker-terminal-guard");
     await expect(guard).toBeVisible();
-    await expect(page.getByRole("status", { name: "CORA running" })).toBeVisible();
+    await expect(page.getByRole("status", { name: /(?:^WORKER|worker) running$/ })).toBeVisible();
     await expect(page.getByRole("status", { name: /(?:CLAUDE|CODEX) running/ })).toHaveCount(0);
     await expect(guard).toHaveAttribute("data-input-protected", "true");
     await expect(page.getByTestId("cora-worker-terminal-veil")).toBeVisible();
@@ -214,9 +190,9 @@ test("a live worker pane returns after the renderer misses its launch event", as
     // second worker.
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
+    await page.evaluate((id) => {
+      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
+    }, seeded.runId);
     await expect(page.getByRole("tab", { name: "Runs" })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole("tab", { name: "Workers" })).toHaveCount(0);
     await expect
@@ -253,7 +229,7 @@ test("a live worker pane returns after the renderer misses its launch event", as
     }).toPass({ timeout: 20_000 });
     await expect(guard).toHaveAttribute("data-input-protected", "true");
 
-    // A failed Cora worker is represented durably in the run transcript, not by
+    // A failed worker is represented durably in the run transcript, not by
     // a dead terminal. Kill this one the way a real one dies — its shell exits
     // non-zero — so main settles the attempt and broadcasts its own
     // worker_attempt.finished. A renderer-fabricated event would prove nothing

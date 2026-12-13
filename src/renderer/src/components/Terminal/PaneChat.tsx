@@ -3,14 +3,16 @@ import type { PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import { SESSION_SEARCH_AGENT_LABEL } from "@shared/session-search";
 import { plainTerminalText } from "@shared/terminal-text";
 import { IS_WINDOWS } from "../../shortcuts/platform";
-import Markdown from "../chat/Markdown";
+import Markdown, { MarkdownWorkspaceContext } from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
+import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
 
 interface Props extends PaneChatTarget {
+  cwd?: string | null;
   initialDraft?: { current: string; identity?: string | null };
   open: boolean;
   visible: boolean;
@@ -25,6 +27,14 @@ function screen(paneId: string): string {
 }
 
 const shortTime = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+const rewindHelp: Record<PaneChatTarget["runtime"], string> = {
+  codex: "Move your last message back to the composer and remove the reply? Files stay as they are.",
+  claude: "In Claude Code, choose a message. Restore only the conversation to keep your files.",
+  grok: "Choose a prompt in Grok. This can remove later turns immediately. Files stay as they are. If the picker doesn’t open, use /rewind.",
+  pi: "Choose your message in Pi’s Session Tree, then No summary if asked. Pi restores the prompt for editing. If needed, use /tree.",
+  antigravity: "Choose a prompt and press R in transcript mode, or select it in the chat-only picker. Avoid /rewind and /undo, which also revert files.",
+};
 
 function UserMessage({ text }: { text: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -47,7 +57,7 @@ interface Submission {
   output?: string;
 }
 
-export default function PaneChat({ paneId, runtime, sessionId, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
+export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [output, setOutput] = useState("");
@@ -74,11 +84,12 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
   const identity = snapshot?.identity;
   const changed = draft && draftOwner && identity && draftOwner !== identity;
   const notice = error || snapshot?.refusal || (changed ? "The session changed. Review your draft before sending." : "");
-  const canSend = !notice && snapshot?.state === "idle" && !!identity && !!draft.trim() && !sending;
+  const ready = !notice && snapshot?.state === "idle" && !!identity && !sending;
+  const canStop = working && !sending && !!identity && !snapshot?.refusal;
   const fallback = !messages.length;
   const lastPrompt = messages.findLast((message) => message.role === "user");
-  const canUndo = !IS_WINDOWS && (runtime === "codex" || runtime === "claude") && !!lastPrompt &&
-    !!identity && !!snapshot?.revision && !snapshot.refusal && snapshot.state === "idle" && !sending && !draft;
+  const canUndo = !IS_WINDOWS && !!identity && snapshot?.state === "idle" && !notice && !sending && !draft &&
+    (runtime === "antigravity" || !!lastPrompt && !!snapshot.revision);
   const confirming = canUndo && !!confirmUndo && confirmUndo.identity === identity && confirmUndo.revision === snapshot.revision;
   useEffect(() => {
     if (!confirming) setConfirmUndo(null);
@@ -116,7 +127,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
       revision = next?.revision;
       setSnapshot((prior) => {
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
-        if (next.state === prior.state && next.identity === prior.identity &&
+        if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
           next.refusal === prior.refusal && next.activity === prior.activity) return prior;
         return { ...next, messages: prior.messages };
       });
@@ -127,7 +138,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
       if (next?.identity && next.state === "idle") {
         setSubmissions((previous) => {
           const last = previous.at(-1);
-          if (!last || last.identity !== next.identity || last.output || !text || last.before === text) return previous;
+          if (!last || last.identity !== next.identity || last.output !== undefined || !text || last.before === text) return previous;
           // agy exposes no role transcript. Keep only the screen that changed
           // after this submission, and label it as output in the timeline.
           const lines = last.before.split("\n");
@@ -178,28 +189,32 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
     return () => window.removeEventListener(TERMINAL_REVEAL_EVENT, reveal, true);
   }, [visible, paneId]);
 
-  async function submit(stop: boolean) {
-    if (!identity || sending || (stop ? !working : !canSend)) return;
-    const text = plainTerminalText(draft).trim();
-    const before = runtime === "antigravity" ? screen(paneId) : "";
+  async function submit(action: ComposerAction) {
+    if (!identity || (action.kind === "stop" ? !canStop : !ready)) return;
+    const text = action.kind === "command" ? action.text : plainTerminalText(draft).trim();
+    const before = action.kind === "send" && runtime === "antigravity" ? screen(paneId) : "";
     request.current++;
     setOperation("send");
     const target = { paneId, runtime, sessionId, identity };
-    const refusal = await window.spark.paneChat.act(stop ? { ...target, kind: "stop" } : { ...target, kind: "send", text })
+    const refusal = await window.spark.paneChat.act(action.kind === "stop"
+      ? { ...target, kind: "stop" } : { ...target, kind: action.kind, text })
       .catch(() => "Delivery could not be confirmed. Check Terminal.");
     setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
     onUserInput();
-    if (stop) return;
-    setDraft("");
-    setDraftOwner(null);
+    if (action.kind === "stop") return;
+    if (action.kind === "send" || !action.keepDraft) {
+      setDraft("");
+      setDraftOwner(null);
+    }
+    if (action.kind === "command") return onTerminal();
     setPinned(true);
     setSubmissions((previous) => [...previous.slice(-19), { identity, prompt: text, before }]);
   }
 
   async function undo() {
-    if (!confirming || !lastPrompt || !confirmUndo) return;
+    if (!confirming || !confirmUndo || runtime === "codex" && !lastPrompt) return;
     request.current++;
     setOperation("rewind");
     setConfirmUndo(null);
@@ -208,7 +223,12 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
     setOperation(null);
     setError(refusal ?? "");
     if (refusal) return;
-    if (runtime === "claude") return onTerminal();
+    if (runtime !== "codex" || !lastPrompt) {
+      // Antigravity has no role transcript. A picker repaint isn't a
+      // response to any local submission, even if the user cancels.
+      if (runtime === "antigravity") setSubmissions(previous => previous.map(turn => ({ ...turn, before: "", output: turn.output ?? "" })));
+      return onTerminal();
+    }
     setDraft(lastPrompt.text);
     setDraftOwner(confirmUndo.identity);
     setSubmissions([]);
@@ -216,18 +236,25 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
     composer.current?.focus({ preventScroll: true });
   }
 
+  async function finishRewind(input: number) {
+    if (!identity || sending) return;
+    const refusal = await window.spark.paneChat.act({ paneId, runtime, sessionId, identity, input, kind: "finish-rewind" })
+      .catch(() => "Couldn’t confirm the active session. Check Terminal.");
+    setError(refusal ?? "");
+  }
+
   if (!open) return null;
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
   const recorded = messages.some((message) => message.role === "user" && message.text.trim() === pending?.prompt);
   const live = fallback && !!output && (!pending?.output || working);
-  const undoAction = canUndo && !pending && <button type="button" className="pane-chat-undo"
-    aria-expanded={confirming} onClick={() => setConfirmUndo(confirming ? null : { identity, revision: snapshot.revision! })}>
+  const undoAction = canUndo && (!pending || runtime === "antigravity") && <button type="button" className="pane-chat-undo"
+    aria-expanded={confirming} onClick={() => setConfirmUndo(confirming ? null : { identity, revision: snapshot.revision ?? 0 })}>
     <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
       strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
       <path d="M5.5 2.5 2 6l3.5 3.5M2 6h7.5a4 4 0 0 1 4 4v2"/>
     </svg>
-    {runtime === "claude" ? "Rewind in Terminal" : "Undo last turn"}
+    {runtime === "codex" ? "Undo last turn" : "Rewind in Terminal"}
   </button>;
   return (
     <section className="pane-chat cora-conversation" aria-label={label + " chat"}>
@@ -235,6 +262,7 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
         const node = event.currentTarget;
         setPinned(node.scrollHeight - node.clientHeight - node.scrollTop < 36);
       }}>
+        <MarkdownWorkspaceContext.Provider value={cwd || null}>
         <div ref={body} className="pane-chat-body">
           {messages.map((message, index) => (
             <article key={index + ":" + message.at} aria-label={message.role === "user" ? "You" : label}>
@@ -248,6 +276,8 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
             </article>
           ))}
           {!fallback && !recorded && pending && <UserMessage text={pending.prompt} />}
+          {fallback && runtime === "antigravity" && pending &&
+            <small>Messages sent from Chat. Check Terminal for the current conversation after a rewind.</small>}
           {fallback && recent.map((turn, i) => <React.Fragment key={i}>
             <article aria-label="You"><UserMessage text={turn.prompt} /></article>
             {turn.output && <article>
@@ -261,56 +291,38 @@ export default function PaneChat({ paneId, runtime, sessionId, initialDraft, ope
             <span>{IS_WINDOWS ? "Waiting for messages from Terminal." : "Send a message to continue this session."}</span>
           </div>}
           {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}
+          {fallback && undoAction && <div className="pane-chat-author">{undoAction}</div>}
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {working && <div className="pane-chat-progress" role="status">{snapshot.activity || "Working…"}</div>}
         </div>
+        </MarkdownWorkspaceContext.Provider>
       </div>
       <footer>
         {!pinned && <button className="pane-chat-latest" type="button" onClick={() => setPinned(true)}>↓ Latest</button>}
         {confirming && <div className="pane-chat-notice" role="group" aria-label="Confirm rewind">
-          <span>{runtime === "claude" ? "Choose a message and what to restore in Claude Code’s rewind menu."
-            : "Move your last message back to the composer and remove the reply? Files stay as they are."}</span>
+          <span>{rewindHelp[runtime]}</span>
           <button type="button" onClick={() => setConfirmUndo(null)}>Cancel</button>
-          <button type="button" onClick={() => void undo()}>{runtime === "claude" ? "Open rewind menu" : "Undo"}</button>
+          <button type="button" onClick={() => void undo()}>{runtime === "codex" ? "Undo" : "Open in Terminal"}</button>
         </div>}
         {notice && <div className="pane-chat-notice" role="status"><span>{notice}</span>
           {error && <button type="button" onClick={() => setError("")}>Dismiss</button>}
+          {snapshot?.rewindInput !== undefined && <button type="button"
+            onClick={() => void finishRewind(snapshot.rewindInput!)}>Terminal prompt is empty</button>}
           {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
           <button type="button" onClick={onTerminal}>Open Terminal</button>
         </div>}
         {IS_WINDOWS ? draft && <div className="pane-chat-editor">
           <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />
           <div className="pane-chat-author">Copy draft to Terminal<CopyMessageControl text={draft} /></div>
-        </div> : <div className="pane-chat-editor">
-          <textarea data-pane-chat-composer="" ref={composer} rows={1} title="Enter to send, Shift + Enter for a new line" maxLength={32000} readOnly={sending}
-            value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
-            onChange={(event) => {
-              setDraft(event.target.value);
-              setDraftOwner(identity ?? null);
-              setError("");
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && confirming) {
-                event.preventDefault();
-                setConfirmUndo(null);
-                return;
-              }
-              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-              event.preventDefault();
-              if (!event.repeat) void submit(false);
-            }} />
-          <div className="pane-chat-controls">
-            <SessionAgentMark agent={runtime} size={15} />
-            <span>{label}</span>
-            <button type="button" title={working ? "Stop generation" : "Send message"} aria-label={working ? "Stop generation" : "Send message"}
-              disabled={working ? sending || !identity || !!snapshot?.refusal : !canSend} onClick={() => void submit(working)}>
-              <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                {working ? <rect x="4" y="4" width="10" height="10" rx="2" fill="currentColor" />
-                  : <path d="M9 15V3m-5 5 5-5 5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />}
-              </svg>
-            </button>
-          </div>
-        </div>}
+        </div> : <PaneChatComposer composer={composer} runtime={runtime} label={label} draft={draft}
+          ready={ready} working={working} canStop={canStop} sending={sending}
+          onChange={(text) => {
+            setDraft(text);
+            setDraftOwner(identity ?? null);
+            setError("");
+          }}
+          onEscape={confirming ? () => setConfirmUndo(null) : undefined}
+          onSubmit={submit} />}
       </footer>
     </section>
   );

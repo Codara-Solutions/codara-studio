@@ -7,9 +7,8 @@ import { join } from "node:path";
 // Settings and the Capability Center are long-lived dialogs: a click that
 // lands outside them must never close them. Only Escape, the close button and
 // Done (or Cancel on a page with a draft) leave, an Escape that closes a
-// menu inside them closes only that menu, and a click elsewhere in them
-// closes an open dropdown. This drives the real renderer
-// and clicks the real scrim, in a temp HOME and Codara home.
+// menu closes only that menu, and leaving a draft asks before discarding it.
+// This drives the real renderer and clicks the scrim in a temporary home.
 
 test("a click outside Settings or the Capability Center never closes them", async () => {
   test.setTimeout(90_000);
@@ -54,27 +53,17 @@ test("a click outside Settings or the Capability Center never closes them", asyn
     await page.evaluate(() => window.dispatchEvent(new CustomEvent("spark:open-capabilities")));
     const capabilities = page.getByRole("dialog", { name: "Capability Center" });
     await expect(capabilities).toBeVisible();
-    // A dropdown inside the dialog closes on a click elsewhere in it, even
-    // though the dialog surface keeps mousedown from bubbling.
-    await capabilities.getByRole("tab", { name: /Memory/ }).click();
-    const profilePicker = capabilities.getByRole("button", { name: "Show the memory of this profile" });
-    await expect(profilePicker).toBeEnabled({ timeout: 15_000 });
-    await profilePicker.click();
-    await expect(page.getByRole("listbox")).toBeVisible();
-    await capabilities.getByText("Capability Center", { exact: true }).first().click();
-    await expect(page.getByRole("listbox")).toHaveCount(0);
-    await expect(capabilities).toBeVisible();
-
-    // The Memory page also lists what Cora learned; a hand-added memory
-    // shows there and can be pinned without leaving the dialog.
-    const learned = capabilities.getByTestId("learned-memory");
-    await learned.getByRole("textbox", { name: "New memory" }).fill("Answer in Spanish.");
-    await learned.getByRole("button", { name: "Remember", exact: true }).click();
-    const row = learned.locator("[data-memory-item]").filter({ hasText: "Answer in Spanish." });
-    await expect(row).toBeVisible();
-    await row.getByRole("button", { name: "Pin", exact: true }).click();
-    await expect(row.getByRole("button", { name: "Unpin", exact: true })).toBeVisible();
-    await expect(capabilities).toBeVisible();
+    await expect(capabilities.getByRole("tab")).toHaveCount(2);
+    await capabilities.getByRole("button", { name: "Add server" }).first().click();
+    const server = capabilities.getByPlaceholder("my-server");
+    await server.fill("unfinished");
+    await clickOutside(page, capabilities);
+    await page.keyboard.press("Escape");
+    await capabilities.getByRole("button", { name: "Keep editing" }).click();
+    await expect(server).toHaveValue("unfinished");
+    await capabilities.getByRole("tab", { name: /^Skills/ }).click();
+    await capabilities.getByRole("button", { name: "Discard", exact: true }).click();
+    await expect(capabilities.getByRole("tab", { name: /^Skills/ })).toHaveAttribute("aria-selected", "true");
     await clickOutside(page, capabilities);
     await expect(capabilities).toBeVisible();
     await page.keyboard.press("Escape");

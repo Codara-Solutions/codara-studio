@@ -97,7 +97,7 @@ const AGENT_STATUS = /\s+(?:[\u2014\u2013-]\s+)?(?:finished\b.*|needs (?:you|inp
 // terminal, Cora for runs, the automation loop for automations. Null when a
 // title names no agent (a bare "Agent" from an unknown runtime).
 export function agentOf(event: Pick<NotifyEvent, "kind" | "title">): { id: string; label: string } | null {
-  if (event.kind.startsWith("run.")) return { id: "cora", label: "Cora runs" };
+  if (event.kind.startsWith("run.")) return { id: "cora", label: "Plan runs" };
   if (event.kind.startsWith("automation.")) return { id: "automations", label: "Automations" };
   if (!event.kind.startsWith("terminal.agent.")) return null;
   const head = (event.title || "").split(" \u00b7 ")[0].trim();

@@ -1,6 +1,4 @@
-import React, { useRef, useState } from "react";
-import AnchoredMenu from "../chat/composer/AnchoredMenu";
-import { HistoryIcon } from "../icons";
+import type React from "react";
 import { requestAutomationFocus } from "./focus-request";
 import { AutomationsGlyph } from "./AutomationsGlyph";
 import { useAutomationsStatus } from "./useAutomationsStatus";
@@ -8,13 +6,9 @@ import { useTip } from "../tooltip/Tooltip";
 
 export default function AutomationsStripButton({
   workspaceId,
-  onOpenRuns,
 }: {
   workspaceId: string;
-  onOpenRuns: () => void;
 }): React.ReactElement {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
   const { running, blocked, live } = useAutomationsStatus(workspaceId);
 
   const open = (): void => {
@@ -42,43 +36,6 @@ export default function AutomationsStripButton({
         )}
         <span>Auto</span>
       </button>
-      <button
-        type="button"
-        ref={trigger}
-        className="spark-tabbar-new"
-        aria-label="Automations menu"
-        aria-expanded={menuOpen}
-        aria-haspopup="menu"
-        onClick={() => setMenuOpen((value) => !value)}
-      >
-        <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"
-          strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="m3 4.5 3 3 3-3" />
-        </svg>
-      </button>
-      <AnchoredMenu
-        anchorRef={trigger}
-        open={menuOpen}
-        onClose={(reason) => {
-          setMenuOpen(false);
-          if (reason === "escape") trigger.current?.focus();
-        }}
-        className="tab-strip-menu"
-        role="menu"
-        ariaLabel="Automations menu"
-        placement="below"
-        align="end"
-        menuItems
-      >
-        <button type="button" className="spark-menu-item" role="menuitem" aria-label="Archived runs"
-          aria-describedby="archived-runs-detail" onClick={() => { setMenuOpen(false); onOpenRuns(); }}>
-          <HistoryIcon size={15} />
-          <span>
-            Archived runs
-            <small id="archived-runs-detail">Read past Cora chats and view their boards</small>
-          </span>
-        </button>
-      </AnchoredMenu>
     </div>
   );
 }

@@ -75,6 +75,7 @@ import {
   type TerminalPaneDragState,
 } from "./terminalDrag";
 import {
+  ANTIGRAVITY_LAUNCH_COMMAND,
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
@@ -82,6 +83,7 @@ import {
   workerSessionsRuntime,
 } from "../workers/launch-commands";
 import { offerWorkerSessions } from "../components/session-search/sessionSearchStore";
+import { useInstalledAgentTools } from "../components/agent-cli-updates/useInstalledAgentTools";
 
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
@@ -1265,7 +1267,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               // full-bleed terminal keeps the bare surface — there is nothing to
               // tell it apart FROM. Worker panes are excluded: their own header
               // already names the agent running in them.
-              paddingTop: switchable ? 38 : labelled ? DOCK_CHROME_H : undefined,
+              paddingTop: labelled ? DOCK_CHROME_H : undefined,
               // Worker panes stack a header row above the terminal; the
               // header is flex-static and TerminalPane (flex:1, minHeight:0)
               // absorbs the rest, so xterm reflows normally on resize. The
@@ -1407,21 +1409,11 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />
               </div>
             ) : null}
-            {runtime && switchable ? (
-              <div className="pane-view-bar">
-                <div role="group" aria-label="Agent view">
-                  <button type="button" aria-pressed={!chat} onClick={() => onPaneAgentView(leaf.paneId, "terminal")}>Terminal</button>
-                  <button type="button" aria-pressed={chat} onClick={() => onPaneAgentView(leaf.paneId, "chat")}>
-                    {IS_WINDOWS ? "Transcript" : "Chat"}
-                  </button>
-                </div>
-                {workerChip && <WorkerStatus worker={workerChip} />}
-              </div>
-            ) : null}
             {runtime && leaf.agentView ? (
               <React.Suspense fallback={null}>
                 <PaneChat
                   key={runtime}
+                  cwd={leaf.cwd}
                   paneId={leaf.paneId}
                   runtime={runtime}
                   sessionId={sessionId}
@@ -1442,6 +1434,14 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             {!placeOffScreen && !workerTerminal ? (
               <PaneToolbar
                 dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
+                viewSwitch={switchable ? {
+                  chat,
+                  worker: workerChip ?? null,
+                  toggle: () => {
+                    bundle.onActivate();
+                    onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
+                  },
+                } : null}
                 onSmartAdd={bundle.onSmartAdd}
                 paneCwd={leaf.cwd}
                 onSplitRight={bundle.onSplitRight}
@@ -2470,7 +2470,7 @@ function ResizeIntersectionGrip({
 
 /**
  * Sleep now for a pane holding a resumable session of an agent hibernation
- * supports that is not asleep yet (a Cora worker and a phone pane never sleep
+ * supports that is not asleep yet (a worker and a phone pane never sleep
  * by hand either). A pane pinned Keep running may be put to sleep too: the
  * user asked, and the pin stays for when it is resumed. Resolves with the
  * refusal in words, or null once the pane sleeps.
@@ -2521,6 +2521,7 @@ function focusResumeWhenShown(pane: HTMLElement): void {
 const SLEEP_NOW_NOTICE_MS = 6_000;
 
 interface PaneToolbarProps {
+  viewSwitch: { chat: boolean; worker: TerminalLeafWorker | null; toggle: () => void } | null;
   dragPayload: TerminalPaneDragPayload;
   onSmartAdd: (autorun?: string, agentSession?: TerminalAgentSession | null, cwd?: string) => void;
   /** The pane's folder, so the Where picker knows which machine it is on. */
@@ -2539,6 +2540,7 @@ interface PaneToolbarProps {
 }
 
 function PaneToolbar({
+  viewSwitch,
   dragPayload,
   onSmartAdd,
   paneCwd,
@@ -2578,9 +2580,6 @@ function PaneToolbar({
       });
   }, []);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Declarative hover state drives the toolbar's rest/hover opacity from one
-  // Pill visibility is CSS-owned (.spark-pane-toolbar hover-reveal); no
-  // React hover state needed here any more.
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const plusRef = useRef<HTMLButtonElement | null>(null);
@@ -2682,6 +2681,22 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
+        {viewSwitch && (
+          <span role="group" aria-label="Agent view" style={{ display: "flex", alignItems: "center" }}>
+            {viewSwitch.worker && <AgentStatusDot worker={viewSwitch.worker} />}
+            <ToolbarButton title={viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"} onClick={viewSwitch.toggle}>
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
+                {viewSwitch.chat ? (
+                  <>
+                    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                    <path d="m4.5 6 2 2-2 2m4.5 0h2.5" />
+                  </>
+                ) : <path d="M5 12.25 1.75 14V5A2.5 2.5 0 0 1 4.25 2.5h7.5a2.5 2.5 0 0 1 2.5 2.5v4.75a2.5 2.5 0 0 1-2.5 2.5Z" />}
+              </svg>
+            </ToolbarButton>
+          </span>
+        )}
         <ToolbarButton
           ref={plusRef}
           title="Add pane…"
@@ -2813,7 +2828,7 @@ export function PaneDragHandle({ payload }: { payload: TerminalPaneDragPayload }
   );
 }
 
-type AddPaneKind = "shell" | "claude" | "codex" | "grok" | "pi";
+type AddPaneKind = "shell" | BrandRuntime;
 
 // Polished popover anchored to the toolbar's + button. The shell entry is the
 // default smart-add behavior (split the most spacious leaf); the worker
@@ -2827,6 +2842,7 @@ const AddPaneMenu = React.forwardRef<
     paneCwd?: string;
   }
 >(function AddPaneMenu({ onPick, position, paneCwd }, ref) {
+  const installed = useInstalledAgentTools(!paneCwd || !isRemotePath(paneCwd));
   const whereChoices = useWhereChoices(paneCwd);
   const [whereId, setWhereId] = useState("here");
   const where = whereChoices.find((choice) => choice.id === whereId) ?? null;
@@ -2842,7 +2858,7 @@ const AddPaneMenu = React.forwardRef<
     title: string;
     hint: string;
     command?: string;
-    accent: "shell" | "claude" | "codex" | "grok" | "pi";
+    accent: AddPaneKind;
     glyph: React.ReactNode;
   }> = [
     {
@@ -2883,6 +2899,14 @@ const AddPaneMenu = React.forwardRef<
       command: PI_LAUNCH_COMMAND,
       accent: "pi",
       glyph: <RuntimeGlyph runtime="pi" />,
+    },
+    {
+      kind: "antigravity",
+      title: "Antigravity agent",
+      hint: "agent",
+      command: ANTIGRAVITY_LAUNCH_COMMAND,
+      accent: "antigravity",
+      glyph: <RuntimeGlyph runtime="antigravity" />,
     },
   ];
 
@@ -2926,7 +2950,7 @@ const AddPaneMenu = React.forwardRef<
         </div>
       ) : null}
       <div style={{ display: "grid", gap: 1 }}>
-        {items.map((item) => (
+        {items.filter(({ kind }) => kind === "shell" || installed?.includes(kind)).map((item) => (
           <AddPaneMenuItem
             key={item.kind}
             title={item.title}
@@ -2957,7 +2981,7 @@ function AddPaneMenuItem({
   command?: string;
   detail?: string;
   glyph: React.ReactNode;
-  accent: "shell" | "claude" | "codex" | "grok" | "pi";
+  accent: AddPaneKind;
   onClick: () => void;
 }) {
   const [hover, setHover] = useState(false);
@@ -3071,7 +3095,7 @@ function AddPaneMenuItem({
   );
 }
 
-function menuItemTone(accent: "shell" | "claude" | "codex" | "grok" | "pi"): {
+function menuItemTone(accent: AddPaneKind): {
   color: string;
   background: string;
   border: string;
@@ -3249,7 +3273,7 @@ function deriveChipTone(worker: TerminalLeafWorker): ChipTone {
   if (fault) {
     // Unsanctioned pty death / spawn failure: the agent CRASHED. Red danger
     // frame with a steady dot; the chip stays visible until the pane is closed.
-    // Labelled "crashed", not "exited": only Cora is allowed to end a worker,
+    // Labelled "crashed", not "exited": only the scheduler is allowed to end a worker,
     // so "exited" read as a routine, sanctioned shutdown and hid the fact that
     // this pane died on its own. The word has to name the fault, so a live
     // agent whose turn failed (a usage limit) reads "stopped" instead.
@@ -3339,13 +3363,13 @@ function useWorkerElapsed(startedAt: string | undefined): string | null {
   return `${seconds}s`;
 }
 
-// Per-pane header row for Cora worker terminals: names the worker (task
+// Per-pane header row for worker terminals: names the worker (task
 // title), shows attempt ordinal / runtime / live elapsed, and carries the
 // status word that used to float on the WorkerChip overlay. Restrained on
 // purpose — hairline bottom rule, muted metadata, tone color reserved for the
 // status word — and it sits in normal flow above the terminal so it never
 // covers output. Clicks bubble to the pane wrapper, so the header also
-// selects its pane; the aria-label keeps the "… Cora <status>" phrasing the
+// selects its pane; the aria-label keeps the "… worker <status>" phrasing the
 // chip announced.
 function WorkerPaneHeader({
   worker,
@@ -3355,7 +3379,7 @@ function WorkerPaneHeader({
   reserveControlsSpace?: boolean;
 }) {
   const tone = deriveChipTone(worker);
-  const title = worker.title?.trim() || "Cora worker";
+  const title = worker.title?.trim() || "Automation worker";
   const elapsed = useWorkerElapsed(worker.state === "running" ? worker.startedAt : undefined);
   const runtimeLabel =
     worker.runtime === "claude"
@@ -3457,7 +3481,7 @@ function WorkerPaneHeader({
         role="status"
         aria-live="polite"
         aria-atomic="true"
-        aria-label={`${title}, Cora ${tone.status}`}
+        aria-label={`${title}, worker ${tone.status}`}
         style={{ flex: "0 0 auto", color: statusColor }}
       >
         {tone.status}
@@ -3466,17 +3490,13 @@ function WorkerPaneHeader({
   );
 }
 
-function WorkerStatus({ worker }: { worker: TerminalLeafWorker }) {
-  const tone = deriveChipTone(worker);
-  const agent = worker.runtime === "claude" ? "Claude Code" : worker.runtime;
-  return (
-    <span role="status" className="pane-view-state" aria-live="polite">
-      <i aria-hidden style={{ background: tone.dot === "transparent" ? undefined : tone.dot,
-        border: tone.dot === "transparent" ? "1.5px solid " + workerBrandColor(worker) : undefined }} />
-      <span>{agent}</span>
-      <span>{tone.status}</span>
-    </span>
-  );
+function AgentStatusDot({ worker }: { worker: TerminalLeafWorker }) {
+  const { dot, status } = deriveChipTone(worker);
+  const label = `${worker.runtime?.toUpperCase() ?? "Agent"} ${status}`;
+  return <span role="status" aria-label={label} title={label} style={{
+    width: 5, height: 5, borderRadius: "50%", marginLeft: 5,
+    background: dot === "transparent" ? "var(--ink-dim)" : dot,
+  }} />;
 }
 
 // Small overlay chip rendered on a pane that's hosting a live manual agent or
@@ -3485,10 +3505,8 @@ function WorkerStatus({ worker }: { worker: TerminalLeafWorker }) {
 // as "done" after the attempt-finished event, then disappear once the
 // foreground agent has returned to the shell prompt.
 function WorkerChip({ worker }: { worker: TerminalLeafWorker }) {
-  // A Cora-owned PI pane is a Cora worker, not an interactive provider
-  // session. Keep Claude/Codex labels only for terminals the user launched.
   const label = worker.source === "spark"
-    ? "CORA"
+    ? "WORKER"
     : worker.runtime
       ? worker.runtime.toUpperCase()
       : "WORKER";

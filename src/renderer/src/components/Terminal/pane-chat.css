@@ -1,23 +1,4 @@
-.pane-view-bar {
-  position: absolute;
-  inset: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 15px;
-  height: 38px;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--rule-soft);
-  background: var(--panel);
-  container: agent-bar / inline-size;
-}
-.pane-view-bar [role="group"] {
-  display: inline-flex;
-  background: var(--bg);
-  padding: 2px;
-  border: 1px solid var(--rule-soft);
-  border-radius: 8px;
-}
-.pane-view-bar button, .pane-chat button {
+.pane-chat button {
   background: transparent;
   border: 0;
   border-radius: 6px;
@@ -25,27 +6,11 @@
   color: var(--ink-dim);
   font: 500 12px/16px var(--font-sans);
 }
-.pane-view-bar button:hover, .pane-chat button:hover { color: var(--ink); background: var(--hover); }
-.pane-view-bar button[aria-pressed="true"] { color: var(--ink); background: var(--panel-2); box-shadow: var(--shadow-1); }
-.pane-view-state {
-  display: inline-flex; gap: 6px; align-items: center; min-width: 0;
-  max-width: calc(100% - 378px); color: var(--ink-dim); font-size: 12px;
-}
-.pane-view-state i { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-.pane-view-state span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.pane-view-state span:first-of-type { text-transform: capitalize; }
-.pane-view-state span:last-child::first-letter { text-transform: uppercase; }
-@container agent-bar (width < 490px) {
-  .pane-view-state { display: none; }
-}
-.spark-terminal-pane:has(.pane-view-bar) { container: agent-pane / inline-size; }
-@container agent-pane (width < 378px) {
-  .spark-pane-toolbar { top: 40px !important; }
-}
+.pane-chat button:hover { color: var(--ink); background: var(--hover); }
 
 .pane-chat {
   position: absolute;
-  inset: 38px 0 0;
+  inset: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;

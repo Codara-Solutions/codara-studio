@@ -219,15 +219,10 @@ export function ConfirmRemoveButton({
   );
 }
 
-// ── Switch: the Settings switch (.st-switch in styles.css), so an off switch
-// reads the same in both dialogs: a grey track with a white knob, never a
-// dark knob that looks like it is on. SwitchTrack is the pure-visual part so
-// the same geometry can be (a) an interactive role=switch button, or (b) a
-// decorative indicator nested inside a larger clickable row (ToggleRow),
-// where a nested <button> would be invalid HTML.
+// Match the switch in Settings so both dialogs show the same off state.
 const SWITCH_W = 32;
 
-export function SwitchTrack({ checked, disabled }: { checked: boolean; disabled?: boolean }) {
+function SwitchTrack({ checked, disabled }: { checked: boolean; disabled?: boolean }) {
   return (
     <span
       aria-hidden
@@ -277,49 +272,6 @@ export function Switch({
         transition: "transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out)",
       }}
     >
-      <SwitchTrack checked={checked} disabled={disabled} />
-    </button>
-  );
-}
-
-// A full-width labelled switch row: the whole strip is the hit target, so the
-// title and its explanation are part of the control.
-export function ToggleRow({
-  title,
-  detail,
-  checked,
-  disabled,
-  onChange,
-  children,
-}: {
-  title: string;
-  detail: React.ReactNode;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (next: boolean) => void;
-  children?: React.ReactNode;
-}) {
-  const { focus, handlers } = useInteractive();
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={title}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      {...handlers}
-      style={{
-        ...toggleRowStyle,
-        boxShadow: withFocusRing(undefined, focus),
-        opacity: disabled ? 0.6 : 1,
-      }}
-    >
-      <span style={{ minWidth: 0 }}>
-        <span style={toggleTitleStyle}>{title}</span>
-        <span style={toggleDetailStyle}>{detail}</span>
-        {children}
-      </span>
       <SwitchTrack checked={checked} disabled={disabled} />
     </button>
   );
@@ -445,14 +397,6 @@ export const sectionTitleStyle: React.CSSProperties = {
   fontWeight: 600,
   lineHeight: 1.35,
   margin: 0,
-};
-
-export const sectionDetailStyle: React.CSSProperties = {
-  color: "var(--st-desc)",
-  fontSize: 12.5,
-  lineHeight: 1.5,
-  margin: "3px 0 0",
-  maxWidth: "62ch",
 };
 
 export const sectionActionsStyle: React.CSSProperties = {
@@ -657,47 +601,6 @@ export const formErrorStyle: React.CSSProperties = {
   color: "var(--danger)",
   fontSize: 11.5,
   lineHeight: 1.45,
-};
-
-// Pair with className="st-rows" for the hairlines between rows.
-export const toggleListStyle: React.CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-};
-
-export const toggleRowStyle: React.CSSProperties = {
-  appearance: "none",
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) auto",
-  gap: 24,
-  alignItems: "center",
-  textAlign: "left",
-  width: "100%",
-  padding: "13px 0",
-  border: "none",
-  borderRadius: 0,
-  background: "transparent",
-  color: "inherit",
-  font: "inherit",
-  cursor: "default",
-  transition: "box-shadow var(--motion-fast) var(--ease-out)",
-};
-
-export const toggleTitleStyle: React.CSSProperties = {
-  display: "block",
-  color: "var(--ink)",
-  fontSize: 13,
-  fontWeight: 500,
-  lineHeight: 1.35,
-};
-
-export const toggleDetailStyle: React.CSSProperties = {
-  display: "block",
-  maxWidth: "62ch",
-  color: "var(--st-desc)",
-  fontSize: 12.5,
-  lineHeight: 1.5,
-  marginTop: 3,
 };
 
 const searchWrapStyle: React.CSSProperties = {

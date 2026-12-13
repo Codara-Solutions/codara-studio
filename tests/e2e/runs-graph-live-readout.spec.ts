@@ -97,9 +97,11 @@ test("finished steps fold, crashed workers explain, dead terminals say so", asyn
     const page = await app.firstWindow();
     await page.setViewportSize({ width: 1500, height: 950 });
     await page.waitForLoadState("domcontentloaded");
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await page.getByRole("listbox", { name: "Archived runs" }).getByRole("option").click();
+    // The workbench listener attaches when the restored workspace mounts.
+    await expect(page.getByRole("button", { name: "New tab", exact: true })).toBeVisible({ timeout: 20_000 });
+    await page.evaluate((id) => {
+      window.dispatchEvent(new CustomEvent("spark:show-run-in-runs", { detail: { runId: id } }));
+    }, runId);
     await page.getByRole("tab", { name: /Runs/ }).click();
     // Fold the inspector so the graph gets the full viewport (selecting a
     // worker card later re-reveals it), then frame the whole graph.

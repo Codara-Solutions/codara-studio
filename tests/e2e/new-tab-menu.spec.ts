@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-test("New tab offers Terminal and Browser, archived conversations stay under Auto", async ({}, testInfo) => {
+test("New tab offers Terminal and Browser and Auto opens Automations directly", async ({}, testInfo) => {
   const root = await mkdtemp(join(tmpdir(), "codara-new-tab-menu-"));
   const userDataDir = join(root, "user-data");
   const workspaceDir = join(root, "workspace");
@@ -51,16 +51,8 @@ test("New tab offers Terminal and Browser, archived conversations stay under Aut
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await expect(add).toBeFocused();
-    await page.getByRole("button", { name: "Automations menu" }).click();
-    const archive = page.getByRole("menuitem", { name: "Archived runs", exact: true });
-    await expect(archive).toBeFocused();
-    await expect(archive).toContainText("past Cora chats");
-    await page.screenshot({ path: join(shots, "archived-runs.png") });
-    await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: "Archived runs" });
-    await expect(dialog.getByRole("textbox", { name: "Search runs" })).toBeFocused();
-    await page.keyboard.press("Escape");
-    await expect(dialog).toBeHidden();
+    await expect(page.locator(".tab-strip-automations button")).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Automations menu" })).toHaveCount(0);
     await page.getByRole("button", { name: "Open the Automations tab" }).click();
     await expect(page.getByRole("tab", { name: /Automations/ })).toBeVisible();
   } finally {

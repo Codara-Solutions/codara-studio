@@ -159,7 +159,8 @@ function sharedRules() {
   assert.equal(ws.workspaceStatusAgentLabel("codex-mcp-client"), "Codex");
   assert.equal(ws.workspaceStatusAgentLabel("grok"), "Grok");
   assert.equal(ws.workspaceStatusAgentLabel("pi"), "Pi");
-  assert.equal(ws.workspaceStatusAgentLabel("cora"), "Cora");
+  assert.equal(ws.workspaceStatusAgentLabel("cora"), "Manager");
+  assert.equal(ws.workspaceStatusAgentLabel("agy"), "Antigravity");
   assert.equal(ws.workspaceStatusAgentLabel("opencode"), "Agent");
   assert.equal(ws.workspaceStatusAgentLabel(null), "Agent");
   assert.equal(ws.workspaceStatusAge(0, 30_000), "just now");
@@ -390,7 +391,7 @@ async function toolWritesTheCallersOwnLine() {
   // A Cora chat writes its run's line.
   const run = await call({ runId: "run-live", status: "done", note: "Shipped", callerClient: "cora" });
   assert.equal(run.workspaceId, "ws-run");
-  assert.equal(run.by, "Cora");
+  assert.equal(run.by, "Manager");
   assert.equal(book.get("run:run-live").entry.note, "Shipped");
   assert.deepEqual(await call({ runId: "run-gone", status: "done" }), {
     updated: false,

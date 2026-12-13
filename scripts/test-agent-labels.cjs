@@ -45,6 +45,7 @@ assert.deepEqual(
     ["Codex agent", "agent"],
     ["Grok agent", "agent"],
     ["Pi agent", "agent"],
+    ["Antigravity agent", "agent"],
   ],
   "the pane's + menu rows",
 );

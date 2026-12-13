@@ -259,7 +259,7 @@ export default function SplitCommitsDialog({ cwd, onClose, onDone }: Props): Rea
               <Spinner size={16} />
               <span>Reading your changes and grouping them into commits…</span>
               <span style={{ fontSize: 10.5, color: "var(--muted-2)" }}>
-                Cora groups by purpose: a feature and its tests travel together.
+                Related changes, like a feature and its tests, stay together.
               </span>
             </div>
           ) : null}

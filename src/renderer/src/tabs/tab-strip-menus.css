@@ -23,12 +23,6 @@
   color: var(--ink-dim);
   font: 10.5px var(--font-mono);
 }
-.tab-strip-menu small {
-  display: block;
-  margin-top: 2px;
-  color: var(--ink-dim);
-  font-size: 11px;
-}
 .tab-strip-automations {
   display: flex;
   flex: none;
@@ -39,7 +33,7 @@
 .tab-strip-automations .spark-tabbar-new {
   margin: 0;
   padding: 0 7px;
-  border-radius: 7px 0 0 7px;
+  border-radius: 7px;
   background: transparent;
 }
 .tab-strip-automations .tab-strip-automations__open {
@@ -48,12 +42,7 @@
   gap: 5px;
   font: 600 11px var(--font-sans);
 }
-.tab-strip-automations .spark-tabbar-new:last-child {
-  padding: 0;
-  border-left: 1px solid var(--rule);
-  border-radius: 0 7px 7px 0;
-}
-.tab-strip-automations .spark-tabbar-new:is(:hover, [aria-expanded="true"]) {
+.tab-strip-automations .spark-tabbar-new:hover {
   background: var(--hover-strong);
   color: var(--ink);
 }

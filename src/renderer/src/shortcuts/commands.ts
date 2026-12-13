@@ -34,7 +34,6 @@ export type CommandId =
   | "usage.open"
   | "review.open"
   | "worktrees.cleanup"
-  | "board.open"
   | "session.openInspector"
   | "composer.focus"
   | "chat.new"
@@ -232,17 +231,6 @@ export const COMMANDS: Command[] = [
     // workspaces' repositories with size, activity and merge state, and
     // removes the ones picked under the guarded removal.
     defaultChords: [],
-  },
-  {
-    id: "board.open",
-    label: "Open board",
-    group: "Navigation",
-    // Mod+Shift+B — free chord: Mod+B is the left sidebar and Mod+Alt+B the
-    // right one (which deliberately vacated Mod+Shift+B, see sidebar.toggleRight).
-    // The board lives INSIDE the Cora chat now (a sub-view next to Runs): the
-    // chord focuses the active chat's Board view, surfacing a chat tab first
-    // if the user isn't on one (see the spark:open-cora-board listener).
-    defaultChords: [mod("b", { shift: true })],
   },
   {
     id: "session.openInspector",

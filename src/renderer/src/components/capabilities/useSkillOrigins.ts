@@ -124,7 +124,7 @@ export function useSkillOrigins(input: {
         if (result.origins.length > 0 || result.ok) setStatuses(result.origins);
         if (result.updated.length > 0 && result.errors.length === 0) {
           latest.current.onStatus(
-            ok(`Updated ${name}. New Cora chats and workers load the new version; Roll back restores the one it replaced.`),
+            ok(`Updated ${name}. Roll back restores the previous version.`),
           );
         } else if (result.errors.length === 0) {
           latest.current.onStatus(ok(`${name} already matches its repository. Nothing was changed.`));

@@ -298,6 +298,7 @@ function stubPlugin() {
       export function claudeLaunchArgs() { return []; }
       export function codexLaunchArgs() { return []; }
       export function plainAgentLaunchArgs() { return []; }
+      export async function writePiIntegration() {}
     `,
     "./orchestration/native-cli-shell-defaults": `
       export { personalCliShellHomeEnvironment } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "native-cli-shell-defaults.ts"))};
@@ -454,6 +455,10 @@ async function main() {
     controller.preferences = { piSessionProfileId: "test-plan" };
     const pi = { ...localOptions("pi-login"), startupCommand: "pi",
       shell: { id: "zsh", label: "zsh", exe: "/bin/zsh", args: [], family: "zsh" } };
+    controller.missingBinary = true;
+    await assert.rejects(pty.spawn(pi), /Pi is not installed/);
+    assert.deepEqual(controller.piLaunches, []);
+    controller.missingBinary = false;
     const startedPi = await pty.spawn(pi);
     assert.equal((await pty.spawn(pi)).attached, true);
     assert.deepEqual(controller.piLaunches, ["test-plan"]);

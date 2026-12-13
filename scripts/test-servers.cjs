@@ -911,14 +911,17 @@ async function main() {
     assert.deepEqual(launch.codexLaunchArgs({ userArgs: [] }).slice(-1), ["--search"]);
     assert.deepEqual(launch.plainAgentLaunchArgs("grok", { userArgs: ["fix the bug"] }), ["--disable-web-search"]);
     assert.deepEqual(launch.plainAgentLaunchArgs("grok", { userArgs: ["login"] }), []);
-    assert.deepEqual(launch.plainAgentLaunchArgs("pi", { userArgs: [] }), ["--thinking", "high"]);
+    const pi = launch.plainAgentLaunchArgs("pi", { userArgs: [] });
+    assert.equal(pi[0], "--extension");
+    assert.equal(path.basename(pi[1]), "studio.ts");
+    assert.deepEqual(pi.slice(2), ["--thinking", "high"]);
     assert.deepEqual(launch.plainAgentLaunchArgs("pi", { userArgs: ["install", "x"] }), []);
     assert.deepEqual(launch.plainAgentLaunchArgs("antigravity", { userArgs: [] }), ["--mode=plan"]);
     assert.deepEqual(launch.plainAgentLaunchArgs("antigravity", { userArgs: ["mcp", "list"] }), []);
     const typed = (cli) => fs.readFileSync(path.join(dir, cli, "args.txt"), "utf8").split("\n").filter(Boolean);
     assert.deepEqual(typed("claude").slice(-2), ["--verbose", "--chrome"]);
     assert.deepEqual(typed("grok"), ["--disable-web-search"]);
-    assert.deepEqual(typed("pi"), ["--thinking", "high"]);
+    assert.deepEqual(typed("pi"), pi);
     assert.deepEqual(typed("agy"), ["--mode=plan"]);
     // A settings file edited by hand gets no further at launch than in Settings.
     fs.writeFileSync(

@@ -7,9 +7,9 @@ import { join } from "node:path";
 
 import { BrowserWindow } from "electron";
 
-import { AGENT_CLI_LABELS, type AgentCliUpdatesSnapshot } from "@shared/agent-cli-updates";
+import { AGENT_CLI_LABELS, AGENT_CLI_TOOL_IDS, type AgentCliToolId, type AgentCliUpdatesSnapshot } from "@shared/agent-cli-updates";
 
-import { forgetResolvedBinary, resolveBinary } from "../binary-resolver";
+import { findBinaryOutsideNpm, forgetResolvedBinary, resolveBinary } from "../binary-resolver";
 import { claudeMailboxGate } from "../claude-mailbox-gate-live";
 import { codaraHome, defaultCodaraHome } from "../codara-home";
 import { writeFileAtomic } from "../fs-atomic";
@@ -37,7 +37,8 @@ let service: AgentCliUpdateService | null = null;
 const inspectDeps: InspectDependencies = {
   platform: process.platform,
   // An update moves the binary; every read resolves it again.
-  resolve: (name) => {
+  resolve: async (name) => {
+    if (name === "agy") return (await findBinaryOutsideNpm(name))?.path ?? null;
     if (name !== "npm") forgetResolvedBinary(name);
     return resolveBinary(name);
   },
@@ -47,13 +48,21 @@ const inspectDeps: InspectDependencies = {
   run: (command, timeoutMs) => runSetupCommand(command, timeoutMs),
 };
 
+/** Local launchers, even before the first update check or with updates off. */
+export async function installedAgentTools(): Promise<AgentCliToolId[]> {
+  const hidden = (process.env.SPARK_DISABLE_RUNTIMES ?? "").toLowerCase().split(",").map((id) => id.trim());
+  const paths = await Promise.all(AGENT_CLI_TOOL_IDS.map((tool) =>
+    inspectDeps.resolve(tool === "antigravity" ? "agy" : tool).catch(() => null)));
+  return AGENT_CLI_TOOL_IDS.filter((tool, i) => paths[i] && !hidden.includes(tool));
+}
+
 async function readState(): Promise<PersistedUpdateState> {
   try {
     const parsed = JSON.parse(await fs.readFile(join(codaraHome(), STATE_FILE), "utf8")) as Partial<PersistedUpdateState>;
     const versions = (value: unknown) =>
       Object.fromEntries(
         Object.entries(typeof value === "object" && value ? value : {}).filter(
-          ([tool, version]) => ["claude", "codex", "grok"].includes(tool) && typeof version === "string",
+          ([tool, version]) => (AGENT_CLI_TOOL_IDS as readonly string[]).includes(tool) && typeof version === "string",
         ),
       );
     const inProgress = inProgressFrom(parsed.inProgress);
@@ -94,11 +103,6 @@ function createService(log: (line: string) => void, fake: Awaited<ReturnType<typ
     run: (command, timeoutMs, onStart) => runSetupCommand(spawnableCommand(command, process.platform), timeoutMs, undefined, onStart),
     liveSessions: liveToolSessions,
     exists: inspectDeps.exists,
-    pi: async () => {
-      const pi = await import("../orchestration/pi-runtime");
-      const runtime = await (await import("../orchestration/pi-runtime-electron")).resolveCodaraPiRuntime().catch(() => null);
-      return { version: runtime?.version ?? null, pinnedVersion: pi.CODARA_PI_VERSION, source: runtime?.source === "user" ? "user" : runtime ? "bundled" : null };
-    },
     autoUpdate: () => getPreferenceCached("agentCliAutoUpdate") !== false,
     loadState: readState,
     saveState: async (state) => {

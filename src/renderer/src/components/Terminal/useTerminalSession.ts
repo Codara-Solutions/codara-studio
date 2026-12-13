@@ -717,6 +717,12 @@ function modalDialogIsOpen(): boolean {
   return document.querySelector('[aria-modal="true"]') !== null;
 }
 
+// A new workspace starts its shell while the name field is already editing.
+function outsideEditorHasFocus(): boolean {
+  const active = document.activeElement;
+  return !!active?.matches("input, textarea, [contenteditable=true]") && !active.closest(".xterm");
+}
+
 export function useTerminalSession({
   container,
   visible,
@@ -1044,6 +1050,9 @@ export function useTerminalSession({
   useEffect(() => {
     let disposed = false;
     const cleanups: Array<() => void> = [];
+    // The shell can take seconds to start. Keep a field or control the user
+    // focused in the meantime, even when this pane is still visible.
+    const focusAtMount = document.activeElement;
     let spawned = false;
     let startupCommandHandled = false;
     // True when pty.spawn bound to an EXISTING session (pane remount) instead
@@ -4276,10 +4285,12 @@ export function useTerminalSession({
       // silently eat the user's typing. Nor does anything auto-focus while a
       // modal dialog is up, for the same reason from the other direction.
       if (
-        visible &&
+        visibleRef.current &&
+        (document.activeElement === focusAtMount || document.activeElement === document.body) &&
         !readOnlyRef.current &&
         !inputBlockedRef.current &&
         !modalDialogIsOpen() &&
+        !outsideEditorHasFocus() &&
         (mayAutoFocusRef.current?.() ?? true)
       ) {
         term.focus();
@@ -4640,6 +4651,7 @@ export function useTerminalSession({
       !readOnlyRef.current &&
       !inputBlockedRef.current &&
       !modalDialogIsOpen() &&
+      !outsideEditorHasFocus() &&
       (mayAutoFocusRef.current?.() ?? true)
     ) {
       termRef.current?.focus();

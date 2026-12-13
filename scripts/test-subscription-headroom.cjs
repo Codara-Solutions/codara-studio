@@ -560,12 +560,9 @@ async function main() {
   );
   const fsSource = (file) => require("node:fs").readFileSync(require("node:path").join(__dirname, "..", file), "utf8");
   check(
-    "typedByUser is set only by the composer and the phone",
+    "the phone marks user-typed messages and automated sources do not",
     !/typedByUser: true/i.test(fsSource("src/main/ipc.ts")) &&
-      // The composer stamps it only through its provenance rule
-      // (test-composer-command-provenance.cjs pins how).
-      (fsSource("src/renderer/src/components/chat/ChatComposer.tsx").match(/typedByUser: true as const/g) ?? []).length === 2 &&
-      /chatConfig\?\.typedByUser === true \? \{ initialNoteTypedByUser: true as const \}/.test(fsSource("src/renderer/src/components/OrchestrationSidebar.tsx")) &&
+      !/TypedByUser/i.test(fsSource("src/renderer/src/components/Terminal/PaneChat.tsx")) &&
       !/TypedByUser/i.test(fsSource("src/renderer/src/routing/useSelectionRoutingApi.ts")) &&
       !/TypedByUser/i.test(fsSource("src/renderer/src/App.tsx")) &&
       /typedByUser: true,/.test(fsSource("src/main/remote-access/production.ts")) &&

@@ -1,10 +1,9 @@
 // codara_session_search (server.js): an agent looks up what was said in past
 // agent sessions on this computer. Read only, short excerpts, and unless the
 // person chose every session in Settings, only sessions of the caller's own
-// project: the workspace of its Cora chat or of the terminal pane it runs
-// in, never one the call names. The index is ../session-search/, which
-// provides the search at startup: importing it here would pull the account
-// and git layers into every bundle of this folder.
+// project. The caller cannot name a different workspace. The index is
+// provided at startup by ../session-search/. Importing it here would pull
+// the account and git layers into every bundle of this folder.
 
 import { sessionSearchAgentNote, type SessionSearchCorrection } from "@shared/session-search";
 import { loadState } from "../storage";

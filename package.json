@@ -161,7 +161,6 @@
     "test:remote-access-e2e": "node scripts/remote-access-e2e.mjs",
     "test:remote-access-hostile": "node --expose-gc scripts/test-remote-access-hostile.mjs",
     "test:worker-terminal-controls": "node scripts/test-worker-terminal-controls.cjs",
-    "test:chat-surface-routing": "node scripts/test-chat-surface-routing.cjs",
     "test:tab-reorder": "node scripts/test-tab-reorder.cjs",
     "test:tab-groups": "node scripts/test-tab-groups.cjs",
     "test:workspace-reorder": "node scripts/test-workspace-reorder.cjs",

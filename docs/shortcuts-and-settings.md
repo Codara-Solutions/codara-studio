@@ -39,7 +39,7 @@ never trigger Codara's shortcuts.
 
 | Action | Default | Command id |
 |---|---|---|
-| Switch Cora run | Mod+K | `runSwitcher.open` |
+| Resume an agent session | Mod+K | `runSwitcher.open` |
 | Jump to a workspace, tab or agent | Cmd+J on macOS, Ctrl+Shift+J on Windows and Linux | `jump.open` |
 | Resume a session | Mod+Shift+H | `sessions.openPicker` |
 | Open pinned session or workspace 1 to 9 | Ctrl+1 ... Ctrl+9 on macOS, Alt+1 ... Alt+9 on Windows and Linux | `agents.openPinned` |
@@ -49,7 +49,6 @@ never trigger Codara's shortcuts.
 | Open Automations | Mod+Shift+A | `automations.open` |
 | Open Usage | Mod+Shift+U | `usage.open` |
 | Review changes | (unbound) | `review.open` |
-| Open Cora Board | Mod+Shift+B | `board.open` |
 | Focus chat composer | Mod+L | `composer.focus` |
 | Search in files | Mod+Shift+F | `search.open` |
 
@@ -271,37 +270,13 @@ have no default chord. Settings lists them in the Agent group.
 | Cycle thinking effort | Mod+N | `agent.cycleEffort` |
 | Open model picker | Mod+Shift+M | `agent.openModelPicker` |
 | Open thinking effort picker | Mod+Shift+N | `agent.openEffortPicker` |
-| Stop Cora | Mod+. | `chat.stop` |
+| Stop generation in Chat | Mod+. | `chat.stop` |
 
-The two cycle chords follow what you are looking at:
-
-- **Over a Cora chat** they act like clicking the model and effort pills in
-  the composer.
-- **Over a terminal pane running an agent** they type that CLI's own command:
-  `/model` for the model, `/effort` for the effort. Codex has no effort
-  command, so the effort chord opens its `/model` picker, where Codex sets
-  reasoning depth. Pi calls it a thinking level and gets `/thinking`; a Pi
-  pane takes both chords as soon as Pi is detected in it. For Claude Code,
-  Codara first sends Ctrl+S (Claude Code's stash) so a half-written message
-  is parked instead of being submitted with the command glued on; Claude
-  Code restores it when the picker closes.
-
-The two picker chords always open the pickers of a Cora chat.
-
-`chat.stop` does what the composer's stop button does in the visible Cora
-chat: it ends the current turn and stops its live workers, keeping the
-conversation and finished work. It does nothing when that chat is idle.
-
-A message you send while Cora is working is queued (the send button reads
-**Queue**) and goes to her when her next turn starts. Its bubble shows
-**Queued** with two controls: **Send now** stops the current turn, keeping
-what it already did and leaving workers running, and starts a new turn with
-every queued message in the order you sent them; **Unqueue** takes the
-message back into the composer. There is no setting for this.
-
-Mod+F with focus in the Cora panel opens find for that conversation (Enter
-and Shift+Enter step through matches, Escape closes it). It is not a
-rebindable command; editors and terminals keep their own Mod+F.
+The commands follow the active agent pane. Model and effort controls
+open the CLI's picker, including from Chat. Codex sets reasoning in
+`/model`. Pi uses `/thinking`. A draft in Chat stays in place while the
+picker is open. If a terminal draft or approval is waiting, Studio keeps
+the controls in Terminal.
 
 On macOS, Electron's default menu also binds Cmd+M to Minimize; rebind
 `agent.cycleModel` if the window minimizes instead.

@@ -2732,7 +2732,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
               New Chat and Terminal sessions use the Active account for that agent.
             </p>
             <p>
-              Antigravity uses the Google login on this computer. Pi can use a supported Studio account or its own providers.
+              Antigravity uses the Google login on this computer. Pi can add active ChatGPT and SuperGrok subscriptions to its own providers in /model.
             </p>
             <p>
               An account you add here is used by Codara, and by <code className="spark-mono">claude</code> in other terminals while "Use the Active Claude account in other terminals" is on. A row marked as your own login is the login on this computer: Codara uses it as it is and never changes it.
@@ -2829,7 +2829,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         ) : overview ? (
           <SettingRow
             title="Pi runtime"
-            desc="Studio can start bundled Pi in local bash, zsh, sh and fish shells."
+            desc="Pi sessions use the CLI installed on this computer."
           >
             <PiRuntimeInstallRow
               expectedVersion={overview.runtimeExpectedVersion}
@@ -2857,9 +2857,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 }
 
 /**
- * The missing-runtime state. Cora runs on the Pi the user installed (the
- * same `pi` their terminals run), so this row makes installing it a single
- * click; updating it later is the user's own `npm install -g`.
+ * Installing a missing CLI always requires an explicit click.
  */
 function PiRuntimeInstallRow({
   expectedVersion,
@@ -2890,7 +2888,7 @@ function PiRuntimeInstallRow({
             (recommended
               ? runtimeError && !/not installed/i.test(runtimeError)
                 ? `${runtimeError} Studio uses its built-in Pi ${bundledVersion} for account tools.`
-                : `Studio includes Pi ${bundledVersion}. Install Pi ${expectedVersion} or newer to run pi outside Studio.`
+                : `Install Pi ${expectedVersion} or newer for local Pi sessions. Studio's internal Pi ${bundledVersion} supports account tools.`
               : runtimeError ||
                 `Install Pi ${expectedVersion} or newer to enable Studio account tools.`)}
         </span>
@@ -3055,9 +3053,9 @@ function UsageForecastSettings() {
 function AgentsSettings({ onClose }: { onClose: () => void }) {
   // Settings closes first so two modals never stack and fight over focus and
   // Escape. Nothing on this tab is a draft, so closing loses nothing.
-  const openCapabilities = (tab: "mcp" | "workers") => {
+  const openCapabilities = () => {
     onClose();
-    window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab } }));
+    window.dispatchEvent(new CustomEvent("spark:open-capabilities", { detail: { tab: "mcp" } }));
   };
   return (
     <>
@@ -3086,16 +3084,11 @@ function AgentsSettings({ onClose }: { onClose: () => void }) {
       <SettingsSection title="Tools">
         <SettingRow
           title="Capability Center"
-          desc="Configure MCP servers and skills for agents, plus worker models for automations."
+          desc="Configure MCP servers and skills for your CLIs."
           control={
-            <span className="st-button-pair">
-              <button type="button" className="spark-btn" onClick={() => openCapabilities("workers")}>
-                Worker models
-              </button>
-              <button type="button" className="spark-btn" onClick={() => openCapabilities("mcp")}>
-                Open Capability Center
-              </button>
-            </span>
+            <button type="button" className="spark-btn" onClick={openCapabilities}>
+              Open Capability Center
+            </button>
           }
         />
       </SettingsSection>

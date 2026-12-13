@@ -409,7 +409,7 @@ function harness(lib) {
     const refusals = [
       [(x) => (x.policy.enabled = false), {}, /answers from the phone are off in Settings/],
       [() => {}, { caller: { key: "pane:p9", label: "an agent in api · shell" } }, /came from an agent in api/],
-      [() => {}, { caller: { key: "run:r1", label: "a Cora chat in api" } }, /came from a Cora chat in api/],
+      [() => {}, { caller: { key: "run:r1", label: "a run in api" } }, /came from a run in api/],
       [() => {}, { answerCaller: { verified: false, why: "it came from a process running inside Codara" } }, /inside Codara/],
       [() => {}, { sender: "Other Bot" }, /sender is not the assistant named in Settings/],
       [(x) => (x.policy.assistant = ""), {}, /sender is not the assistant/],

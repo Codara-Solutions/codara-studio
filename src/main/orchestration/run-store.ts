@@ -16020,8 +16020,7 @@ async function launchWorkerAttemptInner(input: LaunchWorkerAttemptInput): Promis
 
 /**
  * refuseLive: refuse a run that is working or that a Loom still holds as its
- * current run (it adds its next pass to that run). The session picker's
- * cleanup asks for it; the chat list and Settings delete as before.
+ * current run (it adds its next pass to that run).
  */
 export async function deleteRun(runId: string, options: { refuseLive?: boolean } = {}): Promise<void> {
   if (options.refuseLive) {

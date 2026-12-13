@@ -253,7 +253,7 @@ async function main() {
     );
     assert.equal(
       shared.keepAwakeSummary(status({ activity: { terminalAgents: 2, chats: 1, automations: 0, workers: 3 } })),
-      "Keeping this computer awake: 2 terminal agents, 1 Cora chat and 3 workers are working.",
+      "Keeping this computer awake: 2 terminal agents, 1 plan and 3 workers are working.",
     );
     assert.equal(shared.keepAwakeSummary(status({ holding: false })), "Nothing is working, so this computer can sleep.");
     assert.equal(shared.keepAwakeSummary(status({ mode: "off", holding: false })), "Off. This computer sleeps as usual.");

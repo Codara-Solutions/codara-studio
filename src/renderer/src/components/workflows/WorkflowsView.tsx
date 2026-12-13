@@ -435,8 +435,8 @@ export default function WorkflowsView({
         )}
         {!selection && (
           <div style={{ fontSize: 12, lineHeight: 1.6, color: "var(--muted)", maxWidth: 560 }}>
-            A workflow is a script that fans one job out to many Cora agents, in phases, with results checked
-            against a schema. Pick a saved workflow to run it here, or ask Cora in a chat to write one for you.
+            A workflow divides a job among agents and checks their results against a schema.
+            Select a saved workflow to run it here.
           </div>
         )}
         {selectedWorkflow && (

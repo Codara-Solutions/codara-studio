@@ -1,7 +1,4 @@
-// window.spark.agentCliUpdates: whether Claude Code, Codex and Grok are up to
-// date, the Update button, and Pi's pinned version
-// (src/main/agent-cli-updates/). Every read is null in a launch without the
-// service (test launches).
+// Local agent launchers and their update status.
 
 import { ipcRenderer } from "electron";
 
@@ -9,6 +6,7 @@ import type { AgentCliToolId, AgentCliUpdatesSnapshot } from "@shared/agent-cli-
 import { subscribe } from "../subscribe";
 
 export const agentCliUpdatesApi = {
+  installed: (): Promise<AgentCliToolId[]> => ipcRenderer.invoke("agentCliUpdates:installed"),
   status: (): Promise<AgentCliUpdatesSnapshot | null> => ipcRenderer.invoke("agentCliUpdates:status"),
   /** Read every tool and the newest versions again. */
   check: (): Promise<AgentCliUpdatesSnapshot | null> => ipcRenderer.invoke("agentCliUpdates:check"),

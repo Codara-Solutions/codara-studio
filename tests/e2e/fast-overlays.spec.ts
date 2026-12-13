@@ -74,11 +74,6 @@ test("global overlays keep glass on the card and never blur the full workbench",
     await expectFastGlass(sessions);
     await expect(sessions.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Automations menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Archived runs", exact: true }).click();
-    await expectFastGlass(page.getByRole("dialog", { name: "Archived runs" }));
-    await page.keyboard.press("Escape");
-
     await page.keyboard.press(`${MOD}+Shift+/`);
     const shortcuts = page.getByRole("dialog", { name: "Keyboard shortcuts" });
     await expectFastGlass(shortcuts);

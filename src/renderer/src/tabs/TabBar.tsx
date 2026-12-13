@@ -77,7 +77,6 @@ interface Props {
   onNewTerminal: () => void;
   onNewPreview: () => void;
   onNewChat: () => void;
-  onOpenRuns: () => void;
   // Chat-tab-specific affordances: hover-revealed rename and close. Generic
   // tabs continue to use the existing onClose path.
   onRenameChat: (id: TabId, title: string) => void;
@@ -167,7 +166,6 @@ function TabBar({
   onNewTerminal,
   onNewPreview,
   onNewChat,
-  onOpenRuns,
   onRenameChat,
   onCloseChat,
   onTerminalPaneDrop,
@@ -1005,7 +1003,7 @@ function TabBar({
         <CodaraMark size={12} />
         <span>New session</span>
       </button>
-      {workspaceId && <AutomationsStripButton workspaceId={workspaceId} onOpenRuns={onOpenRuns} />}
+      {workspaceId && <AutomationsStripButton workspaceId={workspaceId} />}
       {/* Saved shell commands and agent prompts, one click away. */}
       {workspaceId && <QuickCommandsButton />}
       <button

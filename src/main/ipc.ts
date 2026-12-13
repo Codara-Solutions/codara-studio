@@ -164,16 +164,6 @@ import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-lef
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import * as mcpInstaller from "./mcp-installer";
 import { setSparkBuiltinInstalled } from "./builtin-mcp-actions";
-import * as coraMemory from "./orchestration/cora-memory";
-import * as memoryItems from "./orchestration/memory-items";
-import type {
-  CoraMemoryItem,
-  MemoryItemKind,
-  MemoryItemPatch,
-  MemoryItemScope,
-  MemoryItemsView,
-  MemoryLearningSettings,
-} from "@shared/memory-items";
 import {
   deleteWorkerSession,
   listAllWorkerSessions,
@@ -311,6 +301,10 @@ async function getAgentSync(): Promise<typeof import("./agent-sync")> {
     mod.configureAgentSync({
       trashItem: (path) => shell.trashItem(path),
       piAgentDir: join(codaraHome(), "pi-agent"),
+    });
+    mod.onAgentAssetsChanged(() => {
+      void import("./agent-launch-integration").then(({ writePiIntegration, integrationsDir }) =>
+        writePiIntegration(integrationsDir())).catch(() => undefined);
     });
     agentSyncMod = mod;
   }
@@ -459,16 +453,6 @@ import type {
   RunBoard,
   RunBoardUpdateInput,
   RunBoardUpdateResult,
-  CoraMemoryScope,
-  CoraMemoryStatus,
-  CoraProfile,
-  CoraProfileCreateInput,
-  CoraProfileDeleteResult,
-  CoraProfileDocumentView,
-  MemoryClearInput,
-  MemoryEnsureFileInput,
-  MemorySetEnabledInput,
-  MemoryStatusInput,
   AgentMcpSnippetParseResult,
   AgentSkillCreateInput,
   AgentSkillImportSource,
@@ -514,6 +498,7 @@ import type {
   ShellInfo,
   SparkBuiltinMcpId,
   SparkBuiltinRuntime,
+  TerminalAgentRuntime,
   SparkEvent,
   StartAutopilotInput,
   StartSearchResponse,
@@ -1297,7 +1282,7 @@ export function registerIpc(): void {
   );
   handle(
     "agents:installAsset",
-    async (_e, input: { id: string; target: "claude" | "codex" | "grok" }) => {
+    async (_e, input: { id: string; target: TerminalAgentRuntime }) => {
       const { installAgentAssetToRuntime } = await getAgentSync();
       const result = await installAgentAssetToRuntime({ id: input.id, target: input.target });
       await afterSkillAssetInstalled(input.id, result);
@@ -1439,16 +1424,20 @@ export function registerIpc(): void {
     return result.filePaths[0];
   });
   handle("agents:builtins", async () => {
-    const [{ getSparkBuiltinStatus }, runtimes] = await Promise.all([
+    const [{ getSparkBuiltinStatus }, runtimes, { resolveBinary }] = await Promise.all([
       mcpInstaller,
       detectAgentRuntimes(false),
+      import("./binary-resolver"),
     ]);
+    const [pi, agy] = await Promise.all([resolveBinary("pi"), resolveBinary("agy")]);
     const isAvailable = (kind: "claude" | "codex" | "grok") =>
       runtimes.some((r) => r.kind === kind && r.installed);
     return getSparkBuiltinStatus({
       claudeRuntimeAvailable: isAvailable("claude"),
       codexRuntimeAvailable: isAvailable("codex"),
       grokRuntimeAvailable: isAvailable("grok"),
+      piRuntimeAvailable: Boolean(pi),
+      antigravityRuntimeAvailable: Boolean(agy),
     });
   });
   handle(
@@ -1505,222 +1494,6 @@ export function registerIpc(): void {
         }
       }
       return next;
-    },
-  );
-
-  // Cora's writable memory. The markdown files are the source of truth and the
-  // user edits them in the editor, so these three channels only report on them
-  // and toggle/clear a whole tier. Every one resolves to the fresh status PAIR,
-  // including the mutations, so the Capability Center never has to re-read.
-  handle(
-    "memory:get",
-    async (_e, input?: MemoryStatusInput): Promise<CoraMemoryStatus> => {
-      return readMemoryStatus(input?.workspaceId ?? null, input?.profileId);
-    },
-  );
-
-  handle(
-    "memory:setEnabled",
-    async (_e, input: MemorySetEnabledInput): Promise<CoraMemoryStatus> => {
-      const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { setMemoryEnabled } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-      await setMemoryEnabled(input.scope, workspaceId, input.enabled, resolveCoraProfile(input.profileId).id);
-      return readMemoryStatus(input.workspaceId ?? null, input.profileId);
-    },
-  );
-
-  handle(
-    "memory:ensureFile",
-    async (_e, input: MemoryEnsureFileInput): Promise<string> => {
-      const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { ensureMemoryFile } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-      return ensureMemoryFile(input.scope, workspaceId, resolveCoraProfile(input.profileId).id);
-    },
-  );
-
-  handle(
-    "memory:clear",
-    async (_e, input: MemoryClearInput): Promise<CoraMemoryStatus> => {
-      const workspaceId = requireMemoryWorkspace(input.scope, input.workspaceId);
-      const { clearMemory } = coraMemory;
-      const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-      // The user's own lines survive unless the caller opted in explicitly:
-      // a missing flag must never be read as permission to delete them.
-      await clearMemory(
-        input.scope,
-        workspaceId,
-        input.includeUserLines === true,
-        resolveCoraProfile(input.profileId).id,
-      );
-      return readMemoryStatus(input.workspaceId ?? null, input.profileId);
-    },
-  );
-
-  // Learned memory (memory v3): the items Cora learned by itself, under the
-  // two files. Every channel resolves to the fresh view so the Memory page
-  // never re-reads after a change, and every store write is announced on
-  // "memory:items-changed" so an open chat can update its chips.
-  memoryItems.onMemoryItemsChanged((profileId) => {
-    for (const window of BrowserWindow.getAllWindows()) {
-      const contents = window.webContents;
-      if (contents.isDestroyed()) continue;
-      try {
-        contents.send("memory:items-changed", { profileId });
-      } catch {
-        // A closing window must not fail the write that already landed.
-      }
-    }
-  });
-
-  handle(
-    "memory:items",
-    async (_e, input?: { workspaceId?: string | null; profileId?: string }): Promise<MemoryItemsView> =>
-      readMemoryItemsView(input?.workspaceId ?? null, input?.profileId),
-  );
-
-  handle(
-    "memory:items:update",
-    async (
-      _e,
-      input: { workspaceId?: string | null; profileId?: string; id: string; patch: MemoryItemPatch },
-    ): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      await memoryItems.updateMemoryItem(profileId, String(input.id), sanitizeMemoryPatch(input.patch), input.workspaceId ?? null);
-      return readMemoryItemsView(input.workspaceId ?? null, profileId);
-    },
-  );
-
-  handle(
-    "memory:items:delete",
-    async (_e, input: { workspaceId?: string | null; profileId?: string; id: string }): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      await memoryItems.deleteMemoryItem(profileId, String(input.id));
-      return readMemoryItemsView(input.workspaceId ?? null, profileId);
-    },
-  );
-
-  handle(
-    "memory:items:add",
-    async (
-      _e,
-      input: { workspaceId?: string | null; profileId?: string; scope: MemoryItemScope; kind?: MemoryItemKind; text: string },
-    ): Promise<MemoryItemsView> => {
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      const scope: MemoryItemScope = input.scope === "workspace" ? "workspace" : "global";
-      if (scope === "workspace" && !input.workspaceId) throw new Error("Open a workspace to add a workspace memory.");
-      await memoryItems.addManualMemoryItem(profileId, {
-        scope,
-        workspaceId: input.workspaceId ?? null,
-        kind: MEMORY_KINDS.has(input.kind as MemoryItemKind) ? (input.kind as MemoryItemKind) : "preference",
-        text: String(input.text ?? ""),
-      });
-      return readMemoryItemsView(input.workspaceId ?? null, profileId);
-    },
-  );
-
-  handle(
-    "memory:learning:set",
-    async (
-      _e,
-      input: { workspaceId?: string | null; profileId?: string; patch: Partial<MemoryLearningSettings> },
-    ): Promise<MemoryItemsView> => {
-      const { writeMemoryLearningSettings } = await import("./orchestration/memory-learning");
-      const patch: Partial<MemoryLearningSettings> = {};
-      for (const key of ["capture", "reflection", "consolidation"] as const) {
-        if (typeof input.patch?.[key] === "boolean") patch[key] = input.patch[key];
-      }
-      await writeMemoryLearningSettings(patch);
-      return readMemoryItemsView(input.workspaceId ?? null, input.profileId);
-    },
-  );
-
-  handle(
-    "memory:runHistory:clear",
-    async (_e, input: { workspaceId: string; profileId?: string }): Promise<MemoryItemsView> => {
-      if (!input.workspaceId) throw new Error("Open a workspace first.");
-      const profileId = await resolveMemoryProfileId(input.profileId);
-      const { clearRunHistory } = await import("./orchestration/run-memory");
-      await clearRunHistory(input.workspaceId, profileId);
-      return readMemoryItemsView(input.workspaceId, profileId);
-    },
-  );
-
-  // What one chat taught memory, for the "Remembered" chips under its
-  // messages. Resolved from the run so the renderer cannot ask for another
-  // profile's items through a chat it does not show, and so Undo deletes in
-  // the profile the item was learned in rather than the default one.
-  handle(
-    "memory:runItems",
-    async (_e, input: { runId: string }): Promise<{ profileId: string; items: CoraMemoryItem[] }> => {
-      const { getRun } = await import("./orchestration/run-store");
-      const run = await getRun(String(input.runId));
-      if (!run) return { profileId: "default", items: [] };
-      const profileId = await resolveMemoryProfileId(run.coraProfileId);
-      return {
-        profileId,
-        items: memoryItems
-          .listMemoryItems(profileId, { workspaceId: run.workspaceId })
-          .filter((item) => item.evidence.some((entry) => entry.runId === run.id)),
-      };
-    },
-  );
-
-  handle("cora-profiles:list", async (): Promise<CoraProfile[]> => {
-    const { listCoraProfiles } = await import("./orchestration/cora-profiles");
-    return listCoraProfiles();
-  });
-
-  handle(
-    "cora-profiles:create",
-    async (_e, input: CoraProfileCreateInput): Promise<CoraProfile[]> => {
-      const { createCoraProfile, listCoraProfiles } = await import("./orchestration/cora-profiles");
-      await createCoraProfile(input);
-      return listCoraProfiles();
-    },
-  );
-
-  handle(
-    "cora-profiles:use",
-    async (_e, reference: string): Promise<CoraProfile[]> => {
-      const { listCoraProfiles, setDefaultCoraProfile } = await import("./orchestration/cora-profiles");
-      await setDefaultCoraProfile(reference);
-      return listCoraProfiles();
-    },
-  );
-
-  // PROFILE.md as one revision-checked document, the same pair the phone
-  // edits through, so the Capability Center edits instructions in place
-  // instead of opening a file behind its own modal.
-  handle(
-    "cora-profiles:readDocument",
-    async (_e, reference: string): Promise<CoraProfileDocumentView> => {
-      const { readCoraProfileDocument } = await import("./orchestration/cora-profiles");
-      return readCoraProfileDocument(reference);
-    },
-  );
-
-  handle(
-    "cora-profiles:saveDocument",
-    async (
-      _e,
-      input: { reference: string; revision: string; content: string },
-    ): Promise<CoraProfileDocumentView> => {
-      const { saveCoraProfileDocument } = await import("./orchestration/cora-profiles");
-      return saveCoraProfileDocument(input.reference, input.revision, String(input.content ?? ""));
-    },
-  );
-
-  handle(
-    "cora-profiles:delete",
-    async (_e, reference: string): Promise<CoraProfileDeleteResult> => {
-      const { deleteCoraProfileWithChats } = await import("./orchestration/delete-cora-profile");
-      const runStore = await getRunStore();
-      return deleteCoraProfileWithChats(reference, {
-        reassignRuns: runStore.reassignCoraProfileRuns,
-        trashItem: (path) => shell.trashItem(path),
-      });
     },
   );
 
@@ -3563,6 +3336,7 @@ export function registerIpc(): void {
   registerCpuDrawingHintIpc(handle);
   // Agent CLI updates (agent-cli-updates/): Settings and the worker picker.
   const agentCliUpdates = () => import("./agent-cli-updates");
+  handle("agentCliUpdates:installed", async () => (await agentCliUpdates()).installedAgentTools());
   handle("agentCliUpdates:status", async () => (await agentCliUpdates()).agentCliUpdatesStatus());
   handle("agentCliUpdates:check", async () => (await agentCliUpdates()).checkAgentCliUpdates());
   handle("agentCliUpdates:update", async (_event, tool: unknown) => (await agentCliUpdates()).updateAgentCli(tool));
@@ -4604,75 +4378,6 @@ export function registerIpc(): void {
   registerShareIpc(handle);
   registerSessionSearchIpc(handle);
   registerFeedbackIpc(handle);
-}
-
-const MEMORY_KINDS = new Set<MemoryItemKind>(["preference", "correction", "fact", "procedure", "lesson"]);
-
-async function resolveMemoryProfileId(profileId?: string): Promise<string> {
-  const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-  return resolveCoraProfile(profileId).id;
-}
-
-function sanitizeMemoryPatch(raw: MemoryItemPatch | undefined): MemoryItemPatch {
-  const patch: MemoryItemPatch = {};
-  if (!raw || typeof raw !== "object") return patch;
-  if (typeof raw.text === "string") patch.text = raw.text;
-  if (typeof raw.pinned === "boolean") patch.pinned = raw.pinned;
-  if (raw.scope === "global" || raw.scope === "workspace") patch.scope = raw.scope;
-  if (MEMORY_KINDS.has(raw.kind as MemoryItemKind)) patch.kind = raw.kind;
-  if (raw.status === "active" || raw.status === "archived") patch.status = raw.status;
-  if (raw.feedback === 1 || raw.feedback === -1) patch.feedback = raw.feedback;
-  return patch;
-}
-
-async function readMemoryItemsView(workspaceId: string | null, profileReference?: string): Promise<MemoryItemsView> {
-  const profileId = await resolveMemoryProfileId(profileReference);
-  const [{ readMemoryLearningSettings }, { countRunHistory }] = await Promise.all([
-    import("./orchestration/memory-learning"),
-    import("./orchestration/run-memory"),
-  ]);
-  return {
-    profileId,
-    items: memoryItems.listMemoryItems(profileId, { workspaceId }),
-    digest: memoryItems.memoryDigest(profileId, workspaceId),
-    settings: readMemoryLearningSettings(),
-    runHistoryCount: countRunHistory(workspaceId, profileId),
-  };
-}
-
-// cora-memory keys the workspace tier by workspaceId and sanitizes whatever it
-// is given, so an empty id would silently resolve to a real "_unknown.md" file
-// the user could then toggle and clear. With no workspace open there is no
-// workspace tier to report, so say so instead of inventing one.
-// `profileId` absent means the default profile for new chats. An unknown id
-// throws (resolveCoraProfile), so a deleted profile is an error the dialog can
-// show rather than a silent switch to someone else's memory.
-async function readMemoryStatus(workspaceId: string | null, profileId?: string): Promise<CoraMemoryStatus> {
-  const { getMemoryStatus, MEMORY_FILE_MAX_BYTES } = coraMemory;
-  const { resolveCoraProfile } = await import("./orchestration/cora-profiles");
-  const status = await getMemoryStatus(workspaceId ?? "", resolveCoraProfile(profileId).id);
-  if (workspaceId) return status;
-  return {
-    profile: status.profile,
-    global: status.global,
-    workspace: {
-      enabled: false,
-      blockedByGlobal: false,
-      path: "",
-      bytesUsed: 0,
-      bytesCap: MEMORY_FILE_MAX_BYTES,
-      overCap: false,
-      counts: { user: 0, cora: 0, auto: 0 },
-    },
-  };
-}
-
-// The renderer disables the workspace controls when no workspace is open; this
-// is the boundary check that makes that a guarantee rather than a UI habit.
-function requireMemoryWorkspace(scope: CoraMemoryScope, workspaceId: string | null): string {
-  if (scope !== "workspace") return workspaceId ?? "";
-  if (!workspaceId) throw new Error("Open a workspace before changing its memory.");
-  return workspaceId;
 }
 
 function parsePastedImageDataUrl(value: unknown): { mimeType: string; buffer: Buffer } {

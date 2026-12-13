@@ -17,8 +17,7 @@ export function isSessionHandoffTarget(value: unknown): value is SessionHandoffT
 
 /**
  * Whose sessions can be continued elsewhere: those whose conversation the
- * index holds. Antigravity rows are only agy's title and preview, and a Cora
- * run is a chat or a pass, not a terminal session in a folder.
+ * index holds. Antigravity rows are only agy's title and preview.
  */
 export function canHandOffFrom(agent: SessionSearchAgent): agent is SessionHandoffTarget {
   return isSessionHandoffTarget(agent);

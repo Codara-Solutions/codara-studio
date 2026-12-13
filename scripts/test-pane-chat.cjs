@@ -7,7 +7,7 @@ const esbuild = require("esbuild");
 const root = path.join(__dirname, "..");
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "studio-pane-chat-"));
 const shell = { generationId: "first", pid: 10, createdAt: 10, remote: false };
-const state = { runtime: "claude", state: "idle", attached: true, lastOutputAt: 25 };
+const state = { runtime: "claude", state: "idle", attached: true, lastOutputAt: 25, lastSubmitAt: 12 };
 let chip;
 let record;
 let group = 20;
@@ -19,6 +19,9 @@ let rollout = null;
 let daemon = false;
 let onKey = () => {};
 let agy;
+let grok;
+let agyIdle = true;
+let onExit;
 const writes = [];
 const userInput = [];
 const mocks = {
@@ -26,6 +29,8 @@ const mocks = {
     sessionCwd: () => dir,
     hibernationSessionInfo: () => ({ ...shell }),
     inputRevision: () => input,
+    nativeGrokProfileId: () => undefined,
+    onExit: (_, handler) => { onExit = handler; return () => { onExit = null; }; },
     write: (...args) => { input++; writes.push(args); onKey(args[1]); },
   },
   "./terminal-agent-notify": {
@@ -38,16 +43,25 @@ const mocks = {
     openRollouts: async () => new Map(daemon ? [] : [[20, ["live"]]]),
     sessionFromOpenRollouts: async () => rollout,
   },
-  "./antigravity-presence": { antigravityOpenConversations: async () => agy },
+  "./antigravity-presence": {
+    antigravityOpenConversations: async () => agy,
+    antigravityActivityVerdict: id => ({ ok: agyIdle && agy.includes(id) }),
+  },
   "./terminal-foreground": { foregroundProcessGroup: async () => { change(); return group; } },
   "./owned-process-tree": { descendantProcessesWithCommands: async () => [{ parentPid: 10, pid: 20, startedAt: "now", command }] },
   "./session-search/service": { resolveSessionRoots: async () => [{ agent: state.runtime, dir: fs.realpathSync(dir) }] },
-  "./orchestration/grok-sessions": { resolveGrokSessionGroupDir: async () => dir },
+  "./orchestration/grok-sessions": {
+    resolveGrokSessionGroupDir: async () => dir, grokHomeDir: () => dir,
+    activeGrokSessions: async (home, pid, createdAt) => {
+      assert.deepEqual([home, pid, createdAt], [dir, 20, shell.createdAt]);
+      return grok;
+    },
+  },
   "./pi-session-tracker": { findPiSessionFile: async () => null },
 };
 
 const { outputFiles } = esbuild.buildSync({
-  stdin: { contents: 'export * from "./pane-chat"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen"; export * from "./codex-rewind";', resolveDir: path.join(root, "src/main") },
+  stdin: { contents: 'export * from "./pane-chat"; export * from "../shared/pane-chat-commands"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen"; export * from "./codex-rewind";', resolveDir: path.join(root, "src/main") },
   write: false, platform: "node", format: "cjs", bundle: true, external: [...Object.keys(mocks), "@xterm/headless"],
   supported: { "dynamic-import": false },
   alias: { "@shared": path.join(root, "src/shared") },
@@ -184,17 +198,69 @@ async function checkHistory(runtime, file) {
   await expect(["orphan"], [], false);
 }
 
+async function checkCommands(target, identity) {
+  const { runtime } = target;
+  const submit = text => actOnPaneChat({ ...target, identity, kind: "command", text });
+  const send = text => actOnPaneChat({ ...target, identity, kind: "send", text });
+  const effort = { codex: "/model", pi: "/thinking" }[runtime] ?? "/effort";
+  assert.equal(compiled.exports.paneChatEffort(runtime), effort);
+  const menu = compiled.exports.paneChatCommands(runtime).map(item => item.text);
+  assert.equal(menu[0], "/model");
+  assert.ok(menu.includes(effort));
+  assert.equal(menu.includes("/effort"), effort === "/effort");
+  const expectInput = (text, enter) => {
+    assert.deepEqual(userInput.pop(), writes.at(-1), "the notifier sees the actual user input");
+    assert.deepEqual(writes.pop(), ["demo", "\x1b[200~" + text + "\x1b[201~" + (enter ? "\r" : "")], runtime);
+  };
+  assert.equal(menu.at(-1), "/");
+  assert.equal(await submit("/"), null);
+  assert.deepEqual(writes.pop(), ["demo", "/"], "native typeahead gets one key without Enter");
+  for (const text of [...menu.slice(0, -1), "/model fixture-model", "/model provider/model"]) {
+    assert.ok(await send(text), "never deliver a command as a chat message");
+    assert.equal(await submit(text), null);
+    expectInput(text, true);
+  }
+  for (const text of ["/skill:review test", "/unknown", "/undo", "/rewind", "/compact", "/model /rewind"]) {
+    assert.ok(await send(text));
+    assert.equal(await submit(text), null);
+    expectInput(text, false);
+  }
+  for (const text of ["/tmp/example.txt please", "Explain /model"]) {
+    assert.ok(await submit(text));
+    assert.equal(await send(text), null);
+    expectInput(text, true);
+  }
+  for (const text of ["/model\r", "/model\nnext", "/model\x1b[201~", "/model\tother", "/mo\0del"]) {
+    assert.ok(await submit(text));
+  }
+  for (const value of ["working", "blocked", "done"]) {
+    state.state = value;
+    assert.ok(await submit("/model"));
+  }
+  state.state = "idle";
+  state.lastComposerEditAt = 30;
+  state.lastSubmitAt = 12;
+  assert.ok(await submit("/model"), "foreign draft");
+  state.lastComposerEditAt = 0;
+  change = () => { input++; };
+  assert.ok(await submit("/model"), "a key during the foreground check cancels the command");
+  change = () => {};
+  assert.ok(await actOnPaneChat({ ...target, identity: "old", kind: "command", text: "/model" }));
+  assert.deepEqual(writes, [], "refused commands never write");
+}
+
 async function check() {
   for (const runtime of ["claude", "codex", "pi", "grok", "antigravity"]) {
     const target = { paneId: "demo", runtime, sessionId: id };
     state.runtime = runtime;
     command = runtime === "antigravity" ? "agy" : runtime;
     agy = [id];
+    grok = [id];
     const store = path.join(dir, runtime);
     fs.mkdirSync(store);
     const file = runtime === "grok" ? path.join(dir, id, "chat_history.jsonl")
       : path.join(store, ({ claude: "", codex: "rollout-date-", pi: "time_" })[runtime] + id + ".jsonl");
-    record = { runtime, sessionId: id, active: true, transcriptPath: file };
+    record = runtime === "antigravity" || runtime === "grok" ? null : { runtime, sessionId: id, active: true, transcriptPath: file };
     if (runtime !== "antigravity") {
       if (runtime === "grok") fs.mkdirSync(path.dirname(file));
       const user = JSON.stringify(line(runtime, "user", prompt));
@@ -208,12 +274,8 @@ async function check() {
       assert.ok(revision);
       const { identity } = await readPaneChat(target);
       const rewind = { ...target, identity, revision, kind: "rewind" };
-      if (runtime === "claude") {
-        assert.equal(await actOnPaneChat(rewind), null);
-        assert.deepEqual(writes.pop(), ["demo", "\x1b\x1b"], "Claude only opens the native picker");
-      } else {
-        assert.ok(await actOnPaneChat(rewind), "no blind keystrokes to an unsupported or unobserved agent");
-      }
+      if (runtime === "codex") assert.ok(await actOnPaneChat(rewind), "no blind keystrokes to unobserved Codex");
+      else await checkNativePicker(target, rewind);
       assert.deepEqual((await readPaneChat({ ...target, revision })).messages, [], "unchanged history stays local");
       assert.deepEqual(await paneChatMessages("demo", runtime, "different"), []);
       assert.deepEqual(await paneChatMessages("demo", runtime, "../elsewhere"), []);
@@ -227,9 +289,14 @@ async function check() {
           "the first complete answer survives a seek into an oversized tool event");
         assert.equal((await paneTranscript("demo", runtime, id)).complete, false, "a seek is never a full transcript");
       }
+    } else {
+      const { identity, revision } = await readPaneChat(target);
+      assert.equal(revision, 0, "Antigravity has no transcript");
+      await checkNativePicker(target, { ...target, identity, revision, kind: "rewind" });
     }
     const { identity } = await readPaneChat(target);
     assert.ok(identity, runtime);
+    await checkCommands(target, identity);
     const send = { ...target, identity, kind: "send", text: "hello\r\nworld\x1b[201~\x03" };
     assert.equal(await actOnPaneChat(send), null);
     assert.deepEqual(userInput.pop(), writes.at(-1), "Catch-up must recognize the Chat submission as typed by the user");
@@ -243,8 +310,32 @@ async function check() {
     assert.equal((await readPaneChat(target)).state, "idle", "restored idle agent before first message");
     chip = null;
     state.state = "working";
+    if (runtime === "grok") {
+      const stop = { ...target, identity, kind: "stop" };
+      assert.ok(await actOnPaneChat(stop), "no active turn");
+      state.turnActive = true;
+      state.lastComposerEditAt = 30;
+      assert.ok(await actOnPaneChat(stop), "protect a terminal draft");
+      state.lastComposerEditAt = 0;
+      state.state = "idle";
+      chip = "working";
+      assert.ok(await actOnPaneChat(stop), "idle despite stale chip");
+      chip = null;
+      state.state = "working";
+      change = () => { input++; };
+      assert.ok(await actOnPaneChat(stop), "no interruption after new input");
+      change = () => {};
+      assert.deepEqual(writes, []);
+    }
     assert.equal(await actOnPaneChat({ ...target, identity, kind: "stop" }), null);
-    assert.deepEqual(writes.pop(), ["demo", "\x1b"]);
+    assert.deepEqual(writes.pop(), ["demo", runtime === "grok" ? "\x03" : "\x1b"]);
+    if (runtime === "grok") {
+      state.turnActive = false;
+      state.state = "idle";
+      assert.match((await readPaneChat(target)).refusal, /interrupted message/);
+      assert.ok(await actOnPaneChat(send), "Ctrl+C may have restored the prompt");
+      assert.equal(await actOnPaneChat({ ...target, identity, kind: "finish-rewind", input }), null);
+    }
     state.state = "blocked";
     assert.ok(await actOnPaneChat(send));
     state.state = "idle";
@@ -258,7 +349,7 @@ async function check() {
     assert.ok(await actOnPaneChat(send), "replaced PTY during the probe");
     change = () => {};
     shell.generationId = "first";
-    record.sessionId = "new";
+    record = { runtime, sessionId: "new", active: true };
     agy = ["new"];
     assert.ok(await actOnPaneChat(send));
     command = "node something-else.js " + runtime;
@@ -268,6 +359,52 @@ async function check() {
     assert.deepEqual(writes, [], "refused delivery must never write bytes");
   }
   await checkRewind();
+}
+
+async function checkNativePicker(target, rewind) {
+  const { runtime } = target;
+  const esc = ["demo", "\x1b"];
+  const send = { ...target, identity: rewind.identity, kind: "send", text: "keep me" };
+  state.turnActive = true;
+  assert.ok(await actOnPaneChat(rewind));
+  state.turnActive = false;
+  state.lastComposerEditAt = 30;
+  assert.ok(await actOnPaneChat(rewind));
+  state.lastComposerEditAt = 0;
+  if (runtime === "grok") {
+    for (grok of [null, [], [id, "other"], ["other"]]) assert.ok(await actOnPaneChat(rewind));
+    grok = [id];
+  }
+  if (runtime === "antigravity") {
+    agyIdle = false;
+    assert.ok(await actOnPaneChat(rewind));
+    agyIdle = true;
+    assert.ok(await actOnPaneChat({ ...rewind, revision: 1 }));
+    for (agy of [null, [], [id, "other"], ["other"]]) assert.ok(await actOnPaneChat(rewind));
+    agy = [id];
+  }
+  assert.deepEqual(writes, [], runtime + " never submits into a busy or ambiguous session");
+  onKey = () => queueMicrotask(() => { input++; });
+  assert.ok(await actOnPaneChat(rewind));
+  assert.deepEqual(writes.splice(0), [esc], "any intervening input cancels the second press");
+  onKey = () => {};
+  assert.equal(await actOnPaneChat(rewind), null);
+  assert.deepEqual(writes.splice(0), [esc, esc], runtime + " only opens the native picker with separate escapes");
+  assert.match((await readPaneChat(target)).refusal, /restored draft/);
+  assert.equal((await readPaneChat(target)).rewindInput, undefined, "no interaction with the picker yet");
+  assert.ok(await actOnPaneChat(send));
+  assert.ok(await actOnPaneChat(rewind));
+  input++;
+  const finish = { ...target, identity: rewind.identity, kind: "finish-rewind", input };
+  assert.equal((await readPaneChat(target)).rewindInput, input);
+  input++;
+  assert.ok(await actOnPaneChat(finish), "stale acknowledgment");
+  assert.ok(await actOnPaneChat(send));
+  if (runtime === "pi") onExit();
+  else assert.equal(await actOnPaneChat({ ...finish, input }), null);
+  assert.equal(onExit, null);
+  assert.equal((await readPaneChat(target)).refusal, null);
+  assert.deepEqual(writes, [], "a handoff cannot choose an option or submit the restored draft");
 }
 
 async function checkRewind() {

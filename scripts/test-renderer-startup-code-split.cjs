@@ -312,7 +312,6 @@ function wiring() {
   const app = fs.readFileSync(path.join(ROOT, "src/renderer/src/App.tsx"), "utf8");
   assert.ok(!app.includes('from "./components/chat/ChatComposer"'), "App.tsx must not statically import ChatComposer");
   for (const [name, target] of [
-    ["ChatStack", "./tabs/ChatStack"],
     ["DiffStack", "./tabs/DiffStack"],
     ["PreviewStack", "./tabs/PreviewStack"],
     ["SearchPanel", "./components/Search/SearchPanel"],
@@ -327,11 +326,11 @@ function wiring() {
   assert.match(app, /const fileSearchPanelMounted = useLatch\(fileSearchOpen\)/);
   assert.match(app, /\{searchPanelMounted && \(/);
   assert.match(app, /\{fileSearchPanelMounted && \(/);
-  assert.match(app, /const chatStackMounted = useLatch\(/);
+  assert.doesNotMatch(app, /chatStackMounted|import\("\.\/tabs\/ChatStack"\)/);
   assert.doesNotMatch(app, /sendToComposer\(/, "shortcuts no longer load the old interactive composer");
   assert.match(app, /preloadWhenIdle\(\[SearchPanelPart\.preload, FileSearchPanelPart\.preload\]\)/);
-  const composer = fs.readFileSync(path.join(ROOT, "src/renderer/src/components/chat/ChatComposer.tsx"), "utf8");
-  assert.match(composer, /const releaseListening = composerListenerMounted\(\);/);
+  const stack = fs.readFileSync(path.join(ROOT, "src/renderer/src/tabs/TerminalStack.tsx"), "utf8");
+  assert.match(stack, /const PaneChat = React\.lazy\(\(\) => import\("\.\.\/components\/Terminal\/PaneChat"\)\)/);
 
   const indexHtmlPath = path.join(ROOT, "out/renderer/index.html");
   if (!fs.existsSync(indexHtmlPath)) return "no out/ build present";
@@ -341,7 +340,7 @@ function wiring() {
   const entryBytes = fs.statSync(path.join(ROOT, "out/renderer", m[1])).size;
   assert.ok(entryBytes < 1_350_000, `renderer entry chunk regressed: ${entryBytes} bytes (limit 1,350,000)`);
   const assets = fs.readdirSync(path.join(ROOT, "out/renderer/assets"));
-  for (const prefix of ["ChatStack-", "DiffStack-", "PreviewStack-", "SearchPanel-", "FileSearchPanel-", "SshManagerDialog-"]) {
+  for (const prefix of ["PaneChat-", "DiffStack-", "PreviewStack-", "SearchPanel-", "FileSearchPanel-", "SshManagerDialog-"]) {
     assert.ok(assets.some((f) => f.startsWith(prefix) && f.endsWith(".js")), `expected lazy chunk ${prefix}*.js in out/renderer/assets`);
   }
   return `entry ${(entryBytes / 1000).toFixed(1)} kB`;

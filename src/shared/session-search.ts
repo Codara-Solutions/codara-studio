@@ -3,7 +3,7 @@
 // needs (the FTS query a typed search becomes, the snippet markers, the
 // progress line). The index itself is src/main/session-search/.
 
-export type SessionSearchAgent = "claude" | "codex" | "grok" | "pi" | "antigravity" | "cora";
+export type SessionSearchAgent = "claude" | "codex" | "grok" | "pi" | "antigravity";
 
 export const SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = [
   "claude",
@@ -11,7 +11,6 @@ export const SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = [
   "grok",
   "pi",
   "antigravity",
-  "cora",
 ];
 
 /**
@@ -19,7 +18,7 @@ export const SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = [
  * that names no `knownAgents` was made from these, so an agent outside them
  * was never turned off and starts on.
  */
-const FIRST_SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = ["claude", "codex", "grok", "pi", "cora"];
+const FIRST_SESSION_SEARCH_AGENTS: readonly SessionSearchAgent[] = ["claude", "codex", "grok", "pi"];
 
 export const SESSION_SEARCH_AGENT_LABEL: Readonly<Record<SessionSearchAgent, string>> = {
   claude: "Claude",
@@ -27,7 +26,6 @@ export const SESSION_SEARCH_AGENT_LABEL: Readonly<Record<SessionSearchAgent, str
   grok: "Grok",
   pi: "Pi",
   antigravity: "Antigravity",
-  cora: "Cora",
 };
 
 /**
@@ -143,8 +141,6 @@ export interface SessionSearchHit {
   messageCount: number;
   startedAt: number | null;
   lastAt: number | null;
-  /** Cora chats: the workspace the run belongs to. */
-  workspaceId: string | null;
   /** A kept copy: the agent removed its transcript, so it can be read but not resumed. */
   kept: boolean;
 }

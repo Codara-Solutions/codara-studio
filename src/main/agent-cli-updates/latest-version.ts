@@ -19,6 +19,8 @@ export interface LatestLookup {
   tool: UpdatableAgentCliToolId;
   method: "native" | "npm" | "manual";
   claudeChannel?: ClaudeUpdateChannel;
+  platform?: NodeJS.Platform;
+  arch?: NodeJS.Architecture;
 }
 
 export type FetchText = (url: string) => Promise<{ ok: boolean; status: number; text: string }>;
@@ -34,7 +36,13 @@ function registryUrl(pkg: string, tag: string): string {
 
 /** The URLs to try in order; the first that answers with a version wins. */
 export function latestVersionUrls(lookup: LatestLookup): string[] {
-  // Grok's native installer reads its stable channel file; every other install follows npm.
+  if (lookup.tool === "antigravity") {
+    const os = lookup.platform ?? process.platform;
+    const arch = lookup.arch ?? process.arch;
+    if (!["linux", "win32", "darwin"].includes(os) || !["x64", "arm64"].includes(arch)) return [];
+    const target = `${os === "win32" ? "windows" : os}_${arch === "x64" ? "amd64" : arch}`;
+    return [`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${target}.json`];
+  }
   if (lookup.tool === "grok" && lookup.method === "native") return [...GROK_CHANNEL_URLS];
   const tag = lookup.tool === "claude" && lookup.claudeChannel === "stable" ? "stable" : "latest";
   return [registryUrl(NPM_PACKAGES[lookup.tool], tag)];

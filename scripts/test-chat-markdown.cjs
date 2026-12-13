@@ -316,11 +316,11 @@ async function main() {
     assert.match(inline[0], /const open = \(\) => \{[\s\S]*?window\.spark\.fs\s*\.pathExists\(/);
   });
 
-  test("ChatConversation provides the workspace to its markdown", () => {
-    const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
+  test("native Chat provides its pane's workspace to Markdown", () => {
+    const conversation = read("src/renderer/src/components/Terminal/PaneChat.tsx");
     assert.match(conversation, /<MarkdownWorkspaceContext\.Provider value=\{cwd \|\| null\}>/);
-    const panel = read("src/renderer/src/components/chat/ChatPanel.tsx");
-    assert.match(panel, /<ChatConversation[\s\S]*?cwd=\{workspace\?\.cwd \?\? null\}/);
+    const stack = read("src/renderer/src/tabs/TerminalStack.tsx");
+    assert.match(stack, /<PaneChat[\s\S]*?cwd=\{leaf\.cwd\}/);
   });
 
   test("code blocks, highlighting and tables are styled for chat", () => {
@@ -407,10 +407,6 @@ async function main() {
   test("Markdown renders memoized pieces with the separator a whole render has", () => {
     // A finished reply keeps the pieces it streamed with, so its DOM stays.
     assert.match(markdown, /const blocks = useMemo\(\(\) => splitMarkdownBlocks\(text\), \[text\]\);/);
-    // Only the live turn's prose streams.
-    const conversation = read("src/renderer/src/components/chat/ChatConversation.tsx");
-    assert.match(conversation, /<Markdown text=\{segment\.text\} streaming=\{live\} \/>/);
-    assert.equal((conversation.match(/streaming=/g) ?? []).length, 1);
     assert.match(markdown, /\{index > 0 && "\\n"\}\s*<MarkdownBlock text=\{block\} \/>/);
     assert.match(markdown, /const MarkdownBlock = React\.memo\(function MarkdownBlock/);
   });

@@ -28,7 +28,6 @@ import {
 import type {
   AutomationsTab,
   ChatTab,
-  ChatTabView,
   DiffTab,
   DockableTabKind,
   EditorTab,
@@ -52,7 +51,6 @@ import type {
   WhiteboardTab,
 } from "./types";
 import { isRunOwnedTab } from "./types";
-import { mergeChatTabView } from "./chatTabView";
 import { createManualAgentLaunchWorker } from "./terminalAgentState";
 import { openEditor, type OpenEditorOptions } from "./openEditor";
 import { moveTabInList } from "./tabReorder";
@@ -393,17 +391,8 @@ export function isDraftChatTabId(id: TabId): boolean {
   return id.startsWith(DRAFT_CHAT_PREFIX);
 }
 
-// First-run seed for a brand-new workspace (nothing persisted): no tabs at all.
-// The workspace opens on the empty-workbench state, where the user picks Cora,
-// a terminal or an agent. Chat tabs are otherwise derived from the run store;
-// once any tab state is persisted, restores honor exactly what was saved.
 function defaultTabs(cwd?: string): Tab[] {
-  // The e2e suite alone seeds the old first-run pair (draft chat plus
-  // terminal), so specs that predate the empty default keep surfaces to
-  // drive; see playwright.config.ts.
-  return window.spark?.app?.e2eSeedTerminal
-    ? [createDraftChatTab(), createTerminalTab(cwd)]
-    : [];
+  return window.spark?.app?.e2eSeedTerminal ? [createTerminalTab(cwd)] : [];
 }
 
 // Run ids of the chat tabs found in each workspace's persisted blob, captured
@@ -1691,9 +1680,6 @@ export interface UseTabsApi {
   // gives an immediate visual update without waiting for the run snapshot
   // to round-trip back.
   renameChatTab: (id: TabId, title: string) => void;
-  // Record where a chat tab was left (ChatTab.view). Ignored when `workspaceId`
-  // no longer owns the store or the tab is gone.
-  setChatTabView: (workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => void;
   // Open a preview tab. `focus` defaults to true so explicit user opens
   // ("+ New preview", openInSparkBrowser) select the new tab. Automated
   // openers (dev-server URL auto-detect, the MCP preview bridge) pass
@@ -3981,20 +3967,6 @@ export function useTabs(
     });
   }, []);
 
-  const setChatTabView = useCallback((workspaceId: string, id: TabId, patch: Partial<ChatTabView>) => {
-    if (tabsWorkspaceIdRef.current !== workspaceId) return;
-    setTabs((curr) => {
-      const index = curr.findIndex((t) => t.id === id && t.kind === "chat");
-      if (index < 0) return curr;
-      const target = curr[index] as ChatTab;
-      const view = mergeChatTabView(target.view, patch);
-      if (view === target.view) return curr;
-      const next = curr.slice();
-      next[index] = { ...target, view };
-      return next;
-    });
-  }, []);
-
   const newPreviewTab = useCallback(
     (url: string, options?: { runId?: string | null; workspaceId?: string | null; focus?: boolean; partition?: string; group?: string }): TabId => {
       const id = makeId("preview");
@@ -4052,7 +4024,10 @@ export function useTabs(
           (t): t is RunsTab => t.kind === "runs" && t.runId === runId,
         );
         if (existing) {
-          if (existing.title === title && scoped.length === curr.length) return curr;
+          if (existing.title === title && scoped.length === curr.length) {
+            if (focus) setActiveId(existing.id);
+            return curr;
+          }
           const next = scoped.map((t) => (t.id === existing.id ? { ...t, title } : t));
           setActiveId((active) =>
             focus || !active || !next.some((tab) => tab.id === active) ? resultId : active,
@@ -4865,7 +4840,6 @@ export function useTabs(
       promoteDraftChatTab,
       closeChatTabForRun,
       renameChatTab,
-      setChatTabView,
       newPreviewTab,
       openRunsTab,
       hideRunsTabs,

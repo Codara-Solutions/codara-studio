@@ -24,14 +24,6 @@ import { PencilIcon, PinIcon, ReloadIcon } from "../icons";
 import { unwrapIpcError } from "../../lib/ipc-error";
 import SessionAgentMark from "./SessionAgentMark";
 import LaunchViewSwitch from "./LaunchViewSwitch";
-import {
-  CORA_RUN_KIND_LABEL,
-  coraDeleteBlock,
-  coraDeleteConfirm,
-  coraPrimary,
-  coraRunFacts,
-  type CoraRunFacts,
-} from "./cora-runs";
 import { SnippetText, TermsText } from "./SessionHighlight";
 import SessionTranscriptDialog from "./SessionTranscriptDialog";
 import { copySessionId, revealSessionTranscript } from "./session-actions";
@@ -80,7 +72,7 @@ const canFork = (hit: SessionSearchHit) =>
   !hit.kept && (deletesTranscript(hit) || hit.agent === "pi") && hit.cwdExists;
 const keptNotice = (hit: SessionSearchHit) =>
   `Kept copy: ${SESSION_SEARCH_AGENT_LABEL[hit.agent]} removed this session's file, so it can be read here but not resumed.`;
-const isGone = (hit: SessionSearchHit) => hit.agent !== "cora" && !hit.cwdExists;
+const isGone = (hit: SessionSearchHit) => !hit.cwdExists;
 // Of an Antigravity conversation Codara reads only agy's summary row: its
 // title and a preview. There is no transcript to show or reveal.
 const summaryOnly = (agent: SessionSearchAgent) => agent === "antigravity";
@@ -174,11 +166,8 @@ export default function SessionPicker({
   const [menuOpen, setMenuOpen] = useState(false);
   // The session a confirm is for and the files that check found for it: kept
   // together, because the selection can move while the check runs.
-  // A Cora run has no session file: its run is deleted, so `session` is null.
-  const [deleting, setDeleting] = useState<{ hit: SessionSearchHit; session: WorkerSessionSummary | null } | null>(null);
+  const [deleting, setDeleting] = useState<{ hit: SessionSearchHit; session: WorkerSessionSummary } | null>(null);
   const [forgetting, setForgetting] = useState<SessionSearchHit | null>(null);
-  // What the selected Cora row is, read from its run: the index only has its words.
-  const [coraInfo, setCoraInfo] = useState<{ key: string; facts: CoraRunFacts } | null>(null);
   const [busy, setBusy] = useState(false);
   const [transcript, setTranscript] = useState<{ hit: SessionSearchHit; notice: string | null } | null>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -239,9 +228,6 @@ export default function SessionPicker({
   const liveElsewhere = (hit: SessionSearchHit) =>
     hit.agent === "antigravity" && liveAntigravity.has(hit.sessionId) && !host.isSessionOpen?.(hit);
   const selectedLive = selected ? liveElsewhere(selected) : false;
-  const selectedCora = selected?.agent === "cora" && coraInfo?.key === selected.key ? coraInfo.facts : null;
-  const coraNext = selectedCora ? coraPrimary(selectedCora) : null;
-  const coraBlock = selectedCora?.exists ? coraDeleteBlock(selectedCora) : null;
   const selectedKeyRef = useRef(selectedKey);
   selectedKeyRef.current = selectedKey;
 
@@ -401,32 +387,6 @@ export default function SessionPicker({
     };
   }, [selectedKey]);
 
-  // Undefined when the run could not be read: opening then goes the way it always did.
-  const loadCoraFacts = useCallback(
-    async (hit: SessionSearchHit): Promise<CoraRunFacts | undefined> => {
-      const run = await window.spark.orchestration.getRun(hit.sessionId).catch(() => undefined);
-      if (run === undefined) return undefined;
-      // Null is "could not list the Looms", which blocks Delete rather than reading as "no Loom".
-      const loomOwned = !!run?.automationId && !run.workflow;
-      const jobs = loomOwned ? await window.spark.scheduler.list().catch(() => null) : [];
-      return coraRunFacts(run, jobs, host.isSessionOpen?.(hit) ?? false);
-    },
-    [host],
-  );
-
-  const selectedHit = selected?.agent === "cora" ? selected : null;
-  useEffect(() => {
-    if (!selectedHit) return;
-    let alive = true;
-    void loadCoraFacts(selectedHit).then((facts) => {
-      if (alive && facts) setCoraInfo({ key: selectedHit.key, facts });
-    });
-    return () => {
-      alive = false;
-    };
-    // The row's key is its identity; a refreshed hit object for the same run reads nothing new.
-  }, [selectedHit?.key, loadCoraFacts]);
-
   // The end of the conversation is the part worth seeing first.
   useLayoutEffect(() => {
     if (tailRef.current) tailRef.current.scrollTop = tailRef.current.scrollHeight;
@@ -467,20 +427,9 @@ export default function SessionPicker({
     if (offer) finish(offer.startNew);
   };
 
-  const openCora = async (hit: SessionSearchHit) => {
-    const facts = coraInfo?.key === hit.key ? coraInfo.facts : await loadCoraFacts(hit);
-    const next = facts ? coraPrimary(facts) : null;
-    if (next?.action === "view") showTranscript(hit, next.notice);
-    else finish(() => host.openSession?.(hit));
-  };
-
   const primary = (hit: SessionSearchHit) => {
     if (hit.kept) {
       showTranscript(hit, keptNotice(hit));
-      return;
-    }
-    if (hit.agent === "cora") {
-      void openCora(hit);
       return;
     }
     if (liveElsewhere(hit)) {
@@ -583,29 +532,11 @@ export default function SessionPicker({
     if (node.scrollTop + node.clientHeight >= node.scrollHeight - 120) void run(hits.length);
   };
 
-  // A Cora chat has a name of its own, which other surfaces and agents change
-  // too, so a label beside it would go stale and hide theirs. The index learns
-  // the new name from the run on the pass this starts, whose end refreshes the rows.
-  const renameChat = async (hit: SessionSearchHit, name: string) => {
-    setHits((rows) => rows.map((row) => (row.key === hit.key ? { ...row, title: name } : row)));
-    try {
-      await window.spark.orchestration.renameRun({ runId: hit.sessionId, title: name });
-      void window.spark.sessionSearch.refresh(true).then(publishSessionSearchStatus, () => undefined);
-    } catch {
-      setNote("Could not save the name");
-      void run(0);
-    }
-  };
-
   const applyName = async (hit: SessionSearchHit, raw: string) => {
     setRenaming(false);
     focusSearch();
     const own = hit.originalTitle ?? hit.title;
     const clean = cleanSessionName(raw);
-    if (hit.agent === "cora") {
-      if (clean && clean !== hit.title) await renameChat(hit, clean);
-      return;
-    }
     const name = !clean || clean === own ? null : clean;
     if ((name ?? own) === hit.title) return;
     setHits((rows) =>
@@ -651,15 +582,6 @@ export default function SessionPicker({
   const askToDelete = async (hit: SessionSearchHit) => {
     setBusy(true);
     try {
-      if (hit.agent === "cora") {
-        const facts = await loadCoraFacts(hit);
-        if (selectedKeyRef.current !== hit.key) return;
-        const block = facts ? coraDeleteBlock(facts) : "Could not read this run";
-        if (facts) setCoraInfo({ key: hit.key, facts });
-        if (block) setNote(block);
-        else setDeleting({ hit, session: null });
-        return;
-      }
       const sessions = await window.spark.agentSession.listAll();
       if (selectedKeyRef.current !== hit.key) return;
       const session = sessions.find((item) => item.runtime === hit.agent && item.sessionId === hit.sessionId);
@@ -672,27 +594,9 @@ export default function SessionPicker({
     }
   };
 
-  // Read again at the last moment: the run may have started working since the confirm opened.
-  const deleteCoraRun = async (hit: SessionSearchHit): Promise<string | null> => {
-    const facts = await loadCoraFacts(hit);
-    const block = facts ? coraDeleteBlock(facts) : "Could not read this run";
-    if (block) {
-      if (facts) setCoraInfo({ key: hit.key, facts });
-      setNote(block);
-      return null;
-    }
-    await window.spark.orchestration.deleteRun(hit.sessionId, { refuseLive: true });
-    return "Run deleted";
-  };
-
-  const deleteSession = async ({ hit, session }: { hit: SessionSearchHit; session: WorkerSessionSummary | null }) => {
+  const deleteSession = async ({ hit, session }: { hit: SessionSearchHit; session: WorkerSessionSummary }) => {
     setBusy(true);
     try {
-      if (!session) {
-        const done = await deleteCoraRun(hit);
-        if (done) await forgetDeleted(hit, done);
-        return;
-      }
       const result = await window.spark.agentSession.delete({
         runtime: session.runtime,
         nativeClaudeProfileId: session.nativeClaudeProfileId,
@@ -756,7 +660,7 @@ export default function SessionPicker({
       <div className="ss-empty sp-off">
         <p>Agent session search is off.</p>
         <p className="ss-empty__sub">
-          Turn it on to search past Claude, Codex, Grok, Pi and Antigravity sessions and run history. The index stays on this computer.
+          Turn it on to search past Claude, Codex, Grok, Pi and Antigravity sessions. The index stays on this computer.
         </p>
         <button
           type="button"
@@ -828,7 +732,7 @@ export default function SessionPicker({
               <div className="sp-agents" role="group" aria-label="Agent">
                 {enabledAgents.map((item) => {
                   const on = activeAgents.includes(item);
-                  const label = item === "cora" ? "Runs" : SESSION_SEARCH_AGENT_LABEL[item];
+                  const label = SESSION_SEARCH_AGENT_LABEL[item];
                   return (
                     <button
                       key={item}
@@ -1020,24 +924,16 @@ export default function SessionPicker({
                 {selected.originalTitle ? (
                   <div className="sp-detail__was">
                     <span className="sp-detail__was-text">Was: {selected.originalTitle}</span>
-                    {selected.agent !== "cora" ? (
-                      <button
-                        type="button"
-                        className="ss-link"
-                        onClick={() => void applyName(selected, selected.originalTitle ?? "")}
-                      >
-                        Use original
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      className="ss-link"
+                      onClick={() => void applyName(selected, selected.originalTitle ?? "")}
+                    >
+                      Use original
+                    </button>
                   </div>
                 ) : null}
                 <dl className="sp-facts">
-                  {selectedCora?.exists ? (
-                    <div>
-                      <dt>Kind</dt>
-                      <dd data-testid="session-picker-kind">{CORA_RUN_KIND_LABEL[selectedCora.kind]}</dd>
-                    </div>
-                  ) : null}
                   <div>
                     <dt>Agent</dt>
                     <dd>
@@ -1078,12 +974,6 @@ export default function SessionPicker({
                   <p className="sp-detail__notice" data-testid="session-picker-kept">
                     {keptNotice(selected)}
                   </p>
-                ) : selected.agent === "cora" ? (
-                  coraNext?.action === "view" || coraBlock ? (
-                    <p className="sp-detail__notice" data-testid="session-picker-cora-notice">
-                      {[coraNext?.action === "view" ? coraNext.notice : "", coraBlock ?? ""].filter(Boolean).join(" ")}
-                    </p>
-                  ) : null
                 ) : selectedOpen ? (
                   <p className="sp-detail__notice">Open in a tab now, so resuming goes there.</p>
                 ) : selectedLive ? (
@@ -1156,13 +1046,7 @@ export default function SessionPicker({
                 </footer>
               ) : deleting?.hit.key === selected.key ? (
                 <footer className="sp-actions sp-actions--confirm" data-testid="session-picker-confirm-delete">
-                  <span className="sp-actions__ask">
-                    {deleting.session
-                      ? "Delete this session's transcript from this computer?"
-                      : selectedCora
-                        ? coraDeleteConfirm(selectedCora)
-                        : "Deletes this run and its saved output from this computer."}
-                  </span>
+                  <span className="sp-actions__ask">Delete this session's transcript from this computer?</span>
                   <button
                     ref={cancelDeleteRef}
                     type="button"
@@ -1189,17 +1073,15 @@ export default function SessionPicker({
                   <button type="button" className="spark-btn is-primary" onClick={() => primary(selected)}>
                     {selected.kept
                       ? "Read kept copy"
-                      : selected.agent === "cora"
-                        ? (coraNext?.label ?? "Open")
-                        : selectedLive
-                          ? "Open in Antigravity"
-                          : selectedOpen
-                            ? "Go to its tab"
-                            : isGone(selected)
-                              ? "View transcript"
-                              : resumesInPane(selected)
-                                ? "Resume in a new pane"
-                                : "Resume in a new tab"}
+                      : selectedLive
+                        ? "Open in Antigravity"
+                        : selectedOpen
+                          ? "Go to its tab"
+                          : isGone(selected)
+                            ? "View transcript"
+                            : resumesInPane(selected)
+                              ? "Resume in a new pane"
+                              : "Resume in a new tab"}
                     <kbd className="spark-kbd sp-actions__kbd">Enter</kbd>
                   </button>
                   {canFork(selected) ? (
@@ -1320,7 +1202,7 @@ export default function SessionPicker({
               >
                 Forget kept copy…
               </button>
-            ) : (deletesTranscript(selected) && !selectedOpen) || (selectedCora?.exists && !coraBlock) ? (
+            ) : deletesTranscript(selected) && !selectedOpen ? (
               <button
                 type="button"
                 role="menuitem"

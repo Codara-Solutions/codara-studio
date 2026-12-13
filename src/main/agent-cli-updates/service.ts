@@ -1,4 +1,4 @@
-// Keeps Claude Code, Codex and Grok up to date; shows Pi's pinned version.
+// Keeps installed agent CLIs up to date.
 //
 // A check reads each tool's installed version, how it was installed and the
 // newest published version. An update runs that installer's own command, then
@@ -11,7 +11,7 @@
 //   count is taken again right before the installer runs, and Codara does not
 //   start the tool while it is being swapped (launch-guard.ts).
 // - One update runs at a time, across all tools.
-// - Pi is never updated: it stays on the version Codara is tested with.
+// - No missing package is installed, even during recovery.
 // - A version whose update failed or was rolled back is not tried again
 //   automatically; the Update button still offers it. Until a newer version
 //   is out, the tool's own updater stays off in the terminals Codara opens.
@@ -27,6 +27,7 @@ import { posix, win32 } from "node:path";
 
 import {
   AGENT_CLI_LABELS,
+  AGENT_CLI_TOOL_IDS,
   compareCliVersions,
   isNewerCliVersion,
   type AgentCliToolStatus,
@@ -39,7 +40,7 @@ import type { CliCommand } from "./install-plan";
 import { VENDOR_UPDATER_OFF } from "./launch-guard";
 import { PLAIN_VERSION, nativeBuildPath, reinstallCommand } from "./reinstall";
 
-export const UPDATABLE_TOOLS: readonly UpdatableAgentCliToolId[] = ["claude", "codex", "grok"];
+export const UPDATABLE_TOOLS: readonly UpdatableAgentCliToolId[] = AGENT_CLI_TOOL_IDS;
 export const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
 export const WAITING_POLL_MS = 2 * 60 * 1000;
 /** The longest wait between retries while the process list cannot be read. */
@@ -127,12 +128,6 @@ export interface UpdateLock {
 
 const NO_LOCK: UpdateLock = { release: async () => {}, installerStarted: async () => {} };
 
-export interface PiVersionInfo {
-  version: string | null;
-  pinnedVersion: string;
-  source: "user" | "bundled" | null;
-}
-
 export interface UpdateServiceDependencies {
   /** Re-resolves the binary (no cached answer) and reads its version and install method. */
   inspect: (tool: UpdatableAgentCliToolId) => Promise<InstalledTool | null>;
@@ -141,7 +136,6 @@ export interface UpdateServiceDependencies {
   /** Running sessions of the tool; null when the process list cannot be read. */
   liveSessions: (tool: UpdatableAgentCliToolId) => Promise<number | null>;
   exists: (path: string) => Promise<boolean>;
-  pi: () => Promise<PiVersionInfo>;
   autoUpdate: () => boolean;
   loadState: () => Promise<PersistedUpdateState>;
   saveState: (state: PersistedUpdateState) => Promise<void>;
@@ -188,7 +182,6 @@ function sessions(count: number, label: string): string {
 
 export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
   const entries = new Map<UpdatableAgentCliToolId, ToolEntry>(UPDATABLE_TOOLS.map((tool) => [tool, emptyEntry()]));
-  let pi: PiVersionInfo | null = null;
   let persisted: PersistedUpdateState & { broken: NonNullable<PersistedUpdateState["broken"]> } = { failed: {}, notOffered: {}, broken: {} };
   let loaded: Promise<void> | null = null;
   let checking: Promise<AgentCliUpdatesSnapshot> | null = null;
@@ -281,35 +274,13 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
     };
   }
 
-  function piStatus(): AgentCliToolStatus | null {
-    if (!pi) return null;
-    const differs = pi.version !== null && pi.version !== pi.pinnedVersion;
-    return {
-      id: "pi",
-      label: AGENT_CLI_LABELS.pi,
-      installed: pi.version !== null,
-      version: pi.version,
-      latestVersion: null,
-      updateAvailable: false,
-      installMethod: "pinned",
-      installSource: pi.source === "user" ? "your install" : pi.source === "bundled" ? "built into Codara" : null,
-      canUpdate: false,
-      manualCommand: null,
-      phase: "idle",
-      message: differs ? `Codara is tested with Pi ${pi.pinnedVersion}.` : null,
-      liveSessions: 0,
-      pinnedVersion: pi.pinnedVersion,
-    };
-  }
-
   function snapshot(): AgentCliUpdatesSnapshot {
-    const piRow = piStatus();
     return {
       autoUpdate: deps.autoUpdate(),
       checking: checking !== null,
       lastCheckedAt,
       checkError,
-      tools: [...UPDATABLE_TOOLS.map(toolStatus), ...(piRow ? [piRow] : [])],
+      tools: UPDATABLE_TOOLS.map(toolStatus),
     };
   }
 
@@ -346,13 +317,20 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
     });
     // An update started meanwhile has the newer reading.
     if (entry(tool).generation !== generation) return null;
-    entry(tool).installed = installed;
-    if (!installed) return null;
+    const current = entry(tool);
+    const removed = current.installed !== null && !installed;
+    current.installed = installed;
+    if (!installed) {
+      current.latest = null;
+      if (current.pending || removed) set(tool, { pending: null, phase: "idle", message: null, liveSessions: 0 });
+      return null;
+    }
     try {
       const latest = await deps.latest(tool, installed.plan.method);
       if (entry(tool).generation === generation) entry(tool).latest = latest;
       return null;
     } catch (error) {
+      if (entry(tool).generation === generation) entry(tool).latest = null;
       return `${AGENT_CLI_LABELS[tool]}: ${(error as Error).message}`;
     }
   }
@@ -365,7 +343,6 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
       emit();
       const busy = new Set(UPDATABLE_TOOLS.filter((tool) => IN_PROGRESS.includes(entry(tool).phase)));
       const errors = await Promise.all(UPDATABLE_TOOLS.filter((tool) => !busy.has(tool)).map(readTool));
-      pi = await deps.pi().catch(() => pi);
       checkError = errors.filter(Boolean).join(" ") || null;
       lastCheckedAt = new Date(deps.now()).toISOString();
     })()
@@ -519,6 +496,13 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
       set(tool, { installed: before, phase: "failed", message: before ? `Run: ${before.plan.manualCommand}` : `${label} is not installed.` });
       return;
     }
+    const checked = entry(tool).installed;
+    if (!before.version || before.binaryPath !== checked?.binaryPath || before.realPath !== checked.realPath ||
+        before.plan.method !== checked.plan.method || !isNewerCliVersion(target, before.version) ||
+        (origin === "auto" && !deps.autoUpdate())) {
+      set(tool, { installed: before, phase: "idle", message: null });
+      return;
+    }
     // Launches are refused from here on; one that began earlier, or a
     // session started since the first count, sends the update back to waiting.
     deps.toolBusy?.(tool, true);
@@ -526,17 +510,15 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
       deps.toolBusy?.(tool, false);
       return;
     }
-    deps.log(`${tool}: updating ${before.version ?? "(unknown)"} with ${before.plan.update.display}`);
+    deps.log(`${tool}: updating ${before.version} with ${before.plan.update.display}`);
     // On disk before the installer starts: a quit or crash from here on is
     // finished by the next start (recoverInterrupted).
-    if (before.version) {
-      setRecord(tool, { tool, fromVersion: before.version, fromRealPath: before.realPath, fromBinaryPath: before.binaryPath, toVersion: target, savedAt: deps.now() });
-      try {
-        await saveOrThrow();
-      } catch (error) {
-        setRecord(tool, undefined);
-        throw new Error(`Codara could not save its note of the update (${(error as Error).message}), so it did not start it.`);
-      }
+    setRecord(tool, { tool, fromVersion: before.version, fromRealPath: before.realPath, fromBinaryPath: before.binaryPath, toVersion: target, savedAt: deps.now() });
+    try {
+      await saveOrThrow();
+    } catch (error) {
+      setRecord(tool, undefined);
+      throw new Error(`Codara could not save its note of the update (${(error as Error).message}), so it did not start it.`);
     }
     try {
       await afterRecord(tool, before, before.plan.update, target);
@@ -554,6 +536,9 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
    * it would put the lock back.
    */
   async function runInstaller(command: CliCommand): Promise<string> {
+    if (command.requiresPackage && !(await deps.exists(command.requiresPackage))) {
+      throw new Error("The npm package is no longer installed.");
+    }
     const lock = heldLock;
     let noting: Promise<void> = Promise.resolve();
     try {
@@ -609,6 +594,12 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
       persisted.broken[tool] = target;
     }
     void save();
+    // Never install a package to replace a launcher removed outside Studio.
+    if (!after || after.binaryPath !== before.binaryPath || after.plan.method !== before.plan.method ||
+        (before.plan.method === "npm" && after.realPath !== before.realPath)) {
+      set(tool, { installed: after, phase: "failed", message: `${label} was removed or changed during the update. Check your installation.` });
+      return;
+    }
     if (!before.version || !before.plan.rollback) {
       set(tool, {
         installed: after,
@@ -637,6 +628,10 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
     const label = AGENT_CLI_LABELS[tool];
     if (!before.plan.rollback) {
       set(tool, { installed: after, phase: "failed", message: `${lead}${label} ${failedVersion} fails its version check. Run: ${before.plan.manualCommand}` });
+      return;
+    }
+    if ((await deps.liveSessions(tool).catch(() => null)) !== 0 || deps.launchesStarting?.(tool)) {
+      set(tool, { installed: after, phase: "failed", message: `${lead}Could not confirm ${label} was idle. Check your installation once its sessions end.` });
       return;
     }
     set(tool, { phase: "rolling-back", message: `${lead}${label} ${failedVersion} failed its version check. Putting ${before.version} back…` });
@@ -843,7 +838,7 @@ export function createAgentCliUpdateService(deps: UpdateServiceDependencies) {
     /** The Update button: now, or as soon as the tool's sessions end. */
     update(tool: unknown): Promise<AgentCliUpdatesSnapshot> {
       if (!UPDATABLE_TOOLS.includes(tool as UpdatableAgentCliToolId)) {
-        return Promise.reject(new Error(tool === "pi" ? "Pi stays on the version Codara is tested with." : "Unknown agent tool."));
+        return Promise.reject(new Error("Unknown agent tool."));
       }
       return ensureLoaded()
         .then(() => requestUpdate(tool as UpdatableAgentCliToolId, "manual"))

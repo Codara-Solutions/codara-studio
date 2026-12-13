@@ -370,28 +370,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
     },
   },
   {
-    id: "cora-board",
-    name: "Kanban",
-    used: "A board was opened.",
-    signals: {
-      clicks: ['button[aria-label="Kanban"]'],
-      commands: ["board.open"],
-      events: ["spark:open-cora-board"],
-    },
-    tip: {
-      title: "Organize work on a board",
-      body: "Press {shortcut:board.open} to organize cards. Open one to draft a message for an agent.",
-      tour: [
-        {
-          target: 'button[aria-label="Kanban"]',
-          title: "Kanban",
-          body: "Open the board here, or with {shortcut:board.open}.",
-          placement: "bottom",
-        },
-      ],
-    },
-  },
-  {
     id: "isolated-worktree",
     name: "Isolated worktrees",
     used: "The isolated worktree dialog was opened.",
@@ -529,39 +507,6 @@ export const FEATURE_CATALOG: readonly FeatureCatalogEntry[] = [
           title: "New folder",
           body: "Choose New folder here, then drag workspaces into it.",
           placement: "right",
-        },
-      ],
-    },
-  },
-  {
-    id: "whiteboard",
-    name: "Whiteboard",
-    used: "A whiteboard was opened.",
-    signals: {
-      commands: ["tab.newWhiteboard"],
-      visible: [".cora-whiteboard-surface"],
-    },
-    tip: {
-      title: "Sketch it on a whiteboard",
-      body: "Press {shortcut:tab.newWhiteboard} for a whiteboard tab. Sketch a flow or map out your next change.",
-    },
-  },
-  {
-    id: "chat-history",
-    name: "Archived runs",
-    used: "The archived runs list was opened.",
-    signals: {
-      visible: ['[role="dialog"][aria-label="Archived runs"]'],
-    },
-    tip: {
-      title: "Read a past run",
-      body: "Open the arrow beside Auto and choose Archived runs to read past Cora chats and view their boards.",
-      tour: [
-        {
-          target: 'button[aria-label="Automations menu"]',
-          title: "Archived runs",
-          body: "Choose Archived runs here to open a past Cora conversation.",
-          placement: "bottom",
         },
       ],
     },

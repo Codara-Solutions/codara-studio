@@ -190,7 +190,7 @@ cat "$file"
 `,
   );
 
-  // A Cora chat waiting on a question, so the rail and the Agents list have
+  // An automation waiting on a question, so the rail and the Agents list have
   // something that needs the user.
   const runDir = join(home, "runs", "run-palette");
   await mkdir(runDir, { recursive: true });
@@ -198,7 +198,7 @@ cat "$file"
   await writeFile(
     join(runDir, "run.json"),
     JSON.stringify({
-      id: "run-palette", workspaceId: "wt-charts", title: "Pick a chart palette", status: "blocked",
+      id: "run-palette", automationId: "test-job", workspaceId: "wt-charts", title: "Pick a chart palette", status: "blocked",
       settingsSnapshot: { workspaceCwd: charts }, artifactDir: runDir, createdAt: asked, updatedAt: asked, conversationEpoch: 0,
       plans: [], steps: [], workerTasks: [], workerAttempts: [], checkpoints: [], assumptions: [], sparkCalls: [],
       humanMessages: [

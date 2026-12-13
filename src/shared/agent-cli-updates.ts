@@ -1,18 +1,15 @@
-// Keeping the agent command-line tools (Claude Code, Codex, Grok) up to date.
-// Main checks the installed and the newest version of each, updates them with
-// their own installer while no session of that tool runs, and puts the
-// previous version back when the new one fails its version check. Pi is pinned
-// to the version Codara is tested with and is only shown.
+// Local agent CLIs. Studio’s internal Pi dependency is never a session tool.
 
-export const AGENT_CLI_TOOL_IDS = ["claude", "codex", "grok", "pi"] as const;
+export const AGENT_CLI_TOOL_IDS = ["claude", "codex", "grok", "pi", "antigravity"] as const;
 export type AgentCliToolId = (typeof AGENT_CLI_TOOL_IDS)[number];
-export type UpdatableAgentCliToolId = Exclude<AgentCliToolId, "pi">;
+export type UpdatableAgentCliToolId = AgentCliToolId;
 
 export const AGENT_CLI_LABELS: Record<AgentCliToolId, string> = {
   claude: "Claude Code",
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  antigravity: "Antigravity",
 };
 
 /**
@@ -23,9 +20,8 @@ export const AGENT_CLI_LABELS: Record<AgentCliToolId, string> = {
  * - "manual": installed some other way (Homebrew, WinGet, pnpm, bun, an npm
  *   folder that needs administrator rights, or a layout Codara does not
  *   recognise). Codara shows the command and never runs it.
- * - "pinned": Pi, which stays on the version Codara is tested with.
  */
-export type AgentCliInstallMethod = "native" | "npm" | "manual" | "pinned";
+export type AgentCliInstallMethod = "native" | "npm" | "manual";
 
 /**
  * Where a tool's update stands:
@@ -68,8 +64,6 @@ export interface AgentCliToolStatus {
   message: string | null;
   /** Running sessions of this tool that hold an update back. */
   liveSessions: number;
-  /** Pi only: the version Codara is tested with. */
-  pinnedVersion?: string;
 }
 
 export interface AgentCliUpdatesSnapshot {
@@ -90,7 +84,7 @@ const NOISE_LINE_RE = /^\s*(?:warn(?:ing)?|error|npm (?:warn|notice)|\(node:\d+\
 // A version check's own line: the version first, or after one word (the
 // tool's name), then the end or a space. A version inside a path or a
 // sentence ("new version 1.0.90 available") is not the tool's.
-const VERSION_LINE_RE = /^\s*(?:[\w.@/-]+\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)/;
+const VERSION_LINE_RE = /^\s*(?:(?:(?:Antigravity CLI|agy)(?: version:?)?|Version:|[\w.@/-]+)\s+)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?=\s|$)/i;
 
 /** The tool's version from its version check ("2.1.327 (Claude Code)", "codex-cli 0.169.0"). */
 export function parseCliVersion(output: string | null | undefined): string | null {

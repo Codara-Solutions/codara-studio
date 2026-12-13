@@ -20,10 +20,6 @@ interface Props {
   // the shells an automation's workers are running in.
   dockIndex: ReadonlyMap<TabId, DockRef>;
   workspace: Workspace | null;
-  // Opens a run's chat surface (chat tab + chat sub-view). Used by the page's
-  // "Open chat" on an automation's creator run.
-  onOpenRunChat?: (runId: string) => void;
-  // Lets the user choose an agent to review a failure.
   onDraftFix?: (prompt: string) => void;
   // Saves the search word and a New automation form on the tab
   // (AutomationsTab.view): a workspace switch unmounts the page.
@@ -38,7 +34,6 @@ function AutomationsStack({
   activeId,
   dockIndex,
   workspace,
-  onOpenRunChat,
   onDraftFix,
   onViewChange,
 }: Props) {
@@ -68,7 +63,6 @@ function AutomationsStack({
                 workspaceName={workspace.name}
                 cwd={workspace.cwd}
                 active={visible}
-                onOpenRunChat={onOpenRunChat}
                 onDraftFix={onDraftFix}
                 view={t.view}
                 onViewChange={(scope, patch) => onViewChange?.(t.id, scope, patch)}
