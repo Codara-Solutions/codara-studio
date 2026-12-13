@@ -24,6 +24,7 @@ import {
   isSecretFile,
   packageRootTester,
   type AgentWorktreeAuditEntry,
+  type AgentWorktreeSetupRunner,
   processUsageUnknown,
   type ProcessScan,
   type ProcessUse,
@@ -93,6 +94,7 @@ export interface WorktreeCleanupDeps {
   // Null when the platform offers no process scan.
   processesUnderCwds(dirs: readonly string[]): Promise<ProcessScan | null>;
   runningServers(workspaceId: string): number;
+  worktreeSetup?: Pick<AgentWorktreeSetupRunner, "get">;
   // Rejects when GitHub is unavailable; the screen then shows no pull requests.
   pullRequests(repoRoot: string): Promise<RepoPullRequests>;
   // Extra ignored-file patterns the user marked regenerable for these paths.

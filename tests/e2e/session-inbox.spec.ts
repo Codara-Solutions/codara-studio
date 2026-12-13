@@ -179,6 +179,15 @@ test("the five agent CLIs can exchange inbox messages without entering a prompt"
     git(made.path, "commit", "-m", "Feature");
     git(cwd, "merge", "--ff-only", made.branch);
     const mine = { action: "mine", paths: [made.path] };
+    await writeFile(join(made.path, "late.txt"), "keep");
+    const held = await owner("worktree_cleanup", { ...mine, dryRun: true });
+    expect(held.results[0]).toMatchObject({
+      path: made.path, skipped: true, wouldRemove: false, code: "WORKTREE_DIRTY",
+      reason: expect.stringContaining("late.txt"), next: expect.stringContaining("save"),
+    });
+    git(made.path, "add", "late.txt");
+    git(made.path, "commit", "-m", "Follow-up");
+    git(cwd, "merge", "--ff-only", made.branch);
     const other = await tools.get("codex")!("worktree_cleanup", { ...mine, callerPaneId: sessions[0].id });
     expect(other.results[0]).toMatchObject({ skipped: true, code: "WORKTREE_NOT_YOURS" });
     const check = await owner("worktree_cleanup", { ...mine, dryRun: true });
