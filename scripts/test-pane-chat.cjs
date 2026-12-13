@@ -83,7 +83,7 @@ const mocks = {
 };
 
 const { outputFiles } = esbuild.buildSync({
-  stdin: { contents: 'export * from "./pane-chat"; export * from "../shared/pane-chat-commands"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen"; export * from "./codex-rewind";', resolveDir: path.join(root, "src/main") },
+  stdin: { contents: 'export * from "./pane-chat"; export * from "../shared/pane-chat-commands"; export * from "../shared/pane-chat"; export * from "./pane-chat-messages"; export * from "./codex-terminal-screen"; export * from "./codex-rewind";', resolveDir: path.join(root, "src/main") },
   write: false, platform: "node", format: "cjs", bundle: true, external: [...Object.keys(mocks), "@xterm/headless"],
   supported: { "dynamic-import": false },
   alias: { "@shared": path.join(root, "src/shared") },
@@ -109,6 +109,13 @@ function line(runtime, role, text) {
 
 function jsonl(rows) {
   return rows.map(row => JSON.stringify(row) + "\n").join("");
+}
+
+function longChat() {
+  return Array.from({ length: 1000 }, (_, i) => [
+    line("codex", "user", "Review proposal " + i),
+    line("codex", "assistant", "## Reply " + i + "\n\n**Result** looks good.\n\n- Checked paths\n- Tested changes"),
+  ]).flat();
 }
 
 async function checkHistory(runtime, file) {
@@ -151,6 +158,49 @@ async function checkHistory(runtime, file) {
   await expect(Array.from({ length: 120 }, (_, i) => String(i + 10)), [], false);
   append(assistant("tail"));
   assert.equal((await read()).complete, false, "append must remember omitted history");
+  const target = { paneId: "demo", sessionId: id, runtime, incremental: true };
+  if (runtime === "codex") {
+    const rows = longChat();
+    write(...rows);
+    const live = await readPaneChat(target);
+    assert.equal(live.messages.length, 24);
+    const page = { ...target, revision: live.revision };
+    const { mergePaneChat } = compiled.exports;
+    assert.equal(mergePaneChat(live, await readPaneChat(page)), live, "a warm switch reuses the visible messages");
+    const all = texts(live.messages);
+    let before = live.earlier;
+    while (before && all.length < rows.length) {
+      const earlier = await readPaneChat({ ...page, before });
+      assert.equal(earlier.revision, page.revision);
+      assert.ok(earlier.messages.length && earlier.messages.length <= 24);
+      all.unshift(...texts(earlier.messages));
+      before = earlier.earlier;
+    }
+    assert.equal(before, undefined, "the first turn ends the walk");
+    assert.deepEqual(all, rows.map(row => row.payload.content[0].text), "every turn exactly once, beyond the cache");
+    append(user("Follow up"));
+    const delta = await readPaneChat(page);
+    assert.deepEqual(texts(delta.messages), ["Follow up"]);
+    assert.deepEqual(texts(mergePaneChat(live, delta).messages), texts((await readPaneChat(target)).messages));
+    assert.deepEqual((await readPaneChat({ ...page, before: live.earlier })).messages, [], "old cursors expire");
+    write(user("Replacement"), assistant("New branch"));
+    const replacement = await readPaneChat({ ...target, revision: delta.revision });
+    assert.equal(replacement.reuse, undefined);
+    assert.deepEqual(texts(mergePaneChat(delta, replacement).messages), ["Replacement", "New branch"]);
+  }
+  if (runtime === "pi" || runtime === "claude") {
+    const link = (text, id, parent) => ({ ...user(text), ...(runtime === "pi" ? { id, parentId: parent } : { uuid: id, parentUuid: parent }) });
+    write(link("original 🐈", "0", null), link("discarded", "x", "0"),
+      ...Array.from({ length: 120 }, (_, i) => link(String(i), String(i + 1), String(i))));
+    const live = await readPaneChat(target);
+    let earlier = live;
+    for (let i = 0; i < 5; i++) {
+      earlier = await readPaneChat({ ...target, revision: live.revision, before: earlier.earlier });
+      assert.ok(!texts(earlier.messages).includes("discarded"), "a page boundary must not resurrect an abandoned branch");
+    }
+    assert.deepEqual(texts(earlier.messages), ["original 🐈"]);
+    assert.equal(earlier.earlier, undefined);
+  }
   if (runtime === "pi") {
     const reply = (text, stopReason) => {
       const row = assistant(text);
@@ -392,6 +442,11 @@ async function check() {
     const file = runtime === "grok" ? path.join(dir, id, "chat_history.jsonl")
       : path.join(store, ({ claude: "", codex: "rollout-date-", pi: "time_" })[runtime] + id + ".jsonl");
     record = runtime === "antigravity" || runtime === "grok" ? null : { runtime, sessionId: id, active: true, transcriptPath: file };
+    if (process.env.CODARA_PROFILE_PANE_CHAT === "1") {
+      if (runtime !== "codex") continue;
+      fs.writeFileSync(file, jsonl(longChat()));
+      return require("./profile-pane-chat.cjs")(target, readPaneChat);
+    }
     if (runtime !== "antigravity") {
       if (runtime === "grok") fs.mkdirSync(path.dirname(file));
       const user = JSON.stringify(line(runtime, "user", prompt));

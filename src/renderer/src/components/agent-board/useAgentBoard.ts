@@ -239,7 +239,7 @@ function useCoraLive(enabled: boolean, runningIds: string): Record<string, Agent
     }
   }, [runningIds]);
   useEffect(() => {
-    if (!enabled) {
+    if (!enabled || !runningIds) {
       entries.current.clear();
       setLive({});
       return undefined;
@@ -251,7 +251,9 @@ function useCoraLive(enabled: boolean, runningIds: string): Record<string, Agent
       for (const [runId, entry] of entries.current) {
         next[runId] = { tool: entry.tool, text: entry.text ? lastParagraph(entry.text) : null };
       }
-      setLive(next);
+      setLive(current => Object.keys(current).length === Object.keys(next).length &&
+        Object.entries(next).every(([id, row]) => current[id]?.text === row.text && current[id]?.tool === row.tool)
+        ? current : next);
     };
     const off = window.spark.orchestration.onEvent((event: SparkEvent) => {
       const runId = event.runId;
@@ -276,12 +278,12 @@ function useCoraLive(enabled: boolean, runningIds: string): Record<string, Agent
       }
       entries.current.set(runId, entry);
       if (timer === null) timer = window.setTimeout(flush, LIVE_FLUSH_MS);
-    });
+    }, runningIds.split("\n"));
     return () => {
       off();
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [enabled]);
+  }, [enabled, runningIds]);
   return live;
 }
 

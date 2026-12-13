@@ -160,7 +160,10 @@ function harness(lib) {
     assert.deepEqual(h.announced, [id], "the user is told");
     assert.equal(h.relays.status(id), "pending");
     assert.equal(h.relays.pending().length, 1);
+    assert.ok(h.relays.awaitsApproval("pane-1"));
+    assert.equal(h.relays.awaitsApproval("another-pane"), false);
     assert.deepEqual(h.relays.decide(id, "send"), { ok: true, outcome: "sent" });
+    assert.equal(h.relays.awaitsApproval("pane-1"), false);
     assert.deepEqual(h.delivered, [
       { id: "pane-1", prompt: "[Relayed from Grok Bot, approved by you] Please run the tests" },
     ]);

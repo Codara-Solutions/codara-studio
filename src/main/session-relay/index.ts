@@ -288,6 +288,10 @@ function saveAnswerTimes(times: readonly number[]): void {
   }
 }
 
+export function paneAwaitsRelayApproval(paneId: string): boolean {
+  return relays.awaitsApproval(paneId);
+}
+
 export interface RelayRpcResult {
   result?: unknown;
   error?: string;

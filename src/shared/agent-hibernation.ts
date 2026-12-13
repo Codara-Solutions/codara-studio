@@ -116,6 +116,7 @@ export type AgentHibernationRefusal =
   | "not-watched"
   | "runtime-mismatch"
   | "agent-busy"
+  | "active-child"
   // Sleep now on an agent known only from its screen: it printed in the last
   // seconds, which may be a working frame the screen patterns missed.
   | "recent-output"
@@ -457,6 +458,8 @@ export function sleepNowRefusalMessage(reason: AgentHibernationRefusal | "cannot
   switch (reason) {
     case "agent-busy":
       return `${name} is still working, so it was not put to sleep.`;
+    case "active-child":
+      return "A subagent is still active. Open Subagents in this pane to check its progress.";
     case "recent-output":
       return "It printed something a moment ago. Try again in a few seconds.";
     case "waiting-on-user":

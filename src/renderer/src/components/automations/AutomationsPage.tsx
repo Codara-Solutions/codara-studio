@@ -16,7 +16,7 @@ import type {
 } from "@shared/types";
 import { AUTOMATION_HISTORY_CAP } from "@shared/types";
 import { resolveOpenRunQuestion, runQuestionDraftScopeKey } from "@shared/run-questions";
-import { isLiveOnlyEvent } from "@shared/live-events";
+import { leavesRunListUnchanged } from "@shared/live-events";
 import {
   STOP_REASON_LABEL,
   fmtClock,
@@ -256,10 +256,10 @@ export default function AutomationsPage({
       if (event.type === "automation.updated" || event.type === "automation.iteration") {
         void refresh();
         void refreshDetail();
-      } else if (event.runId && event.runId === liveRun?.id && !isLiveOnlyEvent(event)) {
+      } else if (event.runId && event.runId === liveRun?.id && !leavesRunListUnchanged(event)) {
         void refreshDetail();
       }
-    });
+    }, "updates");
     return () => unsubscribe();
   }, [refresh, refreshDetail, liveRun?.id]);
 

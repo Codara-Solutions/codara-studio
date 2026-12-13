@@ -9,6 +9,11 @@ export interface PaneChatTarget {
   runtime: PublicAgentRuntime;
   sessionId: string | null;
   revision?: number;
+  incremental?: boolean;
+  /** Opaque cursor issued for this revision. Omit for the live tail. */
+  before?: number;
+  /** The closed subagent menu needs only titles and statuses. */
+  summaries?: boolean;
 }
 
 export interface PaneChatChild {
@@ -45,6 +50,9 @@ export interface PaneChatTurn {
 
 export interface PaneChatSnapshot {
   messages: SessionTranscriptMessage[];
+  earlier?: number;
+  /** Prepend this slice of the requested revision before the new messages. */
+  reuse?: { start: number; count: number };
   /** Sent with messages, omitted when the renderer already has this revision. */
   turns?: PaneChatTurn[];
   /** Equal to the requested revision when the renderer already has these messages. */
@@ -59,6 +67,22 @@ export interface PaneChatSnapshot {
   refusal: string | null;
   /** After the user interacts with a native picker, Chat must not append to a restored draft. */
   rewindInput?: number;
+}
+
+/** Reuse only the live tail the request named, never a browsed page. */
+export function mergePaneChat(
+  prior: PaneChatSnapshot | null, next: PaneChatSnapshot | null,
+): PaneChatSnapshot | null {
+  if (!prior || !next || next.revision === undefined) return next;
+  if (next.reuse) {
+    const { start, count } = next.reuse;
+    return { ...next, reuse: undefined, messages: prior.messages.slice(start, start + count).concat(next.messages) };
+  }
+  if (next.revision !== prior.revision) return next;
+  if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
+      next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
+      next.turnStartedAt === prior.turnStartedAt && next.activity === prior.activity) return prior;
+  return { ...next, messages: prior.messages, turns: prior.turns, earlier: prior.earlier };
 }
 
 export type PaneChatAction = PaneChatTarget & { identity: string } & (

@@ -29,6 +29,7 @@ const harnessPlugin = (stubNotifier) => ({
   setup(build) {
     if (stubNotifier) {
       build.onResolve({ filter: /^\.\/terminal-agent-notify$/ }, (args) => ({ path: args.path, namespace: "stub" }));
+      build.onResolve({ filter: /^\.\/(agent-session-store|cross-workspace-ipc|session-relay)$/ }, (args) => ({ path: args.path, namespace: "stub" }));
     }
     build.onResolve({ filter: /^@shared\// }, (args) => ({
       path: path.join(SHARED_DIR, `${args.path.slice("@shared/".length)}.ts`),
@@ -42,6 +43,12 @@ const harnessPlugin = (stubNotifier) => ({
     );
     build.onLoad({ filter: /.*/, namespace: "stub" }, (args) => {
       switch (args.path) {
+        case "./agent-session-store":
+          return { contents: "export const agentSessions = () => ({ childrenFor: () => globalThis.__AH.children ?? [] });" };
+        case "./cross-workspace-ipc":
+          return { contents: "export const paneAwaitsWorkspaceApproval = id => globalThis.__AH.approval === id;" };
+        case "./session-relay":
+          return { contents: "export const paneAwaitsRelayApproval = id => globalThis.__AH.relay === id;" };
         case "electron":
           return { contents: init + "export const BrowserWindow = { getFocusedWindow: () => null };\nexport const app = {};\n", loader: "js" };
         case "./e2e-background":
@@ -89,6 +96,7 @@ const harnessPlugin = (stubNotifier) => ({
             contents:
               init +
               "export function terminalAgentHibernationEvidence(){ return null; }\n" +
+              "export function terminalAgentTaskHints(){ return globalThis.__AH.hints ?? []; }\n" +
               "export function prepareTerminalAgentComposer(){ return Promise.resolve(); }\n" +
               "export function terminalAgentActivitySnapshot(){ return globalThis.__AH.activity ?? []; }\n" +
               "export function terminalPanePlacement(id){ return globalThis.__AH.placed?.has(id) ? { workspaceId: 'ws', tabId: 't' } : null; }\n",
@@ -260,6 +268,31 @@ async function main() {
   check("a working agent stays awake without listing processes", r.result.reason === "agent-busy" && r.calls.list === 0);
   r = await run((t) => { t.state.evidence.chipState = "blocked"; });
   check("an agent waiting for an answer stays awake", r.result.reason === "waiting-on-user");
+  H.starts = { "pane-1": { runtime: "claude", sessionId: "parent" } };
+  H.placed = new Set(["pane-1"]);
+  for (const manual of [true, false]) {
+    for (const [label, change, reason] of [
+      ["approval", () => { H.approval = "pane-1"; }, "waiting-on-user"],
+      ["relay approval", () => { H.relay = "pane-1"; }, "waiting-on-user"],
+      ["native agent", () => { H.hints = [{ kind: "agent" }]; }, "active-child"],
+      ["delegated session", () => { H.children = [{ status: "working" }]; }, "active-child"],
+      ["child approval", () => { H.children = [{ status: "needs_you" }]; }, "active-child"],
+    ]) {
+      r = await run(t => {
+        t.deps.sessionWork = ah.sessionWork;
+        t.state.duringList = change;
+      }, request({ manual }));
+      check(`${manual ? "Manual" : "Timed"} sleep sees a new ${label} during the census`,
+        r.result.reason === reason && r.calls.stop.length === 0, r.result);
+      H.approval = H.relay = H.children = H.hints = undefined;
+    }
+  }
+  H.children = [{ status: "finished" }, { status: "available" }];
+  H.hints = [{ kind: "shell" }];
+  H.approval = "another-pane";
+  r = await run(t => { t.deps.sessionWork = ah.sessionWork; });
+  check("finished agents, historical shell records and another pane's approval permit sleep", r.result.ok, r.result);
+  H.approval = H.children = H.hints = H.placed = H.starts = undefined;
   r = await run((t) => {
     t.state.evidence.lastUserInputAt = NOW - 80 * MIN;
     t.state.evidence.lastComposerEditAt = NOW - 80 * MIN;
