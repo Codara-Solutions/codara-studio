@@ -673,6 +673,7 @@ async function main() {
 
   check("quoted tokens collapse to one", normalizeCommandForMatch("\"C:\\Program Files\\x.exe\" 'a b' c") === "C:\\Program_Files\\x.exe a_b c");
   check("the root shell that names the agent is not the agent", commandRunsAgent("/usr/bin/zsh -f -ic claude; exec zsh -i", "claude") === false);
+  check("current npm Pi package", commandRunsAgent("node /u/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js", "pi"));
   check("native claude binary", commandRunsAgent("/home/u/.local/share/claude/versions/2.1.170 --resume x", "claude"));
   check("grok binary", commandRunsAgent("/home/u/.grok/downloads/grok-1.2.3 --resume x", "grok"));
   check("an MCP server is not codex", commandRunsAgent("node /srv/mcp/index.js", "codex") === false);

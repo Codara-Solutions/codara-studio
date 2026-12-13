@@ -317,8 +317,12 @@ export function startupCommandRunsClaude(command: string | null | undefined): bo
  * imported pull request checkout refuses them like the managed ones.
  */
 export function startupCommandRunsUserAgent(command: string | null | undefined): boolean {
+  return startupUserAgent(command) !== undefined;
+}
+
+export function startupUserAgent(command: string | null | undefined) {
   const first = command?.trim().split(/\s+/, 1)[0]?.replace(/^["']|["']$/g, "");
-  if (!first) return false;
+  if (!first) return undefined;
   const name = posix.basename(first.replaceAll("\\", "/")).toLowerCase().replace(/\.(?:exe|cmd)$/, "");
-  return name === "agy" || name === "pi";
+  return name === "agy" ? "antigravity" : name === "pi" ? "pi" : undefined;
 }

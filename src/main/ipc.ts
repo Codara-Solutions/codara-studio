@@ -3563,6 +3563,7 @@ export function registerIpc(): void {
   registerCpuDrawingHintIpc(handle);
   // Agent CLI updates (agent-cli-updates/): Settings and the worker picker.
   const agentCliUpdates = () => import("./agent-cli-updates");
+  handle("agentCliUpdates:installed", async () => (await agentCliUpdates()).installedAgentTools());
   handle("agentCliUpdates:status", async () => (await agentCliUpdates()).agentCliUpdatesStatus());
   handle("agentCliUpdates:check", async () => (await agentCliUpdates()).checkAgentCliUpdates());
   handle("agentCliUpdates:update", async (_event, tool: unknown) => (await agentCliUpdates()).updateAgentCli(tool));

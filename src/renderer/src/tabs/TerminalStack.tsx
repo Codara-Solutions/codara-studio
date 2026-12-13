@@ -75,6 +75,7 @@ import {
   type TerminalPaneDragState,
 } from "./terminalDrag";
 import {
+  ANTIGRAVITY_LAUNCH_COMMAND,
   CLAUDE_LAUNCH_COMMAND,
   CODEX_LAUNCH_COMMAND,
   GROK_LAUNCH_COMMAND,
@@ -82,6 +83,7 @@ import {
   workerSessionsRuntime,
 } from "../workers/launch-commands";
 import { offerWorkerSessions } from "../components/session-search/sessionSearchStore";
+import { useInstalledAgentTools } from "../components/agent-cli-updates/useInstalledAgentTools";
 
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
@@ -2813,7 +2815,7 @@ export function PaneDragHandle({ payload }: { payload: TerminalPaneDragPayload }
   );
 }
 
-type AddPaneKind = "shell" | "claude" | "codex" | "grok" | "pi";
+type AddPaneKind = "shell" | BrandRuntime;
 
 // Polished popover anchored to the toolbar's + button. The shell entry is the
 // default smart-add behavior (split the most spacious leaf); the worker
@@ -2827,6 +2829,7 @@ const AddPaneMenu = React.forwardRef<
     paneCwd?: string;
   }
 >(function AddPaneMenu({ onPick, position, paneCwd }, ref) {
+  const installed = useInstalledAgentTools(!paneCwd || !isRemotePath(paneCwd));
   const whereChoices = useWhereChoices(paneCwd);
   const [whereId, setWhereId] = useState("here");
   const where = whereChoices.find((choice) => choice.id === whereId) ?? null;
@@ -2842,7 +2845,7 @@ const AddPaneMenu = React.forwardRef<
     title: string;
     hint: string;
     command?: string;
-    accent: "shell" | "claude" | "codex" | "grok" | "pi";
+    accent: AddPaneKind;
     glyph: React.ReactNode;
   }> = [
     {
@@ -2883,6 +2886,14 @@ const AddPaneMenu = React.forwardRef<
       command: PI_LAUNCH_COMMAND,
       accent: "pi",
       glyph: <RuntimeGlyph runtime="pi" />,
+    },
+    {
+      kind: "antigravity",
+      title: "Antigravity agent",
+      hint: "agent",
+      command: ANTIGRAVITY_LAUNCH_COMMAND,
+      accent: "antigravity",
+      glyph: <RuntimeGlyph runtime="antigravity" />,
     },
   ];
 
@@ -2926,7 +2937,7 @@ const AddPaneMenu = React.forwardRef<
         </div>
       ) : null}
       <div style={{ display: "grid", gap: 1 }}>
-        {items.map((item) => (
+        {items.filter(({ kind }) => kind === "shell" || installed?.includes(kind)).map((item) => (
           <AddPaneMenuItem
             key={item.kind}
             title={item.title}
@@ -2957,7 +2968,7 @@ function AddPaneMenuItem({
   command?: string;
   detail?: string;
   glyph: React.ReactNode;
-  accent: "shell" | "claude" | "codex" | "grok" | "pi";
+  accent: AddPaneKind;
   onClick: () => void;
 }) {
   const [hover, setHover] = useState(false);
@@ -3071,7 +3082,7 @@ function AddPaneMenuItem({
   );
 }
 
-function menuItemTone(accent: "shell" | "claude" | "codex" | "grok" | "pi"): {
+function menuItemTone(accent: AddPaneKind): {
   color: string;
   background: string;
   border: string;

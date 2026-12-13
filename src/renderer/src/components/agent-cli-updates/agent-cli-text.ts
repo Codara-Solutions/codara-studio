@@ -15,18 +15,6 @@ export interface AgentCliMark {
 /** The mark a worker row carries, or null when there is nothing to say. */
 export function agentCliMark(tool: AgentCliToolStatus | null, requestError: string | null = null, pending = false): AgentCliMark | null {
   if (!tool || !tool.installed) return null;
-  if (tool.id === "pi") {
-    if (!tool.version) return null;
-    const pinned = tool.pinnedVersion ?? tool.version;
-    return tool.version === pinned
-      ? { label: `Pinned ${pinned}`, tone: "muted", title: `Pi ${pinned}, the version Codara is tested with. Codara never updates it.`, action: null }
-      : {
-          label: `Pi ${tool.version}`,
-          tone: "warn",
-          title: `Pi ${tool.version} is installed; Codara is tested with ${pinned}.`,
-          action: "settings",
-        };
-  }
   if (requestError) return { label: "Update failed", tone: "danger", title: requestError, action: "settings" };
   // Asked for, and main has not started it yet (another tool is updating first).
   if (pending && !UPDATE_IN_PROGRESS.has(tool.phase)) {
@@ -62,7 +50,6 @@ export function agentCliVersionLine(tool: AgentCliToolStatus, snapshot: Pick<Age
     return "Not installed.";
   }
   const parts = [tool.version ? `v${tool.version}` : "Version unknown"];
-  if (tool.id === "pi") parts.push(`pinned to ${tool.pinnedVersion}`);
   if (tool.installSource) parts.push(tool.installSource);
   return parts.join(" · ");
 }

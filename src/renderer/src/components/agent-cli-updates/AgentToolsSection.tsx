@@ -15,7 +15,7 @@ import {
 } from "./agentCliUpdatesStore";
 
 // Settings › Accounts › Agent tools: each agent CLI's version, its update
-// mark and button, the automatic-update switch, and Pi's pinned version.
+// mark and button, and the automatic-update switch.
 // Hidden in a launch without the update service (test launches).
 export function AgentToolsSection() {
   const snapshot = useAgentCliUpdates();
@@ -43,7 +43,7 @@ export function AgentToolsSection() {
     >
       <ToggleRow
         title="Update automatically"
-        desc="Studio updates Claude Code, Codex and Grok when idle and rolls back a failed update. Bundled Pi updates with Studio. To update Antigravity, run agy update in a terminal."
+        desc="Studio updates supported tools when their sessions end. It never installs missing tools automatically."
         {...bindToggle("agentCliAutoUpdate", preferences, setPreference)}
       />
       {snapshot.tools.map((tool) => (
@@ -71,21 +71,17 @@ function statusTone(tool: AgentCliToolStatus): "danger" | "warn" | "info" | "ok"
 function AgentToolRow({ tool, versionLine }: { tool: AgentCliToolStatus; versionLine: string }) {
   const { pending, error } = useAgentCliRequest(tool.id);
   const working = UPDATE_IN_PROGRESS.has(tool.phase);
-  const pi = tool.id === "pi";
   const title = (
     <span className="agent-tool-row__title">
       {tool.label}
       {tool.updateAvailable && !working ? <span className="spark-badge is-accent">Update available</span> : null}
-      {pi && tool.installed ? <span className="spark-badge">Pinned</span> : null}
     </span>
   );
-  const status = pi
-    ? "Codara keeps Pi on the version it is tested with and never updates it."
-    : tool.updateAvailable
-      ? `Version ${tool.latestVersion} is out.`
-      : tool.installed && tool.latestVersion && tool.phase === "idle" && !tool.message
-        ? "Up to date."
-        : null;
+  const status = tool.updateAvailable
+    ? `Version ${tool.latestVersion} is out.`
+    : tool.version && tool.latestVersion && tool.phase === "idle" && !tool.message
+      ? "Up to date."
+      : null;
   const desc = (
     <>
       <span className="agent-tool-row__line agent-tool-row__version">{versionLine}</span>

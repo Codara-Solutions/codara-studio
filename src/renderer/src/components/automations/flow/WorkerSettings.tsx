@@ -71,7 +71,7 @@ export function WorkerSettings({ worker, onChange }: {
       <span className="automation-quiet">
         {harness === "antigravity" && known ? `${model}. ` : ""}
         {!harness ? "This automation keeps its original bundled worker until you choose a CLI."
-          : harness === "pi" ? "Uses your Pi settings and sign-in. If pi is missing, Studio runs the bundled Pi CLI."
+          : harness === "pi" ? "Uses your installed Pi CLI, settings and sign-in."
           : "Uses the CLI’s sign-in and permissions. A task needing approval may stop."}
       </span>
     </div>

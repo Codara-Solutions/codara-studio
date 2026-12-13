@@ -332,6 +332,7 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     CODARA_E2E_SEED_TERMINAL: "0",
     CODARA_E2E_BIN_CODEX: codex,
     CODARA_E2E_BIN_CLAUDE: join(fixture.binDir, "claude"),
+    SPARK_DISABLE_RUNTIMES: "grok,pi,antigravity",
   });
   try {
     await page.setViewportSize({ width: 1400, height: 875 });
@@ -340,6 +341,7 @@ process.stdin.on("data", bytes => log(bytes.toString()));
     const home = page.locator(".session-launcher");
     await expect(home.locator(".session-recent")).toHaveCount(3, { timeout: 30_000 });
     const agents = home.getByRole("group", { name: "Start with an agent" }).getByRole("button");
+    await expect(agents).toHaveText(["Claude Code", "Codex"]);
     const checkout = home.getByRole("button", { name: /Checkout rollout plan/ });
     await expect(checkout).toContainText("Claude Code · feat/new-checkout");
     expect(await agents.evaluateAll((items) => new Set(items.map((item) => item.getBoundingClientRect().top)).size)).toBe(1);

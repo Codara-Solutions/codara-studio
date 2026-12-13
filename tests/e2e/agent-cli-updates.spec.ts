@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // Agent CLI updates in the UI: the Update button in
-// Settings › Accounts › Agent tools, the automatic-update switch and Pi's
-// pinned version. The service is the real one on scripted tools
+// Settings › Accounts › Agent tools, and the automatic-update switch.
+// The service is the real one on scripted tools
 // (CODARA_FAKE_AGENT_CLI_UPDATES=1, src/main/agent-cli-updates/fake.ts): no
 // network and no real CLI. SPARK_AGENT_CLI_SHOTS=<dir> saves each state at
 // the minimum and the default width, in a light and a dark theme.
@@ -25,7 +25,7 @@ type FakeControls = {
 const WIDTHS = [720, 1280] as const;
 
 for (const theme of ["codara-daylight", "codara-classic"] as const) {
-  test(`agent tools show updates, update, roll back and keep Pi pinned (${theme})`, async ({}, testInfo) => {
+  test(`agent tools update installed CLIs and roll back failed versions (${theme})`, async ({}, testInfo) => {
     test.setTimeout(120_000);
     const root = await mkdtemp(join(tmpdir(), "codara-agent-cli-updates-"));
     const userDataDir = join(root, "user-data");
@@ -78,11 +78,11 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await section.scrollIntoViewIfNeeded();
       const row = (label: string) => section.locator(`[data-setting-anchor="${label}"]`);
 
-      // 1. Up to date, Pi pinned.
+      // 1. Up to date.
       await expect(row("Claude Code")).toContainText("v2.1.327 · native installer");
       await expect(row("Claude Code")).toContainText("Up to date.");
-      await expect(row("Pi")).toContainText("v1.7.0 · pinned to 1.7.0");
-      await expect(row("Pi")).toContainText("never updates it");
+      await expect(row("Pi")).toContainText("v1.7.0 · npm");
+      await expect(row("Antigravity")).toContainText("v1.5.0 · native installer");
       await expect(row("Pi").getByRole("button")).toHaveCount(0);
       await expect(section.getByRole("switch", { name: "Update automatically" })).not.toBeChecked();
       await capture(page, section, shots, theme, "1-up-to-date");
@@ -148,6 +148,8 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       // 5. The switch on, a Codex session running: Codex waits, Grok is never run.
       await fake((c) => {
         c.latest.codex = "0.172.0";
+        c.latest.pi = "1.7.1";
+        c.latest.antigravity = "1.5.1";
         c.live.codex = 2;
       });
       await section.getByRole("button", { name: "Check now" }).click();
@@ -156,6 +158,12 @@ for (const theme of ["codara-daylight", "codara-classic"] as const) {
       await expect(row("Codex")).toContainText("Waiting: 2 Codex sessions are running. It updates once they end.");
       await expect(row("Codex").getByRole("button", { name: "Cancel" })).toBeVisible();
       expect(await fake((c) => c.tools.grok.version)).toBe("1.0.46");
+      await expect(row("Pi")).toContainText("Updated from 1.7.0 to 1.7.1.");
+      await expect(row("Antigravity")).toContainText("Updated from 1.5.0 to 1.5.1.");
+      await fake((c) => { delete c.tools.pi; });
+      await section.getByRole("button", { name: "Check now" }).click();
+      await expect(row("Pi")).toContainText("Not installed.");
+      await expect(row("Pi").getByRole("button")).toHaveCount(0);
       await capture(page, section, shots, theme, "5-waiting");
     } finally {
       await app?.close().catch(() => undefined);

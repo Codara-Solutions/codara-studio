@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import { useInstalledAgentTools } from "../agent-cli-updates/useInstalledAgentTools";
 import { normalizeSessionSearchPreferences, relativeAge, SESSION_SEARCH_AGENT_LABEL, type SessionSearchHit } from "@shared/session-search";
 import { usePreferences } from "../../preferences/usePreferences";
 import type { PickerHints } from "../../tabs/TabBar";
@@ -79,6 +80,8 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
   onClose?: () => void;
 }) {
   const host = useSessionSearchHost();
+  const installed = useInstalledAgentTools(Boolean(cwd));
+  const agents = AGENTS.filter(([id]) => installed?.includes(id));
   const rows = useRecents(draft ? null : cwd);
   const heading = draft ? "Choose an agent" : "Start a session";
   const hint = !cwd ? "Remote agents open in Terminal."
@@ -86,10 +89,16 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
     : draft ? "Review the draft in Chat before sending it." : null;
   const dialog = useRef<HTMLDialogElement>(null);
   const first = useRef<HTMLButtonElement>(null);
+  const choices = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // Keep arrow shortcuts available while discovery runs. Respect focus if
+    // the user already moved to another control before the result arrived.
+    if (document.activeElement === choices.current) first.current?.focus({ preventScroll: true });
+  }, [agents.length]);
   useLayoutEffect(() => {
     const node = dialog.current;
     node?.showModal();
-    if (node) first.current?.focus({ preventScroll: true });
+    if (node) (first.current ?? choices.current)?.focus({ preventScroll: true });
     return () => node?.close();
   }, []);
   function choose(action: () => void) {
@@ -113,8 +122,10 @@ export default function SessionLauncher({ cwd, draft, hints, onStart, onShell, o
         )}
       </header>
       {hint && <p>{hint}</p>}
-      <div className="session-agents" role="group" aria-label="Start with an agent">
-        {AGENTS.map(([agent, command], index) => (
+      {!agents.length && <p role="status">{installed ? "No local agent CLIs found." : "Checking installed agents…"}</p>}
+      <div ref={choices} tabIndex={-1} className="session-agents" role="group" aria-label="Start with an agent"
+        style={agents.length ? { gridTemplateColumns: `repeat(${agents.length}, minmax(0, 1fr))` } : undefined}>
+        {agents.map(([agent, command], index) => (
           <button type="button" key={agent} ref={index === 0 ? first : null} className="session-choice"
             onClick={() => choose(() => onStart(command))}>
             <SessionAgentMark agent={agent} size={22} />

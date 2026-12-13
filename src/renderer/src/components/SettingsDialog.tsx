@@ -2829,7 +2829,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
         ) : overview ? (
           <SettingRow
             title="Pi runtime"
-            desc="Studio can start bundled Pi in local bash, zsh, sh and fish shells."
+            desc="Pi sessions use the CLI installed on this computer."
           >
             <PiRuntimeInstallRow
               expectedVersion={overview.runtimeExpectedVersion}
@@ -2857,9 +2857,7 @@ export function AccountsSettings({ guided = false, onBusyChange }: {
 }
 
 /**
- * The missing-runtime state. Cora runs on the Pi the user installed (the
- * same `pi` their terminals run), so this row makes installing it a single
- * click; updating it later is the user's own `npm install -g`.
+ * Installing a missing CLI always requires an explicit click.
  */
 function PiRuntimeInstallRow({
   expectedVersion,
@@ -2890,7 +2888,7 @@ function PiRuntimeInstallRow({
             (recommended
               ? runtimeError && !/not installed/i.test(runtimeError)
                 ? `${runtimeError} Studio uses its built-in Pi ${bundledVersion} for account tools.`
-                : `Studio includes Pi ${bundledVersion}. Install Pi ${expectedVersion} or newer to run pi outside Studio.`
+                : `Install Pi ${expectedVersion} or newer for local Pi sessions. Studio's internal Pi ${bundledVersion} supports account tools.`
               : runtimeError ||
                 `Install Pi ${expectedVersion} or newer to enable Studio account tools.`)}
         </span>
