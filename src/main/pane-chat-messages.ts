@@ -15,12 +15,14 @@ import { endsWithNewlineAt, readJsonlLines } from "./session-search/jsonl-reader
 import { initialTranscriptState, type IndexedMessage } from "./session-search/transcript-parsers";
 
 const READ_LIMIT = 4 * 1024 * 1024;
+const RECOVERY_LIMIT = 6 * READ_LIMIT;
 const CODEX_DAY_FILE = /[\\/]sessions[\\/]\d{4}[\\/]\d\d[\\/]\d\d[\\/][^\\/]+$/;
 interface History {
   offset: number;
   boundary: string;
   entries: TranscriptEntry[];
   fromStart: boolean;
+  expanded: boolean;
   header: boolean;
   snapshot: PaneTranscript;
 }
@@ -113,18 +115,28 @@ async function readHistory(
   fromStart = boundHistory(entries) && fromStart;
   const header = state.sessionId === sessionId || !!(append && previous.header);
   const snapshot = projectHistory(entries, fromStart && offset === size && (header || entries.some(entry => entry.message)));
-  return { entries, fromStart, header, offset, boundary: await boundary(path, offset), snapshot };
+  const expanded = append ? previous.expanded : budget > READ_LIMIT;
+  return { entries, fromStart, expanded, header, offset, boundary: await boundary(path, offset), snapshot };
 }
 
-async function readSnapshot(path: string, runtime: FileRuntime, sessionId: string): Promise<PaneTranscript | null> {
+async function readSnapshot(path: string, runtime: FileRuntime, sessionId: string, focused = false): Promise<PaneTranscript | null> {
   const file = await stat(path);
   if (!file.isFile() || !file.size) return null;
   const key = JSON.stringify([path, runtime, sessionId]);
   const prior = tails.get(key);
-  if (prior && unchanged(prior.file, file)) return prior.history?.snapshot ?? null;
+  const cached = prior && unchanged(prior.file, file);
   const growing = prior && prior.file.dev === file.dev && prior.file.ino === file.ino && file.size > prior.file.size;
-  const history = await readHistory(path, runtime, sessionId, file.size, growing ? prior.history ?? undefined : undefined);
+  let history = cached ? prior.history : await readHistory(path, runtime, sessionId, file.size, growing ? prior.history ?? undefined : undefined);
+  // A single tool call can crowd every request out of the normal tail. Only
+  // recover sparse histories on focus, once per file even as it grows.
+  if (focused && history && !history.expanded && !history.fromStart &&
+      (file.size > READ_LIMIT || runtime === "codex" && history.header) &&
+      history.snapshot.messages.filter((m) => m.role === "user").length < 4) {
+    history = await readHistory(path, runtime, sessionId, file.size, undefined, RECOVERY_LIMIT);
+  } else if (cached) return history?.snapshot ?? null;
   if (!unchanged(file, await stat(path))) return null;
+  const newer = tails.get(key);
+  if (newer?.history?.expanded && unchanged(newer.file, file)) return newer.history.snapshot;
   if (history) sources.set(history.snapshot.messages, { path, file });
   tails.delete(key);
   if (tails.size >= 24) tails.delete(tails.keys().next().value!);
@@ -168,11 +180,11 @@ async function livePath(paneId: string, runtime: FileRuntime, id: string): Promi
 }
 
 export async function paneTranscript(
-  paneId: string, runtime: PublicAgentRuntime, sessionId: string,
+  paneId: string, runtime: PublicAgentRuntime, sessionId: string, focused = false,
 ): Promise<PaneTranscript | null> {
   if (runtime === "antigravity" || !isSafeSessionId(sessionId)) return null;
   const path = await livePath(paneId, runtime, sessionId).catch(() => null);
-  return path ? readSnapshot(path, runtime, sessionId).catch(() => null) : null;
+  return path ? readSnapshot(path, runtime, sessionId, focused).catch(() => null) : null;
 }
 
 /** A shared daemon owns the descriptors for a Codex TUI launched with resume. */
@@ -186,5 +198,5 @@ export async function newestResumedRollout(paneId: string, sessionId: string): P
 export async function paneChatMessages(
   paneId: string, runtime: PublicAgentRuntime, sessionId: string,
 ): Promise<IndexedMessage[]> {
-  return (await paneTranscript(paneId, runtime, sessionId))?.messages ?? [];
+  return (await paneTranscript(paneId, runtime, sessionId, true))?.messages ?? [];
 }

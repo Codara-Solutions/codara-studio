@@ -49,7 +49,7 @@ const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
 
 /** When the pane last had a report, or a question the user typed: it is as recent as either. */
 function lastActive(pane: CatchUpPane): number {
-  return Math.max(pane.updatedAt, catchUpAskedAt(pane), pane.pin?.at ?? 0);
+  return Math.max(pane.updatedAt, catchUpAskedAt(pane), pane.pin?.at ?? 0, pane.highlights?.at(-1)?.at ?? 0);
 }
 const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const SAVE_MAX_BYTES = 3 * 1024 * 1024;
@@ -67,7 +67,7 @@ export interface CatchUpStoreDeps {
   file: string;
   /** The terminal notifier's report feed (onTerminalAgentReport). */
   subscribe: (listener: (event: TerminalAgentReport) => void) => () => void;
-  messages?: (paneId: string, runtime: CatchUpSession["runtime"], sessionId: string) => Promise<PaneTranscript | null>;
+  messages?: (paneId: string, runtime: CatchUpSession["runtime"], sessionId: string, focused?: boolean) => Promise<PaneTranscript | null>;
   conversation?: (paneId: string) => Promise<string | null>;
   /** A workspace's panes changed because a turn ended or Got it was pressed. */
   changed: (workspaceId: string) => void;
@@ -148,6 +148,12 @@ function cleanPane(pane: CatchUpPane): CatchUpPane {
   if (clean.transcriptMarks !== undefined && (!Array.isArray(clean.transcriptMarks) || clean.transcriptMarks.length > 40 ||
       !clean.transcriptMarks.every((id) => typeof id === "string" && /^\d{1,16}:[ua]:[\w-]{16}$/.test(id)))) {
     delete clean.transcriptMarks;
+  }
+  if (clean.highlights !== undefined && (!Array.isArray(clean.highlights) || clean.highlights.length > 40 ||
+      !clean.highlights.every((line) => line && Number.isFinite(line.at) && (line.kind === "request" || line.kind === "update") &&
+        typeof line.text === "string" && line.text.length <= 320 &&
+        (line.checks === undefined || typeof line.checks === "string" && line.checks.length <= 320)))) {
+    delete clean.highlights;
   }
   if (clean.pin !== undefined) {
     const pin = clean.pin;
@@ -592,8 +598,15 @@ export class CatchUpStore {
     }, 750).unref());
   }
 
+  async refreshVisible(workspaceId: string, paneId: string): Promise<void> {
+    const binding = this.bindings.get(paneId);
+    if (binding?.workspaceId === workspaceId && binding.runtime !== "antigravity") {
+      await this.refresh(paneId, undefined, true);
+    }
+  }
+
   /** A bounded transcript tail fills an empty resume, or a turn without native hooks (Pi and Grok). */
-  async refresh(paneId: string, message?: string | null): Promise<void> {
+  async refresh(paneId: string, message?: string | null, focused = false): Promise<void> {
     const binding = this.bindings.get(paneId);
     if (!this.enabled || !binding) return;
     if (binding.runtime === "antigravity") {
@@ -607,7 +620,7 @@ export class CatchUpStore {
     const ticket = Symbol();
     this.refreshes.set(paneId, ticket);
     const [transcript, { projectTranscript }] = await Promise.all([
-      this.deps.messages(paneId, runtime, sessionId).catch(() => null),
+      this.deps.messages(paneId, runtime, sessionId, focused).catch(() => null),
       import("./catch-up-transcript"),
     ]);
     if (this.refreshes.get(paneId) !== ticket) return;

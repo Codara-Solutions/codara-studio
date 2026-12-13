@@ -151,6 +151,13 @@ export function catchUpSessionKey({ workspaceId, runtime, sessionId }: Pick<Catc
   return JSON.stringify([workspaceId, runtime, sessionId]);
 }
 
+export interface CatchUpHighlight {
+  at: number;
+  kind: "request" | "update";
+  text: string;
+  checks?: string;
+}
+
 export interface CatchUpPane {
   paneId: string;
   workspaceId: string;
@@ -160,6 +167,8 @@ export interface CatchUpPane {
   runtime?: PublicAgentRuntime | null;
   /** Fingerprints of recently observed transcript messages, for verified rewinds after a restart. */
   transcriptMarks?: string[];
+  /** Compact extracts of the same active branch. Never treated as questions or sent to the agent. */
+  highlights?: CatchUpHighlight[];
   /** One replaceable, session-local note, never included in the agent's read tool. */
   pin?: CatchUpPin;
   /** The session identified by the CLI or its restore pointer. */

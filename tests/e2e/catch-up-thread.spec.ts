@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { _electron as electron, type ElectronApplication } from "playwright";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -271,7 +271,10 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await expect.poll(clipboard).toBe("Both checks **passed**.");
     const panel = page.getByTestId("catch-up-panel");
     await expect(panel).toContainText("Check the thread", { timeout: 15_000 });
-    await expect(panel).toContainText("Check project order.");
+    const brief = panel.getByTestId("catch-up-brief");
+    await expect(brief).toContainText("Check project order.");
+    await expect(brief).toContainText("Both checks passed.");
+    await expect(panel.getByTestId("catch-up-exchange")).toHaveCount(0);
     await expect(panel.getByTestId("catch-up-pin")).toContainText("Pinned by Claude");
     await expect(chat.getByRole("button", { name: "Rewind in Terminal" })).toBeVisible();
     await chat.getByRole("button", { name: "Rewind in Terminal" }).click();
@@ -305,6 +308,19 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await composer.fill("Check the empty state.");
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
     await composer.press("Enter");
+    await expect(brief).toContainText("Check the empty state.");
+    await mode.getByText("Terminal", { exact: true }).click();
+    await letGo(page);
+    // Let the submit read finish, then feed progress with no Stop event,
+    // keystroke or Chat polling to help Catch-up.
+    await page.waitForTimeout(1200);
+    await appendFile(transcript, JSON.stringify({
+      type: "assistant", sessionId: parent, timestamp: new Date().toISOString(),
+      message: { role: "assistant", content: [{ type: "text", text: "Found a missing placeholder." }] },
+    }) + "\n");
+    await expect(brief).toContainText("Found a missing placeholder.", { timeout: 15_000 });
+    await mode.getByText("Chat", { exact: true }).click();
+    await expect(reply.last()).toContainText("Found a missing placeholder.");
     await writeFile(join(home, "release.tmp"), "No items yet.");
     await rename(join(home, "release.tmp"), join(home, "release"));
     await expect(reply.last()).toContainText("No items yet.");
@@ -316,6 +332,8 @@ test("Chat and Terminal share the draft, transcript and agent's copyable MCP pin
     await rename(transcript + ".tmp", transcript);
     await input.press("Escape");
     await expect(panel).not.toContainText("Check the empty state.");
+    await expect(brief).not.toContainText("Found a missing placeholder.");
+    await expect(brief.getByRole("button", { name: /earlier update/ })).toHaveCount(0);
     await expect(panel).not.toContainText("Check the thread");
     await expect(panel).toContainText("Check project order.");
     await mode.getByText("Chat", { exact: true }).click();
@@ -380,6 +398,8 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
     await test.step("the brief's answer starts the thread, with no prompt of his", async () => {
       await page.getByRole("tab", { name: /Release helper/ }).click();
       await letGo(page);
+      await panel.getByRole("button", { name: "Turn details" }).click({ timeout: 30_000 });
+      await letGo(page);
       await expect(answers).toHaveCount(1, { timeout: 30_000 });
       await expect(panel.getByTestId("catch-up-prompt")).toHaveCount(0);
       await expect(answers.first().locator(".catch-up__verdict strong")).toHaveText("Read the checklist: the release has four steps.");
@@ -412,7 +432,7 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
     });
     await shot(page, "1-plus-new");
 
-    await test.step("an ask is a Your move card; nothing in the panel is a button", async () => {
+    await test.step("a Your move card keeps the actual reply in the terminal", async () => {
       await type("Can version 2.5 go out today?");
       await letGo(page);
       await answer("**Changed**\n- Built version 2.5 and ran the checks\n\n**Need from you**\n1. Approve the release of 2.5? It restarts the service once, about a minute.");
@@ -421,7 +441,8 @@ test("the focused tab's thread: one answer per question, + New for a wake-up, Yo
       await expect(panel.getByTestId("catch-up-count")).toHaveText("1");
       await expect(answers.last()).toHaveAttribute("data-state", "asked");
       await expect(answers.last().locator(".catch-up__verdict strong")).toHaveText("Built version 2.5 and ran the checks");
-      await expect(panel.locator(".catch-up__body button, .catch-up__body textarea, .catch-up__body input")).toHaveCount(0);
+      await expect(panel.locator(".catch-up__move button, .catch-up__body textarea, .catch-up__body input")).toHaveCount(0);
+      await expect(panel.getByRole("button", { name: "Back to brief" })).toHaveCount(1);
     });
     await shot(page, "2-open-ask");
 
@@ -480,6 +501,8 @@ test("back after a while: what came meanwhile, New since you looked, and a press
 
     await page.getByRole("tab", { name: /Release helper/ }).click();
     await letGo(page);
+    await panel.getByRole("button", { name: "Turn details" }).click({ timeout: 30_000 });
+    await letGo(page);
     await expect(answers).toHaveCount(1, { timeout: 30_000 });
     const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
     await input.focus();
@@ -497,6 +520,9 @@ test("back after a while: what came meanwhile, New since you looked, and a press
       // Twelve minutes later by the window's clock.
       await page.clock.setFixedTime(Date.now() + 12 * 60_000);
       await page.getByRole("tab", { name: /Release helper/ }).click();
+      await letGo(page);
+      await expect(panel.getByTestId("catch-up-brief")).toContainText("Version 2.5 is live");
+      await panel.getByRole("button", { name: "Turn details" }).click();
       await letGo(page);
       const away = panel.getByTestId("catch-up-away");
       await expect(away).toBeVisible({ timeout: 20_000 });

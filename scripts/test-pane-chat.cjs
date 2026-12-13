@@ -133,6 +133,18 @@ async function checkHistory(runtime, file) {
     record.transcriptPath = file;
   };
   if (runtime === "codex") {
+    // The usual 4 MiB read would start inside these tools, hiding the
+    // request even though the assistant is still working on it.
+    const bulk = Array.from({ length: 520 }, () => toolOutput);
+    write(user("older"), assistant("earlier result"), user("still working"), ...bulk, assistant("progress"));
+    const partial = await read();
+    assert.equal(partial.complete, false);
+    assert.deepEqual(texts(partial.messages), ["progress"]);
+    assert.deepEqual(texts(await paneChatMessages("demo", runtime, id)), ["older", "earlier result", "still working", "progress"]);
+    const recovered = await expect(["older", "earlier result", "still working", "progress"]);
+    assert.equal(await paneTranscript("demo", runtime, id, true), recovered, "a second visible read uses the cache");
+    append(assistant("next progress"));
+    await expect(["older", "earlier result", "still working", "progress", "next progress"]);
     const rollback = num_turns => ({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns } });
     write(user("keep"), assistant("kept"), user("first"), assistant("progress"), assistant("done"),
       user("second"), { type: "event_msg", payload: { type: "user_message", message: "second" } });

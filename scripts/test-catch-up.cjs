@@ -1379,6 +1379,45 @@ test("a bounded transcript tail fills a resume; a late response cannot overwrite
   assert.equal(store.list()[0].questions.length, 1);
 });
 
+test("a running Codex turn updates its brief before completion, even with multiple follow-ups", async ({ store: mod, temp }) => {
+  const messages = [
+    { role: "user", text: "Check the plan.", at: MIN },
+    { role: "assistant", text: "I found a stale link. I will check it.", at: 2 * MIN },
+  ];
+  let reads = 0;
+  let changes = 0;
+  const store = new mod.CatchUpStore({
+    file: path.join(temp, "progress.json"), subscribe: () => () => {}, now: () => 10 * MIN, changed: () => changes++,
+    messages: async () => { reads++; return { messages, complete: true, removed: [] }; },
+  });
+  store.setEnabled(true);
+  store.sync("ws", [{ paneId: "p", tabId: "t", tabTitle: "Plan", catchUpSession: { runtime: "codex", sessionId: "plan" } }]);
+  await new Promise(setImmediate);
+  const initial = changes;
+  const brief = () => store.list("ws")[0].highlights;
+  messages.push(
+    { role: "user", text: "Also check the dates.", at: 3 * MIN },
+    { role: "user", text: "Check the plan.", at: 4 * MIN },
+    { role: "assistant", text: "No new results.", at: 5 * MIN },
+    { role: "assistant", text: "**Changed**\nFixed the dates. More details.\n\n**Verified**\n12 checks passed.", at: 6 * MIN },
+  );
+  await store.refreshVisible("different", "p");
+  assert.equal(reads, 1);
+  await store.refreshVisible("ws", "p");
+  assert.equal(changes, initial + 1);
+  assert.deepEqual(brief().map((entry) => entry.text), [
+    "Check the plan.", "I found a stale link.", "Also check the dates.", "Check the plan.", "Fixed the dates.",
+  ]);
+  assert.equal(brief().at(-1).checks, "12 checks passed.");
+  assert.equal(store.list()[0].asked.length, 1, "interim messages are not final exchanges");
+  await store.refreshVisible("ws", "p");
+  assert.equal(changes, initial + 1, "unchanged snapshots do not wake the renderer");
+  messages.splice(3);
+  await store.refresh("p");
+  assert.equal(brief().at(-1).text, "Also check the dates.");
+  assert.equal(brief().length, 3);
+});
+
 test("a resumed Codex prompt is not counted twice on completion, even a minute later", async ({ store: mod, temp }) => {
   const file = path.join(temp, "echo.json");
   const messages = [{ role: "user", text: "Which beds?", at: 2 * MIN }];

@@ -303,6 +303,39 @@ test("switching tabs follows focus, an editor gets the workspace overview, press
   await page.close();
 });
 
+test("a brief puts the decision first, opens earlier updates on demand and jumps to their source", async (browser, directory) => {
+  const highlights = [
+    { kind: "request", text: "Check the layout.", at: now - 7 * MIN },
+    { kind: "update", text: "Found a clipped row.", at: now - 6 * MIN },
+    { kind: "request", text: "Please include the split pane.", at: now - 5 * MIN },
+    { kind: "update", text: "The last row now fits.", checks: "Six sizes passed.", at: now - 4 * MIN },
+  ];
+  const page = await openPage(browser, directory, [
+    { ...pane("a", A, [ASK]), runtime: "codex", highlights },
+    { ...pane("b", B), runtime: "antigravity" },
+  ]);
+  const brief = page.getByTestId("catch-up-brief");
+  await brief.waitFor({ timeout: 5000 });
+  assert.equal(await page.getByTestId("catch-up-exchange").count(), 0);
+  assert.match(await brief.innerText(), /Six sizes passed\./);
+  assert.match(await brief.innerText(), /Please include the split pane\./);
+  assert.doesNotMatch(await brief.innerText(), /Found a clipped row/);
+  assert.ok(await page.getByTestId("catch-up-move").evaluate((node) =>
+    node.getBoundingClientRect().top < document.querySelector(".catch-up__brief").getBoundingClientRect().top));
+  await brief.getByRole("button", { name: "Show 1 earlier update" }).click();
+  await brief.getByText("Found a clipped row.").click();
+  assert.deepEqual(await page.evaluate(() => window.__reveals), [["pane-a", ["Found a clipped row."]]]);
+  await page.getByText("Turn details").click();
+  await page.getByText("Did the release work?").waitFor({ timeout: 5000 });
+  await page.evaluate(() => window.__focus("pane-b"));
+  await brief.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5000 });
+  assert.doesNotMatch(await brief.innerText(), /clipped row|split pane/);
+  await page.evaluate(() => window.__focus("pane-a"));
+  await brief.getByRole("button", { name: "Show 1 earlier request" }).click();
+  await brief.getByText("Check the layout.").waitFor({ timeout: 5000 });
+  await page.close();
+});
+
 test("a split and chat follow focus even while held, including same-pane replacement and a moved session's visit", async (browser, directory) => {
   const leaf = (id, session, view) => ({ kind: "leaf", paneId: id, agentView: view, agentSession: { runtime: "pi", sessionId: session, active: true } });
   const tab = (a, b) => [{ kind: "terminal", id: "split", title: "Work", root: { kind: "split", a, b } }];
@@ -314,7 +347,7 @@ test("a split and chat follow focus even while held, including same-pane replace
   await page.locator('[data-testid="catch-up-thread"]').hover();
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, second));
   await page.getByText("Rename parseRow to readRow.").waitFor({ timeout: 5_000 });
-  await page.locator('[data-testid="catch-up-away"]').waitFor({ timeout: 5_000 });
+  await page.getByTestId("catch-up-brief").getByText("1 new").first().waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("Did the release work?").count(), 0);
   await page.evaluate((tabs) => window.__focus("pane-b", tabs), tab(first, leaf("pane-b", "fresh", "terminal")));
   await page.locator('[data-testid="catch-up-calm"]').waitFor({ timeout: 5_000 });
