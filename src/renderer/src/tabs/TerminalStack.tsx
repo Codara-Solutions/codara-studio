@@ -1189,6 +1189,36 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
         // leaf is in displayRoot unless it's the removed drag source); guard
         // anyway so a transient mismatch parks rather than throws.
         const placeOffScreen = isParkedDragged || (!flowRect && !isZoomed);
+        const paneControls = !placeOffScreen && !workerTerminal ? (
+          <PaneToolbar
+            dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
+            viewSwitch={switchable ? {
+              chat,
+              agents: !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
+                ? { paneId: leaf.paneId, sessionId, runtime } : null,
+              worker: workerChip ?? null,
+              toggle: () => {
+                bundle.onActivate();
+                onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
+              },
+            } : null}
+            onSmartAdd={bundle.onSmartAdd}
+            paneCwd={leaf.cwd}
+            onSplitRight={bundle.onSplitRight}
+            onSplitDown={bundle.onSplitDown}
+            onCopyContext={() => void copyTerminalContext(leaf.paneId)}
+            onClose={bundle.onClose}
+            onToggleZoom={bundle.onToggleZoom}
+            isZoomed={isZoomed}
+            visible={visible && !isHiddenByZoom}
+            keepAwake={
+              leaf.agentSession?.sessionId || workerChip
+                ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
+                : null
+            }
+            sleepNow={sleepNowFor(leaf, bundle)}
+          />
+        ) : null;
         // Zoomed pane occupies the full tab area; everything else stays
         // mounted but is hidden so its xterm/PTY survives the toggle.
         const renderRect = isZoomed ? FULL_RECT : (flowRect ?? FULL_RECT);
@@ -1418,10 +1448,12 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             {runtime && (leaf.agentView || !remote && !IS_WINDOWS) ? (
               <React.Suspense fallback={null}>
                 {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
+                  paneControls={chat ? paneControls : null}
                   visible={chat && visible && !placeOffScreen && !isHiddenByZoom} open={chat}
                   onUserInput={bundle.onUserInput} onTerminal={() => onPaneAgentView(leaf.paneId, "terminal")} />
                 : <PaneChat
                   key={runtime}
+                  paneControls={chat ? paneControls : null}
                   cwd={leaf.cwd}
                   paneId={leaf.paneId}
                   runtime={runtime}
@@ -1441,36 +1473,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
             ) : !placeOffScreen && !workerTerminal && !switchable && workerChip ? (
               <WorkerChip worker={workerChip} />
             ) : null}
-            {!placeOffScreen && !workerTerminal ? (
-              <PaneToolbar
-                dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
-                viewSwitch={switchable ? {
-                  chat,
-                  agents: !remote && visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
-                    ? { paneId: leaf.paneId, sessionId, runtime } : null,
-                  worker: workerChip ?? null,
-                  toggle: () => {
-                    bundle.onActivate();
-                    onPaneAgentView(leaf.paneId, chat ? "terminal" : "chat");
-                  },
-                } : null}
-                onSmartAdd={bundle.onSmartAdd}
-                paneCwd={leaf.cwd}
-                onSplitRight={bundle.onSplitRight}
-                onSplitDown={bundle.onSplitDown}
-                onCopyContext={() => void copyTerminalContext(leaf.paneId)}
-                onClose={bundle.onClose}
-                onToggleZoom={bundle.onToggleZoom}
-                isZoomed={isZoomed}
-                visible={visible && !placeOffScreen}
-                keepAwake={
-                  leaf.agentSession?.sessionId || workerChip
-                    ? { pinned: leaf.keepAwake === true, onToggle: () => bundle.onKeepAwake(leaf.keepAwake !== true) }
-                    : null
-                }
-                sleepNow={sleepNowFor(leaf, bundle)}
-              />
-            ) : null}
+            {!chat && paneControls}
             {!placeOffScreen && !workerTerminal && !overlay && leaf.hibernation ? (
               <React.Suspense fallback={null}>
                 <SleepingPaneCard
@@ -2596,9 +2599,15 @@ function PaneToolbar({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const plusRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const moreRef = useRef<HTMLButtonElement | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const chat = viewSwitch?.chat;
 
   useEffect(() => {
-    if (!visible) setMenuOpen(false);
+    if (!visible) {
+      setMenuOpen(false);
+      setMoreOpen(false);
+    }
   }, [visible]);
 
   useEffect(() => {
@@ -2638,38 +2647,77 @@ function PaneToolbar({
   // Close on outside click / Escape. The menu is portaled out of the floating
   // toolbar, so both DOM islands count as inside.
   useEffect(() => {
-    if (!menuOpen) return;
-    const onDown = (e: MouseEvent) => {
+    if (!menuOpen && !moreOpen) return;
+    const onDown = (e: Event) => {
       if (
         e.target instanceof Node &&
         !wrapRef.current?.contains(e.target) &&
+        !moreRef.current?.contains(e.target) &&
         !menuRef.current?.contains(e.target)
       ) {
         setMenuOpen(false);
+        setMoreOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMenuOpen(false);
+      if (e.key !== "Escape") return;
+      if (menuOpen) {
+        setMenuOpen(false);
+        if (moreOpen) plusRef.current?.focus();
+      } else {
+        setMoreOpen(false);
+        moreRef.current?.focus();
+      }
     };
-    document.addEventListener("mousedown", onDown);
+    document.addEventListener("pointerdown", onDown, true);
+    if (moreOpen) document.addEventListener("focusin", onDown, true);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("focusin", onDown, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, [menuOpen]);
+  }, [menuOpen, moreOpen]);
 
+  const switchButton = viewSwitch && (
+    <span role="group" aria-label="Agent view" className="pane-view-switch" style={{ display: "flex", alignItems: "center" }}>
+      <ToolbarButton title={viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"} onClick={viewSwitch.toggle}>
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+          strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
+          {viewSwitch.chat ? (
+            <>
+              <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+              <path d="m4.5 6 2 2-2 2m4.5 0h2.5" />
+            </>
+          ) : <path d="M5 12.25 1.75 14V5A2.5 2.5 0 0 1 4.25 2.5h7.5a2.5 2.5 0 0 1 2.5 2.5v4.75a2.5 2.5 0 0 1-2.5 2.5Z" />}
+        </svg>
+        {viewSwitch.chat && <span>Terminal</span>}
+      </ToolbarButton>
+    </span>
+  );
   return (
-    <div className="spark-pane-controls">
-      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} />}
+    <div className={chat ? "pane-chat-tools" : "spark-pane-controls"}>
+      {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} announceOnly={chat} />}
       {viewSwitch?.agents && <React.Suspense fallback={null}>
-        <PaneChatChildren key={JSON.stringify(viewSwitch.agents)} {...viewSwitch.agents} />
+        <PaneChatChildren key={JSON.stringify(viewSwitch.agents)} {...viewSwitch.agents} chat={chat} />
       </React.Suspense>}
-      <div
+      {chat && <>
+        {switchButton}
+        <button ref={moreRef} type="button" className="spark-icon-btn" title="More pane actions"
+          aria-label="More pane actions" aria-expanded={moreOpen}
+          onClick={() => { setMenuOpen(false); setMoreOpen(open => !open); }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+            <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
+          </svg>
+        </button>
+      </>}
+      {(!chat || moreOpen) && <div
         ref={wrapRef}
         onMouseDown={stop}
         onPointerDown={stop}
-        className="spark-pane-toolbar"
+        role={chat ? "group" : undefined}
+        aria-label={chat ? "Pane actions" : undefined}
+        className={chat ? "pane-chat-actions spark-glass--strong spark-overlay-surface" : "spark-pane-toolbar"}
         data-menu-open={menuOpen ? "true" : undefined}
       >
         <PaneDragHandle payload={dragPayload} />
@@ -2682,21 +2730,7 @@ function PaneToolbar({
             background: "color-mix(in oklab, var(--rule-soft) 70%, transparent)",
           }}
         />
-        {viewSwitch && (
-          <span role="group" aria-label="Agent view" style={{ display: "flex", alignItems: "center" }}>
-            <ToolbarButton title={viewSwitch.chat ? "Terminal" : IS_WINDOWS ? "Transcript" : "Chat"} onClick={viewSwitch.toggle}>
-              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
-                strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.35" aria-hidden>
-                {viewSwitch.chat ? (
-                  <>
-                    <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
-                    <path d="m4.5 6 2 2-2 2m4.5 0h2.5" />
-                  </>
-                ) : <path d="M5 12.25 1.75 14V5A2.5 2.5 0 0 1 4.25 2.5h7.5a2.5 2.5 0 0 1 2.5 2.5v4.75a2.5 2.5 0 0 1-2.5 2.5Z" />}
-              </svg>
-            </ToolbarButton>
-          </span>
-        )}
+        {!chat && switchButton}
         <ToolbarButton
           ref={plusRef}
           title="Add pane…"
@@ -2760,8 +2794,8 @@ function PaneToolbar({
           />,
           document.body,
         )}
-      </div>
-      {refusal && !sleeping ? <SleepNowNotice message={refusal} onDismiss={() => setRefusal(null)} /> : null}
+      </div>}
+      {refusal && !sleeping ? <SleepNowNotice message={refusal} above={chat} onDismiss={() => setRefusal(null)} /> : null}
       <SleepNowAnnouncer message={sleeping ? null : refusal} />
     </div>
   );
@@ -3471,7 +3505,7 @@ function WorkerPaneHeader({
   );
 }
 
-function PaneAgentStatus({ worker, paneId }: { worker: TerminalLeafWorker; paneId: string }) {
+function PaneAgentStatus({ worker, paneId, announceOnly }: { worker: TerminalLeafWorker; paneId: string; announceOnly?: boolean }) {
   const rewinding = useSyncExternalStore(subscribeRewindStatus, () => worker.runtime === "codex" && isRewinding(paneId));
   const tone = deriveChipTone(worker);
   const agent = worker.runtime ? SESSION_SEARCH_AGENT_LABEL[worker.runtime] : "Agent";
@@ -3479,7 +3513,8 @@ function PaneAgentStatus({ worker, paneId }: { worker: TerminalLeafWorker; paneI
     : worker.runtimeState === "background" ? "In background"
     : tone.status[0].toUpperCase() + tone.status.slice(1);
   return (
-    <span className="spark-pane-agent-status" role="status" aria-label={`${agent.toUpperCase()} ${rewinding ? "rewinding" : tone.status}`}>
+    <span className={announceOnly ? "spark-sr-only" : "spark-pane-agent-status"} role="status"
+      aria-label={`${agent.toUpperCase()} ${rewinding ? "rewinding" : tone.status}`}>
       <span aria-hidden style={{ background: tone.dot, boxShadow: tone.dotGlow }} />
       <strong>{agent}</strong> <span className="spark-pane-state">{status}</span>
     </span>

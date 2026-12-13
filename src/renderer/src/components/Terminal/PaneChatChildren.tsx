@@ -95,7 +95,7 @@ function Delegate({ target, onEdit, close }: { target: PaneChatTarget; onEdit():
   </li>;
 }
 
-function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
+function PaneChatChildren({ paneId, sessionId, runtime, chat }: PaneChatTarget & { chat?: boolean }) {
   const [sessions, setSessions] = useState<PaneChatChild[]>([]);
   const ref = useRef<HTMLDetailsElement>(null);
   const [menu, setMenu] = useState<"roster" | "empty" | "delegate" | null>(null);
@@ -143,6 +143,9 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
   const active = sessions.filter(row => row.status === "starting" || row.status === "working").length;
   const waiting = sessions.filter(row => row.status === "needs_you").length;
   const failed = sessions.filter(row => row.status === "failed").length;
+  const current = chat && count ? sessions.find(row => row.status === "needs_you")
+    ?? sessions.find(row => row.status === "working" || row.status === "starting")
+    ?? sessions.find(row => !row.parent) : null;
   return (
     <details className={"pane-delegates" + (count ? " pane-chat-children" : "")} ref={ref} onToggle={event => {
       setMenu(event.currentTarget.open ? (sessions.length ? "roster" : "empty") : null);
@@ -158,16 +161,22 @@ function PaneChatChildren({ paneId, sessionId, runtime }: PaneChatTarget) {
           event.currentTarget.querySelector("summary")?.focus();
         }
       }}>
-      <summary aria-label={label}
+      <summary aria-label={label} aria-description={current ? current.title + " · " + labels[current.status] : undefined}
         title={sessions.map(row => row.title + " · " + (row.parent ? "Parent" : labels[row.status])).join("\n") || label}>
         <svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" strokeWidth="1.25" aria-hidden>
           <circle cx="4" cy="3" r="2" /><circle cx="12" cy="8" r="2" /><circle cx="4" cy="13" r="2" />
           <path d="M4 5v6M4 6q0 2 3 2h3" />
         </svg>
-        {count || null}<span>{count ? count === 1 ? "subagent" : "subagents" : label}</span>
-        {!!waiting && <b className="needs-you">{waiting} waiting</b>}
+        {current ? <>
+          <span className="pane-agent-name">{current.title}</span>
+          <span className="pane-agent-state" data-state={current.status}>{labels[current.status]}</span>
+          {count > 1 && <span>+{count - 1}</span>}
+        </> : <>
+          {count || null}<span>{count ? count === 1 ? "subagent" : "subagents" : label}</span>
+          {!!waiting && <b className="needs-you">{waiting} waiting</b>}
+        </>}
       </summary>
-      {expanded && <ul className="spark-glass">
+      {expanded && <ul className={chat ? "spark-glass--strong spark-overlay-surface" : "spark-glass"}>
         <li className="roster-head">{delegating ? "Delegate task" : "Agents"}
           {!delegating && <><span>{active} working{failed ? " · " + failed + " failed" : ""}</span>
             <button type="button" onClick={() => setMenu("delegate")}>Delegate</button></>}

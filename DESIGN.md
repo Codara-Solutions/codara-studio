@@ -1043,14 +1043,21 @@ Worktrees, Remove merged worktrees on their own** turns it off (on by default).
 ## Starting an agent session (2026-12)
 
 The New session dialog uses the Resume surface and typography. Etienne picked
-layout A for both views on 13 December. Five quiet agent buttons sit over the
-recent sessions, with a second line for the agent and branch. The tab strip's
-plus menu opens a terminal or a browser. Auto opens the automation list directly.
+layout A for the launcher on 13 December. Agent buttons sit above a search
+across conversation titles and messages. The scope starts at Workspace, with
+Project and All alongside it. The tab strip's plus menu opens a terminal or
+a browser. Auto opens the automation list directly.
 
-In Chat, prompts sit on the right, and replies use the open page. Actions
-follow the reply. A draft warning never repeats the terminal screen. Use a
-single view switch in the floating pane toolbar with a small status dot.
-Keep the full height of the pane available to the terminal.
+Chat starts under the tabs. Prompts sit on the right and replies use the open
+page. Keep work and its results with the reply. Put reports and links ahead
+of missing paths, which share one disclosure. A draft warning never repeats
+the terminal screen.
+
+Keep Terminal, Delegate and More pane actions in the Chat composer. When
+there are subagents, show a task in place of Delegate, with its status and
+the number of other tasks. Prioritize a request for input over work in
+progress. Open the list to inspect a task or delegate another one. Terminal
+keeps its floating controls and visible status at the top of the pane.
 The deeper sidebar variant of Dracula keeps the blue-purple center. Use the
 workspace accent for selections and reserve status colors for information.
 

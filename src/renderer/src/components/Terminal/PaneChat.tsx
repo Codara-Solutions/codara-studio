@@ -24,6 +24,7 @@ interface Props extends PaneChatTarget {
   visible: boolean;
   active: boolean;
   terminalVisible?: boolean;
+  paneControls?: React.ReactNode;
   onUserInput(): void;
   onPaneAgentView(paneId: string, view: "terminal"): void;
 }
@@ -210,7 +211,7 @@ function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]
 // never a draft, send permission or rewind confirmation, across that gap.
 const cached = new Map<string, PaneChatSnapshot>();
 
-function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, terminalVisible, onPaneAgentView, onUserInput }: Props) {
+function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, terminalVisible, paneControls, onPaneAgentView, onUserInput }: Props) {
   const native = useRef(false);
   useLayoutEffect(() => { if (open) native.current = false; }, [open]);
   const onTerminal = useCallback(() => {
@@ -542,7 +543,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
     <section className={"pane-chat cora-conversation" + (dragging ? " is-dropping" : "")} aria-label={label + " chat"}
       style={open ? undefined : { display: "none" }}
       onPaste={event => {
-        if (IS_WINDOWS || !event.clipboardData.files.length) return;
+        if (IS_WINDOWS || !event.clipboardData.files.length || (event.target as Element).closest(".pane-delegates")) return;
         event.preventDefault();
         event.stopPropagation();
         attach(Array.from(event.clipboardData.files));
@@ -602,7 +603,8 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {snapshot && !messages.length && !pending && <div className="pane-chat-empty">
             <SessionAgentMark agent={runtime} size={30} />
             <strong>{label}</strong>
-            <span>{IS_WINDOWS ? "Waiting for messages from Terminal." : "Send a message to continue this session."}</span>
+            {IS_WINDOWS ? <span>Waiting for messages from Terminal.</span>
+              : ready && <span>Send a message to continue this session.</span>}
           </div>}
           {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}
           {fallback && undoAction && <div className="pane-chat-author">{undoAction}</div>}
@@ -627,12 +629,13 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           {snapshot?.rewindInput !== undefined && <button type="button"
             onClick={() => void finishRewind(snapshot.rewindInput!)}>Terminal prompt is empty</button>}
           {changed && <button type="button" onClick={() => { setDraftOwner(identity ?? null); setError(""); }}>Use draft here</button>}
-          <button type="button" onClick={onTerminal}>Open Terminal</button>
+          {(!paneControls || !snapshot?.refusal) && <button type="button" onClick={onTerminal}>Open Terminal</button>}
         </div>}
         {IS_WINDOWS ? draft && <div className="pane-chat-editor">
           <textarea readOnly value={draft} aria-label="Draft for Terminal" rows={3} />
           <div className="pane-chat-author">Copy draft to Terminal<CopyMessageControl text={draft} /></div>
         </div> : <PaneChatComposer paneId={paneId} sessionId={sessionId} identity={identity} visible={visible}
+          paneControls={paneControls}
           revision={snapshot?.revision} onTerminal={onTerminal} composer={composer} runtime={runtime} label={label} draft={draft}
           ready={ready} working={working} canStop={canStop} sending={sending}
           images={images} addImages={attach} removeImage={index => {
@@ -647,6 +650,7 @@ function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible
           onChange={change}
           onEscape={confirming ? () => setConfirmUndo(null) : undefined}
           onSubmit={submit} />}
+        {IS_WINDOWS && <div className="pane-chat-transcript-controls">{paneControls}</div>}
       </footer>
     </section>
   </>;
