@@ -4,7 +4,8 @@ import { promises as fsp, chmodSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import type { WebContents } from "electron";
+import { app, type WebContents } from "electron";
+import { unpackedPath } from "./session-loss-relaunch";
 import type {
   PtyExitInfo,
   PtyResourceSnapshot,
@@ -1567,6 +1568,9 @@ function doSpawn(
   // pane. Exported even while the boot pass is still writing the files: the
   // shell defines its functions only when the variable is set at its start.
   env.SPARK_AGENT_ARGS_DIR = agentArgsDir();
+  if (process.platform !== "win32") {
+    env.SPARK_PI_LAUNCHER = unpackedPath(join(app.getAppPath(), "out", "shell-integration", "pi-launch.cjs"));
+  }
   if (opts.nativeCodexHome) {
     const selectedEnv = buildCodexCliSharedEnvironment(env, opts.nativeCodexHome);
     for (const key of Object.keys(env)) delete env[key];
