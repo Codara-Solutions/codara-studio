@@ -1,6 +1,6 @@
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import {
-  LINE_PARSERS, MAX_MESSAGE_CHARS, type IndexedMessage, type TranscriptState,
+  LINE_PARSERS, MAX_MESSAGE_CHARS, timestampOf, type IndexedMessage, type TranscriptState,
 } from "./session-search/transcript-parsers";
 
 export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
@@ -63,6 +63,10 @@ export function transcriptEntry(
   if (runtime === "claude") {
     if (row.isSidechain === true) return null;
     if (prose) validateMessage(row.message);
+    if (row.type === "user" && !row.isMeta && !row.isVisibleInTranscriptOnly && record(row.message) &&
+        Array.isArray(row.message.content)) {
+      entry.imagePrompt = row.message.content.some(part => record(part) && part.type === "image");
+    }
     if ("uuid" in row) {
       entry.id = link(row.uuid);
       // System and progress records can be separate roots. They only
@@ -98,6 +102,11 @@ export function transcriptEntry(
   });
   if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
+  }
+  // The text index strips image chips. Keep a visible turn in Chat even
+  // with no caption, without retaining image bytes in the transcript cache.
+  if (entry.imagePrompt && !entry.message) {
+    entry.message = { role: "user", text: "[Image #1]", at: timestampOf(row.timestamp) };
   }
   // A tool result or an empty error can follow the last visible text.
   if (entry.piFinal && !entry.message) entry.piFinal = false;

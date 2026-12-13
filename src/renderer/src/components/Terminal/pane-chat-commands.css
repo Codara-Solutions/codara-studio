@@ -1,5 +1,29 @@
 .pane-chat { container: pane-chat / size; }
 .pane-chat-editor { position: relative; }
+.pane-chat .pane-chat-attach { display: flex; padding: 6px; }
+.pane-chat-attach:disabled { opacity: .5; }
+.pane-chat.is-dropping::after {
+  content: "Drop images to attach"; pointer-events: none; position: absolute; inset: 8px; z-index: 4;
+  display: grid; place-items: center; color: var(--ink); font-weight: 500; border-radius: 12px;
+  background: color-mix(in srgb, var(--panel) 90%, transparent); border: 1px dashed var(--accent);
+}
+.pane-pictures { display: flex; gap: 10px; padding: 4px 4px 8px 0; overflow-x: auto; }
+.pane-picture { position: relative; flex: none; }
+.pane-chat .pane-picture > button:first-child {
+  display: block; padding: 0; width: 68px; height: 54px; overflow: hidden; cursor: zoom-in;
+  background: var(--bg); border: 1px solid var(--rule); border-radius: 9px;
+}
+.pane-picture button img { width: 100%; height: 100%; object-fit: cover; }
+.pane-chat .pane-picture-remove, .pane-picture dialog button {
+  position: absolute; top: -4px; right: -4px; width: 20px; height: 20px; padding: 0; border-radius: 50%;
+  font-size: 15px; color: var(--ink); background: var(--panel); border: 1px solid var(--rule);
+}
+.pane-chat .pane-picture button:hover { border-color: var(--ink-dim); }
+.pane-picture dialog { border: none; border-radius: 12px; padding: 0; background: var(--panel); margin: auto; }
+.pane-picture dialog::backdrop { background: rgb(0 0 0 / .65); }
+.pane-picture dialog img { display: block; max-width: 88vw; max-height: 85vh; cursor: zoom-out; }
+.pane-chat .pane-picture dialog button { top: 8px; right: 8px; width: 27px; height: 27px; }
+.pane-image-hint { display: block; color: var(--ink-dim); margin-bottom: 5px; }
 .pane-chat .pane-command-model, .pane-chat .pane-command-trigger {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 5px 6px; white-space: nowrap;
@@ -74,4 +98,5 @@
 }
 @container pane-chat (width < 310px) {
   .pane-chat-controls { gap: 2px; }
+  .pane-chat-controls > .ss-mark-icon { display: none; }
 }

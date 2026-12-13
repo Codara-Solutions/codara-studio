@@ -180,7 +180,8 @@ function blockText(content: unknown, kinds: readonly string[], skipInjected = fa
     if (!isRecord(block) || typeof block.type !== "string" || !kinds.includes(block.type)) continue;
     const text = typeof block.text === "string" ? block.text : null;
     if (!text) continue;
-    if (skipInjected && INJECTED_BLOCK_RE.test(text)) continue;
+    if (skipInjected && (INJECTED_BLOCK_RE.test(text) ||
+        text === "</image>" && content.some(part => isRecord(part) && part.type === "input_image"))) continue;
     pieces.push(text);
   }
   return pieces.length > 0 ? pieces.join("\n\n") : null;

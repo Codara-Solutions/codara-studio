@@ -4,6 +4,8 @@ import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
+import { IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
+import { prepareChatImages } from "./pane-chat-images";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
@@ -383,6 +385,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
   const { paneId } = action;
   if (pending.has(paneId)) return "A message is already on its way.";
   pending.add(paneId);
+  let pictures: Awaited<ReturnType<typeof prepareChatImages>> = null;
   try {
     if (action.kind === "rewind") return await rewind(action);
     if (action.kind === "finish-rewind") {
@@ -394,38 +397,51 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     }
     const stop = action.kind === "stop";
     const text = !stop && typeof action.text === "string" ? plainTerminalText(action.text).trim() : "";
-    if (!stop && (!text || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
+    const images = action.kind === "send" && action.images;
+    if (!stop && (!text && !images || text.length > 32_000)) return "Send between 1 and 32,000 characters.";
     const delivery = paneChatDelivery(action.runtime, text);
     if ((action.kind === "command") !== (delivery !== "message")) return "Check the command in Terminal.";
     if (action.kind === "command" && (text !== action.text || /[\n\t]/.test(text))) {
       return "Use a single line for a slash command.";
     }
     const input = pty.inputRevision(paneId);
+    if (images) {
+      try {
+        pictures = await prepareChatImages(action.runtime, images, text);
+      } catch {
+        return "Couldn’t prepare the images. Check available disk space and try again.";
+      }
+      if (!pictures) return IMAGE_LIMIT_MESSAGE;
+    }
     const prefill = delivery === "prefill" || delivery === "command" &&
       await paneChatCommandCollision(action, text);
     await prepareTerminalAgentComposer(paneId);
     let result: string | null = CHANGED;
     // A literal slash opens typeahead in CLIs that do not suggest on paste.
     const grokStop = stop && action.runtime === "grok";
-    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : bracketedPaste(text) + (prefill ? "" : "\r");
+    const data = grokStop ? "\x03" : stop ? "\x1b" : text === "/" ? "/" : (pictures?.data ?? bracketedPaste(text)) + (prefill ? "" : "\r");
     await inspect(action, (check, evidence) => {
       if (check.identity !== action.identity || check.refusal) return;
       if (stop ? check.state !== "working" : check.state !== "idle") return;
-      if (action.kind === "command" && input !== pty.inputRevision(paneId)) return;
+      if ((pictures || action.kind === "command") && input !== pty.inputRevision(paneId)) return;
       if (grokStop && (evidence.state !== "working" || !evidence.turnActive ||
           evidence.pendingDone || input !== pty.inputRevision(paneId))) return;
       // One write in the same tick as the final check. No deferred Enter.
       pty.write(paneId, data);
+      pictures?.sent();
+      pictures = null;
       // Undefined marks an injected prompt. The user typed this in the Chat composer.
-      noteTerminalUserInput(paneId, data);
+      // File paths start with a slash and would be classified as a command.
+      noteTerminalUserInput(paneId, images ? bracketedPaste(text || "Image") + "\r" : data);
       // Ctrl+C before the first response puts the submitted prompt back.
       if (grokStop) holdDraft(paneId, action.identity, STOPPED);
       result = null;
-    });
+    }, !!images && (action.runtime === "grok" || !!action.sessionId));
     return result;
   } catch {
     return action.kind === "rewind" ? STALE : CHANGED;
   } finally {
+    if (pictures) await pictures.discard();
     pending.delete(paneId);
   }
 }

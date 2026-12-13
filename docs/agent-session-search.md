@@ -28,6 +28,14 @@ session. With Pi, reopen the picker after switching models to see its
 thinking levels. Use Terminal for other agents and unfamiliar screens.
 Returning to Chat restores an unsent draft.
 
+Paste an image, drop it on Chat or use the paperclip. Click a thumbnail to
+inspect it or use its × to remove it. Attach up to six PNG, JPEG or WebP
+images per message (8 MB total), with or without a caption. Studio sends
+them only when you submit. Codex and Claude Code receive separate image
+pastes. Pi, Grok and Antigravity receive local file paths, so the agent needs
+permission to open the files. Studio removes the temporary copies on normal
+exit or after 24 hours.
+
 - `/usage` shows available token counts for the session, turn or last request.
   Antigravity opens its own usage screen. A missing count means the agent
   hasn't reported it.

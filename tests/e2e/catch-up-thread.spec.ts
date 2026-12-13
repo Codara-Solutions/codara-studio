@@ -158,7 +158,7 @@ process.stdin.on("data", (data) => {
     status("state=idle");
     return;
   }
-  record("user", sent);
+  record("user", process.env.FIXTURE_IMAGES ? sent.replace(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g, "") : sent);
   hook("UserPromptSubmit", { prompt: sent });
   status("state=working");
   waiting += 1;
@@ -260,6 +260,93 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
+
+test("Chat attaches, previews and sends pictures without touching the terminal draft", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FIXTURE_IMAGES = "1";
+  env.TMPDIR = root;
+  const { app, page } = await launch(env);
+  try {
+    await page.keyboard.press("Control+t");
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    const views = page.getByRole("group", { name: "Agent view" });
+    await views.getByRole("button", { name: "Chat" }).click();
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await expect(page.getByRole("button", { name: "Change model" })).toBeEnabled({ timeout: 15_000 });
+    const send = page.getByRole("button", { name: "Send message", exact: true });
+    const received = () => readFile(join(home, "heard.log"), "utf8").catch(() => "");
+    const bytes = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 120;
+      canvas.height = 90;
+      const ctx = canvas.getContext("2d")!;
+      const gradient = ctx.createLinearGradient(0, 0, 100, 100);
+      gradient.addColorStop(0, "#6b9dbc");
+      gradient.addColorStop(1, "#385372");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 120, 90);
+      ctx.fillStyle = "#edd89c";
+      ctx.beginPath();
+      ctx.arc(78, 35, 18, 0, Math.PI * 2);
+      ctx.fill();
+      return canvas.toDataURL().split(",")[1];
+    });
+    const attach = (type: "paste" | "drop") => composer.evaluate((area, { type, bytes }) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], type + ".png", { type: "image/png" }));
+      const config = { bubbles: true, cancelable: true };
+      return area.dispatchEvent(type === "paste" ? new ClipboardEvent(type, { ...config, clipboardData: transfer })
+        : new DragEvent(type, { ...config, dataTransfer: transfer }));
+    }, { type, bytes });
+    expect(await attach("paste")).toBe(false);
+    await expect(send).toBeEnabled();
+    await page.getByRole("button", { name: "Preview paste.png" }).click();
+    await expect(page.getByRole("dialog", { name: "paste.png" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Remove paste.png" }).click();
+    await expect(send).toBeDisabled();
+    // Never claim the host clipboard. Only the private Xvfb display is disposable.
+    if (process.env.CODARA_E2E_DISPLAY && process.env.CODARA_E2E_DISPLAY === process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+      await app.evaluate(({ clipboard, nativeImage }, png) => {
+        clipboard.writeImage(nativeImage.createFromBuffer(Buffer.from(png, "base64")));
+      }, bytes);
+      await composer.press("Control+v");
+      await page.getByRole("button", { name: /^Remove .*\.png/ }).click();
+    }
+    await composer.fill("Compare these two images.");
+    expect(await attach("drop")).toBe(false);
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Attach images" }).click();
+    await (await chooser).setFiles({ name: "with spaces.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
+    await views.getByRole("button", { name: "Terminal" }).click();
+    await views.getByRole("button", { name: "Chat" }).click();
+    await expect(composer).toHaveValue("Compare these two images.");
+    const pictures = page.getByRole("group", { name: "Attached images" });
+    await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(2);
+    expect(await received()).toBe("");
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "images.png") });
+    await composer.press("Enter");
+    await expect.poll(received).toContain("Compare these two images.");
+    const sent = await received();
+    const paths = sent.match(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g) ?? [];
+    expect(paths).toHaveLength(2);
+    for (const file of paths) expect((await readFile(file)).toString("base64")).toBe(bytes);
+    await expect(pictures).toHaveCount(0);
+    await expect(composer).toHaveValue("");
+    await expect(page.locator("article[aria-label=You]")).toHaveCount(1);
+    await expect(page.locator("article[aria-label=You]").getByRole("group", { name: "Sent images" })).toBeVisible();
+    await expect(page.locator(".pane-chat-prompt")).toHaveCount(1);
+  } finally {
+    await app.close();
+    const copies = (await readdir(root)).filter(name => name.startsWith("codara-chat-"));
+    await rm(root, { recursive: true, force: true });
+    expect(copies).toEqual([]);
+  }
+});
 
 test("Chat chooses a model and effort for this session only", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");

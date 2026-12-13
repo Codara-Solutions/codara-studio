@@ -158,6 +158,21 @@ async function checkHistory(runtime, file) {
     assert.equal((await expect(["brief", "I will check.", "Verified."])).piFinal, true);
   }
   if (runtime === "grok") return;
+  if (runtime === "claude" || runtime === "codex") {
+    const data = "A".repeat(9 * 1024 * 1024);
+    const photo = user("Large photo 🏔");
+    if (runtime === "codex") {
+      photo.payload.content.unshift({ type: "input_image", image_url: "data:image/png;base64," + data });
+    } else {
+      photo.message.content.unshift({ type: "image", source: { type: "base64", media_type: "image/png", data } });
+    }
+    write(user("Earlier"), photo, assistant("Result"));
+    assert.deepEqual(texts(await paneChatMessages("demo", runtime, id)), ["Earlier", "Large photo 🏔", "Result"]);
+    if (runtime === "codex") {
+      append({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 1 } });
+      await expect(["Earlier"], ["Large photo 🏔", "Result"]);
+    }
+  }
   if (runtime !== "claude") {
     const header = session => runtime === "pi" ? { type: "session", id: session }
       : { type: "session_meta", payload: { id: session, source: "cli" } };
@@ -202,7 +217,15 @@ async function checkHistory(runtime, file) {
     assert.equal(await read(), null, "bad turn count");
     const image = { type: "message", role: "user", content: [{ type: "input_image" }] };
     write(user("keep"), { type: "response_item", payload: image }, assistant("image answer"), rollback(1));
-    await expect(["keep"], ["image answer"]);
+    await expect(["keep"], ["[Image #1]", "image answer"]);
+    const photo = { ...image, content: [
+      { type: "input_text", text: '<image name=[Image #1] path="/tmp/fake-home/demo.png">' },
+      { type: "input_image" }, { type: "input_text", text: "</image>" },
+      { type: "input_text", text: "[Image #1] Check the caption" },
+    ] };
+    write({ type: "response_item", payload: photo });
+    const [caption] = (await read()).messages;
+    assert.equal(caption.text.trim(), "Check the caption");
     return;
   }
   const linked = (row, key, parent) => runtime === "pi" ? { ...row, id: key, parentId: parent }
@@ -224,6 +247,57 @@ async function checkHistory(runtime, file) {
   await expect(["restart"], ["keep", "kept", "old prompt", "old answer", "new prompt", "new answer", "resumed"]);
   append(linked(user("orphan"), "i", "unknown"));
   await expect(["orphan"], [], false);
+}
+
+async function checkImages(target, identity) {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const send = (images, text = "") => actOnPaneChat({ ...target, identity, kind: "send", text, images });
+  const temp = process.env.TMPDIR;
+  const previousRollout = rollout;
+  process.env.TMPDIR = dir;
+  try {
+    if (target.runtime === "codex") {
+      rollout = { sessionId: "switched" };
+      assert.ok(await send([png]), "refuse images after a Codex session switch");
+      rollout = { sessionId: id, transcriptPath: record.transcriptPath };
+    }
+    if (target.runtime === "grok") {
+      grok = [id, "switched"];
+      assert.ok(await send([png]), "a second Grok tab makes the destination ambiguous");
+      grok = [id];
+    }
+    for (const bad of [[], ["/tmp/fake-home/file.png"], [png, new Uint8Array(2)], Array(7).fill(png)]) {
+      assert.match(await send(bad, "caption"), /images/);
+    }
+    assert.ok(await send([png], "/model"), "never turn an image into a command");
+    change = () => { input++; };
+    assert.ok(await send([png]), "typing in Terminal prevents the paste and removes the private copies");
+    change = () => {};
+    assert.deepEqual(writes, []);
+    assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith("codara-chat-")), []);
+    for (const text of ["", "caption with spaces"]) {
+      assert.equal(await send([png, png], text), null);
+      const data = writes.pop()[1];
+      assert.deepEqual(userInput.pop(), ["demo", "\x1b[200~" + (text || "Image") + "\x1b[201~\r"]);
+      const paths = [...data.matchAll(/\/[^\x1b\n]*?\/codara-chat-[\w-]+\/\d\.png/g)].map(match => match[0]);
+      assert.equal(paths.length, 2);
+      assert.notEqual(paths[0], paths[1]);
+      for (const name of paths) {
+        assert.deepEqual(fs.readFileSync(name), png);
+        if (process.platform !== "win32") assert.equal(fs.statSync(name).mode & 0o077, 0);
+      }
+      const blocks = ["codex", "claude"].includes(target.runtime) ? [...paths, text].filter(Boolean)
+        : [[text, ...paths].filter(Boolean).join("\n\n")];
+      assert.equal(data, blocks.map(value => "\x1b[200~" + value + "\x1b[201~").join("") + "\r");
+      const staged = path.dirname(paths[0]);
+      assert.equal(path.dirname(staged), dir);
+      fs.rmSync(staged, { recursive: true, force: true });
+    }
+  } finally {
+    rollout = previousRollout;
+    if (temp === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = temp;
+  }
 }
 
 async function checkCommands(target, identity) {
@@ -351,6 +425,7 @@ async function check() {
     assert.equal(await compiled.exports.paneChatIdentityMatches({ ...target, identity }), true);
     assert.equal(await compiled.exports.paneChatIdentityMatches({ ...target, identity: "old" }), false);
     await checkCommands(target, identity);
+    if (process.platform !== "win32") await checkImages(target, identity);
     const send = { ...target, identity, kind: "send", text: "hello\r\nworld\x1b[201~\x03" };
     assert.equal(await actOnPaneChat(send), null);
     assert.deepEqual(userInput.pop(), writes.at(-1), "Catch-up must recognize the Chat submission as typed by the user");
