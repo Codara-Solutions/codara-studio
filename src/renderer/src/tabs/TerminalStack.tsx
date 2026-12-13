@@ -1415,7 +1415,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 />
               </div>
             ) : null}
-            {runtime && leaf.agentView ? (
+            {runtime && (leaf.agentView || !remote && !IS_WINDOWS) ? (
               <React.Suspense fallback={null}>
                 {remote ? <RemoteChat key={runtime} runtime={runtime} paneId={leaf.paneId}
                   visible={chat && visible && !placeOffScreen && !isHiddenByZoom} open={chat}
@@ -1427,6 +1427,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                   runtime={runtime}
                   sessionId={sessionId}
                   initialDraft={pending?.runtime === runtime ? pending : undefined}
+                  terminalVisible={!!switchable && !chat && visible && !placeOffScreen && !isHiddenByZoom && isActive}
                   open={chat}
                   visible={chat && visible && !placeOffScreen && !isHiddenByZoom}
                   active={isActive}

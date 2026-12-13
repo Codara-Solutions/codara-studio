@@ -91,6 +91,7 @@ import { isParsingReplay, writeAsReplay } from "./osc52";
 import { registerOsc52Clipboard } from "./terminalClipboard";
 import { registerXtversionReply } from "./terminalVersion";
 import { readRecentOutput, registerTerminalContextSource } from "./terminalContext";
+import { registerDraftTerminal } from "./terminalPrompt";
 import { fileLinkTarget, followsHiddenTargetLink, resolveTerminalLinkClick } from "./terminalLinks";
 import { isTabLink, TAB_LINK_TEXT_PATTERN } from "@shared/tab-links";
 import { openTabLink } from "../../tabs/tabLinkBridge";
@@ -2012,6 +2013,7 @@ export function useTerminalSession({
               fromSelection: selection.trim().length > 0,
             };
           }),
+          registerDraftTerminal(sessionId, term),
         );
       }
       onSearchReadyRef.current?.(search);
