@@ -2127,6 +2127,9 @@ export function registerIpc(): void {
     return readLaneCollisions(wanted);
   });
 
+  handle("github:webhookStatus", async () => (await import("./github-push-watch")).gitHubWebhookStatus());
+  handle("github:copyWebhookSecret", async (_e, key: unknown) =>
+    (await import("./github-push-watch")).copyGitHubWebhookSecret(key));
   handle("github:status", async (_e, request: unknown): Promise<GitHubWorkspaceStatus> => {
     const candidate =
       request && typeof request === "object" && !Array.isArray(request)

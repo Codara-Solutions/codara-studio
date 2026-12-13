@@ -915,9 +915,7 @@ function ensureTray(): void {
 let updaterModCached: typeof import("./auto-updater") | undefined;
 
 function registerUpdaterAfterFirstPaint(windowForEvents: BrowserWindow): void {
-  // Dev builds load the module too: registerAutoUpdater itself skips update
-  // CHECKS when unpackaged but still opens the SSE stream, whose git-push
-  // webhook events drive instant fetches for git triggers.
+  // Dev builds exercise the restart gate without checking the release feed.
   void import("./auto-updater")
     .then((updater) => {
       updaterModCached = updater;
@@ -1826,7 +1824,10 @@ app.whenReady().then(async () => {
   // from the fetcher above: that one keeps local git state fresh, this one
   // decides what is worth telling the user about.
   void import("./github-push-watch")
-    .then((m) => m.startGitHubPushWatch({ isOnline: () => net.isOnline() }))
+    .then((m) => {
+      app.once("will-quit", m.stopGitHubPushWatch);
+      return m.startGitHubPushWatch({ isOnline: () => net.isOnline() });
+    })
     .catch((err) => {
       logMain("github-push-watch", `failed to start: ${String(err)}`);
     });

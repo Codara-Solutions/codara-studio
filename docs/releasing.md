@@ -126,5 +126,5 @@ for an OIDC token and notifies the website's `/hooks/releases` endpoint.
 The publish job has `id-token: write`; the website accepts only its
 main-branch workflow and immutable repository ID. Tokens are never logged.
 Manual releases and temporary notification failures use the website's existing
-60-second feed poll. Desktop clients reconnect stalled event streams, replay
-missed events where available, and reconcile with the release feed after gaps.
+60-second feed poll. Desktop clients check the release manifest independently
+on launch, after a long sleep, every six hours and on request in Settings.

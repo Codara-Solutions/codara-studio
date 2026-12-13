@@ -438,7 +438,8 @@ function normalize(
       typeof src.gitAutoFetchEnabled === "boolean"
         ? src.gitAutoFetchEnabled
         : DEFAULT_PREFERENCES.gitAutoFetchEnabled,
-    githubLiveEvents: typeof src.githubLiveEvents === "boolean" ? src.githubLiveEvents : DEFAULT_PREFERENCES.githubLiveEvents,
+    githubLiveEvents: src.githubLiveEventsChosen === true && src.githubLiveEvents === true,
+    ...(src.githubLiveEventsChosen === true ? { githubLiveEventsChosen: true } : {}),
     gitAutoFetchIntervalMinutes: normalizeAutoFetchInterval(src.gitAutoFetchIntervalMinutes),
     notifyTeammatePushes:
       typeof src.notifyTeammatePushes === "boolean"
@@ -558,6 +559,7 @@ export async function setPreference<K extends PrefKey>(
     ...current,
     [key]: value,
     ...(key === "machinesEnabled" ? { machinesEnabledChosen: true } : {}),
+    ...(key === "githubLiveEvents" ? { githubLiveEventsChosen: true } : {}),
     ...(key === "usageForecast" ? { usageForecastChosen: true } : {}),
   });
   cache = next;

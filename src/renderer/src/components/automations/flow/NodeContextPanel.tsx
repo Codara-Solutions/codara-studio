@@ -453,20 +453,8 @@ function TriggerForm({
           </Field>
           <Hint>
             Studio checks local branches about every 20 seconds. Background fetch picks up
-            pushes at your chosen interval. For faster updates, turn on Live GitHub events
-            in Git settings and install the{" "}
-            <a
-              href="https://github.com/apps/codara-studio/installations/new"
-              onClick={(e) => {
-                e.preventDefault();
-                void window.spark.openExternal(
-                  "https://github.com/apps/codara-studio/installations/new",
-                );
-              }}
-            >
-              Codara Studio GitHub App
-            </a>{" "}
-            on this repository.
+            pushes at your chosen interval. If you have an HTTPS route to this computer,
+            you can also set up signed webhooks under Git settings → Live GitHub events.
           </Hint>
         </Group>
       )}

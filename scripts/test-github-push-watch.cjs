@@ -4,9 +4,10 @@
 // Unit tests for src/main/github-push-watch.ts — "a teammate pushed" alerts
 // sourced from GitHub's Events API. The module is esbuild-bundled from src/
 // with its side-effecting siblings stubbed, and driven through its injected
-// dependencies with a scripted HTTP layer (no network, no gh, no Electron).
+// dependencies with a scripted GitHub API and a real loopback-only receiver.
 
 const assert = require("node:assert/strict");
+const { createHmac } = require("node:crypto");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -18,6 +19,16 @@ async function loadModule() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "codara-gh-push-watch-"));
   const outfile = path.join(temp, "github-push-watch.cjs");
   const STUBS = {
+    electron: `
+      export const clipboard = { writeText: value => { globalThis.__copied = value; } };
+      export const safeStorage = {
+        isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "gnome_libsecret",
+        encryptString: value => Buffer.from(value), decryptString: value => value.toString(),
+      };
+    `,
+    "./codara-home": `export const codaraHome = () => "/tmp/fake-home";`,
+    "./fs-atomic": `export const writeFileAtomic = async (_, value) => { globalThis.__saved = value; };`,
+    "./read-regular-file-sync": `export const readRegularFileSync = () => globalThis.__saved ?? Buffer.from("[]").toString("base64");`,
     "./git-auto-fetch": `export function nudgeGitAutoFetchNow() {}`,
     "./git-exec": `export function runGit() { throw new Error("production stub"); }`,
     "./storage": `
@@ -48,11 +59,15 @@ async function loadModule() {
     `,
   };
   await esbuild.build({
-    entryPoints: [path.join(ROOT, "src", "main", "github-push-watch.ts")],
+    stdin: {
+      contents: 'export * from "./github-push-watch"; export * from "./github-webhooks";',
+      resolveDir: path.join(ROOT, "src", "main"),
+    },
     outfile,
     bundle: true,
     platform: "node",
     format: "cjs",
+    define: { "process.env.CODARA_DISABLE_KEYCHAIN": '"0"' }, // In-memory safeStorage above.
     alias: { "@shared": path.join(ROOT, "src", "shared") },
     logLevel: "silent",
     plugins: [
@@ -176,8 +191,12 @@ async function makeHarness(mod, { workspaces, http, remotes = {}, prefs = {}, to
     },
     getToken: async () => token,
     onPreferenceChange: (listener) => { h.preference = listener; return () => { h.preference = undefined; }; },
-    subscribe: (options) => { h.stream = options; return () => { h.stream = undefined; }; },
-    nudgeRepos: (cwds) => { h.nudged = cwds; },
+    subscribe: (keys, deliver) => {
+      h.stream = { keys, deliver };
+      const receiver = mod.listenForGitHubWebhooks(keys, deliver, 0);
+      return { ...receiver, stop() { h.stream = undefined; receiver.stop(); } };
+    },
+    nudgeRepos: (cwds) => { h.nudged = cwds; h.nudges = (h.nudges ?? 0) + 1; },
     httpGet: http.get,
     publish: (e) => h.published.push(e),
     rearm: (k) => h.rearmed.push(k),
@@ -601,7 +620,7 @@ test("live delivery is independent from direct polling and disconnects on prefer
   const http = makeHttp();
   http.setEvents("o/n", []);
   const h = await makeHarness(mod, { workspaces: [ws("w1", "/r1")], http,
-    remotes: { "/r1": "https://github.com/o/n.git" }, prefs: { githubLiveEvents: false } });
+    remotes: { "/r1": "https://github.com/o/n.git" } });
   assert.equal(h.stream, undefined);
   h.advance(60_000);
   await h.pass();
@@ -609,41 +628,83 @@ test("live delivery is independent from direct polling and disconnects on prefer
   const change = (key, value) => { h.prefs[key] = value; h.preference(key, h.prefs); };
   change("githubLiveEvents", true);
   const original = h.stream;
-  assert.deepEqual(JSON.parse((await original.request()).body), { repos: ["o/n"] });
+  assert.deepEqual(original.keys, ["o/n"]);
+  assert.ok(http.calls.every(({ url }) => new URL(url).origin === "https://api.github.com"));
   change("githubLiveEvents", false);
   assert.equal(h.stream, undefined);
-  original.onEvent({ event: "resync", data: "" });
+  original.deliver("o/n", pushEvent("mate", "main"));
   assert.equal(h.nudged, undefined, "a late webhook cannot schedule work");
   http.setEvents("o/n", [pushEvent("mate", "main")]);
   h.advance(200_000);
   await h.pass();
   assert.equal(h.published.length, 1, "polling still alerts with the stream off");
   change("gitAutoFetchEnabled", false);
+  assert.equal(h.timers.length, 0, "paused polling has no background timer");
   change("githubLiveEvents", true);
   assert.equal(h.stream, undefined);
   change("gitAutoFetchEnabled", true);
+  assert.equal(h.timers.length, 1);
   assert.ok(h.stream);
   mod.stopGitHubPushWatch();
   assert.equal(h.preference, undefined);
   assert.equal(h.stream, undefined);
 });
 
-test("a webhook targets its repository and deduplicates the later Events API copy", async ({ mod }) => {
+test("only signed, bounded repository events reach alerts, once across replays and polls", async ({ mod }) => {
   const http = makeHttp();
-  const h = await makeHarness(mod, { workspaces: [ws("w1", "/r1")], http,
-    remotes: { "/r1": "https://github.com/o/n.git" } });
-  const event = pushEvent("mate", "main", { id: "hook:delivery", head: "new-head", before: "old-head" });
-  h.stream.onEvent({ event: "github", data: JSON.stringify({ repo: "o/n", event }) });
+  const h = await makeHarness(mod, { workspaces: [ws("w1", "/r1"), ws("w2", "/r2")], http,
+    remotes: { "/r1": "https://github.com/o/n.git", "/r2": "https://github.com/o/two.git" },
+    prefs: { githubLiveEvents: true } });
+  await new Promise(setImmediate);
+  const { url, repositories } = mod.gitHubWebhookStatus();
+  assert.match(url, /^http:\/\/127\.0\.0\.1:\d+\/github$/);
+  assert.equal(repositories[0].configured, false);
+  assert.equal(await mod.copyGitHubWebhookSecret("another/repo"), false);
+  assert.equal(await mod.copyGitHubWebhookSecret("o/n"), true);
+  const key = globalThis.__copied;
+  assert.equal(await mod.copyGitHubWebhookSecret("o/two"), true);
+  assert.ok(key !== globalThis.__copied && !JSON.stringify(mod.gitHubWebhookStatus()).includes(key));
+  const body = { repository: { full_name: "O/N" }, sender: { login: "mate" },
+    ref: "refs/heads/main", before: "a".repeat(40), after: "b".repeat(40) };
+  const post = async (data, id, type = "push", secret = key) => {
+    const raw = JSON.stringify(data);
+    const response = await fetch(url, { method: "POST", body: raw, headers: {
+      "content-type": "application/json", "x-github-delivery": id, "x-github-event": type,
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(raw).digest("hex"),
+    } });
+    return response.status;
+  };
+  assert.equal(await post(body, "bad", "push", "wrong"), 403);
+  assert.equal(await post({ ...body, repository: { full_name: "o/two" } }, "wrong-repo"), 403);
+  assert.equal(await post({ ...body, repository: { full_name: "unknown/repo" } }, "unknown"), 403);
+  assert.equal(await post({ ...body, extra: "x".repeat(2 * 1024 * 1024) }, "large"), 413);
+  assert.equal(h.nudges, undefined);
+  assert.equal(http.calls.length, 0);
+  assert.equal(await post({ repository: body.repository, zen: "Test" }, "ping", "ping"), 204);
+  assert.ok(mod.gitHubWebhookStatus().repositories[0].lastDelivery);
+  assert.equal(h.nudges, undefined, "a test ping never fetches");
+  assert.equal(await post(body, "delivery"), 204);
+  assert.equal(await post(body, "renamed"), 204);
+  assert.equal(await post({ ...body, after: "d".repeat(40) }, "delivery"), 204);
   await mod.waitForGitHubWebhookEvents();
+  assert.equal(h.nudges, 1);
+  assert.ok(mod.gitHubWebhookStatus().repositories[0].lastDelivery);
   assert.deepEqual(h.nudged, ["/r1"]);
   assert.equal(h.published.length, 1);
-  http.setEvents("o/n", [{ ...event, id: "github-event-id" }]);
+  http.setEvents("o/n", [pushEvent("mate", "main", { head: body.after, before: body.before })]);
+  http.setEvents("o/two", []);
   h.advance(60_000);
   await h.pass();
   assert.equal(h.published.length, 1);
-  h.stream.onEvent({ event: "github", data: JSON.stringify({ repo: "another/repo", event }) });
+  const pr = { repository: body.repository, sender: body.sender, action: "opened",
+    pull_request: { number: 12, title: "Test", html_url: "https://example.com" } };
+  assert.equal(await post(pr, "pr", "pull_request"), 204);
   await mod.waitForGitHubWebhookEvents();
-  assert.equal(h.published.length, 1);
+  assert.equal(h.published[1].url, "https://github.com/o/n/pull/12");
+  assert.ok(http.calls.every(({ url }) => new URL(url).origin === "https://api.github.com"));
+  mod.stopGitHubPushWatch();
+  assert.equal(await mod.copyGitHubWebhookSecret("o/n"), false);
+  await assert.rejects(post(body, "stopped"));
 });
 
 test("rate limiting delays a repository without permanently pausing it", async ({ mod }) => {
