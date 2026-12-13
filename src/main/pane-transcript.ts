@@ -1,4 +1,7 @@
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
+import { boundPaneEditHistory, parsePaneEditEvents, paneTurnFiles, type PaneEditEvent } from "./pane-chat-files";
+import type { PaneChatTurn } from "@shared/pane-chat";
+import { boundPaneActivity, paneTurnSteps, parsePaneActivity, type PaneActivity } from "./pane-chat-activity";
 import {
   LINE_PARSERS, MAX_MESSAGE_CHARS, timestampOf, type IndexedMessage, type TranscriptState,
 } from "./session-search/transcript-parsers";
@@ -6,6 +9,7 @@ import {
 export type FileRuntime = Exclude<PublicAgentRuntime, "antigravity">;
 export interface PaneTranscript {
   messages: IndexedMessage[];
+  turns?: PaneChatTurn[];
   complete: boolean;
   removed: IndexedMessage[];
   piFinal?: boolean;
@@ -17,6 +21,8 @@ export interface PaneTranscript {
 // back to an older branch, so discarded text cannot just be spliced away.
 export interface TranscriptEntry {
   message?: IndexedMessage;
+  activity?: PaneActivity[];
+  editEvents?: PaneEditEvent[];
   id?: string;
   parent?: string | null;
   rollback?: number;
@@ -57,10 +63,11 @@ export function transcriptEntry(
   const entry: TranscriptEntry = {};
   if (runtime === "codex" && row.type === "event_msg") {
     if (!record(row.payload)) throw new Error("Invalid Codex event");
-    if (row.payload.type !== "thread_rolled_back") return null;
-    const count = row.payload.num_turns;
-    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid rollback");
-    return count ? { rollback: count } : null;
+    if (row.payload.type === "thread_rolled_back") {
+      const count = row.payload.num_turns;
+      if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) throw new Error("Invalid rollback");
+      return count ? { rollback: count } : null;
+    }
   }
   const prose = row.type === "user" || row.type === "assistant";
   if (runtime === "claude") {
@@ -120,7 +127,9 @@ export function transcriptEntry(
   }
   // A tool result or an empty error can follow the last visible text.
   if (entry.piFinal && !entry.message) entry.piFinal = false;
-  return entry.message || entry.id || entry.imagePrompt || entry.piFinal !== undefined ? entry : null;
+  entry.activity = parsePaneActivity(runtime, row);
+  entry.editEvents = parsePaneEditEvents(runtime, row);
+  return entry.message || entry.id || entry.imagePrompt || entry.activity || entry.editEvents || entry.piFinal !== undefined ? entry : null;
 }
 
 const MAX_MESSAGES = 120;
@@ -128,6 +137,8 @@ const MAX_CHARS = 120_000;
 
 /** Leave room for both the active and the removed messages, plus tool links. */
 export function boundHistory(entries: TranscriptEntry[]): boolean {
+  boundPaneActivity(entries);
+  boundPaneEditHistory(entries);
   let chars = 0;
   let start = entries.length;
   while (start && entries.length - start < 1024 && chars < 2 * MAX_CHARS) {
@@ -192,4 +203,31 @@ export function projectHistory<T extends TranscriptEntry>(
   trim(removed);
   return { messages, complete: trim(messages) && complete && !parent && !turns, removed,
     piFinal, lastPromptHasImage, imagePromptText };
+}
+
+// Active entries arrive newest first. Only the messages that survived trim()
+// have an index in Chat. Discard work whose prompt is outside that window.
+export function groupTurnEntries<T extends TranscriptEntry>(messages: IndexedMessage[], active: T[]) {
+  const groups: { index: number; entries: T[] }[] = [];
+  let index = 0;
+  for (let i = active.length - 1; i >= 0; i--) {
+    const entry = active[i];
+    if (entry.message) {
+      if (entry.message !== messages[index]) continue;
+      if (entry.message.role === "user") groups.push({ index, entries: [] });
+      index++;
+    }
+    groups.at(-1)?.entries.push(entry);
+  }
+  return groups;
+}
+
+export function projectChatHistory(entries: TranscriptEntry[], complete: boolean): PaneTranscript {
+  const active: TranscriptEntry[] = [];
+  const snapshot = projectHistory(entries, complete, (entry) => active.push(entry));
+  const groups = groupTurnEntries(snapshot.messages, active);
+  snapshot.turns = groups.map(({ index, entries }, i) => ({
+    index, steps: paneTurnSteps(entries, index, i === groups.length - 1), files: paneTurnFiles(entries),
+  })).filter(turn => turn.steps.length || turn.files?.length);
+  return snapshot;
 }

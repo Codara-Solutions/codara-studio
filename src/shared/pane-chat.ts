@@ -1,3 +1,4 @@
+import type { PaneChatFile } from "./pane-chat-files";
 import type { PublicAgentRuntime } from "./agent-patterns";
 import type { AgentSessionRuntime, AgentSessionStatus } from "./agent-sessions";
 import type { SessionTranscriptMessage } from "./session-search";
@@ -21,8 +22,31 @@ export interface PaneChatChild {
   workspace?: string;
 }
 
+export interface PaneChatStep {
+  id: string;
+  kind: "command" | "read" | "edit" | "search" | "tool";
+  title: string;
+  detail?: string;
+  output?: string;
+  at?: number;
+  durationMs?: number;
+  /** An unmatched call is only running while its pane is busy. */
+  status: "running" | "done" | "error" | "unknown";
+  /** Index of the most recent visible message when this call started. */
+  after?: number;
+}
+
+export interface PaneChatTurn {
+  /** Index of the user message in this revision of messages. */
+  index: number;
+  steps: PaneChatStep[];
+  files?: PaneChatFile[];
+}
+
 export interface PaneChatSnapshot {
   messages: SessionTranscriptMessage[];
+  /** Sent with messages, omitted when the renderer already has this revision. */
+  turns?: PaneChatTurn[];
   /** Direct sessions can change while the parent's transcript stays still. */
   children?: PaneChatChild[];
   /** Equal to the requested revision when the renderer already has these messages. */
@@ -31,6 +55,7 @@ export interface PaneChatSnapshot {
   /** Codex alone can restore the native attachment along with its caption. */
   lastPromptHasImage?: boolean;
   activity: string | null;
+  turnStartedAt?: number;
   /** The exact PTY, foreground process and session observed together. */
   identity: string | null;
   refusal: string | null;
