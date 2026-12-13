@@ -163,18 +163,47 @@ _spark_agent_exec() {
   local cli="$1" file line arg own_settings=0 strict=0 skip=0
   shift
   local -a extra
+  local -a program=("$cli")
+  # fnm changes Node on cd. Only a missing Pi may borrow another install,
+  # and only its npm entry needs that Node. Keep the project's PATH for tools.
+  if [[ "$cli" = pi ]] && ! whence -p "$cli" >/dev/null 2>&1; then
+    local root bin header=""
+    for root in "${FNM_DIR-}" "${XDG_DATA_HOME:+$XDG_DATA_HOME/fnm}" "$HOME/.local/share/fnm" "$HOME/Library/Application Support/fnm"; do
+      [[ "$root" = /* && -d "$root/node-versions" ]] || continue
+      for bin in "$root"/node-versions/v*/installation/bin(N); do
+        [[ -f "$bin/pi" && -x "$bin/pi" && -f "$bin/node" && -x "$bin/node" ]] || continue
+        program=("$bin/pi")
+        { IFS= read -r -u0 -k 64 header < "$bin/pi"; } 2>/dev/null || :
+        if [[ "$header" = '#!/usr/bin/env node'$'\n'* ]]; then
+          program=("$bin/node" "$bin/pi")
+        fi
+        break 2
+      done
+    done
+  fi
   case "$cli:${1-}" in
     claude:auth|claude:mcp|claude:config|claude:doctor|claude:update|claude:upgrade|claude:install|claude:setup-token|claude:plugin|claude:plugins|claude:migrate-installer|\
     claude:agents|claude:attach|claude:logs|claude:rm|claude:stop|claude:kill|claude:respawn|claude:purge|claude:auto-mode|claude:import|claude:gateway|claude:ultrareview|\
     claude:-v|claude:--version|claude:-h|claude:--help|\
     grok:agent|grok:clone|grok:completions|grok:cursor-worker|grok:dashboard|grok:doctor|grok:du|grok:disk-usage|grok:export|grok:help|grok:inspect|grok:leader|grok:login|grok:logout|grok:mcp|grok:memory|grok:models|grok:plugin|grok:sessions|grok:setup|grok:trace|grok:update|grok:usage|grok:version|grok:v|grok:worktree|grok:wrap|grok:-h|grok:--help|grok:-v|grok:-V|grok:--version|\
-    pi:-h|pi:--help|pi:-v|pi:--version|pi:[^-]*|\
+    pi:install|pi:remove|pi:uninstall|pi:update|pi:list|pi:config|pi:auth|pi:mcp|pi:login|pi:logout|pi:help|pi:version|pi:-h|pi:--help|pi:-v|pi:-V|pi:--version|\
     agy:-h|agy:--help|agy:-v|agy:--version|agy:[^-]*|\
     codex:login|codex:logout|codex:mcp|codex:completion|codex:update|codex:doctor|codex:sandbox|codex:debug|codex:apply|codex:plugin|codex:app-server|codex:remote-control|codex:agents|codex:--version|codex:-V|codex:--help|codex:-h)
-      command "$cli" "$@"
+      command "${program[@]}" "$@"
       return ;;
   esac
   file="${SPARK_AGENT_ARGS_DIR-}/$cli/args.txt"
+  if [[ "$cli" = pi ]]; then
+    for arg in "$@"; do
+      case "$arg" in
+        --) break ;;
+        # Pi strips --agent-dir before checking for subcommands. Prefixing
+        # flags here would turn a custom home's auth command into a prompt.
+        --agent-dir|--agent-dir=*) command "${program[@]}" "$@"; return ;;
+        --no-extensions|-ne) file="${SPARK_AGENT_ARGS_DIR-}/pi/args-no-extensions.txt" ;;
+      esac
+    done
+  fi
   if [[ -n "${SPARK_AGENT_ARGS_DIR-}" && -r "$file" ]]; then
     for arg in "$@"; do
       case "$arg" in
@@ -195,7 +224,7 @@ _spark_agent_exec() {
     CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 command "$cli" "${extra[@]}" "$@"
     return
   fi
-  command "$cli" "${extra[@]}" "$@"
+  command "${program[@]}" "${extra[@]}" "$@"
 }
 
 # True when this very `claude` runs in Codara's live slot with "Continue
@@ -217,10 +246,10 @@ if [[ -n "${SPARK_AGENT_ARGS_DIR-}" ]]; then
   if (( ! $+functions[codex] )); then
     functions[codex]='_spark_agent_exec codex "$@"'
   fi
-  # grok, pi and agy get only the flags set in Settings > Accounts > Startup flags.
   if (( ! $+functions[grok] )); then
     functions[grok]='_spark_agent_exec grok "$@"'
   fi
+  # Pi also gets Studio extensions unless the user opts out.
   if (( ! $+functions[pi] )); then
     functions[pi]='_spark_agent_exec pi "$@"'
   fi

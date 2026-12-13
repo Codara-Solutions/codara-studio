@@ -196,7 +196,8 @@ async function main() {
   await check("Pi gets only its dedicated MCP extension and its own server choices", async () => {
     const args = launch.plainAgentLaunchArgs("pi", { userArgs: [] });
     assert.deepEqual(args, ["--extension", path.join(ROOT, "resources", "pi-cora", "studio.ts")]);
-    for (const flag of ["-ne", "--no-extensions", "--help", "install"]) {
+    assert.deepEqual(launch.plainAgentLaunchArgs("pi", { userArgs: ["explain this file"] }), args);
+    for (const flag of ["-ne", "--no-extensions", "--help", "install", "auth", "mcp", "config", "list"]) {
       assert.deepEqual(launch.plainAgentLaunchArgs("pi", { userArgs: [flag] }), []);
     }
     const roster = () => JSON.parse(fs.readFileSync(path.join(dir, "pi", "studio.json"), "utf8"));

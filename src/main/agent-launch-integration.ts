@@ -438,6 +438,7 @@ export async function writeShellArgsFiles(): Promise<void> {
   await writeIfChanged(join(state.dir, "codex", "args.txt"), argsFile(codexLaunchArgs({ userArgs: [] })));
   await writeIfChanged(join(state.dir, "grok", "args.txt"), argsFile(plainAgentLaunchArgs("grok", { userArgs: [] })));
   try {
+    await writeIfChanged(join(state.dir, "pi", "args-no-extensions.txt"), argsFile(extraLaunchArgs("pi")));
     await writePiIntegration(state.dir);
     await writeIfChanged(join(state.dir, "pi", "args.txt"), argsFile(plainAgentLaunchArgs("pi", { userArgs: [] })));
   } catch {
@@ -558,7 +559,8 @@ export function plainAgentLaunchArgs(
   const first = input.userArgs[0];
   if (first !== undefined) {
     if (PLAIN_PASS_THROUGH.has(first)) return [];
-    if (runtime === "grok" ? GROK_SUBCOMMANDS.has(first) : !first.startsWith("-")) return [];
+    if (runtime === "pi" ? PI_SUBCOMMANDS.has(first) :
+        runtime === "grok" ? GROK_SUBCOMMANDS.has(first) : !first.startsWith("-")) return [];
   }
   const args = extraLaunchArgs(runtime);
   if (runtime !== "pi" || !state ||
@@ -568,6 +570,7 @@ export function plainAgentLaunchArgs(
   return ["--extension", extension, ...args];
 }
 
+const PI_SUBCOMMANDS = new Set(["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp", "login", "logout", "help", "version"]);
 const PLAIN_PASS_THROUGH = new Set(["-h", "--help", "-v", "-V", "--version"]);
 
 // `grok --help` (1.0.46).
