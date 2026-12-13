@@ -65,7 +65,7 @@ import type { SessionInbox } from "./session-inbox";
 import { inboxPanes } from "./session-inbox-live";
 import { parseRelayRequest, relayAnswerForgery } from "@shared/session-relay";
 import { handleSessionRelay } from "./session-relay";
-import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord } from "@shared/agent-sessions";
+import { AGENT_SESSION_BRIEF_MAX_CHARS, AGENT_SESSION_MAX_LIVE, type AgentSessionRecord, type AgentSessionRuntime } from "@shared/agent-sessions";
 import {
   codexTrustOverride,
   integrationFilesReady,
@@ -89,6 +89,7 @@ import {
 import { serversService } from "./servers/service";
 import { defaultShell } from "./shells";
 import { loadPreferences, setPreference } from "./preferences-store";
+import { piSessionModelRefusal } from "@shared/pi-session-account";
 import { loadSettings, loadState, saveState, updateState } from "./storage";
 import { assertAllowedReadPathResolved, setAllowedRoots } from "./fs-sandbox";
 import { shareServiceStatus } from "./share/availability";
@@ -2173,14 +2174,14 @@ const userSessionStarts = new WeakSet<Record<string, unknown>>();
 /** session.start for the user's own click: the same path an agent's call takes. */
 export async function startAgentSessionForUser(input: {
   brief: string;
-  runtime: "claude" | "codex";
+  runtime: AgentSessionRuntime;
   workspace: string;
   title?: string;
   worktree?: { branch?: string; base?: string; purpose?: string };
   group?: string;
 }): Promise<AgentSessionView> {
   // Names the worktree's maker, which later says which model family wrote the work.
-  const params: Record<string, unknown> = { ...input, callerClient: input.runtime === "codex" ? "codex" : "claude-code" };
+  const params: Record<string, unknown> = { ...input, callerClient: input.runtime === "claude" ? "claude-code" : input.runtime };
   userSessionStarts.add(params);
   const response = await handleSessionStart(params, 0, "root", new ServerResponse(new IncomingMessage(new Socket())));
   if (response.error) throw new Error(response.error.message);
@@ -2191,7 +2192,21 @@ export async function agentSessionViewForUser(sessionId: string): Promise<AgentS
   const sessions = agentSessions();
   await sessions.load();
   const record = sessions.get(sessionId);
-  return record ? sessions.view(record) : null;
+  if (!record) return null;
+  await sessions.captureReply(record);
+  return sessions.view(record);
+}
+
+async function sessionTranscript(record: AgentSessionRecord) {
+  const { runtime, paneId } = record;
+  const source = latestSessionStart(paneId);
+  const nativeId = runtime === "grok" ? record.id.slice(3)
+    : runtime === "pi" && source?.runtime === "pi" && source.active && !source.restoreOnBoot
+      ? source.sessionId : null;
+  if (!nativeId) return [];
+  const { paneTranscript } = await import("./pane-chat-messages");
+  const transcript = await paneTranscript(paneId, runtime, nativeId, true);
+  return transcript?.complete ? transcript.messages : [];
 }
 
 async function handleReviewFindings(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
@@ -2241,6 +2256,17 @@ async function handleSessionStart(
   }
   const shellRefusal = agentSessionShellRefusal((await defaultShell())?.family ?? null);
   if (shellRefusal) return errorResponse(id, ERR_INVALID_PARAMS, shellRefusal);
+  if (request.runtime === "pi" && request.model) {
+    const modelRefusal = piSessionModelRefusal((await loadPreferences()).piSessionProfileId);
+    if (modelRefusal) return errorResponse(id, ERR_INVALID_PARAMS, modelRefusal);
+  }
+  if (request.runtime !== "claude" && request.runtime !== "codex") {
+    const binary = request.runtime === "antigravity" ? "agy" : request.runtime;
+    const { resolveBinary } = await import("./binary-resolver");
+    if (!(await resolveBinary(binary))) {
+      return errorResponse(id, ERR_INVALID_PARAMS, "Cannot find the " + binary + " CLI.");
+    }
+  }
   const release = sessions.reserve();
   if (!release) {
     return errorResponse(id, ERR_INVALID_PARAMS, sessionCapMessage());
@@ -2280,7 +2306,7 @@ async function handleSessionStart(
         launchArgs: (sessionArgs) =>
           request.runtime === "codex"
             ? planCodexLaunch({ userArgs: sessionArgs }).argvPrefix
-            : planClaudeLaunch({ userArgs: sessionArgs }).argvPrefix,
+            : request.runtime === "claude" ? planClaudeLaunch({ userArgs: sessionArgs }).argvPrefix : [],
       });
     });
     if (response.error) {
@@ -2318,6 +2344,7 @@ async function handleSessionStart(
       finalMessage: null,
       closedAt: null,
     };
+    sessions.trackReply(record, sessionTranscript);
     await sessions.add(record);
     return successResponse(id, {
       ...sessions.view(record),
@@ -2397,7 +2424,10 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
         : await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
     const found = await sessionForTarget(sessions, caller, sessionId, state !== null && refusal === null);
     if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
-    if ("record" in found) return successResponse(id, sessions.view(found.record));
+    if ("record" in found) {
+      await sessions.captureReply(found.record);
+      return successResponse(id, sessions.view(found.record));
+    }
     if (caller.run || !state) return errorResponse(id, ERR_INVALID_PARAMS, `no session ${sessionId.slice(0, 80)} was started from your workspace`);
     if (refusal) return errorResponse(id, ERR_FORBIDDEN, refusal.replace("start sessions", "read sessions"));
     // A session someone else started: what codara_session_list_all shows of it.
@@ -2478,6 +2508,7 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   const refusal = agentSessionMessageRefusal({
     status: sessions.state(record).status,
     runtime: evidence?.runtime ?? null,
+    expectedRuntime: record.runtime,
     running: pty.hasSession(paneId),
     lastUserInputAt: evidence?.lastUserInputAt ?? 0,
     lastSubmitAt: evidence?.lastSubmitAt ?? 0,
@@ -2495,7 +2526,7 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
     throw err;
   }
   noteTerminalUserInput(paneId, undefined, text);
-  sessions.notePrompt(record.id);
+  sessions.notePrompt(record.id, text);
   return successResponse(id, sessions.view(record));
 }
 

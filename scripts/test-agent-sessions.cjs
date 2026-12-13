@@ -47,7 +47,14 @@ process.on("exit", () => fs.rmSync(OUT_DIR, { recursive: true, force: true }));
 async function load() {
   const outfile = path.join(OUT_DIR, "agent-sessions.cjs");
   await build({
-    entryPoints: [path.join(ROOT, "src/main/agent-sessions.ts")],
+    stdin: {
+      resolveDir: ROOT,
+      contents: [
+        'export * from "./src/main/agent-sessions";',
+        'export * from "./src/main/manual-agent-startup";',
+        'export * from "./src/shared/pi-session-account";',
+      ].join("\n"),
+    },
     bundle: true,
     platform: "node",
     format: "cjs",
@@ -129,6 +136,8 @@ function tempDir() {
   assert.equal(status(record(), null, T0 + 60_000), "closed");
   assert.equal(status(record({ closedAt: T0 + 1_000 }), null, T0 + 2_000), "closed");
   assert.equal(status(record(), live({ runtime: null }), T0 + 4 * 60_000), "failed", "no agent ever started");
+  assert.equal(status(record({ runtime: "pi" }), live({ runtime: "pi" }), T0 + 4 * 60_000), "needs_you",
+    "an unrecognized first prompt cannot leave a caller waiting forever");
   assert.equal(status(record(), live(), T0 + 4 * 60_000), "starting", "an agent is there: it may be slow, not failed");
   const restarted = agentSessionState(record(), live(), T0 + 60_000, T0 + 30_000);
   assert.equal(restarted.status, "failed");
@@ -251,7 +260,34 @@ function tempDir() {
   assert.equal(ok.title, "First line");
   assert.equal(ok.model, null);
   assert.match(sessions.parseAgentSessionStart({ runtime: "claude" }), /brief is required/);
-  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "grok" }), /runtime must be/);
+  assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "other" }), /runtime must be/);
+  const nativeId = "00000000-0000-4000-8000-000000000001";
+  assert.match(sessions.piSessionModelRefusal(nativeId), /pinned/);
+  assert.equal(sessions.piSessionModelRefusal(""), null);
+  assert.equal(sessions.piSessionModelRefusal(sessions.PI_PROVIDERS_ONLY), null);
+  const privatePath = path.join(tempDir(), "o'brien $HOME", "agent-session-briefs", "as-" + nativeId + ".md");
+  for (const runtime of ["grok", "pi", "antigravity"]) {
+    const request = sessions.parseAgentSessionStart({ runtime, model: "test/model", effort: "high", brief: "private details" });
+    assert.equal(request.runtime, runtime);
+    const line = sessions.agentSessionCommand({ ...request, briefPath: privatePath, codexTrust: null });
+    assert.doesNotMatch(line, /--yolo|private details/);
+    const parsed = sessions.parseDelegatedStartup(line);
+    assert.equal(parsed.runtime, runtime);
+    assert.deepEqual(parsed.childArgv, [
+      runtime === "antigravity" ? "agy" : runtime,
+      ...(runtime === "grok" ? ["--session-id", nativeId] : []),
+      "--model", "test/model", runtime === "pi" ? "--thinking" : "--effort", "high",
+      runtime === "antigravity" ? "-i" : "--", "Read the file " + privatePath + " and do what it says.",
+    ]);
+    if (runtime === "grok") {
+      assert.deepEqual(sessions.parseManualAgentStartupCommand(line), parsed);
+      assert.equal(sessions.parseDelegatedStartup(line.replace(nativeId, nativeId.replace(/1$/, "2"))), null);
+    }
+    if (runtime === "pi") assert.deepEqual(sessions.parsePiStartup(line), parsed.childArgv.slice(1));
+    assert.equal(sessions.parseDelegatedStartup(line.replace("--model", "--yolo --model")), null);
+    assert.equal(sessions.parseDelegatedStartup(line + " && echo extra"), null);
+    assert.throws(() => sessions.agentSessionCommand({ ...request, briefPath: privatePath + "\n" }), /safely/);
+  }
   assert.match(sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", effort: "huge" }), /effort must be/);
   for (const model of ["--dangerously-skip-permissions", "a b", "a;b", "$(x)", "a'b", ""]) {
     assert.equal(typeof sessions.parseAgentSessionStart({ brief: "x", runtime: "claude", model }), "string", model);
@@ -263,6 +299,55 @@ function tempDir() {
   assert.equal(typeof sessions.agentSessionWaitMs("soon"), "string");
 
   // 4. Records.
+  for (const runtime of ["grok", "pi", "antigravity"]) {
+    const dir = tempDir();
+    const replies = new sessions.AgentSessions({ dir, now: () => T0 + 500, bootAt: T0 - 1, live: () => live({ runtime }) });
+    await replies.load();
+    const rec = record({ runtime });
+    const file = await replies.writeBrief(rec.id, "private brief");
+    const messages = [
+      { role: "user", text: sessions.agentSessionBriefPrompt(file) },
+      { role: "assistant", text: "First answer" },
+    ];
+    let read = async () => messages;
+    replies.trackReply(rec, () => read());
+    await replies.add(rec);
+    const end = { paneId: rec.paneId, at: T0 + 400, failed: false, message: null };
+    replies.noteTurnEnd(end);
+    const waited = await replies.wait({ records: [rec], mode: "any", timeoutMs: 0, cancelled: () => false });
+    assert.equal(waited.sessions[0].status, "finished");
+    if (runtime === "antigravity") {
+      assert.equal(waited.sessions[0].finalMessage, null);
+      assert.match(waited.sessions[0].detail, /tab/);
+    } else {
+      assert.equal(waited.sessions[0].finalMessage, "First answer");
+      replies.notePrompt(rec.id, "private follow-up");
+      replies.noteTurnEnd(end);
+      assert.equal(rec.turnEndedAt, null, "late notification from a previous turn");
+      replies.noteTurnEnd({ ...end, at: T0 + 750 });
+      await replies.captureReply(rec);
+      assert.equal(rec.finalMessage, null, "the previous transcript is stale");
+      messages.push({ role: "user", text: "private follow-up" }, { role: "assistant", text: "Second answer" });
+      const first = messages[0].text;
+      messages[0].text = "another conversation";
+      await replies.captureReply(rec);
+      assert.equal(rec.finalMessage, null, "a different transcript cannot answer this launch");
+      messages[0].text = first;
+      await replies.captureReply(rec);
+      assert.equal(rec.finalMessage, "Second answer");
+      replies.notePrompt(rec.id, "third");
+      let finish;
+      read = () => new Promise((resolve) => { finish = resolve; });
+      replies.noteTurnEnd({ ...end, at: T0 + 800 });
+      const pending = replies.captureReply(rec);
+      replies.notePrompt(rec.id, "fourth");
+      finish([...messages, { role: "user", text: "third" }, { role: "assistant", text: "Third answer" }]);
+      await pending;
+      assert.equal(rec.finalMessage, null, "the read cannot cross a prompt boundary");
+    }
+    await replies.flush();
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, sessions.AGENT_SESSIONS_FILE), "utf8"), /private follow-up|private brief/);
+  }
   const storeDir = tempDir();
   let panes = new Map();
   let now = T0;
@@ -440,6 +525,7 @@ function tempDir() {
   assert.match(refuse({ ...can, status: "closed" }), /closed/);
   assert.match(refuse({ ...can, running: false }), /asleep/);
   assert.match(refuse({ ...can, runtime: null }), /exited/);
+  assert.match(refuse({ ...can, runtime: "pi", expectedRuntime: "grok" }), /another agent/);
   assert.match(refuse({ ...can, lastUserInputAt: T0 - 1_000 }), /typing/);
   assert.equal(refuse({ ...can, lastUserInputAt: T0 - 60_000 }), null, "Claude parks an old draft");
   assert.match(refuse({ ...can, runtime: "codex", lastUserInputAt: T0 - 60_000 }), /typing/, "Codex cannot park one");

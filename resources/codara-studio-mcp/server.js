@@ -396,7 +396,7 @@ const SESSION_TOOLS = [
       required: ["brief", "runtime"],
       properties: {
         brief: { type: "string", maxLength: 60000 },
-        runtime: { type: "string", enum: ["claude", "codex"] },
+        runtime: { type: "string", enum: ["claude", "codex", "grok", "pi", "antigravity"] },
         model: { type: "string", description: "Default the CLI's own." },
         effort: { type: "string", enum: ["low", "medium", "high", "xhigh", "max"] },
         workspace: { type: "string" },

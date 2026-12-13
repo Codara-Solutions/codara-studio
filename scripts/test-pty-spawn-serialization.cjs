@@ -234,9 +234,10 @@ function stubPlugin() {
       }
     `,
     "./pi-session-launch": `
-      export async function piSessionLaunch(id) {
+      export async function piSessionLaunch(id, cwd, family, args, extra, binary) {
         const harness = globalThis.__codaraPtySpawnHarness;
         harness.piLaunches.push(id);
+        harness.piArgs = { args, extra, binary };
         return { command: "pi", release: async () => { harness.piReleases.push(id); } };
       }
     `,
@@ -297,8 +298,10 @@ function stubPlugin() {
       export function agentArgsDir() { return "/codara/integrations"; }
       export function claudeLaunchArgs() { return []; }
       export function codexLaunchArgs() { return []; }
-      export function plainAgentLaunchArgs() { return []; }
-      export async function writePiIntegration() {}
+      export function plainAgentLaunchArgs(runtime) {
+        return runtime === "pi" ? ["--extension", "test-extension"] : [];
+      }
+      export async function writePiIntegration() { globalThis.__codaraPtySpawnHarness.piIntegrated = true; }
     `,
     "./orchestration/native-cli-shell-defaults": `
       export { personalCliShellHomeEnvironment } from ${JSON.stringify(path.join(ROOT, "src", "main", "orchestration", "native-cli-shell-defaults.ts"))};
@@ -469,6 +472,39 @@ async function main() {
     controller.failNextLocalSpawn = true;
     await assert.rejects(pty.spawn({ ...pi, id: "pi-error" }), /synthetic local spawn failure/);
     assert.deepEqual(controller.piReleases, ["test-plan", "test-plan"]);
+    const uuid = "00000000-0000-4000-8000-000000000001";
+    const prompt = "Read the file /tmp/test/agent-session-briefs/as-" + uuid + ".md and do what it says.";
+    controller.piIntegrated = false;
+    for (const [binary, args] of [["pi", "--thinking high --"], ["grok", "--session-id " + uuid + " --"], ["agy", "-i"]]) {
+      const id = "delegated-" + binary;
+      const startupCommand = binary + " " + args + " '" + prompt + "'";
+      const options = { ...localOptions(id), startupCommand, ...(binary === "pi" ? { shell: pi.shell } : {}) };
+      controller.missingBinary = true;
+      await assert.rejects(pty.spawn(options), /Cannot find|not installed/);
+      controller.missingBinary = false;
+      const spawned = await pty.spawn(options);
+      const call = controller.localSpawnCalls.at(-1);
+      assert.equal(pty.sessionStartupCommand(id), startupCommand);
+      assert.equal(call.options.env.SPARK_NO_SHELL_INTEGRATION, "1");
+      if (binary === "pi") {
+        assert.equal(controller.piIntegrated, true);
+        assert.equal(controller.piLaunches.at(-1), "test-plan");
+        assert.deepEqual(controller.piArgs, {
+          args: ["--thinking", "high", "--", prompt], extra: ["--extension", "test-extension"], binary: "/installed tools/bin/pi",
+        });
+      } else {
+        const command = call.args.at(-1);
+        assert.ok(command.includes("'/installed tools/bin/" + binary + "'") && command.includes("'" + prompt + "'"));
+        assert.doesNotMatch(command, /--yolo/);
+        if (binary === "grok") {
+          assert.equal(call.options.env.GROK_HOME, "/grok-profiles/" + controller.currentDefaultGrokProfileId);
+        } else {
+          assert.ok(command.includes("'-i'"));
+        }
+      }
+      controller.exitLocal(spawned.pid);
+      pty.dispose(id);
+    }
     delete controller.preferences;
 
     for (const runtime of ["codex", "claude", "grok"]) {

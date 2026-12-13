@@ -19,6 +19,7 @@ import {
   type PublicAgentRuntime,
 } from "@shared/agent-patterns";
 import * as pty from "./pty-manager";
+import { parseDelegatedStartup } from "./manual-agent-startup";
 import { CodexTerminalScreen } from "./codex-terminal-screen";
 import { AgentComposerScreen, CLAUDE_PROMPT_FOOTER_RE, type ComposerReading } from "./agent-composer-screen";
 import { CodexRolloutTail, type CodexRolloutEvent } from "./codex-rollout-tail";
@@ -1265,6 +1266,12 @@ function recoverFromFailure(w: PaneWatcher, now: number, why: string): void {
 // the working footer is not proof of a NEW turn (a mid-turn stall resumes
 // through here too). Turns start on a submit.
 function enterWorking(w: PaneWatcher, now: number): void {
+  // These CLIs have no prompt hook for their first command-line turn.
+  // Arm it once on work, never on a startup banner or an idle redraw.
+  if (!w.turn && !w.startupCommandSpent && !w.replayingTail && delegatedPane(w)) {
+    w.startupCommandSpent = true;
+    startTurn(w, now, "prompt", null);
+  }
   w.completedTurnPending = false;
   w.screenIdleSince = null;
   cancelPendingDone(w, "working again", "program");
@@ -2201,10 +2208,16 @@ export function terminalAgentTurnsSignaled(paneId: string): boolean {
   return s.hooks || s.programStatus || s.codexNotify || s.codexRollout;
 }
 
+function delegatedPane(w: PaneWatcher): boolean {
+  return (w.runtime === "grok" || w.runtime === "pi" || w.runtime === "antigravity") &&
+    parseDelegatedStartup(pty.sessionStartupCommand(w.paneId))?.runtime === w.runtime;
+}
+
 // True when the current/just-ended working phase ran long enough to be a
 // real turn rather than a boot blip or pattern flap (see MIN_WORK_MS).
 function workedLongEnough(w: PaneWatcher): boolean {
-  return w.lastWorkingAt - w.workingSince >= MIN_WORK_MS;
+  return w.lastWorkingAt - w.workingSince >= MIN_WORK_MS ||
+    (w.workingSince > 0 && turnActive(w) && delegatedPane(w));
 }
 
 // ── Per-chunk stream scanning ────────────────────────────────────────────
@@ -2676,7 +2689,8 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
       applyProblem || w.codexScreen || programOwned
         ? null
         : classifyTail(w.runtime, plain, fresh, { preStripped: true });
-    if (cls === "blocked" && (w.runtime === "claude" || w.runtime === "pi" || w.runtime === "antigravity")) {
+    if (cls === "blocked" && (w.runtime === "claude" || w.runtime === "pi" || w.runtime === "antigravity" ||
+        delegatedPane(w))) {
       // With hooks, a permission dialog exists only while a tool call waits;
       // anything else that matches is transcript text that looks like one.
       if (!hookOwned || w.pendingToolCalls > 0) {

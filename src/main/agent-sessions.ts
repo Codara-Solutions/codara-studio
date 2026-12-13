@@ -13,7 +13,7 @@
 // (scripts/test-agent-sessions.cjs) fakes it.
 
 import { promises as fsp } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import {
   AGENT_SESSION_BRIEF_MAX_CHARS,
   AGENT_SESSION_EFFORTS,
@@ -34,6 +34,8 @@ import {
 } from "@shared/agent-sessions";
 import { tabLink } from "@shared/tab-links";
 import { writeFileAtomic } from "./fs-atomic";
+import { parseDelegatedStartup } from "./manual-agent-startup";
+import type { IndexedMessage } from "./session-search/transcript-parsers";
 import { standingTerminalArgv } from "./orchestration/standing-terminals";
 
 export const AGENT_SESSIONS_FILE = "agent-sessions.json";
@@ -70,6 +72,9 @@ export function parseAgentSessionStart(params: Record<string, unknown>): AgentSe
     return `runtime must be one of ${AGENT_SESSION_RUNTIMES.join(", ")}`;
   }
   if (model !== undefined && model !== null && (typeof model !== "string" || !SAFE_MODEL.test(model))) {
+    return "model must be a plain model name";
+  }
+  if (typeof model === "string" && runtime !== "claude" && runtime !== "codex" && /[\[\]]/.test(model)) {
     return "model must be a plain model name";
   }
   if (
@@ -128,6 +133,23 @@ export function agentSessionCommand(input: {
   platform?: NodeJS.Platform;
 }): string {
   const platform = input.platform ?? process.platform;
+  if (input.runtime !== "claude" && input.runtime !== "codex") {
+    // The PTY parses these words and re-quotes them for the actual shell,
+    // with its resolved binary, account and extensions. A substitution here
+    // would bypass that path. Only the private file's name travels in argv.
+    const { runtime, model, effort, briefPath } = input;
+    const args = [runtime === "antigravity" ? "agy" : runtime];
+    if (runtime === "grok") args.push("--session-id", win32.basename(briefPath, ".md").slice(3));
+    if (model) args.push("--model", model);
+    if (effort) args.push(runtime === "pi" ? "--thinking" : "--effort", effort);
+    args.push(runtime === "antigravity" ? "-i" : "--", shellQuote(agentSessionBriefPrompt(briefPath), "linux"));
+    const command = args.join(" ");
+    const parsed = parseDelegatedStartup(command);
+    if (!parsed || parsed.childArgv.at(-1) !== agentSessionBriefPrompt(briefPath)) {
+      throw new Error("Cannot safely pass this session's brief to its CLI.");
+    }
+    return command;
+  }
   const [binary, ...args] = standingTerminalArgv(
     input.runtime,
     input.model ?? undefined,
@@ -142,10 +164,14 @@ export function agentSessionCommand(input: {
   parts.push(
     "--",
     platform === "win32"
-      ? shellQuote(`Read the file ${input.briefPath} and do what it says.`, platform)
+      ? shellQuote(agentSessionBriefPrompt(input.briefPath), platform)
       : `"$(cat ${shellQuote(input.briefPath, platform)})"`,
   );
   return parts.join(" ");
+}
+
+export function agentSessionBriefPrompt(path: string): string {
+  return "Read the file " + path + " and do what it says.";
 }
 
 // Agents report to Codara through the wrappers these shells load. Anywhere else
@@ -186,6 +212,14 @@ export interface AgentSessionTurnEnd {
   at: number;
 }
 
+interface TranscriptReply {
+  first: string;
+  expected: string;
+  turn: number;
+  read: (record: AgentSessionRecord) => Promise<readonly IndexedMessage[]>;
+  pending?: Promise<void>;
+}
+
 export type AgentSessionCaller = { workspaceId: string | null; process: string | null };
 
 export interface AgentSessionsDeps {
@@ -219,6 +253,7 @@ function validRecord(value: unknown): value is AgentSessionRecord {
 
 export class AgentSessions {
   private readonly records = new Map<string, AgentSessionRecord>();
+  private readonly replies = new WeakMap<AgentSessionRecord, TranscriptReply>();
   private loaded: Promise<void> | null = null;
   private writes: Promise<unknown> = Promise.resolve();
   private reserved = 0;
@@ -381,10 +416,39 @@ export class AgentSessions {
   }
 
   private applyTurnEnd(record: AgentSessionRecord, event: AgentSessionTurnEnd): void {
+    if (event.at < record.promptAt || record.closedAt !== null) return;
     record.turnEndedAt = event.at;
     record.finalMessage = event.message ? event.message.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS) : null;
     record.failure = event.failed ? (event.message ?? "The turn ended with an error.") : null;
     void this.removeBrief(record.id);
+    void this.captureReply(record);
+  }
+
+  /** Pi and Grok report activity without the text of the answer. Keep the
+   * prompt in memory only, and bind the transcript to this launch and turn. */
+  trackReply(record: AgentSessionRecord, read: TranscriptReply["read"]): void {
+    if (record.runtime !== "pi" && record.runtime !== "grok") return;
+    const first = agentSessionBriefPrompt(this.briefPath(record.id));
+    this.replies.set(record, { first, expected: first, turn: 1, read });
+  }
+
+  async captureReply(record: AgentSessionRecord): Promise<void> {
+    const request = this.replies.get(record);
+    const end = record.turnEndedAt;
+    if (!request || end === null || record.finalMessage || record.failure) return;
+    if (request.pending) return request.pending;
+    request.pending = request.read(record).then(async (messages) => {
+      // The pane can be reused or receive another prompt during the read.
+      if (this.replies.get(record) !== request || record.turnEndedAt !== end || record.finalMessage || record.failure) return;
+      const users = messages.filter((m) => m.role === "user");
+      const answer = messages.at(-1);
+      if (users.length !== request.turn || users[0]?.text !== request.first ||
+          users.at(-1)?.text.trim().replace(/\r\n/g, "\n") !== request.expected ||
+          answer?.role !== "assistant" || !answer.text.trim()) return;
+      record.finalMessage = answer.text.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS);
+      await this.persist();
+    }).catch(() => undefined).finally(() => { request.pending = undefined; });
+    return request.pending;
   }
 
   notePaneClosed(paneId: string): void {
@@ -398,10 +462,19 @@ export class AgentSessions {
   }
 
   /** A follow-up went in: whatever came before no longer answers the caller. */
-  notePrompt(id: string): void {
+  notePrompt(id: string, text?: string): void {
     const record = this.records.get(id);
     if (!record) return;
+    const reply = this.replies.get(record);
+    if (reply && text) {
+      this.replies.set(record, {
+        first: reply.first, expected: text.trim().replace(/\r\n/g, "\n"), turn: reply.turn + 1, read: reply.read,
+      });
+    } else {
+      this.replies.delete(record);
+    }
     record.promptAt = this.now();
+    record.turnEndedAt = null;
     record.finalMessage = null;
     record.failure = null;
     void this.persist();
@@ -469,11 +542,16 @@ export class AgentSessions {
   }): Promise<AgentSessionWaitResult> {
     const deadline = this.now() + input.timeoutMs;
     const views = () => input.records.map((record) => this.view(record));
+    const ready = (sessions: AgentSessionView[]) => input.mode === "any"
+      ? sessions.some((session) => agentSessionSettled(session.status))
+      : sessions.every((session) => agentSessionSettled(session.status));
     for (;;) {
-      const sessions = views();
-      const settled = sessions.filter((session) => agentSessionSettled(session.status)).length;
-      if (input.mode === "any" && settled > 0) return { reason: "any_settled", sessions };
-      if (input.mode === "all" && settled === sessions.length) return { reason: "all_settled", sessions };
+      let sessions = views();
+      if (ready(sessions)) {
+        await Promise.all(input.records.map((record) => this.captureReply(record)));
+        sessions = views();
+        if (ready(sessions)) return { reason: input.mode === "any" ? "any_settled" : "all_settled", sessions };
+      }
       if (input.cancelled()) return { reason: "cancelled", sessions };
       if (this.now() >= deadline) return { reason: "timeout", sessions };
       await new Promise<void>((resolve) => {
@@ -499,6 +577,7 @@ export const AGENT_SESSION_LIST_LIMIT = 50;
 export function agentSessionMessageRefusal(input: {
   status: AgentSessionStatus;
   runtime: string | null;
+  expectedRuntime?: AgentSessionRuntime;
   running: boolean;
   lastUserInputAt: number;
   lastSubmitAt: number;
@@ -511,6 +590,7 @@ export function agentSessionMessageRefusal(input: {
   }
   if (!input.running) return "it is asleep to save memory; the user must open its tab first";
   if (!input.runtime) return "its agent has exited";
+  if (input.expectedRuntime && input.expectedRuntime !== input.runtime) return "another agent now occupies its tab";
   const draft = input.lastUserInputAt > input.lastSubmitAt;
   if (draft && (input.runtime !== "claude" || input.now - input.lastUserInputAt < AGENT_SESSION_QUIET_INPUT_MS)) {
     return "the user is typing in its tab; retry shortly";

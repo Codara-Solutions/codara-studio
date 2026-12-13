@@ -141,12 +141,12 @@ Terminal tabs: start watchers and anything else that does not exit with
 codara_terminal_create (retention "service" only when the user needs it
 afterwards), poll codara_terminal_read for the ready line, then verify with the
 Browser. Close temporary terminals with codara_terminal_close when done.
-Agent sessions: codara_session_start opens a real Claude Code or Codex session in
-a tab of any workspace with its brief submitted; it outlives this chat. Read it
+Agent sessions: codara_session_start opens Claude Code, Codex, Grok, Pi or
+Antigravity in a workspace tab with its brief. It outlives this chat. Read it
 with codara_session_wait or codara_session_status, follow up with
 codara_session_message. Prefer codara_spawn_workers for work this chat verifies:
 Pi workers are the default, and Codara shows their tool calls, model and
-usage. A session runs Opus at high effort unless you name a model and effort.
+usage. Claude defaults to Opus at high effort. Other agents use their own model.
 Wait with one long codara_session_wait (up to 1200 s), never a polling loop.`,
   whiteboard: `Whiteboard: build an explanation through investigation, draft, inspection,
 and revision. A single write is not a finished board. First read with

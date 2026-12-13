@@ -6,7 +6,7 @@
 
 import type { RuntimeState } from "./types";
 
-export const AGENT_SESSION_RUNTIMES = ["claude", "codex"] as const;
+export const AGENT_SESSION_RUNTIMES = ["claude", "codex", "grok", "pi", "antigravity"] as const;
 export type AgentSessionRuntime = (typeof AGENT_SESSION_RUNTIMES)[number];
 
 export const AGENT_SESSION_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
@@ -105,8 +105,11 @@ export function agentSessionState(
   bootAt: number,
 ): AgentSessionState {
   const answered = record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt;
-  const ended = (): AgentSessionState =>
-    record.failure ? { status: "failed", detail: record.failure } : { status: "finished", detail: null };
+  const ended = (): AgentSessionState => {
+    if (record.failure) return { status: "failed", detail: record.failure };
+    const noReply = !record.finalMessage && ["grok", "pi", "antigravity"].includes(record.runtime);
+    return { status: "finished", detail: noReply ? "No final message was captured. Read the session's tab." : null };
+  };
   if (!live) {
     if (record.closedAt === null && now - record.startedAt < AGENT_SESSION_PANE_GRACE_MS) {
       return { status: "starting", detail: null };
@@ -136,6 +139,10 @@ export function agentSessionState(
   }
   if (now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS && !live.runtime) {
     return { status: "failed", detail: "No agent started in its tab; read the terminal for the error." };
+  }
+  if (atRest && now - record.promptAt > AGENT_SESSION_LAUNCH_LIMIT_MS &&
+      record.runtime !== "claude" && record.runtime !== "codex") {
+    return { status: "needs_you", detail: "No turn was detected. Check the session's tab before continuing." };
   }
   return { status: record.promptAt === record.startedAt ? "starting" : "working", detail: null };
 }

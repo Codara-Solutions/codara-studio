@@ -39,6 +39,7 @@ import { createRemotePtyHandle, remoteAgentKillSettled, remoteExitStatus, type R
 import { claudeSkipAccountPrompt, loadPreferences } from "./preferences-store";
 import {
   formatManualAgentStartup,
+  parseDelegatedStartup,
   parseManualAgentStartupCommand,
   parsePiStartup,
   startupCommandRunsClaude,
@@ -834,12 +835,27 @@ async function spawnWithSessionLock(
   await integrationFilesReady();
   let preparedOpts = opts;
   let resolvedStartup = opts.startupCommand;
+  const delegated = parseDelegatedStartup(opts.startupCommand);
+  if (delegated) {
+    // A profile must not rewrite a delegated command. PowerShell must run
+    // the resolved line itself, not have the renderer type the original.
+    preparedOpts = { ...opts, env: { ...opts.env, SPARK_NO_SHELL_INTEGRATION: "1" } };
+  }
+  if (delegated?.runtime === "antigravity") {
+    const binary = await resolveBinary("agy");
+    if (!binary) throw new Error("Cannot find the agy CLI.");
+    const userArgs = delegated.childArgv.slice(1);
+    const extra = plainAgentLaunchArgs("antigravity", { userArgs });
+    resolvedStartup = formatManualAgentStartup(
+      { runtime: "antigravity", childArgv: ["agy", ...extra, ...userArgs] }, binary, opts.shell.family,
+    );
+  }
   const piArgs = parsePiStartup(opts.startupCommand);
   if (piArgs) {
     const id = (await loadPreferences()).piSessionProfileId ?? "";
     const binary = await resolveBinary("pi");
     if (!binary) throw new Error("Pi is not installed. Install the Pi CLI before starting a session.");
-    if (id || ["bash", "zsh", "sh", "fish"].includes(opts.shell.family)) {
+    if (id || delegated || ["bash", "zsh", "sh", "fish"].includes(opts.shell.family)) {
       const { piSessionLaunch } = await import("./pi-session-launch");
       const extra = plainAgentLaunchArgs("pi", { userArgs: piArgs });
       if (extra.includes("--extension")) await writePiIntegration();
@@ -869,7 +885,7 @@ async function spawnWithSessionLock(
       opts.shell.family,
     );
     const pathKey = process.platform === "win32" ? "Path" : "PATH";
-    const launchEnv = { ...opts.shell.env, ...opts.env };
+    const launchEnv = { ...opts.shell.env, ...preparedOpts.env };
     const inheritedPath = Object.entries(launchEnv).find(([key]) => key.toLowerCase() === "path")?.[1];
     // npm shims may need a sibling node binary even when argv[0] is absolute.
     const baseEnv: Record<string, string> = {};
