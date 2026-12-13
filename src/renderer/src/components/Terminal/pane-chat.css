@@ -20,7 +20,7 @@
 }
 .pane-chat-log { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; user-select: text; }
 .pane-chat-body, .pane-chat footer { width: min(100% - 32px, 760px); margin-inline: auto; }
-.pane-chat-body { display: flex; flex-direction: column; gap: 26px; padding: 28px 0 18px; }
+.pane-chat-body { display: flex; flex-direction: column; gap: 24px; padding: 40px 0 24px; }
 .pane-chat-prompt { margin-left: auto; width: fit-content; max-width: 80%; padding: 10px 16px; background: color-mix(in oklab, var(--panel-2) 95%, var(--ink)); border-radius: 18px; }
 .pane-chat article { position: relative; min-width: 0; border-radius: 8px; }
 .pane-chat-author {
@@ -31,10 +31,10 @@
 .pane-chat-author time { font-size: 11px; font-variant-numeric: tabular-nums; }
 .pane-chat-author button { display: inline-flex; gap: 5px; align-items: center; padding: 4px 6px; color: inherit; }
 .pane-chat-author .cora-message-ghost-action { height: 24px; width: 24px; }
-.pane-chat article:not(:last-of-type) .pane-chat-author {
+.pane-chat article:not(.is-latest) .pane-chat-author {
   position: absolute; inset: 100% 0 auto; margin: 0; opacity: 0; pointer-events: none;
 }
-.pane-chat article:not(:last-of-type):is(:hover, :focus-within) .pane-chat-author { opacity: 1; pointer-events: auto; }
+.pane-chat article:not(.is-latest):is(:hover, :focus-within) .pane-chat-author { opacity: 1; pointer-events: auto; }
 .pane-chat article > pre, .pane-chat-output pre {
   margin: 4px 0;
   font: 12px/1.6 var(--font-mono);
@@ -70,7 +70,7 @@
 .pane-chat-notice span { flex: 1 1 180px; }
 .pane-chat-notice button:last-child { background: var(--panel-2); color: var(--ink); }
 .pane-chat-editor {
-  background: var(--panel); border: 1px solid var(--rule); border-radius: 17px;
+  background: color-mix(in srgb, var(--ink) 5%, var(--bg)); border: 1px solid var(--rule); border-radius: 20px;
   padding: 13px 10px 9px 16px; box-shadow: var(--shadow-1);
 }
 .pane-chat-editor:focus-within { border-color: color-mix(in srgb, var(--ink-dim) 55%, var(--rule)); }
@@ -83,8 +83,8 @@
 .pane-chat-controls .ss-mark-icon { display: inline-flex; }
 .pane-chat-controls span { font-weight: 500; }
 .pane-chat-controls button:last-child {
-  display: grid; place-items: center; padding: 0; margin-left: auto; width: 32px; height: 32px; flex: none; border-radius: 50%;
-  color: var(--accent-ink); background: var(--accent);
+  display: grid; place-items: center; padding: 0; margin-left: 0; width: 32px; height: 32px; flex: none; border-radius: 50%;
+  color: var(--bg); background: var(--ink);
 }
 .pane-chat-controls button:last-child:disabled { background: var(--panel-2); color: var(--muted); }
-.pane-chat-controls button:hover:enabled { filter: brightness(1.08); }
+.pane-chat-controls button:last-child:hover:enabled { background: color-mix(in srgb, var(--ink) 85%, var(--bg)); color: var(--bg); }

@@ -30,8 +30,6 @@
 }
 .pane-chat .pane-command-model:disabled, .pane-chat .pane-command-trigger:disabled { opacity: .55; }
 .pane-chat .pane-command-trigger[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
-.pane-command-action { margin-left: auto; }
-.pane-chat-controls .pane-command-action + button { margin-left: 0; }
 .pane-command-trigger kbd, .pane-command-heading kbd {
   padding: 0 4px; background: var(--panel-2); border: 1px solid var(--rule);
   border-radius: 4px; font: 500 11px/15px var(--font-mono);
@@ -61,7 +59,7 @@
 .pane-chat .pane-command-model { min-width: 0; }
 .pane-command-model span { text-overflow: ellipsis; overflow: hidden; }
 .pane-command-model small { color: var(--ink-dim); font-size: 11px; }
-.pane-chat .pane-usage-trigger { display: flex; padding: 6px; }
+.pane-chat .pane-usage-trigger { display: flex; margin-left: auto; padding: 6px; }
 .pane-chat-controls button[aria-expanded="true"] { color: var(--ink); background: var(--hover); }
 .pane-session-menu {
   max-height: min(440px, 60cqh); overflow: auto; overscroll-behavior: contain;
@@ -90,13 +88,12 @@
 @container pane-chat (width < 530px) {
   .pane-command-trigger span { display: none; }
   .pane-command-action { display: none; }
-  .pane-chat-controls .pane-command-action + button { margin-left: auto; }
 }
 @container pane-chat (width < 400px) {
-  .pane-command-agent, .pane-command-model small { display: none; }
+  .pane-command-model small { display: none; }
   .pane-command-menu button[role="option"] { flex-wrap: wrap; row-gap: 0; }
 }
 @container pane-chat (width < 310px) {
   .pane-chat-controls { gap: 2px; }
-  .pane-chat-controls > .ss-mark-icon { display: none; }
+  .pane-command-model .ss-mark-icon { display: none; }
 }
