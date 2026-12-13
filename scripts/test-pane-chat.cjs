@@ -142,6 +142,21 @@ async function checkHistory(runtime, file) {
   await expect(Array.from({ length: 120 }, (_, i) => String(i + 10)), [], false);
   append(assistant("tail"));
   assert.equal((await read()).complete, false, "append must remember omitted history");
+  if (runtime === "pi") {
+    const reply = (text, stopReason) => {
+      const row = assistant(text);
+      row.message.stopReason = stopReason;
+      return row;
+    };
+    write(user("brief"), reply("I will check.", "toolUse"), { type: "message", message: { role: "toolResult" } });
+    assert.equal((await expect(["brief", "I will check."])).piFinal, false);
+    for (const reason of ["aborted", "error", "length", "stop"]) {
+      append(reply("", reason));
+      assert.equal((await expect(["brief", "I will check."])).piFinal, false);
+    }
+    append(reply("Verified.", "stop"));
+    assert.equal((await expect(["brief", "I will check.", "Verified."])).piFinal, true);
+  }
   if (runtime === "grok") return;
   if (runtime !== "claude") {
     const header = session => runtime === "pi" ? { type: "session", id: session }

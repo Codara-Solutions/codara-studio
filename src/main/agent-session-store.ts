@@ -1,3 +1,4 @@
+import { latestSessionStart, subscribeSessionBinds } from "./agent-session-registry";
 import { AgentSessions } from "./agent-sessions";
 import { agentTerminals } from "./agent-terminal-lifecycle";
 import { codaraHome } from "./codara-home";
@@ -11,8 +12,10 @@ export function agentSessions(): AgentSessions {
     const store = new AgentSessions({
       dir: codaraHome(),
       live: terminalAgentSessionLive,
+      binding: latestSessionStart,
       log: (message) => console.warn(`[agent-sessions] ${message}`),
     });
+    subscribeSessionBinds((binding) => store.noteBinding(binding));
     onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
     onTerminalPaneRemoved((paneId) => store.notePaneClosed(paneId));
     // A dev server started inside a session must not open it to other agents.

@@ -61,6 +61,8 @@ export interface AgentSessionRecord {
   callerWorkspaceId: string | null;
   /** Only present for a launch traced to a specific CLI conversation. */
   parent?: AgentSessionParent;
+  /** A tab can outlive the conversation the parent started. */
+  nativeSessionId?: string;
   /** The process that started it, for a caller with no workspace. */
   ownerProcess: string | null;
   startedAt: number;
@@ -70,7 +72,7 @@ export interface AgentSessionRecord {
   /** The last turn ended with an error rather than an answer. */
   failure: string | null;
   finalMessage: string | null;
-  /** The user or the caller closed the tab. */
+  /** The tab closed or switched conversations. */
   closedAt: number | null;
 }
 
@@ -124,7 +126,7 @@ export function agentSessionState(
       return { status: "starting", detail: null };
     }
     if (answered) return ended();
-    return { status: "closed", detail: "The tab was closed before the session finished." };
+    return { status: "closed", detail: "The session left its tab before it finished." };
   }
   if (live.state === "blocked") {
     return { status: "needs_you", detail: live.question ?? "Waiting for the user in its tab." };

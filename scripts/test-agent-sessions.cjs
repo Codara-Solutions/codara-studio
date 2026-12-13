@@ -314,7 +314,7 @@ function tempDir() {
     let read = async () => messages;
     replies.trackReply(rec, () => read());
     await replies.add(rec);
-    const end = { paneId: rec.paneId, at: T0 + 400, failed: false, message: null };
+    const end = { paneId: rec.paneId, at: T0 + 400, failed: false, message: "unverified popup" };
     replies.noteTurnEnd(end);
     const waited = await replies.wait({ records: [rec], mode: "any", timeoutMs: 0, cancelled: () => false });
     assert.equal(waited.sessions[0].status, "finished");
@@ -349,6 +349,34 @@ function tempDir() {
     }
     await replies.flush();
     assert.doesNotMatch(fs.readFileSync(path.join(dir, sessions.AGENT_SESSIONS_FILE), "utf8"), /private follow-up|private brief/);
+  }
+  for (const runtime of ["claude", "codex", "pi"]) {
+    const dir = tempDir();
+    const rec = record({ runtime });
+    const first = { paneId: rec.paneId, runtime, sessionId: "original" };
+    const deps = { dir, bootAt: T0 - 1, live: () => live({ runtime, turnActive: true }), binding: () => first };
+    const pinned = new sessions.AgentSessions(deps);
+    await pinned.add(rec);
+    assert.equal(rec.nativeSessionId, "original", "a fast session can bind before terminal creation returns");
+    pinned.noteBinding(first);
+    pinned.noteBinding({ ...first, runtime: "claude", sessionId: "nested", source: "startup" });
+    assert.equal(rec.closedAt, null, "a nested Claude hook is not a switch");
+    const answer = { paneId: rec.paneId, at: T0 + 2, message: "requested", failed: false };
+    pinned.noteTurnEnd(answer);
+    pinned.noteTurnEnd({ ...answer, at: T0 + 3, message: "not requested" });
+    assert.equal(rec.finalMessage, runtime === "pi" ? null : "requested");
+    await pinned.flush();
+    const reopened = new sessions.AgentSessions({ ...deps, bootAt: T0 + 4 });
+    await reopened.load();
+    const saved = reopened.get(rec.id);
+    assert.equal(saved.nativeSessionId, first.sessionId);
+    reopened.notePrompt(rec.id, "follow-up");
+    reopened.noteBinding({ ...first, sessionId: "resumed", source: "resume" });
+    reopened.noteTurnEnd({ ...answer, at: Date.now() + 1, message: "unrelated" });
+    assert.equal(saved.finalMessage, null);
+    assert.equal(reopened.state(saved).status, "closed");
+    assert.equal(reopened.holdsPane(rec.paneId), false);
+    await reopened.flush();
   }
   const storeDir = tempDir();
   let panes = new Map();

@@ -928,8 +928,10 @@ A session's `status` is `starting`, `working`, `needs_you` (it stopped for you
 in its tab, and `detail` says why), `finished`, `failed` or `closed`. When a
 turn ends, `finalMessage` holds up to 16,000 characters of the answer when
 available. Studio checks the Pi or Grok transcript against the initial brief
-and latest message. For Antigravity, or if Studio cannot confirm a matching
-transcript, read the answer in the tab.
+and latest message. Pi also needs a successful final response. If the tab
+switches to another conversation, the original session keeps its last
+answer. A follow-up requires a fresh match to the original conversation.
+For Antigravity, read the answer and send follow-ups in its tab.
 
 Studio stores the brief (up to 60,000 characters) in a private file until
 the first turn ends. Grok, Pi and Antigravity receive a prompt to read the

@@ -2179,15 +2179,11 @@ export async function agentSessionViewForUser(sessionId: string): Promise<AgentS
 }
 
 async function sessionTranscript(record: AgentSessionRecord) {
-  const { runtime, paneId } = record;
-  const source = latestSessionStart(paneId);
-  const nativeId = runtime === "grok" ? record.id.slice(3)
-    : runtime === "pi" && source?.runtime === "pi" && source.active && !source.restoreOnBoot
-      ? source.sessionId : null;
+  const { runtime, paneId, nativeSessionId: nativeId } = record;
   if (!nativeId) return [];
   const { paneTranscript } = await import("./pane-chat-messages");
   const transcript = await paneTranscript(paneId, runtime, nativeId, true);
-  return transcript?.complete ? transcript.messages : [];
+  return transcript?.complete && (runtime !== "pi" || transcript.piFinal) ? transcript.messages : [];
 }
 
 async function handleReviewFindings(params: Record<string, unknown>, id: JsonRpcId): Promise<JsonRpcResponse> {
@@ -2216,7 +2212,7 @@ async function handleSessionStart(
   if (typeof request === "string") return errorResponse(id, ERR_INVALID_PARAMS, request);
   const role = stringParam(params, "callerRole");
   if (role && role !== "studio" && role !== "manager") {
-    return errorResponse(id, ERR_FORBIDDEN, "only an agent the user runs, or Cora's own chat, can start sessions");
+    return errorResponse(id, ERR_FORBIDDEN, "Only the lead agent can start sessions.");
   }
   const sessions = agentSessions();
   await sessions.load();
@@ -2234,7 +2230,7 @@ async function handleSessionStart(
   }
   const workspace = stringParam(params, "workspace") ?? caller.workspaceId;
   if (!workspace) {
-    return errorResponse(id, ERR_INVALID_PARAMS, "Codara could not tell which workspace you run in; pass workspace");
+    return errorResponse(id, ERR_INVALID_PARAMS, "workspace is required");
   }
   const shellRefusal = agentSessionShellRefusal((await defaultShell())?.family ?? null);
   if (shellRefusal) return errorResponse(id, ERR_INVALID_PARAMS, shellRefusal);
@@ -2311,6 +2307,7 @@ async function handleSessionStart(
       opener.sessionId === caller.parent.sessionId ? caller.parent : undefined;
     const record: AgentSessionRecord = {
       id: sessionId,
+      nativeSessionId: request.runtime === "grok" ? sessionId.slice(3) : undefined,
       runtime: request.runtime,
       model: request.model,
       effort: request.effort,
@@ -2401,15 +2398,10 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
   const caller = await agentSessionCaller(params);
   const sessionId = stringParam(params, "id");
   if (sessionId) {
-    // Sessions someone else started are for the callers codara_session_list_all
-    // answers; Cora chats are not given it.
+    // A run can only read sessions it started.
     const state = sessionId.startsWith("as-") ? null : await loadState();
-    const refusal = !state
-      ? null
-      : caller.run
-        ? "a Cora chat reads only the sessions it started"
-        : await agentSessionCallerRefusal(params, caller.workspaceId, caller.run, state);
-    const found = await sessionForTarget(sessions, caller, sessionId, state !== null && refusal === null);
+    const refusal = state && !caller.run ? await agentSessionCallerRefusal(params, caller.workspaceId, null, state) : null;
+    const found = await sessionForTarget(sessions, caller, sessionId, !!state && !caller.run && !refusal);
     if ("error" in found) return errorResponse(id, ERR_INVALID_PARAMS, found.error);
     if ("record" in found) {
       await sessions.captureReply(found.record);
@@ -2423,7 +2415,7 @@ async function handleSessionStatus(params: Record<string, unknown>, id: JsonRpcI
     return errorResponse(
       id,
       ERR_INVALID_PARAMS,
-      `no live session has the id ${sessionId.slice(0, 80)}; it may have ended (codara_session_list_all lists the live ones)`,
+      `No live session ${sessionId.slice(0, 80)}. Check codara_session_list_all.`,
     );
   }
   const records = sessions.visibleTo(caller).slice(0, AGENT_SESSION_LIST_LIMIT);
@@ -2487,10 +2479,13 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
   }
   const { record } = found;
   const { paneId } = record;
+  if (record.closedAt !== null) return errorResponse(id, ERR_INVALID_PARAMS, "The original session left its tab.");
   await adoptRestoredAgentTerminal(paneId, params);
   if (!agentTerminals.isActiveOwnedBy(paneId, stringParam(params, "runId"), await callerForOwnedTerminal(paneId, params))) {
     return errorResponse(id, ERR_FORBIDDEN, "only the agent that started a session can message it");
   }
+  // Probe the process now. The background tracker can lag behind /resume.
+  const [target] = await inboxPanes([paneId]);
   const evidence = terminalAgentHibernationEvidence(paneId);
   const refusal = agentSessionMessageRefusal({
     status: sessions.state(record).status,
@@ -2502,6 +2497,10 @@ async function handleSessionMessage(params: Record<string, unknown>, id: JsonRpc
     now: Date.now(),
   });
   if (refusal) return errorResponse(id, ERR_INVALID_PARAMS, refusal);
+  if (record.closedAt !== null || !record.nativeSessionId || target?.runtime !== record.runtime ||
+      target.conversationId !== record.nativeSessionId) {
+    return errorResponse(id, ERR_INVALID_PARAMS, "Unverified session. Follow up in its tab.");
+  }
   // Nothing below awaits before the prompt is recorded, so a check is enough.
   const release = sessions.reserve();
   if (!release) return errorResponse(id, ERR_INVALID_PARAMS, sessionCapMessage());

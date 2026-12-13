@@ -33,7 +33,7 @@ status("state=idle");
 process.stdin.setRawMode(true);
 process.stdin.resume();
 const coordinator = process.env.FAKE_CHAT_SERVER && brief === "coordinate";
-if (coordinator) {
+if (process.env.FAKE_CHAT_HOOKS) {
   const session_id = require("node:crypto").randomUUID();
   const transcript_path = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", "-project", session_id + ".jsonl");
   fs.mkdirSync(path.dirname(transcript_path), { recursive: true });
@@ -228,6 +228,7 @@ async function workspaces(prefix: string) {
     USERPROFILE: userHome,
     SHELL: shell,
     FAKE_LOG_DIR: logs,
+    FAKE_CHAT_HOOKS: join(home, "hooks"),
     FAKE_TOML: require.resolve("smol-toml"),
     GIT_CONFIG_GLOBAL: gitConfig,
     GIT_CONFIG_NOSYSTEM: "1",
@@ -276,7 +277,6 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
   test.setTimeout(90_000);
   const { root, home, logs, notes, env } = await workspaces("codara-chat-delegation-");
   env.FAKE_CHAT_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
-  env.FAKE_CHAT_HOOKS = join(home, "hooks");
   const { app, page } = await launch(env);
   try {
     const response = await rpcRaw({ home }, "terminal.create", { cwd: notes, title: "Coordinator", command: "claude coordinate" });
@@ -409,6 +409,21 @@ test("an agent starts a session in another workspace, gets its answer back, and 
       expect(listed.sessions.map((session: { id: string }) => session.id)).toContain(started.id);
       const refused = await call("session.message", { ...later, id: started.id, text: "not yours" });
       expect(refused.error?.message).toMatch(/only the agent that started/);
+    });
+
+    await test.step("a different conversation in the same tab cannot receive a follow-up", async () => {
+      const session_id = crypto.randomUUID();
+      await writeFile(join(home, "hooks", session_id + ".json"), JSON.stringify({
+        hookName: "SessionStart", timestamp: new Date().toISOString(), paneId: started.paneId,
+        payload: { session_id, cwd: repo, source: "resume" },
+      }));
+      await expect.poll(async () => {
+        const saved = JSON.parse(await readFile(join(home, "agent-sessions.json"), "utf8"));
+        return saved.sessions.find((item: { id: string }) => item.id === started.id)?.closedAt;
+      }).toBeGreaterThan(0);
+      const refused = await call("session.message", { ...caller, id: started.id, text: "private follow up" });
+      expect(refused.error?.message).toContain("left its tab");
+      expect((await request("session.status", { ...caller, id: started.id })).finalMessage).toContain("Answer 2");
     });
 
     let asking: any;

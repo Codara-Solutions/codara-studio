@@ -35,6 +35,7 @@ import type { PaneChatChild } from "@shared/pane-chat";
 import { plainTerminalText } from "@shared/terminal-text";
 import { tabLink } from "@shared/tab-links";
 import { writeFileAtomic } from "./fs-atomic";
+import type { SessionStartRecord } from "./agent-session-registry";
 import type { IndexedMessage } from "./session-search/transcript-parsers";
 
 export const AGENT_SESSIONS_FILE = "agent-sessions.json";
@@ -98,6 +99,7 @@ export interface AgentSessionsDeps {
   /** Folder for the record file and the brief files. */
   dir: string;
   live(paneId: string): AgentSessionLive | null;
+  binding?(paneId: string): SessionStartRecord | null;
   now?(): number;
   bootAt?: number;
   log?(message: string): void;
@@ -170,6 +172,7 @@ export class AgentSessions {
         this.deps.log?.("agent-sessions: unreadable record file, starting empty");
       }
     }
+    for (const record of this.records.values()) this.noteBinding(this.deps.binding?.(record.paneId));
     // A brief is needed only until its first turn ends. A crash can leave one
     // behind, and a brief is private text with no other reader.
     const dir = join(this.deps.dir, AGENT_SESSION_BRIEFS_DIR);
@@ -261,10 +264,11 @@ export class AgentSessions {
 
   add(record: AgentSessionRecord): Promise<void> {
     this.records.set(record.id, record);
+    this.noteBinding(this.deps.binding?.(record.paneId));
     this.prune();
     const early = this.earlyTurnEnds.get(record.paneId);
     this.earlyTurnEnds.delete(record.paneId);
-    if (early && early.at >= record.promptAt) this.applyTurnEnd(record, early);
+    if (early) this.applyTurnEnd(record, early);
     return this.persist();
   }
 
@@ -278,6 +282,22 @@ export class AgentSessions {
 
   holdsPane(paneId: string): boolean {
     return this.forPane(paneId).some((record) => record.closedAt === null);
+  }
+
+  noteBinding(binding?: SessionStartRecord | null): void {
+    if (!binding || binding.restoreOnBoot || binding.active === false) return;
+    const { paneId, runtime, sessionId, source } = binding;
+    for (const record of this.forPane(paneId)) {
+      if (record.closedAt !== null || runtime !== record.runtime || record.nativeSessionId === sessionId) continue;
+      const switched = source === "resume" || source === "clear";
+      if (!record.nativeSessionId && record.startedAt >= this.bootAt && !switched) {
+        record.nativeSessionId = sessionId;
+        void this.persist();
+      } else if (switched || runtime !== "claude" || !this.deps.live(paneId)?.turnActive) {
+        // A nested claude -p inherits the pane and can emit its own hooks mid-turn.
+        this.notePaneClosed(paneId);
+      }
+    }
   }
 
   /** A turn ended in the session's pane: the answer, or how it failed. */
@@ -294,10 +314,13 @@ export class AgentSessions {
   }
 
   private applyTurnEnd(record: AgentSessionRecord, event: AgentSessionTurnEnd): void {
-    if (event.at < record.promptAt || record.closedAt !== null) return;
+    if (event.at < record.promptAt || record.closedAt !== null || record.turnEndedAt !== null) return;
+    const runtime = this.deps.live(record.paneId)?.runtime;
+    if (runtime && runtime !== record.runtime) return this.notePaneClosed(record.paneId);
+    const message = record.runtime === "claude" || record.runtime === "codex" ? event.message : null;
     record.turnEndedAt = event.at;
-    record.finalMessage = event.message ? event.message.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS) : null;
-    record.failure = event.failed ? (event.message ?? "The turn ended with an error.") : null;
+    record.finalMessage = message ? message.slice(0, AGENT_SESSION_MESSAGE_MAX_CHARS) : null;
+    record.failure = event.failed ? (message ?? "The turn ended with an error.") : null;
     void this.removeBrief(record.id);
     void this.captureReply(record);
   }
@@ -334,6 +357,7 @@ export class AgentSessions {
     if (records.length === 0) return;
     for (const record of records) {
       record.closedAt = this.now();
+      this.replies.delete(record);
       void this.removeBrief(record.id);
     }
     void this.persist();
@@ -359,11 +383,10 @@ export class AgentSessions {
   }
 
   state(record: AgentSessionRecord): AgentSessionState {
-    return agentSessionState(record, this.deps.live(record.paneId), this.now(), this.bootAt);
+    return agentSessionState(record, record.closedAt === null ? this.deps.live(record.paneId) : null, this.now(), this.bootAt);
   }
 
   view(record: AgentSessionRecord, options: { cut?: boolean } = {}): AgentSessionView {
-    const live = this.deps.live(record.paneId);
     const { status, detail } = this.state(record);
     const cut =
       options.cut === true &&
@@ -389,7 +412,7 @@ export class AgentSessions {
         (status === "finished" || status === "failed") && record.turnEndedAt !== null
           ? new Date(record.turnEndedAt).toISOString()
           : null,
-      tool: status === "working" ? (live?.tool ?? null) : null,
+      tool: status === "working" ? this.deps.live(record.paneId)?.tool ?? null : null,
       finalMessage: cut ? record.finalMessage!.slice(0, AGENT_SESSION_LIST_MESSAGE_CHARS) : record.finalMessage,
       ...(cut ? { finalMessageCut: true } : {}),
     };
