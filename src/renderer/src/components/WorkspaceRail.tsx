@@ -17,7 +17,6 @@ import { PlusIcon, SparkIcon } from "./icons";
 import { agentClientLabel } from "../notifications/agent-worktree-toast";
 import FileTree from "./FileTree";
 import ExplorerFollowRow, { useExplorerRoot } from "./ExplorerFollowRow";
-import GitPanel from "./git/GitPanel";
 import AnchoredMenu from "./chat/composer/AnchoredMenu";
 import WorkspaceIconPicker from "./WorkspaceIconPicker";
 import { WorkspaceStatusLine } from "./workspace-status/WorkspaceStatusChip";
@@ -58,6 +57,7 @@ import { useRailView } from "./agent-board/railView";
 
 // Its code loads only while the setting is on.
 const CatchUpPanel = React.lazy(() => import("./catch-up/CatchUpPanel"));
+const GitPanel = React.lazy(() => import("./git/GitPanel"));
 import {
   beforeItemForVerticalPlan,
   planVerticalReorder,
@@ -1172,28 +1172,32 @@ function WorkspaceRail(props: RailProps) {
         );
       case "graph":
         return (
-          <GitPanel
-            cwd={props.sourceRepo.shown ?? props.activeWorkspace?.cwd ?? null}
-            sourceRepo={props.sourceRepo}
-            workspace={props.activeWorkspace}
-            collapsed={collapsed.graph}
-            onToggleCollapse={() => onToggleSection("graph")}
-            headerDrag={headerDrag("graph")}
-            onOpenGitHubQueueItem={props.onOpenGitHubQueueItem}
-            git={props.git}
-            onOpenDiffTab={props.onOpenDiffTab}
-            onOpenCommitDiffTab={props.onOpenCommitDiffTab}
-            activeDiffTarget={props.activeDiffTarget}
-            workspaces={workspaces}
-            branchByWorkspaceId={props.branchByWorkspaceId}
-            worktreeByWorkspaceId={props.worktreeByWorkspaceId}
-            worktreeStatesLoaded={props.worktreeStatesLoaded}
-            externalWorktrees={props.externalWorktrees}
-            onActivateWorkspace={props.onActivate}
-            onOpenExternalWorktree={props.onOpenExternalWorktree}
-            onCleanUpWorkspace={props.onCleanUpWorkspace}
-            onOpenFile={props.onOpenFile}
-          />
+          <React.Suspense fallback={
+            <SectionHeader label="Source Control" collapsed={collapsed.graph} onToggleCollapse={() => onToggleSection("graph")} {...headerDrag("graph")} />
+          }>
+            <GitPanel
+              cwd={props.sourceRepo.shown ?? props.activeWorkspace?.cwd ?? null}
+              sourceRepo={props.sourceRepo}
+              workspace={props.activeWorkspace}
+              collapsed={collapsed.graph}
+              onToggleCollapse={() => onToggleSection("graph")}
+              headerDrag={headerDrag("graph")}
+              onOpenGitHubQueueItem={props.onOpenGitHubQueueItem}
+              git={props.git}
+              onOpenDiffTab={props.onOpenDiffTab}
+              onOpenCommitDiffTab={props.onOpenCommitDiffTab}
+              activeDiffTarget={props.activeDiffTarget}
+              workspaces={workspaces}
+              branchByWorkspaceId={props.branchByWorkspaceId}
+              worktreeByWorkspaceId={props.worktreeByWorkspaceId}
+              worktreeStatesLoaded={props.worktreeStatesLoaded}
+              externalWorktrees={props.externalWorktrees}
+              onActivateWorkspace={props.onActivate}
+              onOpenExternalWorktree={props.onOpenExternalWorktree}
+              onCleanUpWorkspace={props.onCleanUpWorkspace}
+              onOpenFile={props.onOpenFile}
+            />
+          </React.Suspense>
         );
       case "explorer": {
         const ws = props.activeWorkspace;

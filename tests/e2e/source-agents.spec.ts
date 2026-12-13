@@ -184,6 +184,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
     });
     await page.reload();
     await page.waitForLoadState("domcontentloaded");
+    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
     await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
     let branch = "";
     const lane = () => page.locator(`[data-testid="source-lane"][data-lane-branch="${branch}"]`);
@@ -206,6 +207,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       expect(started!.cwd).not.toBe(fixture.repo);
       branch = execFileSync("git", ["-C", started!.cwd!, "branch", "--show-current"], { encoding: "utf8", env: fixture.env }).trim();
       expect(branch).not.toBe("main");
+      await page.locator("#source-control-tab-agents").click();
       await expect(lane()).toBeVisible({ timeout: 30_000 });
       await expect(lane()).toContainText("+2", { timeout: 30_000 });
       await expect(lane()).toContainText("Parser added", { timeout: 30_000 });
@@ -280,6 +282,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
 
     await test.step("work Codex wrote defaults to a Claude reviewer, whatever was picked last", async () => {
       await page.locator('[data-workspace-id="ws-app"]').click();
+      await page.locator("#source-control-tab-agents").click();
       await expect(page.getByTestId("source-new-agent")).toBeVisible({ timeout: 15_000 });
       await page.getByTestId("source-new-agent").click();
       const dialog = page.getByTestId("new-agent-dialog");
@@ -289,6 +292,7 @@ test("an agent starts from Source Control, another reviews it, and a finding goe
       await expect(dialog).toHaveCount(0, { timeout: 30_000 });
       await expect.poll(async () => (await jsonl(join(fixture.logs, "codex.jsonl"))).filter((entry) => entry.brief === "Add the cache").length, { timeout: 30_000 }).toBe(1);
       const started = (await jsonl(join(fixture.logs, "codex.jsonl"))).find((entry) => entry.brief === "Add the cache")!;
+      await page.locator("#source-control-tab-agents").click();
       branch = execFileSync("git", ["-C", started.cwd!, "branch", "--show-current"], { encoding: "utf8", env: fixture.env }).trim();
       await expect(lane()).toContainText("+1", { timeout: 30_000 });
       if ((await lane().getByRole("button", { expanded: false }).count()) > 0) {

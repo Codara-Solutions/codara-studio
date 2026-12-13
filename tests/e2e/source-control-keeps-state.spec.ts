@@ -126,7 +126,7 @@ test("Source Control keeps the message, folds, scroll and view per repository", 
     const message = page.getByRole("textbox", { name: "Commit message" });
     const scroller = page.locator("#source-control-tabpanel-changes");
     const changesList = page.getByRole("list", { name: "Changes", exact: true });
-    const changesHeader = scroller.locator("span").filter({ hasText: /^Changes$/ }).locator("..");
+    const changesHeader = scroller.locator("span").filter({ hasText: /^Unstaged$/ }).locator("..");
     const scrollTop = () => scroller.evaluate((el) => Math.round(el.scrollTop));
 
     await test.step("alpha: a half-typed message, Changes folded, the list scrolled", async () => {
@@ -160,12 +160,15 @@ test("Source Control keeps the message, folds, scroll and view per repository", 
     });
 
     await test.step("a restart keeps alpha's message and the Issues view", async () => {
-      await tab(page, "Issues").click();
-      await expect(tab(page, "Issues")).toHaveAttribute("aria-selected", "true");
+      await tab(page, "GitHub").click();
+      const issues = page.getByRole("button", { name: /^Issues & PRs/ });
+      await issues.click();
+      await expect(issues).toHaveAttribute("aria-pressed", "true");
       await app?.close();
       app = null;
       ({ app, page } = await launch(fixture));
-      await expect(tab(page, "Issues")).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+      await expect(tab(page, "GitHub")).toHaveAttribute("aria-selected", "true", { timeout: 15_000 });
+      await expect(page.getByRole("button", { name: /^Issues & PRs/ })).toHaveAttribute("aria-pressed", "true");
       await shot(page, "after-restart");
       await tab(page, "Changes").click();
       await expect(page.getByRole("textbox", { name: "Commit message" })).toHaveValue("wip: alpha draft");

@@ -27,7 +27,7 @@ import CommitDetail from "./CommitDetail";
 import SplitCommitsDialog from "./SplitCommitsDialog";
 import CommitHistory from "./CommitHistory";
 import DiscardRecovery from "./DiscardRecovery";
-import GitHubSection from "./GitHubSection";
+import GitHubSection, { type GitHubSnapshot } from "./GitHubSection";
 import StashSection from "./StashSection";
 import SourceControlTabs, { tabPanelProps, type SourceControlTab } from "./SourceControlTabs";
 import SourceLanesList from "./lanes/SourceLanesList";
@@ -35,7 +35,9 @@ import SourceRepoLine from "./SourceRepoLine";
 import type { SourceRepo } from "../../git/useSourceRepo";
 import { useSourceLanes, type SourceLanesContext } from "./lanes/useSourceLanes";
 import { CommitHookFix, ConflictFixBanner } from "./fix/GitPanelFixes";
-import { useRailFold } from "../rail/railFolds";
+import { setRailFold } from "../rail/railFolds";
+import { laneOverlaps, overlapLabel } from "./lanes/overlaps";
+import { useLaneCollisions } from "./lanes/LaneCollisions";
 import {
   OPEN_SECTIONS,
   readDraft,
@@ -91,11 +93,8 @@ interface Props extends SourceLanesContext {
   onOpenFile?: (absolutePath: string) => void;
 }
 
-// The left-rail Source Control panel (DESIGN.md, "Source Control"): a tab
-// strip (Changes, Issues, Pull request, Stashes) over the git backend in
-// src/main/git-ops.ts. Changes holds one lane per checkout of the project, the
-// active checkout's lane holding its branch, the commit box, the change lists
-// and the history. Slots into the rail's collapsible section layout.
+// Changes always acts on the selected checkout. Agents compares its work
+// with the rest of the project. GitHub shares one read across both views.
 export default function GitPanel({
   cwd,
   workspace,
@@ -139,9 +138,10 @@ export default function GitPanel({
     version: gitVersion,
   });
   const laneKey = laneContext.workspace?.id ?? cwd;
-  // The same fold the active lane's row reads (SourceLanesList), so the
-  // commit box can leave a folded lane for the top of the list.
-  const ownLaneOpen = useRailFold(`lane-own:${laneKey}`, true);
+  const collisions = useLaneCollisions(lanes);
+  const overlaps = useMemo(() => laneOverlaps(lanes, status), [lanes, status]);
+  const shared = lanes.own ? overlaps.get(lanes.own.id) : undefined;
+  const collision = lanes.own ? collisions[lanes.own.path] : undefined;
   const laneActions = useMemo(
     () => ({
       onOpenWorkspace: onActivateWorkspace,
@@ -164,7 +164,8 @@ export default function GitPanel({
   );
   const [githubRefreshNonce, setGitHubRefreshNonce] = useState(0);
   const [tab, setTab] = useState<SourceControlTab>(() => (cwd ? readView(cwd) : "changes"));
-  const [issueCount, setIssueCount] = useState<number | null>(null);
+  const [github, setGitHub] = useState<GitHubSnapshot | null>(null);
+  const [reviewStaged, setReviewStaged] = useState(false);
   const [stashCount, setStashCount] = useState(0);
   // A commit selected for inspection — when set, the body shows CommitDetail
   // (the history/inspection agent builds that view).
@@ -240,6 +241,7 @@ export default function GitPanel({
     setMessage(cwd ? readDraft(cwd) : "");
     setAmend(false);
     setDiffStats(null);
+    setReviewStaged(false);
     const kept = cwd ? recallRepo(cwd) : {};
     const sectionsKept = kept.sections ?? OPEN_SECTIONS;
     setSections((current) =>
@@ -731,7 +733,13 @@ export default function GitPanel({
         ) : null}
       </>
     ) : null;
-  const commitInLane = Boolean(lanes.own) && ownLaneOpen;
+  useEffect(() => {
+    if (!stagedCount) setReviewStaged(false);
+  }, [stagedCount]);
+  const summary = github && github.cwd === cwd && github.branch === status?.branch ? github.status : null;
+  const pr = summary?.kind === "ready" ? summary.pullRequest : null;
+  const checks = pr?.state === "OPEN" ? pr.checks : null;
+  const warning = collision || (shared?.length ? overlapLabel(shared) : "");
   const commitBox =
     cwd && status?.isRepo ? (
       <CommitComposer
@@ -769,7 +777,7 @@ export default function GitPanel({
         collapsed={collapsed}
         onToggleCollapse={onToggleCollapse}
         {...headerDrag}
-        count={changeCount > 0 ? changeCount : undefined}
+        count={collapsed && changeCount > 0 ? changeCount : undefined}
         meta={
           loading || busy ? (
             <span style={{ display: "inline-flex", paddingLeft: 2 }}>
@@ -812,12 +820,30 @@ export default function GitPanel({
         <>
           <SourceControlTabs
             tab={tab}
-            counts={{ changes: changeCount, issues: issueCount, stashes: stashCount }}
+            counts={{ changes: changeCount, agents: lanes.others.length, github: checks?.failed }}
             onChange={changeTab}
           />
           {/* A conflict or a failed git action shows on every tab, under the
               strip: a stash pop that conflicts happens on Stashes. */}
           {notices}
+          <div className="scm-tabpanel" {...tabPanelProps(["agents"], tab)}>
+            <SourceLanesList
+              key={laneKey}
+              lanes={lanes}
+              projectKey={laneKey ?? cwd}
+              actions={{
+                ...laneActions,
+                onReviewCopy: (file) => {
+                  setReviewStaged(false);
+                  changeTab("changes");
+                  openDiff(file);
+                },
+              }}
+              collisions={collisions}
+              overlaps={overlaps}
+              onShowChanges={() => changeTab("changes")}
+            />
+          </div>
           {/* Issues and Pull request share one GitHub block, so GitHub is read
               once for both. Like Stashes it stays mounted behind its tab, so
               the tab counts are known before a tab is opened. */}
@@ -826,7 +852,8 @@ export default function GitPanel({
               cwd={cwd}
               gitStatus={status}
               view={tab === "pull-request" ? "pull-request" : "issues"}
-              onQueueCount={setIssueCount}
+              onView={changeTab}
+              onSnapshot={setGitHub}
               onShowChanges={() => changeTab("changes")}
               refreshKey={gitVersion}
               userRefreshKey={githubRefreshNonce}
@@ -847,6 +874,9 @@ export default function GitPanel({
             />
           </div>
           <div className="scm-tabpanel" {...tabPanelProps(["stashes"], tab)}>
+            <div className="scm-tools">
+              <button type="button" onClick={() => changeTab("changes")}>‹ Back to changes</button>
+            </div>
             <StashSection
               cwd={cwd}
               onChanged={handleGitChanged}
@@ -896,157 +926,155 @@ export default function GitPanel({
                   <NonRepoState busy={disabled} onInit={handleInit} repoCount={sourceRepo?.choices.length ?? 0} />
                 ) : (
                   <>
-                  {/* The box always commits the active checkout. Its place is
-                      under that lane's branch line; with the lane folded, or
-                      no lane to hold it, it keeps the top of the list. */}
-                  {commitInLane ? null : commitBox}
-                  <SourceLanesList
-                    lanes={lanes}
-                    projectKey={laneKey ?? cwd}
-                    actions={laneActions}
-                    ownDetail={
-                      <>
-                        {/* The branch line and the commit box share one
-                            surface (DESIGN.md, "Soft depth, edge to edge"). */}
-                        <div className="scm-own-commit">
-                          <BranchMenu
-                            cwd={cwd}
-                            onChanged={handleGitChanged}
-                            refreshKey={gitVersion}
-                            disabled={disabled}
-                            note={
-                              <GitSyncNote
-                                upstream={status.upstream}
-                                ahead={status.ahead}
-                                behind={status.behind}
-                                detached={status.detached}
-                              />
-                            }
-                            trailing={
-                              <GitSyncButtons
-                                busy={busy}
-                                upstream={status.upstream}
-                                ahead={status.ahead}
-                                behind={status.behind}
-                                onPush={handlePush}
-                                onPull={handlePull}
-                                onFetch={handleFetch}
-                              />
-                            }
+                    <div className="scm-own-commit">
+                      <BranchMenu
+                        key={cwd}
+                        fallbackBranch={status.branch}
+                        cwd={cwd}
+                        onChanged={handleGitChanged}
+                        refreshKey={gitVersion}
+                        disabled={disabled}
+                        note={
+                          <GitSyncNote
+                            upstream={status.upstream}
+                            ahead={status.ahead}
+                            behind={status.behind}
+                            detached={status.detached}
                           />
+                        }
+                        trailing={
+                          <GitSyncButtons
+                            busy={busy}
+                            upstream={status.upstream}
+                            ahead={status.ahead}
+                            behind={status.behind}
+                            onPush={handlePush}
+                            onPull={handlePull}
+                            onFetch={handleFetch}
+                          />
+                        }
+                      />
 
-                          {commitInLane ? commitBox : null}
-                        </div>
-
-                        {stagedCount > 0 && (
-                          <ChangeSection
-                            title="Staged Changes"
-                            count={stagedCount}
-                            collapsed={sections.staged}
-                            onToggle={() => toggleSection("staged")}
-                            disabled={disabled}
-                            actions={[
-                              {
-                                key: "unstage-all",
-                                title: "Unstage all changes",
-                                icon: <MinusGlyph />,
-                                onClick: unstageAll,
-                              },
-                            ]}
-                          >
-                            <ChangeList
-                              files={staged}
-                              staged
-                              prefix={prefix}
-                              disabled={disabled}
-                              stats={diffStats?.staged}
-                              selectedPath={
-                                activeDiffTarget?.staged === true ? activeDiffTarget.path : null
-                              }
-                              onOpenDiff={openDiff}
-                              onPinDiff={pinDiff}
-                              onStage={stageOne}
-                              onUnstage={unstageOne}
-                              onDiscard={discardOne}
-                              onOpenFile={onOpenFile ? openFile : undefined}
-                              onStageFolder={stageFolder}
-                              onDiscardFolder={discardFolder}
-                            />
-                          </ChangeSection>
-                        )}
-
-                        {unstagedCount > 0 && (
-                          <ChangeSection
-                            title="Changes"
-                            count={unstagedCount}
-                            collapsed={sections.changes}
-                            onToggle={() => toggleSection("changes")}
-                            disabled={disabled}
-                            actions={[
-                              {
-                                key: "discard-all",
-                                // Deletes only files someone could see: the
-                                // new files not listed are kept.
-                                title: notListed ? "Discard the listed changes" : "Discard all changes",
-                                icon: <UndoIcon />,
-                                onClick: discardAll,
-                                danger: true,
-                              },
-                              {
-                                key: "stage-all",
-                                title: "Stage all changes",
-                                icon: <PlusGlyph />,
-                                onClick: stageAll,
-                              },
-                            ]}
-                          >
-                            <ChangeList
-                              files={unstaged}
-                              staged={false}
-                              prefix={prefix}
-                              disabled={disabled}
-                              stats={diffStats?.unstaged}
-                              selectedPath={
-                                activeDiffTarget?.staged === false ? activeDiffTarget.path : null
-                              }
-                              onOpenDiff={openDiff}
-                              onPinDiff={pinDiff}
-                              onStage={stageOne}
-                              onUnstage={unstageOne}
-                              onDiscard={discardOne}
-                              onOpenFile={onOpenFile ? openFile : undefined}
-                              onStageFolder={stageFolder}
-                              onDiscardFolder={discardFolder}
-                            />
-                            {notListed ? <UntrackedNotListed notListed={notListed} /> : null}
-                          </ChangeSection>
-                        )}
-
-                        {changeCount === 0 && <CleanState />}
-
-                        {!prefix && workspaces.some((w) => !w.remote && w.cwd === cwd) && (
-                          <DiscardRecovery key={cwd} cwd={cwd} disabled={disabled} runAction={runAction} />
-                        )}
-
-                        <CommitHistory
-                          cwd={cwd}
-                          rows={log?.rows ?? []}
-                          loading={loading && !log}
-                          collapsed={sections.history}
-                          onToggle={() => toggleSection("history")}
+                      <button type="button" className="scm-pr" title={pr?.title} onClick={() => changeTab("pull-request")}>
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden>
+                          <circle cx="3" cy="3" r="1.75" /><circle cx="3" cy="13" r="1.75" />
+                          <circle cx="13" cy="13" r="1.75" /><path d="M3 5v6M13 11V6q0-3-3-3H8m2-2L8 3l2 2" />
+                        </svg>
+                        {pr ? (
+                          <>
+                            <span>{pr.isDraft ? "Draft " : ""}#{pr.number}</span>
+                            <span className="scm-truncate">into {pr.baseBranch}</span>
+                            <span data-check={checks?.failed ? "failed" : checks?.pending ? "pending" : checks?.successful ? "passed" : ""}>
+                              {!checks ? pr.state.toLowerCase() : checks.failed ? `${checks.failed} failed` :
+                                checks.pending ? `${checks.pending} pending` : checks.successful ? "Checks passed" : "No checks"}
+                            </span>
+                          </>
+                        ) : !summary ? "Checking GitHub…" : summary.kind === "ready" ? "No pull request" : "GitHub unavailable"}
+                        <span aria-hidden>›</span>
+                      </button>
+                      {warning && (
+                        <button
+                          type="button"
+                          className="scm-pr scm-overlap"
+                          onClick={() => {
+                            if (shared?.length) setRailFold(`lane:${shared[0].other.id}`, true);
+                            changeTab("agents");
+                          }}
+                        >
+                          {warning} ›
+                        </button>
+                      )}
+                      {commitBox}
+                    </div>
+                    <div className="scm-tools">
+                      <button type="button" onClick={() => changeTab("stashes")}>
+                        Stashes{stashCount ? ` · ${stashCount}` : ""}
+                      </button>
+                      {stagedCount > 0 && (
+                        <button
+                          type="button"
+                          className="scm-review-staged"
+                          aria-pressed={reviewStaged}
+                          onClick={() => {
+                            if (!reviewStaged) {
+                              if (sections.staged) toggleSection("staged");
+                              openDiff(staged[0]);
+                            }
+                            setReviewStaged(!reviewStaged);
+                          }}
+                        >
+                          {reviewStaged ? "All changes" : "Review staged"} · {stagedCount}
+                        </button>
+                      )}
+                    </div>
+                    {[false, true].map((indexed) => {
+                      const count = indexed ? stagedCount : unstagedCount;
+                      const key = indexed ? "staged" : "changes";
+                      if (!count || (!indexed && reviewStaged && stagedCount > 0)) return null;
+                      return (
+                        <ChangeSection
+                          key={key}
+                          title={indexed ? "Staged" : "Unstaged"}
+                          count={count}
+                          collapsed={sections[key]}
+                          onToggle={() => toggleSection(key)}
                           disabled={disabled}
-                          onCheckout={handleCheckout}
-                          onRevert={handleRevert}
-                          onUndoLastCommit={handleUndoLastCommit}
-                          onOpenCommit={openCommitDetail}
-                          onOpenFileDiff={onOpenCommitDiffTab}
-                          onFetch={handleFetch}
-                          onRefresh={handleRefresh}
-                          highlightHash={returnHighlightHash}
-                        />
-                      </>
-                    }
-                  />
+                          actions={indexed ? [
+                            { key: "unstage-all", title: "Unstage all changes", icon: <MinusGlyph />, onClick: unstageAll },
+                          ] : [
+                            {
+                              key: "discard-all",
+                              title: notListed ? "Discard the listed changes" : "Discard all changes",
+                              icon: <UndoIcon />,
+                              onClick: discardAll,
+                              danger: true,
+                            },
+                            { key: "stage-all", title: "Stage all changes", icon: <PlusGlyph />, onClick: stageAll },
+                          ]}
+                        >
+                          <ChangeList
+                            files={indexed ? staged : unstaged}
+                            staged={indexed}
+                            prefix={prefix}
+                            disabled={disabled}
+                            stats={indexed ? diffStats?.staged : diffStats?.unstaged}
+                            selectedPath={activeDiffTarget?.staged === indexed ? activeDiffTarget.path : null}
+                            onOpenDiff={openDiff}
+                            onPinDiff={pinDiff}
+                            onStage={stageOne}
+                            onUnstage={unstageOne}
+                            onDiscard={discardOne}
+                            onOpenFile={onOpenFile ? openFile : undefined}
+                            onStageFolder={stageFolder}
+                            onDiscardFolder={discardFolder}
+                          />
+                          {!indexed && notListed ? <UntrackedNotListed notListed={notListed} /> : null}
+                        </ChangeSection>
+                      );
+                    })}
+
+                    {changeCount === 0 && <CleanState />}
+
+                    {!prefix && workspaces.some((w) => !w.remote && w.cwd === cwd) && (
+                      <DiscardRecovery key={cwd} cwd={cwd} disabled={disabled} runAction={runAction} />
+                    )}
+
+                    <CommitHistory
+                      cwd={cwd}
+                      rows={log?.rows ?? []}
+                      loading={loading && !log}
+                      collapsed={sections.history}
+                      onToggle={() => toggleSection("history")}
+                      disabled={disabled}
+                      onCheckout={handleCheckout}
+                      onRevert={handleRevert}
+                      onUndoLastCommit={handleUndoLastCommit}
+                      onOpenCommit={openCommitDetail}
+                      onOpenFileDiff={onOpenCommitDiffTab}
+                      onFetch={handleFetch}
+                      onRefresh={handleRefresh}
+                      highlightHash={returnHighlightHash}
+                    />
                   </>
                 )}
               </div>

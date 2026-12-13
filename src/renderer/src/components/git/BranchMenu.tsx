@@ -8,6 +8,7 @@ interface Props {
   trailing?: React.ReactNode;
   /** A quiet word on the branch's sync state, after its name ("in sync"). */
   note?: React.ReactNode;
+  fallbackBranch?: string;
   cwd: string;
   /** Called after any branch mutation so the panel re-reads git state. */
   onChanged: () => void;
@@ -25,6 +26,7 @@ interface Props {
 export default function BranchMenu({
   trailing,
   note,
+  fallbackBranch,
   cwd,
   onChanged,
   refreshKey,
@@ -61,7 +63,7 @@ export default function BranchMenu({
 
   useEffect(() => {
     void refresh();
-  }, [cwd, refreshKey, refresh]);
+  }, [cwd, refreshKey, fallbackBranch, refresh]);
 
   const closeMenu = useCallback((): void => {
     setOpen(false);
@@ -215,9 +217,11 @@ export default function BranchMenu({
     return { local: local.filter(match), remote: remote.filter(match) };
   }, [filter, local, remote]);
 
-  if (!list || !list.isRepo) return null;
+  if (!list || !list.isRepo) {
+    return fallbackBranch ? <div className="scm-pr"><BranchIcon /><span className="scm-truncate">{fallbackBranch}</span></div> : null;
+  }
 
-  const label = currentName ?? (list.detached ? "detached HEAD" : "no branch");
+  const label = list.detached ? "detached HEAD" : fallbackBranch ?? currentName ?? "no branch";
   const locked = disabled || busy !== null;
 
   return (

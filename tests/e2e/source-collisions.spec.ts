@@ -94,6 +94,7 @@ test("two lanes that would clash both say so, and the warning clears with the cl
     app = await electron.launch({ args: ["."], env: fixture.env });
     const page = await app.firstWindow();
     await page.waitForLoadState("domcontentloaded");
+    await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
     await expect(page.getByTestId("source-lanes")).toBeVisible({ timeout: 45_000 });
 
     const warning = (branch: string) => lane(page, branch).getByTestId("source-lane-collision");

@@ -188,6 +188,7 @@ test(`${theme}: this checkout's tint, the focus outline and the hover band are o
 
     for (const width of [196, 240]) {
       await setRailWidth(page, width);
+      await page.locator("#source-control-tab-agents").click({ timeout: 45_000 });
       const lanes = page.getByTestId("source-lanes");
       const own = page.locator('[data-testid="source-lane"][data-own]');
       const ownRow = own.locator(".lane-row");

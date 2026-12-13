@@ -16,7 +16,7 @@ import { Chevron, MergedFold, WorktreeAgentLine } from "../../rail/WorkspaceChil
 import FixWithAgentButton from "../fix/FixWithAgentButton";
 import { MergePullRequestDialog } from "../GitHubSection";
 import { splitPath, statusColor, statusGlyph, statusLabel } from "../git-ui";
-import { useLaneCollisions } from "./LaneCollisions";
+import { overlapLabel, type SharedFile } from "./overlaps";
 import LaneReviewButton from "./LaneReviewButton";
 import LaneSize, { hasLaneSize, LaneSizeFace } from "./LaneSize";
 import NewAgentDialog from "./NewAgentDialog";
@@ -37,6 +37,7 @@ export interface LaneActions {
   externalWorktrees?: readonly WorktreeRailExternal[];
   /** A lane's merge changed what the panel shows. */
   onChanged: () => void;
+  onReviewCopy: (file: NonNullable<SharedFile["ownChange"]>) => void;
   /** New agent in the panel's project; absent where a session cannot start, such as SSH. */
   newAgent?: { workspaceId: string; cwd: string };
 }
@@ -76,10 +77,12 @@ function LaneFileRow({ file, onOpen }: { file: LaneFile; onOpen: () => void }): 
 
 function LaneDetail({
   lane,
+  overlaps,
   actions,
   onMerge,
 }: {
   lane: SourceLane;
+  overlaps?: SharedFile[];
   actions: LaneActions;
   onMerge: (lane: SourceLane) => void;
 }): React.ReactElement {
@@ -100,6 +103,16 @@ function LaneDetail({
   };
   return (
     <div className="lane-body">
+      {overlaps?.slice(0, LANE_FILES_SHOWN).map(({ path, other, ownChange }) => (
+        <div key={path} className="lane-collision">
+          {path} · {other.branch ?? other.path}
+          {ownChange && (
+            <button type="button" className="lane-more" onClick={() => actions.onReviewCopy(ownChange)}>
+              Review my copy of {splitPath(ownChange.path).name}
+            </button>
+          )}
+        </div>
+      ))}
       {lane.changes?.error ? (
         <div className="lane-empty">Could not read this checkout: {lane.changes.error}</div>
       ) : files.length === 0 ? (
@@ -153,6 +166,7 @@ function LaneRow({
   defaultOpen,
   faded = false,
   collision,
+  overlaps,
   head,
   children,
 }: {
@@ -162,6 +176,7 @@ function LaneRow({
   defaultOpen: boolean;
   faded?: boolean;
   collision?: string;
+  overlaps?: SharedFile[];
   /** Shown with the row on the lanes surface while the lane is open. */
   head?: React.ReactNode;
   children: React.ReactNode;
@@ -196,7 +211,7 @@ function LaneRow({
             {entry?.watching ? (
               <PullRequestMark entry={entry} hideMerged />
             ) : (
-              <span className="lane-tag">{lane.own ? "this checkout" : "no PR"}</span>
+              <span className="lane-tag">{lane.own ? "this checkout" : entry ? "watch off" : "no PR"}</span>
             )}
           </span>
           <span className="lane-line lane-line-2">
@@ -219,6 +234,7 @@ function LaneRow({
         {/* Over its spacer, outside the row's button: a control inside a button is not reachable. */}
         {hasLaneSize(lane.changes) ? <LaneSize changes={lane.changes} /> : null}
         {collision ? <div className="lane-collision" data-testid="source-lane-collision">{collision}</div> : null}
+        {overlaps?.length && !open && !collision ? <div className="lane-collision">{overlapLabel(overlaps)}</div> : null}
         {open && head}
       </div>
       {open && children}
@@ -260,13 +276,16 @@ export default function SourceLanesList({
   lanes,
   projectKey,
   actions,
-  ownDetail,
+  collisions,
+  overlaps,
+  onShowChanges,
 }: {
   lanes: SourceLanes;
   projectKey: string;
   actions: LaneActions;
-  /** Today's panel for the active checkout: branch, files, stash, GitHub, history. */
-  ownDetail: React.ReactNode;
+  collisions: Record<string, string>;
+  overlaps: Map<string, SharedFile[]>;
+  onShowChanges: () => void;
 }): React.ReactElement {
   const watches = usePullRequestWatches();
   const [merge, setMerge] = useState<{
@@ -277,7 +296,6 @@ export default function SourceLanesList({
   const [mergeResult, setMergeResult] = useState<GitHubMergeResult | null>(null);
   const mergedOpen = useRailFold(`lanes-merged:${projectKey}`, false);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
-  const collisions = useLaneCollisions(lanes);
 
   const startMerge = (lane: SourceLane) => {
     void prepareMerge(lane).then((ready) => {
@@ -308,6 +326,7 @@ export default function SourceLanesList({
     <div className="lane-list" data-testid="source-lanes">
       {actions.newAgent && (
         <div className="lane-new">
+          <span className="scm-truncate">Worktrees</span>
           <button
             type="button"
             className="lane-action is-primary"
@@ -319,9 +338,13 @@ export default function SourceLanesList({
           </button>
         </div>
       )}
+      {!lanes.others.length && <div className="lane-empty">No other active worktrees.</div>}
+      {lanes.others.some(({ changes }) => changes && changes.fileCount > changes.files.length) && (
+        <div className="lane-empty">Only the largest changes in each worktree are checked for shared files.</div>
+      )}
       {lanes.others.map((lane) => (
-        <LaneRow key={lane.id} lane={lane} entry={entryOf(lane)} foldKey={`lane:${lane.id}`} defaultOpen={false} collision={collisions[lane.path]}>
-          <LaneDetail lane={lane} actions={actions} onMerge={startMerge} />
+        <LaneRow key={lane.id} lane={lane} entry={entryOf(lane)} foldKey={`lane:${lane.id}`} defaultOpen={false} collision={collisions[lane.path]} overlaps={overlaps.get(lane.id)}>
+          <LaneDetail lane={lane} actions={actions} onMerge={startMerge} overlaps={overlaps.get(lane.id)} />
         </LaneRow>
       ))}
       {lanes.own && (
@@ -329,8 +352,9 @@ export default function SourceLanesList({
           lane={lanes.own}
           entry={entryOf(lanes.own)}
           foldKey={`lane-own:${projectKey}`}
-          defaultOpen
+          defaultOpen={false}
           collision={collisions[lanes.own.path]}
+          overlaps={overlaps.get(lanes.own.id)}
           head={
             (lanes.own.changes?.fileCount ?? 0) > 0 && lanes.own.workspaceId ? (
               <div className="lane-own-actions">
@@ -339,7 +363,7 @@ export default function SourceLanesList({
             ) : null
           }
         >
-          {ownDetail}
+          <button type="button" className="lane-more" onClick={onShowChanges}>View changes in this checkout</button>
         </LaneRow>
       )}
       {lanes.merged.length > 0 && (

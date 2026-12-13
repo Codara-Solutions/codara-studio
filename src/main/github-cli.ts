@@ -629,7 +629,7 @@ export function createGitHubCliAdapter(
         }
         throw cause;
       }
-      return parsePullRequestSummary(stdout, repository);
+      return parsePullRequestSummary(stdout, repository, true);
     },
 
     async getPullRequest(
@@ -1541,10 +1541,12 @@ function parsePullRequestSummary(
   stdout: string,
   repository?: Pick<GitHubRepositoryIdentity, "nameWithOwner"> &
     Partial<Pick<GitHubRepositoryIdentity, "url">>,
+  includeChecks = false,
 ): GitHubPullRequestSummary {
   return parsePullRequestSummaryRecord(
     parseJsonObject(stdout, "pull request"),
     repository,
+    includeChecks,
   );
 }
 
@@ -1552,6 +1554,7 @@ function parsePullRequestSummaryRecord(
   value: Record<string, unknown>,
   repository?: Pick<GitHubRepositoryIdentity, "nameWithOwner"> &
     Partial<Pick<GitHubRepositoryIdentity, "url">>,
+  includeChecks = false,
 ): GitHubPullRequestSummary {
   const number = requiredPositiveInteger(value, "number");
   const title = requiredString(value, "title", MAX_PR_TITLE);
@@ -1577,7 +1580,7 @@ function parsePullRequestSummaryRecord(
   const reviewDecision = optionalStatus(value.reviewDecision, "reviewDecision");
   const mergeStateStatus = optionalStatus(value.mergeStateStatus, "mergeStateStatus");
   const headCommitOid = optionalCommitOid(value.headRefOid, "headRefOid");
-  const checks = parseCheckSummary(value.statusCheckRollup);
+  const checks = parseCheckSummary(value.statusCheckRollup, includeChecks);
 
   return {
     number,
@@ -1753,7 +1756,7 @@ function requiredCommitOid(value: unknown, field: string): string {
   return oid;
 }
 
-function parseCheckSummary(value: unknown): GitHubCheckSummary {
+function parseCheckSummary(value: unknown, includeChecks: boolean): GitHubCheckSummary {
   if (value === undefined || value === null) {
     return { total: 0, successful: 0, failed: 0, pending: 0 };
   }
@@ -1761,9 +1764,8 @@ function parseCheckSummary(value: unknown): GitHubCheckSummary {
     throw invalidResponse("GitHub CLI returned invalid pull request checks.");
   }
 
-  let successful = 0;
-  let failed = 0;
-  let pending = 0;
+  const summary: GitHubCheckSummary = { total: value.length, successful: 0, failed: 0, pending: 0 };
+  const rows: NonNullable<GitHubCheckSummary["rows"]> = [];
   for (const item of value) {
     if (!isRecord(item)) {
       throw invalidResponse("GitHub CLI returned an invalid pull request check.");
@@ -1772,11 +1774,21 @@ function parseCheckSummary(value: unknown): GitHubCheckSummary {
     const state = optionalStatus(item.state, "check state");
     const status = optionalStatus(item.status, "check status");
     const signal = conclusion || state || status;
-    if (signal && successfulCheckStates.has(signal)) successful += 1;
-    else if (signal && failedCheckStates.has(signal)) failed += 1;
-    else pending += 1;
+    const outcome = signal && successfulCheckStates.has(signal) ? "successful"
+      : signal && failedCheckStates.has(signal) ? "failed" : "pending";
+    summary[outcome] += 1;
+    if (!includeChecks) continue;
+    const raw = item.name ?? item.context;
+    const name = typeof raw === "string" ? raw.trim() : "";
+    if (name && name.length <= 160 && !UNSAFE_GITHUB_TEXT.test(name)) {
+      rows.push({ name, state: outcome === "successful" ? "passed" : outcome });
+    }
   }
-  return { total: value.length, successful, failed, pending };
+  if (rows.length) {
+    const order = { failed: 0, pending: 1, passed: 2 };
+    summary.rows = rows.sort((a, b) => order[a.state] - order[b.state]).slice(0, 30);
+  }
+  return summary;
 }
 
 const successfulCheckStates = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);

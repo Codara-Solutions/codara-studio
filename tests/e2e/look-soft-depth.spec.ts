@@ -600,6 +600,7 @@ test("look pictures: screens, close-ups and states", async () => {
 
     // 4x: this checkout's lane as the last row of the lanes surface (where
     // the old stripe bent around the corner), with the row above it.
+    await page.locator("#source-control-tab-agents").click();
     const lanes = '[data-testid="source-lane"]';
     const own = `${lanes}[data-own]`;
     const ownRow = `${own} .lane-row`;
@@ -624,8 +625,7 @@ test("look pictures: screens, close-ups and states", async () => {
     await page.mouse.move(WIDTH / 2, 6);
     await page.mouse.up();
 
-    // Folded, the checkout's lane is one row and the commit box goes to the
-    // top: then it can be shown as a middle and as the first row.
+    // Folded, the checkout's lane is one row.
     await page.locator(ownRow).click();
     await page.mouse.move(WIDTH / 2, 6);
     await page.waitForTimeout(400);
