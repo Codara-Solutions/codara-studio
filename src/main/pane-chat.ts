@@ -6,6 +6,7 @@ import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
 import { latestSessionStart, recordSessionStart } from "./agent-session-registry";
+import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
 import { rewindFrame, waitForRewindFrame } from "./codex-rewind";
 import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
@@ -14,7 +15,7 @@ import { newestResumedRollout, paneChatMessages, paneChatUnchanged } from "./pan
 import * as pty from "./pty-manager";
 import {
   codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
-  terminalAgentHibernationEvidence, terminalAgentSessionLive,
+  terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal-foreground";
 
@@ -164,6 +165,15 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
   const { paneId, runtime, sessionId } = target;
   const messages = sessionId ? await paneChatMessages(paneId, runtime, sessionId) : [];
   const snapshot = await inspect(target).catch(() => unavailable);
+  if (snapshot.identity && sessionId) {
+    const current = latestSessionStart(paneId);
+    const place = terminalPanePlacement(paneId);
+    if (place?.workspaceId && current?.runtime === runtime && current.sessionId === sessionId &&
+        !current.restoreOnBoot && current.active !== false) {
+      const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement);
+      if (children.length) snapshot.children = children;
+    }
+  }
   const revision = messages.length ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
   return { ...snapshot, revision, messages: revision === target.revision ? [] : messages };

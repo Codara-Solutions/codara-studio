@@ -7,6 +7,7 @@ import Markdown, { MarkdownWorkspaceContext } from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
+import PaneChatChildren, { sameChildren } from "./PaneChatChildren";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
@@ -128,7 +129,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       setSnapshot((prior) => {
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
         if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
-          next.refusal === prior.refusal && next.activity === prior.activity) return prior;
+          next.refusal === prior.refusal && next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
         return { ...next, messages: prior.messages };
       });
       // The PTY includes the agent's prompt, status line and any unsent text.
@@ -292,6 +293,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           </div>}
           {live && <details className="pane-chat-output"><summary>Terminal output</summary><pre>{output}</pre></details>}
           {fallback && undoAction && <div className="pane-chat-author">{undoAction}</div>}
+          {snapshot?.children && <PaneChatChildren key={identity} sessions={snapshot.children} />}
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
           {working && <div className="pane-chat-progress" role="status">{snapshot.activity || "Working…"}</div>}
         </div>

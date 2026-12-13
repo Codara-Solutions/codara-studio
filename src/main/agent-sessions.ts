@@ -27,11 +27,14 @@ import {
   agentSessionSettled,
   agentSessionState,
   type AgentSessionLive,
+  type AgentSessionParent,
   type AgentSessionRecord,
   type AgentSessionRuntime,
   type AgentSessionState,
   type AgentSessionStatus,
 } from "@shared/agent-sessions";
+import type { PaneChatChild } from "@shared/pane-chat";
+import { plainTerminalText } from "@shared/terminal-text";
 import { tabLink } from "@shared/tab-links";
 import { writeFileAtomic } from "./fs-atomic";
 import { standingTerminalArgv } from "./orchestration/standing-terminals";
@@ -41,6 +44,8 @@ export const AGENT_SESSION_BRIEFS_DIR = "agent-session-briefs";
 const FILE_VERSION = 1;
 const MAX_RECORDS = 200;
 const MAX_RECORD_AGE_MS = 30 * 24 * 60 * 60_000;
+const RECENT_CHILD_MS = 24 * 60 * 60_000;
+const RECENT_CHILD_LIMIT = 4;
 // Every record at its longest answer, in three-byte text, fits well inside this.
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const WAIT_POLL_MS = 500;
@@ -215,6 +220,12 @@ function validRecord(value: unknown): value is AgentSessionRecord {
     typeof record.startedAt === "number" &&
     typeof record.promptAt === "number"
   );
+}
+
+function preview(value: string | null | undefined, limit: number): string {
+  if (typeof value !== "string") return "";
+  const text = plainTerminalText(value.slice(0, 1000)).replace(/\s+/g, " ").trim();
+  return text.length > limit ? text.slice(0, limit - 1).trimEnd() + "…" : text;
 }
 
 export class AgentSessions {
@@ -458,6 +469,42 @@ export class AgentSessions {
           : Boolean(caller.process) && record.ownerProcess === caller.process,
       )
       .sort((a, b) => b.startedAt - a.startedAt);
+  }
+
+  /** Workspace visibility alone cannot place a launch in a conversation. */
+  childrenFor(
+    parent: AgentSessionParent, workspaceId: string,
+    placement: (paneId: string) => { workspaceId: string; tabId: string } | null,
+  ): PaneChatChild[] {
+    const now = this.now();
+    const matches = [];
+    for (const record of this.records.values()) {
+      if (!record.parent || record.callerWorkspaceId !== workspaceId || record.parent.paneId !== parent.paneId ||
+          record.parent.sessionId !== parent.sessionId || record.parent.runtime !== parent.runtime) continue;
+      const live = record.closedAt === null ? this.deps.live(record.paneId) : null;
+      if (live?.runtime && live.runtime !== record.runtime) continue;
+      const { status, detail } = agentSessionState(record, live, now, this.bootAt);
+      const active = agentSessionLive(status);
+      const at = Math.max(record.promptAt, record.turnEndedAt ?? 0, record.closedAt ?? 0);
+      if (active || at >= now - RECENT_CHILD_MS) matches.push({ record, live, status, detail, active, at });
+    }
+    matches.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at);
+    const children: PaneChatChild[] = [];
+    let recent = 0;
+    for (const { record, live, status, detail, active } of matches) {
+      if (!active && ++recent > RECENT_CHILD_LIMIT) break;
+      const place = live ? placement(record.paneId) : null;
+      const local = record.workspaceId === workspaceId;
+      const answer = status === "finished" && record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt
+        ? record.finalMessage : null;
+      children.push({
+        id: record.id, runtime: record.runtime, status, title: preview(record.title, TITLE_MAX),
+        summary: preview(status === "working" ? live?.tool : answer ?? detail, 180),
+        ...(local && place?.workspaceId === workspaceId && place.tabId === record.tabId ? { tabId: record.tabId } : {}),
+        ...(!local ? { workspace: preview(record.workspaceName, TITLE_MAX) || "Another workspace" } : {}),
+      });
+    }
+    return children;
   }
 
   async wait(input: {

@@ -305,6 +305,52 @@ function tempDir() {
   assert.deepEqual(again.visibleTo({ workspaceId: null, process: null }), [], "nobody identified sees nothing");
   assert.equal(again.holdsPane("pane-1"), true, "a session keeps its pane");
   assert.equal(again.holdsPane("pane-other"), false);
+  // Chat shows direct children only, even when sibling agents have the
+  // same workspace and an earlier conversation used the same pane.
+  const parent = { paneId: "parent", runtime: "pi", sessionId: "current" };
+  const childDir = tempDir();
+  const childPanes = new Map();
+  const childStore = () => new sessions.AgentSessions({
+    dir: childDir, live: paneId => childPanes.get(paneId) ?? null, now: () => T0 + 60_000, bootAt: T0 - 1,
+  });
+  const children = childStore();
+  await children.load();
+  const delegate = (id, over = {}) => children.add(record({
+    id: "as-" + id, paneId: id, tabId: "tab-" + id, parent, workspaceId: "ws-caller", ...over,
+  }));
+  await delegate("legacy", { parent: undefined });
+  await delegate("sibling", { parent: { ...parent, paneId: "other" } });
+  await delegate("stale", { parent: { ...parent, sessionId: "previous" } });
+  await delegate("different", { parent: { ...parent, runtime: "codex" } });
+  await delegate("elsewhere", { callerWorkspaceId: "another" });
+  await delegate("closed", { closedAt: T0, turnEndedAt: T0, finalMessage: "Closed answer." });
+  await delegate("local", { startedAt: T0 + 2, promptAt: T0 + 2 });
+  await delegate("remote", { workspaceId: "ws-target", startedAt: T0 + 1, promptAt: T0 + 1 });
+  childPanes.set("local", live({ state: "working", tool: "Running tests" }));
+  childPanes.set("remote", live({ state: "blocked", question: "Approve?" }));
+  const persisted = childStore();
+  await persisted.load();
+  const lookup = (workspaceId = "ws-caller") => persisted.childrenFor(parent, "ws-caller", paneId => ({
+    workspaceId, tabId: "tab-" + paneId,
+  }));
+  assert.deepEqual(lookup(), [
+    { id: "as-local", runtime: "claude", title: "Task", status: "working", summary: "Running tests", tabId: "tab-local" },
+    { id: "as-remote", runtime: "claude", title: "Task", status: "needs_you", summary: "Approve?", workspace: "Target" },
+    { id: "as-closed", runtime: "claude", title: "Task", status: "finished", summary: "Closed answer." },
+  ]);
+  assert.equal(lookup("moved")[0].tabId, undefined, "a tab moved to another workspace cannot be focused");
+  persisted.noteTurnEnd({ paneId: "local", at: T0 + 20_000, failed: false, message: "Finished\n" + "x".repeat(900) });
+  childPanes.set("local", live());
+  const answer = lookup().find(row => row.id === "as-local");
+  assert.equal(answer.status, "finished");
+  assert.equal(answer.summary.length, 180);
+  assert.match(answer.summary, /^Finished x+…$/);
+  childPanes.set("local", live({ state: "working" }));
+  assert.equal(lookup()[0].summary, "", "a new turn cannot show its previous answer as the current one");
+  await persisted.flush();
+  for (let i = 1; i <= 6; i++) await delegate("recent-" + i, { closedAt: T0 + i });
+  assert.deepEqual(children.childrenFor(parent, "ws-caller", () => null).map(row => row.id),
+    ["as-local", "as-remote", "as-recent-6", "as-recent-5", "as-recent-4", "as-recent-3"]);
   // History is bounded, but never by dropping a session whose tab is open.
   const pruneDir = tempDir();
   const openPanes = new Set(["pane-open"]);

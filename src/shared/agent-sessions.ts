@@ -4,6 +4,7 @@
 // knows right now. Pure, so scripts/test-agent-sessions.cjs runs it without
 // the app; src/main/agent-sessions.ts keeps the records.
 
+import type { PublicAgentRuntime } from "./agent-patterns";
 import type { RuntimeState } from "./types";
 
 export const AGENT_SESSION_RUNTIMES = ["claude", "codex"] as const;
@@ -38,6 +39,12 @@ export type AgentSessionStatus =
   | "failed"
   | "closed";
 
+export interface AgentSessionParent {
+  paneId: string;
+  runtime: PublicAgentRuntime;
+  sessionId: string;
+}
+
 export interface AgentSessionRecord {
   id: string;
   runtime: AgentSessionRuntime;
@@ -52,6 +59,8 @@ export interface AgentSessionRecord {
   branch: string | null;
   /** The workspace the caller ran in; every agent there can find the session. */
   callerWorkspaceId: string | null;
+  /** Only present for a launch traced to a specific CLI conversation. */
+  parent?: AgentSessionParent;
   /** The process that started it, for a caller with no workspace. */
   ownerProcess: string | null;
   startedAt: number;

@@ -44,6 +44,17 @@
 }
 .pane-chat-progress, .pane-chat-empty, .pane-chat small { color: var(--ink-dim); font-size: 13px; }
 .pane-chat-output summary { font-size: 12px; color: var(--ink-dim); cursor: pointer; }
+.pane-chat-children { font: 400 12px/1.5 var(--font-sans); color: var(--ink-dim); }
+.pane-chat-children summary { width: fit-content; cursor: pointer; font-weight: 500; }
+.pane-chat-children summary:hover { color: var(--ink); }
+.pane-chat-children .needs-you { color: var(--accent); }
+.pane-chat-children ul { list-style: none; margin: 8px 0 0 5px; padding: 0 0 0 14px; border-left: 1px solid var(--rule); }
+.pane-chat-children li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; }
+.pane-chat-children .ss-mark-icon { display: flex; margin-top: 3px; }
+.pane-chat-children li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pane-chat-children strong { display: block; color: var(--ink); font-size: 13px; font-weight: 500; }
+.pane-chat-children p { margin: 3px 0 0; color: var(--ink); }
+.pane-chat-children button { flex: none; background: var(--panel-2); }
 .pane-chat-empty { display: grid; justify-items: center; gap: 7px; padding: min(14vh, 128px) 0 8px; text-align: center; }
 .pane-chat-empty strong { font-size: 18px; font-weight: 600; color: var(--ink); }
 .pane-chat-progress::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--accent); }

@@ -22,6 +22,7 @@ let agy;
 let grok;
 let agyIdle = true;
 let onExit;
+let children = [];
 const writes = [];
 const userInput = [];
 const mocks = {
@@ -34,11 +35,19 @@ const mocks = {
     write: (...args) => { input++; writes.push(args); onKey(args[1]); },
   },
   "./terminal-agent-notify": {
+    terminalPanePlacement: () => ({ workspaceId: "workspace", tabId: "tab" }),
     terminalAgentHibernationEvidence: () => state, terminalAgentSessionLive: () => ({ ...state, state: chip || state.state }),
     noteTerminalUserInput: (...args) => userInput.push(args), prepareTerminalAgentComposer: async () => {},
     codexRewindScreen: () => screen, noteCodexRewindTransferred: () => { state.lastComposerEditAt = 0; },
   },
   "./agent-session-registry": { latestSessionStart: () => record, recordSessionStart: next => { record = next; } },
+  "./agent-session-store": {
+    agentSessions: () => ({ childrenFor: (parent, workspace) => {
+      assert.deepEqual(parent, { paneId: "demo", runtime: state.runtime, sessionId: id });
+      assert.equal(workspace, "workspace");
+      return children;
+    } }),
+  },
   "./codex-session-tracker": {
     openRollouts: async () => new Map(daemon ? [] : [[20, ["live"]]]),
     sessionFromOpenRollouts: async () => rollout,
@@ -272,6 +281,24 @@ async function check() {
       assert.deepEqual(shown.map(m => [m.role, m.text]), [["user", prompt], ["assistant", reply]]);
       const { revision } = await readPaneChat(target);
       assert.ok(revision);
+      if (runtime === "claude") {
+        children = [{ id: "as-test", status: "working" }];
+        const working = await readPaneChat({ ...target, revision });
+        assert.deepEqual(working.messages, []);
+        assert.equal(working.children[0].status, "working");
+        children = [{ id: "as-test", status: "finished" }];
+        const finished = await readPaneChat({ ...target, revision });
+        assert.equal(finished.revision, revision);
+        assert.equal(finished.children[0].status, "finished", "children update without a message revision");
+        record.restoreOnBoot = true;
+        assert.equal((await readPaneChat(target)).children, undefined, "a stale restore pointer is not a parent");
+        record.restoreOnBoot = false;
+        assert.equal((await readPaneChat({ ...target, sessionId: "switched" })).children, undefined);
+        group = 10;
+        assert.equal((await readPaneChat(target)).children, undefined, "the agent is no longer in front");
+        group = 20;
+        children = [];
+      }
       const { identity } = await readPaneChat(target);
       const rewind = { ...target, identity, revision, kind: "rewind" };
       if (runtime === "codex") assert.ok(await actOnPaneChat(rewind), "no blind keystrokes to unobserved Codex");

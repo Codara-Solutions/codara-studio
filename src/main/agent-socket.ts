@@ -39,17 +39,15 @@ import {
 import {
   noteTerminalAgentPrompt,
   noteTerminalUserInput,
-  onTerminalAgentTurnEnded,
   terminalAgentHibernationEvidence,
   onTerminalPaneRemoved,
-  terminalAgentSessionLive,
   terminalAgentStateSnapshot,
   terminalAgentTurnsSignaled,
   terminalPanePlacement,
 } from "./terminal-agent-notify";
 import {
   AGENT_SESSION_LIST_LIMIT,
-  AgentSessions,
+  type AgentSessions,
   agentSessionCommand,
   agentSessionMessageRefusal,
   agentSessionShellRefusal,
@@ -58,6 +56,7 @@ import {
   type AgentSessionCaller,
   type AgentSessionView,
 } from "./agent-sessions";
+import { agentSessions } from "./agent-session-store";
 import { disabledWorkerModels, hasQueuedUserInput, managerSessionModelRefusal } from "./session-model-policy";
 import { buildLiveSessions, resolveSessionTarget, type SessionTabPane } from "@shared/live-sessions";
 import { agentBoardActivity } from "./agent-board";
@@ -2108,39 +2107,24 @@ async function createTerminal(
 // launch, so the approval card, the worktree and its rollback, the tab and the
 // ownership ledger are terminal.create's own.
 
-let agentSessionStore: AgentSessions | null = null;
-
-function agentSessions(): AgentSessions {
-  if (!agentSessionStore) {
-    agentSessionStore = new AgentSessions({
-      dir: codaraHome(),
-      live: terminalAgentSessionLive,
-      log: (message) => console.warn(`[agent-sessions] ${message}`),
-    });
-    const store = agentSessionStore;
-    onTerminalAgentTurnEnded((event) => store.noteTurnEnd(event));
-    onTerminalPaneRemoved((paneId) => store.notePaneClosed(paneId));
-    // A dev server started inside a session must not open it to other agents.
-    agentTerminals.keepOwnerOf((paneId) => store.holdsPane(paneId));
-  }
-  return agentSessionStore;
-}
-
 // Who is asking: the workspace comes from its run or the pane it runs in,
 // never from tool JSON, and decides which sessions it can see.
 async function agentSessionCaller(
   params: Record<string, unknown>,
-): Promise<AgentSessionCaller & { paneId: string | null; run: RunState | null }> {
+): Promise<AgentSessionCaller & { paneId: string | null; run: RunState | null; parent?: AgentSessionRecord["parent"] }> {
   const runId = stringParam(params, "runId");
   if (runId) {
     const run = await (await getRunStore()).getRun(runId);
     return { workspaceId: run?.workspaceId ?? null, process: null, paneId: null, run: run ?? null };
   }
   const agent = await resolveAgentCaller(params);
+  const start = agent.paneId && agent.sessionId ? latestSessionStart(agent.paneId) : null;
   return {
     workspaceId: agent.paneId ? await paneWorkspaceId(agent.paneId) : null,
     process: agent.process ?? null,
     paneId: agent.paneId,
+    parent: agent.paneId && start && !start.restoreOnBoot && start.active !== false && start.sessionId === agent.sessionId
+      ? { paneId: agent.paneId, runtime: start.runtime, sessionId: start.sessionId } : undefined,
     run: null,
   };
 }
@@ -2297,6 +2281,10 @@ async function handleSessionStart(
       worktree?: { branch?: string };
     };
     const workspaceId = opened.workspaceId ?? caller.workspaceId ?? terminalPanePlacement(opened.paneId)?.workspaceId ?? "";
+    // A worktree or approval can outlive a session switch in the caller's pane.
+    const opener = agentTerminals.openerOf(opened.paneId);
+    const parent = caller.workspaceId && caller.parent && opener?.paneId === caller.parent.paneId &&
+      opener.sessionId === caller.parent.sessionId ? caller.parent : undefined;
     const record: AgentSessionRecord = {
       id: sessionId,
       runtime: request.runtime,
@@ -2310,6 +2298,7 @@ async function handleSessionStart(
       cwd: opened.cwd,
       branch: opened.worktree?.branch ?? null,
       callerWorkspaceId: caller.workspaceId,
+      parent,
       ownerProcess: caller.process,
       startedAt: launchedAt,
       promptAt: launchedAt,
