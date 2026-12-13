@@ -177,9 +177,10 @@ export function SleepNowNotice({ message, onDismiss }: { message: string; onDism
       }}
       style={{
         position: "absolute",
-        top: 36,
-        right: 8,
-        maxWidth: "min(360px, calc(100% - 16px))",
+        top: "calc(100% + 4px)",
+        right: 0,
+        maxWidth: "min(360px, 100%)",
+        pointerEvents: "auto",
         display: "flex",
         alignItems: "center",
         gap: 8,
