@@ -78,10 +78,40 @@ export class CodexRolloutTail {
   private readonly pending = new Map<string, BackgroundTaskHint>();
   private readonly background = new Map<string, BackgroundTaskHint>();
 
-  constructor(readonly path: string) {}
+  private readonly agents = new Map<string, BackgroundTaskHint>();
+  agentRevision = 0;
+
+  constructor(readonly path: string, private readonly openedAt = Date.now() - 2_000) {}
 
   chatTasks(): BackgroundTaskHint[] {
-    return [...this.background.values()];
+    return [...this.background.values(), ...this.agents.values()];
+  }
+
+  // Codex reports these separately from tool results. The thread id survives
+  // follow-ups, while a task name can be reused by an unrelated agent.
+  private noteAgent(line: string): void {
+    if (!line.includes('"SubAgentActivity"') && !line.includes('"thread_rolled_back"')) return;
+    try {
+      const { timestamp, type, payload } = JSON.parse(line);
+      if (type !== "event_msg") return;
+      if (payload?.type === "thread_rolled_back") { this.agents.clear(); return; }
+      const item = payload?.item;
+      if (payload?.type !== "item_completed" || item?.type !== "SubAgentActivity") return;
+      const id = item.agent_thread_id;
+      if (typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) return;
+      if (item.kind === "interacted") return;
+      this.agentRevision++;
+      if (["completed", "closed", "failed", "cancelled", "interrupted"].includes(item.kind)) {
+        this.agents.delete(id);
+        return;
+      }
+      const since = Date.parse(timestamp);
+      if (item.kind !== "started" || !Number.isFinite(since) || since < this.openedAt) return;
+      const name = item.agent_path;
+      const label = typeof name === "string" && /^\/root\/[\w./-]{1,128}$/.test(name) ? name.slice(6) : "Codex agent";
+      const model = [item.model, item.reasoning_effort].filter(v => typeof v === "string" && /^[\w.-]{1,80}$/.test(v)).join(" ");
+      remember(this.agents, { id, kind: "agent", label, since, model });
+    } catch { /* malformed or partial rollout item */ }
   }
 
   // The tool's own result header says the command outlived its call. A
@@ -121,6 +151,7 @@ export class CodexRolloutTail {
       if (size < this.offset) {
         this.pending.clear();
         this.background.clear();
+        this.agents.clear();
         // Replaced or truncated: start over at the new end.
         this.offset = size;
         this.partial = Buffer.alloc(0);
@@ -148,6 +179,7 @@ export class CodexRolloutTail {
       const events: CodexRolloutEvent[] = [];
       for (const line of complete.split("\n")) {
         this.noteTerminal(line);
+        this.noteAgent(line);
         const event = parseCodexRolloutLine(line);
         if (event) events.push(event);
       }

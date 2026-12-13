@@ -1,6 +1,6 @@
 import { test, expect, type ElectronApplication, type Page } from "@playwright/test";
 import { _electron as electron } from "playwright";
-import { chmod, mkdir, mkdtemp, readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 
@@ -58,9 +58,32 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     const paneId = await page.locator("[data-terminal-pane-id]:visible").first().getAttribute("data-terminal-pane-id");
     await expect.poll(async () => (await fixture.records()).find((rec) => rec.paneId === paneId)?.sessionId,
       { timeout: 30_000 }).toBe(FIRST);
+    const update = (kind: string, agent: string) => appendFile(fixture.firstPath, JSON.stringify({
+      type: "event_msg", timestamp: new Date().toISOString(), payload: { type: "item_completed", item: {
+        type: "SubAgentActivity", kind, agent_thread_id: agent === "browser_sleep" ? GONE : agent, agent_path: "/root/" + agent,
+        model: "gpt-6.3-astra", reasoning_effort: "xhigh",
+      } },
+    }) + "\n");
+    await input.press("c");
+    await update("started", "browser_sleep");
+    await update("started", "github_review");
+    const list = page.locator(".pane-chat-children:visible");
+    await expect(list.locator("summary")).toHaveAccessibleName("2 subagents", { timeout: 15_000 });
+    await list.locator("summary").click();
+    await expect(list.getByText("github_review")).toBeVisible();
+    await expect(list.getByText("gpt-6.3-astra xhigh")).toHaveCount(2);
+    if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native.png") });
+    await update("completed", "browser_sleep");
+    await expect(list.getByText("Codex · Available")).toBeVisible({ timeout: 12_000 });
+    await expect(list.getByText("browser_sleep")).toBeVisible();
+    if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native-open.png") });
+    await input.press("d");
+    await expect(list.getByText("browser_sleep")).toHaveCount(0, { timeout: 10_000 });
+    await expect(list.getByText("github_review")).toBeVisible();
     await input.press("s");
     await expect.poll(async () => (await fixture.records()).find((rec) => rec.paneId === paneId)?.sessionId,
       { timeout: 10_000 }).toBe(SECOND);
+    await expect(list).toHaveCount(0, { timeout: 10_000 });
     await app.close();
     app = null;
     expect((await fixture.records()).find((rec) => rec.paneId === paneId)?.active).toBe(true);
@@ -406,6 +429,7 @@ async function prepare() {
     fs.appendFileSync(${JSON.stringify(launchLog)}, JSON.stringify([...args, "cwd:" + process.cwd()]) + "\\n");
     const paths = ${JSON.stringify({ [FIRST]: firstPath, [SECOND]: secondPath, [THIRD]: thirdPath })};
     let current;
+    let child;
     const show = () => process.stdout.write("\\x1b[2J\\x1b[HOpenAI Codex (v0.153.4)\\r\\n" +
       (process.env.SPARK_TEST_CODEX_SECOND_WORKING === "1" && args[1] === ${JSON.stringify(SECOND)}
         ? "• Working (9m 21s • esc to interrupt)\\r\\n" : "") +
@@ -424,6 +448,15 @@ async function prepare() {
         }
         return;
       }
+      if (data.toString() === "c") {
+        child = fs.openSync(${JSON.stringify(join(sessions, "rollout-2026-08-01T00-01-00-" + GONE + ".jsonl"))}, "w");
+        fs.writeSync(child, JSON.stringify({ type: "session_meta", payload: {
+          id: ${JSON.stringify(GONE)}, cwd: process.cwd(), source: { subagent: { thread_spawn: {
+            parent_thread_id: ${JSON.stringify(FIRST)}, agent_path: "/root/browser_sleep",
+          } } },
+        } }) + "\\n");
+      }
+      if (data.toString() === "d" && child) { fs.closeSync(child); child = null; }
       if (data.includes(115)) select(${JSON.stringify(SECOND)});
     });
     if (args[0] === "delayed") setTimeout(() => select(${JSON.stringify(FIRST)}), 18000);

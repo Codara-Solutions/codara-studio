@@ -15,7 +15,7 @@ export interface PaneChatChild {
   id: string;
   runtime: AgentSessionRuntime;
   title: string;
-  status: AgentSessionStatus;
+  status: AgentSessionStatus | "available";
   summary: string;
   /** Only open a tab still present in the parent's workspace. */
   tabId?: string;
@@ -47,8 +47,6 @@ export interface PaneChatSnapshot {
   messages: SessionTranscriptMessage[];
   /** Sent with messages, omitted when the renderer already has this revision. */
   turns?: PaneChatTurn[];
-  /** Direct sessions can change while the parent's transcript stays still. */
-  children?: PaneChatChild[];
   /** Equal to the requested revision when the renderer already has these messages. */
   revision?: number;
   state: RuntimeState;

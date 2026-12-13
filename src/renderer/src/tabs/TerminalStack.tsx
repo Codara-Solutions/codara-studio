@@ -124,6 +124,7 @@ const PI_WORKER_DISPLAY_SHELL: ShellInfo = {
   family: "other",
 };
 
+const PaneChatChildren = React.lazy(() => import("../components/Terminal/PaneChatChildren"));
 const PaneChat = React.lazy(() => import("../components/Terminal/PaneChat"));
 
 interface Props {
@@ -1438,6 +1439,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
                 viewSwitch={switchable ? {
                   chat,
+                  agents: visible && !isHiddenByZoom && sessionId ? { paneId: leaf.paneId, sessionId, runtime } : null,
                   worker: workerChip ?? null,
                   toggle: () => {
                     bundle.onActivate();
@@ -2523,7 +2525,7 @@ function focusResumeWhenShown(pane: HTMLElement): void {
 const SLEEP_NOW_NOTICE_MS = 6_000;
 
 interface PaneToolbarProps {
-  viewSwitch: { chat: boolean; worker: TerminalLeafWorker | null; toggle: () => void } | null;
+  viewSwitch: { chat: boolean; agents: import("@shared/pane-chat").PaneChatTarget | null; worker: TerminalLeafWorker | null; toggle: () => void } | null;
   dragPayload: TerminalPaneDragPayload;
   onSmartAdd: (autorun?: string, agentSession?: TerminalAgentSession | null, cwd?: string) => void;
   /** The pane's folder, so the Where picker knows which machine it is on. */
@@ -2649,6 +2651,9 @@ function PaneToolbar({
   return (
     <div className="spark-pane-controls">
       {viewSwitch?.worker && <PaneAgentStatus worker={viewSwitch.worker} paneId={dragPayload.paneId} />}
+      {viewSwitch?.agents && <React.Suspense fallback={null}>
+        <PaneChatChildren key={JSON.stringify(viewSwitch.agents)} {...viewSwitch.agents} />
+      </React.Suspense>}
       <div
         ref={wrapRef}
         onMouseDown={stop}

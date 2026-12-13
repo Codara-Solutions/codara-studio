@@ -50,7 +50,7 @@ export interface BackgroundTask {
 }
 
 /** A shell still needs proof of a live process before Chat can act on it. */
-export type BackgroundTaskHint = Pick<BackgroundTask, "id" | "kind" | "label" | "since"> & { terminal?: string };
+export type BackgroundTaskHint = Pick<BackgroundTask, "id" | "kind" | "label" | "since"> & { terminal?: string; model?: string };
 
 /**
  * A task with no sign of life for this long stops counting. Agents show

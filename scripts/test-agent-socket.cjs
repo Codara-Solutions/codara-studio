@@ -972,6 +972,8 @@ async function main() {
       ["worktree.setup", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["worktree.cleanup", { runId: "run-untrusted-pr", callerRole: "manager" }],
       ["session.inbox", { runId: "run-untrusted-pr" }],
+      ["session.list_all", { runId: "run-untrusted-pr" }],
+      ["session.status", { runId: "run-untrusted-pr", id: "codara://tab/ws-other/tab-other" }],
     ]) {
       const denied = await rpc(handshake, method, params);
       check(

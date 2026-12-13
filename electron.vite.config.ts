@@ -113,6 +113,9 @@ export default defineConfig(({ command }) => ({
       sourcemap: process.env.CODARA_MAIN_SOURCEMAP === "1",
       rollupOptions: {
         input: { index: resolve(__dirname, "src/main/index.ts") },
+        // CommonJS keeps descriptive import aliases by default. These names
+        // travel only between chunks of this same build.
+        output: { minifyInternalExports: true },
       },
     },
   },

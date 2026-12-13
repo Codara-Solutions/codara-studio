@@ -11,7 +11,7 @@ const esbuild = require("esbuild");
   await esbuild.build({ entryPoints: [path.join(root, "src/main/codex-session-tracker.ts")],
     outfile, bundle: true, platform: "node", format: "cjs", logLevel: "silent",
     alias: { "@shared": path.join(root, "src/shared") } });
-  const { createCodexSessionTracker, agentProcessForPane, codexProcessForPane, parseCodexOpenFiles, sessionFromOpenRollouts } = require(outfile);
+  const { createCodexSessionTracker, openCodexChildren, agentProcessForPane, codexProcessForPane, parseCodexOpenFiles, sessionFromOpenRollouts } = require(outfile);
   const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
   const dir = path.join(tmp, "codex", "sessions", "2026", "08", "01");
   await fs.mkdir(dir, { recursive: true });
@@ -91,7 +91,30 @@ const esbuild = require("esbuild");
   await tracker.refresh();
   assert.equal(records.get("a"), original, "idle polls do not churn the binding");
   assert.deepEqual(probed, [], "a Codex whose session was found is not probed again (no lsof) on the next poll");
-  files.set(101, [paths[1]]);
+  await fs.writeFile(paths[2], JSON.stringify({ type: "session_meta", payload: {
+    id: ids[2], cwd: "/same/project", source: { subagent: { thread_spawn: {
+      parent_thread_id: ids[0], agent_path: "/root/review",
+    } } },
+  } }) + "\n");
+  files.set(101, [paths[0], paths[2]]);
+  panes[0] = { ...panes[0], agentRevision: 1 };
+  await tracker.refresh();
+  assert.deepEqual(probed, [101]);
+  assert.deepEqual(openCodexChildren("a", ids[0], paths[0]), [{ id: ids[2], name: "review" }]);
+  assert.deepEqual(openCodexChildren("b", ids[0], paths[0]), [], "same session in another pane cannot inherit children");
+  assert.deepEqual(openCodexChildren("a", ids[1], paths[1]), [], "another session in the same pane cannot inherit children");
+  clock += 7000;
+  files.set(101, [paths[0]]);
+  await tracker.refresh();
+  assert.deepEqual(openCodexChildren("a", ids[0], paths[0]), [], "a released child file disappears without another transcript event");
+  files.set(101, [paths[1], paths[2]]);
+  panes[0] = { ...panes[0], inputRevision: 1 };
+  await tracker.refresh();
+  assert.deepEqual(probed, [101], "input probes only its own pane on the next poll");
+  assert.equal(records.get("a").sessionId, ids[1], "the roster switches with the active conversation");
+  assert.deepEqual(openCodexChildren("a", ids[1], paths[1]), [], "stale file from previous parent is ignored");
+  await tracker.refresh();
+  assert.deepEqual(probed, [], "the same input never keeps triggering lsof");
   clock += 60_000;
   await tracker.refresh();
   assert.equal(records.get("a").sessionId, ids[1], "an in-process session switch replaces the exact ID");

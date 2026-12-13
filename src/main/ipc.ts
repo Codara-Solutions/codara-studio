@@ -3241,6 +3241,7 @@ export function registerIpc(): void {
 
   const paneChat = () => import("./pane-chat");
   handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await paneChat()).readPaneChatInfo(target));
+  handle("paneChat:children", async (_e, target: PaneChatTarget) => (await paneChat()).readPaneChildren(target));
   handle("paneChat:read", async (_e, target: PaneChatTarget) => {
     const snapshot = await (await paneChat()).readPaneChat(target);
     if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);

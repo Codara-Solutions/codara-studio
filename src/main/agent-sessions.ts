@@ -43,8 +43,6 @@ export const AGENT_SESSION_BRIEFS_DIR = "agent-session-briefs";
 const FILE_VERSION = 1;
 const MAX_RECORDS = 200;
 const MAX_RECORD_AGE_MS = 30 * 24 * 60 * 60_000;
-const RECENT_CHILD_MS = 24 * 60 * 60_000;
-const RECENT_CHILD_LIMIT = 4;
 // Every record at its longest answer, in three-byte text, fits well inside this.
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const WAIT_POLL_MS = 500;
@@ -444,18 +442,17 @@ export class AgentSessions {
     for (const record of this.records.values()) {
       if (!record.parent || record.callerWorkspaceId !== workspaceId || record.parent.paneId !== parent.paneId ||
           record.parent.sessionId !== parent.sessionId || record.parent.runtime !== parent.runtime) continue;
-      const live = record.closedAt === null ? this.deps.live(record.paneId) : null;
+      if (record.closedAt !== null) continue;
+      const live = this.deps.live(record.paneId);
       if (live?.runtime && live.runtime !== record.runtime) continue;
       const { status, detail } = agentSessionState(record, live, now, this.bootAt);
       const active = agentSessionLive(status);
-      const at = Math.max(record.promptAt, record.turnEndedAt ?? 0, record.closedAt ?? 0);
-      if (active || at >= now - RECENT_CHILD_MS) matches.push({ record, live, status, detail, active, at });
+      if (!live && status !== "starting") continue;
+      matches.push({ record, live, status, detail, active, at: record.promptAt });
     }
     matches.sort((a, b) => Number(b.active) - Number(a.active) || b.at - a.at);
     const children: PaneChatChild[] = [];
-    let recent = 0;
-    for (const { record, live, status, detail, active } of matches) {
-      if (!active && ++recent > RECENT_CHILD_LIMIT) break;
+    for (const { record, live, status, detail } of matches) {
       const place = live ? placement(record.paneId) : null;
       const local = record.workspaceId === workspaceId;
       const answer = status === "finished" && record.turnEndedAt !== null && record.turnEndedAt >= record.promptAt

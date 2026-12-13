@@ -1554,7 +1554,7 @@ a { color: inherit; }
 /* A second row would cover the first message in a narrow Chat split. Keep
    both the view switch and the close button fixed as the other tools appear. */
 @container pane-controls (width < 400px) {
-  .spark-pane-agent-status + .spark-pane-toolbar .spark-pane-tools {
+  .spark-pane-agent-status ~ .spark-pane-toolbar .spark-pane-tools {
     position: absolute;
     top: 100%;
     right: -1px;

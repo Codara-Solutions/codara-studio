@@ -3483,6 +3483,10 @@ export function terminalAgentLastTurnAt(include: (workspaceId: string, cwd: stri
   return lastAgentTurnAt(include);
 }
 
+export function codexAgentRevision(paneId: string): number {
+  return watchers.get(paneId)?.codexRollout?.agentRevision ?? 0;
+}
+
 export function terminalAgentTaskHints(paneId: string, runtime: string, sessionId: string): BackgroundTaskHint[] {
   const w = watchers.get(paneId);
   if (!w?.attached || w.disposing || w.excluded || w.runtime !== runtime) return [];

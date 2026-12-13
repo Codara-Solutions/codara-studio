@@ -2,25 +2,27 @@ import { readFileSync } from "node:fs";
 import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatAction, PaneChatChild, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
 import { prepareChatImages } from "./pane-chat-images";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
+import { agentStepLine } from "@shared/agent-step";
+import { redactCredentials } from "./diagnostics/redact";
 import { latestSessionStart, recordSessionStart, type SessionStartRecord } from "./agent-session-registry";
 import { agentSessions } from "./agent-session-store";
 import { antigravityActivityVerdict, antigravityOpenConversations } from "./antigravity-presence";
 import type { CodexTerminalScreen } from "./codex-terminal-screen";
 import { rewindFrame, waitForRewindFrame, waitForTerminalRevert } from "./codex-rewind";
-import { openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
+import { openCodexChildren, openRollouts, sessionFromOpenRollouts } from "./codex-session-tracker";
 import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-tree";
 import { newestResumedRollout, paneChatMessages, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
   codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
-  terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalPanePlacement,
+  terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalAgentTaskHints, terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { discoverPaneChat, paneChatCommandCollision } from "./pane-chat-discovery";
 import { transcriptInfo } from "./pane-chat-info";
@@ -248,21 +250,48 @@ export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<Pane
   }
 }
 
+// Reading the live roster must not materialize a transcript just because
+// a terminal is visible. Check the foreground agent only when there are rows.
+export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChatChild[]> {
+  if (!valid(target) || !target.sessionId) return [];
+  const { paneId, runtime, sessionId } = target;
+  const current = latestSessionStart(paneId);
+  const place = terminalPanePlacement(paneId);
+  if (!place?.workspaceId || current?.runtime !== runtime || current.sessionId !== sessionId ||
+      current.restoreOnBoot || current.active === false) return [];
+  const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement);
+  if (runtime === "codex" || runtime === "claude") {
+    for (const hint of terminalAgentTaskHints(paneId, runtime, sessionId)) {
+      if (hint.kind !== "agent") continue;
+      children.push({
+        id: "native-" + hint.id, runtime, status: "working",
+        title: agentStepLine(redactCredentials(hint.label ?? "")) || "Background agent",
+        summary: redactCredentials(hint.model ?? ""),
+      });
+    }
+  }
+  if (runtime === "codex") {
+    for (const agent of openCodexChildren(paneId, sessionId, current.transcriptPath)) {
+      const id = "native-" + agent.id;
+      if (children.some(child => child.id === id)) continue;
+      children.push({ id, runtime, status: "available", title: redactCredentials(agent.name), summary: "" });
+    }
+  }
+  if (!children.length) return [];
+  const verified = process.platform === "win32" ? terminalAgentSessionLive(paneId)?.runtime === runtime
+    : (await inspect(target).catch(() => unavailable)).identity;
+  const latest = latestSessionStart(paneId);
+  return verified && latest?.sessionId === sessionId && latest.runtime === runtime && !latest.restoreOnBoot &&
+    latest.active !== false && latest.transcriptPath === current.transcriptPath &&
+    terminalPanePlacement(paneId)?.workspaceId === place.workspaceId ? children : [];
+}
+
 export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnapshot> {
   if (!valid(target)) return unavailable;
   const { paneId, runtime, sessionId } = target;
   const transcript = sessionId ? await paneTranscript(paneId, runtime, sessionId, true) : null;
   const messages = transcript?.messages ?? [];
   const snapshot = await inspect(target).catch(() => unavailable);
-  if (snapshot.identity && sessionId) {
-    const current = latestSessionStart(paneId);
-    const place = terminalPanePlacement(paneId);
-    if (place?.workspaceId && current?.runtime === runtime && current.sessionId === sessionId &&
-        !current.restoreOnBoot && current.active !== false) {
-      const children = agentSessions().childrenFor({ paneId, runtime, sessionId }, place.workspaceId, terminalPanePlacement);
-      if (children.length) snapshot.children = children;
-    }
-  }
   const revision = messages.length || transcript?.lastPromptHasImage ? revisions.get(messages) ?? ++sequence : 0;
   if (revision) revisions.set(messages, revision);
   return { ...snapshot, revision, lastPromptHasImage: transcript?.lastPromptHasImage,

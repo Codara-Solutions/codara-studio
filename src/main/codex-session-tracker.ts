@@ -12,6 +12,8 @@ export interface CodexTrackedPane {
   paneId: string;
   pid: number;
   generationId: string;
+  inputRevision?: number;
+  agentRevision?: number;
   nativeCodexProfileId?: string;
 }
 
@@ -89,9 +91,28 @@ export async function openRollouts(pids: number[]): Promise<Map<number, string[]
   });
 }
 
-export async function sessionFromOpenRollouts(paths: readonly string[], explicitHome?: string): Promise<{
-  sessionId: string; transcriptPath: string; cwd: string;
-} | null> {
+type OpenChild = { id: string; name: string };
+type OpenSession = { sessionId: string; transcriptPath: string; cwd: string };
+
+// Codex keeps finished children open for follow-ups. Its on-disk family tree
+// still names evicted agents, so only consider files held by this pane's CLI.
+const residents = new Map<string, {
+  session: OpenSession; children: OpenChild[]; requested: boolean; paths: string[];
+}>();
+
+export function openCodexChildren(paneId: string, sessionId: string, transcriptPath?: string): readonly OpenChild[] {
+  const snapshot = residents.get(paneId);
+  if (!snapshot || snapshot.session.sessionId !== sessionId || snapshot.session.transcriptPath !== transcriptPath) return [];
+  snapshot.requested = true;
+  return snapshot.children;
+}
+
+export async function sessionFromOpenRollouts(paths: readonly string[], explicitHome?: string): Promise<OpenSession | null> {
+  return (await inspectRollouts(paths, explicitHome))?.session ?? null;
+}
+
+async function inspectRollouts(paths: readonly string[], explicitHome?: string) {
+  const agents = new Map<string, { parent: string; name: string }>();
   const candidates = await Promise.all(paths.map(async (path) => {
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
     try {
@@ -117,9 +138,17 @@ export async function sessionFromOpenRollouts(paths: readonly string[], explicit
       } | null;
       const meta = entry?.payload;
       const sessionId = extractSessionUuid(path);
-      if (entry?.type !== "session_meta" || !isInteractiveCodexSource(meta?.source, meta?.originator) ||
-          typeof meta?.cwd !== "string" || !meta.cwd || !sessionId ||
-          meta?.id?.toLowerCase() !== sessionId.toLowerCase()) return null;
+      if (entry?.type !== "session_meta" || typeof meta?.cwd !== "string" || !meta.cwd || !sessionId ||
+          meta.id?.toLowerCase() !== sessionId.toLowerCase()) return null;
+      if (!isInteractiveCodexSource(meta.source, meta.originator)) {
+        const source = meta.source as { subagent?: { thread_spawn?: { parent_thread_id?: string; agent_path?: string } } };
+        const spawn = source?.subagent?.thread_spawn;
+        const path = spawn?.agent_path;
+        if (typeof path === "string" && /^\/root\/[\w./-]{1,128}$/.test(path) && typeof spawn?.parent_thread_id === "string") {
+          agents.set(sessionId, { parent: spawn.parent_thread_id, name: path.slice(6) });
+        }
+        return null;
+      }
       const stat = await handle.stat();
       return { sessionId, transcriptPath, cwd: meta.cwd as string, modified: stat.mtimeMs };
     } catch {
@@ -132,12 +161,22 @@ export async function sessionFromOpenRollouts(paths: readonly string[], explicit
   // Only files held by this process compete, never another pane's transcript.
   const found = candidates.filter((entry) => entry !== null).sort((a, b) => b.modified - a.modified)[0];
   if (!found) return null;
-  return { sessionId: found.sessionId, transcriptPath: found.transcriptPath, cwd: found.cwd };
+  const session = { sessionId: found.sessionId, transcriptPath: found.transcriptPath, cwd: found.cwd };
+  const children: OpenChild[] = [];
+  const parents = new Set([session.sessionId]);
+  for (const parent of parents) {
+    for (const [id, agent] of agents) {
+      if (agent.parent !== parent || parents.has(id)) continue;
+      children.push({ id, name: agent.name });
+      parents.add(id);
+    }
+  }
+  return { session, children };
 }
 
 // A Codex whose session was found keeps it until /resume, which opens
-// another rollout: its open files are read again only this often, instead of
-// every refresh (an lsof each time on macOS).
+// another rollout. Idle panes keep the long interval to avoid an lsof
+// on every refresh. Input can switch only the pane it landed in.
 const FOUND_RECHECK_MS = 60_000;
 
 export function createCodexSessionTracker(deps: {
@@ -178,14 +217,39 @@ export function createCodexSessionTracker(deps: {
       const livePids = new Set(live.flatMap(({ pid }) => pid ? [pid] : []));
       for (const pid of foundAt.keys()) if (!livePids.has(pid)) foundAt.delete(pid);
       const startedAt = clock();
-      const probe = [...livePids].filter((pid) => force || startedAt - (foundAt.get(pid) ?? -Infinity) >= FOUND_RECHECK_MS);
+      const checkChildren = new Set<number>();
+      const probe = live.flatMap(({ pane, pid }) => {
+        if (!pid) return [];
+        const prior = observed.get(pane.paneId);
+        const age = startedAt - (foundAt.get(pid) ?? -Infinity);
+        if (force || prior?.generationId !== pane.generationId || prior.inputRevision !== pane.inputRevision ||
+            prior.agentRevision !== pane.agentRevision || age >= FOUND_RECHECK_MS) return [pid];
+        const snapshot = residents.get(pane.paneId);
+        if (!snapshot?.requested || !snapshot.children.length || age < 6_000) return [];
+        checkChildren.add(pid);
+        return [pid];
+      });
       const files = await (deps.files ?? openRollouts)(probe);
       if (revision !== startedRevision) return;
       for (const { pane, pid } of live) {
         if (!pid || !files || !probe.includes(pid)) continue;
-        const session = await sessionFromOpenRollouts(files.get(pid) ?? [], deps.codexHome?.());
+        const paths = files.get(pid) ?? [];
+        const prior = residents.get(pane.paneId);
+        // A visible list needs only a descriptor check until the set changes.
+        if (checkChildren.has(pid) && prior && prior.paths.length === paths.length &&
+            paths.every(path => prior.paths.includes(path))) {
+          prior.requested = false;
+          continue;
+        }
+        const snapshot = await inspectRollouts(paths, deps.codexHome?.());
+        const session = snapshot?.session;
         if (revision !== startedRevision) return;
-        if (!session || !deps.panes().some((now) => now.paneId === pane.paneId && now.generationId === pane.generationId)) continue;
+        if (!snapshot || !session || !deps.panes().some((now) => now.paneId === pane.paneId && now.generationId === pane.generationId)) {
+          residents.delete(pane.paneId);
+          continue;
+        }
+        if (snapshot.children.length) residents.set(pane.paneId, { ...snapshot, requested: false, paths: [...paths] });
+        else residents.delete(pane.paneId);
         foundAt.set(pid, startedAt);
         observed.set(pane.paneId, pane);
         const previous = latest(pane.paneId);
@@ -198,6 +262,7 @@ export function createCodexSessionTracker(deps: {
       for (const paneId of observed.keys()) {
         if (live.some((entry) => entry.pane.paneId === paneId && entry.pid !== null)) continue;
         observed.delete(paneId);
+        residents.delete(paneId);
         const previous = latest(paneId);
         if (previous?.runtime === "codex" && previous.active === true) {
           const { restoreOnBoot: _, ...persisted } = previous;
