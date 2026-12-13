@@ -42,6 +42,21 @@ for (const runtime of ["claude", "codex"] as const) {
       await page.waitForTimeout(3_500);
       await expect(ready).toBeVisible();
       await expect(page.getByRole("status", { name: `${label} starting` })).toHaveCount(0);
+      if (process.platform === "linux" || (launchKind !== "manual" && process.platform === "darwin")) {
+        const view = page.getByRole("group", { name: "Agent view" });
+        if (await page.locator(".pane-chat:visible").count()) {
+          await view.getByRole("button", { name: "Terminal", exact: true }).click();
+        }
+        await expect(view.getByRole("button", { name: "Chat" })).toBeVisible();
+        const input = page.locator(".xterm-helper-textarea:visible").first();
+        await input.press("Control+c");
+        await expect(view).toHaveCount(0, { timeout: 8_000 });
+        // A frozen footer and a late presence poll must not bring the CLI back.
+        await page.waitForTimeout(2_000);
+        await expect(input).toBeVisible();
+        await expect(page.locator(".spark-pane-agent-status:visible")).toHaveCount(0);
+        await expect(view).toHaveCount(0);
+      }
     } finally {
       await app?.close();
     }
@@ -127,7 +142,7 @@ async function prepareFixture(): Promise<{
   );
   await writeFakeCli(
     join(binDir, "codex"),
-    ">_ OpenAI Codex (v0.146.0)\\r\\n› Write tests for @filename\\r\\ngpt-5.6-sol default · Context 100% left\\r\\n",
+    ">_ OpenAI Codex (v0.146.0)\\r\\n› Write tests for @filename\\r\\ngpt-5.6-sol default · Context 100%% left\\r\\n",
   );
   return { userDataDir, workspaceDir, binDir, homeDir };
 }

@@ -12,6 +12,7 @@ import {
   type RuntimeState,
   type ShellInfo,
   type TerminalAgentForegroundState,
+  type TerminalAgentStatePayload,
 } from "@shared/types";
 import {
   absenceResetSafe,
@@ -2755,11 +2756,13 @@ export function useTerminalSession({
       // (now-disposed) hook.
       cleanups.push(() => stopStatePoller());
       let agentStateRevision = 0;
-      const observeAgentState = (
-        state: { paneId: string; runtime: string | null; state: RuntimeState; runtimeFromScreen?: boolean },
-      ) => {
+      const observeAgentState = (state: TerminalAgentStatePayload) => {
         if (disposed || state.paneId !== sessionId) return;
         agentStateRevision += 1;
+        if (state.shellReturned && state.state === "done") {
+          resetAgentPhase({ exitSignal: true });
+          return;
+        }
         const mainRuntime: PublicAgentRuntime | null =
           state.runtime === "codex" || state.runtime === "claude" || state.runtime === "pi" || state.runtime === "antigravity"
             ? state.runtime : null;

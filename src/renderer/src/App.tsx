@@ -2774,6 +2774,19 @@ export default function App() {
       activeTab?.kind === "terminal"
         ? findLeafByPaneId(activeTab.root, payload.paneId)
         : null;
+    // Hidden workspaces have no foreground callback. A returned shell must
+    // lose its restore eligibility there too, while keeping the transcript.
+    if (payload.shellReturned && payload.state === "done" && !isAppTearingDown()) {
+      const leaf = activeLeaf ?? t.findTerminalPaneInInactiveWorkspaces(payload.paneId)?.leaf;
+      if (leaf?.agentSession?.active && !leaf.hibernation) {
+        t.setPaneAgentSession(payload.paneId, { ...leaf.agentSession, active: false });
+      }
+      const pane = paneRuntimeRef.current.get(payload.paneId);
+      if (pane) pane.altScreenActive = false;
+      if (capturingPanesRef.current.has(payload.paneId)) {
+        confirmedAgentExitAtRef.current.set(payload.paneId, Date.now());
+      }
+    }
     const sessionRuntime = activeLeaf?.agentSession?.active
       ? activeLeaf.agentSession.runtime
       : null;

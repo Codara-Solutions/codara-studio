@@ -1337,6 +1337,24 @@ async function main() {
   check("a restored agent leaves the census after it exits",
     !mod.terminalAgentStateSnapshot("cold-start").some((entry) => entry.paneId === "restored-codex"));
 
+  for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+    const paneId = "return-" + runtime;
+    const registry = { workspaceId: "shell-return", panes: [{ paneId, tabId: paneId, runtimeHint: runtime }] };
+    mod.syncTerminalNotifyPanes(registry);
+    const cli = runtime === "antigravity" ? "agy" : runtime;
+    feed(paneId, "\x1b]633;E;" + cli + "\x07");
+    feed(paneId, "\x1b]633;");
+    assert.ok(mod.activeTerminalAgentPaneIds().includes(paneId));
+    feed(paneId, "A\x07% ");
+    const done = T.chips.at(-1);
+    check(runtime + " returns control to its shell", done.paneId === paneId && done.state === "done" && done.shellReturned);
+    mod.syncTerminalNotifyPanes(registry);
+    check(runtime + " stays out of the quit census after a late restore hint", !mod.activeTerminalAgentPaneIds().includes(paneId));
+    feed(paneId, "\x1b]633;E;" + cli + "\x07");
+    check(runtime + " can start again in that shell", mod.activeTerminalAgentPaneIds().includes(paneId));
+  }
+  mod.syncTerminalNotifyPanes({ workspaceId: "shell-return", panes: [] });
+
   T.dimensions = new Map([["p13", { cols: 100, rows: 20 }]]);
   feed("p13", "\x1b[2J\x1b[HOpenAI Codex (v0.154.0)\x1b[5;1H• Working (9m 21s • esc to interrupt)\x1b[6;10H⠁ ⠂ ⠄ ⠈ ⠐ ⠠ ⡀ ⢀\x1b[7;1H› Ask Codex to do anything\x1b[8;1Hgpt-6-astra high fast · ~/src");
   await waitForState("p13", "working");

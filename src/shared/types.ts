@@ -1815,6 +1815,9 @@ export interface TerminalAgentStatePayload {
   // The notifier read `runtime` off the screen and no process has confirmed
   // it. The renderer keeps its own name for the pane over such a guess.
   runtimeFromScreen?: boolean;
+  // The agent returned to a live shell. A PTY teardown or a temporary
+  // alternate-screen switch must not deactivate a saved session.
+  shellReturned?: boolean;
 }
 
 // A pty session's exit, as delivered to the renderer (`pty:exit:<id>`) and to

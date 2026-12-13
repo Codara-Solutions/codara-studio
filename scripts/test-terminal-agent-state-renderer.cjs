@@ -100,6 +100,15 @@ const claude = createHarness("claude");
 claude.observe({ paneId: "pane", runtime: "claude", state: "done" });
 assert.deepEqual(claude.exits, [], "Claude keeps relying on its own exit signals");
 
+for (const runtime of ["claude", "codex", "grok", "pi", "antigravity"]) {
+  const adapter = createHarness(runtime, false, true);
+  adapter.observe({ paneId: "pane", runtime, state: "idle" });
+  assert.equal(adapter.runtime(), runtime, runtime + " still owns its idle pane");
+  adapter.observe({ paneId: "pane", runtime, state: "done", shellReturned: true });
+  assert.equal(adapter.runtime(), null, runtime + " no longer owns shell input");
+  assert.deepEqual(adapter.exits, [{ exitSignal: true }]);
+}
+
 // Antigravity printed Claude Code's mode line, so the pane armed as Claude
 // from its screen and Claude's classifier saw a working turn. Main's process
 // check names agy: the pane follows it, poller and worker included.
