@@ -374,6 +374,16 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           if ((event.target as Element).closest("summary, .chat-step-title, .chat-file-toggle")) setPinned(false);
         }}>
           <PaneChatTimeline key={identity} messages={messages} turns={snapshot?.turns} live={showLiveWork}
+            onDraft={IS_WINDOWS || !identity || sending || changed ? undefined : text => {
+              setDraft(current => current ? current + "\n\n" + text : text);
+              setDraftOwner(identity);
+              setConfirmUndo(null);
+              requestAnimationFrame(() => {
+                composer.current?.focus();
+                const end = composer.current?.value.length ?? 0;
+                composer.current?.setSelectionRange(end, end);
+              });
+            }}
             start={snapshot?.turnStartedAt} activity={snapshot?.activity} renderMessage={(message, index) => (
             <article key={index + ":" + message.at} className={index === messages.length - 1 && !working ? "is-latest" : undefined}
               aria-label={message.role === "user" ? "You" : label}>
