@@ -12,11 +12,15 @@ export function normalizePiSessionProfileId(value: unknown): string {
     ? value : "";
 }
 
-// Only an existing Pi grant may be selected. A terminal-only login, an
-// expired one-time copy or a Google CLI credential is never a Pi grant.
+// Main independently verifies the managed login's identity and expiry at launch.
 export function piSessionAccountAvailable(
-  profile: Pick<PiSubscriptionProfileConnection, "provider" | "connected" | "expired" | "canRefresh" | "coraHalf">,
+  profile: Pick<PiSubscriptionProfileConnection, "provider" | "connected" | "expired" | "canRefresh" | "coraHalf" |
+    "builtIn" | "cliProfileId" | "terminal">,
 ): boolean {
-  return (profile.provider === "openai-codex" || profile.provider === "xai") &&
-    profile.coraHalf !== "none" && profile.connected && (!profile.expired || profile.canRefresh);
+  if (profile.provider !== "openai-codex" && profile.provider !== "xai") return false;
+  if (profile.coraHalf === "none") {
+    return !!profile.cliProfileId && profile.cliProfileId !== "personal" && !profile.builtIn &&
+      !!profile.terminal?.connected && !profile.terminal.expired;
+  }
+  return profile.connected && (!profile.expired || profile.canRefresh);
 }

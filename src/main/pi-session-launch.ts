@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import type { ShellInfo } from "@shared/types";
 import { PI_PROVIDERS_ONLY, piSessionAccountAvailable, piSessionModelRefusal } from "@shared/pi-session-account";
 import { formatManualAgentStartup } from "./manual-agent-startup";
+import { terminalPiGrant } from "./pi-terminal-grant";
 import { piAgentDir, piSessionBucket } from "./pi-session-tracker";
 import {
   codaraPiAccountRootDir, inspectPiAccountProfileAuthStore, piAccountCredentialIdentityFingerprint,
@@ -91,9 +92,11 @@ export async function piLoginArgs(id: string, cwd: string, inspect = inspectPiAc
   const { snapshot, statuses } = await inspect();
   // Pi has one credential per provider. An inactive account is never a
   // substitute for a missing or disconnected active one.
-  const candidates = snapshot.profiles.flatMap((profile) => {
+  const candidates = snapshot.profiles.flatMap<{ profile: PiAccountProfile; state?: PiAccountProfileAuthStatus }>((profile) => {
     if (profile.id !== (id || snapshot.defaults[profile.provider])) return [];
     const state = statuses.find((p) => p.profileId === profile.id);
+    if (profile.cora === "none" && profile.cli?.kind === "managed" && profile.identityFingerprint &&
+        (profile.provider === "openai-codex" || profile.provider === "xai")) return [{ profile, state: undefined }];
     return state && profile.provider === state.provider && piSessionAccountAvailable({ ...state, coraHalf: profile.cora })
       ? [{ profile, state }] : [];
   });
@@ -114,7 +117,7 @@ export async function piLoginArgs(id: string, cwd: string, inspect = inspectPiAc
     // grant to a different endpoint. Copy exactly the models we checked.
     if (!id && (Object.hasOwn(personal, provider) || Object.hasOwn(providers, provider) ||
         (provider === "xai" && process.env.XAI_API_KEY))) continue;
-    const grant = await studioGrant(profile, state).catch(() => null);
+    const grant = await (state ? studioGrant(profile, state) : terminalPiGrant(profile)).catch(() => null);
     if (grant) {
       auth[provider] = grant;
       added.push(provider);
@@ -212,6 +215,7 @@ export async function piSessionLaunch(
     for (const key of keys) argv.push("-u", key);
     argv.push("PI_CODING_AGENT_DIR=" + login.dir);
   }
+  if ((id || custom) && extra.includes("--extension")) argv.push("SPARK_PI_ISOLATED=1");
   argv.push(...program, ...(login?.args ?? []), ...extra, ...userArgs);
   return {
     command: formatManualAgentStartup({ runtime: "pi", childArgv: argv }, "/usr/bin/env", family),
