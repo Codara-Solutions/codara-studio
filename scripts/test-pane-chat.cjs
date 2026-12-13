@@ -26,6 +26,7 @@ const writes = [];
 const userInput = [];
 const mocks = {
   "./pty-manager": {
+    sessionDimensions: () => ({ cols: 100, rows: 24 }),
     sessionCwd: () => dir,
     hibernationSessionInfo: () => ({ ...shell }),
     inputRevision: () => input,
@@ -358,6 +359,7 @@ async function check() {
     assert.ok(await actOnPaneChat(send));
     assert.deepEqual(writes, [], "refused delivery must never write bytes");
   }
+  await checkModels();
   await checkRewind();
 }
 
@@ -405,6 +407,155 @@ async function checkNativePicker(target, rewind) {
   assert.equal(onExit, null);
   assert.equal((await readPaneChat(target)).refusal, null);
   assert.deepEqual(writes, [], "a handoff cannot choose an option or submit the restored draft");
+}
+
+async function checkModels() {
+  const { handlePaneChatModels, CodexTerminalScreen } = compiled.exports;
+  const pty = mocks["./pty-manager"];
+  const keys = () => writes.splice(0).map(([, data]) => data);
+  const model = "\x1b[200~/model\x1b[201~\r";
+  const thinking = "\x1b[200~/thinking\x1b[201~\r";
+  const esc = "\x1b", down = esc + "[B", right = esc + "[C";
+  const at = (y, x = 1) => esc + "[" + y + ";" + x + "H";
+  const rule = "─".repeat(100);
+  const frame = (rows, y, x = 3) => esc + "[2J" + Object.entries(rows)
+    .map(([line, content]) => at(line) + content).join("") + at(y, x);
+  const alternate = esc + "[?1049h";
+  const codex = (body = "", effort = "low", text = "") => frame({
+    5: body, 20: rule, 21: "› " + text, 22: rule,
+    23: (body ? "GPT-6.2-Astra " : "GPT-6.2-Sol ") + effort + " · ~/work", 24: "? for shortcuts",
+  }, 21);
+  const cli = (next = false) => frame({
+    12: "Select Model and Effort",
+    15: (next ? "  " : "› ") + "1. GPT-6.2-Sol (current)  Original",
+    16: (next ? "› " : "  ") + "2. GPT-6.2-Astra          Another",
+    24: "enter select · esc back",
+  }, 24, 24);
+  const levels = (high = false) => frame({
+    14: "Select Reasoning Level for GPT-6.2-Astra",
+    17: (high ? "  " : "› ") + "1. Low (default) (current)  Fast",
+    18: "  2. Medium         Balanced",
+    19: (high ? "› " : "  ") + "3. High           Thorough",
+    24: "enter default · s session · esc back",
+  }, 24, 38);
+  const enter = "\r";
+  let emit;
+  let idle;
+  let target;
+  const list = () => handlePaneChatModels(target);
+  const apply = (model, effort) => handlePaneChatModels(target, { ...target, model, effort });
+  async function setup(runtime, content) {
+    state.runtime = command = runtime;
+    record = { runtime, sessionId: id, active: true, transcriptPath: "test" };
+    rollout = { sessionId: id, transcriptPath: "test" };
+    const pane = { paneId: "demo", runtime, sessionId: id };
+    target = { ...pane, identity: (await readPaneChat(pane)).identity };
+    idle = content;
+    pty.readTailChunks = () => [Buffer.from(alternate + idle)];
+    pty.tap = (_, listener) => { emit = listener; return () => { emit = null; }; };
+  }
+  function respond(paints) {
+    onKey = data => {
+      assert.ok(paints[data], "unexpected key " + JSON.stringify(data));
+      emit(Buffer.from(paints[data]));
+    };
+  }
+  await setup("codex", codex());
+  screen = new CodexTerminalScreen(100, 24);
+  emit = data => screen.write(data);
+  emit(alternate + idle);
+  const next = "gpt-6.2-astra";
+  const select = () => apply(next, "high");
+  const codexKeys = {
+    [model]: cli(), [esc]: idle, [down]: cli(true), [enter]: levels(), [down + down]: levels(true),
+    s: codex("• Model changed to gpt-6.2-astra high for this session only", "high"),
+  };
+  respond(codexKeys);
+  assert.ok((await select()).refusal, "no picker inventory");
+  for (const field of ["turnActive", "pendingDone", "screenDialog", "codexAwaitingIdle"]) {
+    state[field] = true;
+    assert.ok((await list()).refusal, field);
+    state[field] = false;
+  }
+  rollout.sessionId = "other";
+  assert.ok((await list()).refusal, "a different open session");
+  rollout.sessionId = id;
+  assert.ok((await handlePaneChatModels({ ...target, identity: "old" })).refusal);
+  emit(codex("", "low", "foreign draft"));
+  assert.ok((await list()).refusal);
+  assert.deepEqual(keys(), []);
+  emit(idle);
+  const listing = list();
+  assert.ok(await actOnPaneChat({ ...target, kind: "send", text: "overlap" }));
+  const available = await listing;
+  assert.deepEqual(available.models.map(m => m.id), ["gpt-6.2-sol", next]);
+  assert.equal(available.model, "gpt-6.2-sol");
+  assert.deepEqual(keys(), [model, esc]);
+  input++;
+  assert.ok((await select()).refusal, "terminal input invalidates the inventory");
+  assert.deepEqual(keys(), []);
+  for (const [name, level] of [[next, "high\r"], ["bad\r", "low"], [next, "unknown"]]) {
+    await list();
+    assert.ok((await apply(name, level)).refusal);
+    assert.deepEqual(keys(), [model, esc], "invalid choices never reach the terminal");
+  }
+  await list();
+  onKey = data => {
+    emit(codexKeys[data]);
+    if (data === down) queueMicrotask(() => { input++; });
+  };
+  assert.ok((await select()).refusal);
+  assert.deepEqual(keys(), [model, esc, model, down], "no Enter after user interaction");
+  assert.match((await readPaneChat(target)).refusal, /model picker/);
+  assert.ok(await actOnPaneChat({ ...target, kind: "send", text: "leave the menu alone" }));
+  input++;
+  emit(idle);
+  respond(codexKeys);
+  await list();
+  assert.equal((await select()).refusal, null);
+  assert.ok((await select()).refusal, "an inventory is single-use");
+  assert.deepEqual(keys(), [model, esc, model, down, enter, down + down, "s"]);
+  screen.dispose();
+  screen = null;
+
+  const claude = (reply = "") => frame({
+    8: "❯ /model", 9: reply, 21: rule, 22: "❯ ", 23: rule, 24: "manual mode on · ? for shortcuts",
+  }, 22);
+  const picker = (sonnet = false, high = false) => frame({
+    10: "▔".repeat(100), 11: "Select model",
+    14: (sonnet ? "  " : "❯ ") + "1. Opus ✔   Opus 5.5 · Larger",
+    15: (sonnet ? "❯ " : "  ") + "2. Sonnet   Sonnet 5.5 · Smaller",
+    22: high ? "● High effort ←/→ to adjust" : "◐ Medium effort (default) ←/→ to adjust",
+    24: "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+  }, sonnet ? 15 : 14);
+  await setup("claude", claude());
+  respond({
+    [model]: picker(), [esc]: idle, [down]: picker(true), [right]: picker(true, true),
+    s: claude("⎿  Set model to Sonnet 5.5 for this session only with high effort"),
+  });
+  assert.equal((await list()).effort, "medium");
+  assert.equal((await apply("sonnet", "high")).refusal, null);
+  assert.deepEqual(keys(), [model, esc, model, down, right, "s"], "never Enter on Claude's default setting");
+  assert.equal(emit, null);
+
+  const pi = (more, level = "medium", y = 21) => frame({
+    20: rule, 22: rule, 23: "~/work", 24: "0.0%/272k (auto)     demo • " + level, ...more,
+  }, y, y === 21 ? 1 : 3);
+  const piFooter = "Enter to select · Ctrl+S to set as default · Escape/Ctrl+C to cancel";
+  const options = high => pi({
+    8: rule, 10: "Thinking Level", 14: "> ", 16: (high ? "" : "→ ") + "✓ medium    Moderate reasoning",
+    17: (high ? "→ " : "") + "  high      Deep reasoning", 20: "", 21: piFooter,
+  }, "medium", 14);
+  await setup("pi", pi({}));
+  respond({
+    [model]: pi({ 14: ">", 16: "→ ✓ demo [local]", 17: "    demo [other]", 20: "", 21: piFooter }, "medium", 14),
+    [esc]: idle, [thinking]: options(false), [down]: options(true), [enter]: pi({ 9: "Thinking level: high" }, "high"),
+  });
+  assert.deepEqual((await list()).models.map(m => m.efforts), [["medium", "high"], []]);
+  assert.equal((await apply("local/demo", "high")).refusal, null);
+  assert.deepEqual(keys(), [model, esc, thinking, esc, model, esc, thinking, down, enter]);
+  assert.equal(emit, null);
+  onKey = () => {};
 }
 
 async function checkRewind() {

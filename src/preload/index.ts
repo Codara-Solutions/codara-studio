@@ -50,6 +50,7 @@ import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-lef
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { agentBoardApi } from "./areas/agent-board";
 import { catchUpApi } from "./areas/catch-up";
 import { sessionRelayApi } from "./areas/session-relay";
@@ -1186,6 +1187,8 @@ const api = {
   paneChat: {
     read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
     act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),
+    models: (target: PaneChatModelTarget): Promise<PaneChatModels> => ipcRenderer.invoke("paneChat:models", target),
+    applyModel: (change: PaneChatModelChange): Promise<string | null> => ipcRenderer.invoke("paneChat:applyModel", change),
   },
   pty: {
     spawn: (args: {

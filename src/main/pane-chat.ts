@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
 import { bracketedPaste, plainTerminalText } from "@shared/terminal-text";
@@ -20,6 +21,7 @@ import { foregroundProcessGroup, parseProcStatForegroundGroup } from "./terminal
 
 const CHANGED = "Studio couldn’t verify the active agent. Use Terminal to send.";
 const PICKER = "Finish or cancel the rewind in Terminal.";
+const MODEL_PICKER = "Finish or cancel the model picker in Terminal.";
 const HANDOFF = "Finish or cancel the rewind in Terminal. Send or clear any restored draft there before returning to Chat.";
 const STOPPED = "Grok may have restored your interrupted message. Check the Terminal prompt before sending.";
 const DRAFT = "There may be a draft in Terminal.";
@@ -139,7 +141,11 @@ async function inspect(
     evidence.lastOutputAt >= pane.createdAt && Date.now() - pane.createdAt > 2500;
   const state = evidence.screenDialog || evidence.state === "blocked" ? "blocked" : ready ? "idle" : live.state;
   const identity = JSON.stringify([paneId, runtime, current.generationId, pid, started, sessionId, known, conversation]);
-  const handoff = handoffs.get(paneId);
+  let handoff = handoffs.get(paneId);
+  if (handoff?.notice === MODEL_PICKER && handoff.input !== pty.inputRevision(paneId)) {
+    forgetHandoff(paneId);
+    handoff = undefined;
+  }
   const refusal = state === "blocked" ? "Answer the prompt in Terminal."
     : state === "error" || state === "done" ? "Check the agent in Terminal."
     : state === "launching" ? "Waiting for the agent to start."
@@ -170,6 +176,46 @@ export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnap
 }
 
 const pending = new Set<string>();
+
+export async function handlePaneChatModels(
+  target: PaneChatModelTarget, change?: PaneChatModelChange,
+): Promise<PaneChatModels> {
+  const unavailable = { models: [], refusal: "Check the model and reasoning in Terminal." };
+  if (!valid(target) || !target.identity || pending.has(target.paneId) ||
+      !["codex", "claude", "pi"].includes(target.runtime)) return unavailable;
+  const { paneId, sessionId, runtime } = target;
+  pending.add(paneId);
+  let input = pty.inputRevision(paneId);
+  let wrote = false;
+  try {
+    await prepareTerminalAgentComposer(paneId);
+    const { selectPaneChatModel } = await import("./pane-chat-models");
+    return await selectPaneChatModel(target, change, async (commit) => {
+      let verified = false;
+      await inspect(target, (snapshot, evidence, rollout) => {
+        if (snapshot.identity !== target.identity || snapshot.refusal || snapshot.state !== "idle" ||
+            evidence.state !== "idle" || evidence.turnActive || evidence.pendingDone || evidence.pendingToolCalls > 0 ||
+            evidence.codexAwaitingIdle || Date.now() - evidence.lastUserInputAt < 500 ||
+            pty.inputRevision(paneId) !== input) return;
+        if (sessionId) {
+          const current = latestSessionStart(paneId);
+          if (current?.sessionId !== sessionId || current.runtime !== runtime || current.restoreOnBoot ||
+              current.active === false || runtime === "codex" && (!rollout || rollout !== current.transcriptPath)) return;
+        }
+        commit();
+        if (input !== pty.inputRevision(paneId)) wrote = true;
+        input = pty.inputRevision(paneId);
+        verified = true;
+      }, !!sessionId);
+      if (!verified) throw new Error("Unverified model selection");
+    });
+  } catch {
+    if (wrote && pty.hibernationSessionInfo(paneId)) holdDraft(paneId, target.identity, MODEL_PICKER);
+    return unavailable;
+  } finally {
+    pending.delete(paneId);
+  }
+}
 
 type RewindAction = Extract<PaneChatAction, { kind: "rewind" }>;
 
