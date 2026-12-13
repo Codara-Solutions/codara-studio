@@ -28,6 +28,7 @@ import type {
   GitHubMergeResult,
   GitHubPullRequestDetails,
   GitHubWorkspaceStatus,
+  GitHubWebhookStatus,
   GitHubWorkQueueStatus,
   StartGitHubIssueInput,
   StartGitHubIssueResult,
@@ -974,6 +975,8 @@ const api = {
       ipcRenderer.invoke("git:resolveConflict", { cwd, path, side }),
   },
   github: {
+    webhookStatus: (): Promise<GitHubWebhookStatus> => ipcRenderer.invoke("github:webhookStatus"),
+    copyWebhookSecret: (key: string): Promise<boolean> => ipcRenderer.invoke("github:copyWebhookSecret", key),
     workQueue: (
       sourceWorkspaceId: string,
       refresh = false,

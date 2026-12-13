@@ -15,6 +15,7 @@ import {
 import { ALLOWED_WORKER_MODELS } from "@shared/worker-model-roster";
 import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-leftover";
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
+import type { GitHubWebhookStatus } from "@shared/github";
 import type {
   AppSettings,
   EditorThemeId,
@@ -1488,10 +1489,10 @@ function GitSettings({ workspaceCwd }: { workspaceCwd?: string | null }) {
         ) : null}
         <ToggleRow
           title="Live GitHub events"
-          desc="For faster push and PR alerts, Studio sends your GitHub CLI token and watched repository names to studio.codarasolutions.com to verify access. Turn off to check GitHub directly on the fetch interval."
+          desc="Studio checks GitHub directly with your CLI login. For instant events, forward signed webhooks through your own HTTPS route to this computer. Requires background fetch. Your token stays between Studio and GitHub."
           {...bindToggle("githubLiveEvents", preferences, setPreference)}
         />
-        <GithubWebhookSettings />
+        <GithubWebhookSettings live={fetching && preferences.githubLiveEvents === true} />
       </SettingsSection>
 
       <SettingsSection
@@ -1636,10 +1637,30 @@ function BrowserSettings() {
   );
 }
 
-// GitHub push webhooks: instant git triggers instead of the 3-minute fetch
-// cadence. The webhook URL (carrying its secret path token) is the user's to
-// paste once; it is remembered locally, never bundled with the app.
-function GithubWebhookSettings() {
+function GithubWebhookSettings({ live }: { live: boolean }) {
+  const [status, setStatus] = useState<GitHubWebhookStatus | null>(null);
+  const [selected, setSelected] = useState("");
+  const [message, setMessage] = useState("");
+  const current = status?.repositories.find((repo) => repo.key === selected) ?? status?.repositories[0];
+  useEffect(() => {
+    if (!live) {
+      setStatus(null);
+      setMessage("");
+      return;
+    }
+    let active = true;
+    const refresh = () => {
+      void window.spark.github.webhookStatus().then((next) => {
+        if (active) setStatus(next);
+      }).catch(() => {
+        if (active) setStatus({ url: null, repositories: [], error: "Cannot read webhook status." });
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 5_000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [live]);
+  // The old URL field is a local bookmark, independent of the listener.
   const [url, setUrl] = useState<string>(() => {
     try {
       return window.localStorage.getItem("codara.githubWebhookUrl") ?? "";
@@ -1667,23 +1688,39 @@ function GithubWebhookSettings() {
   };
   return (
     <>
-      <SettingRow
-        title="Instant git triggers"
-        desc="Install the GitHub App on selected repositories to send push and PR details to Codara. With live events and background fetch on, Studio can refresh those repositories in seconds."
-        control={
-          <button
-            type="button"
-            className="spark-btn"
-            onClick={() => {
-              void window.spark.openExternal(
-                "https://github.com/apps/codara-studio/installations/new",
-              );
-            }}
-          >
-            Install GitHub App
-          </button>
-        }
-      />
+      {live && (
+        <SettingRow
+          title="Signed webhooks"
+          desc={status?.error ?? (!status ? "Checking this computer…" : !current ? "No local GitHub repositories to watch."
+            : !status.url ? "Starting the local receiver…" : <>
+              Forward your HTTPS route to <code>{status.url}</code>. In the repository’s GitHub webhook settings,
+              use that public route, JSON, push and pull request events, and the secret for this repository.
+              Your route receives the full event. Each delivery can trigger a fetch even with alerts muted.
+            </>)}
+          stacked
+        >
+          {status?.url && current && <>
+            <span className="st-input-group">
+              <CustomSelect
+                ariaLabel="Webhook repository"
+                width={250}
+                value={current.key}
+                options={status.repositories.map(({ key, configured }) => ({ value: key, label: configured ? `${key} (key saved)` : key }))}
+                onChange={(key) => { setSelected(key); setMessage(""); }}
+              />
+              <button type="button" className="spark-btn" onClick={async () => {
+                const copied = await window.spark.github.copyWebhookSecret(current.key).catch(() => false);
+                setMessage(copied ? `Secret copied for ${current.key}.` : "Could not copy the secret.");
+              }}>
+                {current.configured ? "Copy secret" : "Create and copy secret"}
+              </button>
+            </span>
+            <span className="st-row__desc" role="status">
+              {message} {current.lastDelivery ? `Last delivery ${new Date(current.lastDelivery).toLocaleString()}` : "No deliveries this session."}
+            </span>
+          </>}
+        </SettingRow>
+      )}
       <Advanced
         name="Remotes advanced"
         hint="Custom webhook receiver"
@@ -4265,7 +4302,7 @@ function AboutSettings({ onClose }: { onClose: () => void }) {
         <ValueRow title="App ID" value="com.codara.app" mono />
         <SettingRow
           title="Software update"
-          desc={checkResult ?? "See whether a newer version of Codara Studio is available."}
+          desc={checkResult ?? "Installed builds check Codara on launch, every six hours and after at least 30 minutes asleep. Updates download automatically and install on quit. Development builds skip these checks."}
           control={
             <button
               type="button"

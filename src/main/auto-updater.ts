@@ -1,5 +1,4 @@
-import { app, BrowserWindow } from "electron";
-import { subscribeToEvents } from "./sse-client";
+import { app, BrowserWindow, powerMonitor } from "electron";
 import { autoUpdater, type ProgressInfo, type UpdateInfo } from "electron-updater";
 import { E2E_BACKGROUND } from "./e2e-background";
 import {
@@ -41,31 +40,19 @@ export interface UpdaterEvent {
 // sees the lifecycle for the initial check.
 const INITIAL_CHECK_DELAY_MS = 4000;
 
-// Steady-state re-check cadence. The SSE push below normally beats this by a
-// wide margin; the interval is the fallback for machines whose stream is
-// blocked by a proxy or that were asleep when the push fired.
-const PERIODIC_CHECK_MS = 30 * 60 * 1000;
-
-// The website server broadcasts a `release` event on this stream the moment
-// a new version lands in the release bucket, so running apps learn about
-// updates within seconds instead of waiting for the next poll.
-const RELEASE_EVENTS_URL = "https://studio.codarasolutions.com/api/events";
+const PERIODIC_CHECK_MS = 6 * 60 * 60 * 1000;
+const LONG_SLEEP_MS = 30 * 60 * 1000;
+let checkTimer: NodeJS.Timeout | undefined;
+let pendingCheck: Promise<ManualCheckResult> | null = null;
+let lastCheckAt = -Infinity;
 
 let registered = false;
 // Where lifecycle events go. Set even in dev builds, where no check runs, so
 // the restart gate can still report to the chip.
 let eventWindow: BrowserWindow | null = null;
 
-// True once a check has actually FOUND an update (update-available fired).
-// Errors before that point are check-phase failures — the update feed being
-// unreachable. For this app that is the steady state, not an incident: the
-// publish repo (Codara-Solutions/codara-studio) is private with no releases,
-// so GitHub answers every feed request with 404 ("Please double check that
-// your authentication token is correct…"), and offline machines fail with
-// DNS/timeout errors. Surfacing those as a red banner on every launch trains
-// the user to ignore the banner. Check-phase errors are logged to the console
-// only; once an update HAS been found, download/install failures are real
-// problems the user can act on, so those still get the banner.
+// Offline checks stay quiet. A failed download after an update has been
+// found is actionable, so the banner still reports it.
 let updateFound = false;
 
 function send(window: BrowserWindow, event: UpdaterEvent): void {
@@ -133,62 +120,31 @@ export function registerAutoUpdater(mainWindow: BrowserWindow): void {
     send(mainWindow, { kind: "error", payload: { message } });
   });
 
-  setTimeout(() => {
-    void safeCheck();
-    subscribeToReleasePush();
-  }, INITIAL_CHECK_DELAY_MS);
-
-  // Fallback poll — see PERIODIC_CHECK_MS. unref-less on purpose: Electron's
-  // main loop runs for the life of the app anyway.
-  setInterval(() => {
-    void safeCheck();
-  }, PERIODIC_CHECK_MS);
-
-}
-
-let pendingCheck: Promise<void> | null = null;
-function safeCheck(): Promise<void> {
-  if (pendingCheck) return pendingCheck;
-  pendingCheck = autoUpdater
-    .checkForUpdates()
-    .then(() => undefined)
-    .catch((err: unknown) => {
-      // checkForUpdates rejects when no publish target is configured or the
-      // feed is unreachable — a check-phase failure by definition. Log and
-      // move on; don't crash main and don't alarm the user.
-      const message = err instanceof Error ? err.message : String(err);
-      console.warn("[auto-updater] checkForUpdates failed (ignored):", message);
-    }).finally(() => { pendingCheck = null; });
-  return pendingCheck;
-}
-
-// ---------------------------------------------------------------------------
-// Release push (SSE)
-// ---------------------------------------------------------------------------
-//
-// A single long-lived fetch to the website's /api/events stream. We only care
-// about one thing — "a release landed" — so the parser is deliberately tiny:
-// any `event: release` frame triggers a check. Reconnects forever with capped
-// backoff; the periodic poll covers any window where the stream is down.
-
-function subscribeToReleasePush(): void {
-  let platformVersion = app.getVersion();
-  const stop = subscribeToEvents({
-    url: RELEASE_EVENTS_URL,
-    onEvent: (event) => {
-      if (event.event === "resync") { void safeCheck(); return; }
-      if (event.event !== "release") return;
-      try {
-        const data = JSON.parse(event.data);
-        const version = data[process.platform === "darwin" ? "mac" : "win"]?.version;
-        if (typeof version !== "string" || version === platformVersion) return;
-        platformVersion = version;
-        void safeCheck();
-      } catch { /* Periodic checks reconcile malformed or missed events. */ }
-    },
-    onError: (message) => console.warn(`[auto-updater] ${message}; reconnecting`),
+  let suspendedAt: number | null = null;
+  const suspend = () => { suspendedAt = Date.now(); };
+  const resume = () => {
+    // A due timer can already have fired as the machine woke up.
+    const now = Date.now();
+    if (now - lastCheckAt >= PERIODIC_CHECK_MS ||
+        (suspendedAt !== null && now - Math.max(suspendedAt, lastCheckAt) >= LONG_SLEEP_MS)) {
+      scheduleCheck(INITIAL_CHECK_DELAY_MS);
+    }
+    suspendedAt = null;
+  };
+  scheduleCheck(INITIAL_CHECK_DELAY_MS);
+  powerMonitor.on("suspend", suspend);
+  powerMonitor.on("resume", resume);
+  app.once("will-quit", () => {
+    registered = false;
+    powerMonitor.off("suspend", suspend);
+    powerMonitor.off("resume", resume);
+    clearTimeout(checkTimer);
   });
-  app.once("before-quit", stop);
+}
+
+function scheduleCheck(delay: number): void {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(() => { void checkForUpdatesNow(); }, delay);
 }
 
 // Manual "Check for updates" from the Settings › About panel. Unlike the
@@ -203,14 +159,22 @@ export interface ManualCheckResult {
 
 export async function checkForUpdatesNow(): Promise<ManualCheckResult> {
   if (!app.isPackaged) return { status: "dev" };
+  if (!pendingCheck) {
+    lastCheckAt = Date.now();
+    clearTimeout(checkTimer);
+    pendingCheck = checkManifest().finally(() => {
+      pendingCheck = null;
+      if (registered) scheduleCheck(PERIODIC_CHECK_MS);
+    });
+  }
+  return pendingCheck;
+}
+
+async function checkManifest(): Promise<ManualCheckResult> {
   try {
     const result = await autoUpdater.checkForUpdates();
-    const info = result?.updateInfo;
-    const available =
-      info != null && result?.isUpdateAvailable !== undefined
-        ? Boolean(result.isUpdateAvailable)
-        : false;
-    return { status: "checked", updateAvailable: available, version: info?.version };
+    if (!result) return { status: "error", message: "Updates are unavailable for this installation." };
+    return { status: "checked", updateAvailable: result.isUpdateAvailable, version: result.updateInfo.version };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { status: "error", message };

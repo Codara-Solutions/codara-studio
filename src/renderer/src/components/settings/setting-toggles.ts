@@ -53,7 +53,7 @@ export const PREFERENCE_TOGGLES = {
   notifyOsCues: channel("osCues"),
   relayPhoneAnswers: defaultOff("relayPhoneAnswers"),
   gitAutoFetchEnabled: defaultOn("gitAutoFetchEnabled"),
-  githubLiveEvents: defaultOn("githubLiveEvents"),
+  githubLiveEvents: defaultOff("githubLiveEvents"),
   notifyTeammatePushes: defaultOn("notifyTeammatePushes"),
   notifyPullRequests: defaultOn("notifyPullRequests"),
   notifyCiFailures: defaultOn("notifyCiFailures"),
