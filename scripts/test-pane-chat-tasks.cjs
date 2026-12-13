@@ -110,9 +110,14 @@ async function test(dir) {
   fs.appendFileSync(rollout, activity("started", "second") + activity("completed", "first"));
   await tail.poll();
   assert.deepEqual(tail.chatTasks().map(row => row.id), ["second"], "thread identity survives display name reuse");
+  assert.equal(tail.agentClosed("first"), false, "completed threads can still take follow-ups");
   fs.appendFileSync(rollout, activity("closed", "second"));
   await tail.poll();
   assert.deepEqual(tail.chatTasks(), []);
+  assert.equal(tail.agentClosed("second"), true);
+  fs.appendFileSync(rollout, activity("started", "second"));
+  await tail.poll();
+  assert.equal(tail.agentClosed("second"), false, "a new start takes precedence over an old close");
 
   const reviewer = { id: "agent-a", kind: "agent", label: "Review\u202e parser", since: Date.now() };
   hints = [reviewer];

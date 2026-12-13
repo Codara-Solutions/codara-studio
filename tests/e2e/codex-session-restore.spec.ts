@@ -64,17 +64,22 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
         model: "gpt-6.3-astra", reasoning_effort: "xhigh",
       } },
     }) + "\n");
+    const agents = page.locator(".pane-delegates:visible");
+    await agents.locator("summary").click();
+    await expect(agents.getByLabel("Task for the agent")).toBeVisible();
     await input.press("c");
     await update("started", "browser_sleep");
     await update("started", "github_review");
     const list = page.locator(".pane-chat-children:visible");
     await expect(list.locator("summary")).toHaveAccessibleName("2 subagents", { timeout: 15_000 });
-    await list.locator("summary").click();
+    await expect(list.locator('[data-agent-state="working"]')).toHaveCount(2);
+    await expect(list.getByLabel("Task for the agent")).toBeHidden();
     await expect(list.getByText("github_review")).toBeVisible();
     await expect(list.getByText("gpt-6.3-astra xhigh")).toHaveCount(2);
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native.png") });
     await update("completed", "browser_sleep");
     await expect(list.getByText("Codex · Available")).toBeVisible({ timeout: 12_000 });
+    await expect(list.locator(".roster-head")).toContainText("1 working");
     await expect(list.getByText("browser_sleep")).toBeVisible();
     const active = list.locator("li").filter({ hasText: "browser_sleep" });
     await active.getByRole("button", { name: "Inspect" }).click();
@@ -84,6 +89,31 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await input.press("d");
     await expect(list.getByText("browser_sleep")).toHaveCount(0, { timeout: 10_000 });
     await expect(list.getByText("github_review")).toBeVisible();
+    // The CLI can keep the file open briefly after explicitly closing a child.
+    await input.press("c");
+    await expect(list.getByText("browser_sleep")).toBeVisible({ timeout: 10_000 });
+    await update("closed", "browser_sleep");
+    await expect(list.getByText("browser_sleep")).toHaveCount(0, { timeout: 10_000 });
+    await expect(list.getByText("github_review")).toBeVisible();
+    await expect(list.locator("summary")).toHaveAccessibleName("1 subagent");
+    if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native-closed.png") });
+    await input.press("d");
+    await update("closed", "github_review");
+    await expect(list).toHaveCount(0, { timeout: 10_000 });
+    await expect(agents).toContainText("No open subagents.");
+    await expect(agents.getByLabel("Task for the agent")).toBeHidden();
+    await agents.locator("summary").click();
+    await expect(agents.locator("ul")).toBeHidden();
+    await agents.locator("summary").click();
+    const task = agents.getByLabel("Task for the agent");
+    await task.fill("Keep this draft");
+    await update("started", "another_review");
+    await expect(list.getByText("another_review")).toBeVisible({ timeout: 10_000 });
+    await expect(task).toHaveValue("Keep this draft");
+    await list.locator("summary").click();
+    await list.locator("summary").click();
+    await expect(task).toBeHidden();
+    await expect(list.getByText("another_review")).toBeVisible();
     await input.press("s");
     await expect.poll(async () => (await fixture.records()).find((rec) => rec.paneId === paneId)?.sessionId,
       { timeout: 10_000 }).toBe(SECOND);

@@ -21,7 +21,7 @@ import { descendantProcessesWithCommands, parseProcStat } from "./owned-process-
 import { newestResumedRollout, paneChatMessages, paneChatPage, paneChatUnchanged, paneTranscript } from "./pane-chat-messages";
 import * as pty from "./pty-manager";
 import {
-  codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
+  codexAgentClosed, codexRewindScreen, noteCodexRewindTransferred, noteTerminalUserInput, prepareTerminalAgentComposer,
   terminalAgentHibernationEvidence, terminalAgentSessionLive, terminalAgentTaskHints, terminalPanePlacement,
 } from "./terminal-agent-notify";
 import { discoverPaneChat, paneChatCommandCollision } from "./pane-chat-discovery";
@@ -329,7 +329,7 @@ export async function readPaneChildren(target: PaneChatTarget): Promise<PaneChat
   if (runtime === "codex") {
     for (const agent of openCodexChildren(paneId, sessionId, current?.transcriptPath)) {
       const id = "native-" + agent.id;
-      if (children.some(child => child.id === id)) continue;
+      if (children.some(child => child.id === id) || codexAgentClosed(paneId, current?.transcriptPath, agent.id)) continue;
       children.push({ id, runtime, status: "available", title: redactCredentials(agent.name), summary: "",
         depth: agent.name.split("/").length - 1 });
     }
