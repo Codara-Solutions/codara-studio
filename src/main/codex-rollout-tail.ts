@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import type { BackgroundTaskHint } from "./agent-background-work";
 
 // Turn boundaries Codex writes to its session file (rollout-*.jsonl). The
 // session file is Codex's own record of every turn, so it is an exact signal
@@ -55,12 +56,55 @@ export function parseCodexRolloutLine(line: string): CodexRolloutEvent | null {
 const INITIAL_LOOKBACK_BYTES = 64 * 1024;
 const MAX_READ_BYTES = 1024 * 1024;
 
+// Only retain a recognizable command name. Arguments can carry secrets.
+function commandLabel(args: unknown): string | null {
+  if (typeof args !== "string") return null;
+  const command = JSON.parse(args)?.cmd;
+  if (typeof command !== "string") return null;
+  if (/^\s*(?:python3?\s+-m\s+)?flask\s+run(?=\s|$)/.test(command)) return "Start Flask dev server";
+  const name = /^\s*((?:npm|yarn|bun|pnpm)\s+(?:run\s+)?(?:dev|start|serve|build|watch|test)|vite|uvicorn|pytest|cargo\s+(?:build|test|run))(?=\s|$)/.exec(command);
+  return name ? "Run " + name[1].replace(/\s+/g, " ") : null;
+}
+
+function remember(calls: Map<string, BackgroundTaskHint>, call: BackgroundTaskHint): void {
+  if (calls.size >= 64) calls.delete(calls.keys().next().value!);
+  calls.set(call.id, call);
+}
+
 export class CodexRolloutTail {
   private offset: number | null = null;
   private partial: Buffer = Buffer.alloc(0);
   private reading = false;
+  private readonly pending = new Map<string, BackgroundTaskHint>();
+  private readonly background = new Map<string, BackgroundTaskHint>();
 
   constructor(readonly path: string) {}
+
+  chatTasks(): BackgroundTaskHint[] {
+    return [...this.background.values()];
+  }
+
+  // The tool's own result header says the command outlived its call. A
+  // line printed by the command after "Output:" cannot make it a task.
+  private noteTerminal(line: string): void {
+    if (!line.includes('"response_item"') || !line.includes('"call_id"') ||
+        (!line.includes('"exec_command"') && !line.includes("Process running with session ID "))) return;
+    try {
+      const { timestamp, type, payload } = JSON.parse(line);
+      const id = payload?.call_id;
+      if (type !== "response_item" || typeof id !== "string" || !/^[\w-]{1,128}$/.test(id)) return;
+      if (payload.type === "function_call" && payload.name === "exec_command") {
+        const since = Date.parse(timestamp);
+        if (Number.isFinite(since)) remember(this.pending, { id, kind: "shell", since, label: commandLabel(payload.arguments) });
+      } else if (payload.type === "function_call_output" && typeof payload.output === "string") {
+        const call = this.pending.get(id);
+        if (!call) return;
+        this.pending.delete(id);
+        const terminal = /^(?:Chunk ID: [\w-]+\n)?Wall time: [\d.]+ seconds\nProcess running with session ID (\d{1,12})\n/.exec(payload.output)?.[1];
+        if (terminal) remember(this.background, { ...call, terminal });
+      }
+    } catch { /* malformed or partial rollout item */ }
+  }
 
   async poll(): Promise<CodexRolloutEvent[]> {
     if (this.reading) return [];
@@ -75,6 +119,8 @@ export class CodexRolloutTail {
         skipFirstLine = this.offset > 0;
       }
       if (size < this.offset) {
+        this.pending.clear();
+        this.background.clear();
         // Replaced or truncated: start over at the new end.
         this.offset = size;
         this.partial = Buffer.alloc(0);
@@ -101,6 +147,7 @@ export class CodexRolloutTail {
       this.partial = rest.length > MAX_READ_BYTES ? Buffer.alloc(0) : Buffer.from(rest);
       const events: CodexRolloutEvent[] = [];
       for (const line of complete.split("\n")) {
+        this.noteTerminal(line);
         const event = parseCodexRolloutLine(line);
         if (event) events.push(event);
       }

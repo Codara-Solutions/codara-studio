@@ -62,7 +62,7 @@ function valid(target: PaneChatTarget): boolean {
 // can switch conversations. A chip or a terminal banner alone proves none.
 async function inspect(
   target: PaneChatTarget,
-  commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null) => void,
+  commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null, pid: number) => void,
   verifySession = false,
 ): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
@@ -164,8 +164,9 @@ async function inspect(
     const screen = codexRewindScreen(paneId);
     if (!screen || rewindFrame(screen, "") !== "empty") rewindInput = undefined;
   }
-  const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, state, messages: [] };
-  commit?.(snapshot, evidence, rollout);
+  const turnStartedAt = live.turnActive && live.lastTurnStartedAt > 0 ? live.lastTurnStartedAt : undefined;
+  const snapshot = { identity, refusal, rewindInput, activity: live.question ?? live.tool, turnStartedAt, state, messages: [] };
+  commit?.(snapshot, evidence, rollout, pid);
   return snapshot;
 }
 
@@ -175,6 +176,17 @@ export function paneChatEntries(target: PaneChatInfoTarget) {
 
 export async function paneChatIdentityMatches(target: PaneChatTarget & { identity: string }): Promise<boolean> {
   return valid(target) && !!target.identity && (await inspect(target)).identity === target.identity;
+}
+
+export async function inspectPaneChatTasks(target: PaneChatInfoTarget, commit: (agentPid: number) => void): Promise<void> {
+  if (!valid(target) || !target.sessionId || !target.identity) return;
+  await inspect(target, (current, _evidence, rollout, pid) => {
+    const record = latestSessionStart(target.paneId);
+    if (current.identity !== target.identity || record?.runtime !== target.runtime || record.sessionId !== target.sessionId ||
+        record.restoreOnBoot || record.active === false ||
+        target.runtime === "codex" && (!rollout || rollout !== record.transcriptPath)) return;
+    commit(pid);
+  }, true);
 }
 
 // The tail reader reuses the same array until it sees new transcript bytes.

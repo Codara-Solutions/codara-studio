@@ -49,6 +49,9 @@ export interface BackgroundTask {
   service: boolean;
 }
 
+/** A shell still needs proof of a live process before Chat can act on it. */
+export type BackgroundTaskHint = Pick<BackgroundTask, "id" | "kind" | "label" | "since"> & { terminal?: string };
+
 /**
  * A task with no sign of life for this long stops counting. Agents show
  * signs constantly (hooks for every tool call, Claude repainting their live
@@ -150,6 +153,7 @@ export function claudeBackgroundPaths(payload: Record<string, unknown> | null): 
 export class BackgroundWork {
   private readonly tasks = new Map<string, BackgroundTask>();
   private readonly ended = new Map<string, number>();
+  private readonly launched = new Map<string, BackgroundTaskHint>();
   paths: BackgroundSessionPaths = { subagentsDir: null, tasksDir: null };
 
   get size(): number {
@@ -159,6 +163,21 @@ export class BackgroundWork {
   /** Every task known, live or quiet. */
   all(): BackgroundTask[] {
     return [...this.tasks.values()];
+  }
+
+  // PostToolUse precedes the authoritative list at Stop. Show shells in
+  // Chat during that turn without changing what holds up its completion.
+  noteShellLaunch(input: unknown, response: unknown, now: number): void {
+    const id = (response as { backgroundTaskId?: unknown } | null)?.backgroundTaskId;
+    if (typeof id !== "string" || !SAFE_ID_RE.test(id) || this.launched.size >= MAX_TASKS ||
+        this.tasks.has(id) || this.ended.has(id)) return;
+    const label = oneLabel((input as { description?: unknown } | null)?.description);
+    this.launched.set(id, { id, kind: "shell", label, since: now });
+  }
+
+  chatTasks(now: number): BackgroundTaskHint[] {
+    return [...this.launched.values(), ...this.all().filter(task => task.kind === "shell" ||
+      counts(task, now, BACKGROUND_QUIET_MS))];
   }
 
   /** Tasks that still count: no service, and something showed them alive recently. */
@@ -201,7 +220,8 @@ export class BackgroundWork {
       if (!id || !runningStatus(entry.status) || this.ended.has(id)) continue;
       named.add(id);
       const kind = backgroundTaskKind(entry.type);
-      const label = oneLabel(entry.description) ?? oneLabel(entry.name) ?? oneLabel(entry.command);
+      const launch = kind === "shell" ? this.launched.get(id) : undefined;
+      const label = oneLabel(entry.description) ?? oneLabel(entry.name) ?? launch?.label ?? null;
       const service = kind === "shell" && isServiceCommand(entry.command, entry.description);
       const existing = this.tasks.get(id);
       if (existing) {
@@ -210,9 +230,10 @@ export class BackgroundWork {
         existing.listed = true;
         existing.service = existing.kind === "shell" && (service || existing.service);
       } else if (this.tasks.size < MAX_TASKS) {
-        this.tasks.set(id, { id, kind, label, since: now, lastSignAt: now, listed: true, reported: false, service });
+        this.tasks.set(id, { id, kind, label, since: launch?.since ?? now, lastSignAt: now, listed: true, reported: false, service });
       }
     }
+    this.launched.clear();
     for (const [id, task] of this.tasks) {
       if (named.has(id)) continue;
       if (task.reported) task.listed = false;
@@ -258,6 +279,7 @@ export class BackgroundWork {
 
   /** The task ended: its status record was cleared. */
   end(id: string, now: number): boolean {
+    this.launched.delete(id);
     this.ended.set(id, now);
     return this.tasks.delete(id);
   }
@@ -280,6 +302,7 @@ export class BackgroundWork {
   }
 
   clear(): void {
+    this.launched.clear();
     this.tasks.clear();
     this.ended.clear();
     this.paths = { subagentsDir: null, tasksDir: null };
