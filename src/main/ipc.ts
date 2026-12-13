@@ -515,6 +515,7 @@ import { isPiSubscriptionProvider } from "../shared/agent-families";
 import { isPiResetCreditId } from "@shared/types";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "../shared/agent-delivery";
 import { agentDelivery } from "./agent-delivery";
+import type { PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatTarget } from "@shared/pane-chat";
 import { registerCaptureIpc } from "./browser/capture/ipc";
 import { registerPreviewTabsIpc } from "./browser/preview-tabs";
@@ -3235,6 +3236,7 @@ export function registerIpc(): void {
     if (!pty.hasSession(id)) await pty.waitForSpawn(id, 10_000);
   };
 
+  handle("paneChat:info", async (_e, target: PaneChatInfoTarget) => (await import("./pane-chat")).readPaneChatInfo(target));
   handle("paneChat:read", async (_e, target: PaneChatTarget) => {
     const snapshot = await (await import("./pane-chat")).readPaneChat(target);
     if (snapshot.revision !== undefined && snapshot.revision !== target.revision) catchUpRevision(target.paneId);

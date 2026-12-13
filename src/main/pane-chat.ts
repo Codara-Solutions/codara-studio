@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { unsentInputBelieved, type AgentHibernationEvidence } from "@shared/agent-hibernation";
 import { KNOWN_PUBLIC_RUNTIMES, runtimeFromProcessCommand } from "@shared/agent-patterns";
+import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
 import type { PaneChatAction, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import { paneChatDelivery } from "@shared/pane-chat-commands";
 import { isSafeSessionId } from "@shared/session-search";
@@ -54,7 +55,7 @@ function valid(target: PaneChatTarget): boolean {
 async function inspect(
   target: PaneChatTarget,
   commit?: (snapshot: PaneChatSnapshot, evidence: AgentHibernationEvidence, rollout: string | null) => void,
-  verifyRewind = false,
+  verifySession = false,
 ): Promise<PaneChatSnapshot> {
   const { paneId, runtime, sessionId } = target;
   const pane = pty.hibernationSessionInfo(paneId);
@@ -64,7 +65,7 @@ async function inspect(
   if (!pid || pid === pane.pid) return unavailable;
   let rollout: string | null = null;
   let resumed = false;
-  if (verifyRewind && runtime === "codex") {
+  if (verifySession && runtime === "codex") {
     const files = await openRollouts([pid]);
     if (!files || !sessionId) return unavailable;
     const paths = files.get(pid) ?? [];
@@ -77,7 +78,7 @@ async function inspect(
       rollout = await newestResumedRollout(paneId, sessionId);
     }
   }
-  if (verifyRewind && runtime === "grok") {
+  if (verifySession && runtime === "grok") {
     // Grok can switch tabs without changing the foreground process. The
     // cwd and the session chosen when Studio launched it are insufficient.
     const { activeGrokSessions, grokHomeDir } = await import("./orchestration/grok-sessions");
@@ -98,7 +99,7 @@ async function inspect(
     if (!ids || ids.length > 1) return unavailable;
     conversation = ids[0] ?? null;
     if (sessionId && sessionId !== "continue" && sessionId !== conversation) return unavailable;
-    if (verifyRewind && (!conversation || !antigravityActivityVerdict(conversation).ok)) return unavailable;
+    if (verifySession && (!conversation || !antigravityActivityVerdict(conversation).ok)) return unavailable;
   }
   let started: string | number;
   let command: string;
@@ -158,6 +159,30 @@ async function inspect(
 // The tail reader reuses the same array until it sees new transcript bytes.
 const revisions = new WeakMap<object, number>();
 let sequence = 0;
+
+export async function readPaneChatInfo(target: PaneChatInfoTarget): Promise<PaneChatInfo | null> {
+  if (!valid(target) || !target.sessionId || !target.identity || target.runtime === "antigravity") return null;
+  const { paneId, runtime, sessionId, identity } = target;
+  const record = latestSessionStart(paneId);
+  if (runtime !== "grok" && (record?.runtime !== runtime || record.sessionId !== sessionId ||
+      record.restoreOnBoot || record.active === false)) return null;
+  try {
+    if ((await inspect(target, undefined, runtime === "grok")).identity !== identity) return null;
+    const { transcriptInfo } = await import("./pane-chat-info");
+    const info = await transcriptInfo(paneId, runtime, sessionId);
+    if (!info) return null;
+    // Both the agent and the file can switch while the tail is being read.
+    let result: PaneChatInfo | null = null;
+    await inspect(target, (current, _evidence, rollout) => {
+      if (current.identity !== identity || runtime === "codex" && rollout !== record?.transcriptPath ||
+          runtime !== "grok" && latestSessionStart(paneId)?.transcriptPath !== record?.transcriptPath) return;
+      result = info;
+    }, true);
+    return result;
+  } catch {
+    return null;
+  }
+}
 
 export async function readPaneChat(target: PaneChatTarget): Promise<PaneChatSnapshot> {
   if (!valid(target)) return unavailable;

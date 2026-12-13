@@ -283,6 +283,7 @@ async function check() {
       assert.ok(await actOnPaneChat(rewind), "a stale revision can never rewind a newer prompt");
       assert.equal((await paneChatMessages("demo", runtime, id)).length, 1, "truncation drops the older tail");
       await checkHistory(runtime, file);
+      await checkInfo(target, file);
       if (runtime === "claude") {
         fs.writeFileSync(file, JSON.stringify({ type: "tool", text: "z".repeat(5 * 1024 * 1024) }) + "\n" + assistant + "\n");
         assert.deepEqual((await paneChatMessages("demo", runtime, id)).map(m => m.text), [reply],
@@ -292,6 +293,7 @@ async function check() {
     } else {
       const { identity, revision } = await readPaneChat(target);
       assert.equal(revision, 0, "Antigravity has no transcript");
+      assert.equal(await compiled.exports.readPaneChatInfo({ ...target, identity }), null);
       await checkNativePicker(target, { ...target, identity, revision, kind: "rewind" });
     }
     const { identity } = await readPaneChat(target);
@@ -359,6 +361,108 @@ async function check() {
     assert.deepEqual(writes, [], "refused delivery must never write bytes");
   }
   await checkRewind();
+}
+
+async function checkInfo(target, file) {
+  const { runtime } = target;
+  const { readPaneChatInfo } = compiled.exports;
+  const write = (...rows) => fs.writeFileSync(file, jsonl(rows));
+  const append = (...rows) => fs.appendFileSync(file, jsonl(rows));
+  const user = line(runtime, "user", prompt);
+  const answer = line(runtime, "assistant", reply);
+  write(user);
+  const { identity } = await readPaneChat(target);
+  const read = () => readPaneChatInfo({ ...target, identity });
+  if (runtime === "codex") rollout = { sessionId: id, transcriptPath: file };
+  assert.equal(await read(), null, "no invented data without observations");
+  const request = {
+    model: "fixture-model", effort: "high", contextTokens: 127,
+    usageScope: "request", inputTokens: 120, outputTokens: 7, cachedTokens: 80,
+  };
+  if (runtime === "claude" || runtime === "pi") {
+    const linked = (row, key, parent) => runtime === "pi" ? { ...row, id: key, parentId: parent }
+      : { ...row, uuid: key, parentUuid: parent };
+    const usage = runtime === "pi"
+      ? { input: 20, cacheRead: 80, cacheWrite: 20, output: 7, totalTokens: 127 }
+      : { input_tokens: 20, cache_read_input_tokens: 80, cache_creation_input_tokens: 20, output_tokens: 7 };
+    const assistant = { ...answer, message: { ...answer.message, model: request.model, usage } };
+    const initial = runtime === "pi" ? { type: "thinking_level_change", thinkingLevel: "high" } : user;
+    if (runtime === "claude") Object.assign(assistant, { sessionId: id, effort: "low", perTurnEffort: "high" });
+    write(linked(initial, "a", null), linked(assistant, "b", "a"), linked(assistant, "c", "b"),
+      linked({ ...assistant, message: { ...assistant.message, model: "other", usage: {} } }, "d", "c"),
+      linked(user, "e", "c"));
+    if (runtime === "claude") {
+      append({ ...assistant, isSidechain: true, effort: "low", message: { ...assistant.message, model: "side" } });
+    }
+    assert.deepEqual(await read(), request, runtime + " active branch, no duplicate usage");
+    assert.equal(await read(), await read(), "unchanged tail uses the cached result");
+    if (runtime === "pi") {
+      append(linked({ type: "model_change", modelId: "next" }, "f", "e"));
+      assert.deepEqual(await read(), { ...request, model: "next" });
+    }
+    append(runtime === "pi" ? linked({ type: "compaction" }, "g", "f") : { type: "system", subtype: "compact_boundary" });
+    assert.equal(await read(), null, "pre-compaction request cannot establish current context");
+    write({ ...assistant, message: { ...assistant.message, model: "bad\nname", usage: { ...usage, output: -1, output_tokens: -1 } },
+      perTurnEffort: "bad\x1b" });
+    assert.equal(await read(), null, "malformed counters and control characters stay out of IPC");
+    write(linked(initial, "a", null), linked(assistant, "b", "a"));
+  }
+  if (runtime === "codex") {
+    const header = { type: "session_meta", payload: { id, source: "cli" } };
+    const context = { type: "turn_context", payload: { model: request.model, effort: request.effort } };
+    const last = { input_tokens: 120, cached_input_tokens: 80, output_tokens: 7, reasoning_output_tokens: 4, total_tokens: 127 };
+    const total = { input_tokens: 1220, cached_input_tokens: 500, output_tokens: 144, total_tokens: 1364 };
+    const event = info => ({ type: "event_msg", payload: { type: "token_count", info } });
+    const report = event({ model_context_window: 250000, last_token_usage: last, total_token_usage: total });
+    write(header, user, context, event({ last_token_usage: last }));
+    assert.deepEqual(await read(), request);
+    append(report, report, event(null));
+    const expected = { ...request, contextWindow: 250000, usageScope: "session", inputTokens: 1220, cachedTokens: 500, outputTokens: 144 };
+    assert.deepEqual(await read(), expected, "native totals and last context are distinct");
+    fs.appendFileSync(file, '{"type":"compacted"');
+    assert.deepEqual(await read(), expected, "leave a partial event for the next read");
+    fs.appendFileSync(file, "}\n");
+    assert.equal((await read()).contextTokens, undefined);
+    append({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 1 } });
+    assert.equal(await read(), null);
+    write({ ...header, payload: { id: "another", source: "cli" } }, context, report);
+    assert.equal(await read(), null, "mismatched header");
+    write({ type: "tool", text: "z".repeat(1100000) }, context, report);
+    assert.deepEqual(await read(), expected, "seek past an oversized tool event");
+    rollout.sessionId = "other";
+    assert.equal(await read(), null, "switched rollout");
+    rollout.sessionId = id;
+  }
+  if (runtime === "grok") {
+    const updates = path.join(path.dirname(file), "updates.jsonl");
+    const model = { model: "fixture-model", effort: "high" };
+    write(user, { ...answer, model_id: model.model, reasoning_effort: model.effort });
+    assert.deepEqual(await read(), model);
+    const update = (sessionId, sessionUpdate) => ({
+      method: "_x.ai/session/update", params: { sessionId, update: { sessionUpdate,
+        usage: { inputTokens: 120, outputTokens: 7, cachedReadTokens: 80, totalTokens: 127, modelCalls: 3 } } },
+    });
+    fs.writeFileSync(updates, jsonl([update("wrong", "turn_completed")]));
+    assert.deepEqual(await read(), model);
+    fs.appendFileSync(updates, jsonl([update(id, "turn_completed")]));
+    assert.deepEqual(await read(), { ...model, usageScope: "turn", inputTokens: 120, outputTokens: 7, cachedTokens: 80 },
+      "a multi-request turn cannot describe current context");
+    fs.appendFileSync(updates, jsonl([update(id, "rewind_marker")]));
+    assert.deepEqual(await read(), model);
+    grok = [id, "other"];
+    assert.equal(await read(), null, "ambiguous Grok tab");
+    grok = [id];
+  }
+  assert.ok(await read());
+  assert.equal(await readPaneChatInfo({ ...target, identity: "old" }), null);
+  assert.equal(await readPaneChatInfo({ ...target, identity, sessionId: "../other" }), null);
+  let probes = 0;
+  change = () => { if (++probes === 2) shell.generationId = "second"; };
+  assert.equal(await read(), null, "replaced PTY during lookup");
+  shell.generationId = "first";
+  change = () => {};
+  rollout = null;
+  assert.deepEqual(writes, [], "details never type into the agent");
 }
 
 async function checkNativePicker(target, rewind) {
