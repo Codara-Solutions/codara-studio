@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -133,7 +134,9 @@ function applyGlassTuning(): void {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>(() => readFastShadow());
+  const [theme, setThemeState] = useState<Theme>(readFastShadow);
+  const [resolvedTheme, setResolvedTheme] = useState<Theme>(DEFAULT_PREFERENCES.theme);
+  const themeMode = APP_THEME_MODE[resolvedTheme];
 
   // Hydrate from the persisted preferences (cross-window source of truth).
   useEffect(() => {
@@ -174,21 +177,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const resolvedTheme = theme;
-  const themeMode = APP_THEME_MODE[resolvedTheme];
-
-  useEffect(() => {
+  // Folder labels memoize their contrast against the current CSS palette
+  // during render. Publish a resolved theme only once its tokens are active.
+  useLayoutEffect(() => {
     const root = document.documentElement;
+    const mode = APP_THEME_MODE[theme];
     root.classList.remove(
       "light",
       "dark",
       ...APP_THEME_IDS.map((id) => `theme-${id}`),
     );
-    root.classList.add(themeMode, `theme-${resolvedTheme}`);
-    root.dataset.theme = resolvedTheme;
-    root.dataset.themeMode = themeMode;
-    root.style.setProperty("color-scheme", themeMode);
-  }, [resolvedTheme, themeMode]);
+    root.classList.add(mode, `theme-${theme}`);
+    root.dataset.theme = theme;
+    root.dataset.themeMode = mode;
+    root.style.setProperty("color-scheme", mode);
+    setResolvedTheme(theme);
+  }, [theme]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -223,8 +227,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<ThemeContextValue>(
-    () => ({ theme, resolvedTheme, themeMode, setTheme }),
-    [theme, resolvedTheme, themeMode, setTheme],
+    () => ({ theme: resolvedTheme, resolvedTheme, themeMode, setTheme }),
+    [resolvedTheme, themeMode, setTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
