@@ -38,6 +38,8 @@ const THREAD_WORKERS: ReadonlyArray<{ entry: string; outfile: string }> = [
   { entry: "src/main/session-search/session-index-worker.ts", outfile: "session-index-worker.js" },
   { entry: "src/main/claude-follow/uninstall-entry.ts", outfile: "claude-follow-uninstall.js" },
   { entry: "src/main/session-loss-relauncher.ts", outfile: "session-loss-relauncher.js" },
+  // The pane's Node runs this shell integration independently of Electron.
+  { entry: "src/main/pi-shell-launch.ts", outfile: "../shell-integration/pi-launch.cjs" },
 ];
 
 function threadWorkersPlugin(): Plugin {

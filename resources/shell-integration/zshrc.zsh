@@ -220,6 +220,26 @@ _spark_agent_exec() {
       done < "$file"
     } 2>/dev/null
   fi
+  # Only a plain interactive Pi launch with Studio's own extension may
+  # borrow a subscription. Keep every user flag and custom home native.
+  if [[ "$cli" = pi && $# = 0 && $- = *i* && -t 0 && -t 1 &&
+        "${SPARK_FOLLOW_ACTIVE_ACCOUNT-}" = 1 && -z "${PI_CODING_AGENT_DIR-}${SPARK_PI_ISOLATED-}${NODE_OPTIONS-}" &&
+        "${SPARK_PI_LAUNCHER-}" = /* && -f "$SPARK_PI_LAUNCHER" &&
+        ${#extra[@]} = 2 && "${extra[1]}" = --extension && "${extra[2]}" = */pi-cora/studio.ts ]]; then
+    local pi_node pi_path="${program[1]}" mode=native
+    if [[ ${#program[@]} = 2 ]]; then
+      mode=node
+      pi_node="${program[1]}"
+      pi_path="${program[2]}"
+    else
+      pi_node="${commands[node]-}"
+      if [[ "$pi_path" = pi ]]; then pi_path="${commands[pi]-}"; fi
+    fi
+    if [[ "$pi_node" = /* && "$pi_path" = /* ]]; then
+      SPARK_PI_BINARY="$pi_path" command "$pi_node" "$SPARK_PI_LAUNCHER" "$mode" "${extra[@]}"
+      return
+    fi
+  fi
   if [[ "$cli" = claude ]] && _spark_claude_no_dialog; then
     CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1 command "$cli" "${extra[@]}" "$@"
     return

@@ -736,6 +736,9 @@ async function main() {
     assert.equal(plainSpawn.pid, plainShell.pid);
     assert.equal(plainSpawn.options.env.SPARK_FOLLOW_ACTIVE_ACCOUNT, "1", "a plain user shell follows");
     assert.equal(plainSpawn.options.env.SPARK_HOME_DIR, "/tmp/codara-pty-test");
+    if (process.platform !== "win32") {
+      assert.equal(plainSpawn.options.env.SPARK_PI_LAUNCHER, path.join(ROOT, "out/shell-integration/pi-launch.cjs"));
+    }
     pty.killImmediate("plain-follow");
     delete process.env.SPARK_FOLLOW_ACTIVE_ACCOUNT;
     delete process.env.SPARK_HOME_DIR;
