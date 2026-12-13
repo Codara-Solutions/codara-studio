@@ -242,7 +242,7 @@ export default function PaneChatComposer({
         </React.Fragment>)}
         {draft.slice(images.at(-1)!.at + imageLabel(images.length - 1).length) + "\u200b"}
       </div>}
-      <textarea data-pane-chat-composer="" ref={composer} rows={1}
+      <textarea data-pane-chat-composer={visible ? "" : undefined} ref={composer} rows={1}
         title="Enter to send, Shift + Enter for a new line, / for commands" maxLength={32000} readOnly={sending}
         value={draft} aria-label={"Message " + label} placeholder={"Message " + label + "…"}
         aria-autocomplete="list" aria-controls={selected ? listId : undefined}
