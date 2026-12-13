@@ -3,7 +3,7 @@ import { rmSync } from "node:fs";
 import process from "node:process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT } from "@shared/pane-chat-images";
+import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, imageSegments } from "@shared/pane-chat-images";
 import { bracketedPaste } from "@shared/terminal-text";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 
@@ -18,8 +18,11 @@ function extension(image: Uint8Array): string | null {
   return null;
 }
 
-export async function prepareChatImages(runtime: PublicAgentRuntime, images: Uint8Array[], text: string) {
+export async function prepareChatImages(runtime: PublicAgentRuntime, images: Uint8Array[], text: string, offsets?: number[]) {
   if (!Array.isArray(images) || !images.length || images.length > CHAT_IMAGE_LIMIT) return null;
+  if (offsets !== undefined && (!Array.isArray(offsets) || offsets.length !== images.length)) return null;
+  const segments = offsets ? imageSegments(text, offsets) : [text];
+  if (!segments) return null;
   let total = 0;
   const extensions = [];
   for (const image of images) {
@@ -45,9 +48,16 @@ export async function prepareChatImages(runtime: PublicAgentRuntime, images: Uin
     // A picture needs its own paste event for these CLIs to attach pixels.
     // Other agents use the local paths, as in Pi's clipboard handler.
     const native = runtime === "claude" || runtime === "codex";
-    const data = native
-      ? paths.map(path => bracketedPaste(path.replace(/ /g, "\\ "))).join("") + (text ? bracketedPaste(text) : "")
-      : bracketedPaste([text, ...paths].filter(Boolean).join("\n\n"));
+    const blocks: string[] = [];
+    if (!offsets && !native && text) blocks.push(text);
+    for (const [i, path] of paths.entries()) {
+      if (offsets && segments[i]) blocks.push(segments[i]);
+      blocks.push(native ? path.replace(/ /g, "\\ ") : path);
+    }
+    const last = segments.at(-1);
+    if ((offsets || native) && last) blocks.push(last);
+    const data = native ? blocks.map(bracketedPaste).join("")
+      : bracketedPaste(blocks.join(offsets ? " " : "\n\n"));
     return {
       data, discard,
       sent() {

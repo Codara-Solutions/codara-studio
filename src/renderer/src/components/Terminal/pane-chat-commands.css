@@ -9,6 +9,28 @@
 }
 .pane-pictures { display: flex; gap: 10px; padding: 4px 4px 8px 0; overflow-x: auto; }
 .pane-picture { position: relative; flex: none; }
+.pane-input { position: relative; }
+.pane-input textarea { position: relative; }
+.pane-image-marks {
+  position: absolute; inset: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
+  pointer-events: none; user-select: none; color: transparent; font: 400 14px/1.5 var(--font-sans);
+}
+.pane-image-marks mark {
+  color: transparent; background: color-mix(in oklab, var(--accent) 18%, transparent);
+  border-radius: 4px; box-shadow: 0 0 0 1px color-mix(in oklab, var(--accent) 26%, transparent);
+}
+.pane-picture-index {
+  position: absolute; bottom: 4px; left: 4px; padding: 1px 5px;
+  background: color-mix(in oklab, var(--panel) 92%, transparent);
+  color: var(--ink); border-radius: 5px; font-size: 11px; font-weight: 600;
+  font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.pane-picture-flow { display: flex; flex-direction: column; align-items: flex-start; gap: 7px; }
+.pane-picture-flow > * { min-width: 0; max-width: 100%; }
+.pane-chat .pane-picture-flow .pane-picture > button:first-child { width: auto; height: auto; }
+.pane-picture-flow .pane-picture button img {
+  display: block; width: auto; max-width: min(320px, 100%); height: auto; max-height: 200px; object-fit: contain;
+}
 .pane-chat .pane-picture > button:first-child {
   display: block; padding: 0; width: 68px; height: 54px; overflow: hidden; cursor: zoom-in;
   background: var(--bg); border: 1px solid var(--rule); border-radius: 9px;

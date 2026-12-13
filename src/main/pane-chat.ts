@@ -496,7 +496,7 @@ export async function actOnPaneChat(action: PaneChatAction): Promise<string | nu
     const input = pty.inputRevision(paneId);
     if (images) {
       try {
-        pictures = await prepareChatImages(action.runtime, images, text);
+        pictures = await prepareChatImages(action.runtime, images, text, action.kind === "send" ? action.imageOffsets : undefined);
       } catch {
         return "Couldn’t prepare the images. Check available disk space and try again.";
       }

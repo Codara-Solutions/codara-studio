@@ -62,7 +62,7 @@ export interface PaneChatSnapshot {
 }
 
 export type PaneChatAction = PaneChatTarget & { identity: string } & (
-  | { kind: "send"; text: string; images?: Uint8Array[] }
+  | { kind: "send"; text: string; images?: Uint8Array[]; imageOffsets?: number[] }
   | { kind: "command"; text: string }
   | { kind: "stop" }
   /** Confirm the latest Codex prompt in Chat, or open the CLI's native picker. */
