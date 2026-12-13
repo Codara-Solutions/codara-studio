@@ -176,7 +176,7 @@ async function checkHistory(runtime, file) {
       photo.message.content.unshift({ type: "image", source: { type: "base64", media_type: "image/png", data } });
     }
     write(user("Earlier"), photo, assistant("Result"));
-    assert.deepEqual(texts(await paneChatMessages("demo", runtime, id)), ["Earlier", "Large photo 🏔", "Result"]);
+    assert.deepEqual(texts(await paneChatMessages("demo", runtime, id)), ["Earlier", runtime === "claude" ? "[Image #1]Large photo 🏔" : "Large photo 🏔", "Result"]);
     if (runtime === "codex") {
       append({ type: "event_msg", payload: { type: "thread_rolled_back", num_turns: 1 } });
       await expect(["Earlier"], ["Large photo 🏔", "Result"]);
@@ -236,7 +236,7 @@ async function checkHistory(runtime, file) {
     ] };
     write({ type: "response_item", payload: photo });
     const [caption] = (await read()).messages;
-    assert.equal(caption.text.trim(), "Check the caption");
+    assert.equal(caption.text.trim(), "[Image #1] Check the caption");
     assert.equal((await read()).imagePromptText, "[Image #1] Check the caption");
     return;
   }
@@ -287,6 +287,19 @@ async function checkImages(target, identity) {
     change = () => {};
     assert.deepEqual(writes, []);
     assert.deepEqual(fs.readdirSync(dir).filter(name => name.startsWith("codara-chat-")), []);
+    const markerText = "Here [Image #1] then [Image #2] and [Image #3] finally";
+    const offsets = [1, 2, 3].map(i => markerText.indexOf("[Image #" + i + "]"));
+    const ordered = imageOffsets => actOnPaneChat({ ...target, identity, kind: "send", text: markerText,
+      images: [png, png, png], imageOffsets });
+    assert.ok(await ordered([0, ...offsets.slice(1)]), "reject tampered attachment positions");
+    assert.ok(await ordered(offsets.slice(1)), "reject a missing attachment");
+    assert.equal(await ordered(offsets), null);
+    const line = writes.pop()[1].replace(/\x1b\[(?:200|201)~/g, "").replace(/\s+/g, " ");
+    assert.match(line, /^Here .*?\/1\.png then .*?\/2\.png and .*?\/3\.png finally $/, target.runtime);
+    userInput.pop();
+    const staged = fs.readdirSync(dir).filter(name => /^codara-chat-[\w-]+$/.test(name));
+    assert.equal(staged.length, 1);
+    fs.rmSync(path.join(dir, staged[0]), { recursive: true, force: true });
     for (const text of ["", "caption with spaces"]) {
       assert.equal(await send([png, png], text), null);
       const data = writes.pop()[1];

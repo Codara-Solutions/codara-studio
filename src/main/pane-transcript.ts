@@ -1,3 +1,4 @@
+import { labelChatImagePaths } from "@shared/pane-chat-images";
 import type { PublicAgentRuntime } from "@shared/agent-patterns";
 import { boundPaneEditHistory, parsePaneEditEvents, paneTurnFiles, type PaneEditEvent } from "./pane-chat-files";
 import type { PaneChatTurn } from "@shared/pane-chat";
@@ -128,10 +129,23 @@ export function transcriptEntry(
   if ((runtime === "pi" && row.type === "session" || runtime === "codex" && row.type === "session_meta") && !state.sessionId) {
     throw new Error("Missing session ID");
   }
-  // The text index strips image chips. Keep a visible turn in Chat even
-  // with no caption, without retaining image bytes in the transcript cache.
-  if (entry.imagePrompt && !entry.message) {
-    entry.message = { role: "user", text: "[Image #1]", at: timestampOf(row.timestamp) };
+  // Search omits pictures. Keep the native positions for an opened chat
+  // without keeping any binary contents or loading paths from its transcript.
+  if (entry.imagePrompt) {
+    let caption = entry.imagePromptText;
+    if (runtime === "claude" && record(row.message) && Array.isArray(row.message.content)) {
+      let number = 0;
+      caption = row.message.content.map(part => !record(part) ? "" :
+        part.type === "image" ? "[Image #" + (++number) + "]" :
+          part.type === "text" && typeof part.text === "string" ? part.text : "").join("");
+    }
+    const prose = (value: string) => value.replace(/\[Image #\d+\]/g, "").replace(/\s+/g, "");
+    if (caption && caption.length <= MAX_MESSAGE_CHARS && prose(caption) === prose(entry.message?.text ?? "")) {
+      entry.message = { role: "user", text: caption, at: timestampOf(row.timestamp) };
+    }
+    entry.message ??= { role: "user", text: "[Image #1]", at: timestampOf(row.timestamp) };
+  } else if (entry.message?.role === "user" && (runtime === "pi" || runtime === "grok")) {
+    entry.message.text = labelChatImagePaths(entry.message.text);
   }
   // A tool result or an empty error can follow the last visible text.
   if (entry.piFinal && !entry.message) entry.piFinal = false;

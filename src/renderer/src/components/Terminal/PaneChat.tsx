@@ -9,8 +9,9 @@ import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
 import PaneChatTimeline, { Working } from "./PaneChatTimeline";
 import PaneChatTasks from "./PaneChatTasks";
-import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
-import { ChatPictures } from "./PaneChatImages";
+import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE, imageLabel, imageSegments, labelChatImagePaths } from "@shared/pane-chat-images";
+import { Picture } from "./PaneChatImages";
+import { changedImages, editImages, type DraftImage } from "./chatImageDraft";
 import PaneChatComposer, { type ComposerAction } from "./PaneChatComposer";
 import { readTerminalContext } from "./terminalContext";
 import { findRevealRow, TERMINAL_REVEAL_EVENT, type TerminalRevealDetail } from "./terminalReveal";
@@ -44,14 +45,19 @@ const rewindHelp: Record<PaneChatTarget["runtime"], string> = {
   antigravity: "Choose a prompt and press R in transcript mode, or select it in the chat-only picker. Avoid /rewind and /undo, which also revert files.",
 };
 
-function UserMessage({ text, pictures }: { text: string; pictures?: File[] }) {
+function UserMessage({ text, pictures }: { text: string; pictures?: DraftImage[] }) {
   const [expanded, setExpanded] = useState(false);
   const collapsible = shouldCollapseUserMessage(text);
+  const parts = pictures && imageSegments(text, pictures.map(item => item.at));
   return (
     <div className="pane-chat-prompt">
-      {pictures?.length ? <ChatPictures files={pictures} /> : null}
       <div className={collapsible && !expanded ? "cora-user-md is-collapsed" : "cora-user-md"}>
-        <Markdown text={text} />
+        {parts && pictures ? <div role="group" aria-label="Sent images" className="pane-picture-flow">
+          {parts.map((part, i) => <React.Fragment key={i}>
+            {part && <Markdown text={part} />}
+            {pictures[i] && <Picture file={pictures[i].file} index={i} />}
+          </React.Fragment>)}
+        </div> : <Markdown text={text} />}
       </div>
       {collapsible && <button className="cora-user-more" type="button" aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? "Show less" : "Show full message"}</button>}
@@ -64,27 +70,31 @@ interface Submission {
   identity: string;
   before: string;
   output?: string;
-  pictures?: File[];
+  pictures?: DraftImage[];
   sentAt: number;
   recordedAt?: number;
 }
 
-// Native transcripts prefix the caption with numbered chips. Path-based
-// agents record the temporary files as part of the prompt instead.
+// Native transcripts may omit image blocks from the caption. Other
+// harnesses store a generated path. Compare prose only for a pending send.
+function caption(text: string) {
+  return labelChatImagePaths(text).replace(/\[Image #\d+\]/g, " ")
+    .replace(/\s+/g, " ").trim();
+}
 function matches(turn: Submission, message: PaneChatSnapshot["messages"][number]) {
   if (message.role !== "user") return false;
   if (!turn.pictures?.length) return message.text.trim() === turn.prompt;
   if (turn.recordedAt !== undefined && message.at !== turn.recordedAt) return false;
   if (message.at && message.at < turn.sentAt - 1000) return false;
-  return message.text.replace(/^(?:\[Image #\d+\]\s*)+/, "")
-    .replace(/(?:^|\s)\/[^\n]*?\/codara-chat-[\w-]+\/\d+\.(png|jpg|webp)\s*$/gm, "").trim() === turn.prompt;
+  return caption(message.text) === caption(turn.prompt);
 }
 
 export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft, open, visible, active, onTerminal, onUserInput }: Props) {
   const [snapshot, setSnapshot] = useState<PaneChatSnapshot | null>(null);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [output, setOutput] = useState("");
-  const [images, setImages] = useState<File[]>([]);
+  const [images, setImages] = useState<DraftImage[]>([]);
+  const pendingCaret = useRef<number | null>(null);
   const [sentPictures, setSentPictures] = useState<Submission[]>([]);
   const [dragging, setDragging] = useState(false);
   const [draft, setDraft] = useState(() => initialDraft?.current ?? "");
@@ -96,6 +106,12 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   const composer = useRef<HTMLTextAreaElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (pendingCaret.current === null) return;
+    composer.current?.setSelectionRange(pendingCaret.current, pendingCaret.current);
+    pendingCaret.current = null;
+  }, [draft, images]);
+
   const [draftOwner, setDraftOwner] = useState<string | null>(initialDraft?.identity ?? null);
   useLayoutEffect(() => {
     if (initialDraft) {
@@ -233,13 +249,18 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
 
   function attach(files: File[]) {
     if (!files.length || sending) return;
-    const batch = [...images, ...files];
+    const node = composer.current;
+    const updated = editImages(draft, images, node?.selectionStart ?? draft.length, node?.selectionEnd ?? draft.length, "", files);
+    if (updated.draft.length > 32_000) return setError("Shorten the message to make room for an image.");
+    const batch = updated.images.map(image => image.file);
     if (batch.length > CHAT_IMAGE_LIMIT || files.some(file => !file.size || !CHAT_IMAGE_TYPES.includes(file.type)) ||
         batch.reduce((sum, file) => sum + file.size, 0) > CHAT_IMAGE_BYTES) {
       setError(IMAGE_LIMIT_MESSAGE);
       return;
     }
-    setImages(batch);
+    setDraft(updated.draft);
+    setImages(updated.images);
+    pendingCaret.current = updated.caret;
     if (!draftOwner) setDraftOwner(identity ?? null);
     setError("");
     composer.current?.focus({ preventScroll: true });
@@ -252,14 +273,16 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
     request.current++;
     setOperation("send");
     const target = { paneId, runtime, sessionId, identity };
-    const pictures = action.kind === "send" && images.length ? images : undefined;
+    const pictures = action.kind === "send" && images.length ? images.map(image => ({
+      file: image.file, at: plainTerminalText(draft.slice(0, image.at)).trimStart().length,
+    })) : undefined;
     const sentAt = Date.now();
     let refusal: string | null;
     try {
-      const bytes = pictures && await Promise.all(pictures.map(async file => new Uint8Array(await file.arrayBuffer())));
+      const bytes = pictures && await Promise.all(pictures.map(async image => new Uint8Array(await image.file.arrayBuffer())));
       refusal = await window.spark.paneChat.act(action.kind === "stop"
         ? { ...target, kind: "stop" } : action.kind === "command" ? { ...target, kind: "command", text }
-        : { ...target, kind: "send", text, images: bytes });
+        : { ...target, kind: "send", text, images: bytes, imageOffsets: pictures?.map(image => image.at) });
     } catch {
       refusal = "Delivery could not be confirmed. Check Terminal.";
     }
@@ -278,10 +301,10 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       setImages([]);
       setSentPictures(previous => {
         const keep = [...previous.slice(-5), turn];
-        let size = keep.flatMap(item => item.pictures ?? []).reduce((sum, file) => sum + file.size, 0);
+        let size = keep.flatMap(item => item.pictures ?? []).reduce((sum, image) => sum + image.file.size, 0);
         while (size > CHAT_IMAGE_BYTES) {
           const oldest = keep.shift()!;
-          for (const file of oldest.pictures ?? []) size -= file.size;
+          for (const image of oldest.pictures ?? []) size -= image.file.size;
         }
         return keep;
       });
@@ -443,12 +466,21 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           revision={snapshot?.revision} onTerminal={onTerminal} composer={composer} runtime={runtime} label={label} draft={draft}
           ready={ready} working={working} canStop={canStop} sending={sending}
           images={images} addImages={attach} removeImage={index => {
-            setImages(images.filter((_, i) => i !== index));
+            const start = images[index].at;
+            const updated = editImages(draft, images, start, start + imageLabel(index).length, "");
+            pendingCaret.current = updated.caret;
+            setDraft(updated.draft);
+            setImages(updated.images);
             setError("");
             composer.current?.focus({ preventScroll: true });
           }}
-          onChange={(text) => {
-            setDraft(text);
+          onChange={(text, cursor) => {
+            if (images.length) {
+              const next = changedImages(draft, images, text, cursor ?? text.length);
+              if (next.draft.length !== text.length || next.caret !== cursor) pendingCaret.current = next.caret;
+              setImages(next.images);
+              setDraft(next.draft);
+            } else setDraft(text);
             if (!images.length || !draftOwner) setDraftOwner(identity ?? null);
             setError("");
           }}

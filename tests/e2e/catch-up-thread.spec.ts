@@ -469,13 +469,13 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     await expect(page.getByRole("button", { name: "Change model" })).toBeEnabled({ timeout: 15_000 });
     const send = page.getByRole("button", { name: "Send message", exact: true });
     const received = () => readFile(join(home, "heard.log"), "utf8").catch(() => "");
-    const bytes = await page.evaluate(() => {
+    const picture = (color: string) => page.evaluate(color => {
       const canvas = document.createElement("canvas");
       canvas.width = 120;
       canvas.height = 90;
       const ctx = canvas.getContext("2d")!;
       const gradient = ctx.createLinearGradient(0, 0, 100, 100);
-      gradient.addColorStop(0, "#6b9dbc");
+      gradient.addColorStop(0, color);
       gradient.addColorStop(1, "#385372");
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, 120, 90);
@@ -484,14 +484,17 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
       ctx.arc(78, 35, 18, 0, Math.PI * 2);
       ctx.fill();
       return canvas.toDataURL().split(",")[1];
-    });
+    }, color);
+    const bytes = await picture("#6b9dbc");
+    const scope = await picture("#557b41");
+    const resume = await picture("#9d6baa");
     const attach = (type: "paste" | "drop") => composer.evaluate((area, { type, bytes }) => {
       const transfer = new DataTransfer();
       transfer.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], type + ".png", { type: "image/png" }));
       const config = { bubbles: true, cancelable: true };
       return area.dispatchEvent(type === "paste" ? new ClipboardEvent(type, { ...config, clipboardData: transfer })
         : new DragEvent(type, { ...config, dataTransfer: transfer }));
-    }, { type, bytes });
+    }, { type, bytes: type === "paste" ? scope : bytes });
     expect(await attach("paste")).toBe(false);
     await expect(send).toBeEnabled();
     await page.getByRole("button", { name: "Preview paste.png" }).click();
@@ -507,16 +510,30 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
       await composer.press("Control+v");
       await page.getByRole("button", { name: /^Remove .*\.png/ }).click();
     }
-    await composer.fill("Compare these two images.");
+    await composer.fill("The launcher is here. Search scope here. Resume here.");
+    const insertAt = (at: number) => composer.evaluate((area: HTMLTextAreaElement, offset) => {
+      area.focus();
+      area.setSelectionRange(offset, offset);
+    }, at);
+    await insertAt("The launcher is here.".length);
     expect(await attach("drop")).toBe(false);
+    await insertAt((await composer.inputValue()).length);
     const chooser = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Attach images" }).click();
-    await (await chooser).setFiles({ name: "with spaces.png", mimeType: "image/png", buffer: Buffer.from(bytes, "base64") });
+    await (await chooser).setFiles({ name: "with spaces.png", mimeType: "image/png", buffer: Buffer.from(resume, "base64") });
     await views.getByRole("button", { name: "Terminal" }).click();
     await views.getByRole("button", { name: "Chat" }).click();
-    await expect(composer).toHaveValue("Compare these two images.");
+    await insertAt((await composer.inputValue()).indexOf(" Resume here."));
+    expect(await attach("paste")).toBe(false);
+    await expect(composer).toHaveValue("The launcher is here.[Image #1] Search scope here.[Image #2] Resume here.[Image #3]");
+    await composer.press("Backspace");
+    await expect(composer).toHaveValue("The launcher is here.[Image #1] Search scope here. Resume here.[Image #2]");
+    expect(await attach("paste")).toBe(false);
+    await expect(composer).toHaveValue("The launcher is here.[Image #1] Search scope here.[Image #2] Resume here.[Image #3]");
     const pictures = page.getByRole("group", { name: "Attached images" });
-    await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(2);
+    await expect(pictures.getByRole("button", { name: /Preview/ })).toHaveCount(3);
+    expect(await pictures.locator(".pane-picture > button img").evaluateAll(images => images.map(img => img.getAttribute("alt"))))
+      .toEqual(["drop.png", "paste.png", "with spaces.png"]);
     expect(await received()).toBe("");
     await composer.hover();
     await expect(page.locator(".spark-pane-agent-status:visible")).toHaveText("Claude Waiting");
@@ -524,15 +541,19 @@ test("Chat attaches, previews and sends pictures without touching the terminal d
     await expect(page.locator(".spark-pane-toolbar:visible")).toHaveCSS("opacity", "0.52");
     if (SHOTS) await page.screenshot({ path: join(SHOTS, "images.png") });
     await composer.press("Enter");
-    await expect.poll(received).toContain("Compare these two images.");
+    await expect.poll(received).toContain("The launcher is here.");
     const sent = await received();
     const paths = sent.match(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g) ?? [];
-    expect(paths).toHaveLength(2);
-    for (const file of paths) expect((await readFile(file)).toString("base64")).toBe(bytes);
+    expect(paths).toHaveLength(3);
+    expect(sent.trim()).toEqual("The launcher is here." + paths[0] + " Search scope here." + paths[1] + " Resume here." + paths[2]);
+    expect(await Promise.all(paths.map(async file => (await readFile(file)).toString("base64")))).toEqual([bytes, scope, resume]);
     await expect(pictures).toHaveCount(0);
     await expect(composer).toHaveValue("");
     await expect(page.locator("article[aria-label=You]")).toHaveCount(1);
-    await expect(page.locator("article[aria-label=You]").getByRole("group", { name: "Sent images" })).toBeVisible();
+    const sentImages = page.locator("article[aria-label=You]").getByRole("group", { name: "Sent images" });
+    await expect(sentImages).toBeVisible();
+    await expect(sentImages.locator(".pane-picture-index")).toHaveText(["#1", "#2", "#3"]);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "sent.png") });
     await expect(page.locator(".pane-chat-prompt")).toHaveCount(1);
   } finally {
     await app.close();

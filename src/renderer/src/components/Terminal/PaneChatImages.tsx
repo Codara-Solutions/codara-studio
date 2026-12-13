@@ -19,7 +19,7 @@ export function AttachImages({ disabled, add }: { disabled: boolean; add(files: 
   </>;
 }
 
-function Picture({ file, remove, disabled }: { file: File; remove?: () => void; disabled?: boolean }) {
+export function Picture({ file, index, remove, disabled }: { file: File; index: number; remove?: () => void; disabled?: boolean }) {
   const [url, setUrl] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -28,8 +28,9 @@ function Picture({ file, remove, disabled }: { file: File; remove?: () => void; 
     return () => URL.revokeObjectURL(next);
   }, [file]);
   return <div className="pane-picture">
-    <button type="button" aria-label={"Preview " + file.name} title={file.name} onClick={() => dialog.current?.showModal()}>
+    <button type="button" aria-label={"Preview " + file.name} title={"Image #" + (index + 1) + " · " + file.name} onClick={() => dialog.current?.showModal()}>
       {url && <img src={url} alt={file.name} />}
+      <span className="pane-picture-index">#{index + 1}</span>
     </button>
     {remove && <button className="pane-picture-remove" type="button" aria-label={"Remove " + file.name}
       title="Remove image" disabled={disabled} onClick={remove}>×</button>}
@@ -44,7 +45,7 @@ export function ChatPictures({ files, remove, disabled }: {
   files: File[]; remove?(index: number): void; disabled?: boolean;
 }) {
   return <div className="pane-pictures" aria-label={remove ? "Attached images" : "Sent images"} role="group">
-    {files.map((file, i) => <Picture key={i + file.name + file.lastModified} file={file}
+    {files.map((file, i) => <Picture key={i + file.name + file.lastModified} index={i} file={file}
       remove={remove && (() => remove(i))} disabled={disabled} />)}
   </div>;
 }
