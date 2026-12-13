@@ -161,6 +161,23 @@ process.stdin.on("data", (data) => {
   record("user", process.env.FIXTURE_IMAGES ? sent.replace(/\/[^\r\n]*?\/codara-chat-[\w-]+\/\d\.png/g, "") : sent);
   hook("UserPromptSubmit", { prompt: sent });
   status("state=working");
+  if (process.env.FIXTURE_WORK && !waiting && sent.startsWith("Keep")) {
+    function run(id, name, input, content) {
+      const row = (type, block) => fs.appendFileSync(transcript_path, JSON.stringify({
+        type, sessionId: session_id, timestamp: new Date().toISOString(), message: { role: type, content: [block] },
+      }) + "\n");
+      row("assistant", { type: "tool_use", id, name, input });
+      row("user", { type: "tool_result", tool_use_id: id, is_error: false, content });
+    }
+    record("assistant", "I’ll trace where the chat draft lives and check what happens when you switch views.");
+    run("read", "Read", { file_path: "src/chat/Composer.tsx" }, "private contents of the read");
+    record("assistant", "The draft is local to the composer. I’ll move it to the session and test both directions.");
+    run("draft", "Edit", { file_path: "src/chat/Composer.tsx", old_string: "const draft = useDraft();",
+      new_string: "const draft = useDraft(session.id);\nuseSaveDraft(session.id, draft);" }, "Edit applied");
+    run("test", "Edit", { file_path: "tests/chat.spec.ts", old_string: "await openChat();",
+      new_string: "await openChat();\nawait switchToTerminal();\nawait expectDraft(text);" }, "Edit applied");
+    run("check", "Bash", { command: "npm test -- chat" }, "14 passed in 1.8s");
+  }
   waiting += 1;
 });
 setInterval(() => {
@@ -260,6 +277,105 @@ async function shot(page: Page, name: string, withTerminal = false): Promise<voi
   await writeFile(join(SHOTS, `${SET}-${name}-2x.png`), Buffer.from(data, "base64"));
   await cdp.detach();
 }
+
+test("Chat groups work by reply, shows task controls and opens recorded changes", async () => {
+  test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");
+  const { root, home, env } = await setup();
+  env.FIXTURE_PIN_SERVER = join(process.cwd(), "resources", "codara-studio-mcp", "server.js");
+  env.FIXTURE_WORK = "1";
+  const { app, page } = await launch(env);
+  try {
+    await app.evaluate(({ ipcMain }) => {
+      let firstStop = true;
+      let stopped = false;
+      const startedAt = Date.now();
+      ipcMain.removeHandler("paneChat:tasks");
+      ipcMain.removeHandler("paneChat:stopTask");
+      ipcMain.handle("paneChat:tasks", (_event, target) => stopped || !target.identity ? [] : [{
+        id: "server", kind: "shell", label: "Start preview server", startedAt,
+        detail: "npm run dev", canStop: true,
+      }]);
+      ipcMain.handle("paneChat:stopTask", (_event, target) => {
+        if (target.taskId !== "server" || !target.identity) return "Wrong task";
+        if (firstStop) { firstStop = false; return "Task changed. Try again."; }
+        stopped = true;
+        return null;
+      });
+    });
+    await page.keyboard.press("Control+t");
+    const input = page.locator("[data-terminal-pane-id]:visible .xterm-helper-textarea").first();
+    await input.pressSequentially(join(root, "bin", "claude"));
+    await input.press("Enter");
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat" }).click();
+    const chat = page.locator(".pane-chat:visible");
+    const composer = page.locator("[data-pane-chat-composer]:visible");
+    await expect(chat.getByRole("button", { name: "Change model" })).toBeEnabled({ timeout: 15_000 });
+    await composer.fill("Keep my draft when I switch from Chat to Terminal and back. Add a regression test.");
+    await composer.press("Enter");
+    const steps = chat.locator(".chat-work");
+    await expect(steps).toContainText("Working for", { timeout: 15_000 });
+    await expect(steps.getByText("npm test -- chat", { exact: true })).toBeVisible();
+    await expect(chat).not.toContainText("private contents");
+    const task = chat.locator(".chat-tasks");
+    await expect(task).toContainText("Running · Start preview server");
+    await page.mouse.move(1, 1);
+    const shot = async (name: string) => {
+      if (SHOTS) await chat.screenshot({ path: join(SHOTS, SET + "-" + name + ".png"), scale: "css" });
+    };
+    await expect(steps.locator(".chat-work-heading")).not.toContainText("for 0s");
+    await shot("work");
+    await composer.fill("Save this draft");
+    await task.getByText("Details").click();
+    await expect(task).toContainText("npm run dev");
+    await task.getByText("Stop", { exact: true }).click();
+    await expect(task.getByRole("alert")).toHaveText("Task changed. Try again.");
+    await task.getByText("Stop", { exact: true }).click();
+    await expect(task).toBeHidden();
+    await expect(composer).toHaveValue("Save this draft");
+    await composer.fill("");
+    await writeFile(join(home, "release"), "**Drafts now follow the session.** You can switch between Chat and Terminal without losing unsent text.\n\n- Added a round-trip test for switching views.\n- All 14 chat tests passed.");
+    await expect(steps.locator("summary")).toContainText("5 steps", { timeout: 15_000 });
+    await expect(chat.getByText(/I’ll trace where/)).toBeVisible();
+    await expect(chat.getByText(/The draft is local/)).toBeHidden();
+    await expect(chat.getByText(/Drafts now follow/)).toBeVisible();
+    const files = chat.locator(".chat-changes");
+    await expect(files).toContainText("2 changed files");
+    await expect(files).toContainText("+4−1");
+    await expect(chat.getByText("Waiting for the turn to finish.")).toBeHidden();
+    await expect(files).toBeVisible();
+    await shot("reply");
+    await files.getByText("Show files").click();
+    await expect(files.locator(".chat-file-row")).toHaveCount(2);
+    await steps.locator("summary").click();
+    await expect(chat.getByText(/The draft is local/)).toBeVisible();
+    await steps.getByText("npm test -- chat", { exact: true }).click();
+    await expect(steps.locator("pre").last()).toHaveText("14 passed in 1.8s");
+    await page.mouse.move(1, 1);
+    await shot("changes");
+    await files.getByText("Open diff").click();
+    const diff = page.getByRole("dialog", { name: "Recorded changes" });
+    await expect(diff.locator("[data-line=add]")).toHaveCount(4);
+    await expect(diff.locator("[data-line=remove]")).toHaveText("-const draft = useDraft();\n");
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, SET + "-diff.png"), scale: "css" });
+    await page.keyboard.press("Escape");
+    await expect(diff).toBeHidden();
+    await chat.evaluate(el => { el.style.width = "280px"; });
+    expect(await files.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await files.getByText("tests/chat.spec.ts").click();
+    await expect(diff).toBeVisible();
+    await diff.getByRole("button", { name: "Close diff" }).click();
+    await chat.evaluate(el => { el.style.width = ""; });
+    await composer.fill("What should I check next?");
+    await composer.press("Enter");
+    await expect(chat.locator(".chat-work-heading")).toBeVisible();
+    await expect(chat.locator(".chat-changes")).toHaveCount(1);
+    await expect(steps.first()).toContainText("5 steps");
+    await expect(steps.last()).not.toContainText("npm test");
+  } finally {
+    await app.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("Chat attaches, previews and sends pictures without touching the terminal draft", async () => {
   test.skip(process.platform !== "linux", "The foreground process check uses a Linux PTY.");

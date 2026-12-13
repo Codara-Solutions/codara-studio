@@ -1,0 +1,130 @@
+import React, { useEffect, useState } from "react";
+import type { PaneChatSnapshot, PaneChatStep } from "@shared/pane-chat";
+import type { SessionTranscriptMessage } from "@shared/session-search";
+import CopyMessageControl from "../chat/CopyMessageControl";
+import PaneChatFiles from "./PaneChatFiles";
+import "./pane-chat-timeline.css";
+
+const paths = {
+  command: "m3 5 5 5-5 5m7 0h7",
+  read: "M4 2h8l4 4v12H4z M11 2v5h5M7 10h6m-6 4h4",
+  search: "M15 8.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Zm-2 5 5 5",
+  edit: "m3 13 11-11 4 4L7 17l-5 1zM11 5l4 4",
+  tool: "M18 6a5 5 0 0 1-6.5 6.5L6 18a2.8 2.8 0 0 1-4-4l5.5-5.5A5 5 0 0 1 14 2l-3.5 3.5L14 9z",
+  message: "M3 3h14v11H8l-5 4zM7 7h6m-6 3h3",
+};
+
+export function ActivityIcon({ kind }: { kind: keyof typeof paths }) {
+  return <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor"
+    strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.45" aria-hidden="true"><path d={paths[kind]} /></svg>;
+}
+
+function duration(ms: number, precise = false) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return (precise ? (Math.max(0, ms) / 1000).toFixed(1) : seconds) + "s";
+  const minutes = Math.floor(seconds / 60);
+  return minutes < 60 ? minutes + "m " + seconds % 60 + "s" : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
+}
+
+export function Elapsed({ start, precise }: { start: number; precise?: boolean }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span className="chat-elapsed" aria-live="off">{duration(now - start, precise)}</span>;
+}
+
+const Step = React.memo(function Step({ step, live }: { step: PaneChatStep; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const title = [step.title, step.detail].filter(Boolean).join(" ");
+  const running = live && step.status === "running";
+  const error = step.status === "error";
+  return <div className="chat-step">
+    <button type="button" className="chat-step-title" onClick={() => setOpen(!open)} aria-expanded={open} title={title}>
+      <ActivityIcon kind={step.kind} />
+      <span className="chat-step-text">{step.title}{step.detail && <span> {step.detail}</span>}</span>
+      {error && <span className="chat-step-error">Failed</span>}
+      {running && <span>Running</span>}
+      {step.durationMs != null && step.durationMs >= 100 && <span className="chat-elapsed">{duration(step.durationMs, true)}</span>}
+      <span className="chat-step-more">{open ? "Hide" : "Details"}</span>
+    </button>
+    {open && <div className="chat-step-detail">
+      <CopyMessageControl text={step.output || title} />
+      <pre>{title}</pre>
+      {step.output && <pre>{step.output}</pre>}
+    </div>}
+  </div>;
+});
+
+interface Props {
+  messages: SessionTranscriptMessage[];
+  turns: PaneChatSnapshot["turns"];
+  live: boolean;
+  start?: number;
+  activity?: string | null;
+  renderMessage(message: SessionTranscriptMessage, index: number): React.ReactNode;
+}
+
+export function Working({ start, activity }: Pick<Props, "start" | "activity">) {
+  return <div className="chat-working">
+    <div className="chat-work-heading" role="status">Working{start ? <> for <Elapsed start={start} /></> : "…"}</div>
+    {activity && <div className="chat-step-current"><ActivityIcon kind="tool" />{activity}</div>}
+  </div>;
+}
+
+export default function PaneChatTimeline({ messages, turns, live, activity, start, renderMessage }: Props) {
+  const byIndex = new Map(turns?.map(turn => [turn.index, turn]));
+  const rows: React.ReactNode[] = [];
+  for (let i = 0; i < messages.length;) {
+    const user = messages[i];
+    rows.push(renderMessage(user, i));
+    if (user.role !== "user") { i++; continue; }
+    const turn = byIndex.get(i);
+    const steps = turn?.steps ?? [];
+    let end = i + 1;
+    while (messages[end]?.role === "assistant") end++;
+    const active = live && end === messages.length;
+    const final = end - 1;
+    const first = i + 1;
+    const key = i + ":" + user.at;
+    const work: React.ReactNode[] = [];
+    let cursor = 0;
+    for (let j = i; j < end; j++) {
+      if (j === first && (j < final || active)) rows.push(renderMessage(messages[j], j));
+      else if (j > i && (j < final || active)) work.push(
+        <div className="chat-step-message" key={"note:" + j}>
+          <ActivityIcon kind="message" />{renderMessage(messages[j], j)}
+        </div>
+      );
+      while (cursor < steps.length && (steps[cursor].after ?? i) <= j) {
+        const step = steps[cursor++];
+        work.push(<Step key={"step:" + step.id} step={step} live={active} />);
+      }
+    }
+    const ended = messages[final].at;
+    const elapsed = ended && user.at && ended - user.at >= 1000 ? duration(ended - user.at) : null;
+    const count = work.length;
+    const label = count + (count === 1 ? " step" : " steps");
+    const failed = steps.filter(s => s.status === "error").length;
+    if (active) {
+      rows.push(<div className="chat-work" key={"live" + key}>
+        <Working start={start || user.at || undefined} activity={steps.length ? null : activity} />
+        {count > 5 && <details className="chat-work-fold" key="earlier">
+          <summary>{count - 4} earlier steps</summary>{work.slice(0, -4)}
+        </details>}
+        {count > 5 ? work.slice(-4) : work}
+      </div>);
+    } else {
+      if (count) rows.push(<details className="chat-work chat-work-fold" key={"past" + key}>
+        <summary>{elapsed ? <>Worked for {elapsed}<span> · {label}</span></> : label}
+          {failed > 0 && <span className="chat-step-error">{failed} failed</span>}
+        </summary>{work}
+      </details>);
+      if (final > i) rows.push(renderMessage(messages[final], final));
+    }
+    if (!active && turn?.files?.length) rows.push(<PaneChatFiles key={"files" + key} files={turn.files} />);
+    i = end;
+  }
+  return <>{rows}</>;
+}

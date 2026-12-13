@@ -254,18 +254,17 @@ export default function PaneChatComposer({
           }
         }} />
       <div className="pane-chat-controls">
-        <SessionAgentMark agent={runtime} size={15} />
-        <span className="pane-command-agent">{label}</span>
+        <AttachImages disabled={sending || pickerBusy} add={files => { close(); addImages(files); }} />
         <button type="button" className="pane-command-model" title={[model || "Change model", effort].filter(Boolean).join(" · ")}
           aria-label="Change model" aria-expanded={panel === "model"} disabled={!ready}
           onClick={() => panel === "model" ? close() : openPicker("/model")}>
-          <span>{model || "Model"}</span>{effort && <small>{effort}</small>}
+          <SessionAgentMark agent={runtime} size={15} />
+          <span>{model || label}</span>{effort && <small>{effort}</small>}
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor"
             strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="m3 5 3 3 3-3" />
           </svg>
         </button>
-        <AttachImages disabled={sending || pickerBusy} add={files => { close(); addImages(files); }} />
         <button type="button" className="pane-command-trigger" title="Slash commands"
           aria-label="Slash commands" aria-haspopup="listbox" aria-expanded={!!selected || requireChoice}
           aria-controls={selected ? listId : undefined} disabled={!ready}

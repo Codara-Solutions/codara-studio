@@ -7,6 +7,8 @@ import Markdown, { MarkdownWorkspaceContext } from "../chat/Markdown";
 import CopyMessageControl from "../chat/CopyMessageControl";
 import SessionAgentMark from "../session-search/SessionAgentMark";
 import { shouldCollapseUserMessage } from "../chat/turn-fold";
+import PaneChatTimeline, { Working } from "./PaneChatTimeline";
+import PaneChatTasks from "./PaneChatTasks";
 import PaneChatChildren, { sameChildren } from "./PaneChatChildren";
 import { CHAT_IMAGE_BYTES, CHAT_IMAGE_LIMIT, CHAT_IMAGE_TYPES, IMAGE_LIMIT_MESSAGE } from "@shared/pane-chat-images";
 import { ChatPictures } from "./PaneChatImages";
@@ -22,6 +24,10 @@ interface Props extends PaneChatTarget {
   active: boolean;
   onUserInput(): void;
   onTerminal(): void;
+}
+
+function atBottom(viewport: HTMLElement): boolean {
+  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 36;
 }
 
 function screen(paneId: string): string {
@@ -159,8 +165,8 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
         if (!prior || !next || next.revision === undefined || next.revision !== prior.revision) return next;
         if (next.state === prior.state && next.identity === prior.identity && next.rewindInput === prior.rewindInput &&
           next.lastPromptHasImage === prior.lastPromptHasImage && next.refusal === prior.refusal &&
-          next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
-        return { ...next, messages: prior.messages };
+          next.turnStartedAt === prior.turnStartedAt && next.activity === prior.activity && sameChildren(next.children, prior.children)) return prior;
+        return { ...next, messages: prior.messages, turns: prior.turns };
       });
       // The PTY includes the agent's prompt, status line and any unsent text.
       // Only a runtime without a transcript needs that fallback.
@@ -192,8 +198,11 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
 
   useLayoutEffect(() => {
     const viewport = log.current;
-    if (!visible || !pinned || !viewport || !body.current) return;
-    const follow = () => { viewport.scrollTop = viewport.scrollHeight; };
+    if (!visible || !viewport || !body.current) return;
+    const follow = () => {
+      if (pinned) viewport.scrollTop = viewport.scrollHeight;
+      else if (atBottom(viewport)) setPinned(true);
+    };
     follow();
     const observer = new ResizeObserver(follow);
     observer.observe(viewport);
@@ -211,6 +220,9 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
       const row = findRevealRow(nodes.map((node) => ({ text: node.textContent ?? "", wrapped: false })), detail.needles);
       const match = row && nodes[row.row];
       if (!match) return detail.reply("off-screen");
+      setPinned(false);
+      const fold = match.closest("details");
+      if (fold) fold.open = true;
       match.querySelector<HTMLButtonElement>('.cora-user-more[aria-expanded="false"]')?.click();
       match.scrollIntoView({ block: "center" });
       match.animate([{ background: "var(--accent-glow)" }, { background: "transparent" }], 1400);
@@ -313,6 +325,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
   const recent = submissions.filter((turn) => turn.identity === identity);
   const pending = recent.at(-1);
   const recorded = pending && messages.some(message => matches(pending, message));
+  const showLiveWork = working && visible && (!pending || !!recorded) && messages.some(m => m.role === "user");
   const photos = new Map<number, Submission>();
   for (const turn of sentPictures) {
     if (turn.identity !== identity) continue;
@@ -354,13 +367,16 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
         attach(Array.from(event.dataTransfer.files));
       }}>
       <div className="pane-chat-log" ref={log} onScroll={(event) => {
-        const node = event.currentTarget;
-        setPinned(node.scrollHeight - node.clientHeight - node.scrollTop < 36);
+        setPinned(atBottom(event.currentTarget));
       }}>
         <MarkdownWorkspaceContext.Provider value={cwd || null}>
-        <div ref={body} className="pane-chat-body">
-          {messages.map((message, index) => (
-            <article key={index + ":" + message.at} aria-label={message.role === "user" ? "You" : label}>
+        <div ref={body} className="pane-chat-body" onClickCapture={event => {
+          if ((event.target as Element).closest("summary, .chat-step-title, .chat-file-toggle")) setPinned(false);
+        }}>
+          <PaneChatTimeline key={identity} messages={messages} turns={snapshot?.turns} live={showLiveWork}
+            start={snapshot?.turnStartedAt} activity={snapshot?.activity} renderMessage={(message, index) => (
+            <article key={index + ":" + message.at} className={index === messages.length - 1 && !working ? "is-latest" : undefined}
+              aria-label={message.role === "user" ? "You" : label}>
               {message.role === "user" ? <UserMessage text={photos.get(index)?.prompt ?? message.text}
                 pictures={photos.get(index)?.pictures} /> : <Markdown text={message.text} />}
               <div className={"pane-chat-author" + (message.role === "user" ? " is-user" : "")}>
@@ -370,7 +386,7 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
                 {index === messages.length - 1 && undoAction}
               </div>
             </article>
-          ))}
+          )} />
           {!fallback && !recorded && pending && <UserMessage text={pending.prompt} pictures={pending.pictures} />}
           {fallback && runtime === "antigravity" && pending &&
             <small>Messages sent from Chat. Check Terminal for the current conversation after a rewind.</small>}
@@ -390,7 +406,9 @@ export default function PaneChat({ paneId, runtime, sessionId, cwd, initialDraft
           {fallback && undoAction && <div className="pane-chat-author">{undoAction}</div>}
           {snapshot?.children && <PaneChatChildren key={identity} sessions={snapshot.children} />}
           {operation === "rewind" && <div className="pane-chat-progress" role="status">Opening {label}’s rewind menu…</div>}
-          {working && <div className="pane-chat-progress" role="status">{snapshot.activity || "Working…"}</div>}
+          {visible && working && !showLiveWork && <Working start={snapshot.turnStartedAt} activity={snapshot.activity} />}
+          {visible && identity && (runtime === "claude" || runtime === "codex") &&
+            <PaneChatTasks key={identity} paneId={paneId} identity={identity} runtime={runtime} sessionId={sessionId} />}
         </div>
         </MarkdownWorkspaceContext.Provider>
       </div>
