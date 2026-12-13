@@ -86,7 +86,7 @@ export const SETTINGS_TABS: ReadonlyArray<SettingsTabMeta> = [
     id: "browser",
     label: "Browser",
     title: "Browser",
-    description: "Where links open, and agents in your own Chrome or Firefox.",
+    description: "Links, idle tabs, zoom and agents in your own Chrome or Firefox.",
   },
   {
     id: "shared-pages",
@@ -205,6 +205,7 @@ export const SETTINGS_SEARCH_INDEX: ReadonlyArray<SettingsSearchEntry> = [
   { tab: "browser", title: "Open links in", desc: "Open clicked links in your default browser or a Codara browser tab.", section: "Links", keywords: "link url external system browser default chrome firefox safari web" },
   { tab: "browser", title: "Default zoom", desc: "The level a new browser tab opens at, and a reset goes back to.", section: "Zoom", keywords: "zoom page size scale bigger smaller text magnify percent 90 100 110 125 ctrl 0 reset web" },
   { tab: "browser", title: "A zoom applies to", desc: "Keep a zoom with its tab, or with the whole site in every tab.", section: "Zoom", keywords: "zoom page site domain tab per remember scale magnify web" },
+  { tab: "browser", title: "Free memory from idle browser tabs", desc: "Put inactive tabs to sleep automatically. They reload when you return.", section: "Idle tabs", keywords: "preview hibernate hibernation sleeping auto inactive memory ram background wake minutes timeout" },
   { tab: "browser", title: "Ask where terminal links open", desc: "A plain click on a terminal link offers Codara browser, default browser or copy.", section: "Links", keywords: "terminal link url click menu popover copy browser ctrl cmd hyperlink", toggle: "terminalLinkMenu" },
   { tab: "general", title: "Draw with the graphics card (hardware acceleration)", desc: "Smoother animated pages, video and canvases in the browser, and smoother drawing in Codara, after a restart. On Linux with native Wayland only; elsewhere it is already on.", section: "Window", keywords: "gpu graphics card hardware acceleration wayland render rendering slow laggy smooth cpu driver performance browser animation video canvas" },
   { tab: "general", title: "Workspace switch badge", desc: "Show the workspace and branch after a switch.", section: "Window", keywords: "hud overlay workspace name branch duration" },

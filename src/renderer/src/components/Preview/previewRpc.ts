@@ -427,6 +427,7 @@ async function navigate(params: Record<string, unknown>): Promise<unknown> {
     throw new Error("navigate requires 'url'");
   }
   if (opened) rememberNavigateOpened(params, tab.id);
+  noteDriving(tab.id, driver, "Navigating");
   const instead = opened ? "opened a new tab" : "used the tab your last navigate opened";
   const notes: string[] = replaced ? [`${sawTab(params, replaced) ? `Tab ${replaced} is closed` : `No tab has the id ${replaced}`}, so this ${instead}.`] : [];
   const substituted = replaced ? { replacedTabId: replaced } : {};
@@ -453,7 +454,6 @@ async function navigate(params: Record<string, unknown>): Promise<unknown> {
   // A tab ensurePreviewTab just opened is already loading the URL. Loading
   // it again would abort or repeat that first load, which runs the page's
   // requests twice and records the first load's as never finished.
-  noteDriving(tab.id, driver, "Navigating");
   let outcome: LoadOutcome = "loaded";
   if (!opened) {
     const asleep = isTabAsleep(tab.id);

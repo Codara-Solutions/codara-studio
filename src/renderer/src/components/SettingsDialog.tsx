@@ -65,6 +65,7 @@ import { FAST_MODE_COST_NOTE } from "@shared/fast-mode";
 import { BROWSER_DEFAULT_ZOOMS, normalizeBrowserDefaultZoom, normalizeBrowserZoomScope } from "@shared/browser-zoom";
 import { zoomPercent } from "./zoom/zoom-math";
 import { defaultZoomDesc } from "./Preview/site-zoom";
+import BrowserSleepPicker from "./Preview/tabs-memory/BrowserSleepPicker";
 import {
   AGENT_HIBERNATION_MAX_MINUTES,
   AGENT_HIBERNATION_PRESETS,
@@ -1585,6 +1586,16 @@ function BrowserSettings() {
             title="Open local dev servers automatically"
             desc="Opens a localhost URL an agent or terminal prints in a browser tab. Off shows a link chip instead."
             {...bindToggle("autoOpenPreview", preferences, setPreference)}
+          />
+        </SettingsSection>
+      ) : null}
+
+      {hydrated ? (
+        <SettingsSection title="Idle tabs">
+          <SettingRow
+            title="Free memory from idle browser tabs"
+            desc="Put background tabs to sleep after you and your agents stop using them. They reload when you return. Tabs with edits, media playback, recordings or private sessions stay awake."
+            control={<BrowserSleepPicker />}
           />
         </SettingsSection>
       ) : null}
