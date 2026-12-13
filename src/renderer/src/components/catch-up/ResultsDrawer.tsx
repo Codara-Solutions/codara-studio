@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ResultFile, SessionResult, SessionResultGroup } from "@shared/session-results";
+import { isResultLink, type ResultFile, type SessionResult, type SessionResultGroup } from "@shared/session-results";
 import "./results.css";
 
 const LABELS = {
   file: "File", image: "Image", report: "Report", deployment: "Deployment",
+  "pull-request": "Pull request", "workflow-run": "Workflow run",
   failed: "Failed check", blocker: "Blocker", decision: "Decision",
 };
 
@@ -14,9 +15,14 @@ interface Context {
   close(): void;
 }
 
+function isLocal(item: SessionResult) {
+  return item.kind === "image" || item.kind === "report" || item.kind === "file";
+}
+
 function ResultCard({ item, context, preview }: { item: SessionResult; context: Context; preview: boolean }) {
   const { workspaceId, cwd, close } = context;
-  const local = item.kind === "image" || item.kind === "report" || item.kind === "file";
+  const local = isLocal(item);
+  const web = isResultLink(item);
   const [file, setFile] = useState<ResultFile | null>();
   const [status, setStatus] = useState("");
   const active = useRef(false);
@@ -30,7 +36,7 @@ function ResultCard({ item, context, preview }: { item: SessionResult; context: 
   }, [workspaceId, cwd, local, item.text, preview]);
   async function open() {
     try {
-      if (item.kind === "deployment") await window.spark.openExternal(item.text);
+      if (web) await window.spark.openExternal(item.text);
       else if (workspaceId) {
         const latest = await window.spark.catchUp.resultFile(workspaceId, cwd, item.text, false);
         if (!active.current) return;
@@ -52,10 +58,10 @@ function ResultCard({ item, context, preview }: { item: SessionResult; context: 
     {file?.excerpt && <pre>{file.excerpt}</pre>}
     {local && !file ? <small>{file === null ? "Unavailable in this checkout" : "Checking file…"}</small> :
       <div className="result-actions">
-        {(local || item.kind === "deployment") && <button type="button" onClick={open}>Open</button>}
+        {(local || web) && <button type="button" onClick={open}>Open</button>}
         <button type="button" onClick={() => void window.spark.clipboard.writeText(file?.path ?? item.text)
           .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>
-          {local ? "Copy path" : item.kind === "deployment" ? "Copy link" : "Copy text"}
+          {local ? "Copy path" : web ? "Copy link" : "Copy text"}
         </button>
         <small role="status">{status}</small>
       </div>}
@@ -101,7 +107,7 @@ export default function ResultsDrawer({ groups, initial, ...context }: Context &
           {row.request || "Agent update"} · {row.items.length}
         </option>)}
       </select> : <strong>{group.request || "Agent update"}</strong>}
-      <small>{split ? "Last two distinct files · Current contents" : "Files show their current contents"}</small>
+      {group.items.some(isLocal) && <small>{split ? "Last two distinct files · Current contents" : "Files show their current contents"}</small>}
     </div>
     <div className="result-list" key={group.index + ":" + compare}>
       {(split?.items ?? group.items).map((item, index) => <ResultCard key={item.text}

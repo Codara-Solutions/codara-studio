@@ -35,6 +35,8 @@
 .pane-chat article:not(.is-latest) .pane-chat-author {
   position: absolute; inset: 100% 0 auto; margin: 0; opacity: 0; pointer-events: none;
 }
+/* The changes bar uses part of the gap where hover controls normally sit. */
+.pane-chat article:has(+ .chat-changes) .pane-chat-author { position: static; flex-wrap: wrap; }
 .pane-chat article:not(.is-latest):is(:hover, :focus-within) .pane-chat-author { opacity: 1; pointer-events: auto; }
 .pane-chat article > pre, .pane-chat-output pre {
   margin: 4px 0;
