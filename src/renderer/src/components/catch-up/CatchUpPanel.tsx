@@ -331,18 +331,24 @@ const PIN_LABELS = { decision: "Decision", blocker: "Blocker", next: "Next step"
 
 function Pin({ pane, pin }: { pane: CatchUpPane; pin: CatchUpPin }) {
   const [status, setStatus] = useState("");
+  useEffect(() => {
+    if (!status) return;
+    const timer = window.setTimeout(() => setStatus(""), 2000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
   return (
     <article className="catch-up__pin" data-testid="catch-up-pin">
       <header>
         <strong>{PIN_LABELS[pin.kind] || "Pinned by " + (pane.runtime ? SESSION_SEARCH_AGENT_LABEL[pane.runtime] : "agent")}</strong>
-        <button type="button" onClick={() => void window.spark.clipboard.writeText(pin.copy ?? pin.text)
-          .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>{pin.copy ? "Copy text" : "Copy"}</button>
-        <button type="button" onClick={() => void window.spark.catchUp.noteGotIt(pane.workspaceId, [{ paneId: pane.paneId, key: pin.key }])
-          .catch(() => setStatus("Dismiss failed"))}>Dismiss</button>
+        <button type="button" aria-live="polite" onClick={() => void window.spark.clipboard.writeText(pin.copy ?? pin.text)
+          .then(() => setStatus("Copied"), () => setStatus("Copy failed"))}>
+          {status && status !== "Dismiss failed" ? status : "Copy text"}
+        </button>
+        <button type="button" aria-live="polite" onClick={() => void window.spark.catchUp.noteGotIt(pane.workspaceId, [{ paneId: pane.paneId, key: pin.key }])
+          .catch(() => setStatus("Dismiss failed"))}>{status === "Dismiss failed" ? status : "Dismiss"}</button>
       </header>
       <p>{pin.text}</p>
       {pin.copy && <pre>{pin.copy}</pre>}
-      <span role="status">{status}</span>
     </article>
   );
 }

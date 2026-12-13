@@ -339,9 +339,11 @@ test("a pin copies only the displayed literal on click and dismisses without sen
     await page.addStyleTag({ content: "#root { background:var(--panel); }" });
     await page.locator("#root").screenshot({ path: path.join(process.env.CATCH_UP_SHOTS, "session.png") });
   }
-  await card.getByRole("button", { name: "Copy" }).click();
+  const height = await card.evaluate((node) => node.offsetHeight);
+  await card.getByRole("button", { name: "Copy text", exact: true }).click();
   assert.equal(await page.evaluate(() => window.__copied), pin.copy);
-  await card.getByText("Copied").waitFor({ timeout: 5_000 });
+  await card.getByRole("button", { name: "Copied", exact: true }).waitFor({ timeout: 5_000 });
+  assert.equal(await card.evaluate((node) => node.offsetHeight), height, "copying must not push the pin under the status strip");
   await card.getByRole("button", { name: "Dismiss" }).click();
   await card.waitFor({ state: "detached", timeout: 5_000 });
   assert.deepEqual(await page.evaluate(() => window.__dismissed), ["ws-1", { paneId: "pane-a", key: pin.key }]);
