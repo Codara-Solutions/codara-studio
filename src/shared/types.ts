@@ -2054,6 +2054,10 @@ export type NotifyKind =
   // The checks of that pull request passed after the watcher saw them run
   // or fail. Silent, a quiet note.
   | "git.ci-passed"
+  // A single, explicitly watched GitHub Actions run.
+  | "git.actions-approval"
+  | "git.actions-complete"
+  | "git.actions-failed"
   // A worktree's repository setup command is new or changed, so it waits for
   // the user to run it (src/main/worktree-setup). One alert per setup.
   | "worktree.setup-approval"
@@ -2071,9 +2075,9 @@ export type NavigationTarget =
   | { type: "run"; runId: string; workspaceId?: string }
   // `resume`: the pane's agent sleeps (agent hibernation) and opening it is
   // the user's request to bring it back (the Agents view's sleeping card).
-  | { type: "terminal"; workspaceId: string; tabId: string; paneId: string; resume?: boolean }
+  | { type: "terminal"; workspaceId: string; tabId: string; paneId: string; resume?: boolean; conversationId?: string }
   | { type: "automation"; jobId: string; runId?: string; workspaceId?: string }
-  | { type: "workspace"; workspaceId: string; panel?: "git" | "notifications" };
+  | { type: "workspace"; workspaceId: string; panel?: "git" | "notifications"; actionsUrl?: string };
 
 // The one event shape every producer publishes and every surface consumes:
 // the in-app toast payload ("notification:in-app"), the native-notification
@@ -2103,6 +2107,12 @@ export interface NotifyEvent {
   // Recorded in the center only: no toast, native notification or chime. For
   // a burst from one source that the first event already announced.
   centerOnly?: boolean;
+  // Only for a known account and an explicit authentication prompt. A
+  // permission request can mention sign-in without being a login prompt.
+  signInAccount?: string;
+  approval?: boolean;
+  // A web alert can also link back to its originating conversation.
+  origin?: Extract<NavigationTarget, { type: "terminal" }>;
   // The web page the event is about (the pull request, the pushed commits,
   // the failing checks). The center opens it like a terminal link. Only an
   // http or https address is kept (notificationLink in notify-center.ts).

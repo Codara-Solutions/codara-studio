@@ -10,6 +10,7 @@ import {
   isOpenQuestion,
   isTargetViewed,
   notificationLink,
+  signInKey,
   targetWorkspaceId,
 } from "@shared/notify-center";
 
@@ -62,6 +63,9 @@ export function sanitizeEntry(raw: unknown): NotificationCenterEntry | null {
   }
   if (typeof e.firstAt !== "string" || !Number.isFinite(Date.parse(e.firstAt))) delete entry.firstAt;
   if (e.settled !== true) delete entry.settled;
+  if (!signInKey(entry)) delete entry.signInAccount;
+  if (entry.origin?.type !== "terminal" || typeof entry.origin.conversationId !== "string" ||
+      !entry.origin.conversationId || entry.origin.workspaceId !== targetWorkspaceId(entry.target)) delete entry.origin;
   const url = notificationLink(e.url);
   if (url) entry.url = url;
   else delete entry.url;
@@ -120,8 +124,16 @@ export function sanitizeMutes(raw: unknown, now: number): NotificationMute[] {
 
 // The rows one source keeps folding into. A loom "Notify" step is the user's
 // own message, so only identical messages fold.
-function collapseKey(entry: Pick<NotifyEvent, "kind" | "sourceKey" | "body">): string {
-  return entry.kind === "automation.step" ? `${entry.sourceKey}\u0000${entry.body}` : entry.sourceKey;
+function collapseKey(entry: NotifyEvent): string {
+  if (entry.approval || entry.kind === "worktree.setup-approval" || entry.kind === "session.relay") return entry.id;
+  if (entry.kind === "automation.step") return JSON.stringify([entry.sourceKey, entry.title, entry.body]);
+  // A reused pane must not carry a previous conversation's messages into
+  // the latest row. Keep individual plugin diagnostics inspectable too.
+  if (entry.target.type === "terminal") {
+    const login = signInKey(entry);
+    return JSON.stringify([entry.sourceKey, entry.target.conversationId, login, login && entry.body]);
+  }
+  return entry.sourceKey;
 }
 
 type KindCounts = NonNullable<NotificationCenterEntry["kindCounts"]>;
@@ -233,6 +245,9 @@ export function insertEntry(
   // the source has moved on to a newer state since, so it no longer waits.
   for (const prior of list) {
     if (prior.sourceKey !== event.sourceKey || !isOpenQuestion(prior)) continue;
+    if (signInKey(event) && signInKey(event) === signInKey(prior) &&
+        event.target.type === "terminal" && prior.target.type === "terminal" &&
+        event.target.conversationId === prior.target.conversationId) continue;
     prior.settled = true;
     prior.read = true;
   }

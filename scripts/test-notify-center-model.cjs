@@ -83,6 +83,22 @@ function test(name, fn) {
   tests.push({ name, fn });
 }
 
+test("new conversations, plugin diagnostics and permissions retain individual rows", () => {
+  const list = [];
+  const insert = fields => M.insertEntry(list, event(fields), { read: false }, NOW);
+  for (const conversationId of ["one", "two"]) insert({ target: { ...event({}).target, conversationId } });
+  assert.equal(list.length, 2);
+  const login = { kind: "terminal.agent.needs-input", signInAccount: "codex:one" };
+  insert({ ...login, body: "Sign in for Mail" });
+  insert({ ...login, body: "Sign in for Calendar" });
+  assert.equal(list.filter(S.isOpenQuestion).length, 2);
+  assert.equal(M.summarize(list, [], NOW).needsYou, 1);
+  for (let i = 0; i < 2; i++) insert({ kind: login.kind, body: "Allow access?", approval: true });
+  M.coalesceEntries(list);
+  assert.equal(list.filter(e => e.approval).length, 2);
+  assert.equal(list.filter(S.isOpenQuestion).length, 1);
+});
+
 test("repeats from one pane fold into one row that counts them", () => {
   const list = [];
   M.insertEntry(list, event({ createdAt: iso(NOW - 30 * MIN) }), { read: false }, NOW - 30 * MIN);

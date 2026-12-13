@@ -316,6 +316,8 @@ interface PaneWatcher {
   // pending, which is what filters screen text that merely looks like one.
   pendingToolCalls: number;
   lastToolDetail: string | null;
+  // Several plugins can report the same blocked login before work resumes.
+  authPrompts?: Set<string>;
   // What the rail's Agents view shows for this pane.
   activity: PaneActivity;
   // The latest turn's start, kept after it ends, and its final message whole.
@@ -1213,7 +1215,7 @@ function cancelPendingDone(w: PaneWatcher, reason: string, onlyBelow?: DoneOrigi
 
 // The agent stopped for the user. Only inside a turn: launch-time trust and
 // login screens are answered by someone who is looking at the pane.
-function needsYou(w: PaneWatcher, now: number, body: string | null, why: string): void {
+function needsYou(w: PaneWatcher, now: number, body: string | null, why: string, auth = false): void {
   noteQuestion(w, body);
   if (!turnActive(w) && w.state !== "working") {
     if (w.state !== "blocked") tanLog(`pane=${w.paneId} prompt outside a turn (${why}), no alert`);
@@ -1226,13 +1228,23 @@ function needsYou(w: PaneWatcher, now: number, body: string | null, why: string)
   w.screenIdleSince = null;
   emitPaneState(w, "blocked");
   cancelPendingDone(w, "agent is waiting for an answer");
-  if (wasBlocked) return;
+  if (wasBlocked && !w.authPrompts) return;
+  if (auth) {
+    const prompts = w.authPrompts ??= new Set();
+    if (prompts.has(body ?? "") || prompts.size >= 32) return;
+    prompts.add(body ?? "");
+  } else if (wasBlocked) {
+    // A real permission request following a login must still alert.
+    w.authPrompts = undefined;
+    noteActivity(w, { question: body });
+    rearm(paneSourceKey(w.paneId));
+  }
   if (now - w.lastOscNotifyAt < OSC_NOTIFY_MUTE_MS) return;
   tanLog(`pane=${w.paneId} needs you (${why})`);
   // Working again after an announced turn (a background follow-up) is new
   // activity; the finished alert must not swallow this prompt.
   if (!turnActive(w)) rearm(paneSourceKey(w.paneId));
-  deliver(w, "blocked", { body });
+  deliver(w, "blocked", { body, auth });
 }
 
 // A prompt the agent was waiting on got its answer. A later prompt in the
@@ -2443,7 +2455,8 @@ function handleProgramStatus(w: PaneWatcher, report: ProgramStatusReport, now: n
     case "blocked":
       // A sign-in prompt can come before any turn; the others ask inside one.
       if (report.kind !== "auth") w.codexTurnSeen ||= w.runtime === "codex";
-      needsYou(w, now, blockedBody(report.kind, report.msg), `program status blocked${report.kind ? ` ${report.kind}` : ""}`);
+      needsYou(w, now, blockedBody(report.kind, report.msg),
+        `program status blocked${report.kind ? ` ${report.kind}` : ""}`, report.kind === "auth");
       return;
     case "done":
       w.state = "idle";
@@ -2687,7 +2700,7 @@ function onChunk(w: PaneWatcher, chunk: Buffer): void {
         rearm(paneSourceKey(w.paneId));
         if (problem.kind === "failed") closeTurnSilently(w, now, "hard failure banner");
         else cancelPendingDone(w, "credential banner");
-        deliver(w, problem.kind, { body: problem.body });
+        deliver(w, problem.kind, { body: problem.body, auth: problem.kind === "blocked" });
       }
     }
 
@@ -3101,6 +3114,7 @@ function emitPaneState(w: PaneWatcher, chipState: RuntimeState, shellReturned = 
   if (w.lastEmittedState === chipState) return;
   const previousState = w.lastEmittedState;
   w.lastEmittedState = chipState;
+  if (chipState !== "blocked") w.authPrompts = undefined;
   const now = Date.now();
   noteClockState(w, chipState, now);
   const workingSince = nextWorkingSince(previousState, chipState, w.activity.workingSince, now);
@@ -3267,6 +3281,7 @@ function deliver(
     backgroundRunning?: number;
     followUp?: boolean;
     plain?: boolean;
+    auth?: boolean;
     origin?: DoneOrigin;
   } = {},
 ): void {
@@ -3298,6 +3313,13 @@ function deliver(
     const running = detail.backgroundRunning ?? 0;
     if (running > 0) parts.push(`${running} background task${running === 1 ? "" : "s"} still running`);
   }
+  const account = !detail.auth ? null
+    : w.runtime === "claude" ? pty.nativeClaudeProfileId(w.paneId)
+    : w.runtime === "codex" ? pty.nativeCodexProfileId(w.paneId)
+    : w.runtime === "grok" ? pty.nativeGrokProfileId(w.paneId) : null;
+  const session = latestSessionStart(w.paneId);
+  const conversationId = w.turn?.sessionId || (session?.runtime === w.runtime && session.active !== false &&
+    Date.parse(session.timestamp) >= w.activity.sessionSince - 5_000 ? session.sessionId : null);
   publish({
     kind:
       kind === "done"
@@ -3306,13 +3328,16 @@ function deliver(
           ? "terminal.agent.failed"
           : "terminal.agent.needs-input",
     sourceKey: paneSourceKey(w.paneId),
+    ...(account ? { signInAccount: `${w.runtime}:${account}` } : {}),
+    ...(kind === "blocked" && !detail.auth ? { approval: true } : {}),
     // A prompt reads amber, a finished turn green, an explicit failure red.
     tone: kind === "done" ? "success" : kind === "failed" ? "danger" : "warning",
     title: `${label} ${status}${where}`,
     ...(w.workspaceName ? { workspaceName: w.workspaceName } : {}),
     body: parts.join(" · "),
     soundKind: kind === "done" ? "done" : kind === "failed" ? "failed" : "needs-you",
-    target: { type: "terminal", workspaceId: w.workspaceId, tabId: w.tabId, paneId: w.paneId },
+    target: { type: "terminal", workspaceId: w.workspaceId, tabId: w.tabId, paneId: w.paneId,
+      ...(conversationId ? { conversationId } : {}) },
   });
   // A finished turn is when the subscription quota actually moved.
   nudgeUsageRefresh();

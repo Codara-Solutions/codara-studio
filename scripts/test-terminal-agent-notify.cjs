@@ -94,6 +94,8 @@ const harnessPlugin = {
           contents:
             init +
             "export function hasSession(){ return true; }\n" +
+            "export function nativeClaudeProfileId(){ return 'test-account'; }\n" +
+            "export function nativeCodexProfileId(){}\nexport function nativeGrokProfileId(){}\n" +
             "export function sessionAgentFlagsReachCli(id){ return !globalThis.__TAN.unwrappedPanes?.has(id); }\n" +
             "export function sessionStartupCommand(id){ return globalThis.__TAN.startupCommands?.get(id); }\n" +
             "export function tap(id, h){ globalThis.__TAN.taps.set(id, h); return () => globalThis.__TAN.taps.delete(id); }\n" +
@@ -124,7 +126,8 @@ const harnessPlugin = {
           "  const visible = T.focusedWindow !== null && t.type === 'terminal' &&\n" +
           "    T.activeContext.workspaceId === t.workspaceId && T.activeContext.tabId === t.tabId;\n" +
           "  const watching = terminalAlertWatched(event.kind, { selected: visible && T.activeContext.paneId === t.paneId, visible });\n" +
-          "  const d = decide({ kind: event.kind, sourceKey: event.sourceKey }, { watching, dnd: false }, state);\n" +
+          "  const d = decide(event, { watching, dnd: false }, state);\n" +
+          "  T.lastEvent = event;\n" +
           "  if (!d.deliver) return;\n" +
           "  T.alerts.push({ kind: event.kind === 'terminal.agent.done' ? 'complete' : event.kind === 'terminal.agent.failed' ? 'failed' : 'blocked', title: event.title, body: event.body, workspaceName: event.workspaceName, target: t, soundKind: event.soundKind });\n" +
           "}\n",
@@ -873,6 +876,17 @@ async function main() {
   feed("s1", "\x1b]7501;state=clear:id=task2\x1b\\");
   await sleep(7000);
   check("7501: a child ending without a follow-up announces the held turn", alertCount() === before7501 + 4);
+  mod.noteTerminalUserInput("s1", "check plugins\r");
+  feed("s1", "\x1b]7501;state=working:app=claude-code\x1b\\");
+  for (const tool of ["Mail", "Mail", "Calendar"]) {
+    feed("s1", "\x1b]7501;state=blocked:app=claude-code:kind=auth:msg=" + b64(tool) + "\x1b\\");
+  }
+  check("7501: login reports retain distinct plugins on their account",
+    alertCount() === before7501 + 6 && T.lastEvent.signInAccount === "claude:test-account");
+  feed("s1", "\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=" + b64("Allow login?") + "\x1b\\");
+  check("7501: approval after login remains its own alert",
+    alertCount() === before7501 + 7 && !T.lastEvent.signInAccount && T.lastEvent.approval);
+  feed("s1", "\x1b]7501;state=idle:app=claude-code\x1b\\");
   // Claude as the owner runs it: status reports and hooks together. Only the
   // Stop hook lists background shells, and its done replaces the status one.
   mod.syncTerminalNotifyPanes({

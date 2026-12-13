@@ -52,6 +52,17 @@ export class SessionInbox {
     for (const [paneId, { address }] of this.live) if (address === target.trim()) return paneId;
   }
 
+  // The watch captures the live address once. A later /resume invalidates
+  // the address before a different conversation can collect the result.
+  actionsResult(target: string, text: string): boolean {
+    if (!this.recipient(target)) return false;
+    const now = this.now();
+    this.queue = this.queue.filter(note => note.at > now - TTL_MS);
+    if (this.queue.length >= MAX_PENDING || this.queue.filter(note => note.target === target).length >= MAX_INBOX) return false;
+    this.queue.push({ target, from: "github-actions", runtime: "studio", at: now, text });
+    return true;
+  }
+
   // Pi writes its first session file after answering. Codex may open its
   // rollout after the pane is listed. Keep the reservation through that first
   // bind only when no input could have selected another conversation.
