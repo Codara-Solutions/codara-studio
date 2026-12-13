@@ -54,7 +54,6 @@ import { workerModelLabel } from "../components/runs/run-format";
 import { RuntimeMark, type BrandRuntime } from "../components/BrandMarks";
 import { agentBrandColor, agentBrandRuntime, agentBrandTone } from "../lib/agent-brand";
 import { visibleWorkerChip, workerFault } from "./terminalAgentState";
-import { useWhereChoices, whereCwd } from "../components/machines/whereChoices";
 import {
   TERMINAL_PANE_DRAG_MIME,
   beginTerminalPaneDrag,
@@ -85,7 +84,8 @@ import {
   workerSessionsRuntime,
 } from "../workers/launch-commands";
 import { offerWorkerSessions } from "../components/session-search/sessionSearchStore";
-import { useInstalledAgentTools } from "../components/agent-cli-updates/useInstalledAgentTools";
+
+const WhereLaunch = React.lazy(() => import("../components/machines/WhereLaunch"));
 
 // Only a sleeping pane shows it, so it stays out of the startup bundle.
 const SleepingPaneCard = React.lazy(() => import("../components/Terminal/SleepingPaneCard"));
@@ -1336,6 +1336,7 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
               shell={leaf.worker?.harness === "pi" ? PI_WORKER_DISPLAY_SHELL : shell}
               initialCwd={leaf.cwd}
               initialCommand={leaf.autorun}
+              machineAttachment={leaf.machineAttachment}
               agentSession={leaf.agentSession}
               nativeCodexProfileId={
                 leaf.agentSession?.nativeCodexProfileId ??
@@ -2615,14 +2616,17 @@ function PaneToolbar({
     };
     updatePosition();
     const frame = window.requestAnimationFrame(updatePosition);
+    const observer = new ResizeObserver(updatePosition);
+    if (menuRef.current) observer.observe(menuRef.current);
     window.addEventListener("resize", updatePosition);
     window.addEventListener("scroll", updatePosition, true);
     return () => {
       window.cancelAnimationFrame(frame);
+      observer.disconnect();
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, true);
     };
-  }, [menuOpen]);
+  }, [menuOpen, Boolean(menuPosition)]);
 
   // Close on outside click / Escape. The menu is portaled out of the floating
   // toolbar, so both DOM islands count as inside.
@@ -2735,7 +2739,7 @@ function PaneToolbar({
             onPick={(command, cwd) => {
               setMenuOpen(false);
               const runtime = workerSessionsRuntime(command);
-              if (runtime) {
+              if (runtime && !isRemotePath(cwd ?? paneCwd)) {
                 offerWorkerSessions({
                   runtime,
                   cwd: cwd ?? paneCwd ?? null,
@@ -2833,17 +2837,6 @@ const AddPaneMenu = React.forwardRef<
     paneCwd?: string;
   }
 >(function AddPaneMenu({ onPick, position, paneCwd }, ref) {
-  const installed = useInstalledAgentTools(!paneCwd || !isRemotePath(paneCwd));
-  const whereChoices = useWhereChoices(paneCwd);
-  const [whereId, setWhereId] = useState("here");
-  const where = whereChoices.find((choice) => choice.id === whereId) ?? null;
-  const pick = (command: string | undefined) => {
-    if (!where || where.id === "here") {
-      onPick(command);
-      return;
-    }
-    void whereCwd(where).then((cwd) => onPick(command, cwd));
-  };
   const items: Array<{
     kind: AddPaneKind;
     title: string;
@@ -2916,44 +2909,31 @@ const AddPaneMenu = React.forwardRef<
         left: position.left,
         zIndex: 50,
         minWidth: 238,
+        maxHeight: "calc(100vh - 16px)",
+        overflowY: "auto",
       }}
     >
-      {whereChoices.length > 0 ? (
-        <div
-          role="radiogroup"
-          aria-label="Where"
-          style={{ display: "flex", flexWrap: "wrap", gap: 4, padding: "4px 6px 6px", alignItems: "center" }}
-        >
-          <span style={{ fontSize: 10.5, color: "var(--muted)", marginRight: 2 }}>Where</span>
-          {whereChoices.map((choice) => (
-            <button
-              key={choice.id}
-              type="button"
-              role="radio"
-              aria-checked={whereId === choice.id}
-              className={`spark-btn${whereId === choice.id ? " is-primary" : ""}`}
-              style={{ fontSize: 11, padding: "1px 8px" }}
-              onClick={() => setWhereId(choice.id)}
-            >
-              {choice.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <div style={{ display: "grid", gap: 1 }}>
-        {items.filter(({ kind }) => kind === "shell" || installed?.includes(kind)).map((item) => (
-          <AddPaneMenuItem
-            key={item.kind}
-            title={item.title}
-            hint={item.hint}
-            command={item.command}
-            detail={where && where.id !== "here" ? `on ${where.label}` : undefined}
-            accent={item.accent}
-            glyph={item.glyph}
-            onClick={() => pick(item.command)}
-          />
-        ))}
-      </div>
+      <React.Suspense fallback={null}>
+        <WhereLaunch key={paneCwd} paneCwd={paneCwd} onPick={onPick}>
+          {({ available, disabled, detail, pick }) => (
+            <div style={{ display: "grid", gap: 1 }}>
+              {items.filter(({ kind }) => kind === "shell" || available.includes(kind)).map((item) => (
+                <AddPaneMenuItem
+                  key={item.kind}
+                  title={item.title}
+                  hint={item.hint}
+                  command={item.command}
+                  detail={detail(item.kind)}
+                  accent={item.accent}
+                  glyph={item.glyph}
+                  disabled={disabled}
+                  onClick={() => pick(item.command)}
+                />
+              ))}
+            </div>
+          )}
+        </WhereLaunch>
+      </React.Suspense>
     </div>
   );
 });
@@ -2965,6 +2945,7 @@ function AddPaneMenuItem({
   detail: detailOverride,
   glyph,
   accent,
+  disabled,
   onClick,
 }: {
   title: string;
@@ -2973,6 +2954,7 @@ function AddPaneMenuItem({
   detail?: string;
   glyph: React.ReactNode;
   accent: AddPaneKind;
+  disabled: boolean;
   onClick: () => void;
 }) {
   const [hover, setHover] = useState(false);
@@ -2989,6 +2971,7 @@ function AddPaneMenuItem({
       type="button"
       role="menuitem"
       className="spark-menu-item"
+      disabled={disabled}
       onClick={onClick}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}

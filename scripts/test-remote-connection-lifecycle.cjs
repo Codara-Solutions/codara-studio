@@ -458,6 +458,13 @@ async function main() {
     await testProxyHost(api, harness);
     await testFreshKeyRetry(api, harness);
     await testQuietConnect(api, harness);
+    harness.hostOverrides.tailnet = { tailscaleSsh: true, host: "dev.example.ts.net" };
+    harness.onConnect = (client) => queueMicrotask(() => client.emit("ready"));
+    const client = await (await api.getConnection("tailnet")).ensure();
+    assert.equal(client.connectConfig.host, "dev.example.ts.net");
+    assert.equal(typeof client.connectConfig.hostVerifier, "function");
+    for (const field of ["agent", "password", "privateKey"]) assert.equal(client.connectConfig[field], undefined);
+    api.disconnectHost("tailnet");
   } finally {
     api.disposeAllConnections();
     delete globalThis.__codaraSshLifecycleHarness;

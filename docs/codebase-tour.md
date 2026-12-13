@@ -499,11 +499,17 @@ takes `user@host:port` (port 1 to 65535).
   marked sections. Inside a container `/proc` describes the host, so
   cgroup v2's `cpu.max` and `memory.max` win when set, and CPU share comes
   from `cpu.stat` usage over wall time. This computer reads Node's `os`.
-- **Where.** With the preference on, the Add pane menu shows a Where row: the
-  pane's own machine, this computer when the pane is on another one, and
-  every other connected machine (`components/machines/whereChoices.ts`). A
-  new pane opens in the folder of a workspace already on the chosen machine,
-  else that user's home.
+- **Where.** Add pane and Machines → New tab offer connected hosts. Pick or browse to an exact
+  folder and pin it for new panes from this workspace. The picker checks the
+  host's tools and reports login hints without reading credentials. It checks
+  the branch and uncommitted changes again before launch. Suggestions require
+  a matching Git origin and CLI, then use the pin, login hints and load.
+  An unavailable pin stays visible. No other folder is substituted.
+- **Reconnect.** Settings, Machines can open a detached Studio tmux session
+  from another computer. Its name, start time and absence of attached clients
+  are checked on that host. Closing this second tab leaves the session alive.
+  For hosts using Tailscale SSH, the host form offers tailnet authentication
+  without local keys or passwords. Host key checks still apply.
 - **Host keys.** With the preference on, a key Studio has not stored is
   trusted silently only when `~/.ssh/known_hosts` lists it (read only,
   `host-keys.ts` handles hashed names, patterns and `@revoked`, which wins

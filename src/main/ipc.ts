@@ -45,7 +45,7 @@ import {
   trustChangedHostKey,
 } from "./remote/connections";
 import { createMachinesService, readLocalStats } from "./remote/machines";
-import type { MachinesSnapshot } from "@shared/machines";
+import type { MachineAttachment, MachinesSnapshot } from "@shared/machines";
 import type { OpenInAppResult } from "@shared/open-in-app";
 import { isRemotePath } from "@shared/remote";
 import { openInDefaultApp } from "./open-in-app";
@@ -3183,6 +3183,7 @@ export function registerIpc(): void {
         rows: number;
         env?: Record<string, string>;
         startupCommand?: string;
+        machineAttachment?: MachineAttachment;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
         nativeGrokProfileId?: string;
@@ -3214,6 +3215,7 @@ export function registerIpc(): void {
         rows: args.rows,
         env: args.env,
         startupCommand: args.startupCommand,
+        machineAttachment: args.machineAttachment,
         projectPolicyMode,
         nativeCodexProfileId: args.nativeCodexProfileId,
         nativeClaudeProfileId: args.nativeClaudeProfileId,
@@ -4123,6 +4125,16 @@ export function registerIpc(): void {
     now: Date.now,
   });
   handle("machines:snapshot", async (): Promise<MachinesSnapshot> => machines.snapshot());
+  handle("machines:inspect", async (_e, cwd: string) => {
+    if (typeof cwd !== "string") throw new Error("Choose a folder.");
+    if (!isRemotePath(cwd)) await assertAllowedReadPathResolved(cwd);
+    const { inspectMachineFolder } = await import("./remote/machine-folder");
+    return inspectMachineFolder(cwd, async (hostId, command) => {
+      const conn = await getConnection(hostId);
+      if (conn.state !== "connected") throw new Error(`${hostId} is offline.`);
+      return conn.exec(command, { timeoutMs: 8_000, quiet: true });
+    });
+  });
   handle(
     "machines:stopSession",
     async (_e, args: { hostId: string; sessionName: string }): Promise<boolean> =>

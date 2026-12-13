@@ -172,6 +172,7 @@ export type PaneContent =
 // shortcuts know what to operate on, and so per-pane URL detection can
 // highlight the right surface.
 export interface TerminalLeaf {
+  machineAttachment?: import("@shared/machines").MachineAttachment;
   kind: "leaf";
   /** Two views of this pane's own live agent. A bare shell always shows the terminal. */
   agentView?: "terminal" | "chat";

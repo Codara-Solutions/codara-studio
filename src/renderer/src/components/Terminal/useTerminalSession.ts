@@ -552,6 +552,7 @@ interface Options {
   // entries in the in-pane add-pane menu to launch claude/codex without the
   // user typing the flags. Fires at most once per sessionId.
   initialCommand?: string;
+  machineAttachment?: import("@shared/machines").MachineAttachment;
   // Per-spawn env overrides forwarded to pty.spawn. Used to flip
   // SPARK_NO_SHELL_INTEGRATION=1 on worker panes so spark.ps1 returns
   // early (its PSReadLine Enter hook would otherwise echo the autorun
@@ -733,6 +734,7 @@ export function useTerminalSession({
   scrollbackLineLimit,
   initialCwd,
   initialCommand,
+  machineAttachment,
   extraEnv,
   readOnly = false,
   inputBlocked = false,
@@ -3890,6 +3892,7 @@ export function useTerminalSession({
           rows,
           env: spawnEnv,
           startupCommand: cmd || resumeCommand || undefined,
+          machineAttachment,
           nativeCodexProfileId:
             agentSessionRef.current?.nativeCodexProfileId ??
             agentSession?.nativeCodexProfileId ??

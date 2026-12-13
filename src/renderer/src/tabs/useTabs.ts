@@ -1447,6 +1447,7 @@ export interface UseTabsApi {
     options?: {
       focus?: boolean;
       agentView?: TerminalLeaf["agentView"];
+      machineAttachment?: TerminalLeaf["machineAttachment"];
       agentSession?: TerminalAgentSession | null;
       nativeCodexProfileId?: string;
       nativeClaudeProfileId?: string;
@@ -2429,6 +2430,7 @@ export function useTabs(
       options?: {
         focus?: boolean;
         agentView?: TerminalLeaf["agentView"];
+        machineAttachment?: TerminalLeaf["machineAttachment"];
         agentSession?: TerminalAgentSession | null;
         nativeCodexProfileId?: string;
         nativeClaudeProfileId?: string;
@@ -2442,6 +2444,7 @@ export function useTabs(
       const id = makeId("term");
       const paneId = makeId("pane");
       const root = leaf(paneId, cwd, autorun);
+      if (options?.machineAttachment) root.machineAttachment = options.machineAttachment;
       // Durable resume pointer (Claude launches only) — set at creation so it is
       // persisted immediately, independent of post-hoc discovery.
       if (options?.agentSession) root.agentSession = options.agentSession;

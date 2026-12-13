@@ -419,6 +419,7 @@ export function HostForm({
   const [username, setUsername] = useState(initial?.username ?? "");
   const [port, setPort] = useState(initial ? String(initial.port) : "22");
   const [identityFile, setIdentityFile] = useState(initial?.identityFile ?? "");
+  const [tailscale, setTailscale] = useState(initial?.tailscaleSsh === true);
   const [error, setError] = useState<string | null>(null);
   const [keys, setKeys] = useState<SshKeyInfo[] | null>(null);
   const [keyPickerOpen, setKeyPickerOpen] = useState(false);
@@ -450,7 +451,8 @@ export function HostForm({
       host: hostName,
       username: user,
       port: portNumber,
-      identityFile: identityFile.trim() || undefined,
+      identityFile: tailscale ? undefined : identityFile.trim() || undefined,
+      tailscaleSsh: tailscale || undefined,
       source: "manual",
     });
     onSaved();
@@ -498,7 +500,15 @@ export function HostForm({
         {field("Host", <input className="spark-input" value={host} onChange={(e) => setHost(e.target.value)} placeholder="203.0.113.7 or dev@nas.tail1234.ts.net:22" />)}
         {field("User", <input className="spark-input" value={username} onChange={(e) => setUsername(e.target.value)} placeholder="root" />)}
       </div>
-      {field(
+      <label style={{ fontSize: 12 }}>
+        <input type="checkbox" checked={tailscale} onChange={(e) => setTailscale(e.target.checked)} />
+        {" "}Use Tailscale SSH
+      </label>
+      <span style={{ fontSize: 11, color: "var(--muted)" }}>
+        {tailscale ? "Use the private name or IP. Your tailnet must allow this user on the machine."
+          : "Regular SSH also works over Tailscale. Enter the private name or IP above."}
+      </span>
+      {!tailscale && field(
         "Private key (optional)",
         <div style={{ display: "flex", gap: 6 }}>
           <input
@@ -513,7 +523,7 @@ export function HostForm({
           </button>
         </div>,
       )}
-      {keyPickerOpen && (
+      {!tailscale && keyPickerOpen && (
         // The select only writes into the free-text input above, which stays
         // the source of truth for identityFile.
         <select

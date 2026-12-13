@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import type { MachineAgentSession, MachineRow, MachineStats } from "@shared/machines";
+import { MACHINE_AGENTS, type MachineAgentSession, type MachineRow, type MachineStats } from "@shared/machines";
+import { makeRemotePath } from "@shared/remote";
+import { AGENT_CLI_LABELS } from "@shared/agent-cli-updates";
+import {
+  ANTIGRAVITY_LAUNCH_COMMAND, CLAUDE_LAUNCH_COMMAND, CODEX_LAUNCH_COMMAND, GROK_LAUNCH_COMMAND, PI_LAUNCH_COMMAND,
+} from "../../workers/launch-commands";
+import WhereLaunch from "./WhereLaunch";
 import { usePreferences } from "../../preferences/usePreferences";
 import { getAgentBoardSources } from "../agent-board/agentBoardSources";
 import { HostForm } from "../remote/SshManagerDialog";
@@ -13,12 +19,19 @@ import "./machines.css";
 // are connected; this page polls while it is open and the window is visible.
 
 const POLL_MS = 10_000;
-const AGENT_CLIS = ["claude", "codex", "grok", "pi"] as const;
+const LAUNCH_COMMANDS = {
+  claude: CLAUDE_LAUNCH_COMMAND,
+  codex: CODEX_LAUNCH_COMMAND,
+  grok: GROK_LAUNCH_COMMAND,
+  pi: PI_LAUNCH_COMMAND,
+  antigravity: ANTIGRAVITY_LAUNCH_COMMAND,
+};
 const CLI_LABEL: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
   grok: "Grok",
   pi: "Pi",
+  agy: "Antigravity",
   tmux: "tmux",
 };
 
@@ -26,6 +39,7 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
   const { preferences, hydrated, setPreference } = usePreferences();
   const [machines, setMachines] = useState<MachineRow[] | null>(null);
   const [adding, setAdding] = useState(false);
+  const [starting, setStarting] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -74,7 +88,7 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
 
       <SettingsSection
         title="Machines"
-        description="Computers your agents can run on. Numbers refresh every 10 seconds for machines that are connected; Codara never connects one just to read them."
+        description="Start a tab here or choose a machine under Add pane → Where. Numbers refresh every 10 seconds. Login hints show whether a credential file or key is present. Only the agent can verify it."
         actions={
           <button type="button" className="spark-btn" onClick={() => setAdding((open) => !open)}>
             Add a machine
@@ -97,9 +111,16 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
           {machines === null ? <div className="machines-empty">Reading machines…</div> : null}
           {(machines ?? []).map((machine) => (
             <MachineCard
-              key={machine.id}
+              key={`${machine.kind}:${machine.id}`}
               machine={machine}
               busy={busy}
+              starting={starting === machine.id}
+              onToggleStart={() => setStarting(starting === machine.id ? null : machine.id)}
+              onStart={(command, cwd) => {
+                if (!cwd) return;
+                getAgentBoardSources().openMachineTab?.(cwd, command);
+                onClose?.();
+              }}
               onConnect={() => act(`connect:${machine.id}`, () => window.spark.remote.connect(machine.id))}
               onDisconnect={() => act(`disconnect:${machine.id}`, () => window.spark.remote.disconnect(machine.id))}
               onTrustKey={(fingerprint) =>
@@ -114,6 +135,13 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
                 getAgentBoardSources().navigate?.({ type: "terminal", workspaceId, tabId, paneId });
                 onClose?.();
               }}
+              onAttach={(session) => {
+                if (!session.cwd || !session.createdAt || session.openElsewhere) return;
+                getAgentBoardSources().openMachineTab?.(makeRemotePath(machine.id, session.cwd), undefined, {
+                  hostId: machine.id, name: session.name, createdAt: session.createdAt,
+                });
+                onClose?.();
+              }}
             />
           ))}
         </div>
@@ -125,24 +153,32 @@ export default function MachinesSettings({ onClose }: { onClose?: () => void }) 
 function MachineCard({
   machine,
   busy,
+  starting,
+  onToggleStart,
+  onStart,
   onConnect,
   onDisconnect,
   onTrustKey,
   onStopSession,
+  onAttach,
   onShowAgent,
 }: {
   machine: MachineRow;
   busy: string | null;
+  starting: boolean;
+  onToggleStart: () => void;
+  onStart: (command?: string, cwd?: string) => void;
   onConnect: () => void;
   onDisconnect: () => void;
   onTrustKey: (fingerprint: string) => void;
   onStopSession: (session: MachineAgentSession) => void;
+  onAttach: (session: MachineAgentSession) => void;
   onShowAgent: (paneId: string, workspaceId: string, tabId: string) => void;
 }) {
   const local = machine.kind === "local";
   const connected = machine.state === "connected";
   const stats = machine.stats;
-  const missing = stats ? AGENT_CLIS.filter((cli) => !stats.clis.includes(cli)) : [];
+  const missing = stats ? MACHINE_AGENTS.filter((cli) => !stats.clis.includes(cli)) : [];
   return (
     <article className="machine-card" data-machine-id={machine.id} aria-label={machine.label}>
       <header className="machine-card__head">
@@ -152,10 +188,17 @@ function MachineCard({
           <span className="machine-card__sub">
             {local ? describePlatform(stats) : machine.address}
             {machine.source === "ssh-config" ? " · ~/.ssh/config" : null}
+            {machine.tailscaleSsh ? " · Tailscale SSH" : null}
+            {!connected && machine.lastSeen ? ` · Last seen ${new Date(machine.lastSeen).toLocaleString()}` : null}
             {machine.kind === "codara-cloud" ? " · Codara Cloud" : null}
           </span>
         </div>
         <span className="machine-card__state">{stateLabel(machine)}</span>
+        {!local && connected && getAgentBoardSources().activeWorkspaceId ? (
+          <button type="button" className="spark-btn is-primary" aria-expanded={starting} onClick={onToggleStart}>
+            {starting ? "Cancel" : "New tab"}
+          </button>
+        ) : null}
         {local ? null : connected ? (
           <button type="button" className="spark-btn" disabled={busy !== null} onClick={onDisconnect}>
             Disconnect
@@ -225,20 +268,34 @@ function MachineCard({
         <div className="machines-empty">Reading…</div>
       ) : null}
 
-      {stats && !local ? (
+      {stats ? (
         <div className="machine-clis">
-          {[...AGENT_CLIS, "tmux" as const].map((cli) => (
+          {[...MACHINE_AGENTS, ...(!local ? ["tmux" as const] : [])].map((cli) => (
             <span key={cli} className={`machine-cli${stats.clis.includes(cli) ? "" : " is-missing"}`}>
               {CLI_LABEL[cli]}
-              {stats.clis.includes(cli) ? null : " not installed"}
+              {!stats.clis.includes(cli) ? " not installed" : cli === "tmux" || local ? null
+                : stats.loginHints?.includes(cli) ? " · Login found" : " · Login unverified"}
             </span>
           ))}
-          {missing.length === AGENT_CLIS.length ? (
+          {missing.length === MACHINE_AGENTS.length ? (
             <span className="machine-note">Install an agent CLI on this machine and sign in there to run agents on it.</span>
           ) : null}
         </div>
       ) : null}
 
+      {!local && connected && starting ? (
+        <WhereLaunch initialHost={machine.id} onPick={onStart}>
+          {({ available, disabled, detail, pick }) => (
+            <div className="where-row">
+              <button type="button" className="spark-btn" disabled={disabled} onClick={() => pick()}>Shell</button>
+              {available.map((tool) => (
+                <button key={tool} type="button" className="spark-btn" disabled={disabled} title={detail(tool)}
+                  onClick={() => pick(LAUNCH_COMMANDS[tool])}>{AGENT_CLI_LABELS[tool]}</button>
+              ))}
+            </div>
+          )}
+        </WhereLaunch>
+      ) : null}
       {machine.agents.length > 0 || machine.orphanSessions.length > 0 ? (
         <ul className="machine-agents" aria-label={`Agents on ${machine.label}`}>
           {machine.agents.map((agent) => (
@@ -268,9 +325,14 @@ function MachineCard({
                 {session.openElsewhere ? "Open elsewhere" : "Not open here"}
               </span>
               <span className="machine-agent__name">{session.command ?? "agent"}</span>
-              <span className="machine-agent__where">
-                {session.createdAt ? `started ${new Date(session.createdAt).toLocaleString()}` : session.name}
+              <span className="machine-agent__where" title={session.name}>
+                {session.cwd ?? (session.createdAt ? `started ${new Date(session.createdAt).toLocaleString()}` : session.name)}
               </span>
+              {!session.openElsewhere && session.cwd && session.createdAt ? (
+                <button type="button" className="spark-btn" disabled={busy !== null || !getAgentBoardSources().activeWorkspaceId}
+                  title="Open this session in a new tab. Closing the tab leaves the session running."
+                  onClick={() => onAttach(session)}>Reconnect</button>
+              ) : null}
               <button
                 type="button"
                 className="spark-btn"
