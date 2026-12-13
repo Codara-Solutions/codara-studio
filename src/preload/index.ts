@@ -52,7 +52,7 @@ import type { NativeCliShellProfileLeftover } from "@shared/native-cli-shell-lef
 import type { ClaudeFollowStatus } from "@shared/claude-follow";
 import type { AgentDeliveryRequest, AgentDeliveryResult } from "@shared/agent-delivery";
 import type { PaneChatInfo, PaneChatInfoTarget } from "@shared/pane-chat-info";
-import type { PaneChatAction, PaneChatChild, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
+import type { PaneChatAction, PaneChatChild, PaneChatDelegate, PaneChatSnapshot, PaneChatTarget } from "@shared/pane-chat";
 import type { PaneChatDiscoveryTarget, PaneChatEntry } from "@shared/pane-chat-discovery";
 import type { PaneChatModelChange, PaneChatModels, PaneChatModelTarget } from "@shared/pane-chat-models";
 import type { PaneChatTask, PaneChatTaskStop } from "@shared/pane-chat-tasks";
@@ -1194,6 +1194,9 @@ const api = {
   },
   paneChat: {
     children: (target: PaneChatTarget): Promise<PaneChatChild[]> => ipcRenderer.invoke("paneChat:children", target),
+    inspectChild: (target: PaneChatTarget, id: string): Promise<string[]> => ipcRenderer.invoke("paneChat:inspectChild", target, id),
+    delegateIdentity: (target: PaneChatTarget): Promise<string | null> => ipcRenderer.invoke("paneChat:delegateIdentity", target),
+    delegate: (input: PaneChatDelegate): Promise<string | null> => ipcRenderer.invoke("paneChat:delegate", input),
     info: (target: PaneChatInfoTarget): Promise<PaneChatInfo | null> => ipcRenderer.invoke("paneChat:info", target),
     read: (target: PaneChatTarget): Promise<PaneChatSnapshot> => ipcRenderer.invoke("paneChat:read", target),
     act: (action: PaneChatAction): Promise<string | null> => ipcRenderer.invoke("paneChat:act", action),

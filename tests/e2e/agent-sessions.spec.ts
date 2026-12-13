@@ -47,18 +47,18 @@ if (process.env.FAKE_CHAT_HOOKS) {
     payload: { session_id, transcript_path, cwd: process.cwd(), source: "startup" },
   }));
 }
-function delegate() {
+function delegate(collect) {
   const server = require("node:child_process").spawn(process.execPath, [process.env.FAKE_CHAT_SERVER], {
     env: { ...process.env, SPARK_MCP_MODE: "studio" }, stdio: ["pipe", "pipe", "ignore"],
   });
   const send = (id, method, params) => server.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
   require("node:readline").createInterface({ input: server.stdout }).on("line", line => {
     const reply = JSON.parse(line);
-    if (reply.id === 1) send(2, "tools/call", {
+    if (reply.id === 1) send(2, "tools/call", collect ? { name: "codara_session_inbox", arguments: {} } : {
       name: "codara_session_start", arguments: { runtime: "claude", title: "Check release notes", brief: "Check release notes" },
     });
     if (reply.id === 2) {
-      fs.writeFileSync(path.join(process.env.FAKE_LOG_DIR, "child.json"), reply.result.content[0].text);
+      fs.writeFileSync(path.join(process.env.FAKE_LOG_DIR, collect ? "inbox.json" : "child.json"), reply.result.content[0].text);
       server.stdin.end();
     }
   });
@@ -66,7 +66,7 @@ function delegate() {
 }
 let count = 0;
 function turn(text) {
-  if (coordinator) return delegate();
+  if (coordinator) return delegate(text === "Collect");
   count += 1;
   const n = count;
   status("state=working");
@@ -155,7 +155,7 @@ function mcp(server) {
 }
 async function turn() {
   let answer = "no server";
-  if (serverValue) {
+  if (serverValue && brief !== "Check types") {
     const client = mcp(parse(serverValue)["mcp_servers"]["codara-studio"]);
     try {
       await client.call("initialize", { clientInfo: { name: "codex-mcp-client", version: "0" } });
@@ -311,11 +311,43 @@ test("Chat follows a delegated MCP session while its own transcript stays still"
     await shot(page, "chat-delegation.png");
     await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
     await expect(page.locator(`[data-terminal-pane-id="${child.paneId}"]:visible`)).toBeVisible();
-    const childTab = page.locator('[data-tab-id][aria-selected="true"]').filter({ has: page.getByRole("button", { name: "Close tab" }) }).first();
+    const navigation = page.locator(".pane-delegates:visible");
+    await navigation.locator("summary").filter({ hasText: "Parent agent" }).click({ timeout: 15_000 });
+    await navigation.getByRole("button", { name: "Return to parent agent" }).click();
+    await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
+    await page.getByRole("group", { name: "Agent view" }).getByRole("button", { name: "Chat", exact: true }).click();
+    await composer.fill("Collect");
+    await composer.press("Enter");
+    await expect.poll(() => readFile(join(logs, "inbox.json"), "utf8").catch(() => ""), { timeout: 15_000 })
+      .toContain("All three links work.");
+    await group.locator("summary").click();
+    await group.getByRole("button", { name: "Open Check release notes in its tab" }).click();
+    const childTab = page.locator(`[data-tab-id="${child.tabId}"]`);
+    await expect(childTab).toHaveAttribute("aria-selected", "true");
     await childTab.getByRole("button", { name: "Close tab" }).click({ timeout: 5000 });
     await tab.click();
     await expect(page.locator(`[data-terminal-pane-id="${parent.paneId}"]:visible`)).toBeVisible();
     await expect(group).toHaveCount(0, { timeout: 10_000 });
+    await navigation.locator("summary").click();
+    await navigation.getByRole("combobox").selectOption("codex");
+    await expect(navigation.locator("ul")).toHaveClass(/spark-glass/);
+    const refused = await page.evaluate(paneId => window.spark.paneChat.delegate({
+      target: { paneId, runtime: "claude", sessionId: null },
+      identity: "stale", runtime: "codex", brief: "Do not send",
+    }), parent.paneId);
+    expect(refused).toContain("conversation changed");
+    await navigation.getByLabel("Task for the agent").fill("Check types");
+    const model = navigation.getByLabel("Model");
+    await model.fill("stand-in-codex");
+    await model.press("Enter");
+    const codexLog = () => readFile(join(logs, "codex.jsonl"), "utf8").catch(() => "");
+    expect(await codexLog()).toBe("");
+    await shot(page, "delegate-form.png");
+    await navigation.getByRole("button", { name: "Start Codex" }).click({ timeout: 10_000 });
+    await expect.poll(codexLog, { timeout: 15_000 }).toContain("Check types");
+    await expect(group.locator("summary")).toHaveAccessibleName("1 subagent", { timeout: 10_000 });
+    await group.locator("summary").click();
+    await expect(group).toContainText("stand-in-codex");
   } finally {
     await app.close().catch(() => undefined);
     await rm(root, { recursive: true, force: true }).catch(() => undefined);

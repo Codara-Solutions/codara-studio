@@ -1440,7 +1440,8 @@ const TerminalTabPane = React.memo(function TerminalTabPane({
                 dragPayload={{ tabId: tab.id, paneId: leaf.paneId }}
                 viewSwitch={switchable ? {
                   chat,
-                  agents: visible && !isHiddenByZoom && sessionId ? { paneId: leaf.paneId, sessionId, runtime } : null,
+                  agents: visible && !isHiddenByZoom && (sessionId || runtime === "antigravity" || runtime === "grok")
+                    ? { paneId: leaf.paneId, sessionId, runtime } : null,
                   worker: workerChip ?? null,
                   toggle: () => {
                     bundle.onActivate();

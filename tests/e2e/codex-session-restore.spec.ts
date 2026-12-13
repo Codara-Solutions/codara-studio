@@ -76,6 +76,10 @@ test("Codex captures a delayed transcript, follows a session switch, and resumes
     await update("completed", "browser_sleep");
     await expect(list.getByText("Codex · Available")).toBeVisible({ timeout: 12_000 });
     await expect(list.getByText("browser_sleep")).toBeVisible();
+    const active = list.locator("li").filter({ hasText: "browser_sleep" });
+    await active.getByRole("button", { name: "Inspect" }).click();
+    await expect(active).toContainText("Verified the idle timer.");
+    await expect(active).not.toContainText("hidden tool output");
     if (process.env.CODARA_PROOF_DIR) await page.screenshot({ path: join(process.env.CODARA_PROOF_DIR, "native-open.png") });
     await input.press("d");
     await expect(list.getByText("browser_sleep")).toHaveCount(0, { timeout: 10_000 });
@@ -465,6 +469,12 @@ async function prepare() {
           id: ${JSON.stringify(GONE)}, cwd: process.cwd(), source: { subagent: { thread_spawn: {
             parent_thread_id: ${JSON.stringify(FIRST)}, agent_path: "/root/browser_sleep",
           } } },
+        } }) + "\\n");
+        fs.writeSync(child, JSON.stringify({ type: "response_item", payload: {
+          type: "message", role: "assistant", content: [
+            { type: "output_text", text: "Verified the idle timer." },
+            { type: "tool_result", text: "hidden tool output" },
+          ],
         } }) + "\\n");
       }
       if (data.toString() === "d" && child) { fs.closeSync(child); child = null; }
